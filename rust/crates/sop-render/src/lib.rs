@@ -59,6 +59,8 @@ pub mod shadow_quality;
 pub mod texture_filtering;
 pub mod texture_resolution;
 pub mod antialiasing;
+#[cfg(not(target_arch="wasm32"))]
+pub mod manual_quality;
 pub mod lamp_shadows;
 pub mod shared_lighting;
 pub mod sky_admission;

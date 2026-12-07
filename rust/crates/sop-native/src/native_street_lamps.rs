@@ -148,6 +148,8 @@ pub struct State {
     owners: Vec<Weak<sop_world::bounded::World>>,
     owner_revision: u64,
     origin: ViewOrigin,
+    placement_epoch:Option<u32>,
+    placement_map:Weak<MapIndex>,
     pub view: Option<View>,
     last: Option<(View, f64, u64, u64, bool)>,
     near: Vec<Row>,
@@ -258,6 +260,8 @@ impl State {
             owners: Vec::new(),
             owner_revision: 0,
             origin: ViewOrigin::default(),
+            placement_epoch:None,
+            placement_map:Weak::new(),
             view: None,
             last: None,
             near: Vec::new(),
@@ -297,6 +301,8 @@ impl State {
             owners: reserve(64)?,
             owner_revision: 0,
             origin: ViewOrigin::default(),
+            placement_epoch:None,
+            placement_map:Weak::new(),
             view: None,
             last: None,
             near: reserve(MAX_NEAR)?,
@@ -386,6 +392,16 @@ impl State {
     /// model/GPU requirement. Empty-profile storage is paid before allocation.
     pub(crate) fn prepare_parking_recipes<'a>(&mut self,source:&Placement,env:&impl Environment,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,worlds:impl Iterator<Item=&'a Arc<sop_world::bounded::World>>)->Result<bool>{
         ensure!(source.lit_error.is_none(),"parking genuine lamp placement input failed");
+        // Authenticate the complete actual cohort before changing accepted
+        // recipe ownership. Preserve its original occurrence order.
+        let mut current=[None;64];let mut count=0;
+        for world in worlds{ensure!(count<64&&source.survey.owns(&world.index),"parking recipe actual survey/World map");current[count]=Some(world);count+=1;}
+        let Some(world)=current[0]else{return Ok(false);};
+        if !self.placement_map.ptr_eq(&Arc::downgrade(&world.index)){
+            self.generated.clear();
+            #[cfg(feature="rapier-physics")] self.post_down.fill(None);
+            self.placement_epoch=None;self.placement_map=Arc::downgrade(&world.index);
+        }
         if !self.generated.allocated(){
             let bytes=crate::native_generated_lamps::State::preparation_bytes()+64*size_of::<Weak<sop_world::bounded::World>>()+size_of::<sop_world::streaming::TemporaryCpu>();
             let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
@@ -393,11 +409,16 @@ impl State {
             let owners=reserve(64)?;
             self.generated=generated;self.owners=owners;self.parking_memory=Some(memory);
         }
-        self.sync_owners(Some(worlds))?;
+        self.sync_owners(Some(current[..count].iter().copied().flatten()))?;
         self.generated.sync(&source.survey,source.lit.as_ref(),&self.owners,env)?;Ok(true)
     }
-    pub(crate) fn parking_live_epoch(&mut self,epoch:u32){self.origin.rebind_epoch(epoch);}
-    pub(crate) fn parking_player_epoch(&mut self,epoch:u32,before:[f64;2],game:&sop_core::play::Game)->Result<()>{self.origin.rebind_player_epoch(epoch,before,player_point(game))}
+    pub(crate) fn parking_live_epoch(&mut self,epoch:u32){self.origin.rebind_epoch(epoch);self.placement_epoch=Some(epoch);}
+    pub(crate) fn parking_player_epoch(&mut self,epoch:u32,before:[f64;2],game:&sop_core::play::Game)->Result<()>{
+        self.origin.rebind_player_epoch(epoch,before,player_point(game))?;
+        // Parking publication/rebind acknowledges the Source placement now;
+        // a genuinely relocated camera remains cold until its new view runs.
+        self.placement_epoch=Some(epoch);Ok(())
+    }
     pub(crate) fn parking_recipe_count_bound(&self,source:&Placement)->usize{source.survey.rows().len()+self.generated.parking_recipe_count_bound()}
     pub(crate) fn parking_recipe_ready(&self,source:&Placement,world:&Arc<sop_world::bounded::World>)->bool{
         source.survey.owns(&world.index)&&source.lit_error.is_none()&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world)))
@@ -409,7 +430,9 @@ impl State {
         for &row in source.survey.rows(){add(row);}self.generated.parking_posts(bounds,add);Ok(())
     }
     pub(crate) fn visit_parking_posts(&self,source:&Placement,epoch:u32,world:&Arc<sop_world::bounded::World>,mut visit:impl FnMut(sop_world::parking_inputs::producer::Post))->Result<()> {
-        ensure!(self.origin.epoch()==Some(epoch)&&source.survey.owns(&world.index)&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world))),"parking actual lamp map/epoch/World owner");
+        ensure!(self.placement_epoch==Some(epoch),"parking actual lamp placement epoch: acknowledged={:?}, requested={epoch}",self.placement_epoch);
+        ensure!(self.placement_map.ptr_eq(&Arc::downgrade(&world.index))&&source.survey.owns(&world.index),"parking actual lamp survey map owner");
+        ensure!(self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world))),"parking actual lamp World owner");
         ensure!(source.lit_error.is_none(),"parking actual generated lamp source unavailable");
         let b=world.bounds;let bounds=[b[0]-10.,b[1]-10.,b[2]+10.,b[3]+10.];
         let mut add=|r:Row|{if ![0,2,3].contains(&r.kind)||r.point[0]<bounds[0]||r.point[0]>bounds[2]||r.point[1]<bounds[1]||r.point[1]>bounds[3]{return;}
@@ -496,8 +519,12 @@ impl State {
             self.rail_heights.clear();
             self.position_serial = 0;
             self.positions_initialized = false;
-            #[cfg(feature="rapier-physics")] self.post_down.fill(None);
-            self.generated.clear();
+            // Camera relocation does not replace the acknowledged map's
+            // generated parking recipes or genuine knocked-post masks.
+            if self.placement_epoch!=Some(epoch)||self.placement_map.upgrade().is_none(){
+                #[cfg(feature="rapier-physics")] self.post_down.fill(None);
+                self.generated.clear();
+            }
             self.cable_state.clear();
             self.cables.clear();
         }

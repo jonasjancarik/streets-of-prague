@@ -353,6 +353,9 @@ where
     pub fn graphics(&self) -> &sop_app::persistence::graphics::GraphicsPrefs {
         &self.prefs.graphics
     }
+    pub fn set_manual_quality(&mut self,prefs:sop_app::persistence::graphics::GraphicsPrefs)->Persistence{
+        let outcome=self.prefs.graphics.accept_manual_choice(prefs,&mut self.store);self.persistence(outcome)
+    }
     /// Source setCustom: memory first, then its caught writes (`graphics`
     /// when Custom is newly chosen, then `graphicsCustom`). The host applies
     /// the effect through its owners before calling this.

@@ -128,13 +128,25 @@ impl Renderer {
         Ok(bytes)
     }
     pub async fn prepare_shadow_maps<T>(&self, q: Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu) -> Result<Prepared> {
-        ensure!(cache.owns_temporary_cpu(cpu)&&cpu.bytes()>=self.shadow_replacement_cpu_bytes(q)?,"same-cache complete shadow candidate CPU quote");
+        self.prepare_shadow_maps_with_filter(q,cache,cpu,true).await
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn quality_shadow_maps_cpu_bytes(&self,q:Quality)->Result<usize>{
+        self.shadow_replacement_cpu_bytes(q)?.checked_sub(super::filter::quote(self,q.soft)?).context("shadow map-only CPU invoice")
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) async fn prepare_quality_shadow_maps<T>(&self,q:Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu)->Result<Prepared>{
+        self.prepare_shadow_maps_with_filter(q,cache,cpu,false).await
+    }
+    async fn prepare_shadow_maps_with_filter<T>(&self,q:Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu,with_filter:bool)->Result<Prepared>{
+        let bytes=self.shadow_replacement_cpu_bytes(q)?-if with_filter{0}else{super::filter::quote(self,q.soft)?};
+        ensure!(cache.owns_temporary_cpu(cpu)&&cpu.bytes()>=bytes,"same-cache complete shadow candidate CPU quote");
         let allocated_bytes = self.shadow_replacement_bytes(q)?;
         let a = self.shared_atmosphere.as_ref().unwrap();
         let size = q.sun_size;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let filter=super::filter::Candidate::prepare(self,q.soft);
+        let filter=if with_filter{super::filter::Candidate::prepare(self,q.soft)}else{Ok(None)};
         let sun = (size != a.sun_shadows.size).then(|| {
             self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source staged directional map"),
@@ -291,6 +303,10 @@ impl Renderer {
         })
     }
     pub fn shadow_publication(&mut self, ready: Prepared) -> Result<Publication<'_>> {
+        self.check_shadow_maps(&ready)?;
+        Ok(Publication { renderer:self, ready })
+    }
+    pub(crate) fn check_shadow_maps(&self,ready:&Prepared)->Result<()> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         ensure!(
@@ -303,9 +319,10 @@ impl Renderer {
             "Source shadow candidate owner/filter retired"
         );
         if let Some(filter)=&ready.filter{filter.check(self)?;}
-        Ok(Publication {
-            renderer: self,
-            ready,
-        })
+        Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn publish_checked_shadow_maps(&mut self,ready:Prepared){
+        Publication{renderer:self,ready}.publish();
     }
 }

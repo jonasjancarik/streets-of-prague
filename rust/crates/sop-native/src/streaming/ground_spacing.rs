@@ -9,6 +9,17 @@ pub(super) const CPU_BYTES: usize = std::mem::size_of::<Option<u64>>()
         + std::mem::size_of::<sop_world::physics_source::Prepared>()
         + 2 * std::mem::size_of::<usize>());
 impl Streaming {
+    /// The complete independent render union, including sun/probe owners whose
+    /// Resident.required is deliberately false. Manual presets hide all page
+    /// publications until EVERY current protected visual owner matches.
+    pub(crate) fn manual_quality_pages_ready(&self,renderer:&Renderer)->bool{
+        !self.required_gpu.tiles.slice().is_empty()&&self.required_gpu.tiles.slice().iter().all(|id|{
+            self.cache.resident(*id).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
+                &&renderer.source_tile_drawn(r.ticket)&&r.payload.as_ref().is_some_and(|p|
+                    p.world.render_spacing==self.ground_spacing&&p.world.render_roof_clutter==self.roof_clutter
+                    &&p.shell.as_ref().is_ok_and(|s|s.as_ref().is_some_and(|s|s.owns(&self.index)&&s.stats.unprepared_roof_parents==0))))
+        })
+    }
     pub(crate) fn set_ground_spacing(&mut self, target: Option<Spacing>) -> Result<()> {
         if let Some(s) = target {
             s.validate()?;

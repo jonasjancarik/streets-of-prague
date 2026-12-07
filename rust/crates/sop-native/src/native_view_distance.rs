@@ -117,10 +117,8 @@ impl App {
             self.view_distance.request = None;
         }
         let current = self.street_view_descriptor(self.graphics_settings.inputs().view);
-        let candidate = self
-            .view_distance
-            .request
-            .map(|r| self.street_view_descriptor(r.inputs.view))
+        let candidate = self.manual_quality_target().or(self.view_distance.request.map(|r|r.inputs))
+            .map(|r| self.street_view_descriptor(r.view))
             .transpose();
         match (current, candidate) {
             (Ok(current), Ok(candidate)) => {

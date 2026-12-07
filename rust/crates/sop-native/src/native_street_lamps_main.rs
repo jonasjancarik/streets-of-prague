@@ -730,19 +730,50 @@ mod reset_view_tests {
     #[test]
     fn actual_reset_lamp_reference_uses_new_praha_world_at_zero_dt_and_32_updates()->Result<()> {
         let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
-        let files=Files(public.join("data/praha_now"));let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
-        let sources=Arc::new(ready(TileSources::fetch(&files))?);
-        let packet=ready(TileBytes::fetch(&files,&index,TileId(69,51)))?.with_source_ground().with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49).build_with_sources(index,Some(sources))?;
-        let env=Env{world:&packet.world,stream:None,navigation:None};
+        let files=Files(public.join("data/praha_now"));let raw_index=ready(files.read("index.json"))?;
+        let index=Arc::new(MapIndex::decode(&raw_index)?);let sources=Arc::new(ready(TileSources::fetch(&files))?);
+        let prepare=|tile|ready(TileBytes::fetch(&files,&index,tile))?.with_source_ground().with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49).build_with_sources(index.clone(),Some(sources.clone()));
+        let packet=prepare(TileId(69,51))?;let world=packet.world.clone();
+        let mut cache=sop_world::streaming::Cache::new(sop_world::streaming::Budget{cpu_bytes:512*1024*1024,..Default::default()})?;
+        cache.reconcile([sop_world::streaming::Demand{tile:TileId(69,51),priority:0,required:true,cpu_required:true,gpu_requested:true}])?;
+        let ticket=cache.requests()[0];let bytes=packet.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((packet,bytes))));
+        let env=Env{world:&world,stream:Some(&cache),navigation:None};
+        let source=native_street_lamps::Placement::decode(ready(files.read("lamps.bin.gz"))?,Ok(Some(ready(files.read("lit.bin.gz"))?)),index.clone())?;
+        assert!(source.lit_error.is_none()&&source.lit.is_some());
         let old=native_street_lamps::Actor{point:[-3913.10089437618,2053.5202318775378],velocity:[0.;2],height:112.4622357028481,lead:0.3};
-        let mut game=sop_core::play::Game::default();game.reset();let at=native_street_lamps::player_point(&game);assert_eq!(at,[2.7,-184.]);
-        let actor=native_street_lamps::Actor{point:at,velocity:[0.;2],height:100.,lead:0.3};
+        let mut game=sop_core::play::Game::default();game.walker.x=old.point[0];game.walker.y=old.point[1];
         let mut lamps=native_street_lamps::State::for_profile(false)?;
-        lamps.view(2,old,1.,None,true,55.,1.5,0.)?;
-        lamps.parking_live_epoch(3);let wrong=lamps.view(3,actor,1.,None,true,55.,1.5,0.)?;assert_eq!(wrong.point,old.point);assert!(env.terrain(wrong.point).is_none(),"actual old reference53_60 has no retained World");
-        lamps.parking_player_epoch(3,old.point,&game)?;
-        for n in 0..=32{let v=lamps.view(3,actor,1.,None,true,55.,1.5,if n==0{0.}else{1./60.})?;assert_eq!(v.point,at);assert!(env.terrain(v.point).is_some_and(f64::is_finite),"actual new World69_51 reference must be ready before positive simulation credit");}
-        let held=lamps.view.unwrap();lamps.parking_player_epoch(4,at,&game)?;let same=lamps.view(4,actor,1.,None,true,55.,1.5,0.)?;assert_eq!(same.point,held.point);assert_eq!(same.height,held.height);
+        assert!(lamps.prepare_parking_recipes(&source,&env,&cache,std::iter::once(&world))?);
+        let mut pristine=0;lamps.visit_pristine_parking_posts(&source,&world,&mut |_|pristine+=1)?;assert!(pristine>0);
+        assert!(lamps.visit_parking_posts(&source,2,&world,&mut |_|{}).is_err(),"cold camera cannot mint a live Source placement epoch");
+        // First real cold publication permits live recipes BEFORE the first view.
+        lamps.parking_live_epoch(2);
+        let mut accepted=Vec::new();lamps.visit_parking_posts(&source,2,&world,&mut |p:sop_world::parking_inputs::producer::Post|accepted.push((p.point,p.radius)))?;assert!(accepted.len()>0);
+        let previous=lamps.view(2,old,1.,None,true,55.,1.5,0.)?;
+        #[cfg(feature="rapier-physics")]
+        {
+            let row=source.survey.rows().iter().find(|r|[0,2,3].contains(&r.kind)&&accepted.iter().any(|(point,_)|*point==r.point)).expect("actual accepted surveyed parking pole");
+            let mut down=[None;32];down[0]=Some(crate::native_lamp_post_source::Origin::Survey{row:row.id});lamps.set_post_down(down);
+            let before_down=accepted.len();accepted.clear();lamps.visit_parking_posts(&source,2,&world,&mut|p:sop_world::parking_inputs::producer::Post|accepted.push((p.point,p.radius)))?;assert!(accepted.len()<before_down,"the genuine surveyed down mask filters its actual placement");
+        }
+        lamps.parking_player_epoch(2,old.point,&game)?;let held=lamps.view(2,old,1.,None,true,55.,1.5,0.)?;assert_eq!(previous.point,held.point);assert_eq!(previous.height,held.height);
+        // Genuine reset acknowledgement changes placement identity while the
+        // stopped picture retains the old accepted view. No new camera dt yet.
+        game.reset();let at=native_street_lamps::player_point(&game);assert_eq!(at,[2.7,-184.]);
+        lamps.parking_player_epoch(3,old.point,&game)?;assert_eq!(lamps.view.unwrap().point,old.point);
+        let mut before_view=Vec::new();lamps.visit_parking_posts(&source,3,&world,&mut |p:sop_world::parking_inputs::producer::Post|before_view.push((p.point,p.radius)))?;assert_eq!(before_view,accepted);
+        assert!(lamps.visit_parking_posts(&source,2,&world,&mut |_|{}).is_err());
+        let foreign_world=prepare(TileId(70,51))?.world;assert!(lamps.visit_parking_posts(&source,3,&foreign_world,&mut |_|{}).is_err());
+        let foreign_index=Arc::new(MapIndex::decode(&raw_index)?);
+        let foreign_source=native_street_lamps::Placement::decode(ready(files.read("lamps.bin.gz"))?,Ok(Some(ready(files.read("lit.bin.gz"))?)),foreign_index.clone())?;
+        assert!(foreign_source.survey.owns(&foreign_index),"the wrong map is genuinely live, not expired");
+        assert!(lamps.visit_parking_posts(&foreign_source,3,&world,&mut |_|{}).is_err());
+        assert!(lamps.prepare_parking_recipes(&foreign_source,&env,&cache,std::iter::once(&world)).is_err(),"foreign input cannot replace accepted recipe owners");
+        lamps.visit_parking_posts(&source,3,&world,&mut |_|{})?;
+        assert!(env.terrain(old.point).is_none(),"old reference53_60 has no retained World");
+        let actor=native_street_lamps::Actor{point:at,velocity:[0.;2],height:100.,lead:0.3};
+        for n in 0..=32{let v=lamps.view(3,actor,1.,None,true,55.,1.5,if n==0{0.}else{1./60.})?;assert_eq!(v.point,at);assert!(env.terrain(v.point).is_some_and(f64::is_finite));let mut after=Vec::new();lamps.visit_parking_posts(&source,3,&world,&mut|p:sop_world::parking_inputs::producer::Post|after.push((p.point,p.radius)))?;assert_eq!(after,before_view,"camera update cannot replace authenticated surveyed/generated/down placement");}
+        let held=lamps.view.unwrap();lamps.parking_player_epoch(4,at,&game)?;let same=lamps.view(4,actor,1.,None,true,55.,1.5,0.)?;assert_eq!(same.point,held.point);assert_eq!(same.height,held.height);lamps.visit_parking_posts(&source,4,&world,&mut |_|{})?;
         Ok(())
     }
 }

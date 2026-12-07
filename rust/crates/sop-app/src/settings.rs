@@ -9,7 +9,8 @@
 //! Pages: the main one (Source Controls rows, Minimap and the gates) and
 //! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
 //! AO, Wet streets, Water, Motion blur when driving), opened from its row.
-//! Its Graphics row opens admitted Source shadow chips; whole presets stay gated.
+//! Its Graphics row opens admitted Source shadow/surface chips. A host with the
+//! complete manual transaction also exposes levels on Left; Auto remains separate.
 use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS, VIEW_DISTANCE_CHIPS};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;
@@ -50,6 +51,7 @@ pub enum Page {
     Materials,
     Roofs,
     Population,
+    Quality,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Row {
@@ -65,6 +67,7 @@ pub enum Row {
     // Graphics page, Source Display order.
     /// Source 'Graphics' (Auto/Ultra/.../Custom).
     Quality,
+    ManualQuality, QualityBack,
     /// Custom 'Glow round bright lights'.
     Glow,
     /// Custom 'AO (shade in corners and under cars)'.
@@ -100,6 +103,8 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;8]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::MaterialBack];
+const QUALITY_ORDER:[Row;2]=[Row::ManualQuality,Row::QualityBack];
+const MANUAL_CHOICES:[Choice;6]=[Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
 const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::PopulationBack];
 const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
@@ -112,6 +117,7 @@ const AMBIENT: [&str; 4] = ["Off", "Light", "Medium", "Strong"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edit {
+    ManualQuality(Choice),
     Tunnels(sop_core::source_cutaway::Mode),
     View(SourceView),
     MotionBlur(bool),
@@ -160,6 +166,8 @@ pub enum Save {
 /// Graphics presets remain gated until every required tier consumer is ready.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Supports {
+    /// Complete manual transaction. Source Auto is a separate required owner.
+    pub manual_quality:bool,
     /// Automatic Source passage/tunnel cutaway is connected to accepted support.
     pub tunnels:bool,
     /// The host has the first-person field of view/look/walking camera panel.
@@ -339,6 +347,7 @@ fn order(page: Page) -> &'static [Row] {
         Page::Materials => &MATERIAL_ORDER,
         Page::Roofs => &ROOF_ORDER,
         Page::Population=>&POPULATION_ORDER,
+        Page::Quality=>&QUALITY_ORDER,
     }
 }
 impl Panel {
@@ -395,7 +404,7 @@ impl Panel {
         if self.factor_entry.take().is_some(){self.cache=None;return true;}
         if self.open&&self.page==Page::Population{self.page=Page::Materials;self.selected=6;self.cache=None;return true;}
         if self.open&&self.page==Page::Roofs{self.page=Page::Materials;self.selected=4;self.cache=None;return true;}
-        if self.open&&matches!(self.page,Page::Shadows|Page::Materials){self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
+        if self.open&&matches!(self.page,Page::Shadows|Page::Materials|Page::Quality){self.page=Page::Graphics;self.selected=0;self.cache=None;return true;}
         if self.open && self.page == Page::Graphics {
             self.leave_graphics();
             self.cache = None;
@@ -442,6 +451,15 @@ impl Panel {
             return Action::Consumed;
         }
         match row {
+            Row::QualityBack=>{self.page=Page::Graphics;self.selected=0;self.cache=None;Action::Consumed},
+            Row::ManualQuality=>{
+                let at=MANUAL_CHOICES.iter().position(|c|*c==g.choice);
+                let next=match at{
+                    None=>{let drawn=MANUAL_CHOICES.iter().position(|c|c.tier()==Some(g.auto_tier)).unwrap_or(1);if step==0{Some(drawn)}else{chip(drawn,MANUAL_CHOICES.len(),step)}},
+                    Some(at)=>chip(at,MANUAL_CHOICES.len(),step)
+                };
+                next.map_or(Action::Consumed,|i|Action::Edit(Edit::ManualQuality(MANUAL_CHOICES[i])))
+            },
             Row::PopulationControls=>{self.page=Page::Population;self.selected=0;self.cache=None;Action::Consumed},
             Row::PopulationBack=>{self.page=Page::Materials;self.selected=6;self.cache=None;Action::Consumed},
             Row::CrowdDensity|Row::TrafficDensity=>self.population_chip(row,step,s),
@@ -465,6 +483,7 @@ impl Panel {
                 self.cache = None;
                 Action::Consumed
             }
+            Row::Quality if step<0&&s.supports.manual_quality=>{self.page=Page::Quality;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if (step>0&&(s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s)))||(step==0&&!s.supports.shadows&&(s.supports.sharpness||s.supports.textures||population_owner(s)))=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
@@ -538,6 +557,7 @@ impl Panel {
             Page::Materials => ("DISPLAY - SURFACES",28),
             Page::Roofs => ("DISPLAY - SCENE DETAILS",36),
             Page::Population=>("DISPLAY - PEOPLE AND CARS",28),
+            Page::Quality=>("DISPLAY - GRAPHICS LEVELS",28),
         };
         self.lines[0].push_str(t(TITLE[0]));
         self.lines[1].push_str(t(title));
@@ -577,6 +597,7 @@ impl Panel {
             Page::Materials => "DISPLAY - SURFACES",
             Page::Roofs => "DISPLAY - SCENE DETAILS",
             Page::Population=>"DISPLAY - PEOPLE AND CARS",
+            Page::Quality=>"DISPLAY - GRAPHICS LEVELS",
         };
         Items {
             row_count:order(self.page).len(),
@@ -658,14 +679,14 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
             "First-person controls",
             if s.supports.first_person { "F11" } else { "-" },
         ),
-        Row::Graphics | Row::Quality => ("Graphics", choice_label(g)),
+        Row::Graphics | Row::Quality | Row::ManualQuality => ("Graphics", choice_label(g)),
         Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
         Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
         Row::StreetDistance=>("View distance from the street",match g.street_distance{Some(0)=>"250 m",Some(1)=>"300 m",Some(2)=>"400 m",Some(3)=>"500 m",Some(4)=>"700 m (demanding)",Some(5)=>"1000 m (demanding)",_=>"Custom (kept)"}),
         Row::PopulationControls=>("People and moving cars","ENTER"),
-        Row::PopulationBack=>("Back","ENTER"),
+        Row::PopulationBack|Row::QualityBack=>("Back","ENTER"),
         Row::CrowdDensity=>("People in the streets",factor_label(g.population.crowd_bits)),
         Row::TrafficDensity=>("Moving cars",factor_label(g.population.traffic_bits)),
         Row::RoofControls=>("Roofs, trees and lights","ENTER"),
@@ -734,7 +755,9 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::WetStreets => s.supports.reflections,
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
-        Row::Quality=>s.supports.shadows||s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s),
+        Row::ManualQuality=>s.supports.manual_quality&&!s.graphics.ground_preparing,
+        Row::QualityBack=>true,
+        Row::Quality=>s.supports.manual_quality||s.supports.shadows||s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s),
         Row::CloseRelief=>s.supports.materials,
         Row::MaterialBack=>true,
         Row::StreetDetail=>s.supports.street_detail,
@@ -778,6 +801,11 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::Tunnels if s.supports.tunnels=>"HOW MUCH OF A TUNNEL YOU SEE FROM ABOVE",
         Row::Tunnels=>"NOT AVAILABLE IN THIS GAME YET",
         Row::CarHandling => "PHYSICAL IS THE ONLY HANDLING",
+        Row::Quality if s.supports.manual_quality=>"LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES",
+        Row::ManualQuality if g.ground_preparing=>"PREPARING LEVEL - PREVIOUS PICTURE KEPT",
+        Row::ManualQuality if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::ManualQuality=>"MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING",
+        Row::QualityBack=>"ENTER RETURNS TO GRAPHICS",
         Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
         Row::Quality if (s.supports.sharpness||s.supports.textures||population_owner(s))&&!s.supports.shadows=>"ENTER OPENS SURFACE CONTROLS - PRESETS PENDING",
         Row::Quality if s.supports.shadows=>"ENTER OPENS SHADOW CONTROLS - PRESETS PENDING",
@@ -853,6 +881,10 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         return en;
     }
     match en {
+        "DISPLAY - GRAPHICS LEVELS"=>"OBRAZ - ÚROVNĚ GRAFIKY",
+        "LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES"=>"VLEVO ÚROVNĚ - ENTER STÍNY - VPRAVO POVRCHY",
+        "PREPARING LEVEL - PREVIOUS PICTURE KEPT"=>"PŘIPRAVUJI ÚROVEŇ - PŮVODNÍ OBRAZ ZŮSTÁVÁ",
+        "MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING"=>"RUČNÍ ÚROVNĚ - TEXTURY PŘÍŠTĚ - AUTO ZATÍM NENÍ",
         // Source settings.ts labels, exactly as cs.ts translates them.
         "People in the streets"=>"Lidé v ulicích",
         "Moving cars"=>"Jedoucí auta",

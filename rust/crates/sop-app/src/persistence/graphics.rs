@@ -53,6 +53,18 @@ pub const REFLECTIONS: [Reflections; 3] =
 /// stepping yet, so Auto stays here.
 pub const AUTO_TIER: Tier = Tier::High;
 
+/// Identity of the accepted paused canvas for one manual preset request.
+/// A resize, map publication, device replacement or resumed simulation cancels
+/// that request before any GPU publication or preference write.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct ManualBoundary {pub epoch:u32,pub device:u64,pub viewport:[u32;2]}
+impl ManualBoundary {
+    pub fn check(self,current:Self,paused:bool,cancelled:bool)->Result<(),&'static str>{
+        if self!=current||!paused||cancelled{return Err("manual Quality accepted canvas changed; previous choice kept");}
+        Ok(())
+    }
+}
+
 impl Choice {
     pub fn tier(self) -> Option<Tier> {
         Some(match self {
@@ -378,6 +390,30 @@ fn custom_drawn(custom: &str) -> Drawn {
 }
 
 impl GraphicsPrefs {
+    /// Source Graphics.set for the finite manual choices. The host must stage
+    /// every effective consumer before calling edit_manual_choice; Auto's
+    /// measured-frame policy has a separate owner and is deliberately refused.
+    pub fn with_manual_choice(&self,choice:Choice)->Result<Self,&'static str>{
+        if choice==Choice::Auto{return Err("Source Auto frame policy is not installed");}
+        let mut next=self.clone();
+        if choice==Choice::Custom&&next.custom.is_none(){next.custom=Some(custom_from(self.tier()));}
+        next.choice=choice;next.refresh();Ok(next)
+    }
+    /// Source set writes ONLY `graphics`. Entering Custom for the first time
+    /// makes its in-memory copy from the previous tier; only a subsequent
+    /// setCustom writes `graphicsCustom`. Existing opaque Custom is untouched.
+    pub fn edit_manual_choice(&mut self,choice:Choice,store:&mut impl Storage)->PersistenceOutcome{
+        let Ok(next)=self.with_manual_choice(choice)else{return PersistenceOutcome::Failed;};
+        self.accept_manual_choice(next,store)
+    }
+    /// Move the host's already validated/prepaid candidate after its atomic
+    /// publication. No Custom copy/allocation is needed at that boundary.
+    pub fn accept_manual_choice(&mut self,next:Self,store:&mut impl Storage)->PersistenceOutcome{
+        if next.choice==Choice::Auto{return PersistenceOutcome::Failed;}
+        let choice=next.choice;
+        *self=next;
+        if store.set_item("graphics",choice.as_str()).is_ok(){PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
+    }
     pub fn load(store: &impl Storage) -> Self {
         let choice = read(store, "graphics")
             .as_deref()

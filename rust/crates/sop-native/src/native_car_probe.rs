@@ -32,7 +32,7 @@ impl App {
                     .as_ref()
                     .is_some_and(|g| g.renderer.car_probe_queue_ready().unwrap_or(false))
     }
-    fn prepare_probe_kit(&mut self) -> Result<bool> {
+    pub(super) fn prepare_probe_kit(&mut self) -> Result<bool> {
         if self.initializing || self.suspended || self.gpu.is_none() {
             return Ok(false);
         }
@@ -113,7 +113,7 @@ impl App {
         }) {
             self.probe_request.request = None;
         }
-        let on = self.graphics_settings.inputs().probe || self.probe_request.pending();
+        let on = self.graphics_settings.inputs().probe || self.probe_request.pending() || self.manual_quality_target().is_some_and(|q|q.probe);
         let point = if on&&self.presentation_frame_ready {
             self.street_lamps.view.map(|v| v.point)
         } else {
