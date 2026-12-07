@@ -128,7 +128,7 @@ pub fn validation(value: &mut Value) -> Value {
     keep_at(&mut result, "/crowd", &["state"]);
     keep_at(&mut result, "/crowd/state", &["poses", "fault"]);
     keep_at(&mut result, "/traffic", &["cycle_poses", "state"]);
-    keep_at(&mut result, "/traffic/state", &["fault"]);
+    keep_at(&mut result, "/traffic/state", &["fault", "retired_source_ids"]);
     keep_at(
         &mut result,
         "/motion",
@@ -227,7 +227,7 @@ pub fn owned_drive_validation(value: &mut Value) -> Value {
     keep_at(&mut result, "/crowd", &["state"]);
     keep_at(&mut result, "/crowd/state", &["poses", "fault"]);
     keep_at(&mut result, "/traffic", &["poses", "cycle_poses", "state"]);
-    keep_at(&mut result, "/traffic/state", &["profiles", "fault"]);
+    keep_at(&mut result, "/traffic/state", &["profiles", "fault", "retired_source_ids"]);
     keep_at(&mut result, "/motion", &["poses", "cycle_poses", "loose_life", "fault"]);
     keep_at(&mut result, "/motion/loose_life", &["sequence"]);
     keep_at(&mut result, "/police", &["role_lod", "body_presence", "error", "gpu_error", "runtime"]);
@@ -275,11 +275,11 @@ mod tests {
         // Protocol records only; actual captured inputs are checked separately
         // against the unchanged Node consumers. No simulated actor is created.
         let id=json!({"slot":3488,"generation":1});
-        let value=json!({"batch":{"requested":6,"completed":3,"reason":"yield","dt":1./60.,"simulation_seconds":3./60.},"game":{"paused":false,"driving":true,"boarding":{"play":null}},"player_vehicle":{"id":id,"controlled":true,"phase":"Seated"},"physics":{"ready":true,"r2_ready":true,"held_source_prefix":false,"scene":{"steps":100,"chunk_limit":49},"r2":{"owned_four_wheel":{"id":id,"body_handle":[17,2]},"nearby_four_wheel":[{"id":id}],"contacts":[]}},"motion":{"poses":[{"id":id}],"cycle_poses":[]},"not_a_drive_consumer":[1,2,3]});
+        let value=json!({"batch":{"requested":6,"completed":3,"reason":"yield","dt":1./60.,"simulation_seconds":3./60.},"game":{"paused":false,"driving":true,"boarding":{"play":null}},"player_vehicle":{"id":id,"controlled":true,"phase":"Seated"},"physics":{"ready":true,"r2_ready":true,"held_source_prefix":false,"scene":{"steps":100,"chunk_limit":49},"r2":{"owned_four_wheel":{"id":id,"body_handle":[17,2]},"nearby_four_wheel":[{"id":id}],"contacts":[]}},"motion":{"poses":[{"id":id}],"cycle_poses":[]},"traffic":{"state":{"retired_source_ids":[id]}},"not_a_drive_consumer":[1,2,3]});
         assert_eq!(owned_drive_reply(value.clone(),false),value);
         let projected=owned_drive_reply(value.clone(),true);
         assert_eq!(projected["brief_owned_drive"],true);
-        for path in ["/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/contacts","/motion/poses"]{assert_eq!(projected.pointer(path),value.pointer(path));}
+        for path in ["/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/contacts","/motion/poses","/traffic/state/retired_source_ids"]{assert_eq!(projected.pointer(path),value.pointer(path));}
         assert!(projected.get("not_a_drive_consumer").is_none());
         assert_eq!(reply(projected.clone(),true),projected,"positive and waiting requests keep separate scopes");
         for (path,bad) in [

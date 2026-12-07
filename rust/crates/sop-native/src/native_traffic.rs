@@ -939,6 +939,7 @@ impl NativeTraffic {
     #[cfg(any(feature="rapier-physics",target_arch="wasm32"))]
     pub(crate) fn actor_held(&self,id:CityActorId)->bool{held(&self.held_mask,id)}
     pub(crate) fn retired_before_contacts(&self,id:CityActorId)->bool{self.retired_mask.contains(&id)}
+    pub(crate) fn retired_source_id(&self,slot:u32,generation:u32)->Option<CityActorId>{self.retired_mask.iter().copied().find(|id|id.slot()==slot&&id.generation()==generation)}
     pub(crate) fn source_loose_retirement_room(&self,additional:usize)->Result<(),NetworkError>{
         if additional>self.retired_limit.saturating_sub(self.retired_mask.len()){return Err(NetworkError::Limit("actual loose retirement full-ID cohort"));}Ok(())
     }
@@ -2107,7 +2108,7 @@ impl NativeTraffic {
             })
             .collect();
         serde_json::json!({"parked_query_credit":self.parked_query_credit_bytes(),"profile":"native_known_actors","missing":["signals","scheduled_buses","full_crowd_population","trams","responders","furniture"],
-            "profiles":profiles,"signals":self.signal_status(),
+            "profiles":profiles,"signals":self.signal_status(),"retired_source_ids":self.retired_mask,
             "people_snapshot":self.people.len(),"emergency_snapshot":self.emergencies.len(),"cycles":self.mounted_riders(),"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.initial_cancelled && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),

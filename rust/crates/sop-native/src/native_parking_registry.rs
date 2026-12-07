@@ -360,6 +360,17 @@ impl Registry {
             home.bank.as_ref().unwrap().invalidate(id)?;entry.active=Some(id);
         }Ok(true)
     }
+    /// Explicit one-target diagnostic over the same genuine current owners.
+    pub(crate) fn inspect_source(&self,slot:u32,generation:u32,motion:Option<&NativeMotion>,ids:&CityIds)->Result<Option<serde_json::Value>>{
+        ensure!(self.ids.same_namespace(ids),"Source inspection Registry actual namespace");
+        for home in &self.homes {for entry in &home.cars {
+            let id=entry.owner.as_ref().map(ParkedCar::id).or(entry.active);
+            let Some(id)=id.filter(|id|id.slot()==slot&&id.generation()==generation)else{continue;};
+            ensure!(self.ids.is_live(id),"Source inspection actual live parked identity");
+            let car=entry.owner.as_ref().map(ParkedCar::car).or_else(||motion.and_then(|m|m.vehicle(id)).map(|v|&v.car));
+            return Ok(Some(serde_json::json!({"id":id,"linked":true,"logical":entry.owner.is_some(),"ticket":home.recipe.stamp.ticket(),"damage":car.map(|c|c.damage),"point":car.map(|c|[c.x,c.y])})));
+        }}Ok(None)
+    }
     pub fn status(&self,point:[f64;2],motion:Option<&NativeMotion>)->serde_json::Value{
         // Bounded status-only observations. No simulation query, floor sample,
         // replacement Car or per-frame actor registry is created here.
