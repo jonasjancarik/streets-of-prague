@@ -561,13 +561,9 @@ impl TileBytes {
                     self.id,
                     source_digest,
                     tile.r#box,
-                    crate::physics_source::Limits {
-                        bytes: 32 * 1024 * 1024,
-                        vertices: 262_144,
-                        triangles: 262_144,
-                        ..Default::default()
-                    },
+                    crate::physics_source::Limits::tile_capture(self.ground_work),
                 )?
+                .with_capture_profile(self.ground_work)?
                 .with_cancellation(&cancelled)
                 .with_indexed_vertices()?,
             ))

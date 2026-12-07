@@ -60,7 +60,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
             .rfind(|e|e["target"]=="sop_physics::standing"&&e["fields"]["query"].is_string()).expect("actual exact query refusal record");
         let query:serde_json::Value=serde_json::from_str(event["fields"]["query"].as_str().unwrap()).unwrap();
         assert_eq!(query["epoch"],last["physics"]["epoch"]);assert_eq!(query["step"],steps);
-        assert_eq!(event["fields"]["error"],"Limit");assert_eq!(event["fields"]["work"],65537);
+        if event["fields"]["needed"].as_u64().is_some_and(|n|n>16){assert!(event["fields"]["work"].as_u64().is_some_and(|n|n<=65536));}else{assert_eq!(event["fields"]["error"],"Limit");assert_eq!(event["fields"]["work"],65537);}
         assert_eq!(query["bounds"].as_array().unwrap().len() as u64,event["fields"]["body_count"].as_u64().unwrap());
         assert!(query["bounds"].as_array().unwrap().len()<=BODY_CAPACITY);
         for field in ["index_work","prefix_work","sort_work"]{assert!(query[field].as_u64().is_some_and(|n|n<=65536));}
@@ -313,7 +313,7 @@ fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
         "a different tree cannot inherit the fall"
     );
     let source = Arc::new(PreparedTrees::prepare().unwrap());
-    let mut bank = Trunks::prepare(&source).unwrap();
+    let mut bank = Trunks::prepare(&source,CAPACITY).unwrap();
     let mut backend = Backend::new();
     let ticket = Ticket {
         tile: TileId(52, 60),
@@ -1241,4 +1241,22 @@ fn actual_row4_small_broadleaf_snaps_once_releases_only_itself_and_keeps_source_
         Trunks::records_bytes(),
         scene.status().shape_reservation_bytes
     );
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+fn native_tree_item_room_uses_existing_collider_domain_and_paid_records(){
+    assert_eq!(STORAGE_CAPACITY,super::super::r2::STATIC_COLLIDERS);
+    assert_eq!(CAPACITY,16);
+    assert_eq!(STORAGE_CAPACITY,128);
+    let source=Arc::new(PreparedTrees::prepare().unwrap());
+    let shared=Trunks::prepare(&source,CAPACITY).unwrap();
+    let native=Trunks::prepare(&source,STORAGE_CAPACITY).unwrap();
+    assert_eq!((shared.capacity,native.capacity),(16,128));
+    assert_eq!((shared.count(),native.count()),(0,0));
+    assert_eq!(Trunks::records_bytes(),std::mem::size_of::<Trunks>());
+    let billed=super::super::r2::records_capacity_bytes(super::super::Limits{colliders:128,..Default::default()});
+    eprintln!("Native trunk storage={}B scratch={}B r2records={}B cap={}B",Trunks::records_bytes(),Trunks::scratch_bytes(),billed,super::super::R2_OWNER_RECORD_BYTES);
+    assert!(billed+Trunks::records_bytes()<=super::super::R2_OWNER_RECORD_BYTES);
+    assert!(native.slots.iter().all(Option::is_none));
 }

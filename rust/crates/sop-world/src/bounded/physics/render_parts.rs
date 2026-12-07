@@ -59,7 +59,7 @@ impl RenderParts {
             .checked_add(mesh.vertices.len())
             .context("R1 render corner overflow")?;
         ensure!(
-            processed_corners <= 3 * 262_144,
+            processed_corners <= 3 * crate::physics_source::Limits::tile_capture(profile).triangles,
             "R1 processed render triangle limit"
         );
         self.partition(mesh, scope.child()?,Some(scope),profile,cancel)?;
@@ -146,7 +146,7 @@ impl RenderParts {
         ensure!(mesh.vertices.len() <= bound, "R1 final raw corner bound");
         if !fine {
             ensure!(
-                self.processed_corners + mesh.vertices.len() <= 3 * 262_144,
+                self.processed_corners.checked_add(mesh.vertices.len()).is_some_and(|n|n<=3*crate::physics_source::Limits::tile_capture(profile).triangles),
                 "R1 processed render triangle limit"
             );
         }

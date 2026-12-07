@@ -70,7 +70,9 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + actors::CAPACITY*64 // additional cold swept trunk bounds
         + (actors::CAPACITY+2)*128 // presolve dynamic pair motion table
         + 512
-        + 2*std::mem::size_of::<[Option<super::trunks::TreeKnock>;super::trunks::CAPACITY]>() // live/drained tree timber receipts
+        + super::trunks::Trunks::scratch_bytes()
+        + super::trunks::Trunks::records_bytes().saturating_sub(128*1024) // old host category, actual larger Native bank remainder
+        + 2*std::mem::size_of::<[Option<super::trunks::TreeKnock>;super::trunks::STORAGE_CAPACITY]>() // live/drained tree timber receipts
         + bodies.next_power_of_two() * (size_of::<RigidBody>() + 32)
         + colliders.next_power_of_two() * (size_of::<Collider>() + 32)
         + bodies * 4 * size_of::<ColliderHandle>()
@@ -417,7 +419,7 @@ impl Scene {
         let trunk_handles = self
             .trunks
             .as_ref()
-            .map_or([None; super::trunks::CAPACITY], |t| t.handles());
+            .map_or([None; super::trunks::STORAGE_CAPACITY], |t| t.handles());
         let step_handles=self.doorsteps.as_ref().map_or([None;super::steps::CAPACITY],|s|s.handles());
         // The same solver response and existing Source Wall notification path
         // owns mature fixed-stem impacts; no second shove or timber snap event.

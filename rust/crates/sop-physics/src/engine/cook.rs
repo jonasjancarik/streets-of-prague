@@ -75,6 +75,13 @@ impl Default for CookLimits {
         }
     }
 }
+impl CookLimits {
+    /// The sealed producer carries its authenticated cold policy. No byte,
+    /// construction, layer or vertex allowance changes with this item ceiling.
+    pub fn for_source(source:&Prepared)->Self {
+        Self {triangles:sop_world::physics_source::Limits::tile_capture(source.capture_profile()).triangles,..Self::default()}
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CookError {
     Identity,
@@ -87,6 +94,8 @@ pub enum CookError {
 pub struct CookStats {
     /// Original conservative construction estimate, retained for diagnostics.
     pub construction_reservation_bytes: usize,
+    /// Maximum simultaneous retained shapes plus current construction quote.
+    pub construction_live_peak_bytes: usize,
     pub layers: usize,
     pub vertices: usize,
     pub triangles: usize,
@@ -100,7 +109,7 @@ impl Cooked {
     /// Actual converted arrays, before their ownership is consumed by Parry.
     /// Sealed-source workers reserve this overlap beside the escaping tile pin.
     pub fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {
-        let hard = CookLimits::default();
+        let hard = CookLimits::for_source(source);
         let (mut vertices, mut triangles) = (0usize, 0usize);
         for l in source.layers().iter().filter(|l| l.role() == Role::Solid) {
             vertices = vertices
@@ -147,7 +156,7 @@ impl Cooked {
         conversion: Option<usize>,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self, CookError> {
-        let hard = CookLimits::default();
+        let hard = CookLimits::for_source(source);
         if limits.layers == 0
             || limits.layers > hard.layers
             || limits.vertices > hard.vertices
@@ -233,27 +242,53 @@ impl Cooked {
                     .and_then(|t| v.checked_add(t))
             })
             .and_then(|b|b.checked_add(shelters.raw_positions)).and_then(|b|b.checked_add(shelters.metadata)).ok_or(CookError::Limit)?;
-        if conversion.map_or_else(
-            || {
-                stats
-                    .construction_reservation_bytes
-                    .checked_add(stats.converted_input_bytes)
-                    .is_none_or(|n| n > limits.reservation_bytes)
-            },
-            |bytes| {
-                stats.construction_reservation_bytes > limits.reservation_bytes
-                    || stats.converted_input_bytes > bytes
-            },
-        ) {
-            return Err(CookError::Limit);
+        #[cfg(not(target_arch="wasm32"))]
+        let sequential=source.capture_profile()==sop_world::ground_work::Profile::NativeFullCityCache49;
+        #[cfg(target_arch="wasm32")]
+        let sequential=false;
+        let conversion_overlap=if let Some(bytes)=conversion {
+            if stats.converted_input_bytes>bytes{return Err(CookError::Limit);}
+            0
+        }else{stats.converted_input_bytes};
+        // Native cold construction is private. Build largest scratch first,
+        // then restore the exact original Source order before any publication.
+        #[derive(Clone,Copy,Default)]
+        struct LayerPlan{source:usize,ordinal:usize,construction:usize}
+        let mut plans=[LayerPlan::default();64];let mut planned=0;
+        for (i,layer) in source.layers().iter().enumerate().filter(|(_,l)|l.role()==Role::Solid){
+            plans[planned]=LayerPlan{source:i,ordinal:planned,construction:layer_construction_bytes(layer.positions().len(),layer.triangles().len())?};planned+=1;
+        }
+        if sequential {plans[..planned].sort_unstable_by_key(|p|(std::cmp::Reverse(p.construction),p.ordinal));}
+        let mut original_order=[0usize;64];
+        // Pay the eagerly reserved complete collider Vec and final owner before
+        // that allocation; shelter Cold/Record headers are in the same invoice.
+        let headers=std::mem::size_of::<Self>().checked_add(stats.layers.checked_mul(std::mem::size_of::<rapier3d_f64::prelude::Collider>()).ok_or(CookError::Limit)?)
+            .and_then(|b|b.checked_add(shelters.metadata)).and_then(|b|b.checked_add(std::mem::size_of_val(&plans)+std::mem::size_of_val(&original_order))).ok_or(CookError::Limit)?;
+        if sequential && headers.checked_add(conversion_overlap).is_none_or(|b|b>limits.reservation_bytes){return Err(CookError::Limit);}
+        if !sequential {
+            stats.construction_live_peak_bytes=stats.construction_reservation_bytes.checked_add(conversion_overlap).ok_or(CookError::Limit)?;
+            if stats.construction_live_peak_bytes>limits.reservation_bytes{return Err(CookError::Limit);}
         }
         let mut colliders = Vec::new();
         colliders
             .try_reserve_exact(stats.layers)
             .map_err(|_| CookError::Limit)?;
-        for layer in source.layers().iter().filter(|l| l.role() == Role::Solid) {
+        if colliders.capacity()!=stats.layers{return Err(CookError::Limit);}
+        for plan in &plans[..planned] {
+            let layer=&source.layers()[plan.source];
             if cancelled() {
                 return Err(CookError::Cancelled);
+            }
+            if sequential {
+                let live=stats.shape_reservation_bytes
+                    .checked_add(headers).and_then(|b|b.checked_add(layer_construction_bytes(layer.positions().len(),layer.triangles().len()).ok()?))
+                    .and_then(|b|b.checked_add(shelters.construction))
+                    .and_then(|b|b.checked_add(conversion_overlap)).ok_or(CookError::Limit)?;
+                if live>limits.reservation_bytes{
+                    #[cfg(test)]eprintln!("actual cook live refusal tile={:?} kind={:?} retained={} current={} shelter={} conversion={} peak={live} cap={}",source.tile(),layer.kind(),stats.shape_reservation_bytes,layer_construction_bytes(layer.positions().len(),layer.triangles().len())?,shelters.construction,conversion_overlap,limits.reservation_bytes);
+                    return Err(CookError::Limit);
+                }
+                stats.construction_live_peak_bytes=stats.construction_live_peak_bytes.max(live);
             }
             let mut vertices = Vec::new();
             vertices
@@ -293,12 +328,23 @@ impl Cooked {
             if stats.shape_reservation_bytes > stats.construction_reservation_bytes {
                 return Err(CookError::Limit);
             }
+            original_order[colliders.len()]=plan.ordinal;
             colliders.push(collider);
             if cancelled() {
                 return Err(CookError::Cancelled);
             }
         }
+        for at in 0..planned {
+            while original_order[at]!=at {let to=original_order[at];colliders.swap(at,to);original_order.swap(at,to);}
+        }
+        if sequential {
+            let live=stats.shape_reservation_bytes.checked_add(headers).and_then(|b|b.checked_add(shelters.construction))
+                .and_then(|b|b.checked_add(conversion_overlap)).ok_or(CookError::Limit)?;
+            if live>limits.reservation_bytes{return Err(CookError::Limit);}
+            stats.construction_live_peak_bytes=stats.construction_live_peak_bytes.max(live);
+        }
         let panes=super::shelters::cook(source.world(),&mut stats,&mut colliders,&cancelled)?;
+        if sequential && stats.shape_reservation_bytes>limits.reservation_bytes{return Err(CookError::Limit);}
         Ok(Self {
             panes,
             world: source.world().clone(),

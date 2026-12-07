@@ -356,3 +356,15 @@ fn actual_ujezd_pristine_ipr_is_not_facade_lod_and_does_not_certify_missing_supp
         Err(Error::Missing(Kind::Terrain))
     ));
 }
+
+#[test]
+fn tile_capture_item_profile_preserves_all_byte_work_and_shared_bounds() {
+    let shared=Limits::tile_capture(crate::ground_work::Profile::Shared);
+    assert_eq!((shared.layers,shared.vertices,shared.triangles,shared.bytes,shared.work),(128,262_144,262_144,32*1024*1024,32_000_000));
+    #[cfg(not(target_arch="wasm32"))] {
+        let native=Limits::tile_capture(crate::ground_work::Profile::NativeFullCityCache49);
+        assert_eq!((native.layers,native.vertices,native.bytes,native.work),(shared.layers,shared.vertices,shared.bytes,shared.work));
+        assert_eq!(native.triangles,Limits::default().triangles);
+        assert!(native.triangles*std::mem::size_of::<[u32;3]>()<=native.bytes);
+    }
+}
