@@ -147,7 +147,7 @@ export function verifyUntakenReset(s,proof,inspection){
  const released=Array.isArray(slot)&&slot.length===2&&Number.isSafeInteger(slot[0])&&slot[0]>proof.id.generation&&typeof slot[1]==='boolean';
  const witness=proof.witness??(same(inspection.retired,proof.id)?{epoch:inspection.epoch,id:proof.id}:null);
  const distance=Math.hypot(proof.point[0]-s.game.walker.x,proof.point[1]-s.game.walker.y);
- const oldHome=s.parking.live.source_tiles.some(row=>row.ticket.generation===proof.ticket.generation&&row.ticket.tile.every((n,i)=>n===proof.ticket.tile[i]));
+ const oldHome=s.parking.live.source_tiles.some(row=>row.ticket.tile.every((n,i)=>n===proof.ticket.tile[i]));
  assert(distance>600&&released&&!oldHome,'untaken Source identity vanished without its exact far home-drop/allocator witness');
  assert(!inspection.motion,'dropped untaken Source actor retained a Motion owner');
  return{kind:'source_home_dropped',id:proof.id,distance,ticket:proof.ticket,allocator_slot:slot,witness};
@@ -193,7 +193,7 @@ export async function selfTest(){
  assert.equal(verifyUntakenReset(resetAfter,probeProof,inspection).kind,'same_id_linked','far retained logical owner need not be among nearest16');
  assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,{...inspection,parking:{...inspection.parking,damage:1}}));
  const dropped={...inspection,parking:null,retired:taken,allocator_slot:[2,false]};resetAfter.parking.live.source_tiles=[];assert.equal(verifyUntakenReset(resetAfter,probeProof,dropped).kind,'source_home_dropped');
- resetAfter.parking.live.source_tiles=[{ticket:probeProof.ticket}];assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,dropped),/exact far home-drop/);resetAfter.parking.live.source_tiles=[];
+ resetAfter.parking.live.source_tiles=[{ticket:probeProof.ticket}];assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,dropped),/exact far home-drop/);resetAfter.parking.live.source_tiles=[{ticket:{...probeProof.ticket,generation:2}}];assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,dropped),/exact far home-drop/,'a replaced live home is not an onDrop');resetAfter.parking.live.source_tiles=[];
  assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,{...dropped,retired:{...taken,generation:2}}),/different fullID/);
  assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,{...dropped,allocator_slot:[1,true]}),/exact far home-drop/);assert.equal(verifyUntakenReset(resetAfter,probeProof,{...dropped,allocator_slot:[2,true]}).kind,'source_home_dropped','actual slot reuse must not alias the retired probe');
 

@@ -64,12 +64,12 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
   return {step,stats};
 }
 export async function selfTest(){
-  const validation={handling:'physical',presentation_error:null,tile_errors:[],physics:{error:null,scene:{fault:false}}};
+  const validation={handling:'physical',presentation_error:null,tile_errors:[],physics:{error:null,scene:{fault:false}},traffic:{state:{retired_source_ids:[{slot:3488,generation:1}]}}};
   const full=count=>({...validation,game:{paused:false},batch:{requested:count,completed:count,reason:'complete',dt:1/60,simulation_seconds:count/60}});
   let calls=0,validated=0;
   const fixed=fixedStepper({fast:true,briefWhenWaiting:true,call:async c=>{calls++;assert.equal(c.brief_when_waiting,true);return calls===1?{brief_wait:true,validation_scope:'praha_r1_r2_v1',game:{paused:false},validation,batch:{requested:c.count,completed:0,reason:'ground',dt:1/60,simulation_seconds:0}}:full(c.count);},validate:s=>{assert(!s.brief_wait);validated++;return s;}});
   const seen=[];assert.equal((await fixed.step({throttle:.25},3,{onReply:s=>seen.push(s)})).batch.completed,3);
-  assert.equal(seen.length,2,'Source observer must see held replies before completion');assert.equal(seen[0],validation);assert.equal(seen[1].batch.completed,3);
+  assert.equal(seen.length,2,'Source observer must see held replies before completion');assert.equal(seen[0],validation);assert.deepEqual(seen[0].traffic.state.retired_source_ids,[{slot:3488,generation:1}],'held fullID retirement witness must reach observer');assert.equal(seen[1].batch.completed,3);
   assert.equal(fixed.stats.requests,2);assert.equal(fixed.stats.completed,3);assert.equal(fixed.stats.readiness_yields,1);assert.equal(fixed.stats.brief_wait_replies,1);assert.equal(fixed.stats.simulated_seconds,3/60);assert.equal(validated,2);
   // An old frozen server ignores the optional JSON member and returns FULL.
   const old=fixedStepper({fast:true,briefWhenWaiting:true,call:async c=>full(c.count),validate:s=>s});
