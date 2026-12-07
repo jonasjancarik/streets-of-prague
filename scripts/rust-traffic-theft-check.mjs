@@ -1,12 +1,13 @@
 // Ordinary controls over the existing Praha runner and real Source Traffic.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,statSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {walkSourceRoute,usableWalk} from './rust-courier-walk.mjs';
 import {sourceRoadProfile,roadState} from './rust-rapier-r2-sedans.mjs';
 import {medicalDriveTargets} from './rust-medical-check.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
-import {pursuit} from './rust-driving-controls.mjs';
+import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 export const CONTROLLED_RESET_REFUSAL='exit the controlled city vehicle before replacing the scene';
 // rust-control.command rejects native {error}; this precise guard is expected.
@@ -43,6 +44,69 @@ export function candidates(s){
   return distance<=35?[{id:p.id,profile,goal,distance,node:roadState(s,node,profile),position:[p.x,p.y]}]:[];
  }).sort((a,b)=>a.distance-b.distance||key(a.id).localeCompare(key(b.id))).slice(0,4);
 }
+// Observer-only conservative corridor bounds from actual Source body dimensions.
+// This is setup feasibility, not a second collision solver or clearance promise.
+const bodyCatalogue=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles;
+const sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2)),sourceBodyClasses=new Set(bodyCatalogue.map(p=>p.class));
+export function parkedEgress(s,target,street=null){
+ const g=target.entry_geometry??target.interaction_geometry;
+ assert(g&&[target.x,target.y,target.h,g.length,g.width].every(Number.isFinite)&&g.length>0&&g.width>0,'actual parked egress Source geometry absent');
+ const rows=new Map(),add=(id,car,geometry)=>{if(!car)return;const k=id?key(id):'original';if(k===(target.id?key(target.id):'controlled'))return;const x=car.x??car.transform?.origin?.[0],y=car.y??car.transform?.origin?.[1];assert([x,y,car.h].every(Number.isFinite),'actual corridor body pose unavailable');rows.set(k,{id,x,y,h:car.h,geometry:geometry??car.interaction_geometry});};
+ for(const row of s.parking.live.nearby)add(row.id,row,row.entry_geometry);
+ for(const row of s.player_vehicle.loose_cabins??[])add(row.id,row.car);
+ for(const row of s.traffic.poses??[])add(row.id,row,s.traffic.state.profiles.find(p=>same(p.id,row.id))?.entry_geometry);
+ add(s.player_vehicle.id,s.game.car);add(null,s.player_vehicle.parked?.car);
+ for(const row of [...(s.police?.runtime?.cars??[]),...(s.police?.runtime?.patrols??[])])add(row.id,row,row.entry_geometry);
+ for(const row of [...(s.traffic.cycle_poses??[]),...(s.motion?.cycle_poses??[])])add(row.id,row,null);
+ const co=Math.cos(target.h),si=Math.sin(target.h),margin=.25,extent=Math.hypot(4+g.length/2,g.width/2+margin)+sourceBodyRadius+margin;
+ const unknown=[];
+ for(const body of s.physics.r2.nearby_four_wheel??[]){
+  if(same(body.id,target.id))continue;
+  if(!sourceBodyClasses.has(body.class)){unknown.push(body.id);continue;}
+  const p=body.readback?.model?.[3];assert(p?.every(Number.isFinite),'actual finite nearby body matrix absent');
+  if(Math.hypot(p[0]-target.x,-p[2]-target.y)<=extent){assert(body.readback.owner===s.physics.epoch&&body.readback.sequence===s.physics.scene.steps,'stale actual egress body owner/step');if(!rows.get(key(body.id))?.geometry)unknown.push(body.id);}
+ }
+ const near=s.parking.live.nearby,w=s.game.walker;
+ const logicalComplete=near.length<16||near.at(-1).distance>Math.hypot(w.x-target.x,w.y-target.y)+extent;
+ let front=Infinity,rear=Infinity,frontId=null,rearId=null;
+ for(const row of rows.values()){
+  const dx=row.x-target.x,dy=row.y-target.y;
+  if(Math.hypot(dx,dy)>extent)continue;
+  const b=row.geometry;if(!b){unknown.push(row.id??'original');continue;}
+  assert([row.x,row.y,row.h,b.length,b.width].every(Number.isFinite),'actual egress obstacle geometry invalid');
+  const x=dx*co+dy*si,y=-dx*si+dy*co,a=row.h-target.h;
+  const hx=(Math.abs(Math.cos(a))*b.length+Math.abs(Math.sin(a))*b.width)/2,hy=(Math.abs(Math.sin(a))*b.length+Math.abs(Math.cos(a))*b.width)/2;
+  if(Math.abs(y)>g.width/2+hy+margin)continue;
+  const gap=Math.abs(x)-hx-g.length/2;
+  if(x>=0&&gap<front){front=gap;frontId=row.id??'original';}
+  if(x<0&&gap<rear){rear=gap;rearId=row.id??'original';}
+ }
+ const officers=(s.police?.runtime?.officers??[]).map(p=>{const q=p.point;assert(q&&Number.isFinite(q[0]??q.x)&&Number.isFinite(q[1]??q.y),'actual officer corridor position unavailable');return{id:p.id,x:q[0]??q.x,y:q[1]??q.y};});
+ const unknownExternal=Object.entries(s.physics.r2_external_people??{}).filter(([role,owner])=>role!=='officers'&&owner?.ids?.some(id=>id!==null));if(unknownExternal.length)unknown.push(...unknownExternal.map(([role])=>'unlocated actual '+role));
+ const people=[...(s.crowd?.state?.poses??[]),...officers].filter(p=>{const dx=p.x-target.x,dy=p.y-target.y,x=dx*co+dy*si,y=-dx*si+dy*co;return x>=-4-g.length/2-.6&&x<=g.length/2+.6&&Math.abs(y)<g.width/2+.6;}).map(p=>p.id);
+ const proof={street,front:Number.isFinite(front)?front:null,rear:Number.isFinite(rear)?rear:null,frontId,rearId,logical_complete:logicalComplete,unknown,people};
+ if(!logicalComplete||unknown.length)return{...proof,ready:false,reason:'incomplete actual corridor shapes'};
+ if(people.length)return{...proof,ready:false,reason:'actual person in parking corridor'};
+ if(street?.forward<-.2){if(rear>=4.5)return{...proof,ready:true,reverse:4};return{...proof,ready:false,reason:'mapped street is behind but actual reverse corridor is blocked'};}
+ if(front>=4.5)return{...proof,ready:true,reverse:0};
+ if(rear>=4.5)return{...proof,ready:true,reverse:4};
+ return{...proof,ready:false,reason:'actual bodies box in both bounded parking corridors'};
+}
+// A hint from the actual mapped street, never an invented drive route. The
+// real road Way is requested after the ordinary maneuver, from its actual pose.
+export function parkedStreet(data,index,row){
+ const ij=[row.x,row.y].map((v,i)=>Math.floor((v+index.origin[i])/index.tile)),file=join(data,`tiles/${ij[0]}_${ij[1]}.json`);
+ assert(statSync(file).size<=512*1024,'actual bounded parked Source tile');const bytes=readFileSync(file);assert(bytes.length<=512*1024,'actual bounded parked Source read');const tile=JSON.parse(bytes);let nearest=null;
+ assert(tile.i===ij[0]&&tile.j===ij[1]&&Array.isArray(tile.drive),'actual parked Source tile identity');
+ for(const e of tile.drive){if(e.bridge||e.tunnel)continue;for(let n=1;n<e.pts.length;n++){
+  const a=e.pts[n-1],b=e.pts[n],dx=b[0]-a[0],dy=b[1]-a[1],nn=dx*dx+dy*dy;if(nn===0)continue;
+  const t=Math.max(0,Math.min(1,((row.x-a[0])*dx+(row.y-a[1])*dy)/nn)),point=[a[0]+t*dx,a[1]+t*dy],distance=Math.hypot(point[0]-row.x,point[1]-row.y);
+  if(!nearest||distance<nearest.distance)nearest={edge:e.id,point,distance,forward:((point[0]-row.x)*Math.cos(row.h)+(point[1]-row.y)*Math.sin(row.h))/Math.max(distance,1)};
+ }}
+ assert(nearest,'actual nearby mapped street unavailable');return{tile:ij,sha256:createHash('sha256').update(bytes).digest('hex'),...nearest};
+}
+function actualOwnedContacts(s,id){return(s.physics.r2.contacts??[]).filter(c=>same(c.source,id)||same(c.key?.Car,id));}
+export function parkedCruiseSteps(s,id,point,input,limit=6){return actualOwnedContacts(s,id).length?1:cruiseStepCount(s,point,input,Math.min(6,limit));}
 // These are genuine registry e.pavement rows, not inferred nearby parked bays.
 // A station proof is only a Source run/heading precondition; actual clearance
 // and the one session-RNG choice remain exclusively in the live scheduler.
@@ -96,7 +160,16 @@ export async function selfTest(){
  const approach=await walkSourceRoute(context,{goal:[50,0],label:'pavement-cpu-approach-race',endpointGap:1.5,arrived:()=>false,guard:()=>{},interrupted:s=>pavementDeparture(s,0)});
  assert.equal(steps,1);assert.equal(approach.interrupted.kind,'actual-natural-pavement-departure');assert.deepEqual(approach.interrupted.id,id);assert.deepEqual(event.id,id);
  assert.throws(()=>pavementDeparture({parking:{live:{departures:{departed:2,last:id}}}},0),/more than one/);
- console.log('Source geometry/profile, exact ownership snapshots, bounded pavement preconditions and first-step departure interruption checks passed; no game/device.');
+ const ego={id,x:0,y:0,h:0,vx:0,vy:0,entry_geometry:profile.geometry},front={id:{slot:5,generation:1},x:6,y:0,h:0,entry_geometry:profile.geometry,distance:6};
+ const parking={...s,game:{...s.game,car:ego,driving:true,paused:false,boarding:{play:null}},player_vehicle:{id,loose_cabins:[],parked:{car:{x:-6,y:0,h:0,interaction_geometry:profile.geometry}}},parking:{live:{nearby:[front]}},crowd:{state:{poses:[]}}};
+ assert.equal(parkedEgress(parking,ego).ready,false,'the genuine Original must block an unavailable reverse');
+ const rearClear=structuredClone(parking);rearClear.player_vehicle.parked.car.x=-20;assert.equal(parkedEgress(rearClear,ego).reverse,4);
+ const unknownBody=structuredClone(rearClear);unknownBody.physics.r2.nearby_four_wheel.push({id:{slot:9,generation:1},readback:{owner:7,sequence:9,model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[-4,0,0,1]]}});assert.equal(parkedEgress(unknownBody,ego).ready,false);
+ const shortCensus=structuredClone(rearClear);shortCensus.parking.live.nearby=Array.from({length:16},(_,n)=>({...front,id:{slot:5+n,generation:1},distance:.1}));assert.equal(parkedEgress(shortCensus,ego).logical_complete,false);
+ assert.equal(parkedCruiseSteps(parking,id,[50,0],{throttle:.5,steer:0}),6);assert.equal(parkedCruiseSteps(parking,id,[50,0],{throttle:.5,steer:.3}),1);assert.equal(parkedCruiseSteps(parking,id,[2,0],{throttle:.5,steer:0}),1);
+ parking.physics.r2.contacts=[{source:id}];assert.equal(parkedCruiseSteps(parking,id,[50,0],{throttle:.5,steer:0}),1);
+ const reverse=pursuit(parking,1,[0,0],[[0,0],[-4,0]],{reverse:true,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3});assert(reverse.input.throttle<0);assert(Math.abs(reverse.input.steer)<1e-12,'straight ordinary reverse unexpectedly turns');
+ console.log('Source geometry/profile, exact ownership, pavement race, all-body parked corridor/unknown refusal and guarded cruise checks passed; no game/device.');
 }
 function owned(s,id,body){
  check(s);assert(s.game.driving&&!s.game.boarding.play&&s.player_vehicle.controlled&&s.player_vehicle.phase==='Seated');
@@ -173,17 +246,20 @@ export async function observeParked(c,validator){
  for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);
  assert(speed(s)<.1);s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
  assert(!s.game.driving&&!s.game.boarding.play);const queries=[];let selected;
- for(const row of(s.parking.live.nearby??[]).slice(0,4)){
-  const source=sourceRoadProfile(row),node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,row.id));
-  if(!source||!node||row.logical||row.stopped_import||!row.entry_geometry||row.level!==s.game.walker_support.level||Math.hypot(row.vx,row.vy)>.1)continue;
-  const goal=beside(row,row.entry_geometry),q=await call({op:'walk_route',x:goal[0],y:goal[1]});
-  queries.push({id:row.id,goal,state:q.walk_route?.state,length:q.walk_route?.length,gap:q.walk_route?.gap});
-  if(q.walk_route?.state==='ready'&&q.walk_route.gap<=1.5&&q.walk_route.length<=65){usableWalk(q,goal,1.5);selected={row,source,goal};break;}
+ const choices=(s.parking.live.nearby??[]).slice(0,4).flatMap(row=>{
+  const source=sourceRoadProfile(row);if(!source||row.stopped_import||!row.entry_geometry||row.level!==s.game.walker_support.level||Math.hypot(row.vx,row.vy)>.1)return[];
+  const egress=parkedEgress(s,row,parkedStreet(c.data,c.index,row));if(!egress.ready){queries.push({id:row.id,egress});return[];}
+  return[{row,source,egress,goal:beside(row,row.entry_geometry)}];
+ }).sort((a,b)=>a.egress.reverse-b.egress.reverse||a.row.distance-b.row.distance||key(a.row.id).localeCompare(key(b.row.id)));
+ for(const candidate of choices){
+  const {row,goal}=candidate,q=await call({op:'walk_route',x:goal[0],y:goal[1]});
+  queries.push({id:row.id,goal,egress:candidate.egress,state:q.walk_route?.state,length:q.walk_route?.length,gap:q.walk_route?.gap});
+  if(q.walk_route?.state==='ready'&&q.walk_route.gap<=1.5&&q.walk_route.length<=65){usableWalk(q,goal,1.5);selected=candidate;break;}
  }
  assert(selected,'no real local accepted parked car has a finite body and ordinary walking route: '+JSON.stringify(queries));
  const{id}=selected.row;await walkSourceRoute(c,{goal:selected.goal,label:'ordinary-empty-source-tile-car',endpointGap:1.5,arrived:s=>Math.hypot(s.game.walker.x-selected.goal[0],s.game.walker.y-selected.goal[1])<.3,guard:check});
  s=await call({op:'status'});const node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,id));assert(node,'actual chosen parked body disappeared');
- const body=structuredClone(node.body_handle),evictions=s.traffic_take.evictions,notice=structuredClone(s.police.runtime?.last_notice),money=s.progress.money;
+ roadState(s,node,selected.source);const body=structuredClone(node.body_handle),evictions=s.traffic_take.evictions,notice=structuredClone(s.police.runtime?.last_notice),money=s.progress.money;
  s=await call({op:'interact'});assert(same(s.player_vehicle.id,id)&&s.game.boarding.play?.phase==='walk','ordinary nearest E did not select the actual empty parked car');
  s=await call({op:'interact'});for(let n=0;n<600&&s.game.boarding.play;n++)s=await step({},1);
  assert(!s.game.driving&&!s.player_vehicle.id&&!s.game.boarding.play);assert.equal(s.traffic_take.evictions,evictions);assert.deepEqual(s.police.runtime?.last_notice,notice);
@@ -191,9 +267,34 @@ export async function observeParked(c,validator){
  s=await call({op:'interact'});assert(same(s.player_vehicle.id,id));for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);owned(s,id,body);
  assert(!s.parking.live.nearby.some(p=>same(p.id,id)),'actual takeSeat retained tile-owned car');assert.equal(s.traffic_take.evictions,evictions);assert.deepEqual(s.police.runtime?.last_notice,notice);
  const beforeReset=ownershipSnapshot(s);await expectControlledResetRefusal(call);s=await call({op:'status'});assert.deepEqual(ownershipSnapshot(s),beforeReset);
- const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;break;}}
- assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y];
- while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}s=await step(control.input,1);owned(s,id,body);driven++;}
+ const egressStart=[s.game.car.x,s.game.car.y],egressDamage=s.game.car.damage;
+ let egress=parkedEgress(s,{...s.game.car,id},parkedStreet(c.data,c.index,s.game.car));assert(egress.ready,'actual selected parked car lost its bounded egress: '+JSON.stringify(egress));
+ const egressControls=[];let egressSteps=0;
+ if(egress.reverse){
+  const goal=[s.game.car.x-Math.cos(s.game.car.h)*egress.reverse,s.game.car.y-Math.sin(s.game.car.h)*egress.reverse];
+  const egressProof={start:egressStart,goal,proof:egress,controls:egressControls,last:null};mark('source-parked-reverse-egress-start',{...s,parked_egress:egressProof});
+  let best=0,lastProgress=0;
+  while(Math.hypot(s.game.car.x-goal[0],s.game.car.y-goal[1])>.2){
+   owned(s,id,body);assert.equal(s.game.car.damage,egressDamage,'ordinary reverse egress damaged the actual car');
+   const clear=parkedEgress(s,{...s.game.car,id}),left=Math.hypot(s.game.car.x-goal[0],s.game.car.y-goal[1]);
+   assert(clear.logical_complete&&!clear.unknown.length&&!clear.people.length&&(clear.rear===null||clear.rear>left+.25),'actual reverse corridor became obstructed: '+JSON.stringify(clear));
+   assert(egressSteps<720&&egressSteps-lastProgress<180,'ordinary reverse egress made no bounded physical progress');
+   const control=pursuit(s,1,egressStart,[egressStart,goal],{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3,reverse:true});
+   assert(!control.reached,'reverse pursuit ended outside actual goal');
+   egressProof.last={steps:egressSteps,input:control.input,point:[s.game.car.x,s.game.car.y],remaining:left,clearance:clear};
+   if(egressControls.length<8&&egressSteps%60===0)egressControls.push({steps:egressSteps,input:control.input,point:[s.game.car.x,s.game.car.y],remaining:left});
+   s=await step(control.input,1);owned(s,id,body);egressSteps++;
+   const progress=Math.hypot(s.game.car.x-egressStart[0],s.game.car.y-egressStart[1]);assert(progress<=4.75,'ordinary reverse egress exceeded its bounded stop distance');
+   if(progress>best+.1){best=progress;lastProgress=egressSteps;}
+  }
+  for(let n=0;speed(s)>.1&&n<180;n++){s=await step({handbrake:true},1);owned(s,id,body);assert.equal(s.game.car.damage,egressDamage);}
+  assert(speed(s)<.1,'ordinary reverse egress failed to stop');assert(Math.hypot(s.game.car.x-egressStart[0],s.game.car.y-egressStart[1])<=4.75,'reverse braking exceeded bounded egress distance');
+  mark('source-parked-reverse-egress-complete',{...s,parked_egress:{start:egressStart,goal,steps:egressSteps,controls:egressControls,point:[s.game.car.x,s.game.car.y]}});
+ }
+ const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;routes.record=c.recordRoute?.(q.drive_route);break;}}
+ assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y],driveControls=[];let lastProgress=0,best=Infinity;const driveProof={anchor,routes,points:way.points.length,first:way.points.slice(0,4),controls:driveControls,last:null};
+ mark('source-parked-actual-road-plan',{...s,parked_drive:driveProof});
+ while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;best=Infinity;lastProgress=driven;continue;}const count=parkedCruiseSteps(s,id,way.points[segment],control.input,Math.min(6,3600-driven));if(driveControls.length<8&&driven%60<count)driveControls.push({steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],target:way.points[segment]});s=await step(control.input,count);owned(s,id,body);driven+=count;assert(Number.isFinite(s.game.car.damage),'actual driven car damage invalid');const remaining=Math.hypot(s.game.car.x-way.points[segment][0],s.game.car.y-way.points[segment][1]);driveProof.last={steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],segment,remaining};if(remaining<best-.25){best=remaining;lastProgress=driven;}assert(driven-lastProgress<300,'ordinary parked road drive is physically obstructed: '+JSON.stringify({id,segment,point:[s.game.car.x,s.game.car.y],target:way.points[segment],egress:parkedEgress(s,{...s.game.car,id})}));}
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-anchor[0],s.game.car.y-anchor[1])>10);for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);assert(speed(s)<.1);
  for(const view of['third','eye','overhead']){s=await shot('source-parked-owned-'+view,view);owned(s,id,body);if(view==='eye')assert.equal(s.cockpit.refusal,null);}
  await call({op:'pause',value:true});s=await call({op:'status'});const held=ownershipSnapshot(s);await call({op:'gpu_destroy'});s=await ready('source-parked-device-recovery');assert.deepEqual(ownershipSnapshot(s),held);await call({op:'pause',value:false});
@@ -206,7 +307,7 @@ export async function observeParked(c,validator){
  if(probeId){const row=s.parking.live.nearby.find(p=>same(p.id,probeId));assert(row,'R reset lost the untaken actual parked identity');assert.equal(row.damage,probe.damage);}
  assert.equal(s.traffic_take.evictions,evictions);assert.equal(s.progress.money,money);mark('source-parked-same-id-reset-and-save',s);
  await c.saved('hand:1');await c.menuReload('source-parked-foot-menu-reload');
- return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/ordinary reset/menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
+ return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,egress:{steps:egressSteps,start:egressStart,proof:egress,controls:egressControls},drive_controls:driveControls,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/ordinary reset/menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
 }
 // Optional ordinary extension of the same city runner. It observes actual Source
 // cadence and current actors; no placement, timer edit, heat or NPC controls.
