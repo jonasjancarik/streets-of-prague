@@ -3,7 +3,6 @@
 //! publication. No actor, service clock, RNG draw or live scene is touched here.
 use crate::assets::Assets;
 use anyhow::{Context, Result, ensure};
-use sop_core::network::{GraphBudget, GraphMemory};
 use sop_world::{
     MapIndex,
     asset_hash::sha256,
@@ -18,7 +17,6 @@ use std::{
     },
 };
 pub const LINE_READ_LIMIT: usize = 1024 * 1024;
-pub const LINE_STAGING_BYTES: usize = LINE_READ_LIMIT * 32 + 65536;
 pub struct Prepared {
     pub models: Arc<PreparedTrams>,
     pub service: Arc<PreparedService>,
@@ -28,10 +26,10 @@ pub async fn prepare(
     assets: &Assets,
     cache: &Path,
     index: Arc<MapIndex>,
-    budget: &GraphBudget,
-    _line_staging: GraphMemory,
+    cpu:&mut sop_world::tram_service::Preparation,
     cancel: &AtomicBool,
 ) -> Result<Prepared> {
+    ensure!(cpu.bytes()>=sop_world::models::tram_service::PREPARATION_PEAK_BYTES,"tram actual prepaid model decode/current catalogue overlap");
     ensure!(
         !cancel.load(Ordering::Acquire),
         "tram preparation cancelled"
@@ -73,10 +71,16 @@ pub async fn prepare(
         !cancel.load(Ordering::Acquire),
         "tram preparation cancelled"
     );
-    let document = sop_world::timetables::parse_trams(&bytes, Default::default())?;
-    let service = PreparedService::prepare_all(index, &document, &bytes, budget, &|| {
+    // The full192MiB original loan still covers the decoded model. Its exact
+    // retained bytes cannot be borrowed by DOM/route construction. Escaping
+    // immutable Lines split genuine credit; unused phase bytes return to this
+    // SAME loan and stay paid through the original GPU/constructor boundary.
+    let models_bytes=models.retained_bytes()+std::mem::size_of::<Prepared>()+4*std::mem::size_of::<usize>();
+    let mut lines=cpu.split(cpu.bytes().checked_sub(models_bytes).context("tram model/current catalogue cold overlap")?)?;
+    let service = PreparedService::prepare_all_source(index,&bytes,sha256(&bytes),&mut lines,&|| {
         cancel.load(Ordering::Acquire)
     })?;
+    cpu.absorb(lines.into_remaining())?;
     ensure!(
         service.lines.iter().all(
             |line| models

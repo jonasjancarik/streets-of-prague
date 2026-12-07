@@ -82,6 +82,11 @@ impl Outcome {
             .map(|p| p.model.upload_bytes())
             .sum()
     }
+    /// Actual completed images/geometry; excludes acknowledged Queue staging
+    /// and the temporary mip uniform destroyed when the upload finishes.
+    pub fn retained_gpu_bytes(&self)->usize{
+        self.replacements.iter().map(|p|p.model.gpu_bytes()).sum()
+    }
     pub fn retained_bytes(&self) -> usize {
         self.replacements.capacity() * size_of::<Arc<Replacement>>()
             + self.replacements.len() * PAGE_ALLOWANCE

@@ -725,3 +725,58 @@ fn actual_muzeum_retained_rgb_is_lossless_opaque_rgba() {
         1024 + crate::models::landmarks::UPLOAD_SCRATCH_BYTES
     );
 }
+
+#[test]
+fn actual_manes_acknowledged_upload_funds_exact_r193_replacement_without_releasing_current(){
+ use crate::{MapIndex,tile_sources::TileSources,models::landmarks::Prepared,streaming::{Budget,Cache,Demand,TileId}};
+ use std::{sync::Arc,fs};
+ let public=std::env::var("SOP_NATIVE_PUBLIC").unwrap_or_else(|_|std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public").to_string_lossy().into_owned());
+ let map=Arc::new(MapIndex::decode(&fs::read(format!("{public}/data/praha_now/index.json")).unwrap()).unwrap());
+ let sources=TileSources::decode(Some(&fs::read(format!("{public}/data/praha_now/landmarks.json")).unwrap())).unwrap();
+ let entry=sources.all_landmark_entries().unwrap().find(|e|e.name=="manes").unwrap();
+ let raw=fs::read(format!("{public}/data/praha_now/{}",entry.file.as_deref().unwrap())).unwrap();
+ let model=Prepared::survey_with_budget(&map,entry,&raw,64*1024*1024).unwrap();
+ assert_eq!((model.vertices.len(),model.triangles.len()),(394,273));
+ assert_eq!(model.gpu_bytes(),89_494_384);
+ let overlap=model.upload_bytes()-model.gpu_bytes();assert_eq!(overlap,67_108_868);
+ const LIMIT:usize=949_402_044;const PAGE:usize=292_089_740;const EXTERNAL:usize=559_824_720;const CANDIDATE:usize=163_556_600;
+ let mut cache=Cache::<&str>::new(Budget{tiles:1,jobs:1,cpu_bytes:1024,gpu_bytes:LIMIT}).unwrap();
+ cache.reconcile([Demand{tile:TileId(54,60),required:false,cpu_required:false,gpu_requested:true,priority:0}]).unwrap();
+ let old_bill=model.upload_bytes();
+ let other_current=PAGE-old_bill;
+ let old=cache.requests()[0];assert!(cache.finish(old,Ok(("actual accepted World",32))));assert!(cache.reserve_upload(old,old_bill));
+ let external=cache.reserve_temporary_gpu(EXTERNAL+other_current).unwrap();
+ // Before completion/ACK no upload allowance can be used by the candidate.
+ assert!(cache.reserve_temporary_gpu(CANDIDATE).is_none());assert_eq!(cache.resident(old.tile).unwrap().gpu_bytes,old_bill);
+ // The production renderer proves every RGB/mip ACK, dropped upload owner,
+ // exact World/ticket/ordinal and retained actual GPU sizes before this call.
+ assert!(cache.coarse_ready(old,old_bill-overlap));
+ let mut claim=cache.reserve_temporary_gpu(CANDIDATE).unwrap();
+ assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,1_039_852);
+ let replacement=cache.begin_replacement(old,0).unwrap();let next=replacement.next();
+ let mut cpu=cache.reserve_temporary_cpu(256).unwrap();
+ assert!(cache.add_fine_gpu_from_claim(old,CANDIDATE,&mut claim));assert_eq!(claim.bytes(),0);
+ assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,1_039_852);
+ let mut charged=CANDIDATE;let retained=CANDIDATE-overlap;
+ assert!(cache.release_fine_gpu_bytes(old,charged-retained));charged=retained;
+ // A second settlement is a no-op; cancellation refunds only this genuine
+ // retained candidate. An unrelated generation cannot release the old owner.
+ assert_eq!(charged-retained,0);assert!(!cache.release_fine_gpu_bytes(next,1));
+ let retired=cache.retire_fine_gpu_bytes(old,charged).unwrap();
+ assert_eq!(retired.bytes(),retained);assert_eq!(cache.resident(old.tile).unwrap().gpu_bytes,old_bill-overlap);
+ assert!(cache.cancel_replacement(&replacement));drop(cpu);
+ assert!(cache.reserve_temporary_gpu(CANDIDATE).is_none(),"cancelled submitted candidate remains Queue-owned");
+ drop(retired);assert!(cache.reserve_temporary_gpu(CANDIDATE).is_some());
+ assert_eq!(cache.resident(old.tile).unwrap().payload,Some("actual accepted World"));
+ let again=cache.begin_replacement(old,0).unwrap();
+ cpu=cache.reserve_temporary_cpu(256).unwrap();
+ assert!(cache.add_fine_gpu_bytes(old,CANDIDATE));
+ assert!(cache.release_fine_gpu_bytes(old,overlap));
+ let old_frame=cache.prepare_reserved_replacement(&again,40,retained,&mut cpu).unwrap().publish_retiring_gpu("actual replacement World");
+ assert_eq!(cache.resident(old.tile).unwrap().ticket,again.next());assert_eq!(cache.resident(old.tile).unwrap().gpu_bytes,retained);
+ assert_eq!(old_frame.bytes(),old_bill-overlap);
+ assert!(!cache.release_fine_gpu_bytes(old,1),"retired old generation cannot refund the new image");
+ assert!(!cache.cancel_replacement(&again));drop(cpu);drop(old_frame);
+ drop(external);
+ println!("retained={} upload={} overlap={} exact replacement={} spare={}",model.gpu_bytes(),model.upload_bytes(),overlap,CANDIDATE,1_039_852);
+}

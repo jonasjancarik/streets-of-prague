@@ -1279,7 +1279,9 @@ impl Streaming {
                     tile.chunks.len(),
                     tile.facade_chunks.len(),
                 )?;
-                self.cache.coarse_ready(ticket, total);
+                let retained=view_distance::page_retained_gpu_bytes(tile,renderer);
+                anyhow::ensure!(renderer.acknowledged_landmark_gpu_bytes(ticket,&tile.world)?==tile.world.landmarks.retained_gpu_bytes(),"completed landmark retained invoice changed");
+                anyhow::ensure!(self.cache.coarse_ready(ticket, retained),"completed Source page GPU publication lost exact ticket");
                 self.uploads.remove(&ticket);
             }
             if bytes_left == 0 {

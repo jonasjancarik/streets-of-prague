@@ -102,6 +102,7 @@ mod police_air;
 mod police_people;
 mod metro;
 mod buses;
+mod tram_catalogue;
 pub use job::{SourceJob,SourceResult};
 use job::{Work,Finished,Key};
 fn check_shell(tile:&PreparedTile,index:&Arc<MapIndex>)->Result<()>{
@@ -338,6 +339,7 @@ pub(crate) struct State {
     pub(crate) metro:Option<Box<crate::metro::State>>,
     metro_error:Option<String>,
     pub(crate) buses:buses::BusJobs,
+    tram_catalogue:tram_catalogue::Catalogue,
     pub(crate) arrival_request:Option<arrival::Request>,
     pub(crate) arrival:Option<Box<arrival::Candidate>>,
     pub(crate) arrival_error:Option<String>,
@@ -433,6 +435,7 @@ impl State {
             // uniform image (the atlas itself is in the material GPU charge).
             + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES+crate::post::CPU_BYTES } else { 0 }
             + crate::host::frame::CPU_BYTES
+            + std::mem::size_of::<tram_catalogue::Catalogue>()
             + METADATA
             + std::mem::size_of::<Option<Arc<support::Order>>>()
             + std::mem::size_of::<[f64;2]>() // accepted start retained by this Source owner
@@ -507,7 +510,7 @@ impl State {
                 restore_target: None,
                 restore_parked: None,
                 materials_requested:materials,material:None,material_assets:None,material_decodes:0,job_preemptions:0,upload_preemptions:0,preempting:None,credit_pending:None,material_gpu:None,material_shadow:None,relief_gpu,
-                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,recovery:Default::default(),recovery_prefix:None,recovery_arrival:None,recovery_rows:std::array::from_fn(|_|String::with_capacity(128)),metro:None,metro_error:None,buses:Default::default(),arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
+                presentation_gpu:None,weather:Box::default(),roofs:Default::default(),grounds:None,weather_grounds:None,volume_interest:None,traffic:None,density:None,density_error:None,recovery:Default::default(),recovery_prefix:None,recovery_arrival:None,recovery_rows:std::array::from_fn(|_|String::with_capacity(128)),metro:None,metro_error:None,buses:Default::default(),tram_catalogue:Default::default(),arrival_request:None,arrival:None,arrival_error:None,arrival_credit:None,weather_requested:false,
             },
             mvp,
         ))
@@ -1015,11 +1018,11 @@ impl State {
             // The single slot holds an optional (view) build while a required
             // tile is queued: cancel it once; its result is acknowledged and
             // requeued by `finish`, and the required tile is admitted first.
-            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()&&!r.cpu_required()),Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Bus(_)=>false,Key::Metro(k)=>matches!(k.purpose,crate::metro::Purpose::Assets|crate::metro::Purpose::Network|crate::metro::Purpose::Print),Key::Roof(_)|Key::WeatherGround(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>true};
+            let optional=match ticket{Key::Page(t)=>self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&!r.required()&&!r.cpu_required()),Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Bus(_)=>false,Key::Metro(k)=>matches!(k.purpose,crate::metro::Purpose::Assets|crate::metro::Purpose::Network|crate::metro::Purpose::Print),Key::TramCatalogue(_)|Key::Roof(_)|Key::WeatherGround(_)=>true,Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>true};
             let required_queued=self.cache.residents().any(|r|(r.required()||r.cpu_required())&&r.readiness==Readiness::Queued);
             if optional&&required_queued&&!c.flag.load(Ordering::Acquire)&&!matches!(ticket,Key::Page(t) if self.preempting==Some(*t)){
                 c.stop();
-                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Metro(_)|Key::Bus(_)|Key::Roof(_)|Key::WeatherGround(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>None};
+                self.preempting=match ticket{Key::Page(t)=>Some(*t),Key::PoliceAir(_)|Key::PolicePeople(_)|Key::Metro(_)|Key::Bus(_)|Key::TramCatalogue(_)|Key::Roof(_)|Key::WeatherGround(_)|Key::TrafficGround(_)|Key::TrafficMetadata(_)|Key::Footfall(_)=>None};
                 self.job_preemptions+=1;
             }
             return Ok(None);
@@ -1128,6 +1131,9 @@ impl State {
         if selected.is_none()&&let Some(renderer)=renderer&&let Some((key,permit,work))=self.metro_job(renderer)?{
             selected=Some((Key::Metro(key),permit,Work::Metro(Box::new(work))));
         }
+        if selected.is_none()&&let Some((key,permit,work))=self.tram_catalogue_job()?{
+            selected=Some((Key::TramCatalogue(key),permit,Work::TramCatalogue(Box::new(work))));
+        }
         if selected.is_none()&&self.weather_requested&&!hold_optional
             &&let Some(key)=self.roofs.next(&self.index,&self.sources,&self.cache)?{
                 if let Some(permit)=self.roof_worker_credit()?{selected=Some((Key::Roof(key),permit,Work::Roof));}
@@ -1195,6 +1201,10 @@ impl State {
         if let Key::Bus(key)=ticket{
             let result=result.and_then(|purpose|match purpose{Finished::Bus(value)=>Ok(value),_=>anyhow::bail!("bus worker returned another purpose")});
             self.finish_bus(key,result,permit,cancelled,renderer)?;drop(scope);return Ok(());
+        }
+        if let Key::TramCatalogue(key)=ticket{
+            let result=result.and_then(|purpose|match purpose{Finished::TramCatalogue(value)=>Ok(value),_=>anyhow::bail!("tram catalogue worker returned another purpose")});
+            self.finish_tram_catalogue(key,result,cancelled)?;drop(permit);drop(scope);return Ok(());
         }
         if let Key::Metro(key)=ticket{
             let result=result.and_then(|purpose|match purpose{Finished::Metro(value)=>Ok(value),_=>anyhow::bail!("Metro worker returned another purpose")});
@@ -1265,6 +1275,7 @@ impl State {
             Ok(Finished::Footfall(field))=>{drop(field);drop(permit);anyhow::bail!("page worker returned map Footfall");}
             Ok(Finished::Bus(value))=>{drop(value);drop(permit);anyhow::bail!("page worker returned scheduled bus purpose");}
             Ok(Finished::Metro(value))=>{drop(value);drop(permit);anyhow::bail!("page worker returned Metro purpose");}
+            Ok(Finished::TramCatalogue(value))=>{drop(value);drop(permit);anyhow::bail!("page worker returned tram catalogue purpose");}
             Ok(Finished::TrafficMetadata(metadata))=>{drop(metadata);drop(permit);anyhow::bail!("page worker returned traffic metadata");}
             Ok(Finished::TrafficGround{world,..})=>{drop(world);drop(permit);anyhow::bail!("page worker returned traffic ground");}
             Ok(Finished::WeatherGround{projection,..})=>{drop(projection);drop(permit);anyhow::bail!("page worker returned weather projection");}
@@ -1589,6 +1600,7 @@ impl State {
             }
             status["traffic"]["starter_body"]=city.stock.id().and_then(|id|self.physics.as_ref()?.owner.as_ref()?.motion.vehicle(id)).map(|v|serde_json::json!({"id":v.id(),"x":v.car.x,"y":v.car.y,"h":v.car.h,"source_startup":v.is_source_startup_bike(),"kind":"bike"})).into();
         }
+        status["tram_catalogue_preparation"]=self.tram_catalogue_status();
         status["scheduled_buses"]=serde_json::json!({"owner":self.traffic.as_ref().and_then(|c|c.buses.as_ref().map(|b|b.status(&c.runtime.traffic))),"pending":self.buses.pending,"error":self.buses.error,"caption_queue":self.buses.caption_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"bank_cpu":self.buses.bank.as_ref().map_or(0,|b|b.cpu.bytes()),"bank_gpu":self.buses.bank.as_ref().and_then(|b|b.picture.as_ref()).map_or(0,|p|p.gpu.bytes())});
         status["metro"]=serde_json::json!({"owner":self.metro.as_ref().map(|m|m.status()),"error":self.metro_error});
         status["footfall"]=serde_json::json!({"ready":self.density.is_some(),"owner":self.density.as_ref().map(footfall::Prepared::status),"error":self.density_error,"cold_bytes":footfall::COLD_BYTES});
@@ -1626,7 +1638,7 @@ impl State {
             ("police_wrappers",self.traffic.as_ref().map_or(0,|t|t.wanted.wrapper_cpu_bytes())),
             ("police_air_picture",self.police_air_cpu.as_ref().map_or(0,TemporaryCpu::bytes)),
             ("traffic_graph",self.traffic.as_ref().map_or(0,|t|t.graph_bytes())),
-            ("source_metro",self.metro.as_ref().map_or(0,|m|m.bytes()+m.extra_graph_bytes(self.traffic.as_ref().map(|c|&c.graph)))),("scheduled_bus_cache",self.bus_cpu_bytes()),
+            ("source_metro",self.metro.as_ref().map_or(0,|m|m.bytes()+m.extra_graph_bytes(self.traffic.as_ref().map(|c|&c.graph)))),("scheduled_bus_cache",self.bus_cpu_bytes()),("tram_catalogue",self.tram_catalogue_bytes()),
             ("source_footfall",self.density.as_ref().map_or(0,footfall::Prepared::bytes)),
             ("arrival_candidate",self.arrival.as_ref().map_or(0,|a|a.cpu_bytes())+self.arrival_request.as_ref().map_or(0,|r|r.loan.bytes())),
             ("imported_scene_inputs",self.arrival_credit.as_ref().map_or(0,TemporaryCpu::bytes)),

@@ -35,9 +35,7 @@ pub struct Work {
     key: JobKey,
     cancel: Arc<AtomicBool>,
     index: Arc<MapIndex>,
-    budget: GraphBudget,
-    graph: GraphMemory,
-    cpu: TemporaryCpu,
+    cpu: sop_world::tram_service::Preparation,
 }
 impl Work {
     pub fn run(
@@ -50,6 +48,7 @@ impl Work {
         let key = self.key.clone();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             handle.block_on(async move {
+                let mut cpu=self.cpu;
                 let data = assets::Assets::new(&data)?;
                 let assets = assets::Assets::new(&assets)?;
                 crate::native_tram_assets::prepare(
@@ -57,12 +56,11 @@ impl Work {
                     &assets,
                     &cache,
                     self.index,
-                    &self.budget,
-                    self.graph,
+                    &mut cpu,
                     &self.cancel,
                 )
                 .await
-                .map(|p| (p, self.cpu))
+                .map(|p| (p, cpu.into_remaining()))
             })
         }))
         .map_err(|_| "tram preparation worker panicked".to_owned())
@@ -212,13 +210,6 @@ impl State {
         if self.prepared.is_some() || self.pending.is_some() || self.error.is_some() {
             return Ok(None);
         }
-        let graph = match budget.reserve_memory(native_tram_assets::LINE_STAGING_BYTES) {
-            Ok(v) => v,
-            Err(_) => {
-                self.hold = Some("graph_budget");
-                return Ok(None);
-            }
-        };
         let Some(cpu) =
             cache.reserve_temporary_cpu(sop_world::models::tram_service::PREPARATION_PEAK_BYTES)
         else {
@@ -244,9 +235,7 @@ impl State {
             key,
             cancel,
             index: index.clone(),
-            budget: budget.clone(),
-            graph,
-            cpu,
+            cpu:sop_world::tram_service::Preparation::new(cache,cpu)?,
         }))
     }
     pub fn complete(&mut self, done: Completed, index: Option<&Arc<MapIndex>>, epoch: u32) {
@@ -913,7 +902,7 @@ impl App {
         let Some(prepared) = &self.tram_service.prepared else {
             return Ok(());
         };
-        if !prepared.service.owns_map(stream.index()) {
+        if !prepared.service.owns_map(stream.index())||!prepared.service.cache_owned_by(&stream.cache) {
             return Ok(());
         }
         let Some(gpu) = &mut self.gpu else {
@@ -991,7 +980,7 @@ impl App {
             self.tram_service.hold = None;
         }
         if !self.tram_service.cpu_compact {
-            let retained=prepared.retained_bytes()?
+            let retained=prepared.retained_bytes()?.checked_sub(prepared.service.cache_owned_bytes()).context("tram separately paid catalogue invoice")?
                     + self
                         .tram_service
                         .owner
@@ -1022,7 +1011,7 @@ impl App {
                 .zip(self.tram_service.prepared.as_ref())
                 .zip(self.gpu.as_ref())
                 .is_some_and(|((stream, p), gpu)| {
-                    p.service.owns_map(stream.index())
+                    p.service.owns_map(stream.index())&&p.service.cache_owned_by(&stream.cache)
                         && self.tram_service.error.is_none()
                         && gpu.renderer.trams_admission(&p.models).is_ok()
                 })

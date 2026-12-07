@@ -131,7 +131,7 @@ impl Streaming {
         }
         // A Scene replacement may be independent of the forward/gameplay flag.
         // Its old render page remains protected through the candidate transaction.
-        if let Some(candidate)=self.upgrades.required_render(&self.cache,renderer,self.ground_spacing,self.roof_clutter)
+        if let Some(candidate)=self.upgrades.required_render(&self.cache,renderer,self.ground_spacing,self.roof_clutter,|id|self.required_gpu.tiles.contains(id))
             &&candidate.render{out.add(candidate.ticket.tile)?;}
         let mut view_tiles = ViewTiles::default();
         for view in [self.view_distance.current, self.view_distance.candidate]
@@ -289,7 +289,7 @@ impl Streaming {
                     continue;
                 }
             }
-            let bytes = view_distance::page_gpu_bytes(tile, renderer);
+            let bytes = if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){view_distance::page_retained_gpu_bytes(tile,renderer)}else{view_distance::page_gpu_bytes(tile, renderer)};
             total = total
                 .checked_add(bytes.max(r.gpu_bytes))
                 .context("complete render union byte overflow")?;
@@ -299,7 +299,7 @@ impl Streaming {
             complete &= matches!(r.readiness, Readiness::Coarse | Readiness::Fine);
         }
         let base_complete=complete&&unknown==0;
-        let candidate=self.upgrades.required_render(&self.cache,renderer,self.ground_spacing,self.roof_clutter);
+        let candidate=self.upgrades.required_render(&self.cache,renderer,self.ground_spacing,self.roof_clutter,|id|tiles.contains(id));
         if let Some(candidate)=candidate{
             if let Some(bytes)=candidate.bytes{
                 if !candidate.charged{
@@ -330,7 +330,7 @@ impl Streaming {
         } else if scene_cpu_pending{
             Some("required Scene source/cook preparation")
         } else if candidate.is_some(){
-            Some("required Scene replacement upload/publication")
+            Some("required page replacement upload/publication")
         } else if !self.required_gpu.complete {
             Some("required render packet upload")
         } else {

@@ -498,6 +498,25 @@ impl crate::Renderer {
         );
         Ok(())
     }
+    /// Every RGB/mip submission has synchronously acknowledged in advance().
+    /// A complete upload has dropped its scratch/mip uniform. This proof is
+    /// tied to THIS device, exact ticket, World and replacement ordinal.
+    pub fn acknowledged_landmark_gpu_bytes(&self,ticket:Ticket,world:&Arc<World>)->Result<usize>{
+        self.poll_device_loss()?;
+        let page=self.pages.get(&ticket).context("landmark retained invoice page absent")?;
+        ensure!(page.landmark_world.as_ref().is_some_and(|p|p.ptr_eq(&Arc::downgrade(world)))
+            &&page.landmark_expected==Some(world.landmarks.replacements.len())
+            &&page.landmarks.len()==world.landmarks.replacements.len(),"landmark retained invoice owner/count");
+        let mut bytes=0usize;
+        for (gpu,source) in page.landmarks.iter().zip(&world.landmarks.replacements){
+            gpu.check()?;
+            ensure!(gpu.ticket==ticket&&gpu.world.ptr_eq(&Arc::downgrade(world))
+                &&gpu.source.ptr_eq(&Arc::downgrade(source)),"landmark retained invoice exact source");
+            ensure!(gpu.bytes()==source.model.gpu_bytes() as u64,"landmark actual retained buffer/atlas invoice");
+            bytes=bytes.checked_add(usize::try_from(gpu.bytes())?).context("landmark retained GPU sum")?;
+        }
+        Ok(bytes)
+    }
     /// Resume one private model. Native advances its part only after true.
     pub fn upload_landmark_model_bounded(
         &mut self,

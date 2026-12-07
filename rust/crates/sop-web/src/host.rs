@@ -212,6 +212,11 @@ impl WebGame {
         if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}
         self.source.as_mut().map_or(Ok(None),|s|s.job(hold,self.gpu.as_ref().map(|g|&g.renderer))).map_err(js_error)
     }
+    /// Preparation port for the later scheduled-Tram host. This requests only
+    /// immutable definitions; it neither enables nor claims a runnable tram.
+    pub fn source_tram_catalogue_prepare(&mut self)->Result<bool,JsValue>{
+        self.source.as_mut().ok_or_else(||js_error("actual Source profile absent"))?.request_tram_catalogue().map_err(js_error)
+    }
     pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
         self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).map_err(js_error)?;
         if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}Ok(())
