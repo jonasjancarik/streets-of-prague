@@ -31,7 +31,25 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R188
+## Current critical path and owners, R189
+
+1. Main integrates whole canopy3c188, support recipe7e2fa and Native lifetime470714.
+   Exact combined Native/Wasm strict and focused actual-data/ownership cases pass.
+   Run no-Physics strict and one Native/Wasm production pair; reuse the identical
+   worker gates and R187 lamp-placement case without another Native unit graph.
+   Serialize actual drive/reset/menu/fresh, manual Quality and176 bus acceptance.
+2. ground_cold owns actual Source tile lifetime/retired Traffic and surviving
+   collider support through the complete Native lifecycle. Whole fix is integrated;
+   remain on call for real failures, preserving genuine sleeping/taken owners.
+3. lighting_recovery's whole standing-picture/Queue acknowledgement and rollback
+   fix is integrated. It owns actual UI incidents and the separate complete live
+   Auto follow-on in its fixed slot; Auto remains private/unqualified and does not
+   delay the critical candidate. Shared builders remain single implementations.
+4. bus_recovery's actual Collector-census GeneratedWithin support fix is integrated;
+   actual50_60/fullGenerated ordered geometry/cook and restore proof passes. It is
+   returned/on call for actual176 runtime acceptance, not a live broad Wasm lane.
+
+## Previous critical path and owners, R188
 
 1. Main reviews complete returns and builds one compatible Native/Wasm pair.
    Reuse R187's executed genuine lamp-placement CPU case and unchanged accepted

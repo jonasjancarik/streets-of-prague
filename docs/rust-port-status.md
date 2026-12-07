@@ -1,5 +1,82 @@
 # Rust engine port: remaining-stage ledger
 
+## R189 current blockers after the combined R188 device checks
+
+R188 sourceb50657802 reuses the worker's exact combined strict gates and passes
+no-Physics42.938s, Native production266.632s and Wasm production165.969s. Frozen
+Native8b6ae02d and hostedWasm60450e43 remain immutable. No Native unit graph was
+rebuilt; the R187 genuine lamp-placement1PASS evidence is unchanged and reused.
+
+Native1796670157993-33284 runs240.443s, clearing prior sign admission. It reaches
+owned driving, three cab views, Source save, GPU recovery and genuine Scene3 reset.
+At16 new-scene steps,70_51g271's17459204B collider cannot install beside194795864B
+under the201326592B shape limit. Required pages are ready and faults clear. The
+world owner found a concrete Source-lifetime cycle: CPU-retained parking homes
+never become stale because their own still-tile-associated physical parked cars
+pin that CPU World. Source tile onDrop retires those mode=loose cars outside its
+camera keep; genuinely taken cars already unlink and survive. The complete fix
+must separate semantic parking keep from collision CPU retention and reuse the
+acknowledged same-ID picture/lease retirement transaction. No actor, support or
+collider feature is cut; genuine surviving owners keep their required support.
+No arbitrary cap increase is accepted. A focused real Scene/parked-lease case
+executes1PASS1.450s, rejecting unacknowledged/foreign/wrong-epoch retirement,
+removing the retired full ID/body/pin and keeping a sleeping survivor supported.
+The final semantic-camera keep proof and whole Native wiring remain under check.
+The immutable failure also contains exact Recycled(JamOrDistance) witnesses for
+all34 old R2 Traffic IDs absent from current Traffic/Motion. Their existing
+full-ID retirement predicate can run before admission, without an absence-only
+shortcut. The actual record-arena case passes with19537236B below19922944B;
+new Scene inline metadata is214352B and the browser's fixed19MiB charge is
+unchanged. Its producer/lending proof therefore needs no duplicate execution.
+Whole4707149f3 is integrated as38e05840c, reconciled onto the complete e7f3 batch.
+Source semantic keep/no-respawn, witnessed Traffic retirement, exact full-ID
+survivor support and the acknowledged pre-admission gate are wired together.
+Native53.075s/Wasm41.763s strict and Native test metadata80.857s pass. Source keep,
+real parked/sleeping-survivor and record-arena cases execute1PASS each; their
+commands take52.674s/22.717s/0.019s including the first two compilation wrappers.
+The new Native generation assertion is declared, not executed; no Native unit
+code generation or GPU run is implied. Main now builds one compatible production
+pair and reuses these identical combined gates and unchanged R187 evidence.
+
+Manual1796670477712-14040 runs7.723s, clearing the cold AA census failure. High→
+Medium then encounters a stale canopy picture: roof/clutter replacement changes
+World Arc identities while the retained-canvas path skips the ordinary paid
+standing producer. All9 sources/model bank are ready and required_missing0.
+The Quality owner connects that producer for desired and rollback recipes before
+unfreezing. The existing actual weak-owner case is extended; observers stay strict.
+Whole3c1888afb is integrated as28a01ee7b, including existing-bank flush/real Queue
+acknowledgement before publication and rollback. Uncertain writes retire the
+actual device before any retry/refund. Native Clippy13.650s/Wasm7.120s pass; the
+existing actual2_1 replacement/rollback/weak-owner case executes1PASS0.210s after
+5.410s warm Render code generation. No Native unit graph or new observer is added;
+actual all-tier UI acceptance remains open for the combined R189 candidate.
+Complete live Auto work is checkpointed privately as7c40cd696, unfinished/disabled.
+
+Browser1796670524806-14204 runs159.741s, clearing the former view-time fatal,
+then stops at genuine Source readiness before boarding: actual traffic Scene
+support needs50_60g11. Scene4677/frame442 retains1 accepted and11 owed world ticks;
+graphics are ready and no renderer fault occurs. The gameplay owner is checking
+the actual cold CPU producer/lending boundary before changes; full176 ride,
+fare46, same-body/save/recovery and browser tram/AA remain unqualified.
+Whole7e2fa262 is integrated ase7f3d187d. Only GeneratedWithin's historical64MiB
+IR category changes to the Collector's already-enforced32MiB complete peak,
+giving a208MiB minimum; other recipes and runtime phase guards are unchanged.
+Actual50_60 prepares with231009145B, yielding19029759B packet,89753503B cook peak
+and38358727B retained output, below172152681B unborrowed credit. Complete ordered
+render/IR matches full Generated; real cancellation and restoration before an
+epoch-checked stopped Scene install pass. The captured other-page/actor ledger
+is replayed honestly, not a reconstruction of the entire4677-step runtime.
+Three focused CPU cases5.010s and Native62.712s/Wasm38.988s strict pass. Native
+survivor metadata remains subject to its existing fixed19MiB record-arena guard;
+unchanged producer/lending evidence is reused when that bound still fits.
+
+All three GPU runs are closed. Main integrates whole owner fixes and batches the
+next candidate; failed receipts, accepted bounded behavior and all remaining plan
+scope remain explicit. Native fixed-step receipts record2109 accepted steps and
+1588 compact owned-drive replies across the run; their post-reset scene counter
+is16, not the cumulative simulated duration. These are correctness timings,
+not clean FPS or performance comparisons.
+
 ## R188 affected playable fixes; R187 results retained
 
 R187 sourceeb27125ff passes Native27.639s/no-Physics25.992s/Wasm34.281s,
