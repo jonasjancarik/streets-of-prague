@@ -578,17 +578,27 @@ impl World {
             if coordinates{top_coordinates.push(uv);}
             Ok(())
         })?;
+        // Both independently admitted contributor streams have4096 entries.
+        // Native may use their full sum inside the EXISTING8192-footprint mask;
+        // Shared retains its historical combined4096 admission. No geometry is
+        // merged, filtered or reordered, and fixed below pays actual capacity.
+        let upper_limit=match profile{
+            crate::ground_work::Profile::Shared=>4096,
+            #[cfg(not(target_arch="wasm32"))]
+            crate::ground_work::Profile::NativeFullCityCache49=>8192,
+        };
+        ensure!(stairs.len()<=4096&&tops.len()<=4096,"R1 upper contributor limit");
         let mut upper = Vec::new();
         for &t in stairs.iter().chain(&tops) {
-            ensure!(upper.len() < 4096, "R1 upper footprint limit");
+            ensure!(upper.len() < upper_limit, "R1 upper footprint limit; stairs={},kerbs={},limit={upper_limit}",stairs.len(),tops.len());
             push(&mut upper, t)?;
         }
         // Only immutable contributor polygons/upper triangles are cached. The
         // bounds of each freshly draped input stay below, per surface. Default
         // uses the same conservative cache as physical-only/quality traversal.
         let cached_bounds={
-            let bytes=ground_render::Bounds::bytes(ordered.len(),upper.len())?;let _=picture.remaining(bytes)?;
-            let cache=ground_render::Bounds::prepare(ordered.iter().map(|(_,p)|*p),&upper,work_limit-work,cancel)?;
+            let bytes=ground_render::Bounds::bytes(ordered.len(),upper.len(),profile)?;let _=picture.remaining(bytes)?;
+            let cache=ground_render::Bounds::prepare(ordered.iter().map(|(_,p)|*p),&upper,work_limit-work,cancel,profile)?;
             work=work.checked_add(cache.work).context("ground immutable bounds preparation work")?;Some(cache)
         };
         let (mut terrain_mask, scans) = coverage_prepared(
@@ -828,7 +838,7 @@ mod coverage_tests {
                 "same actual f64 positions, heights, winding and sequence"
             );
             let polys=contributors().collect::<Vec<_>>();
-            let cache=ground_render::Bounds::prepare(polys.iter().copied(),&[],100_000_000,None).unwrap();
+            let cache=ground_render::Bounds::prepare(polys.iter().copied(),&[],100_000_000,None,crate::ground_work::Profile::Shared).unwrap();
             let(mut cached,_)=coverage_prepared(polys.iter().enumerate().map(|(i,p)|(*p,Some(cache.polys[i]))),&[],Some(&cache.extra),None,100_000_000-cache.work,Some(bounds),crate::ground_work::Profile::Shared).unwrap();
             let mut cached_faces=Vec::new();cached.clip_source(&input,|t|push(&mut cached_faces,t)).unwrap();
             assert_eq!(b,cached_faces,"immutable bounds cache keeps exact Source mask output/order");

@@ -406,3 +406,59 @@ fn actual_source_resident_donor_reclaim_preserves_support_and_reacquires() -> Re
     println!("actual resident2_2 refunded={donor_bytes},resident1_2 refunded={needed_bytes},cold={COLD},ready/height/revision unchanged; needed/aliased retained, retirement reacquired");
     Ok(())
 }
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+#[ignore = "requires SOP_NATIVE_DATA pointing at genuine full Prague data"]
+fn actual_native_55_41_keeps_both_upper_contributors_in_same_paid_mask() -> Result<()> {
+    use sop_world::ground_work::Profile;
+    let files=Files(PathBuf::from(std::env::var("SOP_NATIVE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);
+    let id=TileId(55,41);
+    let bytes=|profile|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?.with_ground_work(profile);ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
+    let shared=bytes(Profile::Shared)?.build_r1(index.clone(),Some(sources.clone()),None,||false).err().context("Shared must retain historical upper4096 refusal")?;
+    assert!(format!("{shared:#}").contains("R1 upper footprint limit"));
+    println!("actual55_41 unchanged Shared refusal: {shared:#}");
+    let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
+    let mut loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("same existing384MiB worker")?;
+    let a=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||false)?;
+    loan.shrink_to(a.cpu_budget_bytes)?;
+    let mut second=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("second independent full worker")?;
+    let b=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||false)?;
+    second.shrink_to(b.cpu_budget_bytes)?;
+    let pa=a.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual full physics")?;
+    let pb=b.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual repeated physics")?;
+    assert!(pa.same_geometry(pb),"all ordered f64 Source vertices/indices and physical families must match");
+    assert_eq!(a.source_digest,b.source_digest);assert_eq!(a.cpu_budget_bytes,b.cpu_budget_bytes);
+    assert_eq!(a.chunks.len(),b.chunks.len());
+    for (a,b) in a.chunks.iter().zip(b.chunks.iter()){
+        assert_eq!(bytemuck::cast_slice::<_,u8>(&a.vertices),bytemuck::cast_slice::<_,u8>(&b.vertices));assert_eq!(a.indices,b.indices);
+        assert_eq!((a.bounds,a.double_sided,a.visibility,a.material,a.role),(b.bounds,b.double_sided,b.visibility,b.material,b.role));
+    }
+    drop(b);drop(second);
+    let mut donor_loan=cache.reserve_temporary_cpu(WorkerBudget::SourceGround.bytes()).context("same full Source donor worker")?;
+    let donor=bytes(Profile::NativeFullCityCache49)?.with_source_ground().with_worker_budget(WorkerBudget::SourceGround)
+        .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,false,||false)?;
+    donor_loan.shrink_to(donor.cpu_budget_bytes)?;
+    assert_eq!(a.source_digest,donor.source_digest);
+    assert_eq!(a.world.landmark_base_grid_digest(),donor.world.landmark_base_grid_digest());
+    assert_eq!((a.world.terrain_triangles,a.world.surface_triangles,a.world.step_triangles),(donor.world.terrain_triangles,donor.world.surface_triangles,donor.world.step_triangles));
+    let bounds=index.tile_bounds(id).context("actual55_41 bounds")?;
+    for row in 0..=16{for col in 0..=16{
+        let x=bounds[0]+(bounds[2]-bounds[0])*col as f64/16.;let y=bounds[1]+(bounds[3]-bounds[1])*row as f64/16.;
+        assert_eq!(a.world.ground(x,y).to_bits(),donor.world.ground(x,y).to_bits());
+        assert_eq!(a.world.rooftop_owned(x,y).to_bits(),donor.world.rooftop_owned(x,y).to_bits());assert_eq!(a.world.water_at(x,y),donor.world.water_at(x,y));
+        assert_eq!(a.world.cell_at(x,y,0,0.),donor.world.cell_at(x,y,0,0.));
+    }}
+    let cancelled_loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("same cancellable worker")?;
+    let calls=std::cell::Cell::new(0usize);
+    let cancel=||{calls.set(calls.get()+1);calls.get()>500};
+    assert!(bytes(Profile::NativeFullCityCache49)?.build_r1(index,Some(sources),None,cancel).is_err());
+    assert!(calls.get()>500);assert_eq!(cache.counts().cpu_bytes,loan.bytes()+donor_loan.bytes()+cancelled_loan.bytes());
+    drop(cancelled_loan);
+    let retained=a.cpu_budget_bytes;assert_eq!(cache.counts().cpu_bytes,retained+donor_loan.bytes());
+    println!("actual55_41: Source physics={:?},chunks={},retained={}B,worker={}B,cancel_callbacks={}",pa.stats(),a.chunks.len(),retained,WorkerBudget::Maximum.bytes(),calls.get());
+    drop(donor);drop(donor_loan);drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);
+    Ok(())
+}
