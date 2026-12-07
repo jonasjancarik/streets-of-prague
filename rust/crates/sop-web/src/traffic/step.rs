@@ -123,6 +123,7 @@ impl City {
         }
         if self.pending.is_none()&&self.control.is_none()&&let Some(bus)=self.buses.as_mut(){
             self.runtime.traffic.set_bus_passenger(Some(&bus.owner.ride))?;
+            self.people.set_bus_passenger(bus.owner.ride.vehicle);
             bus.owner.prepare_navigation(&mut self.runtime.traffic,&self.roads,&self.coverage,1./60.)?;
             if self.runtime.traffic.bus_selection_due(1./60.){
                 let edges=self.roads.candidates(&self.coverage,self.at)?;
@@ -365,7 +366,7 @@ impl City {
             if !self.pending.as_ref().unwrap().police{
                 if let Some(police)=self.wanted.police_mut(){
                     let owner=physics.owner.as_mut().context("same Police Source owner")?;
-                    if !police.update(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,renderer,world,scope,road,progress,random,audio,recovery)?{
+                    if !police.update(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.bridge,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,&mvp.avatar,&assets.cycles.figures,renderer,world,scope,road,progress,random,audio,recovery,self.buses.as_deref_mut())?{
                         self.wait=Some("actual_source_police");return Ok(false);
                     }
                 }
@@ -417,7 +418,7 @@ impl City {
                 &mut ready,
             )?;
             let receipt = deferred.receipt();
-            drop(frame);
+
             if let Some(bus)=self.buses.as_mut(){
                 bus.owner.remember_runs(&self.runtime.traffic);
                 crate::native_bus_passenger::follow_seat(&bus.owner,&self.runtime.traffic,bodies.game_mut(),world)?;

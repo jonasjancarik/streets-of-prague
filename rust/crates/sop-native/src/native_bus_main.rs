@@ -8,114 +8,17 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-/// A synchronous Source leaveBus query, sealed to the actual live run. The
-/// selected landing is never replaced by a guessed safe point during death.
-pub(crate) enum RecoveryLanding {
-    Inactive,
-    Preparing([f64;2]),
-    Ready(PreparedRecoveryLanding),
-}
-pub(crate) struct PreparedRecoveryLanding {
-    epoch:u32,
-    landing:native_buses::Landing,
-    heading:f64,
-}
-impl PreparedRecoveryLanding{pub(crate) fn point(&self)->[f64;2]{self.landing.point}}
+// Compatibility ports retain the existing Native host API and reset boundary.
+pub(crate) use crate::native_bus_passenger::{RecoveryLanding,PreparedRecoveryLanding};
 impl State {
-    pub(crate) fn recovery_landing(
-        &self,
-        traffic: &native_traffic::NativeTraffic,
-        motion: &native_motion::NativeMotion,
-        world: &impl Ground,
-        run: bool,
-    ) -> Result<RecoveryLanding> {
-        let Some(owner) = self.owner.as_ref().filter(|o| o.active()) else {
-            return Ok(RecoveryLanding::Inactive);
-        };
-        let id = owner.ride.vehicle.context("wasted bus actual lease")?;
-        let vehicle = traffic
-            .vehicle(id)
-            .or_else(|| motion.vehicle(id))
-            .context("wasted bus actual body")?;
-        let exit = owner.ride.exit_at(vehicle)?;
-        let mut missing = None;
-        let point = sop_world::placement::nearest_walkable(
-            |x, y| {
-                if !world.ready(x, y) {
-                    missing = Some([x, y]);
-                    anyhow::bail!("wasted bus actual landing preparing");
-                }
-                Ok(world.base_cell(x, y))
-            },
-            exit.position[0],
-            exit.position[1],
-            60.,
-        );
-        if let Some(point) = missing {
-            return Ok(RecoveryLanding::Preparing(point));
-        }
-        let point = point?;
-        if run {
-            for side in [0., 1., -1.] {
-                let h = exit.heading + side * std::f64::consts::FRAC_PI_2;
-                let d = if side == 0. { 0. } else { 1.5 };
-                let p = [point[0] + h.cos() * d, point[1] + h.sin() * d];
-                if !world.ready(p[0], p[1]) {
-                    return Ok(RecoveryLanding::Preparing(p));
-                }
-            }
-        }
-        let route = owner.route_of(id).context("wasted bus actual route")?;
-        let halt = traffic
-            .core_traffic()
-            .bus_agent(id)
-            .and_then(|a| a.bus())
-            .map_or_else(|| owner.last_halt(id).unwrap_or(0), |r| r.stop);
-        Ok(RecoveryLanding::Ready(PreparedRecoveryLanding {
-            epoch: owner.epoch,
-            landing: native_buses::Landing {
-                id,
-                route,
-                halt,
-                exit: exit.position,
-                point,
-            },
-            heading: exit.heading,
-        }))
+    pub(crate) fn recovery_landing(&self,traffic:&native_traffic::NativeTraffic,motion:&native_motion::NativeMotion,world:&impl Ground,run:bool)->Result<RecoveryLanding>{
+        crate::native_bus_passenger::recovery_landing(self.owner.as_ref(),traffic,motion,world,run)
     }
-    pub(crate) fn publish_recovery_landing(
-        &mut self,
-        prepared: PreparedRecoveryLanding,
-        traffic: &mut native_traffic::NativeTraffic,
-        game: &mut Game,
-        world: &impl Ground,
-    ) -> Result<()> {
-        let owner = self
-            .owner
-            .as_mut()
-            .context("wasted bus owner disappeared")?;
-        ensure!(
-            owner.epoch == prepared.epoch && owner.ride.vehicle == Some(prepared.landing.id),
-            "wasted bus full identity changed"
-        );
-        let point = prepared.landing.point;
-        ensure!(
-            world.ready(point[0], point[1]),
-            "wasted bus ready landing changed"
-        );
-        owner.leave(traffic, Some(prepared.landing))?;
-        [game.walker.x, game.walker.y] = point;
-        game.walker.h = prepared.heading;
-        game.walker.vx = 0.;
-        game.walker.vy = 0.;
-        game.walker_support.track(world, point[0], point[1]);
-        self.permit = None;
-        self.ride_at = None;
-        self.pid.leave();
-        Ok(())
+    pub(crate) fn publish_recovery_landing(&mut self,prepared:PreparedRecoveryLanding,traffic:&mut native_traffic::NativeTraffic,game:&mut Game,world:&impl Ground)->Result<()>{
+        crate::native_bus_passenger::publish_recovery_landing(self.owner.as_mut().context("wasted bus owner disappeared")?,prepared,traffic,game,world)?;
+        self.permit=None;self.ride_at=None;self.pid.leave();Ok(())
     }
 }
-
 /// Source's lost-bus leave after Fires, borrowing the same owners as the
 /// ordinary E path. A pure landing query can wait before any leave/Wallet/ID
 /// mutation; the caller retains its existing late Source cursor.

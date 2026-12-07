@@ -87,7 +87,7 @@ mod scheduled_bus;
 #[cfg(target_arch="wasm32")]
 mod native_bus_assets{pub(crate) use crate::scheduled_bus::Prepared;}
 #[cfg(target_arch="wasm32")]
-mod native_departures{pub struct Prepared{pub routes:std::sync::Arc<sop_world::timetables::buses::Routes>,pub stops:sop_world::timetables::buses::Stops,pub book:sop_world::timetables::buses::Book}}
+mod native_departures{pub struct Prepared{pub stops:sop_world::timetables::buses::Stops}}
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_buses.rs"]
 #[allow(dead_code,reason="Canonical scheduled owner retains Native service/driver wrappers beside browser passenger ports")]

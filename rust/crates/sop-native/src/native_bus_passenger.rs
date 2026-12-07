@@ -5,6 +5,31 @@ use sop_app::progress::Progress;
 use sop_core::{Camera,network::{DriveGraph,DriveEdge},play::Ground,money::PidRide};
 use sop_world::streaming::Coverage;
 use std::sync::Arc;
+pub(crate) enum RecoveryLanding{Inactive,Preparing([f64;2]),Ready(PreparedRecoveryLanding)}
+pub(crate) struct PreparedRecoveryLanding{epoch:u32,landing:crate::native_buses::Landing,heading:f64}
+impl PreparedRecoveryLanding{pub(crate) fn point(&self)->[f64;2]{self.landing.point}}
+/// Same Source leaveBus query used by ordinary/fatal exits in both hosts.
+pub(crate) fn recovery_landing(owner:Option<&State>,traffic:&NativeTraffic,motion:&crate::native_motion::NativeMotion,world:&impl Ground,run:bool)->Result<RecoveryLanding>{
+ let Some(owner)=owner.filter(|o|o.active())else{return Ok(RecoveryLanding::Inactive);};
+ let id=owner.ride.vehicle.context("wasted bus actual lease")?;
+ let vehicle=traffic.vehicle(id).or_else(||motion.vehicle(id)).context("wasted bus actual body")?;
+ let exit=owner.ride.exit_at(vehicle)?;
+ let mut missing=None;
+ let point=sop_world::placement::nearest_walkable(|x,y|{if !world.ready(x,y){missing=Some([x,y]);anyhow::bail!("wasted bus actual landing preparing");}Ok(world.base_cell(x,y))},exit.position[0],exit.position[1],60.);
+ if let Some(point)=missing{return Ok(RecoveryLanding::Preparing(point));}
+ let point=point?;
+ if run{for side in [0.,1.,-1.]{let h=exit.heading+side*std::f64::consts::FRAC_PI_2;let d=if side==0.{0.}else{1.5};let p=[point[0]+h.cos()*d,point[1]+h.sin()*d];if !world.ready(p[0],p[1]){return Ok(RecoveryLanding::Preparing(p));}}}
+ let route=owner.route_of(id).context("wasted bus actual route")?;
+ let halt=traffic.core_traffic().bus_agent(id).and_then(|a|a.bus()).map_or_else(||owner.last_halt(id).unwrap_or(0),|r|r.stop);
+ Ok(RecoveryLanding::Ready(PreparedRecoveryLanding{epoch:owner.epoch,landing:crate::native_buses::Landing{id,route,halt,exit:exit.position,point},heading:exit.heading}))
+}
+pub(crate) fn publish_recovery_landing(owner:&mut State,prepared:PreparedRecoveryLanding,traffic:&mut NativeTraffic,game:&mut sop_core::play::Game,world:&impl Ground)->Result<()>{
+ anyhow::ensure!(owner.epoch==prepared.epoch&&owner.ride.vehicle==Some(prepared.landing.id),"wasted bus full identity changed");
+ let point=prepared.landing.point;
+ anyhow::ensure!(world.ready(point[0],point[1]),"wasted bus ready landing changed");
+ owner.leave(traffic,Some(prepared.landing))?;
+ [game.walker.x,game.walker.y]=point;game.walker.h=prepared.heading;game.walker.vx=0.;game.walker.vy=0.;game.walker_support.track(world,point[0],point[1]);Ok(())
+}
 /// The actual accepted Run seat follows Traffic readback once, before contacts.
 pub fn follow_seat(owner:&State,traffic:&NativeTraffic,game:&mut sop_core::play::Game,world:&impl Ground)->Result<()>{
  if owner.active()&&!owner.ride.lost(traffic.core_traffic())?{

@@ -1,6 +1,19 @@
 //! Ordinary input ports for the SAME accepted Native Bus ride/Inspector rules.
 use super::*;
 use sop_core::{play::{Game,Ground},random::SessionRandom};
+impl State{
+ pub(crate) fn prepare_landing(&mut self,traffic:&crate::native_traffic::NativeTraffic,motion:&crate::native_motion::NativeMotion,world:&impl Ground,run:bool)->Result<Option<crate::native_bus_passenger::PreparedRecoveryLanding>>{
+  match crate::native_bus_passenger::recovery_landing(Some(&self.owner),traffic,motion,world,run)?{
+   crate::native_bus_passenger::RecoveryLanding::Inactive=>anyhow::bail!("Bus actual passenger changed before landing"),
+   crate::native_bus_passenger::RecoveryLanding::Preparing(point)=>{self.landing_wait=Some(point);Ok(None)},
+   crate::native_bus_passenger::RecoveryLanding::Ready(ready)=>Ok(Some(ready)),
+  }
+ }
+ pub(crate) fn publish_landing(&mut self,prepared:crate::native_bus_passenger::PreparedRecoveryLanding,traffic:&mut crate::native_traffic::NativeTraffic,game:&mut Game,world:&impl Ground)->Result<()>{
+  crate::native_bus_passenger::publish_recovery_landing(&mut self.owner,prepared,traffic,game,world)?;
+  self.landing_wait=None;self.permit=None;self.ride_at=None;self.pid.leave();Ok(())
+ }
+}
 impl crate::traffic::City{
  #[allow(clippy::too_many_arguments,reason="Actual E action borrows the same Scene, Source body/Inspector/assets/progress and private RNG")]
  pub(crate) fn bus_interact(&mut self,physics:&mut crate::rapier::State,mvp:&sop_app::mvp::Mvp,assets:&crate::traffic::assets::Assets,game:&mut Game,world:&impl Ground,r:&sop_render::Renderer,progress:&mut sop_app::progress::Progress,random:&mut SessionRandom,scope:crate::traffic::Scope)->Result<Option<bool>>{
@@ -24,29 +37,17 @@ impl crate::traffic::City{
   if let Err(error)=bus.owner.board(game,&mut self.runtime.traffic,r,id){if let Some(i)=police.inspector.as_deref_mut(){i.cancel_trip();}return Err(error);}
   crate::native_bus_passenger::board_ticket(&mut bus.pid,progress);
   bus.ticket_was=progress.wallet.has_ticket(progress.clock.t);bus.permit=Some(permit);bus.ride_at=None;
-  game.walker.vx=0.;game.walker.vy=0.;self.runtime.traffic.set_bus_passenger(Some(&bus.owner.ride))?;
+  game.walker.vx=0.;game.walker.vy=0.;self.runtime.traffic.set_bus_passenger(Some(&bus.owner.ride))?;self.people.set_bus_passenger(Some(id));
   Ok(Some(true))
  }
  #[allow(clippy::too_many_arguments,reason="Actual Source alight point, same leased vehicle and shared Inspector transition")]
  pub(crate) fn bus_alight(&mut self,physics:&mut crate::rapier::State,mvp:&sop_app::mvp::Mvp,assets:&crate::traffic::assets::Assets,game:&mut Game,world:&impl Ground,progress:&mut sop_app::progress::Progress,random:&mut SessionRandom,scope:crate::traffic::Scope)->Result<bool>{
-  let bus=self.buses.as_ref().context("actual Bus passenger")?;
-  let id=bus.owner.ride.vehicle.context("Bus actual passenger lease")?;
-  let actual=physics.owner.as_ref().context("Bus same foreground owner")?;
-  let vehicle=self.runtime.traffic.vehicle(id).or_else(||actual.motion.vehicle(id)).context("Bus passenger lost actual leased body")?;
-  let exit=bus.owner.ride.exit_at(vehicle)?;
-  let mut missing=None;
-  let point=sop_world::placement::nearest_walkable(|x,y|{if !world.ready(x,y){missing=Some([x,y]);anyhow::bail!("Bus landing preparing");}Ok(world.base_cell(x,y))},exit.position[0],exit.position[1],60.);
-  if missing.is_some(){self.buses.as_mut().unwrap().landing_wait=Some(exit.position);return Ok(false);}
-  let point=point?;
   let run=self.wanted.police().and_then(|p|p.inspector.as_deref()).is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
-  if run{for side in [0.,1.,-1.]{let angle=exit.heading+side*std::f64::consts::FRAC_PI_2;let d=if side==0.{0.}else{1.5};if !world.ready(point[0]+angle.cos()*d,point[1]+angle.sin()*d){self.buses.as_mut().unwrap().landing_wait=Some(exit.position);return Ok(false);}}}
-  let route=bus.owner.route_of(id).context("Bus actual landing line")?;
-  let halt=self.runtime.traffic.core_traffic().bus_agent(id).and_then(|a|a.bus()).map_or_else(||bus.owner.last_halt(id).unwrap_or(0),|b|b.stop);
-  let bus=self.buses.as_mut().unwrap();
-  bus.owner.leave(&mut self.runtime.traffic,Some(crate::native_buses::Landing{id,route,halt,exit:exit.position,point}))?;
-  [game.walker.x,game.walker.y]=point;game.walker.h=exit.heading;game.walker.vx=0.;game.walker.vy=0.;game.walker_support.track(world,point[0],point[1]);
-  bus.landing_wait=None;bus.permit=None;bus.ride_at=None;bus.pid.leave();self.at=point;
-  self.runtime.traffic.set_bus_passenger(None)?;
+  let actual=physics.owner.as_ref().context("Bus same foreground owner")?;
+  let bus=self.buses.as_mut().context("actual Bus passenger")?;
+  let Some(prepared)=bus.prepare_landing(&self.runtime.traffic,&actual.motion,world,run)?else{return Ok(false);};
+  let point=prepared.point();bus.publish_landing(prepared,&mut self.runtime.traffic,game,world)?;self.at=point;
+  self.runtime.traffic.set_bus_passenger(None)?;self.people.set_bus_passenger(None);
   if let Some(police)=self.wanted.police_mut(){
    if run{police.inspector_step(physics.owner.as_mut().unwrap(),game,&self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,&mvp.avatar,&assets.cycles.figures,world,scope,progress,random,0.,false,false,true)?;}
    if let Some(i)=police.inspector.as_deref_mut(){i.cancel_trip();}

@@ -71,6 +71,8 @@ pub struct State {
     _memory: GraphMemory,
 }
 impl State {
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn picture_cache_cpu_bytes(&self)->usize{self._rows.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)}
     pub fn new(assets: Arc<Prepared>, epoch: u32, graph: &DriveGraph) -> Result<Self> {
         Self::with_rows(assets,epoch,graph,None,None)
     }

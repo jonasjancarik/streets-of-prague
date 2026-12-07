@@ -8,8 +8,17 @@ pub(super) const CAPTION_QUEUE:usize=1_048_648;
  pub bank:Option<bus::Bank>,pub pending:Option<BusKey>,pub serial:u64,pub error:Option<String>,
  pub caption_gpu:Option<TemporaryGpu>,
 }
-fn headers()->usize{size_of::<bus::Work>()+size_of::<bus::Finished>()+size_of::<SourceJob>()+size_of::<SourceResult>()+1024}
+fn headers()->usize{size_of::<bus::Work>()+size_of::<sop_render::stop_signs::StopSignsRequest>()+size_of::<bus::Finished>()+size_of::<SourceJob>()+size_of::<SourceResult>()+1024}
 impl State{
+ pub(crate) fn bus_cpu_bytes(&self)->usize{
+  let current=self.traffic.as_ref().and_then(|c|c.buses.as_deref());
+  let candidate=self.arrival.as_ref().and_then(|a|a.city.buses.as_deref());
+  let current_pool=current.map_or(0,|b|b.owner.pool.cpu_bytes());
+  let candidate_pool=candidate.filter(|b|current.is_none_or(|a|!a.owner.pool.same_owner(&b.owner.pool))).map_or(0,|b|b.owner.pool.cpu_bytes());
+  self.buses.catalogue.as_ref().map_or(0,|p|p.service.cache_owned_bytes())
+   +self.buses.bank.as_ref().map_or(0,|b|b.cpu.bytes()+b.picture.as_ref().map_or(0,|p|p.cpu.bytes()))
+   +current.map_or(0,|b|b.private_cpu_bytes())+current_pool+candidate_pool
+ }
  pub(crate) fn install_bus_family(&mut self,models:Option<Arc<crate::van::BusFamily>>)->Result<()>{
   if self.index.area!="praha"{return Ok(());}
   let Some(models)=models else{return Ok(())};ensure!(models.owns_cache(&self.cache),"scheduled bus model actual Cache");
@@ -61,7 +70,7 @@ impl State{
    let total=quote.resident_gpu.checked_add(quote.initial_queue_gpu).and_then(|n|n.checked_add(quote.recurring_queue_gpu)).context("stop complete current/candidate/Queue quote")?;
    let Some(upload)=ActorUpload::try_new(&self.cache,r,total.try_into()?)else{self.cold_wait=true;return Ok(None)};
    let request=r.request_stop_signs(&bank.payload.template)?;
-   return Ok(Some((self.bus_key(epoch,Purpose::Picture)?,permit,bus::Work::Picture{request,upload,retained:bus::PictureCredit{cpu,gpu}})));
+   return Ok(Some((self.bus_key(epoch,Purpose::Picture)?,permit,bus::Work::Picture{request:Box::new(request),upload,retained:bus::PictureCredit{cpu,gpu}})));
   }
   let Some(image_header)=self.cache.reserve_temporary_cpu(headers())else{return Ok(None)};
   if let Some(signs)=owner.signs.as_mut()&&let Some(work)=signs.work(&self.cache)?{
@@ -88,10 +97,17 @@ impl State{
   // Exact linear completion clears its own pending pool key even after cancel.
   let candidate=self.arrival.as_ref().is_some_and(|a|a.epoch()==key.epoch);
   let shared_pool=self.traffic.as_ref().and_then(|c|c.buses.as_ref()).map(|b|b.owner.pool.clone());
-  let target=self.arrival.as_mut().filter(|a|a.epoch()==key.epoch).map(|a|&mut a.city).or_else(||self.traffic.as_mut().filter(|c|c.epoch==key.epoch));
+  let mut target=self.arrival.as_mut().filter(|a|a.epoch()==key.epoch).map(|a|&mut a.city).or_else(||self.traffic.as_mut().filter(|c|c.epoch==key.epoch));
+  if let Ok(bus::Finished::Caption(c))=result{
+   // A cancelled candidate can have borrowed the current pool's SAME canonical
+   // route key. Acknowledge it even after that candidate disappears, otherwise
+   // a still-live current lease would remain marked pending forever.
+   let completed=if let Some(bus)=target.as_deref_mut().and_then(|city|city.buses.as_mut()){bus.owner.caption_complete(c).map(|_|())}
+    else if let Some(mut pool)=shared_pool{pool.complete(c).map(|_|())}else{Ok(())};
+   if !cancelled{completed?;}return Ok(());
+  }
   let Some(city)=target else{drop(result);return Ok(())};
-  if let Ok(bus::Finished::Caption(c))=result{if let Some(bus)=city.buses.as_mut(){if let Err(error)=bus.owner.caption_complete(c)&&!cancelled{return Err(error);}}return Ok(());}
-  if let Ok(bus::Finished::Image(c))=result{if let Some(signs)=city.buses.as_mut().and_then(|b|b.signs.as_mut()){if let Err(error)=signs.complete(c)&&!cancelled{return Err(error);}}return Ok(());}
+  if let Ok(bus::Finished::Image(c))=result{if let Some(signs)=city.buses.as_mut().and_then(|b|b.signs.as_mut())&&let Err(error)=signs.complete(c)&&!cancelled{return Err(error);}return Ok(());}
   if cancelled||!current{drop(result);return Ok(());}
   match result{
    Ok(bus::Finished::Service(payload))=>{

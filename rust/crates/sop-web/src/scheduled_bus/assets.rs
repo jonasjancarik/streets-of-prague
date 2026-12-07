@@ -6,23 +6,24 @@ pub const FEED_BYTES:usize=1_586_648;
 pub const SERVICE_COLD:usize=FEED_BYTES*34+65536;
 pub const MANIFEST_BYTES:usize=1_603_150;
 pub const BANK_COLD:usize=MANIFEST_BYTES*18+4*1024*1024+2*sop_world::models::stop_bank::DECODE_CREDIT;
-pub struct ServicePayload{pub prepared:Arc<Prepared>,pub stops:Stops,pub memory:sop_core::network::GraphMemory}
+pub struct ServicePayload{pub prepared:Arc<Prepared>,pub stops:Stops,pub memory:TemporaryCpu}
 pub struct ServiceWork{pub models:Arc<crate::van::BusFamily>,pub graph:sop_core::network::DriveGraphIdentity,pub budget:sop_core::network::GraphBudget,pub staging:Preparation,pub previous:Option<Arc<Prepared>>}
 impl ServiceWork{
- pub async fn run(self,data:&FetchAssets,signal:Option<&wasm_bindgen::JsValue>,index:&Arc<MapIndex>,cancel:&impl Fn()->bool)->Result<ServicePayload>{
+ pub async fn run(mut self,data:&FetchAssets,signal:Option<&wasm_bindgen::JsValue>,index:&Arc<MapIndex>,cancel:&impl Fn()->bool)->Result<ServicePayload>{
   ensure!(!cancel(),"scheduled bus service cancelled");
+  ensure!(self.models.owns_preparation(&self.staging),"bus actual immutable model/DOM Cache identity");
   let service=if let Some(previous)=&self.previous{
    previous.service.candidate_with_owner(self.graph.clone(),&self.budget)?
   }else{
    let raw=data.read_limited("buses.json",signal,FEED_BYTES,false).await?.context("actual selected-map complete bus feed")?;
    ensure!(raw.len()==FEED_BYTES,"complete bus qualified source bytes");
-   sop_world::bus_service::Prepared::prepare_with_staging(index.clone(),self.graph,&self.budget,&raw,cancel,&self.staging)?
+   sop_world::bus_service::Prepared::prepare_source(index.clone(),self.graph,&self.budget,&raw,cancel,&mut self.staging)?
   };
   // The actual temporary Cache recipe still owns construction. Charge the real
-  // escaping capacities to this SAME Graph before the payload can publish.
+  // escaping map-data capacities from that SAME actual Cache phase before publication.
   let stops=Stops::prepare(&service.routes);
   ensure!(stops.stops.len()==3102&&!cancel(),"complete actual source bus stop catalogue/cancel");
-  let memory=self.budget.reserve_memory(stops.retained_bytes()+size_of::<ServicePayload>()+2*size_of::<usize>())?;
+  let memory=self.staging.retain(stops.retained_bytes()+size_of::<ServicePayload>()+2*size_of::<usize>())?;
   let prepared=Arc::new(Prepared{models:self.models.shared_models(),service,_models:self.models});
   Ok(ServicePayload{prepared,stops,memory})
  }

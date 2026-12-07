@@ -69,16 +69,22 @@ impl WebGame{
 }
 #[wasm_bindgen]
 impl WebGame{
- pub fn bus_state(&mut self)->Result<String,JsValue>{
+ pub fn bus_state(&mut self)->Result<String,JsValue>{self.bus_json(false).map_err(js_error)}
+ pub fn bus_status(&mut self)->Result<String,JsValue>{self.bus_json(true).map_err(js_error)}
+ pub fn bus_input(&mut self,key:&str,repeat:bool)->Result<bool,JsValue>{self.bus_action(key,repeat).map_err(js_error)}
+}
+impl WebGame{
+ fn bus_json(&mut self,detailed:bool)->Result<String>{
   let lang=self.settings.as_ref().map_or(sop_app::persistence::preferences::Lang::En,|s|s.language());
   let Some(city)=self.source.as_mut().and_then(|s|s.traffic.as_mut())else{return Ok("{\"active\":false,\"rows\":[]}".into())};
   let Some(bus)=city.buses.as_mut()else{return Ok("{\"active\":false,\"rows\":[]}".into())};
-  let state=bus.status(&city.runtime.traffic);
-  let active=bus.active();let can_leave=active&&bus.owner.ride.can_leave(city.runtime.traffic.core_traffic()).map_err(js_error)?;
+  // Ordinary HUD copies only its bounded12 rows, not the full actor bank.
+  let state=detailed.then(||bus.status(&city.runtime.traffic));
+  let active=bus.active();let can_leave=active&&bus.owner.ride.can_leave(city.runtime.traffic.core_traffic())?;
+  let boardable=self.gpu.as_ref().map(|g|bus.owner.boardable(&self.game,&city.runtime.traffic,&g.renderer)).transpose()?.flatten();
   let rows=crate::native_bus_hud::rows(&bus.owner,&city.runtime.traffic,lang,self.session.progress.wallet.balance,None,&bus.pid,&mut bus.rows);
-  serde_json::to_string(&serde_json::json!({"active":active,"can_leave":can_leave,"rows":rows,"runtime":state})).map_err(js_error)
+  Ok(serde_json::to_string(&serde_json::json!({"active":active,"can_leave":can_leave,"boardable":boardable,"rows":rows,"runtime":state}))?)
  }
- pub fn bus_input(&mut self,key:&str,repeat:bool)->Result<bool,JsValue>{self.bus_action(key,repeat).map_err(js_error)}
 }
 impl WebGame{
  fn bus_action(&mut self,key:&str,repeat:bool)->Result<bool>{

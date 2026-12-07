@@ -337,6 +337,8 @@ pub struct Runtime {
     pub status: Status,
 }
 impl Runtime {
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn image_credit_bytes(&self)->usize{self.pool.labels.iter().chain(&self.pool.prints).filter_map(|c|c.data.as_ref()).map(|d|d._cpu.bytes()).sum()}
     pub fn retained_bytes_bound(path:&std::path::Path)->usize{
         std::mem::size_of::<Self>()+LABEL_SLOTS*(std::mem::size_of::<Record>()+std::mem::size_of::<u32>()+std::mem::size_of::<Binding>()+std::mem::size_of::<Instance>()+2*(std::mem::size_of::<Key>()+2*std::mem::size_of::<usize>()))
             +std::mem::size_of::<PathBuf>()+2*path.as_os_str().len()+64+8*std::mem::size_of::<usize>()

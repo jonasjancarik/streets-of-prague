@@ -11,6 +11,7 @@ pub mod camera;
 pub mod cannon;
 pub mod city_identity;
 pub mod clock;
+pub mod cpu_lease;
 pub mod damage;
 pub mod driving;
 pub mod fetch_mission;

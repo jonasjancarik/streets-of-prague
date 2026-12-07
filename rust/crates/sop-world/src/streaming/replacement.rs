@@ -53,11 +53,10 @@ impl<T> ReplacementBacking<'_, T> {
             .unwrap()
     }
     pub fn same_cache_as(&self, charge: &TemporaryCpu) -> bool {
-        Arc::ptr_eq(&self.permit.used, &charge.used)
+        self.permit.sop.same_ledger(&charge.sop)
     }
     pub fn remaining_bytes(&self) -> usize {
-        self.permit
-            .bytes
+        self.permit.bytes()
             .saturating_sub(self.candidate_bytes)
             .saturating_sub(self.cache.entries[&self.key.old.tile].cpu_bytes)
     }
@@ -232,14 +231,14 @@ impl<T> Cache<T> {
             "stale replacement source ticket"
         );
         ensure!(
-            Arc::ptr_eq(&permit.used, &self.temporary_cpu),
+            self.owns_temporary_cpu(permit),
             "foreign replacement reservation"
         );
         let old = &self.entries[&key.old.tile];
         ensure!(
             cpu_bytes
                 .checked_add(old.cpu_bytes)
-                .is_some_and(|n| n <= permit.bytes),
+                .is_some_and(|n| n <= permit.bytes()),
             "replacement reservation must cover candidate and old payload destruction"
         );
         let cpu = self.entries.values().map(|e| e.cpu_bytes).sum::<usize>()
@@ -273,7 +272,7 @@ impl<T> Cache<T> {
         resident
             .checked_sub(self.entries[&key.old.tile].cpu_bytes)
             .and_then(|n| n.checked_add(cpu_bytes))
-            .and_then(|n| n.checked_add(temporary.checked_sub(permit.bytes)?))
+            .and_then(|n| n.checked_add(temporary.checked_sub(permit.bytes())?))
             .and_then(|n| n.checked_add(room))
             .is_some_and(|n| n <= self.budget.cpu_bytes)
     }
@@ -325,9 +324,7 @@ impl<T> ReservedReplacementCommit<'_, T> {
         // Both operations are inside this exclusive, infallible publication;
         // no budget admission can observe the brief conservative overlap.
         let old = self.commit.publish(payload);
-        self.permit.bytes -= bytes;
-        let previous = self.permit.used.fetch_sub(bytes, Ordering::AcqRel);
-        debug_assert!(previous >= bytes);
+        self.permit.shrink_to(self.permit.bytes()-bytes).expect("preflighted replacement CPU transfer");
         // The remainder still covers OLD until its destructor has completed.
         drop(old);
     }

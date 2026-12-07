@@ -43,12 +43,12 @@ struct Slot {
     pending: bool,
 }
 struct Inner {
-    _memory:Option<sop_core::network::GraphMemory>,
     budget:Option<sop_core::network::GraphBudget>,
     scope: Arc<()>,
     asset: ModelIdentity,
     serial: u64,
     slots: [Slot; RESIDENT_SETS],
+    _memory:Option<sop_core::network::GraphMemory>,
 }
 pub struct Work {
     key: Arc<Key>,
@@ -234,6 +234,10 @@ impl Inner {
 #[derive(Clone)]
 pub struct Pool{inner:Arc<std::sync::Mutex<Inner>>}
 impl Pool{
+    #[cfg(target_arch="wasm32")]
+    pub fn same_owner(&self,other:&Self)->bool{Arc::ptr_eq(&self.inner,&other.inner)}
+    #[cfg(target_arch="wasm32")]
+    pub fn cpu_bytes(&self)->usize{self.inner.lock().expect("bus pool").slots.iter().filter_map(|s|s.ready.as_ref()).map(|r|r.cpu.bytes()).sum()}
     pub fn ownership_bytes()->usize{std::mem::size_of::<std::sync::Mutex<Inner>>()+2*std::mem::size_of::<usize>()}
     pub fn with_budget(models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->Result<Self>{
         let memory=budget.reserve_memory(Self::ownership_bytes())?;
@@ -293,7 +297,7 @@ mod tests {
         let work = pool
             .work(
                 &next,
-                models,
+                models.clone(),
                 cache
                     .reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES)
                     .unwrap(),
@@ -302,7 +306,20 @@ mod tests {
         assert!(pool.complete(work.run()).unwrap());
         assert!(pool.cpu_ready(&next));
         assert_eq!(pool.status()["decoded_bytes"], 393216);
+        let escaped=pool.inner.lock().unwrap().slots[next.slot()].ready.as_ref().unwrap().clone();
+        let paid=cache.counts().cpu_bytes;
+        assert_eq!(paid,escaped.cpu.bytes());
         drop(next);
         assert_eq!(pool.spare(), 64);
+        drop(pool);assert_eq!(cache.counts().cpu_bytes,paid,"escaped upload pixels keep actual credit after pool drop");
+        drop(escaped);assert_eq!(cache.counts().cpu_bytes,0);
+        // Candidate/current share one canonical slot. Cancellation ACK through
+        // the surviving pool clears pending before that actual lease retries.
+        let mut current=Pool::new(&models);let mut candidate=current.clone();
+        let retained=current.reserve(&models,152).unwrap();
+        let temporary=candidate.reserve(&models,152).unwrap();
+        let work=candidate.work(&temporary,models.clone(),cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES).unwrap()).unwrap();
+        work.cancel_flag().store(true,Ordering::Release);drop(temporary);drop(candidate);
+        assert!(current.complete(work.run()).is_err());assert!(current.needs_work(&retained));assert_eq!(cache.counts().cpu_bytes,0);
     }
 }

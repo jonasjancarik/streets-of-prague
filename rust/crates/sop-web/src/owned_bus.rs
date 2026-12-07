@@ -23,6 +23,7 @@ impl Family{
     pub(crate) fn retained_bytes(&self)->usize{self._retained.bytes()}
     pub(crate) fn shared_models(&self)->Arc<PreparedBuses>{self.models.clone()}
     pub(crate) fn owns_cache(&self,cache:&Cache<PreparedTile>)->bool{cache.owns_temporary_cpu(&self._retained)}
+    pub(crate) fn owns_preparation(&self,stage:&sop_world::bus_service::Preparation)->bool{stage.same_cache_as(&self._retained)}
     pub fn gpu_bytes(&self)->usize{bus_service::source_gpu_bytes(&self.models)as usize}
     /// Resident bytes of this family that no browser Queue copy ever reaches:
     /// the caption arrays are created empty and the browser has no caption
@@ -48,11 +49,11 @@ impl Family{
         let at=self.models.metadata.bodies[kind].pages[1].driver_seat.context("actual bus SELF anchor")?;
         Ok(AvatarSeat{seat:seats.put_at(at,0,false,model,Some(dents.seat(at[0],at[1],at[2],at[3])?))?,door:[0.;2],elapsed:0.,duration:0.62})
     }
-    pub fn seat(&self,p:&Picture,seats:&AvatarDriverSeats)->Result<Option<AvatarSeat>>{Ok(Some(self.seat_at(p.kind,p.model,p.dents,seats)?))}
+    pub(super) fn seat(&self,p:&Picture,seats:&AvatarDriverSeats)->Result<Option<AvatarSeat>>{Ok(Some(self.seat_at(p.kind,p.model,p.dents,seats)?))}
     /// `cockpit`: the host's in-cab eye is this frame's camera for this body
     /// (shared restored picture then omits its own glass; no donor is drawn).
     #[allow(clippy::too_many_arguments,reason="Actual saved source body/full-ID/role and existing camera/detail sample")]
-    pub fn picture(&self,id:CityActorId,car:&Car,pose:Transform,controlled:bool,camera:Camera,street:bool,night:bool,cockpit:Option<CityActorId>,area:&mut impl FnMut(u64,[f64;2],u32)->Result<u32>)->Result<Picture>{
+    pub(super) fn picture(&self,id:CityActorId,car:&Car,pose:Transform,controlled:bool,camera:Camera,street:bool,night:bool,cockpit:Option<CityActorId>,area:&mut impl FnMut(u64,[f64;2],u32)->Result<u32>)->Result<Picture>{
         let class=car.four_wheel().context("actual bus chassis")?.class;
         ensure!(cockpit.is_none_or(|c|c==id&&controlled),"bus cockpit requires the controlled same body");
         let mut rows=bus_service::restored_picture(bus_service::RestoredInput{id,car,pose,controlled,driver:false,camera,detail:street,reach:30.,night,cockpit})?;
@@ -61,7 +62,7 @@ impl Family{
         for row in rows.iter_mut().flatten(){row.lamps=lamps;}
         Ok(Picture{rows,kind:self.kind(class)?,model:pose.render_matrix_f64(),dents:Dents::from_car(car),cockpit})
     }
-    pub fn publish(&self,r:&mut Renderer,p:&Picture)->Result<()>{
+    pub(super) fn publish(&self,r:&mut Renderer,p:&Picture)->Result<()>{
         ensure!(self.ready(r),"actual current bus GPU model absent");
         let base=p.rows[0].context("actual saved bus body picture absent")?;let mut rows=[base;3];let mut len=0;
         for row in p.rows.iter().flatten(){rows[len] = *row;len+=1;}
