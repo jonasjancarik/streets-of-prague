@@ -33,6 +33,18 @@ preserving their opt-in checks and receipts rather than silently deleting tests.
 
 ## Current critical path and owners, R175
 
+R175's five build gates and two exact small HDR/loan CPU cases pass. Device
+findings now narrow the next work: lighting_recovery owns the genuine shortest
+eligible approach/guarded waypoint observer correction plus actual47_60 Native
+collider admission; sedan_recovery owns the black Eye output through ordinary
+Glow-toggle diagnosis and a complete proven correction. bus_recovery preserves
+the reconciled scheduled-bus checkpoint and first fixes the actual early browser
+retained-graph admission failure, then resumes complete boarding/ride/alight.
+Claude Opus high is a read-only browser population diagnosis worker, not a core
+state editor. Main reviews complete returns and reuses bf56883f for observer-only
+changes; the next production build collects compatible game fixes. The earlier
+R175 assignments below record how this candidate was assembled.
+
 1. Main owns explicit review/merge/contracts and the serialized device queue.
    R174b's builds and affected CPU cases pass; its failed gameplay receipts remain
    failed. Integrate complete compatible fixes into R175, using actual reachable

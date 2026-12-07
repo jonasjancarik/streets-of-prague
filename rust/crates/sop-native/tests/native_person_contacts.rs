@@ -64,8 +64,8 @@ fn external_person_same_actor_receives_source_knock_crime_push_once() {
     let mut contacts=NativePersonContacts::new(Default::default()).unwrap();
     contacts.step_owned_with_people(&mut crowd,&mut game,&traffic,&motion,&ground,1./60.,true,&mut ||panic!("contact is not random"),&mut officer).unwrap();
     assert_eq!(officer.order,["knock","crime","push"]);
-    assert!(matches!(contacts.events(),[Event::PersonCrash{car:native_motion::Key::Foreground,point:[0.,0.5],speed:5.,..}]));
-    assert!(matches!(contacts.mutations(),[Mutation::ExternalKnock{person,..},Mutation::ExternalPush{..}] if *person==key));
+    assert!(matches!(contacts.events().iter().copied().collect::<Vec<_>>().as_slice(),[Event::PersonCrash{car:native_motion::Key::Foreground,point:[0.,0.5],speed:5.,..}]));
+    assert!(matches!(contacts.mutations().iter().copied().collect::<Vec<_>>().as_slice(),[Mutation::ExternalKnock{person,..},Mutation::ExternalPush{..}] if *person==key));
     assert!(ids.is_live(key.id));
     assert!(contacts.step_owned_with_people(&mut crowd,&mut game,&traffic,&motion,&ground,1./60.,true,&mut ||0.5,&mut officer).is_err());
     assert_eq!(officer.order,["knock","crime","push"]);
@@ -475,5 +475,5 @@ fn rail_self_contact_uses_source_radius_knock_hurt_and_same_owner_without_rng(){
     let mut owner=Owner(game);let mut small=NativePersonContacts::new(native_person_contacts::Limits{records:2,..Default::default()}).unwrap();let before=serde_json::to_value(&owner.0).unwrap();
     assert!(small.step_owner_with_trams(&mut crowd,&mut owner,&traffic,&motion,&ground,1./60.,true,&mut||panic!("tram contact draws no RNG"),Some(native_motion::trams::Frame::new(&scope,3,1,&bodies,None))).is_err());assert_eq!(serde_json::to_value(&owner.0).unwrap(),before);
     let mut contacts=NativePersonContacts::new(Default::default()).unwrap();contacts.step_owner_with_trams(&mut crowd,&mut owner,&traffic,&motion,&ground,1./60.,true,&mut||panic!("tram contact draws no RNG"),Some(native_motion::trams::Frame::new(&scope,3,1,&bodies,None))).unwrap();
-    assert_eq!([owner.0.walker.x,owner.0.walker.y],[0.,1.6]);assert!(owner.0.walker.down>0.);assert!(matches!(contacts.events(),[Event::PlayerHurt{points:15.},Event::Shake{amount:0.8}]));assert!(matches!(contacts.mutations(),[Mutation::TramPlayerPush{tram:TramId(4),..},Mutation::TramPlayerKnock{tram:TramId(4),velocity:[0.,6.]}]));
+    assert_eq!([owner.0.walker.x,owner.0.walker.y],[0.,1.6]);assert!(owner.0.walker.down>0.);assert!(matches!(contacts.events().iter().copied().collect::<Vec<_>>().as_slice(),[Event::PlayerHurt{points:15.},Event::Shake{amount:0.8}]));assert!(matches!(contacts.mutations().iter().copied().collect::<Vec<_>>().as_slice(),[Mutation::TramPlayerPush{tram:TramId(4),..},Mutation::TramPlayerKnock{tram:TramId(4),velocity:[0.,6.]}]));
 }

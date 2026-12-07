@@ -1,6 +1,6 @@
 //! Paid capture-only HDR diagnosis. Reuses the existing readback/map callback.
 use anyhow::{Context, Result, ensure};
-use sop_render::source_capture::{Plan, READBACK_BYTES, Snapshot};
+use sop_render::source_capture::{Plan, Snapshot};
 use sop_world::streaming::{Cache, TemporaryCpu, TemporaryGpu};
 use std::{io::BufWriter, mem::size_of, path::Path, sync::Arc};
 
@@ -39,12 +39,10 @@ struct Record<'a> {
     capture_primary_hdr: &'a Snapshot,
     capture_primary_hdr_credit: [usize; 2],
 }
-// GPU delta is four 256-aligned rows in the already required readback buffer.
-// CPU includes the mapped extension, typed current/plan/record stack, real Arc
-// allocation, caller+callback handles and the bounded streaming JSON writer.
-pub const GPU_BYTES: usize = READBACK_BYTES;
-pub const CPU_BYTES: usize = READBACK_BYTES
-    + size_of::<Option<Plan>>()
+// Mapped image bytes are admitted from the actual checked aligned layouts.
+// This fixed header includes the retained summaries, plan, callback and writer.
+pub const CPU_FIXED_BYTES: usize = sop_render::source_capture::DECODE_WORKSPACE_BYTES
+    + std::mem::size_of::<Option<Plan>>()
     + size_of::<Option<Snapshot>>()
     + size_of::<Option<Charge>>()
     + size_of::<Option<Hold>>()
@@ -57,12 +55,15 @@ pub const CPU_BYTES: usize = READBACK_BYTES
     + JSON_BUFFER;
 
 impl Charge {
-    pub fn reserve<T>(cache: &Cache<T>) -> Result<Self> {
+    pub fn reserve<T>(cache: &Cache<T>, readback_bytes: usize) -> Result<Self> {
+        let cpu_bytes = CPU_FIXED_BYTES
+            .checked_add(readback_bytes)
+            .context("HDR capture CPU quote overflow")?;
         let cpu = cache
-            .reserve_temporary_cpu(CPU_BYTES)
+            .reserve_temporary_cpu(cpu_bytes)
             .context("capture HDR CPU credit")?;
         let gpu = cache
-            .reserve_temporary_gpu(GPU_BYTES)
+            .reserve_temporary_gpu(readback_bytes)
             .context("capture HDR readback GPU credit")?;
         Ok(Self(Arc::new(Loan {
             _gpu: gpu,
@@ -104,29 +105,33 @@ mod tests {
 
     #[test]
     fn actual_hdr_capture_credit_survives_callback_hold_and_refunds_refusal() {
+        let readback_bytes = 3 * 256;
+        let cpu_bytes = CPU_FIXED_BYTES + readback_bytes;
         let cache = Cache::<()>::new(Budget {
-            cpu_bytes: CPU_BYTES,
-            gpu_bytes: GPU_BYTES,
+            cpu_bytes,
+            gpu_bytes: readback_bytes,
             ..Budget::default()
         })
         .unwrap();
-        let charge = Charge::reserve(&cache).unwrap();
-        assert_eq!(cache.counts().cpu_bytes, CPU_BYTES);
-        assert_eq!(cache.counts().external_gpu_bytes, GPU_BYTES);
+        assert!(Charge::reserve(&cache, usize::MAX).is_err());
+        assert_eq!(cache.counts().cpu_bytes, 0);
+        let charge = Charge::reserve(&cache, readback_bytes).unwrap();
+        assert_eq!(cache.counts().cpu_bytes, cpu_bytes);
+        assert_eq!(cache.counts().external_gpu_bytes, readback_bytes);
         let callback = charge.0.clone(); // the exact real owner shared by Hold.
         drop(charge); // caller timeout: the real map callback still owns it.
-        assert_eq!(cache.counts().cpu_bytes, CPU_BYTES);
-        assert!(Charge::reserve(&cache).is_err());
+        assert_eq!(cache.counts().cpu_bytes, cpu_bytes);
+        assert!(Charge::reserve(&cache, readback_bytes).is_err());
         drop(callback); // actual map completion or destroyed-device cancellation.
         assert_eq!(cache.counts().cpu_bytes, 0);
         assert_eq!(cache.counts().external_gpu_bytes, 0);
-        let old = cache.reserve_temporary_gpu(GPU_BYTES).unwrap();
-        assert!(Charge::reserve(&cache).is_err());
+        let old = cache.reserve_temporary_gpu(readback_bytes).unwrap();
+        assert!(Charge::reserve(&cache, readback_bytes).is_err());
         assert_eq!(cache.counts().cpu_bytes, 0);
-        assert_eq!(cache.counts().external_gpu_bytes, GPU_BYTES);
+        assert_eq!(cache.counts().external_gpu_bytes, readback_bytes);
         drop(old);
         println!(
-            "HDR capture exact CPU={CPU_BYTES} GPU={GPU_BYTES}; one existing readback/callback"
+            "HDR capture actual CPU={cpu_bytes} GPU={readback_bytes}; one existing readback/callback"
         );
     }
 }
