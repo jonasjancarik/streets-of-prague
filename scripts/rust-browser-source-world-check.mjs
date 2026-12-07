@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {pursuit} from './rust-driving-controls.mjs';
+import {rememberDrivePose,recoverDriving} from './rust-driving-recovery.mjs';
 import {preflightPeople} from './rust-browser-traffic-check.mjs';
 import {resolve} from 'node:path';
 // Actual shared Source atlas and accepted area word, no new world lookup.
@@ -65,11 +66,13 @@ const NORTH_WEST=[[-3.2,-29.3],[-17.2,-30.8],[-62.5,-33.1],[-153.5,-36.3],[-165.
 // A Bus held by a named Source wait (job/cook, GPU page, colliders/ground)
 // is waiting, not stuck: allowed for a bounded time, then reported.
 // (The body's hold is physics.wait; cold/GPU waits name its cause.)
-const waiting=s=>!!(s.streaming.physics?.wait||s.streaming.physics_cold_wait||s.streaming.gpu_wait?.required);
+const waiting=s=>!!(s.streaming.physics?.wait||s.streaming.physics_cold_wait||s.streaming.gpu_wait?.required||s.streaming.traffic?.wait);
 async function driveLeg(page,state,life,points,record){
  const geometry=state.game.car,wheelbase=geometry.axles?geometry.axles.front-geometry.axles.rear:6,radius=geometry.physical_spec?.radius??11;
  const start=[state.game.car.x,state.game.car.y],first=state.fixed_steps,until=Date.now()+240000;
- const tiles=[tileOf(start)],waits={calls:0,longest:0},stuck={calls:0};let segment=0,calls=0,run=0,last=start;
+ const tiles=[tileOf(start)],waits={calls:0,longest:0},stuck={calls:0},trail=[],recoveries=[];let segment=0,calls=0,run=0,last=start;
+ rememberDrivePose(trail,state);
+ const audit=s=>{assert.equal(s.streaming.counts.failed,0,'Source page failed during ordinary driving');life.audit(s);const tile=tileOf([s.game.car.x,s.game.car.y]);if(tile!==tiles.at(-1)){assert(playable(s,tile),'Vehicle entered '+tile+' before its page was playable: '+refusal(s));tiles.push(tile);}};
  while(segment<points.length){
   // The declared final arrival is4m, including a Bus that has safely reached
   // the endpoint area without placing its centre on the sharp source node.
@@ -100,16 +103,25 @@ async function driveLeg(page,state,life,points,record){
   life.audit(state);
   const here=[state.game.car.x,state.game.car.y],tile=tileOf(here);
   if(tile!==tiles.at(-1)){assert(playable(state,tile),'Bus entered '+tile+' before its page was playable: '+refusal(state));tiles.push(tile);}
-  const moved=Math.hypot(here[0]-last[0],here[1]-last[1]);last=here;
+  const moved=Math.hypot(here[0]-last[0],here[1]-last[1]);last=here;rememberDrivePose(trail,state);
   if(moved<.05){if(waiting(state)){waits.calls++;run++;waits.longest=Math.max(waits.longest,run);stuck.calls=0;}else{stuck.calls++;run=0;}}else{run=0;stuck.calls=0;}
-  // A held body with no named wait for ~10 s of game time is a driving fault.
-  if(stuck.calls>=60)record('source-bus-route-obstructed',state);
-  assert(stuck.calls<60,'Bus stopped without a Source wait (driving/collision) at '+JSON.stringify(here)+' segment '+segment+': '+refusal(state));
+  // A real loose car can obstruct a valid road. Try ordinary controls over a
+  // recent actual clear pose; never remove traffic or enlarge the route bound.
+  if(stuck.calls>=18){
+   if(recoveries.length>=3){record('source-driving-recovery-exhausted',state);assert.fail('observer-recovery-blocked: three bounded ordinary retreats exhausted at segment '+segment);}
+   try{
+    const recovered=await recoverDriving({state,trail,geometry:{wheelbase,radius},playable:p=>playable(state,tileOf(p)),waiting,withinBudget:s=>Date.now()<until&&calls++<1200&&s.fixed_steps-first+10<=24000,
+     step:async input=>(state=await page.evaluate(input=>__rust.step(10,input),input)),audit});
+    state=recovered.state;recoveries.push(recovered.receipt);record('source-driving-recovery',{...state,observer_recovery:recovered.receipt});
+    last=[state.game.car.x,state.game.car.y];rememberDrivePose(trail,state);stuck.calls=0;
+    if(recovered.receipt.outcome==='source-wait'){waits.calls++;run++;waits.longest=Math.max(waits.longest,run);}else{run=0;}
+   }catch(error){record('source-driving-recovery-refused',{...state,observer_recovery:{classification:error.classification??'game-regression',message:error.message}});throw error;}
+  }
   // A named wait longer than ~40 s of game time is reported as the refusal.
   assert(run<240,'Bus held by a Source wait for too long: '+refusal(state));
   await page.waitForTimeout(1);
  }
- return {state,tiles,waits,fixed_steps:state.fixed_steps-first};
+ return {state,tiles,waits,recoveries,fixed_steps:state.fixed_steps-first};
 }
 export async function observeSourceWorld(page,out,record){
  const first=await page.evaluate(()=>__rust.status());

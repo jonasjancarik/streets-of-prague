@@ -31,7 +31,31 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R177
+## Current critical path and owners, R178
+
+1. Main reviews complete returns, preserves the paid shared contracts, then
+   builds one compatible candidate and serializes affected device checks.
+   Whole5f17e934 scheduled passenger and Native55_41 are integrated; do not
+   rebuild or replay the accepted R177 Eye correction separately.
+2. lighting_recovery owns the actual startup/reset Source semantic-retirement
+   defect through paid candidate lifetime, application wiring and focused CPU
+   regression. Preserve referenced Police crew/mission actors without enabling
+   unrelated Fire visuals. Reconcile the integrated Core CPU-lease wrapper.
+3. ground_cold owns ordinary browser driving recovery after the genuine contact
+   obstruction. Preserve legitimate Motion loose cars and use bounded ordinary
+   brake/reverse/clearance controls; no teleport or actor removal.
+4. bus_recovery's whole passenger slice has returned and integrated. It continues
+   browser F takeover and driven X doors/stop-queue service end to end in the
+   same slot while Main qualifies the passenger candidate. Do not claim those
+   follow-ons or versioned206 deployment complete.
+
+sedan_recovery is returned/on call: matching R177 device captures accept the
+bounded roof-wear Eye fix with all four HDR/Glow views finite. No full Wasm
+worker, new worktree or per-helper production build is queued. The six-slot
+pool, distinct targets,25GiB guard, CPU-first receipts and serialized GPU policy
+continue. All remaining stages, visual families and browser/platform scope stay.
+
+## Previous critical path and owners, R177
 
 Main builds whole9c2c86434 once: Source wear, semantic support World and actual
 required-page collision/visual readiness. Reuse unchanged worker checks and run

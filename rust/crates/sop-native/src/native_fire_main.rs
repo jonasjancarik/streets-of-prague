@@ -61,6 +61,7 @@ pub(crate) struct State {
     pub owner: Option<Box<native_fire::State>>,
     pub fires: Option<Box<native_fires::State>>,
     pub sources: Option<Box<native_fire_sources::Sources>>,
+    pub semantic_wait:Option<&'static str>,
     pub particles: Option<Box<native_fire_particles::Particles>>,
     pub cannon: sop_core::cannon::Cannon,
     pub birth:native_fire_callbacks::Birth,
@@ -133,6 +134,19 @@ impl State {
     pub fn navigation_tiles(&self) -> std::cell::Ref<'_, [TileId]> {
         std::cell::Ref::map(self.waits.borrow(), |w| w.nav.as_slice())
     }
+    pub(crate) fn prepare_semantic_owner(&mut self,epoch:u32,graph:&sop_core::network::DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<bool>{
+        if self.epoch!=Some(epoch){self.replace_scene(epoch);}
+        let ready=if let Some(source)=self.sources.as_mut(){source.prepare_cache_room(graph,ids,cache)?}
+        else if let Some(source)=native_fire_sources::Sources::new_with_cache(graph,ids,cache)?{self.sources=Some(Box::new(source));true}else{false};
+        self.semantic_wait=(!ready).then_some("same_cache_source_semantic_retention_credit");Ok(ready)
+    }
+    /// Only the exact just-published candidate survives the later effect reset.
+    /// A same-numbered epoch alone cannot preserve an unrelated old car owner.
+    pub(crate) fn replace_scene_with_prepared_source(&mut self,epoch:u32,prepared:Option<*const native_fire_sources::Sources>){
+        let keep=self.epoch==Some(epoch)&&self.sources.as_ref().is_some_and(|s|prepared.is_some_and(|p|std::ptr::eq(&**s,p)));
+        let source=if keep{self.sources.take()}else{None};
+        self.replace_scene(epoch);self.sources=source;
+    }
     pub fn replace_scene(&mut self, epoch: u32) {
         if let Some(p) = self.pending.take() {
             p.cancel.store(true, Ordering::Release);
@@ -140,6 +154,7 @@ impl State {
         self.owner = None;
         self.fires = None;
         self.sources = None;
+        self.semantic_wait=None;
         self.particles = None;
         self.cannon = Default::default();
         self.birth=Default::default();
@@ -192,7 +207,7 @@ impl State {
     pub fn status(&self, renderer: Option<&Renderer>) -> serde_json::Value {
         serde_json::json!({"initialized":self.owner.is_some(),"assets_ready":self.assets.is_some(),"pending_source_prefix":self.credit.map(|c|c.stamp),"source_target":self.source_target(),"navigation_tiles":self.waits.borrow().nav,
             "loading":self.pending.is_some(),"error":self.error,"gpu_error":self.gpu_error,"cpu_credit":self.cpu.as_ref().map(|p|p.bytes()),
-            "role_lod":self.view.as_ref().map(|v|v.role_status()),"runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"birth_bytes":self.birth.retained_bytes(),"cannon_knocked":self.knocked,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
+            "role_lod":self.view.as_ref().map(|v|v.role_status()),"runtime":self.owner.as_ref().map(|o|o.status()),"fires":self.fires.as_ref().map(|f|f.status()),"cannon":self.cannon,"birth_bytes":self.birth.retained_bytes(),"cannon_knocked":self.knocked,"source_target_bytes":self.sources.as_ref().map(|s|s.actual_bytes()),"semantic_owner":serde_json::json!({"ready":self.sources.is_some()&&self.semantic_wait.is_none(),"wait":self.semantic_wait,"cache_bytes":self.sources.as_ref().and_then(|s|s.cache_bytes())}),"particle_cpu_bytes":self.particles.as_ref().map(|p|p.actual_bytes()),"render":renderer.map(|r|serde_json::json!({"body":r.fire_engine_status(),"crew":r.fire_people_status(),"particles":r.fire_particle_status()}))})
     }
 }
 impl Drop for State {
@@ -488,14 +503,21 @@ impl App {
         }
         Ok(ready)
     }
+    /// Source object references exist independently of the Fire renderer.
+    /// Nothing is detached/adopted until the real common destination is paid.
+    pub(crate) fn prepare_source_retention(&mut self)->Result<bool>{
+        let Some(ids)=self.city_ids.as_ref()else{return Ok(true);};
+        let Some(stream)=self.streaming.as_ref()else{return Ok(false);};
+        self.fire.prepare_semantic_owner(self.scene_epoch,&stream.navigation.drive,ids,&stream.cache)
+    }
     pub(crate) fn prepare_fire(&mut self) -> Result<()> {
+        if !self.prepare_source_retention()?{return Ok(());}
         let actual_claims=self.current_service_claims();
         if self.options.fire_brigade||self.options.player_helicopters {
             if self.fire.epoch!=Some(self.scene_epoch){self.fire.replace_scene(self.scene_epoch);}
             if let (Some(stream),Some(ids))=(&self.streaming,&self.city_ids){
                 let population=ids.capacity();
                 if self.fire.fires.is_none(){self.fire.fires=Some(Box::new(native_fires::State::new(&stream.navigation.drive,population)?));}
-                if self.fire.sources.is_none(){self.fire.sources=Some(Box::new(native_fire_sources::Sources::new(&stream.navigation.drive,population)?));}
                 if self.fire.particles.is_none(){self.fire.particles=Some(Box::new(native_fire_particles::Particles::new(&stream.navigation.drive,self.scene_epoch)?));}
             }
         }

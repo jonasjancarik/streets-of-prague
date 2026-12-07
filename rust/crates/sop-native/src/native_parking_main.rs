@@ -180,7 +180,7 @@ impl App {
         let reference=|key:sop_core::fire::Key|native_loose_life::service_references(self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}));
         while let Some(home)=registry.stale_home(stream.index(),&stream.cache){
             let logical_retained=registry.home_logical(home).filter(|p|{let key=sop_core::fire::Key::City(p.id());reference(key)||self.fire.fires.as_ref().is_some_and(|f|f.contains(key))}).count();
-            let parked_memory=if logical_retained>0{self.fire.sources.as_deref_mut().context("parking retained logical Source store")?.prepare_retired_parked(traffic.police_ids(),logical_retained)?}else{None};
+            let parked_memory=if logical_retained>0{self.fire.sources.as_deref_mut().context("parking retained logical Source store")?.prepare_retired_parked_with_cache(traffic.police_ids(),logical_retained,&stream.cache)?}else{None};
             traffic.parked_handback_ready()?;let mut retained=0;
             // Every refusal is checked before the first actual owner is removed.
             for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
@@ -197,7 +197,7 @@ impl App {
                 self.physics.retire_r2_car(u64::from(self.scene_epoch),Some(id))?;
                 bridge.handback_parked_picture(motion,id).map_err(|e|anyhow::anyhow!("parking retired accepted picture: {e:?}"))?;
                 let v=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parking same-lease tile drop: {e:?}"))?;
-                let key=sop_core::fire::Key::City(id);let referenced=self.fire.owner.as_ref().is_some_and(|f|f.references(key));
+                let key=sop_core::fire::Key::City(id);let referenced=reference(key);
                 if let Some(source)=&mut self.fire.sources{source.retire_source(v,self.fire.fires.as_deref_mut(),referenced,false)?;}else{anyhow::ensure!(!referenced,"parked Source reference storage absent");drop(v);}
                 registry.retired_active(home,row,id)?;traffic.forget_parked_active_snapshot(id);
             }}

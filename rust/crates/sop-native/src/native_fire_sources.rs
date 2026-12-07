@@ -44,8 +44,11 @@ struct Entry {
     reserved: bool,
     source_live: bool,
 }
-struct RetainedParked {owner:sop_core::traffic::ParkedCar,_memory:std::sync::Arc<sop_core::network::GraphMemory>}
+struct RetainedParked {owner:sop_core::traffic::ParkedCar,_memory:std::sync::Arc<RetainedParkedCredit>}
+pub(crate) struct RetainedParkedCredit{_graph:GraphMemory,_cache:Option<sop_world::streaming::TemporaryCpu>}
 pub(crate) struct Sources {
+    owner:sop_core::network::DriveGraphIdentity,
+    issuer:Option<sop_core::city_identity::CityIds>,
     stamp: Option<(u32, u64, Phase)>,
     complete: bool,
     near: Vec<Key>,
@@ -58,6 +61,8 @@ pub(crate) struct Sources {
     _parked_memory: Option<GraphMemory>,
     _dto_memory:GraphMemory,
     _memory: GraphMemory,
+    // Same Source Cache pays this concrete bank independently of Graph limits.
+    cache_credit:Option<sop_world::streaming::TemporaryCpu>,
 }
 impl Sources {
     pub const fn capacity_bytes(population: usize) -> usize {
@@ -79,6 +84,7 @@ impl Sources {
         let memory = graph.budget().reserve_memory(bytes-dto_bytes)?;
         let dto_memory=graph.budget().reserve_memory(dto_bytes)?;
         Ok(Self {
+            owner:graph.identity(),issuer:None,cache_credit:None,
             stamp: None,
             complete: false,
             near: Vec::with_capacity(population + 1),
@@ -90,8 +96,47 @@ impl Sources {
             _memory: memory,
         })
     }
+    /// Bootstrap the common Source semantic owner even without Fire visuals.
+    /// Both current and prospective owners retain their own real Cache loans.
+    pub(crate) fn new_with_cache(graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<Option<Self>,NetworkError>{
+        let Some(mut sources)=Self::new_primary_with_cache(graph,ids.capacity(),cache)?else{return Ok(None);};
+        if !sources.prepare_cache_room(graph,ids,cache)?{return Ok(None);}Ok(Some(sources))
+    }
+    pub(crate) fn new_primary_with_cache(graph:&DriveGraph,primary:usize,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<Option<Self>,NetworkError>{
+        let bytes=Self::capacity_bytes(primary);
+        let Some(credit)=cache.reserve_temporary_cpu(bytes)else{return Ok(None);};
+        if graph.budget().usage().bytes.checked_add(bytes).is_none_or(|n|n>graph.budget().limits().bytes){return Ok(None);}
+        let mut sources=Self::new(graph,primary)?;sources.cache_credit=Some(credit);Ok(Some(sources))
+    }
+    pub(crate) fn prepare_cache_room(&mut self,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<bool,NetworkError>{
+        if !ids.graph_budget().same_owner(graph.budget())||self.issuer.as_ref().is_some_and(|old|!old.same_pool(ids)){return Err(NetworkError::Invalid("Source semantic namespace changed before scene commit"));}
+        if !self.owner.same_graph(&graph.identity()){return Err(NetworkError::Invalid("Source semantic graph changed before scene commit"));}
+        if self.cache_credit.as_ref().is_none_or(|p|!cache.owns_temporary_cpu(p)){
+            let Some(credit)=cache.reserve_temporary_cpu(self.actual_bytes())else{return Ok(false);};
+            // Funding is acquired before the exact retained bank changes Cache.
+            let old=self.cache_credit.replace(credit);drop(old);
+        }
+        let count=ids.source_loose_scope()?.limit();
+        if count>self.entries.capacity(){
+            let new_bytes=count.checked_mul(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>()).ok_or(NetworkError::Limit("Source semantic DTO invoice"))?;
+            if graph.budget().usage().bytes.checked_add(new_bytes).is_none_or(|n|n>graph.budget().limits().bytes){return Ok(false);}
+            let Some(mut staging)=cache.reserve_temporary_cpu(new_bytes)else{return Ok(false);};
+            let old_bytes=self.entries.capacity()*std::mem::size_of::<Entry>()+self.near.capacity()*std::mem::size_of::<Key>();
+            self.grow_live_room(ids)?;
+            // grow_live_room drops OLD vectors before this contraction.
+            let current=self.cache_credit.as_mut().unwrap();current.shrink_to(current.bytes()-old_bytes).map_err(|_|NetworkError::Invalid("Source semantic DTO credit contraction"))?;
+            staging.move_bytes_to(current,new_bytes).map_err(|_|NetworkError::Invalid("Source semantic DTO same-Cache transfer"))?;
+        }
+        if self.issuer.is_none(){self.issuer=Some(ids.clone());}
+        Ok(true)
+    }
+    pub(crate) fn cache_bytes(&self)->Option<usize>{self.cache_credit.as_ref().map(sop_world::streaming::TemporaryCpu::bytes)}
     /// Prepay true old/new DTO storage before any Source callback changes cars.
     pub(crate) fn ensure_live_room(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
+        if self.cache_credit.is_some()&&ids.source_loose_scope()?.limit()>self.entries.capacity(){return Err(NetworkError::Invalid("Source semantic DTO growth must preflight before mutation"));}
+        self.grow_live_room(ids)
+    }
+    fn grow_live_room(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
         let count=ids.source_loose_scope()?.limit();if count<=self.entries.capacity(){return Ok(());}
         let bytes=self.actual_bytes().checked_add((count-self.entries.capacity())*std::mem::size_of::<Entry>()+(count-self.near.capacity())*std::mem::size_of::<Key>()).ok_or(NetworkError::Limit("Source live union bytes"))?;
         if bytes>BYTES{return Err(NetworkError::Limit("Source live union family invoice"));}
@@ -111,22 +156,31 @@ impl Sources {
     /// Real Source references retain the same tile owner. The existing active
     /// car payload allowance pays its escaping Box/profile storage before any
     /// tile credit can disappear; no active body/controller is constructed.
-    pub fn prepare_retired_parked(&mut self,ids:&sop_core::city_identity::CityIds,count:usize)->Result<Option<std::sync::Arc<sop_core::network::GraphMemory>>,NetworkError>{
+    #[cfg(test)]
+    pub fn prepare_retired_parked(&mut self,ids:&sop_core::city_identity::CityIds,count:usize)->Result<Option<std::sync::Arc<RetainedParkedCredit>>,NetworkError>{self.prepare_retired_parked_in(ids,count,None)}
+    pub(crate) fn prepare_retired_parked_with_cache(&mut self,ids:&sop_core::city_identity::CityIds,count:usize,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<Option<std::sync::Arc<RetainedParkedCredit>>,NetworkError>{self.prepare_retired_parked_in(ids,count,Some(cache))}
+    fn prepare_retired_parked_in(&mut self,ids:&sop_core::city_identity::CityIds,count:usize,cache:Option<&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>)->Result<Option<std::sync::Arc<RetainedParkedCredit>>,NetworkError>{
         if count==0{return Ok(None);}
+        if self.cache_credit.as_ref().is_some_and(|credit|cache.is_none_or(|c|!c.owns_temporary_cpu(credit))){return Err(NetworkError::Invalid("retained parked foreign/unfunded Cache"));}
         let capacity=self.retired_parked.len().checked_add(count).ok_or(NetworkError::Limit("Source retained parked count"))?;
         let budget=ids.graph_budget();
-        let owned=std::sync::Arc::new(budget.reserve_memory(count.checked_mul(8192+64).and_then(|n|n.checked_add(std::mem::size_of::<sop_core::network::GraphMemory>()+2*std::mem::size_of::<usize>())).ok_or(NetworkError::Limit("Source retained parked payload"))?)?);
+        let payload_bytes=count.checked_mul(8192+64).and_then(|n|n.checked_add(std::mem::size_of::<RetainedParkedCredit>()+2*std::mem::size_of::<usize>())).ok_or(NetworkError::Limit("Source retained parked payload"))?;
+        let payload_credit=if self.cache_credit.is_some(){Some(cache.ok_or(NetworkError::Invalid("paid parked retirement requires same Cache preflight"))?.reserve_temporary_cpu(payload_bytes).ok_or(NetworkError::Limit("Source retained parked Cache payload credit"))?)}else{None};
+        let owned=std::sync::Arc::new(RetainedParkedCredit{_graph:budget.reserve_memory(payload_bytes)?,_cache:payload_credit});
         if capacity>self.retired_parked.capacity(){
             let bytes=capacity.checked_mul(std::mem::size_of::<RetainedParked>()).ok_or(NetworkError::Limit("Source retained parked bytes"))?;
             if self.actual_bytes().checked_add(bytes).is_none_or(|n|n>BYTES){return Err(NetworkError::Limit("Source retained parked family invoice"));}
+            let mut cache_staging=if self.cache_credit.is_some(){Some(cache.ok_or(NetworkError::Invalid("paid parked row Cache absent"))?.reserve_temporary_cpu(bytes).ok_or(NetworkError::Limit("Source retained parked Cache row credit"))?)}else{None};
+            let old_bytes=self.retired_parked.capacity()*std::mem::size_of::<RetainedParked>();
             let memory=budget.reserve_memory(bytes)?;
             let mut rows=Vec::new();rows.try_reserve_exact(capacity).map_err(|_|NetworkError::Limit("Source retained parked allocation"))?;
             rows.append(&mut self.retired_parked);let old=std::mem::replace(&mut self.retired_parked,rows);drop(old);
             self._parked_memory=Some(memory);
+            if let Some(staging)=&mut cache_staging{let current=self.cache_credit.as_mut().unwrap();current.shrink_to(current.bytes()-old_bytes).map_err(|_|NetworkError::Invalid("Source parked Cache contraction"))?;staging.move_bytes_to(current,bytes).map_err(|_|NetworkError::Invalid("Source parked Cache transfer"))?;}
         }
         Ok(Some(owned))
     }
-    pub fn retain_parked(&mut self,mut owner:sop_core::traffic::ParkedCar,memory:std::sync::Arc<sop_core::network::GraphMemory>)->Result<(),NetworkError>{
+    pub fn retain_parked(&mut self,mut owner:sop_core::traffic::ParkedCar,memory:std::sync::Arc<RetainedParkedCredit>)->Result<(),NetworkError>{
         if self.retired_parked.len()==self.retired_parked.capacity()||self.retained_body(owner.id()).is_some(){return Err(NetworkError::Invalid("Source parked retention not prepaid"));}
         owner.car_mut().remove_source_loose();self.retired_parked.push(RetainedParked{owner,_memory:memory});Ok(())
     }
@@ -382,6 +436,7 @@ impl Sources {
     /// Same inert leased object, including a real mission reference with Fire
     /// disabled. Capacity was paid before this actual Source removal.
     pub fn retire_source(&mut self,vehicle:CityVehicle,fires:Option<&mut native_fires::State>,referenced:bool,driven:bool)->Result<(),NetworkError>{
+        if self.issuer.as_ref().is_some_and(|ids|!vehicle.has_road_peer_owner(ids)){return Err(NetworkError::Invalid("Source semantic retirement foreign vehicle lease"));}
         let key=Key::City(vehicle.id());
         if referenced||fires.as_ref().is_some_and(|f|f.contains(key)){
             native_fire::Targets::retain_retired(self,vehicle,true,driven)
