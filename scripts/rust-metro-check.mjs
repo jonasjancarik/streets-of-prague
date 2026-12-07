@@ -30,6 +30,14 @@ export async function awaitMetroReady({call,step,mark}){let s=await call({op:'st
 export function metro(s){const m=s.metro_trip;assert(m?.requested&&m.source_ready,'actual Metro source unavailable');
   assert.equal(m.profile,'native_known_paid_source_metro');assert.equal(m.fault,null);assert.equal(m.error,null);assert.equal(m.gpu_error,null);
   assert.equal(m.epoch,s.pause_menu.scene_epoch);return m;}
+export function ticketFares(s){
+ const fares=metro(s).fares;assert(fares&&fares.choices?.length===4,'actual Wallet fare presentation missing');
+ assert.equal(fares.default_choice,1,'Source default is the90-minute fare');
+ for(const [i,[minutes,price]]of [[30,36],[90,46],[1440,140],[4320,340]].entries()){
+  assert.deepEqual(fares.choices[i],{minutes,price,affordable:s.progress.money>=price},'live Source fare '+i);
+ }
+ return fares;
+}
 function extraction(file,names){const raw=readFileSync(join(root,file),'utf8'),a=ts.createSourceFile(file,raw,ts.ScriptTarget.Latest,true),found=new Set(),out=[];
   for(const n of a.statements){if(ts.isVariableStatement(n)){const ds=n.declarationList.declarations.filter(d=>names.includes(d.name.getText(a)));for(const d of ds)found.add(d.name.getText(a));if(ds.length)out.push('const '+ds.map(d=>d.getText(a)).join(',')+';');}
     else if((ts.isFunctionDeclaration(n)||ts.isClassDeclaration(n))&&names.includes(n.name?.text)){found.add(n.name.text);out.push(n.getText(a));}}
@@ -119,10 +127,24 @@ export async function approachMetro(c,{data,index,approachCheckpoint=null}){cons
   const walk=await foot(entrance.point,'metro-entrance',v=>Math.hypot(v.game.walker.x-entrance.point[0],v.game.walker.y-entrance.point[1])<3,2.5);await shot('metro-entrance-eye','eye');await shot('metro-entrance-top','overhead');
   return{source,roads,walk,entrance,hatch,hatchKey,money};
 }
-export async function observeMetro(c,{data,index,approachCheckpoint=null}){const {call,step,mark,shot,recordWalkRoute,recover}=c;const approached=await approachMetro(c,{data,index,approachCheckpoint});let {source,roads,walk,entrance,hatch,hatchKey,money}=approached;let s=await call({op:'status'});
+export async function observeMetro(c,{data,index,approachCheckpoint=null,fareFundsOnly=false}){const {call,step,mark,shot,recordWalkRoute,recover}=c;const approached=await approachMetro(c,{data,index,approachCheckpoint});let {source,roads,walk,entrance,hatch,hatchKey,money}=approached;let s=await call({op:'status'});
   s=await awaitMetroReady(c);const populationBefore={pending:s.traffic?.state?.pending,remaining:s.traffic?.state?.remaining_attempts,initial_complete:s.traffic?.state?.initial_complete};
   s=await call({op:'interact'});assert.equal(metro(s).phase,'ticket');assert.equal(metro(s).from,'Malostranská');const held=structuredClone({car:s.game.car,walker:s.game.walker,clock:s.progress.clock,money:s.progress.money,epoch:s.pause_menu.scene_epoch});
-  hatch=structuredClone(held.car);await shot('metro-ticket','overhead');s=await call({op:'metro',key:'without'});assert.equal(metro(s).phase,'ticket');assert.equal(s.progress.money,money);assert.equal(metro(s).ticket_purchases,0);
+  hatch=structuredClone(held.car);const fares=ticketFares(s);await shot('metro-ticket','overhead');
+  if(fareFundsOnly){
+   assert(money>=0&&money<36&&!s.progress.ticket,'funds-only uses an explicit poor starting-save fixture, never a runtime edit');
+   for(let i=0;i<4;i++){
+    s=await call({op:'metro',key:'ticket'+(i+1)});assert.equal(metro(s).phase,'ticket');assert.equal(metro(s).choice,1);
+    assert.equal(ticketFares(s).failed_choice,i);assert.equal(s.progress.money,money);assert.equal(s.progress.ticket,null);assert.equal(metro(s).ticket_purchases,0);
+    assert.equal(s.progress.clock,held.clock);assert.deepEqual(s.game.walker,held.walker);assert.deepEqual(heldBody(s.game.car),heldBody(held.car));
+   }
+   mark('metro-actual-insufficient-funds',s);await shot('metro-unaffordable-fares','overhead');await shot('metro-unaffordable-fares-eye','eye');s=await recover(s);
+   assert.equal(ticketFares(s).failed_choice,3,'same failed fare retained through actual paused recovery');
+   s=await call({op:'metro',key:'back'});assert(!metro(s).active);assert.equal(metro(s).fares.failed_choice,null);assert.equal(s.progress.money,money);assert.equal(s.progress.ticket,null);
+   return{completed:true,fare_funds_only:true,expected_money:money,expected_ticket_minutes:null,source,roads,walk,held,fares,clock:s.progress.clock};
+  }
+  assert(fares.choices[1].affordable,'ordinary paid Metro fixture must afford its default fare');
+  s=await call({op:'metro',key:'without'});assert.equal(metro(s).phase,'ticket');assert.equal(s.progress.money,money);assert.equal(metro(s).ticket_purchases,0);
   s=await step({throttle:1,steer:1},60);assert.deepEqual(heldBody(s.game.car),heldBody(held.car));assert.deepEqual(s.game.walker,held.walker);assert.equal(s.progress.clock,held.clock,'ticket menu must hold actual StreetSim');
   s=await call({op:'metro',key:'confirm'});assert.equal(metro(s).phase,'pick');assert.equal(s.progress.money,money-46);assert.equal(metro(s).ticket_purchases,1);s=await call({op:'metro',key:'up'});assert.equal(metro(s).tab,0);assert.equal(metro(s).selected,8);await shot('metro-pick-staromestska','overhead');
   s=await call({op:'metro',key:'confirm'});assert.equal(metro(s).phase,'ride');assert.equal(metro(s).destination,'Staroměstská');const plan=structuredClone(metro(s).trip.steps),rideClock=s.progress.clock;let seenTrain=false;
@@ -133,9 +155,16 @@ export async function observeMetro(c,{data,index,approachCheckpoint=null}){const
   assert.equal(s.pause_menu.scene_epoch,held.epoch);assert.equal(s.player_vehicle.key,hatchKey);assert.deepEqual(heldBody(s.game.car),heldBody(hatch),'Metro replaced/moved the retained original Hatch');assert(Math.hypot(s.game.walker.x-DESTINATION[0],s.game.walker.y-DESTINATION[1])<151);assert.equal(s.progress.money,money-46);assert(metro(s).last_arrival.placed&&metro(s).last_arrival.crowd);mark('metro-source-supported-arrival',s);
   const cancelled=s.traffic?.state?.arrival_population_cancelled;
   if(populationBefore.pending){assert(cancelled?.pending&&cancelled.remaining===populationBefore.remaining,'destination did not release its exact retained population staging');if(!populationBefore.initial_complete)assert(s.traffic.state.initial_cancelled&&!s.traffic.state.initial_complete,'cancelled initial attempts were labelled naturally complete');}
-  await shot('metro-arrival-eye','eye');await shot('metro-arrival-top','overhead');return{completed:true,expected_money:money-46,source,roads,approach_checkpoint:approachCheckpoint,original_road_approach_replayed:!approachCheckpoint,walk,plan,held,hatch,hatch_key:hatchKey,arrival:metro(s).last_arrival,population_before:populationBefore,cancelled_population:cancelled,clock:s.progress.clock};
+  await shot('metro-arrival-eye','eye');await shot('metro-arrival-top','overhead');return{completed:true,expected_money:money-46,expected_ticket_minutes:90,fares,source,roads,approach_checkpoint:approachCheckpoint,original_road_approach_replayed:!approachCheckpoint,walk,plan,held,hatch,hatch_key:hatchKey,arrival:metro(s).last_arrival,population_before:populationBefore,cancelled_population:cancelled,clock:s.progress.clock};
 }
 export async function selfTest(){const m={profile:'native_known_paid_source_metro',requested:true,source_ready:true,fault:null,error:null,gpu_error:null,epoch:1};assert.equal(metro({metro_trip:m,pause_menu:{scene_epoch:1}}),m);assert.throws(()=>metro({metro_trip:{...m,fault:'actual'},pause_menu:{scene_epoch:1}}));
+  const moneySource=JSON.parse(readFileSync(join(root,'rust/tests/fixtures/clock-money.json')));
+  for(const raw of [null,'7.9']){
+    const money=moneySource.constructors.find(row=>row.raw===raw).state.balance;
+    const fares={default_choice:1,failed_choice:null,choices:moneySource.constants.TICKETS.map(t=>({...t,affordable:money>=t.price}))};
+    const state={metro_trip:{...m,fares},pause_menu:{scene_epoch:1},progress:{money}};ticketFares(state);
+    assert.throws(()=>ticketFares({...state,metro_trip:{...m,fares:{...fares,choices:fares.choices.map((f,i)=>i===0?{...f,affordable:!f.affordable}:f)}}}));
+  }
   let neutral=0,waitReceipt;const waitState={game:{paused:false,driving:false,boarding:{}},metro_trip:{ready:false,active:false,readiness:'traffic_population_pending'},traffic:{state:{pending:{kind:'bike'},mounted_riders:7}},crowd:{state:{spare_ejections:7}}};
   await awaitMetroReady({call:async()=>waitState,step:async(input,count)=>{assert.deepEqual(input,{});assert.equal(count,6);neutral+=count;return{...waitState,metro_trip:{...waitState.metro_trip,ready:neutral===12}};},mark:(_label,value)=>waitReceipt=value.metro_admission});assert.equal(neutral,12);assert.equal(waitReceipt.ticks,12);assert.equal(waitReceipt.rows[0].reason,'traffic_population_pending');
   // Actual failed1796166149358 handoff: a new short opposite-facing curve9m
@@ -143,4 +172,5 @@ export async function selfTest(){const m={profile:'native_known_paid_source_metr
   const failed={game:{car:{x:-4126.9908478411335,y:2396.5886349800585,h:-1.5015888924391192}}},bad={points:[[-4128.503092082485,2405.48061980756],[-4128.407857452982,2405.020410188483],[-4124.174489383392,2403.67835565631]],stations:[0,.4699601346364025,5.168555632282115]};assert.throws(()=>incomingCursor(failed,bad),/no genuine local driving corridor/);
   const current={game:{car:{x:0,y:8,h:Math.PI/2}}},prefix={points:[[0,0],[0,2],[0,20]],stations:[0,2,20]},anchor=incomingCursor(current,prefix);assert.equal(anchor.segment,2);assert.equal(anchor.station,8);assert.equal(incomingDirection(current,prefix,anchor).direction,1);
   const backwards={game:{car:{x:0,y:0,h:Math.PI/2}}},south={points:[[0,0],[0,-30]],stations:[0,30]};assert.equal(incomingDirection(backwards,south,incomingCursor(backwards,south)).direction,-1);
-  const index=JSON.parse(readFileSync(join(root,'public/data/praha_now/index.json')));const p=await approachGoals(join(root,'public/data/praha_now'),index,{x:-4191.7086831193865,y:2248.0276864637276,h:0});assert(p.goals.length>1&&p.length>1000&&p.inputs.length<=128);assert(Math.hypot(...p.endpoint.map((v,i)=>v-ENTRANCE[i]))<200);return p;}
+  const data=resolve(process.env.SOP_TEST_PRAHA_DATA??join(root,'public/data/praha_now'));
+  const index=JSON.parse(readFileSync(join(data,'index.json')));const p=await approachGoals(data,index,{x:-4191.7086831193865,y:2248.0276864637276,h:0});assert(p.goals.length>1&&p.length>1000&&p.inputs.length<=128);assert(Math.hypot(...p.endpoint.map((v,i)=>v-ENTRANCE[i]))<200);return p;}
