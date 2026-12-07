@@ -23,7 +23,7 @@ impl WebGame{
         // This is a choice, not an admission receipt. The ordinary action below
         // must still reserve every real Inspector resource before authorizing it.
         metro.trip.inspector_option(true);
-        self.pad.suspend();self.touch=Default::default();self.jump_pending=false;self.accumulator=0.;self.horn_gameplay.release();Ok(true)
+        self.pad.suspend();self.touch=Default::default();self.jump_pending=false;self.accumulator=0.;self.frame_control.discard();self.horn_gameplay.release();Ok(true)
     }
     pub(super) fn metro_tick(&mut self,dt:f64)->Result<bool>{
         let Some(source)=self.source.as_mut()else{return Ok(false)};
@@ -54,7 +54,7 @@ impl WebGame{
                 police.owner.wanted.forgive();
                 if let Some(i)=police.inspector.as_deref_mut(){i.arrived(dodging,dodging.then(js_sys::Math::random),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"Metro actual inspector owner absent");}
                 city.at=[self.game.walker.x,self.game.walker.y];metro.opening=None;
-                self.eye.reset();self.cockpit.reset();self.last_camera=None;self.accumulator=0.;break;
+                self.eye.reset();self.cockpit.reset();self.last_camera=None;self.accumulator=0.;self.frame_control.discard();break;
             }
         }
         Ok(true)
@@ -118,6 +118,6 @@ impl WebGame{
         let ready=renderer.metro_ride_admission(&prepared.geometry).ok();
         metro.trip.key(key,repeat,&mut self.session.progress,&ground,ready.as_ref(),&mut js_sys::Math::random)?;
         if !metro.active()&&let Some(i)=city.wanted.police_mut().and_then(|p|p.inspector.as_deref_mut()){i.cancel_trip();}
-        self.accumulator=0.;Ok(true)
+        self.accumulator=0.;self.frame_control.discard();Ok(true)
     }
 }

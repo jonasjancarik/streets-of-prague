@@ -1,3 +1,4 @@
+import {stepControlFrames} from './fixed-steps.mjs';
 import {MetroUI} from './metro.mjs';
 import {BusUI} from './bus.mjs';
 import {keyboardHelp} from './keyboard-help.mjs';
@@ -602,26 +603,10 @@ try{
    if(stepping)throw Error('ordinary fixed-step call already active');
    stepping=true;cancelAnimationFrame(raf);previous=undefined;
    const ready=async()=>{const started=performance.now();for(;;){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');if(game.actor_queue_ready())return;if(performance.now()-started>30000)throw Error('actor Queue acknowledgement deadline');await new Promise(resolve=>setTimeout(resolve,4));}};
-   // Match the native fixed-step observer: IO/readiness holds never consume
-   // a requested step. Source may have already solved while its retained tail
-   // waits, so use the accepted counter, not elapsed time or render frames.
-   const deadline=performance.now()+90000;
-   try{for(let completed=0;completed<count;){
-    const requested=Math.min(8,count-completed);
-    await ready();const before=game.completed_steps();pollPad(requested/60);
-    // Rust's existing frame allowance runs up to eight identical 1/60s
-    // simulation steps and publishes one picture. A loading hold can accept
-    // fewer; count only that receipt, then yield for the actual Source job.
-    advance(requested/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);
-    const accepted=Number(game.completed_steps()-before);
-    if(!Number.isInteger(accepted)||accepted<0||accepted>requested)throw Error('invalid accepted fixed-step count');
-    completed+=paused?requested:accepted;
-    if(!paused&&!accepted){
-     if(stopped)throw Error(message.textContent||'Source host stopped');
-     if(performance.now()>deadline)throw Error('fixed steps await actual Source readiness');
-     await new Promise(resolve=>setTimeout(resolve,2));
-    }
-   }await ready();return JSON.parse(game.status());}
+   try{
+    const batch=await stepControlFrames(game,count,input,{ready,advance,pollPad,stopped:()=>stopped,message:()=>message.textContent});
+    const state=JSON.parse(game.status());state.step_batch=batch;return state;
+   }
    finally{stepping=false;cancelAnimationFrame(raf);previous=undefined;}
   },
   resume:()=>{cancelAnimationFrame(raf);previous=undefined;raf=requestAnimationFrame(frame);}};

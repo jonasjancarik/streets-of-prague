@@ -1,3 +1,6 @@
+#[allow(dead_code,reason="Actual host frame receipt/input continuation is exercised without GPU/DOM consumers")]
+#[path="../../sop-web/src/host/frame.rs"]
+mod browser_host_frame;
 // Run the real browser loan/drop code with production Cache and R2 shape bounds.
 // Physics already depends on World; this preserves that dependency direction.
 #[path = "../../sop-web/src/rapier/credit.rs"]

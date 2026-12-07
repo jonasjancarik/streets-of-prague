@@ -432,6 +432,7 @@ impl State {
             // The renderer's relief/sky-view directory, slot records and
             // uniform image (the atlas itself is in the material GPU charge).
             + if materials { sop_render::ground_relief::CPU_ALLOWANCE_BYTES+sop_render::source_post::GLOW_CPU_RETAINED_BYTES+crate::post::CPU_BYTES } else { 0 }
+            + crate::host::frame::CPU_BYTES
             + METADATA
             + std::mem::size_of::<Option<Arc<support::Order>>>()
             + std::mem::size_of::<[f64;2]>() // accepted start retained by this Source owner

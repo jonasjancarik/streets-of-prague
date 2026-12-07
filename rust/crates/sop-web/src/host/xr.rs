@@ -69,7 +69,7 @@ impl WebGame {
     }
     pub fn xr_end(&mut self){
         if let Some(x)=self.xr_graphics.take(){self.game.view=x.view;}
-        self.gamepad_suspend();self.accumulator=0.;
+        self.gamepad_suspend();self.accumulator=0.;self.frame_control.discard();
     }
 }
 impl WebGame {
@@ -79,7 +79,7 @@ impl WebGame {
         ensure!((1..=4096).contains(&width)&&(1..=4096).contains(&height),"XR eye extent exceeds renderer bound");
         let head=transform(&head)?;
         canvas.set_width(width);canvas.set_height(height);
-        self.gamepad_suspend();self.accumulator=0.;
+        self.gamepad_suspend();self.accumulator=0.;self.frame_control.discard();
         // Source pages own one GPU allowance. Retire the ordinary device before
         // preparing the XR owner; returning from XR uses normal recovery.
         if let Some(source)=self.source.as_mut(){
