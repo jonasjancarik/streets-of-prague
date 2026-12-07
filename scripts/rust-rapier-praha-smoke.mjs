@@ -69,7 +69,11 @@ function read(p,limit){assert(statSync(p).size<=limit,'bounded input: '+p);retur
 // The authenticated Source vehicle trajectory fixture is 5.6MiB. Its evidence
 // hash has a separate input allowance; ordinary source files keep their 4MiB cap.
 const evidenceInputLimit=p=>p==='rust/tests/fixtures/vehicles.json'?8*1024*1024:4*1024*1024;
-function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=16*1024*1024);writeFileSync(p,b);}
+// Native capture/status JSON and this observer's JSON writer share one envelope.
+// Asset/source inputs retain their separate, smaller authenticated read limits.
+export const STATUS_JSON_LIMIT=16*1024*1024;
+export function readCaptureStatus(p){return JSON.parse(read(p,STATUS_JSON_LIMIT));}
+function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=STATUS_JSON_LIMIT);writeFileSync(p,b);}
 export function sourceSceneHome(index,mapped,car,tile){
   assert([car.x,car.y,...index.origin,index.tile].every(Number.isFinite)&&index.tile>0);
   const home=[car.x,car.y].map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
@@ -225,7 +229,7 @@ export async function main(argv,scenario=null){
     if(scenario?.weatherCheck){const s=await call({op:'status'});weatherKind=s.weather_fx.kind;if(view!=='overhead'&&!s.game.paused){await call({op:'pause',value:true});resume=true;}}
     try{for(let attempt=0;attempt<4;attempt++){
       if(weatherKind!==null&&view!=='overhead')await waitWeather({call},weatherKind);
-      const status=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});
+      const status=await call({op:'capture',path:join(out,label+'.png')}),draw=readCaptureStatus(join(out,label+'.json'));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});
       if(scenario?.profile==='r2'&&!captured.physics.ready){
         assert(attempt<3&&preparingCaptures.length<32,'actual capture physics readiness did not converge');
         const name=label+'-physics-preparing-'+attempt;
