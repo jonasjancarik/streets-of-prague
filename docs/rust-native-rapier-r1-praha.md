@@ -244,3 +244,26 @@ and no sticky failure occurs, but this pass records0 capacity-retry attempts;
 its reservation/ownership paths retain the focused CPU evidence. All earlier
 failed receipts remain unchanged. Broader physics/content/appearance and R2
 migration remain required work.
+
+## NativeCache49 dense47_60 admission
+
+The frozen staged inventory completed3768 reused+940 new tiles through47_59;
+47_60 then honestly refused at the historical262144-triangle item bound. The
+immutable4708-prefix receipt stays a failure at47_60, not a city pass.
+
+Only authenticated NativeFullCityCache49 now carries the existing Collector
+hard1,000,000-triangle domain through capture, staged rendering, conversion and
+Native cook limits. Shared/browser/historical Native remain262144. The per-tile
+IR32MiB, retained render64MiB, Source work, conversion32MiB, construction64MiB,
+worker384MiB and aggregate Scene192MiB shapes+19MiB records do not increase.
+
+Actual47_60 has322939 triangles/208067 unique positions/13 layers, SourceIR
+10906960B retained/15740240B peak and36823994B whole packet. Private Native
+cold cooking builds larger construction quotes first, then restores exact Source
+layer order before publication. Every f64 position/index/winding is checked.
+The original92,712,848B disjoint construction sum remains diagnostic; the paid
+simultaneous peak is58,033,260B including typed headers/complete collider Vec,
+plan/permutation and any shelter/conversion overlap. Retained shapes58,011,868B
+and conversion8,868,876B fit unchanged reservations. Actual same-cache cancellation,
+unpublished token destruction, publication, retirement and credit refund pass CPU.
+Full route/whole-city/device admission remains separate and open.

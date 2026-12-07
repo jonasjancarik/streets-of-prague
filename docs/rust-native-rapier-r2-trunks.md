@@ -174,3 +174,27 @@ includes requested standing and the genuine canonical preflight on every one of
 its120 shared Scene steps: same two bodies/lease/query visibility, one solved
 pair,24,433,488B shapes and312,762B owner records. Root owns the combined build and
 ordinary live Van retry; this CPU result is not gameplay qualification.
+
+## NativeCache49 complete trunk selection
+
+R1751796628178055-26664 held at Source51_60 row197 because the complete new
+selection needed a17th tree, before invoice/cook/retirement. Its old six retained
+shapes had no falling prefix. Eighteen real ridden bodies span603m; they are
+preserved. The held frame is not a parking-credit defect or a proved query loop.
+
+Only NativeCache49 selects room from the existing128-static-collider domain.
+Shared/browser/historical logical room stays16. Native fixed backing storage is
+80,176B and candidate/handle scratch68,096B; all are checked/prepaid inside the
+existing record categories before allocation. Shared Native also pays its real
+larger backing header; an unconfigured Scene checks transient scratch against its
+unchanged record cap. Browser backing remains16. Source order,65,536 query+cook
+work,128 total static colliders, old+new shape peak and192MiB Scene bound still
+refuse before geometry publication when necessary. Knocks/handles cover every
+admitted slot; no actor/radius/source row is dropped.
+
+A bounded same-query status tuple records complete required/new/body/work/peak
+values. Full borrowed body formatting is restricted to the existing explicit
+Source debug guard, not a normal production error or regular status allocation.
+Frozen R175 lacks the complete detached-prop swept input, so no exact full replay
+is claimed. CPU record/capacity and existing ownership checks pass; the actual
+new complete selection/cold fit remains the next ordinary route's device gate.

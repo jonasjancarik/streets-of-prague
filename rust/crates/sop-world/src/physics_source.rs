@@ -131,6 +131,21 @@ impl Default for Limits {
         }
     }
 }
+impl Limits {
+    /// Per-tile capture remains inside the same32MiB IR/growth category. Only
+    /// the authenticated NativeCache49 producer may use the existing Collector
+    /// hard triangle domain; Shared/browser/historical Native retain262144.
+    pub fn tile_capture(profile: crate::ground_work::Profile) -> Self {
+        let limits=Self {bytes:32*1024*1024,vertices:262_144,triangles:262_144,..Self::default()};
+        #[cfg(not(target_arch="wasm32"))]
+        let limits=if profile==crate::ground_work::Profile::NativeFullCityCache49 {
+            Self {triangles:Self::default().triangles.min(limits.bytes/std::mem::size_of::<[u32;3]>()),..limits}
+        }else{limits};
+        #[cfg(target_arch="wasm32")]
+        let _=profile;
+        limits
+    }
+}
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Stats {
     /// True only for exact-bit per-layer indexing. Vertex cap then counts
@@ -193,6 +208,7 @@ impl Layer {
     }
 }
 pub struct Prepared {
+    capture_profile: crate::ground_work::Profile,
     index: Arc<MapIndex>,
     world: Arc<World>,
     tile: TileId,
@@ -203,6 +219,7 @@ pub struct Prepared {
     stats: Stats,
 }
 impl Prepared {
+    pub fn capture_profile(&self)->crate::ground_work::Profile {self.capture_profile}
     pub fn index(&self) -> &Arc<MapIndex> {
         &self.index
     }
@@ -262,6 +279,7 @@ impl Prepared {
 /// Worker-local collector. The optional borrowed callback never escapes into
 /// Prepared. Native holds Arc<Prepared> BESIDE World, never inside World.
 pub struct Collector<'a> {
+    capture_profile: crate::ground_work::Profile,
     index: Arc<MapIndex>,
     tile: TileId,
     source_digest: [u8; 32],
@@ -345,6 +363,7 @@ impl<'a> Collector<'a> {
             Provenance::TerrainLattice
         };
         Ok(Self {
+            capture_profile:Default::default(),
             index,
             tile,
             source_digest,
@@ -366,6 +385,10 @@ impl<'a> Collector<'a> {
             #[cfg(test)]
             reference_faces: Vec::new(),
         })
+    }
+    pub(crate) fn with_capture_profile(mut self,profile:crate::ground_work::Profile)->Result<Self>{
+        if self.triangles!=0 || self.vertex_index.is_some() || self.limits.triangles>Limits::tile_capture(profile).triangles {return Err(Error::Invalid("capture profile must precede source faces"));}
+        self.capture_profile=profile;Ok(self)
     }
     pub fn with_cancellation(mut self, cancelled: &'a dyn Fn() -> bool) -> Self {
         self.cancelled = Some(cancelled);
@@ -853,6 +876,7 @@ impl<'a> Collector<'a> {
             stats.retained_bytes = self.owned;
         }
         Ok(Prepared {
+            capture_profile:self.capture_profile,
             index: self.index,
             world,
             tile: self.tile,

@@ -242,7 +242,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     eprintln!("actual R2 Source Home owner={} shape={} primitiveCapacity={} records={}",scene.status().owned_bytes,scene.status().shape_reservation_bytes,r2::SHAPE_CAPACITY_BYTES,r2::records_capacity_bytes(scene.limits));
 }
 // Explicit primitive World fixture; no Prague producer completeness claim.
-fn primitive_source() -> sop_world::physics_source::Prepared {
+pub(super) fn primitive_source() -> sop_world::physics_source::Prepared {
     use sop_world::{
         HeightGrid, Mesh, TileMetadata,
         bounded::Tile,
@@ -712,4 +712,66 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
         r2::SHAPE_CAPACITY_BYTES,
         scene.limits.shape_bytes
     );
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
+    use sop_world::{AssetSource,tile_job::TileBytes,ground_work::Profile,streaming::{Budget,Cache}};
+    use std::{future::Future,path::PathBuf,task::{Context,Poll,Waker}};
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->anyhow::Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,_=>panic!("immediate actual Source")}}
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(public.join("data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let mut cache=Cache::<sop_world::tile_job::PreparedTile>::new(Budget{tiles:49,jobs:1,cpu_bytes:2*1024*1024*1024,gpu_bytes:1024*1024*1024}).unwrap();
+    let baseline=cache.cpu_headroom();
+    cache.reconcile([sop_world::streaming::Demand{tile:TileId(47,60),required:true,cpu_required:true,gpu_requested:false,priority:100}]).unwrap();
+    let ticket=cache.requests()[0];
+    let scene_credit=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
+    let worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap();
+    let mut bytes=ready(TileBytes::fetch(&files,&index,TileId(47,60))).unwrap().with_ground_work(Profile::NativeFullCityCache49);
+    ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+    let tile=bytes.build_r1(index.clone(),Some(context),None,||false).unwrap();
+    let source=Arc::clone(tile.physics.as_ref().unwrap().as_ref().unwrap());
+    let stats=source.stats();eprintln!("actual47_60 capture {stats:?}; tile_cpu={}",tile.cpu_budget_bytes);
+    assert_eq!(source.capture_profile(),Profile::NativeFullCityCache49);
+    assert!(stats.triangles>262_144 && stats.triangles<=1_000_000);
+    assert!(stats.vertices<=262_144 && stats.peak_bytes<=32*1024*1024 && stats.work<=32_000_000);
+    for layer in source.layers(){eprintln!("actual47_60 layer {:?}/{:?} {:?}: vertices={} triangles={} construction={}",layer.kind(),layer.provenance(),layer.role(),layer.positions().len(),layer.triangles().len(),cook::layer_construction_bytes(layer.positions().len(),layer.triangles().len()).unwrap());}
+    let limits=CookLimits::for_source(&source);
+    assert_eq!((limits.vertices,limits.layers,limits.source_bytes,limits.reservation_bytes),(262_144,64,32*1024*1024,64*1024*1024));
+    let conversion=Cooked::conversion_bytes(&source).unwrap();
+    assert!(tile.cpu_budget_bytes+conversion+limits.reservation_bytes<=worker.bytes());
+    assert!(matches!(Cooked::prepare_with_conversion(&source,limits,conversion,||true),Err(CookError::Cancelled)));
+    assert_eq!(CookLimits::default().triangles,262_144);
+    if stats.triangles-stats.overlap_triangles>262_144 {assert!(matches!(Cooked::prepare_with_conversion(&source,CookLimits::default(),conversion,||false),Err(CookError::Limit)),"historical solid count limit must still refuse");}
+    let cooked=Cooked::prepare_with_conversion(&source,limits,conversion,||false).unwrap();
+    eprintln!("actual47_60 cooked {:?}; conversion={conversion}",cooked.stats());
+    for (collider,layer) in cooked.colliders.iter().zip(source.layers().iter().filter(|l|l.role()==sop_world::physics_source::Role::Solid)) {
+        let mesh=collider.shape().as_trimesh().unwrap();
+        assert_eq!(mesh.indices(),layer.triangles(),"original Source layer/index/winding order after private cold staging");
+        assert_eq!(mesh.vertices().len(),layer.positions().len());
+        for (v,p) in mesh.vertices().iter().zip(layer.positions()){assert_eq!(v.to_array().map(f64::to_bits),[p[0],p[2],-p[1]].map(f64::to_bits));}
+    }
+    assert!(cooked.stats().construction_live_peak_bytes<=64*1024*1024);
+    assert!(Arc::ptr_eq(&cooked.world,&tile.world));
+    let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=Scene::new_with_memory_profile(1,index,assets,Limits{chunks:49,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();
+    scene.expect(1,ticket).unwrap();
+    let token=scene.prepare_install(1,ticket,cooked).unwrap();drop(token);
+    assert_eq!(scene.status().chunks,0,"cancelled candidate never publishes");
+    let cooked=Cooked::prepare_with_conversion(&source,limits,conversion,||false).unwrap();
+    let tile_bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,tile_bytes))));
+    scene.prepare_install(1,ticket,cooked).unwrap().publish();
+    assert!(scene.matches_source(ticket,&source));assert_eq!(scene.status().chunks,1);
+    assert!(scene.status().shape_reservation_bytes<=NATIVE_R2_SHAPE_BYTES);
+    scene.retire(1,ticket).unwrap();drop(scene);drop(source);
+    cache.reconcile([]).unwrap();if cache.resident(ticket.tile).is_some(){assert!(cache.retire_optional_for_replacement(ticket));}
+    drop(worker);drop(scene_credit);assert_eq!(cache.cpu_headroom(),baseline);
 }

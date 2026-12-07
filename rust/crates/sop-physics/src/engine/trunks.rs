@@ -19,6 +19,12 @@ mod variant_tests;
 // Records/receipts are charged by their actual layouts; shape, cold-work and
 // static-collider admission remain transactional under the existing Scene caps.
 pub(super) const CAPACITY: usize = 16;
+// Native storage is derived from the existing R2 static-collider domain. The
+// logical Shared/browser bank stays16; only NativeCache49 selects this room.
+#[cfg(not(target_arch="wasm32"))]
+pub(super) const STORAGE_CAPACITY:usize=super::r2::STATIC_COLLIDERS;
+#[cfg(target_arch="wasm32")]
+pub(super) const STORAGE_CAPACITY:usize=CAPACITY;
 const VERTICES: usize = 45;
 const TRIANGLES: usize = 64;
 const SOURCE_RADIUS: f64 = 0.086;
@@ -1075,33 +1081,45 @@ pub struct TreeKnock {
 }
 pub(super) struct Trunks {
     source: Arc<PreparedTrees>,
+    capacity:usize,
+    large_query_reported:bool,
+    selection:[usize;5], // complete required/new/body/work/peak witness from the same query
     templates: [Template; 2],
-    slots: [Option<Installed>; CAPACITY],
-    contacts: [Option<Contact>; CAPACITY],
+    slots: [Option<Installed>; STORAGE_CAPACITY],
+    contacts: [Option<Contact>; STORAGE_CAPACITY],
     last_wall: Option<Contact>,
     pub(super) wait: Option<&'static str>,
     installed: u64,
     retired: u64,
     solved: u64,
-    knocks:[Option<TreeKnock>;CAPACITY],
+    knocks:[Option<TreeKnock>;STORAGE_CAPACITY],
     snapped:u64,
     last_snap:Option<TreeKnock>,
 }
 impl Trunks {
-    fn prepare(source: &Arc<PreparedTrees>) -> Result<Box<Self>, Error> {
+    fn prepare(source: &Arc<PreparedTrees>,capacity:usize) -> Result<Box<Self>, Error> {
+        if capacity==0||capacity>STORAGE_CAPACITY{return Err(Error::Limit);}
         Ok(Box::new(Self {
             source: source.clone(),
+            capacity,
+            large_query_reported:false,
+            selection:[0;5],
             templates: [Template::prepare(source, 4)?, Template::prepare(source, 5)?],
             slots: std::array::from_fn(|_| None),
-            contacts: [None; CAPACITY],
+            contacts: [None; STORAGE_CAPACITY],
             last_wall: None,
             wait: None,
             installed: 0,
             retired: 0,
             solved: 0,
-            knocks:[None;CAPACITY],
+            knocks:[None;STORAGE_CAPACITY],
             snapped:0,last_snap:None,
         }))
+    }
+    pub(super) fn scratch_bytes()->usize {
+        std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
+        +std::mem::size_of::<[Option<(Candidate,Collider)>;STORAGE_CAPACITY]>()
+        +std::mem::size_of::<[Option<ColliderHandle>;STORAGE_CAPACITY]>()
     }
     pub(super) fn records_bytes() -> usize {
         std::mem::size_of::<Self>()
@@ -1117,11 +1135,11 @@ impl Trunks {
             .filter(|s|s.collider.is_some()).map(|s| wood_shape_bytes(s.kind))
             .sum()
     }
-    pub(super) fn handles(&self) -> [Option<ColliderHandle>; CAPACITY] {
+    pub(super) fn handles(&self) -> [Option<ColliderHandle>; STORAGE_CAPACITY] {
         std::array::from_fn(|i| self.slots[i].as_ref().and_then(|s| s.collider))
     }
     pub(super) fn begin(&mut self) {
-        self.contacts = [None; CAPACITY];
+        self.contacts = [None; STORAGE_CAPACITY];
     }
     pub(super) fn finish(
         &mut self,
@@ -1279,7 +1297,7 @@ impl Trunks {
                 body.wake_up(true);
             }
         }
-        self.contacts = [None; CAPACITY];
+        self.contacts = [None; STORAGE_CAPACITY];
         self.last_wall = None;
     }
     pub(super) fn pins(&self, map: &MapIndex) -> impl Iterator<Item = pins::Footprint> + '_ {
@@ -1297,19 +1315,19 @@ impl Trunks {
         })
     }
     pub(super) fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"canonical_broadleaf_wood_source_snap","capacity":CAPACITY,"shape_bytes":self.bytes(),"shape_bytes_per_tree_max":SHAPE_BYTES,"records_bytes":Self::records_bytes(),
+        serde_json::json!({"profile":"canonical_broadleaf_wood_source_snap","capacity":self.capacity,"storage_capacity":STORAGE_CAPACITY,"selection_required_new_bodies_work_peak":self.selection,"shape_bytes":self.bytes(),"shape_bytes_per_tree_max":SHAPE_BYTES,"records_bytes":Self::records_bytes(),
             "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,
-            "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":self.contacts,"last_wall":self.last_wall,
+            "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":&self.contacts[..self.capacity],"last_wall":self.last_wall,
             "receipt":"selected_solver_point_normal_impulse; existing max Wall notification",
             "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){wood_shape_bytes(s.kind)}else{0},"fall_s":s.fall_s,"source_kind":s.world.standing.as_ref().and_then(|t|t.source_kind(s.ordinal)),"horizontal_source_proxy":s.kind>=2})).collect::<Vec<_>>(),
-            "source_root_contact":true,"wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall_s.is_some_and(|t|t<1.2)),"destruction":true,"knocks":self.knocks,"snapped":self.snapped,"last_snap":self.last_snap})
+            "source_root_contact":true,"wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall_s.is_some_and(|t|t<1.2)),"destruction":true,"knocks":&self.knocks[..self.capacity],"snapped":self.snapped,"last_snap":self.last_snap})
     }
 }
 impl Scene {
-    pub fn take_tree_knocks(&mut self, epoch: u64) -> Result<[Option<TreeKnock>; CAPACITY], Error> {
+    pub fn take_tree_knocks(&mut self, epoch: u64) -> Result<[Option<TreeKnock>; STORAGE_CAPACITY], Error> {
         self.check_epoch(epoch)?;
-        Ok(self.trunks.as_mut().map_or([None; CAPACITY], |t| {
-            std::mem::replace(&mut t.knocks, [None; CAPACITY])
+        Ok(self.trunks.as_mut().map_or([None; STORAGE_CAPACITY], |t| {
+            std::mem::replace(&mut t.knocks, [None; STORAGE_CAPACITY])
         }))
     }
     pub(super) fn advance_tree_falls(&mut self) -> Result<(), Error> {
@@ -1406,13 +1424,14 @@ impl Scene {
             } else {
                 0
             })
+            .and_then(|n|n.checked_add(if self.r2.is_some(){0}else{Trunks::scratch_bytes()}))
             .is_none_or(|n| n > self.record_limit())
         {
             return Err(Error::Limit);
         }
         refusal.stage="cold templates";
         let mut cold = if self.trunks.is_none() {
-            Some(Trunks::prepare(source)?)
+            Some(Trunks::prepare(source,if self.memory_profile==super::SceneMemoryProfile::NativeFullCityCache49{STORAGE_CAPACITY}else{CAPACITY})?)
         } else {
             None
         };
@@ -1478,7 +1497,7 @@ impl Scene {
                 .expand(extra),
             )?;
         }
-        let mut selected: [Option<Candidate>; CAPACITY] = [None; CAPACITY];
+        let mut selected: [Option<Candidate>; STORAGE_CAPACITY] = [None; STORAGE_CAPACITY];
         // The entire retained node arrays are paid by records_bytes above;
         // also meter their one-time source reads/merges before this frame's
         // ordinary query work. An existing bank never repeats construction.
@@ -1516,7 +1535,7 @@ impl Scene {
                 })?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
                 let year=*trees.yearly.get(i).ok_or(Error::Invalid)?;
-                if count == CAPACITY {
+                if count == bank.capacity {
                     hold = Some(((chunk.ticket.tile, i), "required_trunk_capacity"));
                     break 'chunks;
                 }
@@ -1593,6 +1612,15 @@ impl Scene {
             .checked_add(primitive)
             .and_then(|b| b.checked_add(new_bytes))
             .ok_or(Error::Limit)?;
+        let report_large=needed>CAPACITY&&!bank.large_query_reported;
+        if report_large && std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some() {tracing::debug!(target:"sop_physics::standing",needed,work,body_count=refusal.bodies,
+            query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,epoch:self.epoch,step:self.steps},
+            "standing complete Native selection exceeds historical16; exact body witness");}
+        let new_count=selected.iter().flatten().filter(|c|!bank.slots.iter().flatten().any(|s|s.matches(c,&self.chunks))).count();
+        if self.trunks.is_none(){self.trunks=cold.take();}
+        let live_bank=self.trunks.as_mut().unwrap();
+        live_bank.large_query_reported|=report_large;
+        live_bank.selection=[needed,new_count,refusal.bodies,work.saturating_add(cold_work),peak];
         let work_hold = work.checked_add(cold_work).is_none_or(|n| n > 65536);
         if work_hold
             || shape > self.limits.shape_bytes
@@ -1613,7 +1641,7 @@ impl Scene {
         }
         let bank = self.trunks.as_mut().unwrap();
         bank.wait = None;
-        let mut cooked: [Option<(Candidate, Collider)>; CAPACITY] = std::array::from_fn(|_| None);
+        let mut cooked: [Option<(Candidate, Collider)>; STORAGE_CAPACITY] = std::array::from_fn(|_| None);
         refusal.stage="canonical cook";
         // Cook the COMPLETE replacement before mutating any installed body.
         // No callback/tick can interleave with this bounded cold transaction.

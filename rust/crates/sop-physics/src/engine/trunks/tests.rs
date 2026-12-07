@@ -60,7 +60,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
             .rfind(|e|e["target"]=="sop_physics::standing"&&e["fields"]["query"].is_string()).expect("actual exact query refusal record");
         let query:serde_json::Value=serde_json::from_str(event["fields"]["query"].as_str().unwrap()).unwrap();
         assert_eq!(query["epoch"],last["physics"]["epoch"]);assert_eq!(query["step"],steps);
-        assert_eq!(event["fields"]["error"],"Limit");assert_eq!(event["fields"]["work"],65537);
+        if event["fields"]["needed"].as_u64().is_some_and(|n|n>16){assert!(event["fields"]["work"].as_u64().is_some_and(|n|n<=65536));}else{assert_eq!(event["fields"]["error"],"Limit");assert_eq!(event["fields"]["work"],65537);}
         assert_eq!(query["bounds"].as_array().unwrap().len() as u64,event["fields"]["body_count"].as_u64().unwrap());
         assert!(query["bounds"].as_array().unwrap().len()<=BODY_CAPACITY);
         for field in ["index_work","prefix_work","sort_work"]{assert!(query[field].as_u64().is_some_and(|n|n<=65536));}
@@ -313,7 +313,7 @@ fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
         "a different tree cannot inherit the fall"
     );
     let source = Arc::new(PreparedTrees::prepare().unwrap());
-    let mut bank = Trunks::prepare(&source).unwrap();
+    let mut bank = Trunks::prepare(&source,CAPACITY).unwrap();
     let mut backend = Backend::new();
     let ticket = Ticket {
         tile: TileId(52, 60),
@@ -928,7 +928,10 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     // The existing Scene record reservation sees the complete new size before
     // Trunks::prepare allocates; no vertices, shapes or per-frame Vec added.
     assert_eq!(std::mem::size_of::<UpperNode>(), 64);
-    assert_eq!(Trunks::records_bytes(), 10_984 + 2*(UPPER_NODES*64+std::mem::size_of::<usize>()));
+    let historical=10_984 + 2*(UPPER_NODES*64+std::mem::size_of::<usize>());
+    let room_delta=(STORAGE_CAPACITY-CAPACITY)*(std::mem::size_of::<Option<Installed>>()+std::mem::size_of::<Option<Contact>>()+std::mem::size_of::<Option<TreeKnock>>());
+    let metadata=(std::mem::size_of::<usize>()+std::mem::size_of::<[usize;5]>()+std::mem::size_of::<bool>()).next_multiple_of(std::mem::align_of::<Trunks>());
+    assert_eq!(Trunks::records_bytes(),historical+room_delta+metadata);
 }
 #[test]
 fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){
@@ -1241,4 +1244,30 @@ fn actual_row4_small_broadleaf_snaps_once_releases_only_itself_and_keeps_source_
         Trunks::records_bytes(),
         scene.status().shape_reservation_bytes
     );
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+fn native_tree_item_room_uses_existing_collider_domain_and_paid_records(){
+    assert_eq!(STORAGE_CAPACITY,super::super::r2::STATIC_COLLIDERS);
+    assert_eq!(CAPACITY,16);
+    assert_eq!(STORAGE_CAPACITY,128);
+    let source=Arc::new(PreparedTrees::prepare().unwrap());
+    let shared=Trunks::prepare(&source,CAPACITY).unwrap();
+    let native=Trunks::prepare(&source,STORAGE_CAPACITY).unwrap();
+    assert_eq!((shared.capacity,native.capacity),(16,128));
+    assert_eq!((shared.count(),native.count()),(0,0));
+    assert_eq!(Trunks::records_bytes(),std::mem::size_of::<Trunks>());
+    let billed=super::super::r2::records_capacity_bytes(super::super::Limits{colliders:128,..Default::default()});
+    eprintln!("Native trunk storage={}B scratch={}B r2records={}B cap={}B",Trunks::records_bytes(),Trunks::scratch_bytes(),billed,super::super::R2_OWNER_RECORD_BYTES);
+    assert!(billed+Trunks::records_bytes()<=super::super::R2_OWNER_RECORD_BYTES);
+    assert!(native.slots.iter().all(Option::is_none));
+    let source=super::super::tests::primitive_source();
+    let assets=Arc::new(super::super::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=super::super::Scene::new(1,source.index().clone(),assets,super::super::Limits::default()).unwrap();
+    let before=scene.status().owned_bytes;
+    assert!(before+Trunks::records_bytes()+Trunks::scratch_bytes()<=super::super::OWNER_RECORD_BYTES);
+    scene.trunks=Some(shared);
+    assert_eq!(scene.trunks.as_ref().unwrap().capacity,16);
+    assert_eq!(scene.status().owned_bytes-before,Trunks::records_bytes());
 }

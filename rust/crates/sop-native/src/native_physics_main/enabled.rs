@@ -1285,7 +1285,7 @@ impl State {
             return Ok(Some(Work {
                 key,
                 source: source.clone(),
-                limits: CookLimits::default(),
+                limits: if self.scene.as_ref().unwrap().memory_profile()==crate::native_physics::SceneMemoryProfile::NativeFullCityCache49 {CookLimits::for_source(source)}else{CookLimits::default()},
                 conversion_bytes,
                 cancel,
                 _pin: pin,

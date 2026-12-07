@@ -31,7 +31,20 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R175
+## Current critical path and owners, R176
+
+Main integrates complete1466ba0ba/0d9ca1de8/a457a4932 into one frozen candidate.
+Reuse their actual focused CPU and production declaration evidence; one combined
+build and serialized short Eye/full-scan, affected parked and browser routes
+follow. lighting_recovery retains complete Native support/actor/trunk ownership
+and fixes actual device failures; its safe follow-on is city inventory after
+device coordination. sedan_recovery resumes the real Glow defect when first-bad
+stage/pixel data arrives. bus_recovery resumes the preserved complete scheduled
+bus feature in its same slot; shared contact/Source-life acceptance stays on
+Main's combined browser route. Claude's bounded read-only Graph review returned;
+its slot is idle. No additional precision corpus or per-helper build is queued.
+
+## Previous critical path and owners, R175
 
 R175's five build gates and two exact small HDR/loan CPU cases pass. Device
 findings now narrow the next work: lighting_recovery owns the genuine shortest
