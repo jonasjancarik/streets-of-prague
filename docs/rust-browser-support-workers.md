@@ -37,9 +37,12 @@ material owner to retire. The held Traffic contact phase cannot lend Scene
 credit; its actual unused shape category is also smaller than the deficit.
 
 Required-page admission now has an explicit GeneratedWithin recipe, bounded by
-the existing368MiB ceiling. Its240MiB minimum derives from the unchanged
-336MiB capture categories minus128MiB render publication plus32MiB pavement
-scratch; publication is admitted only by complete actual live phase sums.
+the existing368MiB ceiling. Its208MiB minimum derives from48MiB inputs,
+the complete32MiB tile Collector construction limit,32MiB stairs,64MiB other
+meshes and32MiB pavement scratch. The Collector limit already checks old+new
+Vec growth and index overlap before allocation. Publication is admitted only
+by complete actual live phase sums. Maximum, Generated, SourceGround and
+SourceSupport retain their historical384/368/304/176MiB reservations.
 The Source job retains the exact loan across fetch/build/result/cancel and
 preserves the same Cache/ticket/map/epoch guards. One existing typed frame
 callback header remains fundable during asynchronous IO. Optional jobs and all
@@ -62,3 +65,19 @@ A real16,939,441B old1_1 owner survives the exact retained baseline, cancellatio
 after501 callbacks, and escaping payload/loan teardown. Min-minus-one and
 max-plus-one recipes refuse. The one actual CPU case passes; browser device
 continuation and complete global workload fit remain integration gates.
+
+R188 actual176 stopped before required50_60: Cache used633,153,687B,
+head172,152,681B, actual shapes72,215,536B and unused shape58,856,464B.
+Their combined231,009,145B failed the old240MiB eligibility floor even though
+the actual Collector is bounded by32MiB, not its historical64MiB category.
+The existing stopped-Scene lending scope now admits that exact GeneratedWithin
+loan. No Scene phase/readiness, required page, actor or768MiB limit changes.
+
+The existing browser_scene_credit target executes actual50_60 with that loan
+and compares complete ordered render/collision geometry against full Generated.
+Its page is19,029,759B, cook peak89,753,503B and retained page+Cooked38,358,727B.
+The same Cache loan restores the full152,124,960B Scene charge before real
+epoch-checked expect/install. Actual producer cancellation, insufficient
+restoration and final-drop accounting are checked. The captured other-owner
+and shape amounts are a ledger replay; the case does not recreate the full
+five-page/actor Scene or qualify the ordinary176 device lifecycle.
