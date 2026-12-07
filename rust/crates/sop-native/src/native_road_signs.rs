@@ -346,6 +346,7 @@ impl State {
                 wanted.push(k.post.clone());
             }
         }
+        let mut source_vertices=0;
         for ticket in physics.bench_tickets() {
             let tile = cache
                 .resident(ticket.tile)
@@ -377,7 +378,8 @@ impl State {
                 let old = wanted
                     .iter()
                     .position(|k| k.key().ticket.tile == ticket.tile && k.key().part == part);
-                let (legs, n) = Post::selected_legs(p, part)?;
+                let (legs, n, vertices) = Post::selected_geometry(p, part)?;
+                source_vertices=source_vertices.max(vertices);
                 if old.is_none() && !legs[..n].iter().any(|v| physics.sign_post_interested(*v)) {
                     continue;
                 }
@@ -416,11 +418,11 @@ impl State {
             wanted.len() <= physics.sign_post_capacity(),
             "complete sign Source retained/selected union exceeds shared32 props"
         );
-        // Preserve one complete, genuine selected cohort replacement before any
+        // Prepay the genuine configured pool, including larger unselected Source
+        // groups already encountered by this same scan, before any
         // optional page/detail uploads. Current actors keep their own retained loan.
-        let future = renderer.road_sign_actor_replacement_bytes(&wanted)?;
-        let Some(unused) = actor_gpu(0, Some(future)) else { return Ok(false); };
-        drop(unused);
+        let future = renderer.road_sign_actor_replacement_bytes(&wanted, physics.sign_post_capacity(), source_vertices)?;
+        self.overlap_ready=actor_gpu(0, Some(future)).is_some();
         // Retained rigid parts keep only their exact art recipe, never a birth World.
         for post in &wanted {
             let ids = if post.mesh() == 0 {
@@ -467,8 +469,7 @@ impl State {
             ))?;
             self.finish_gpu(cache, &mut candidate, renderer)?;
             drop(candidate);
-            let Some(unused) = actor_gpu(0, Some(future)) else { return Ok(false); };
-            drop(unused);
+            self.overlap_ready=actor_gpu(0, Some(future)).is_some();
         }
         let changed = physics.sign_post_transaction_needed(&wanted);
         let scratch = if changed {

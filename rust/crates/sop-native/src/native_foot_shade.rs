@@ -280,22 +280,6 @@ impl State {
     /// CPU outputs survive. Old GPU receipts NEVER release new owner's charges.
     /// GPU-only retirement after its whole page credit moved to Queue ownership.
     /// Keep genuine CPU recipes and their existing charges for later demand.
-    /// Yield ONLY this optional overlay; its coarse page, support and CPU recipe
-    /// remain resident. The caller must retain the returned charge through Queue ACK.
-    pub fn yield_gpu(&mut self, cache: &mut Cache<PreparedTile>, renderer: &mut Renderer)
-        -> anyhow::Result<Option<sop_world::streaming::TemporaryGpu>> {
-        for row in &mut self.rows {
-            if !row.home.current(cache) { continue; }
-            let Some(upload)=row.gpu.as_ref() else { continue; };
-            if !renderer.owns_foot_shade_upload(upload) { continue; }
-            let credit=cache.retire_fine_gpu_bytes(upload.ticket(),upload.bytes())?;
-            let upload=row.gpu.take().expect("validated optional upload");
-            renderer.forget_foot_shade(&upload);
-            row.gpu_error=None;
-            return Ok(Some(credit));
-        }
-        Ok(None)
-    }
     pub fn retire_render(&mut self, ticket: Ticket, renderer: &mut Renderer) {
         for row in &mut self.rows {
             if row.home.ticket == ticket {

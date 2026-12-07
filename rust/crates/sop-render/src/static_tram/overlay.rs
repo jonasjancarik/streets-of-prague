@@ -124,7 +124,7 @@ impl crate::Renderer {
     pub fn owns_static_tram_upload(&self, upload: &Upload) -> bool {
         self.static_tram
             .as_ref()
-            .is_some_and(|p| upload.owner.ptr_eq(&Arc::downgrade(&p.owner)) && p.overlays.iter().any(|o|o.ticket==upload.ticket&&o.part.kind==upload.kind&&o.geometry.ptr_eq(&upload.geometry)&&o.part.bytes() as usize==upload.bytes))
+            .is_some_and(|p| upload.owner.ptr_eq(&Arc::downgrade(&p.owner)))
     }
     pub fn forget_static_tram(&mut self, upload: &Upload) -> bool {
         let Some(ready) = self

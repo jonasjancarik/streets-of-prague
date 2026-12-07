@@ -669,7 +669,7 @@ impl crate::Renderer {
     pub fn owns_mapped_water_upload(&self, u: &Upload) -> bool {
         self.mapped_water
             .as_ref()
-            .is_some_and(|r| u.owner.ptr_eq(&Arc::downgrade(&r.owner)) && r.overlays.iter().any(|o|o.ticket==u.ticket&&o.bank.ptr_eq(&u.bank)))
+            .is_some_and(|r| u.owner.ptr_eq(&Arc::downgrade(&r.owner)))
     }
     pub fn forget_mapped_water(&mut self, u: &Upload) -> bool {
         let Some(r) = self

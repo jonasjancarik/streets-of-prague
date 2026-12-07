@@ -325,6 +325,8 @@ impl Streaming {
             Some("required render CPU packet unknown")
         } else if !funded {
             Some("same-cache complete required render GPU claim")
+        } else if self.actor_gpu_waiting() {
+            Some("required actor overlap admission")
         } else if scene_cpu_pending{
             Some("required Scene source/cook preparation")
         } else if candidate.is_some(){
@@ -334,7 +336,9 @@ impl Streaming {
         } else {
             None
         };
-        if funded || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
+        // The same whole-page retirement also funds genuine mandatory actor
+        // overlap. A funded page claim must not strand that independent owner.
+        if (funded && !self.actor_gpu_waiting()) || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
             return Ok(());
         }
         // Only genuinely optional pages can yield. In particular required=false
@@ -378,25 +382,6 @@ impl Streaming {
         renderer.queue.submit([]);
         renderer.queue.on_submitted_work_done(move || drop(retired));
         self.required_gpu.wait = Some("optional GPU retirement acknowledgement");
-        Ok(())
-    }
-    /// Required actor overlap can grow after a new genuine Source cohort arrives.
-    /// Existing optional overlays may yield, but required coarse pages and all CPU/
-    /// collision owners remain intact. Charge the real removed upload until ACK.
-    pub(super) fn yield_optional_actor_detail(&mut self, renderer: &mut Renderer) -> Result<()> {
-        if !self.actor_gpu_waiting() || self.required_gpu.retiring.load(Ordering::Acquire)!=0 { return Ok(()); }
-        let Some(cpu)=self.cache.reserve_temporary_cpu(RETIRE_CPU) else { return Ok(()); };
-        let mut gpu=self.shades.yield_gpu(&mut self.cache,renderer)?;
-        if gpu.is_none() { gpu=self.water.yield_gpu(&mut self.cache,renderer)?; }
-        if gpu.is_none() { gpu=self.tram_rails.yield_gpu(&mut self.cache,renderer)?; }
-        if gpu.is_none() { gpu=self.tram_bed.yield_gpu(&mut self.cache,renderer)?; }
-        let Some(gpu)=gpu else { return Ok(()); };
-        let bytes=gpu.bytes();
-        self.required_gpu.retiring.fetch_add(bytes,Ordering::AcqRel);
-        let retired=Retired{gpu:Some(gpu),_cpu:cpu,pending:self.required_gpu.retiring.clone(),bytes};
-        renderer.queue.submit([]);
-        renderer.queue.on_submitted_work_done(move||drop(retired));
-        self.last_demand=None;
         Ok(())
     }
     pub(super) fn required_gpu_status(&self) -> serde_json::Value {

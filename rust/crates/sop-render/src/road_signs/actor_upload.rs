@@ -10,9 +10,23 @@ pub(crate) fn bytes(vertices:usize,stride:usize,alignment:u64,limit:u64)->Option
     let padded=n.checked_add(alignment-1)?&!(alignment-1);
     (padded<=limit).then_some(padded)
 }
+/// Configured actor pool times the largest genuine known part. Each buffer is
+/// individually padded/limited; the whole recurring loan is checked for overflow.
+pub(crate) fn pool_bytes(vertices:usize,stride:usize,alignment:u64,limit:u64,capacity:usize)->Option<usize>{
+    usize::try_from(bytes(vertices,stride,alignment,limit)?).ok()?.checked_mul(capacity)
+}
 #[cfg(test)]
 mod tests {
  use super::*;
+ #[test]fn configured_pool_prepays_growth_without_invented_margin(){
+  assert_eq!(pool_bytes(432,44,4,u64::MAX,32),Some(608256));
+  assert_eq!(pool_bytes(0,44,4,u64::MAX,32),Some(0));
+  assert_eq!(pool_bytes(432,44,4,19007,32),None);
+  assert_eq!(pool_bytes(432,44,4,u64::MAX,usize::MAX),None);
+  // Padding is per buffer, not the aggregate unpadded stream.
+  assert_eq!(pool_bytes(1,3,4,u64::MAX,32),Some(128));
+ }
+
  #[test]fn reuse_requires_same_immutable_source_and_current_atlas(){
   let source=Arc::new((52,61,3));let atlas=Arc::new(1);let old=Arc::downgrade(&source);
   assert!(same(&old,&source,&atlas,&atlas));assert!(!same(&old,&Arc::new(*source),&atlas,&atlas));assert!(!same(&old,&source,&atlas,&Arc::new(1)));

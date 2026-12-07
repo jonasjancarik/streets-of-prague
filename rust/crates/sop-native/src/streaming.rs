@@ -876,7 +876,6 @@ impl Streaming {
             self.required_actor_gpu_wait=None;
             self.last_demand=None;
         }
-        self.yield_optional_actor_detail(renderer)?;
         if !density_ready{self.last_demand=None;}
         let StreamView {
             eye,
@@ -2077,7 +2076,13 @@ fn reserve_sign_gpu_for<T>(cache:&sop_world::streaming::Cache<T>,wait:&mut Optio
     if reserved.as_ref().is_some_and(|p|!cache.owns_temporary_gpu(p)){*reserved=None;}
     if reserved.is_none(){*reserved=cache.reserve_temporary_gpu(0);}
     let claim=reserved.as_mut()?;
-    if !cache.resize_unused_gpu_claim(claim,target){*wait=Some(target);return None;}
+    if !cache.resize_unused_gpu_claim(claim,target) {
+        *wait=Some(target);
+        // An unpaid future refill blocks optional detail, not an already-funded
+        // genuine next candidate or an unchanged live physical cohort.
+        if bytes>claim.bytes() && !cache.resize_unused_gpu_claim(claim,bytes) { return None; }
+        if bytes==0 && next.is_some() { return None; }
+    }
     let candidate=claim.split_owned(bytes).ok()?;
     *wait=(claim.bytes()<*future).then_some(*future);
     Some(candidate)
