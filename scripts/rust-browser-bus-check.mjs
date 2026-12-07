@@ -4,6 +4,11 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {SOURCE_STOP,scheduledBusR2} from './rust-bus-passenger-check.mjs';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
+// Exact canonical Praha Source projection inverse of the existing authentic
+// Native176 pavement approach. Ordinary linked startup still chooses its real
+// nearest street/foot position; this never writes a runtime pose.
+export const SOURCE_BUS_PLATFORM=[-4364.590744043468,2114.220962140086];
+export const SOURCE_BUS_START='14.404623917047145,50.07864156945004';
 const read=page=>page.evaluate(()=>({s:__rust.status(),b:__rust.bus()}));
 export function passenger(x,id){
  const r=x.b.runtime,a=r.actors.find(a=>same(a.id,id));
@@ -30,7 +35,7 @@ export async function observeBus(page,out,record,{backend}){
  const step=async(count,input={})=>{check();await page.evaluate(({count,input})=>__rust.step(count,input),{count,input});x=await read(page);assert(await page.locator('#graphics').isHidden(),await page.locator('#message').textContent());return x;};
  const toward=async(goal)=>{const w=x.s.game.walker,heading=Math.atan2(goal[1]-w.y,goal[0]-w.x);await page.evaluate(turn=>__rust.orbit(turn,0),Math.atan2(Math.sin(heading-w.h),Math.cos(heading-w.h)));await step(5,{throttle:.65});};
  // Same pavement-side approach as the accepted Native practical journey.
- const goal=[-4364.590744043468,2114.220962140086];let stalled=0,last=[x.s.game.walker.x,x.s.game.walker.y];
+ const goal=SOURCE_BUS_PLATFORM;let stalled=0,last=[x.s.game.walker.x,x.s.game.walker.y];
  for(let n=0;n<900&&x.b.runtime.stop?.name!==SOURCE_STOP.name;n+=5){
   assert(Math.hypot(goal[0]-x.s.game.walker.x,goal[1]-x.s.game.walker.y)<80,'use the genuine linked bus start');
   await toward(goal);const p=[x.s.game.walker.x,x.s.game.walker.y];stalled=Math.hypot(p[0]-last[0],p[1]-last[1])<.005?stalled+5:0;last=p;assert(stalled<180,'actual platform approach is obstructed');

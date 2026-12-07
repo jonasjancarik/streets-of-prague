@@ -1,4 +1,4 @@
-import {observeBus} from './rust-browser-bus-check.mjs';
+import {observeBus,SOURCE_BUS_START} from './rust-browser-bus-check.mjs';
 import {observeMetro} from './rust-browser-metro-check.mjs';
 import {observeHelp} from './rust-browser-help-check.mjs';
 // Actual browser correctness, not a frame-time benchmark or an XR receipt.
@@ -53,8 +53,9 @@ if(busCheck){
  assert.equal(statSync(join(bank,'stop-bank-v2.json')).size,1_603_150,'actual complete Source stop manifest');
  assert.equal(statSync(join(bank,'stop-images-v2.bin')).size,168_768_496,'actual range-only image bank; no eager read');
 }
-const area=opt('area')||(metroCheck||busCheck?'praha':'ujezd'),linkedStart=opt('start')||(busCheck?'14.40455,50.08105':metroCheck?'14.40939590476323,50.090805001610875':sourceWorldStart(args,area));
+const area=opt('area')||(metroCheck||busCheck?'praha':'ujezd'),linkedStart=opt('start')||(busCheck?SOURCE_BUS_START:metroCheck?'14.40939590476323,50.090805001610875':sourceWorldStart(args,area));
 assert(!metroCheck||area==='praha','actual Ujezd catalogue has no Metro entrances');assert(['ujezd','praha'].includes(area),'actual Source browser area');assert(area==='ujezd'||args.includes('--traffic'),'Praha prerequisite uses actual complete Source traffic');
+assert(!busCheck||area==='praha','the genuine176 stop qualification uses the Praha Source catalogue');
 const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');
 const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
 assert(!ordinary||!args.includes('--owned-van'),'select one saved road scenario');
