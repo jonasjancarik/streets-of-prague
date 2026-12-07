@@ -78,6 +78,17 @@ test('Unix finite folder adapter reuses asset/map/notice validation and detects 
     const packed=await archive(f.opts.out);assert(packed.tarGz.sha256.match(/^[a-f0-9]{64}$/));const raw=gunzipSync(readFileSync(packed.tarGz.path));let at=0,entries=[];while(raw.subarray(at,at+512).some(v=>v)){const h=raw.subarray(at,at+512),str=(a,n)=>h.subarray(a,a+n).toString().split('\0')[0],name=(str(345,155)?str(345,155)+'/':'')+str(0,100),mode=parseInt(str(100,8),8),size=parseInt(str(124,12),8);entries.push({name,mode,size,type:h[156]});at+=512+Math.ceil(size/512)*512;}assert(entries.some(e=>e.name==='package/sop-native'&&e.mode===0o755));assert(entries.some(e=>e.name==='package/'+launcherFile('play.cmd',target)&&e.mode===0o755));assert(entries.every(e=>e.type===53?e.mode===0o755:e.name==='package/sop-native'||e.name==='package/'+launcherFile('play.cmd',target)?e.mode===0o755:e.mode===0o644));assert(!entries.some(e=>e.name.includes('/profile')));const extracted=join(f.home,'extracted');const restored=await extractArchive(packed.tarGz.path,extracted);assert(restored.ok);assert(readFileSync(join(extracted,launcherFile('play.cmd',target)),'utf8')===text);if(process.platform!=='win32')assert.equal(lstatSync(join(extracted,'sop-native')).mode&0o777,0o755);await assert.rejects(()=>extractArchive(packed.tarGz.path,extracted),/already exists/);await assert.rejects(()=>archive(f.opts.out),/already exists/);writeFileSync(launcher,text+'# tampered\n');assert.throws(()=>verify(f.opts.out),/hash mismatch|launcher/);
   }
 });
+const actualLinuxNotices=process.env.SOP_LINUX_DEPENDENCY_NOTICES;
+test('authenticated Linux supplements retain every declared legacy notice path',{skip:!actualLinuxNotices},()=>{
+  const f=fixture(linux),spec=JSON.parse(readFileSync(f.opts.spec));
+  spec.licenceFiles=JSON.parse(readFileSync(join(root,'scripts/rust-windows-full-runtime-assets.json'))).licenceFiles;
+  writeFileSync(f.opts.spec,JSON.stringify(spec));
+  const result=build({...f.opts,repo:root,dependencyNotices:actualLinuxNotices});
+  assert(result.dependencyNotices.upstreamSupplements.length>0);
+  for(const l of spec.licenceFiles)assert.deepEqual(readFileSync(join(f.opts.out,l.to)),readFileSync(join(root,l.from)),l.to);
+  assert(verify(f.opts.out).ok);
+});
+
 test('Unix package cannot borrow Windows notices or create a misleading ZIP',()=>{
   const f=fixture(linux);assert.throws(()=>build({...f.opts,zip:true}),/Windows-only/);assert(!existsSync(f.opts.out));
   const dry=build({...f.opts,dryRun:true});assert(dry.gaps.some(s=>s.includes('runtime/device')));
