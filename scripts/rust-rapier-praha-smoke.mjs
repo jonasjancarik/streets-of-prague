@@ -73,6 +73,16 @@ const evidenceInputLimit=p=>p==='rust/tests/fixtures/vehicles.json'?8*1024*1024:
 // Asset/source inputs retain their separate, smaller authenticated read limits.
 export const STATUS_JSON_LIMIT=16*1024*1024;
 export function readCaptureStatus(p){return JSON.parse(read(p,STATUS_JSON_LIMIT));}
+// Rare observation marks retain the COMPLETE physics record in immutable files,
+// rather than duplicating growing rosters up to64times inside last.json.
+export function storeTracePhysics(out,index,physics){
+  assert(Number.isInteger(index)&&index>=0&&index<64,'bounded trace mark index');
+  if(physics===undefined)return undefined;
+  const file='trace-physics-'+String(index).padStart(2,'0')+'.json',raw=JSON.stringify(physics,null,2),bytes=Buffer.byteLength(raw);
+  assert(bytes<=STATUS_JSON_LIMIT,'bounded trace physics record');
+  writeFileSync(join(out,file),raw,{flag:'wx'});
+  return{file,bytes,sha256:hash(raw)};
+}
 function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=STATUS_JSON_LIMIT);writeFileSync(p,b);}
 export function sourceSceneHome(index,mapped,car,tile){
   assert([car.x,car.y,...index.origin,index.tile].every(Number.isFinite)&&index.tile>0);
@@ -180,7 +190,7 @@ export async function main(argv,scenario=null){
   // Semantic refusals are not pending IO: surface them on a held step too.
   // Keep the generic fixed stepper's real ground/preparation retry policy.
   const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true,briefWhenWaiting}),step=fixed.step;
-  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive,parked_approach:s.parked_approach,parked_setup:s.parked_setup});}
+  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics_record:storeTracePhysics(out,trace.length,s.physics),bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive,parked_approach:s.parked_approach,parked_setup:s.parked_setup});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
       let expected=sceneHomes.get(s.physics.epoch);
