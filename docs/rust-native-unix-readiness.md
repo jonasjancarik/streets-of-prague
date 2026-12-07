@@ -16,16 +16,20 @@ and `scripts/rust.ps1` behavior remain separate and unchanged by the host CLI.
 ## Actual host preparation and explicit build boundary
 
 Use a full, clean chosen checkout; keep the user's working checkout intact.
-Plan refuses sparse/dirty/hidden/link source inputs, an existing target, implicit
+Plan refuses sparse/dirty/hidden/linked build inputs, an existing target, implicit
 Cargo configuration and conflicting inherited build/compiler/linker flags.
-Do not silently clear those flags in a wrapper. The fresh target must be outside
+The exact tracked instruction-only `.claude/skills` alias is authenticated and
+reported under the shared [source policy](rust-native-build-identity.md); other
+links and submodules remain refused. Do not silently clear flags in a wrapper. The fresh target must be outside
 the checkout, tool homes and any mutable `rust/target`.
 
 Prepare (outside this recipe) the exact Rust version in `rust/rust-toolchain.toml`,
 currently 1.100.1, for the matching real host; a complete existing LLVM installation
 with `clang`, `clang++`, `llvm-ar` and (Linux) `ld.lld`; and the actual generated
 Source map/assets. Tool/SDK versions, resolved paths and selected SHA256s are
-recorded locally. LLVM/SDK distribution/source/licence review remains required;
+recorded locally. LLVM driver invocation names (notably `ld.lld` and `clang++`)
+are preserved separately from their resolved executable hashes, and the mapping
+is rechecked after compilation. LLVM/SDK distribution/source/licence review remains required;
 selected component records do not hash every SDK header/runtime or authenticate
 an installed distribution archive. No installer is run by plan/build.
 

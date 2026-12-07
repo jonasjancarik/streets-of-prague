@@ -19,7 +19,8 @@ function directory(path){path=absolute(path);noLinks(path);check(lstatSync(path)
 function bytes(path,max=4<<20){const stat=lstatSync(path);check(stat.isFile()&&!stat.isSymbolicLink()&&stat.size<=max,'bounded regular file');return readFileSync(path);}
 // Installed SDK/compiler selectors commonly use system-managed symlinks. Record
 // and hash their resolved regular executable; source/target paths remain strict.
-function tool(path,args,env){const selected=absolute(path),actual=realpathSync(selected);check(lstatSync(actual).isFile(),'actual tool file');return {selected,path:actual,...fileIdentity(actual),version:run(actual,args,env)};}
+// Invoke the selected name: ld.lld/clang++ dispatch through that name.
+function tool(path,args,env){const selected=absolute(path),actual=realpathSync(selected);check(lstatSync(actual).isFile(),'actual tool file');return {selected,path:actual,...fileIdentity(actual),version:run(selected,args,env)};}
 function which(name,env){return run('/bin/sh',['-c','command -v "$1"','sop-tool',name],env);}
 export function hostLinkPolicy(target){const p=nativePlatform(target);check(p.os!=='win32','use existing Windows release recipe');return p.os==='darwin'?['-no_uuid']:['--build-id=none'];}
 export function macDeploymentTarget(value,lock){
@@ -48,10 +49,10 @@ export function nativeHostReleasePlan(opts,env=process.env){
   const probe={...env,...variables};
   const tools={git:tool(which('git',probe),['--version'],probe),rustc:tool(join(sysroot,'bin/rustc'),['-vV'],probe),cargo:tool(join(sysroot,'bin/cargo'),['--version','--verbose'],probe),rustup:tool(join(cargoHome,'bin/rustup'),['--version'],probe),cc:tool(join(llvm,'bin/clang'),['--version'],probe),cxx:tool(join(llvm,'bin/clang++'),['--version'],probe),ar:tool(join(llvm,'bin/llvm-ar'),['--version'],probe)};
   check(tools.rustc.version.startsWith(`rustc ${source.rustChannel} `)&&tools.rustc.version.includes(`host: ${platform.target}`)&&tools.cargo.version.includes(`release: ${source.rustChannel}`)&&tools.cargo.version.includes(`host: ${platform.target}`),'actual pinned Rust/Cargo host');
-  for(const name of ['cc','cxx']){const target=run(tools[name].path,['-dumpmachine'],probe);check((platform.arch==='x64'?/^x86_64-/:/^(?:aarch64|arm64)-/).test(target)&&(platform.os==='darwin'?target.includes('apple-darwin'):target.includes('linux-gnu')),'actual native compiler target');tools[name].target=target;}
+  for(const name of ['cc','cxx']){const target=run(tools[name].selected,['-dumpmachine'],probe);check((platform.arch==='x64'?/^x86_64-/:/^(?:aarch64|arm64)-/).test(target)&&(platform.os==='darwin'?target.includes('apple-darwin'):target.includes('linux-gnu')),'actual native compiler target');tools[name].target=target;}
   check(realpathSync(run(tools.rustc.path,['--print','sysroot'],probe))===sysroot,'actual Rust sysroot');
   check(realpathSync(run(tools.rustup.path,['which','rustc','--toolchain',variables.RUSTUP_TOOLCHAIN],probe))===tools.rustc.path,'actual Rustup selection');
-  check(run(tools.ar.path,['--help'],probe).includes('[D] - use zero for timestamps and uids/gids (default)'),'actual deterministic archive support');
+  check(run(tools.ar.selected,['--help'],probe).includes('[D] - use zero for timestamps and uids/gids (default)'),'actual deterministic archive support');
   const components=[{path:join(sysroot,'lib/rustlib/multirust-channel-manifest.toml'),...fileIdentity(join(sysroot,'lib/rustlib/multirust-channel-manifest.toml'))}];
   let sdk=null,prerequisites=[];const roots=[[source.checkout,'/sop/source'],[sysroot,'/sop/toolchain'],[cargoHome,'/sop/cargo'],[llvm,'/sop/llvm'],[targetDir,'/sop/target']];
   if(platform.os==='darwin'){
@@ -65,24 +66,24 @@ export function nativeHostReleasePlan(opts,env=process.env){
     variables.SDKROOT=root;variables.MACOSX_DEPLOYMENT_TARGET=opts.deploymentTarget;roots.push([root,'/sop/sdk']);
   }else{
     check(!opts.deploymentTarget,'deployment target is macOS-only');
-    tools.ld=tool(join(llvm,'bin/ld.lld'),['--version'],probe);check(run(tools.ld.path,['--help'],probe).includes('--build-id'),'actual ELF build-id policy support');
+    tools.ld=tool(join(llvm,'bin/ld.lld'),['--version'],probe);check(run(tools.ld.selected,['--help'],probe).includes('--build-id'),'actual ELF build-id policy support');
     tools.pkgConfig=tool(which('pkg-config',probe),['--version'],probe);
     prerequisites=['alsa','libudev','wayland-client','wayland-cursor','xkbcommon'].map(name=>({name,version:run(tools.pkgConfig.path,['--modversion',name],probe)}));
-    if(existsSync('/etc/os-release'))components.push({path:'/etc/os-release',...fileIdentity('/etc/os-release')});
+    if(existsSync('/etc/os-release')){const selected='/etc/os-release',actual=realpathSync(selected);components.push({selected,path:actual,...fileIdentity(actual)});}
   }
   const flags=nativeReleaseFlags(roots,hostLinkPolicy(platform.target));
-  const extra=sdk?['-isysroot',sdk.root,`-mmacosx-version-min=${sdk.deploymentTarget}`]:[`--ld-path=${tools.ld.path}`];
+  const extra=sdk?['-isysroot',sdk.root,`-mmacosx-version-min=${sdk.deploymentTarget}`]:[`--ld-path=${tools.ld.selected}`];
   const rust=[...flags.rust,...extra.flatMap(a=>['-C',`link-arg=${a}`])];
   for(const name of ['cc','cxx']){
-    const help=run(tools[name].path,['--help'],probe);for(const flag of ['-ffile-prefix-map=','-fdebug-prefix-map=','-fmacro-prefix-map='])check(help.includes(flag),`actual compiler ${flag} support`);
-    const dry=spawnSync(tools[name].path,['-###','-target',platform.target,'-x',name==='cc'?'c':'c++','-',...flags.c,...extra,...hostLinkPolicy(platform.target).map(a=>`-Wl,${a}`),'-o',join(targetDir,'probe-not-created')],{input:'',encoding:'utf8',env:probe,timeout:30000,maxBuffer:4<<20});
+    const help=run(tools[name].selected,['--help'],probe);for(const flag of ['-ffile-prefix-map=','-fdebug-prefix-map=','-fmacro-prefix-map='])check(help.includes(flag),`actual compiler ${flag} support`);
+    const dry=spawnSync(tools[name].selected,['-###','-target',platform.target,'-x',name==='cc'?'c':'c++','-',...flags.c,...extra,...hostLinkPolicy(platform.target).map(a=>`-Wl,${a}`),'-o',join(targetDir,'probe-not-created')],{input:'',encoding:'utf8',env:probe,timeout:30000,maxBuffer:4<<20});
     check(!dry.error&&dry.status===0&&!/unknown argument|unsupported option/i.test(dry.stderr),'actual compiler remap/linker-policy dry-run');
   }
   check(/name = "cc"\r?\nversion = "1\.12\.0"/.test(bytes(join(source.checkout,'rust/Cargo.lock')).toString()),'review cc-rs flag encoding after lock change');
   const quote=s=>`'${s.replaceAll("'", "'\\''")}'`;
   const c=[...flags.c,...(sdk?['-isysroot',sdk.root,`-mmacosx-version-min=${sdk.deploymentTarget}`]:[])];
-  Object.assign(variables,{RUSTC:tools.rustc.path,CARGO_ENCODED_RUSTFLAGS:rust.join('\x1f'),CC_SHELL_ESCAPED_FLAGS:'1',CC:tools.cc.path,CXX:tools.cxx.path,AR:tools.ar.path,CFLAGS:c.map(quote).join(' '),CXXFLAGS:c.map(quote).join(' '),[`CARGO_TARGET_${platform.target.replaceAll('-','_').toUpperCase()}_LINKER`]:tools.cc.path});
-  for(const triple of [platform.target,platform.target.replaceAll('-','_')])Object.assign(variables,{[`CC_${triple}`]:tools.cc.path,[`CXX_${triple}`]:tools.cxx.path,[`AR_${triple}`]:tools.ar.path});
+  Object.assign(variables,{RUSTC:tools.rustc.path,CARGO_ENCODED_RUSTFLAGS:rust.join('\x1f'),CC_SHELL_ESCAPED_FLAGS:'1',CC:tools.cc.selected,CXX:tools.cxx.selected,AR:tools.ar.selected,CFLAGS:c.map(quote).join(' '),CXXFLAGS:c.map(quote).join(' '),[`CARGO_TARGET_${platform.target.replaceAll('-','_').toUpperCase()}_LINKER`]:tools.cc.selected});
+  for(const triple of [platform.target,platform.target.replaceAll('-','_')])Object.assign(variables,{[`CC_${triple}`]:tools.cc.selected,[`CXX_${triple}`]:tools.cxx.selected,[`AR_${triple}`]:tools.ar.selected});
   const script=fileURLToPath(import.meta.url),shared=fileURLToPath(new URL('./rust-native-build-identity.mjs',import.meta.url));
   return {format:'sop-native-host-release-plan/1',target:platform.target,source,targetDir,cwd:join(source.checkout,'rust'),tools,toolComponents:components,planner:{path:script,...fileIdentity(script),shared:{path:shared,...fileIdentity(shared)},node:process.version},sdk,prerequisites,environment:variables,remappings:flags.remappings,inputs:{publicRoot,dataRoot,indexSha256:hash(index)},cargoArgs:['build','--locked','--offline','--release','--target',platform.target,'--package','sop-native','--bin','sop-native','--features','sop-native/rapier-physics','--target-dir',targetDir,'--jobs','1','-vv'],expectedExecutable:join(targetDir,platform.target,'release/sop-native'),verification:{sourceCommitVerified:false,reproducibleBuildVerified:false,note:'Tool/SDK records are bounded selected inputs, not a full SDK source archive or clean-machine/runtime qualification'}};
 }
@@ -107,7 +108,7 @@ async function cli(args){
   const r=spawnSync(plan.tools.cargo.path,plan.cargoArgs,{cwd:plan.cwd,env:{...process.env,...plan.environment},encoding:'utf8',timeout:2*60*60*1000,maxBuffer:128<<20});
   writeFileSync(join(plan.targetDir,'native-release.stdout.log'),r.stdout??'');writeFileSync(join(plan.targetDir,'native-release.stderr.log'),r.stderr??'');check(!r.error&&r.status===0,'Cargo failed; retained logs in owned target');
   const after=cleanNativeReleaseSource(plan.source.checkout);check(after.commit===plan.source.commit&&after.lockSha256===plan.source.lockSha256&&after.describe===plan.source.describe,'source changed while compiling');
-  for(const record of [...Object.values(plan.tools),...plan.toolComponents,plan.planner,plan.planner.shared])check(fileIdentity(record.path).sha256===record.sha256,'tool/recipe/SDK input changed while compiling');
+  for(const record of [...Object.values(plan.tools),...plan.toolComponents,plan.planner,plan.planner.shared]){check(fileIdentity(record.path).sha256===record.sha256,'tool/recipe/SDK input changed while compiling');if(record.selected)check(realpathSync(record.selected)===record.path,'selected tool mapping changed while compiling');}
   check(hash(bytes(join(plan.inputs.dataRoot,'index.json'),16<<20))===plan.inputs.indexSha256,'named map input changed while compiling');
   const result=verifyNativeHostReleaseArtifact(plan);writeFileSync(join(plan.targetDir,'native-release-result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result,null,2));
 }

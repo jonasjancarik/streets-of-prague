@@ -2,7 +2,7 @@
 // modes below inspect Git/tools; only native-release may invoke Cargo.
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {closeSync,existsSync,lstatSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,realpathSync,writeFileSync} from 'node:fs';
+import {closeSync,existsSync,lstatSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,readlinkSync,realpathSync,writeFileSync} from 'node:fs';
 import {basename,dirname,isAbsolute,join,relative,resolve,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 export const RECORD_BYTES=1024;
@@ -89,16 +89,29 @@ export function cleanNativeReleaseSource(checkout,env=process.env){
   releaseCheck(git('status','--porcelain=v1','--untracked-files=all','--ignore-submodules=none')==='','chosen source checkout is dirty or has untracked inputs');
   const paths=git('ls-files','-v','-z').split('\0').filter(Boolean);
   releaseCheck(paths.length>0&&paths.length<=262144,'tracked source entry bound');
+  // This exact instruction-only alias is already tracked by the repository.
+  // Authenticate its Git blob and checkout representation; never traverse it.
+  const alias={path:'.claude/skills',target:'../.agents/skills',blob:'2b7a412b8fa0fb7e985b0793321bd4e698f2b6cd'};
+  const stage=git('ls-files','--stage','-z').split('\0').filter(Boolean);
+  const canonicalAlias=stage.includes('120000 '+alias.blob+' 0\t'+alias.path);
+  releaseCheck(stage.every(row=>/^100(?:644|755) /.test(row)||(canonicalAlias&&row==='120000 '+alias.blob+' 0\t'+alias.path)),'symlink/submodule source entries refused except canonical instruction metadata alias');
+  const metadataAliases=[];
   const parents=new Set();
   for(const row of paths){
     releaseCheck(row.startsWith('H '),'skip-worktree/assume-unchanged or unresolved source entry refused');
     const name=row.slice(2);releaseCheck(!isAbsolute(name)&&!name.split('/').includes('..'),'tracked source path');
     const p=join(checkout,name);let parent=dirname(p);
     while(!parents.has(parent)&&inside(checkout,parent)){noLinks(parent);parents.add(parent);parent=dirname(parent);}
-    releaseCheck(lstatSync(p).isFile()&&!lstatSync(p).isSymbolicLink(),`tracked non-regular source refused: ${name}`);
+    const stat=lstatSync(p);
+    if(name===alias.path&&canonicalAlias){
+      const target=join(checkout,'.agents/skills');noLinks(target);
+      releaseCheck(lstatSync(target).isDirectory()&&paths.some(row=>row.startsWith('H .agents/skills/')),'canonical metadata target must be an internal tracked instruction tree');
+      if(stat.isSymbolicLink())releaseCheck(readlinkSync(p)===alias.target&&realpathSync(p)===target,'canonical metadata alias target differs');
+      else releaseCheck(process.platform==='win32'&&git('config','--bool','core.symlinks')==='false'&&stat.isFile()&&boundedFile(p,64).equals(Buffer.from(alias.target)),'canonical metadata alias must be a real link or authentic Windows Git emulation');
+      metadataAliases.push({...alias,gitMode:'120000',checkoutKind:stat.isSymbolicLink()?'symlink':'windows-git-emulated'});
+    }else releaseCheck(stat.isFile()&&!stat.isSymbolicLink(),`tracked non-regular source refused: ${name}`);
   }
-  // Git symlink blobs can be checked out as ordinary files on Windows.
-  releaseCheck(git('ls-files','--stage','-z').split('\0').filter(Boolean).every(row=>/^100(?:644|755) /.test(row)),'symlink/submodule source entries refused');
+  // Other linked/submodule entries were refused by their actual Git mode.
   const commit=git('rev-parse','HEAD');releaseCheck(/^[0-9a-f]{40}$/.test(commit),'actual HEAD');
   const describe=git('describe','--tags','--always');releaseCheck(token(describe),'actual Source game version');
   const epoch=git('show','-s','--format=%ct','HEAD');releaseCheck(/^[0-9]{1,10}$/.test(epoch)&&Number(epoch)<=0xffffffff,'actual commit timestamp');
@@ -110,7 +123,7 @@ export function cleanNativeReleaseSource(checkout,env=process.env){
   releaseCheck(JSON.parse(boundedFile(join(checkout,'package.json'))).name==='streets-of-prague','actual Source package');
   for(const name of ['sop-native','sop-core','sop-world','sop-app','sop-render','sop-physics'])boundedFile(join(checkout,`rust/crates/${name}/Cargo.toml`));
   boundedFile(join(checkout,'rust/crates/sop-native/build.rs'));
-  return {checkout,commit,describe,native,sourceDateEpoch:epoch,lockSha256:digest(lock),rustChannel:channel,trackedEntries:paths.length,dirty:false};
+  return {checkout,commit,describe,native,sourceDateEpoch:epoch,lockSha256:digest(lock),rustChannel:channel,trackedEntries:paths.length,metadataAliases,dirty:false};
 }
 /** Rust remaps are textual and last-match wins: specific roots follow parents. */
 export function nativeReleaseFlags(roots,linkArgs=['--no-insert-timestamp']){
