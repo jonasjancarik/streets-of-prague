@@ -246,6 +246,21 @@
       "files": [
         "helicopters.glb"
       ]
+    },
+    "missionDialog": {
+      "reader": "native_mission_portraits: eight authenticated portraits.ts speakers and Hradcany skyline; cast.json records authored dimensions",
+      "files": [
+        "portraits/courier.webp",
+        "portraits/driver.webp",
+        "portraits/paramedic-f.webp",
+        "portraits/conductor.webp",
+        "portraits/foreman.webp",
+        "portraits/mechanic.webp",
+        "portraits/barmaid.webp",
+        "portraits/bouncer.webp",
+        "skylines/hradcany.webp",
+        "portraits/cast.json"
+      ]
     }
   },
   "preparations": {
@@ -369,7 +384,8 @@
         "medical",
         "fire",
         "refuse",
-        "air"
+        "air",
+        "missionDialog"
       ],
       "prepared": [
         "busService",
@@ -946,6 +962,42 @@
       "bytes": 117602,
       "sha256": "75811e7657ce21cb50ca911bdf5a3e118d74718d5c6407dae4dae70e2a7739d5"
     },
+    "portraits/barmaid.webp": {
+      "bytes": 99756,
+      "sha256": "51a7ff8f4758da8a91ebb18746eb232c3336ee2a872dadcc5145c9f1facbd0b0"
+    },
+    "portraits/bouncer.webp": {
+      "bytes": 102196,
+      "sha256": "40d0d4eaebd9958cea4f9ff4aabf10fc57f1037ae2df11f05ceffaa4702fcfe8"
+    },
+    "portraits/cast.json": {
+      "bytes": 2949,
+      "sha256": "56a20173cec42c34568cfda6696f910b502c21a9bb1bb8b5cd9064cda4c9eb5c"
+    },
+    "portraits/conductor.webp": {
+      "bytes": 103172,
+      "sha256": "215ade11a0f6b2382d2f812e048b2e0b87b9dcd3296749051421f42542a69a5e"
+    },
+    "portraits/courier.webp": {
+      "bytes": 103822,
+      "sha256": "e3bd73f3059f567e4e5afa031f18b6a8d3a0ddf11770740cf4709ea884b6d11e"
+    },
+    "portraits/driver.webp": {
+      "bytes": 85616,
+      "sha256": "607a2abcc12e0ee33a4184dfc2261fe7b031e95657039328d33e7b59f3fc6bda"
+    },
+    "portraits/foreman.webp": {
+      "bytes": 126242,
+      "sha256": "1df7ee7e0fdea0f1cd09207bd4a99125324bed2ac066259a298139639e01d276"
+    },
+    "portraits/mechanic.webp": {
+      "bytes": 123002,
+      "sha256": "8b9a89716afabd18e76189f54c617ed7aa7bfc1369af650796bd006268aa3217"
+    },
+    "portraits/paramedic-f.webp": {
+      "bytes": 116288,
+      "sha256": "6cdc30f1a8078e87f7110ba3cd1bebb26ead14f68a6a0fb2a761e97cc96c7b83"
+    },
     "reflections.webp": {
       "bytes": 199752,
       "sha256": "bc23f79c3c729c86b23a6bd97946431707273b316b2925e2bc0654e401d0b6e2"
@@ -1061,6 +1113,10 @@
     "shop-displays.webp": {
       "bytes": 331738,
       "sha256": "65ab04074333fe6ebea0af9a4f2f42d9705142424fd1f1c5130a236b89589a7c"
+    },
+    "skylines/hradcany.webp": {
+      "bytes": 399458,
+      "sha256": "26e1fb1e53bccb1a136c4b058eb4683fe198585f6120675705bf3e493cda0816"
     },
     "street-asphalt.webp": {
       "bytes": 479190,

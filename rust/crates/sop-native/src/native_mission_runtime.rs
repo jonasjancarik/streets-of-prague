@@ -564,6 +564,8 @@ impl NativeMissionRuntime {
     pub fn dialog_rows(&self) -> &[String; dialog::ROWS] {
         self.dialog.rows()
     }
+    pub fn picture_matches(&self,key:&dialog::PictureKey)->bool{self.dialog.picture_matches(key)}
+    pub fn picture_key(&self)->Option<dialog::PictureKey>{self.dialog.picture_key()}
     pub fn current_line(&self) -> Option<&dialog::Line> {
         self.dialog.current_line()
     }

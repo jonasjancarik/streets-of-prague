@@ -15,8 +15,14 @@ pub enum HudRejection {
     Columns,
     VertexBudget,
 }
+/// Explicit physical text placement; ordinary HUD defaults remain unchanged.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub struct HudPlacement {pub origin:[f32;2],pub scale:f32}
+/// Added metadata only, rounded for the existing nested state/status alignment.
+pub const PLACEMENT_CPU_BYTES:usize=std::mem::size_of::<Option<HudPlacement>>().div_ceil(std::mem::align_of::<State>())*std::mem::align_of::<State>()+std::mem::size_of::<Option<[f32;4]>>().div_ceil(std::mem::align_of::<HudStatus>())*std::mem::align_of::<HudStatus>();
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct HudStatus {
+    pub panel: Option<[f32;4]>,
     pub vertices: usize,
     pub rows: usize,
     pub columns: usize,
@@ -56,6 +62,7 @@ impl HudStatus {
     /// Hit the actually published panel in the same physical pixel coordinates
     /// as native pointer events. Empty/unpublished HUDs have no input surface.
     pub fn contains_pixel(&self, x: f64, y: f64) -> bool {
+        if let Some([l,t,r,b])=self.panel{return self.vertices>0&&x.is_finite()&&y.is_finite()&&x>=f64::from(l)&&x<f64::from(r)&&y>=f64::from(t)&&y<f64::from(b);}
         self.vertices > 0
             && self.rows > 0
             && x.is_finite()
@@ -107,6 +114,7 @@ pub(crate) struct State {
     count: usize,
     extent: (u32, u32),
     valid: bool,
+    placement:Option<HudPlacement>,
     status: HudStatus,
 }
 impl State {
@@ -117,6 +125,7 @@ impl State {
             count: 0,
             extent: (0, 0),
             valid: false,
+            placement:None,
             status: HudStatus::default(),
         }
     }
@@ -133,7 +142,12 @@ impl State {
         width: u32,
         height: u32,
     ) -> Result<bool, HudRejection> {
+        self.update_at(lines,width,height,None)
+    }
+    pub fn update_at(&mut self,lines:&[String],width:u32,height:u32,placement:Option<HudPlacement>)->Result<bool,HudRejection>{
+        if placement.is_some_and(|p|!p.origin.iter().all(|v|v.is_finite()&&*v>=0.)||!p.scale.is_finite()||p.scale<=0.){return Err(HudRejection::Extent);}
         if self.valid
+            &&self.placement==placement
             && self.count == lines.len()
             && self.extent == (width, height)
             && self.lines[..self.count] == *lines
@@ -149,6 +163,16 @@ impl State {
             }
         };
         build(&mut self.vertices, lines, width, height, &plan);
+        self.status.panel=placement.map(|p|{
+            let ratio=p.scale/SCALE;
+            for v in &mut self.vertices{
+                let x=(v.position[0]+1.)*width as f32/2.;let y=(1.-v.position[1])*height as f32/2.;
+                v.position[0]=2.*(p.origin[0]+(x-ORIGIN)*ratio)/width as f32-1.;
+                v.position[1]=1.-2.*(p.origin[1]+(y-ORIGIN)*ratio)/height as f32;
+            }
+            [p.origin[0],p.origin[1],p.origin[0]+(plan.columns as f32*6.+4.)*p.scale,p.origin[1]+(lines.len() as f32*10.+3.)*p.scale]
+        });
+        self.placement=placement;
         for (cached, line) in self.lines.iter_mut().zip(lines) {
             cached.clear();
             cached.push_str(line);
@@ -170,7 +194,7 @@ impl State {
     }
     pub fn lines(&self)->Option<&[String]>{self.valid.then_some(&self.lines[..self.count])}
     pub fn layout(&self) -> Option<HudLayout> {
-        self.valid.then(||HudLayout{width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,columns:std::array::from_fn(|i|if i<self.count{self.lines[i].chars().count() as u8}else{0})})
+        (self.valid&&self.placement.is_none()).then(||HudLayout{width:self.extent.0,height:self.extent.1,revision:self.status.rebuilds,rows:self.count as u8,columns:std::array::from_fn(|i|if i<self.count{self.lines[i].chars().count() as u8}else{0})})
     }
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>()
@@ -503,6 +527,21 @@ mod tests {
         assert!(state.update(&["x".repeat(129)],100,60).is_err());
         assert_eq!(state.layout().unwrap().revision,layout.revision);
         state.invalidate();assert!(state.layout().is_none());
+    }
+
+    #[test]
+    fn explicit_dialog_placement_keeps_default_geometry_and_actual_hit_surface(){
+        let mut state=State::new();let lines=vec!["ČESKÝ DIALOG".to_owned(),"E  Dál".to_owned()];
+        state.update(&lines,960,640).unwrap();let normal=state.vertices().to_vec();
+        let p=HudPlacement{origin:[260.,400.],scale:1.8};
+        assert_eq!(state.update_at(&lines,960,640,Some(p)),Ok(true));
+        assert!(state.layout().is_none());assert!(state.status().contains_pixel(265.,405.));assert!(!state.status().contains_pixel(16.,12.));
+        assert_eq!(state.update_at(&lines,960,640,Some(p)),Ok(false));
+        let accepted=state.vertices().to_vec();
+        assert_eq!(state.update_at(&lines,960,640,Some(HudPlacement{origin:[f32::NAN,0.],scale:2.})),Err(HudRejection::Extent));
+        assert_eq!(bytemuck::cast_slice::<_,u8>(state.vertices()),bytemuck::cast_slice::<_,u8>(&accepted));
+        state.update(&lines,960,640).unwrap();assert!(state.layout().is_some());assert!(state.status().panel.is_none());
+        assert_eq!(bytemuck::cast_slice::<_,u8>(state.vertices()),bytemuck::cast_slice::<_,u8>(&normal));
     }
 
 }

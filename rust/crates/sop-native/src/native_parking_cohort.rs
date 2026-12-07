@@ -206,11 +206,7 @@ impl Cohort {
         posts_current: Option<bool>,
         graph: &GraphBudget,
     ) -> Result<()> {
-        let key = match &result {
-            ResultKind::Complete(done) => done.key(),
-            ResultKind::MoreCredit { work, .. } | ResultKind::GraphCredit { work } => &work.key,
-            ResultKind::Failed(done) => &done.key,
-        };
+        let key=result.key();
         if !self.owns_pending(key, index) {
             return Ok(());
         }
@@ -339,6 +335,7 @@ impl Cohort {
             key: work.key.clone(),
             cancel: work.cancel_flag(),
         });
+        self.wait=Some("actual Source parked-car source worker");
         Ok(())
     }
     /// A real geometry worker has priority. Drop only the unpublished parking
@@ -433,7 +430,7 @@ impl Cohort {
     pub fn recipes(&self)->impl Iterator<Item=&Recipe>{self.recipes.iter().flatten()}
     pub fn take_recipe(&mut self,slot:usize)->Option<Recipe>{self.recipes.get_mut(slot).and_then(Option::take)}
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"epoch":self.epoch,"serial":self.serial,"ready":self.ready(),"homes":self.homes.len(),"prepared":self.recipes.iter().flatten().count(),"wait":self.wait,"error":self.error,"pending":self.pending.as_ref().map(|p|p.key.tile),"accepted":self.recipes.iter().flatten().map(|r|r.output.counts.accepted).sum::<usize>(),"four_wheel":self.recipes.iter().flatten().map(|r|r.output.counts.four_wheel).sum::<usize>(),"moto":self.recipes.iter().flatten().map(|r|r.output.counts.moto).sum::<usize>(),"recipes":self.recipes.iter().flatten().map(|r|serde_json::json!({"ticket":r.stamp.ticket(),"counts":r.output.counts})).collect::<Vec<_>>()})
+        serde_json::json!({"epoch":self.epoch,"serial":self.serial,"ready":self.ready(),"homes":self.homes.len(),"prepared":self.recipes.iter().flatten().count(),"wait":self.wait,"error":self.error,"pending":self.pending.as_ref().map(|p|p.key.tile),"waiting":match self.waiting{Some(Wait::Cpu{..})=>Some("cpu"),Some(Wait::Graph{..})=>Some("graph"),Some(Wait::Publish(_))=>Some("publication"),None=>None},"needed_cpu_bytes":self.needed_cpu(),"accepted":self.recipes.iter().flatten().map(|r|r.output.counts.accepted).sum::<usize>(),"four_wheel":self.recipes.iter().flatten().map(|r|r.output.counts.four_wheel).sum::<usize>(),"moto":self.recipes.iter().flatten().map(|r|r.output.counts.moto).sum::<usize>(),"recipes":self.recipes.iter().flatten().map(|r|serde_json::json!({"ticket":r.stamp.ticket(),"counts":r.output.counts})).collect::<Vec<_>>()})
     }
 }
 

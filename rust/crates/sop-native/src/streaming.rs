@@ -57,7 +57,8 @@ pub(crate) const GROUND_RELIEF_CAPACITY:u32=51;
 /// Native full-content streaming envelope, including its pre-carved pools.
 /// This is independent of browser limits and is not total driver allocation.
 pub(crate) const SOURCE_GPU_PROFILE_BYTES:usize=1024*1024*1024;
-const CPU_ADMISSION_BYTES:usize=crate::native_cutaway::CPU_BYTES+2*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* current/candidate SELF credit headers */+6*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>()+std::mem::size_of::<Option<crate::native_avatar_donors::GpuCredit>>()+std::mem::size_of::<Option<Box<crate::native_avatar_donors::Warm>>>()+crate::native_population_quality::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>() /* R1 retirement loan header */+required_gpu::CPU_BYTES+crate::native_standing_trees::NATIVE_HEADERS+probe_interest::CPU_BYTES+crate::native_car_probe::CPU_BYTES+crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
+const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<[Option<Ticket>;49]>();
+const CPU_ADMISSION_BYTES:usize=PARKING_SOURCE_CLAIM_BYTES+sop_render::HUD_PLACEMENT_CPU_BYTES+sop_render::mission_portraits::SLOT_CPU_BYTES+std::mem::size_of::<crate::native_mission_portraits::State>()+std::mem::size_of::<Option<u64>>() /* same-wait scoped cancellation revision */+crate::native_cutaway::CPU_BYTES+2*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* current/candidate SELF credit headers */+6*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>()+std::mem::size_of::<Option<crate::native_avatar_donors::GpuCredit>>()+std::mem::size_of::<Option<Box<crate::native_avatar_donors::Warm>>>()+crate::native_population_quality::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>() /* R1 retirement loan header */+required_gpu::CPU_BYTES+crate::native_standing_trees::NATIVE_HEADERS+probe_interest::CPU_BYTES+crate::native_car_probe::CPU_BYTES+crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* prepaid waiting actor buffer */
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
     +8*std::mem::size_of::<Option<CpuAttempt>>()
@@ -82,6 +83,16 @@ enum SupportRegion { Rider([[f64;2];2]), SourceCrowd([[f64;2];2]), SourceConsume
 // owner; adding the CPU query role does not grow this prepaid inline storage.
 const _:()=assert!(std::mem::size_of::<SupportRegion>()==5*std::mem::size_of::<f64>());
 impl SupportRegion { fn bounds(self)->[[f64;2];2]{match self{Self::Rider(b)|Self::SourceCrowd(b)|Self::SourceConsumer(b)=>b}} }
+// Validate the full actual ticket/map union before changing the retained bank.
+// This borrows the paid Cohort keys and needs no candidate allocation.
+pub(crate) fn claim_parking_sources(cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,claimed:&mut[Option<Ticket>;49],tickets:&[Ticket])->Result<bool>{
+    anyhow::ensure!(tickets.len()<=claimed.len(),"parking complete constructor home capacity");
+    for (i,ticket) in tickets.iter().enumerate(){
+        anyhow::ensure!(!tickets[..i].contains(ticket)&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.as_ref().is_some_and(|p|p.world.source_ground&&p.world.standing.is_some()&&Arc::ptr_eq(&p.world.index,index))),"parking constructor actual current Source home");
+    }
+    if claimed.iter().flatten().copied().eq(tickets.iter().copied()){return Ok(false);}
+    claimed.fill(None);for (slot,ticket) in claimed.iter_mut().zip(tickets){*slot=Some(*ticket);}Ok(true)
+}
 pub struct Streaming {
     pub(crate) shadow_gpu:sop_world::streaming::TemporaryGpu,
     pub(crate) car_shade_gpu:Option<sop_world::streaming::TemporaryGpu>,
@@ -142,6 +153,7 @@ pub struct Streaming {
     uploads: BTreeMap<Ticket, usize>,
     last_demand: Option<Instant>,
     required_actor_gpu_wait: Option<usize>,
+    actor_gpu_revision:Option<u64>,
     reserved_actor_gpu: Option<sop_world::streaming::TemporaryGpu>,
     required_sign_gpu_wait: Option<usize>,
     reserved_sign_gpu: Option<sop_world::streaming::TemporaryGpu>,
@@ -162,6 +174,7 @@ pub struct Streaming {
     shade_revision:u64,
     wire_backpressure: Option<&'static str>,
     parking_wire_home:Option<Ticket>,
+    parking_source_homes:[Option<Ticket>;49],
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
     upgrades: r1_upgrade::State,
     source_epoch:u64,
@@ -239,6 +252,13 @@ impl Streaming {
         anyhow::ensure!(home.is_none_or(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==t&&r.payload.is_some())),"parking wire actual accepted home");
         if self.parking_wire_home!=home{self.parking_wire_home=home;self.last_demand=None;}Ok(())
     }
+    pub(crate) fn set_parking_source_homes(&mut self,tickets:&[Ticket])->Result<()>{
+        if claim_parking_sources(&self.cache,&self.index,&mut self.parking_source_homes,tickets)?{self.last_demand=None;}Ok(())
+    }
+    pub(crate) fn clear_parking_source_claims(&mut self){
+        let changed=self.parking_wire_home.take().is_some()||self.parking_source_homes.iter().any(Option::is_some);
+        self.parking_source_homes.fill(None);if changed{self.last_demand=None;}
+    }
     fn parking_wire_priority(&self)->Option<Ticket>{self.parking_wire_home.filter(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&r.payload.is_some()))}
     fn parking_wire_cpu_need(&self)->Result<Option<(usize,bool)>>{
         let Some(home)=self.parking_wire_priority()else{return Ok(None);};
@@ -255,7 +275,7 @@ impl Streaming {
     pub(crate) fn parking_wire_receipt(&self,ticket:Ticket)->Option<&Arc<sop_world::native_wires::Receipt>>{
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
-    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;self.parking_wire_home=None;}
+    pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;self.clear_parking_source_claims();}
     pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool)->Result<()> {
         anyhow::ensure!(tickets.len()<=49,"Source constructor support ticket envelope");
         let mut next=[None;49];for (n,ticket) in tickets.iter().enumerate(){
@@ -665,6 +685,7 @@ impl Streaming {
             uploads: BTreeMap::new(),
             last_demand: None,
             required_actor_gpu_wait: None,
+            actor_gpu_revision:Some(0),
             reserved_actor_gpu: None,
             required_sign_gpu_wait: None,
             reserved_sign_gpu: None,
@@ -685,7 +706,7 @@ impl Streaming {
             tram_bed:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Trambed)?,
             shade_revision:u64::MAX,
             wire_backpressure: None,
-            parking_wire_home:None,
+            parking_wire_home:None,parking_source_homes:[None;49],
             physics_jobs: BTreeMap::new(),
             upgrades: Default::default(),
             source_epoch:0,
@@ -761,6 +782,7 @@ impl Streaming {
     /// Exact actor quote retains priority until its same-cache admission succeeds.
     /// No actor allocation or page credit is waived while the Queue still owns it.
     pub(crate) fn require_actor_gpu(&mut self, bytes: Option<usize>) {
+        advance_actor_revision(&mut self.actor_gpu_revision);
         if self.reserved_actor_gpu.as_ref().is_some_and(|p|Some(p.bytes())!=bytes){
             // This is an unused reservation: no GPU object has been allocated.
             self.reserved_actor_gpu=None;
@@ -770,8 +792,9 @@ impl Streaming {
             self.last_demand = None;
         }
     }
-    pub(crate) fn actor_funding(&mut self)->ActorFunding<'_>{ActorFunding{cache:&self.cache,wait:&mut self.required_actor_gpu_wait,reserved:&mut self.reserved_actor_gpu,last:&mut self.last_demand}}
+    pub(crate) fn actor_funding(&mut self)->ActorFunding<'_>{ActorFunding{cache:&self.cache,scope:&self._cpu_admission_charge,revision:&mut self.actor_gpu_revision,wait:&mut self.required_actor_gpu_wait,reserved:&mut self.reserved_actor_gpu,last:&mut self.last_demand}}
     pub(crate) fn reserve_actor_gpu(&mut self, bytes:usize)->Option<sop_world::streaming::TemporaryGpu>{
+        advance_actor_revision(&mut self.actor_gpu_revision);
         let before=self.required_actor_gpu_wait;
         let credit=reserve_actor_gpu_for(&self.cache,&mut self.required_actor_gpu_wait,&mut self.reserved_actor_gpu,bytes);
         if before!=self.required_actor_gpu_wait{self.last_demand=None;}
@@ -999,6 +1022,14 @@ impl Streaming {
                 if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){old.required=true;old.cpu_required=true;old.priority=old.priority.min(neighbor.priority);}else{demand.push(neighbor);}
                 wanted.insert(neighbor.tile);
             }}
+            // The complete private constructor cohort needs CPU identities,
+            // including already completed recipes, until actual publication.
+            // It grants no additional main/GPU requirement.
+            for home in self.parking_source_homes.iter().flatten(){
+                if let Some(old)=demand.iter_mut().find(|d|d.tile==home.tile){old.cpu_required=true;old.priority=0;}
+                else{demand.push(sop_world::streaming::Demand{tile:home.tile,priority:0,required:false,cpu_required:true,gpu_requested:false});}
+                wanted.insert(home.tile);
+            }
             for neighbor in self.wires.neighbor_demands(&self.cache) {
                 if mandatory_residency {
                     break;
@@ -1315,6 +1346,7 @@ impl Streaming {
             .collect()
     }
     pub fn device_reset(&mut self) {
+        advance_actor_revision(&mut self.actor_gpu_revision);
         self.required_gpu.reset();
         // Called after the old renderer retires, BEFORE replacement admission,
         // and idempotently at publication (including the initial renderer).
@@ -2413,11 +2445,44 @@ mod tests {
 /// allocator, Scene, clock or budget and cannot escape its actual Streaming.
 pub(crate) struct ActorFunding<'a>{
     pub cache:&'a Cache<PreparedTile>,
+    scope:&'a Arc<sop_world::streaming::TemporaryCpu>,
+    revision:&'a mut Option<u64>,
     wait:&'a mut Option<usize>,
     reserved:&'a mut Option<sop_world::streaming::TemporaryGpu>,
     last:&'a mut Option<Instant>,
 }
+/// Identity of one optional request in the EXISTING actor wait. Not a resource
+/// permit: only a matching unused request may be cancelled; live loans escape
+/// separately. Weak uses the already-paid actual Cache admission Arc.
+pub(crate) struct ActorGpuRequest {scope:std::sync::Weak<sop_world::streaming::TemporaryCpu>,revision:u64,bytes:usize,_header:sop_world::streaming::TemporaryCpu}
+fn advance_actor_revision(revision:&mut Option<u64>){*revision=revision.and_then(|r|r.checked_add(1));}
 impl ActorFunding<'_>{
+    fn owns_request(&self,p:&ActorGpuRequest)->bool{
+        p.scope.ptr_eq(&Arc::downgrade(self.scope))&&*self.revision==Some(p.revision)
+            &&self.wait.is_none_or(|b|b==p.bytes)
+            &&self.reserved.as_ref().is_none_or(|c|c.bytes()==p.bytes&&self.cache.owns_temporary_gpu(c))
+            &&(self.wait.is_some()||self.reserved.is_some())
+    }
+    pub fn cancel_scoped(&mut self,pending:&mut Option<ActorGpuRequest>){
+        let Some(p)=pending.take() else{return;};
+        if !self.owns_request(&p){return;}
+        *self.wait=None;*self.reserved=None;*self.last=None;advance_actor_revision(self.revision);
+    }
+    pub fn reserve_scoped(&mut self,bytes:usize,pending:&mut Option<ActorGpuRequest>)->Result<Option<sop_world::streaming::TemporaryGpu>>{
+        let owned=pending.as_ref().is_some_and(|p|p.bytes==bytes&&self.owns_request(p));
+        if !owned{
+            self.cancel_scoped(pending);
+            if self.wait.is_some()||self.reserved.is_some(){return Ok(None);}
+            advance_actor_revision(self.revision);
+        }
+        let revision=(*self.revision).context("actor GPU request revision exhausted")?;
+        let witness_cpu=if owned{None}else{Some(self.cache.reserve_temporary_cpu(2*std::mem::size_of::<usize>()).context("actor GPU request identity header")?)};
+        let before=*self.wait;let credit=reserve_actor_gpu_for(self.cache,self.wait,self.reserved,bytes);
+        if before!=*self.wait{*self.last=None;}
+        if credit.is_some(){*pending=None;}else if !owned{*pending=Some(ActorGpuRequest{scope:Arc::downgrade(self.scope),revision,bytes,_header:witness_cpu.expect("new identity header prepaid")});}
+        Ok(credit)
+    }
+
     pub fn background_ready(&self,pending:Option<usize>)->bool{
         let current=(*self.wait).or_else(||self.reserved.as_ref().map(sop_world::streaming::TemporaryGpu::bytes));
         background_actor_quote_ready(current,pending)
@@ -2429,6 +2494,7 @@ impl ActorFunding<'_>{
         credit
     }
     pub fn reserve(&mut self,bytes:usize)->Option<sop_world::streaming::TemporaryGpu>{
+        advance_actor_revision(self.revision);
         let before=*self.wait;
         let credit=reserve_actor_gpu_for(self.cache,self.wait,self.reserved,bytes);
         if before!=*self.wait{*self.last=None;}
@@ -2439,6 +2505,37 @@ impl ActorFunding<'_>{
 fn background_actor_quote_ready(current:Option<usize>,pending:Option<usize>)->bool{current.is_none()||current==pending}
 #[cfg(test)]
 mod donor_priority_tests{
+    #[test]
+    fn scoped_background_cancel_never_steals_same_sized_replacement_or_live_credit(){
+        use super::*;
+        let cache=Cache::<PreparedTile>::new(Budget{tiles:1,jobs:1,cpu_bytes:1024,gpu_bytes:128}).unwrap();
+        let scope=Arc::new(cache.reserve_temporary_cpu(16).unwrap());
+        let(mut wait,mut reserved,mut last,mut revision)=(None,None,None,Some(0));
+        let mut f=ActorFunding{cache:&cache,scope:&scope,revision:&mut revision,wait:&mut wait,reserved:&mut reserved,last:&mut last};
+        let blocker=cache.reserve_temporary_gpu(120).unwrap();let mut pending=None;
+        assert!(f.reserve_scoped(64,&mut pending).unwrap().is_none());assert_eq!(*f.wait,Some(64));
+        f.cancel_scoped(&mut None);assert_eq!(*f.wait,Some(64));
+        f.cancel_scoped(&mut pending);assert_eq!(*f.wait,None);assert!(pending.is_none());
+        assert!(f.reserve_scoped(64,&mut pending).unwrap().is_none());
+        assert!(f.reserve(64).is_none()); // DIFFERENT owner, identical bytes.
+        f.cancel_scoped(&mut pending);assert_eq!(*f.wait,Some(64));
+        *f.wait=None;advance_actor_revision(f.revision);
+        assert!(f.reserve_scoped(64,&mut pending).unwrap().is_none());
+        assert!(f.reserve(80).is_none());f.cancel_scoped(&mut pending);assert_eq!(*f.wait,Some(80));
+        *f.wait=None;advance_actor_revision(f.revision);
+        assert!(f.reserve_scoped(64,&mut pending).unwrap().is_none());
+        drop(blocker);
+        *f.reserved=cache.reserve_temporary_gpu(64);*f.wait=None; // Same unused promotion.
+        f.cancel_scoped(&mut pending);assert!(f.reserved.is_none());
+        let live=f.reserve_scoped(64,&mut pending).unwrap().unwrap();assert!(pending.is_none());
+        f.cancel_scoped(&mut pending);assert_eq!(live.bytes(),64);assert!(cache.reserve_temporary_gpu(65).is_none());drop(live);
+        let blocker=cache.reserve_temporary_gpu(120).unwrap();assert!(f.reserve_scoped(64,&mut pending).unwrap().is_none());
+        let other_scope=Arc::new(cache.reserve_temporary_cpu(16).unwrap());
+        f.scope=&other_scope;f.cancel_scoped(&mut pending);assert_eq!(*f.wait,Some(64)); // Actual admission identity changed.
+        *f.wait=None;*f.revision=Some(u64::MAX);
+        assert!(f.reserve_scoped(64,&mut pending).is_err());assert!(f.wait.is_none());drop(blocker);
+    }
+
     #[test]
     fn background_donor_never_replaces_required_actor_quote(){
         use super::background_actor_quote_ready as ready;

@@ -138,7 +138,10 @@ export async function main(argv,scenario=null){
   const groundSpacingCheck=argv.includes('--ground-spacing-check'),lookCheck=argv.includes('--look-check'),roofCheck=argv.includes('--roof-quality-check'),canopyCheck=argv.includes('--canopy-check');
   const resumeCheck=argv.includes('--resume-check')||groundSpacingCheck||lookCheck||roofCheck;
   const briefWhenWaiting=argv.includes('--brief-when-waiting');
-  assert(argv.every(a=>a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
+  const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
+  const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
+  assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
+  assert(argv.every(a=>a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||/^--(binary|seed-profile|seed-slot|facade-cache|test-step-budget-ms)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
@@ -202,7 +205,7 @@ export async function main(argv,scenario=null){
     crowd_error:last?.crowd?.source?.error,crowd_wait:last?.crowd?.source?.wait,
   }));}
   async function start(slot){assert(!active);sceneHomes.clear();assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
-    const args=['--stream',...(scenario?.sourceDefaultR2?[]:['--rapier-r1']),...(scenario?.flags??[]),'--source-atmosphere','--scripted','--mute','--test-render-hz',String(renderHz),'--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
+    const args=['--stream',...(scenario?.sourceDefaultR2?[]:['--rapier-r1']),...(scenario?.flags??[]),'--source-atmosphere','--scripted','--mute','--test-render-hz',String(renderHz),...(stepBudget===null?[]:['--test-step-budget-ms',String(stepBudget)]),'--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
     const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,sop_physics=error,wgpu_core=warn,wgpu_hal=warn'}}),a=active={child,args,port,log:'',confirmed:false,exited:false};runs.push(a);
     a.done=new Promise(r=>{child.once('error',e=>{a.exited=true;r({error:String(e)});});child.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
     for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;child.kill();}else a.log+=b;});a.timer=setTimeout(()=>child.kill(),600000);

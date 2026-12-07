@@ -93,15 +93,21 @@ fn write(
 }
 impl Gpu {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self> {
+        Self::new_bank(device, format, (ATLAS, ATLAS), (LARGE_WIDTH,LARGE_HEIGHT), GPU_BYTES)
+    }
+    pub(crate) fn new_mission(device:&wgpu::Device,format:wgpu::TextureFormat)->Result<Self>{
+        Self::new_bank(device,format,crate::mission_portraits::SKY_EXTENT,crate::mission_portraits::PORTRAIT_EXTENT,crate::mission_portraits::GPU_BYTES)
+    }
+    fn new_bank(device:&wgpu::Device,format:wgpu::TextureFormat,first:(u32,u32),second:(u32,u32),invoice:u64)->Result<Self>{
         ensure!(
-            device.limits().max_texture_dimension_2d >= ATLAS,
+            device.limits().max_texture_dimension_2d >= first.0.max(first.1).max(second.0).max(second.1),
             "portrait atlas needs {ATLAS} texture dimension"
         );
-        let atlas = texture(device, "Source picker heads", (ATLAS, ATLAS), ATLAS_LEVELS);
+        let atlas = texture(device, "Source picker heads", first, ATLAS_LEVELS);
         let large = texture(
             device,
             "Source picker large portrait",
-            (LARGE_WIDTH, LARGE_HEIGHT),
+            second,
             1,
         );
         let instances = device.create_buffer(&wgpu::BufferDescriptor {
@@ -217,7 +223,7 @@ impl Gpu {
                 (format, pipeline)
             })
             .collect();
-        Ok(Self {
+        let gpu=Self {
             atlas,
             large,
             instances,
@@ -235,7 +241,9 @@ impl Gpu {
             uploads: 0,
             upload_bytes: 0,
             rebuilds: 0,
-        })
+        };
+        ensure!(gpu.texture_bytes()+gpu.instances.size()==invoice,"portrait bank actual resource invoice");
+        Ok(gpu)
     }
     /// AVATARS head `n` into its atlas slot. Returns bytes.
     pub fn upload_head(&mut self, queue: &wgpu::Queue, n: u8, head: &Rgba) -> Result<u64> {
@@ -314,6 +322,26 @@ impl Gpu {
         self.upload_bytes += bytes;
         Ok(bytes)
     }
+    fn mission_bank(&self)->bool{(self.atlas.width(),self.atlas.height())==crate::mission_portraits::SKY_EXTENT&&(self.large.width(),self.large.height())==crate::mission_portraits::PORTRAIT_EXTENT}
+    pub(crate) fn upload_mission(&mut self,queue:&wgpu::Queue,image:&crate::mission_portraits::Decoded)->Result<()> {
+        ensure!(self.mission_bank(),"separate mission texture bank");
+        let d=image.image.descriptor();
+        ensure!((image.level.width,image.level.height)==(d.width,d.height)&&image.level.pixels.len()==image.image.rgba_bytes(),"mission image extent");
+        let target=match image.image {crate::mission_portraits::Image::Skyline=>&self.atlas,crate::mission_portraits::Image::Portrait(_)=>&self.large};
+        write(queue,target,0,(0,0),d.width,d.height,&image.level.pixels);
+        self.uploads+=1;self.upload_bytes+=image.image.upload_bytes() as u64;Ok(())
+    }
+    pub(crate) fn mission_instances(&mut self,queue:&wgpu::Queue,rows:&[Instance])->Result<u64> {
+        ensure!(self.mission_bank()&&rows.len()<=crate::portraits::MAX_QUADS,"mission quad bank bound");
+        ensure!(rows.iter().all(|i|i.rect.iter().chain(&i.uv).chain(&i.color).all(|v|v.is_finite())&&i.slope.is_finite()&&i.shear.is_finite()&&i.mode<=2&&i.uv.iter().all(|v|(0.0..=1.0).contains(v))),"mission finite/source texture instances");
+        if self.staging==rows{self.show();return Ok(0);}
+        self.staging.clear();self.staging.extend_from_slice(rows);
+        if !rows.is_empty(){queue.write_buffer(&self.instances,0,bytemuck::cast_slice(rows));}
+        self.count=rows.len() as u32;self.rebuilds+=1;let bytes=std::mem::size_of_val(rows) as u64;self.upload_bytes+=bytes;Ok(bytes)
+    }
+    pub(crate) fn hide(&mut self){self.count=0;}
+    pub(crate) fn show(&mut self){self.count=self.staging.len() as u32;}
+    pub(crate) fn cpu_bytes(&self)->usize {std::mem::size_of::<Self>()+self.quads.capacity()*std::mem::size_of::<Quad>()+self.staging.capacity()*std::mem::size_of::<Instance>()+self.pipelines.capacity()*std::mem::size_of::<(wgpu::TextureFormat,wgpu::RenderPipeline)>()}
     pub fn visible(&self) -> bool {
         self.count > 0
     }
@@ -380,7 +408,7 @@ impl Gpu {
             u64::from(t.width()) * u64::from(t.height()) * 4
         };
         let total = bytes(&self.atlas) + bytes(&self.large);
-        debug_assert_eq!(total + self.instances.size(), GPU_BYTES);
+        debug_assert_eq!(total + self.instances.size(), if self.mission_bank(){crate::mission_portraits::GPU_BYTES}else{GPU_BYTES});
         total
     }
 }

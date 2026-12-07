@@ -120,3 +120,28 @@ All six own strict Wasm units pass after that reconciliation. XR preparation
 also passes the actual accepted shadow request and GL2 backend to the new cold
 quote. Native/service gameplay and the existing shared128/125MiB browser Scene
 profile are not raised by this feature.
+
+## Immutable print applicability and required-ground credit
+
+R172 QA receipt1796611738619-21356 has a genuine held TrafficGround job needing
+318767104B against308584830B headroom. All nine retained donors are inside the
+wanted12; they cannot be retired to manufacture space. The same snapshot has
+Metro source_ready=false, mapped_entrances0, detail_wanted0, decode_pending=false,
+and no marker/ride GPU owner. The authenticated immutable Újezd Prepared owner
+has no applicable entrance model, so the existing decoder cannot request prints.
+
+The browser cold-to-retained Metro invoice now omits only those impossible eight
+RGBA pixel pairs:10747904B. All eight slot/Arc headers, full catalogue/raw bytes,
+placements/instance room, modal/trip records and every service remain paid. An
+applicable Praha owner still reserves all eight complete prints. Applicability
+comes from the same Prepared.source prerequisite as decode_request; it is not a
+new map-name heuristic, dynamic Scene loan or worker recipe. Scene resets and GPU
+recovery preserve that same immutable owner. A different map needs a new owner
+and its complete prepayment before publication.
+
+The focused actual Újezd/Praha CPU invoice case checks the full-vs-header-only
+quotes and reproduces the exact R172 Cache deficit. Shrinking only the impossible
+reservation admits the unchanged304MiB required worker with565630B remaining;
+all other loans remain untouched and the same Cache refunds exactly on drop.
+This proves logical credit admission, not RSS savings or a resumed browser route.
+The ordinary browser route still requires a new qualified package/device run.

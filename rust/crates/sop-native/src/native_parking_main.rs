@@ -54,7 +54,7 @@ impl State {
         anyhow::ensure!(self.candidate.as_ref().is_none_or(|c| c.epoch == epoch), "parking candidate epoch");
         Ok(self.candidate.as_deref_mut())
     }
-    pub fn cancel_candidate(&mut self) { self.cold = None; self.candidate = None; self.live_mode=false; self.wait = None; }
+    pub fn cancel_candidate(&mut self,stream:Option<&mut Streaming>) { self.cold = None; self.candidate = None; self.live_mode=false; self.wait = None;if let Some(stream)=stream{stream.clear_parking_source_claims();} }
     pub fn bind_queries(&mut self,stream:&Streaming,epoch:u32,traffic:&mut native_traffic::NativeTraffic,people:&mut native_person_contacts::NativePersonContacts)->Result<()>{
         let Some(c)=self.candidate_mut(epoch)? else{return Ok(());};
         anyhow::ensure!(c.registry.owns(stream.index(),epoch),"parking same candidate query source");
@@ -66,10 +66,13 @@ impl State {
         if player.original_present(){let (car,_)=player.original_storage(game);c.registry.omit_near([car.x,car.y],6.)?;}
         if player.city_id().is_some(){c.registry.omit_near([game.car.x,game.car.y],5.)?;}Ok(())
     }
-    pub fn publish(&mut self, epoch: u32, ids: &CityIds) -> Result<()> {
+    pub fn publish(&mut self, epoch: u32, ids: &CityIds,stream:Option<&mut Streaming>) -> Result<()> {
         let Some(c) = &self.candidate else { return Ok(()); };
         anyhow::ensure!(c.epoch == epoch && c.ids.same_pool(ids), "parking exact candidate publication");
+        let stream=stream.context("parking publication actual Source owner absent")?;
+        anyhow::ensure!(c.registry.owns(stream.index(),epoch),"parking publication actual map owner");
         self.live = Some(Box::new(self.candidate.take().unwrap().registry));
+        stream.clear_parking_source_claims();
         self.wait = None;
         Ok(())
     }
@@ -219,7 +222,7 @@ impl App {
         let Some(signals)=self.traffic_signals.source().cloned()else{self.parking.wait=Some("actual parking signal catalogue");return Ok(false);};
         if !self.prepare_parking_lamp_source()? { return Ok(false); }
         let (Some(stream), Some(mvp)) = (&mut self.streaming, &self.mvp) else { return Ok(false); };
-        if self.parking.cold.as_ref().is_some_and(|c|if live{!c.same_scene(stream.index(),epoch)||!self.parking.live_mode}else{!c.matches(stream.index(),epoch,target)||self.parking.live_mode}) { self.parking.cancel_candidate();stream.set_parking_wire_home(None)?; }
+        if self.parking.cold.as_ref().is_some_and(|c|if live{!c.same_scene(stream.index(),epoch)||!self.parking.live_mode}else{!c.matches(stream.index(),epoch,target)||self.parking.live_mode}) { self.parking.cancel_candidate(Some(&mut *stream)); }
         if self.signal_head_placement.is_none(){self.signal_head_placement=Some(native_signal_placement::State::new(signals,stream.index(),&stream.navigation.drive)?);}
         self.signal_head_placement.as_mut().unwrap().sync_graph(&stream.navigation.drive,stream.navigation.revision())?;
         let source = &self.parking.placement.as_ref().unwrap().source;
@@ -236,9 +239,10 @@ impl App {
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=false;
             }
         }
-        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.cold=None;self.parking.live_mode=false;stream.set_parking_wire_home(None)?;self.parking.wait=Some("actual parking source page retired");return Ok(false);}
+        if live&&self.parking.cold.as_ref().is_some_and(|c|!c.tickets_current(&stream.cache)){self.parking.cold=None;self.parking.live_mode=false;stream.clear_parking_source_claims();self.parking.wait=Some("actual parking source page retired");return Ok(false);}
         let cohort = self.parking.cold.as_mut().unwrap();
-        if stream.parking_should_yield(){cohort.yield_required_world();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
+        stream.set_parking_source_homes(cohort.tickets())?;
+        if stream.parking_should_yield(){cohort.yield_required_world();stream.clear_parking_source_claims();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
         if let Some(replacement) = stream.crowd_constructor_replacement() { cohort.follow_published(&stream.cache, replacement)?; }
         if let Some(done) = cohort.waiting_publication() {
             let current = parking_posts_current(&self.street_lamps, source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?;
@@ -258,6 +262,7 @@ impl App {
                 let next=match native_parking_registry::Registry::prepare(&mut self.parking.cold,stream.index(),&stream.cache,ids){Ok(r)=>r,Err(e) if parking_credit_refusal(&e)=>{self.parking.wait=Some("actual parked registry credit");return Ok(false);},Err(e)=>return Err(e)};
                 let registry=self.parking.live.as_mut().unwrap();registry.append(next)?;
                 self.city_traffic.as_mut().unwrap().install_parked_sources(&stream.cache,stream.index(),epoch,registry.banks())?;
+                self.streaming.as_mut().unwrap().clear_parking_source_claims();
                 self.parking.live_mode=false;self.parking.wait=None;return Ok(true);
             }
             tracing::info!(epoch,accepted=census.accepted,four_wheel=census.four_wheel,moto=census.moto,pavement=census.pavement,recipe_bytes=census.recipe_bytes,"actual accepted Source parked cohort before identity publication");
@@ -303,8 +308,9 @@ impl App {
         let work = Work::new(Start { epoch, serial: cohort.next_serial()?, home, index: stream.index().clone(), source: assets, snapshot,
             night: cohort.night(), graph: stream.navigation.drive.budget().clone(), cancel: Arc::new(AtomicBool::new(false)), permit })?;
         cohort.begin(&work, stream.index())?;self.parking.serial=work.key.serial;
-        // Only the funded actual constructor may release this mandatory phase.
-        stream.set_parking_wire_home(None)?;
+        // The SAME claim now spans the asynchronous read, MoreCredit retries
+        // and actual registry publication. A funded worker is not publication.
+        // Cancel/required-World yield/scene replacement releases it explicitly.
         self.launch_parking_work(work, true);
         Ok(false)
     }
@@ -322,6 +328,9 @@ impl App {
     }
     pub(super) fn parking_finished(&mut self, result: ResultKind) -> Result<()> {
         let (Some(stream), Some(cohort), Some(source)) = (&self.streaming, &mut self.parking.cold, &self.parking.placement) else { return Ok(()); };
+        // An already queued completion may outlive cancel/reset or a newer
+        // constructor. Reject it before consulting CURRENT placement/Worlds.
+        if !cohort.owns_pending(result.key(),stream.index()){return Ok(());}
         let current = if let ResultKind::Complete(done) = &result {
             parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?
         } else { None };

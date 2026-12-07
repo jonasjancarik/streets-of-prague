@@ -2426,6 +2426,7 @@ impl Renderer {
         }
 
         let mut portraits_drawn = None;
+        let mut mission_portraits_drawn=None;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("source grade one OETF then display HUD"),
@@ -2460,6 +2461,10 @@ impl Renderer {
             }
             if packet.navigation_map && packet.overlays.hud() && let Some(map)=&self.navigation_map {
                 stats.navigation_map_draws+=map.draw(&mut pass,output.format.format());
+            }
+            if packet.overlays.hud()&&let Some(pictures)=&self.mission_portraits{
+                mission_portraits_drawn=pictures.draw(&mut pass,output.format.format(),crate::portraits::Output::Source);
+                stats.hud_draws+=u64::from(mission_portraits_drawn.is_some());
             }
             // Start-screen picker portraits (portraits_gpu): the same bank as
             // the legacy HUD pass, through this UNORM output's own pipeline
@@ -2502,6 +2507,7 @@ impl Renderer {
         if let (Some(p),Some(a))=(&self.car_probe,probe_advance){p.submitted(a,submission);}
         #[cfg(target_arch="wasm32")]
         let _=submission;
+        if let(Some(pictures),Some(drawn))=(&self.mission_portraits,mission_portraits_drawn){pictures.submitted(drawn);}
         if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
             portraits.submitted(drawn);
         }

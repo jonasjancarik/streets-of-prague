@@ -58,7 +58,12 @@ export function originalCarGap(s,car=null){
   const along=Math.max(-run,Math.min(run,dx*co+dy*si));
   return Math.hypot(dx-co*along,dy-si*along)-half;
 }
-export async function selfTest(){await contractTest();await walkTest();await footTest();await tourTest();await fetchTest();
+function checkedArgs(argv){
+  assert(argv.every(a=>a==='--mission-portraits'||a==='--bag-check'||a==='--pedestrian-check'||a==='--tour-check'||a==='--fetch-check'||a==='--parked-union-check'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported mission observer option');
+}
+export async function selfTest(){
+  checkedArgs(['--mission-portraits','--near-traffic-cache=actual-bank','--binary=actual-executable']);
+  assert.throws(()=>checkedArgs(['--invented-portrait-mode']),/unsupported/);await contractTest();await walkTest();await footTest();await tourTest();await fetchTest();
   const i={area:'praha',bbox_wgs84:[14,50,15,51]},s={v:2,area:'praha',car:null,clock:126837,heat:0,lat:50.5,lon:14.5,heading:0,weather:{fixed:true,kind:'clear'},jobs:{done:{}}};
   assert(Math.hypot(...checkSeed(s,i))<1e-8);assert.throws(()=>checkSeed({...s,area:'ujezd'},i));assert.throws(()=>checkSeed({...s,car:{type:'hatch'}},i));
   const a={game:{car:{class:'hatch',x:0,y:0,h:0,interaction_geometry:{width:2,doors:[{n:1,real:true,side:1,front:1,back:-1},{n:2,real:true,side:-1,front:1,back:-1}]}},walker:{x:0,y:-4}},player_vehicle:{id:null,controlled:false,key:2**32+2},pause_menu:{scene_epoch:1}};
@@ -73,12 +78,13 @@ export async function selfTest(){await contractTest();await walkTest();await foo
   assert(!confirmsPort(JSON.stringify({target:'sop_native::test_server',fields:{message:'native test API listening',port:12346}}),12345));
 }
 export async function main(argv){
-  assert(argv.every(a=>a==='--bag-check'||a==='--pedestrian-check'||a==='--tour-check'||a==='--fetch-check'||a==='--parked-union-check'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported mission observer option');
+  checkedArgs(argv);
   const tour=argv.includes('--tour-check');
   const fetch=argv.includes('--fetch-check'),parkedUnion=argv.includes('--parked-union-check');assert(!parkedUnion||fetch,'parked union check uses actual Fetch lifecycle');
   const mission=fetch?fetchMission:tour?tourMission:courierMission,assertSaved=fetch?fetchSaved:tour?tourSaved:courierSaved,assertPersisted=fetch?fetchPersisted:tour?tourPersisted:courierPersisted;
   assert(!fetch||!tour&&!argv.includes('--pedestrian-check')&&!argv.includes('--bag-check'),'Fetch is a distinct ordinary activity');
   assert(!tour||!argv.includes('--pedestrian-check')&&!argv.includes('--bag-check'),'Tour is a distinct ordinary activity');
+  const portraitOnly=argv.includes('--mission-portraits');assert(!portraitOnly||!fetch&&!tour&&!argv.includes('--pedestrian-check')&&!argv.includes('--bag-check'),'portrait review uses only the existing classic Courier briefing');
   const pedestrian=argv.includes('--pedestrian-check');assert(!pedestrian||!argv.includes('--bag-check'),'pedestrian handParcel and classic carried-box putdown are distinct scenarios');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required for real shared bag/traffic consumers');
@@ -91,7 +97,7 @@ export async function main(argv){
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024));
   const near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
   const inputs=Object.fromEntries(['index.json','lines.json','signals.json'].map(n=>{const b=n==='index.json'?indexRaw:read(join(data,n),4*1024*1024);return[n,{bytes:b.length,sha256:hash(b)}];}));
-  const sourceHashes=Object.fromEntries(['src/jobs.ts','src/missions.ts','src/footCourier.ts','src/figures.ts','src/people.ts','scripts/rust-courier-smoke.mjs','scripts/rust-courier-check.mjs','scripts/rust-tour-check.mjs','scripts/rust-tour-smoke.mjs','scripts/rust-fetch-check.mjs','scripts/rust-fetch-parked-walk.mjs','scripts/rust-fetch-smoke.mjs','scripts/rust-courier-route.mjs','scripts/rust-courier-walk.mjs','scripts/rust-foot-courier-check.mjs','scripts/rust-driving-controls.mjs','scripts/rust-taxi-route-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs','scripts/rust-portable-smoke.mjs','scripts/rust-cycle-mount-smoke.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
+  const sourceHashes=Object.fromEntries(['src/portraits.ts','index.html',...(portraitOnly?['courier','driver','paramedic-f','conductor','foreman','mechanic','barmaid','bouncer'].map(id=>'public/portraits/'+id+'.webp').concat(['public/skylines/hradcany.webp','public/portraits/cast.json']):[]),'src/jobs.ts','src/missions.ts','src/footCourier.ts','src/figures.ts','src/people.ts','scripts/rust-courier-smoke.mjs','scripts/rust-courier-check.mjs','scripts/rust-tour-check.mjs','scripts/rust-tour-smoke.mjs','scripts/rust-fetch-check.mjs','scripts/rust-fetch-parked-walk.mjs','scripts/rust-fetch-smoke.mjs','scripts/rust-courier-route.mjs','scripts/rust-courier-walk.mjs','scripts/rust-foot-courier-check.mjs','scripts/rust-driving-controls.mjs','scripts/rust-taxi-route-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs','scripts/rust-portable-smoke.mjs','scripts/rust-cycle-mount-smoke.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
   const out=join(root,`docs/evidence/${fetch?'rust-fetch-smoke':tour?'rust-tour-smoke':pedestrian?'rust-foot-courier-smoke':'rust-courier-smoke'}`,`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});
   const profile=join(out,'profile');mkdirSync(profile);writeFileSync(path(profile,seedSlot),seedRaw,{flag:'wx'});
   const runs=[],trace=[],captures=[],directions=[],walkDirections=[];let active,last,error,passed=false,deadline,interrupted=false,evidence,saved,footCar;
@@ -227,6 +233,25 @@ export async function main(argv){
     assert(interaction.source_capsule_gap<=interaction.source_reach);
     s=await board();assertPersisted(s,evidence.expected);return {path,interaction,key:footCar.key,actual_parked_point:[s.game.car.x,s.game.car.y]};
   }
+  async function portraitReview({line,run,text}){
+    const wait=async(published=true)=>{const until=Date.now()+30000;let s;
+      do{s=await call({op:'status'});const p=s.taxi_mission?.portrait,m=mission(s);
+        assert(m.dialog.active&&m.run===run&&m.dialog.line===line&&m.current_line.text===text,'actual dialog changed while artwork prepared');
+        assert.equal(p?.error,null,JSON.stringify(p));
+        if(p?.ready&&(!published||p.published&&p.opacity>=.999&&p.gpu?.drawn_source>0)&&p.line===line&&p.run===run&&p.speaker===m.current_line.who){assert.equal(m.dialog.portrait_ready,true);return s;}
+        await sleep(50);
+      }while(Date.now()<until);throw Error('actual mission portrait GPU/ACK readiness timeout: '+JSON.stringify(s?.taxi_mission?.portrait));};
+    let s=await wait();mark('mission-portrait-actual-ready-'+line,s);
+    if(line===1){const before={clock:s.progress.clock,game:structuredClone(s.game),text,run,line};
+      await call({op:'pause_menu',action:'toggle'});s=await step({throttle:1},60);assert(s.game.paused);assert.equal(s.progress.clock,before.clock);
+      const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await ready('mission-portrait-paused-gpu-recreated');assert(s.graphics.generation>generation);
+      s=await wait(false);assert(s.game.paused);assert.equal(s.progress.clock,before.clock);assert.equal(mission(s).current_line.text,text);
+      assert.deepEqual(s.game.car,before.game.car,'portrait recovery changed actual car');
+      await call({op:'pause_menu',action:'close'});s=await wait();mark('mission-portrait-recovery-same-dialog',s);
+      await shot('mission-portrait-recovered-eye','eye');s=await shot('mission-portrait-recovered-top','overhead');
+    }
+    return s;
+  }
   async function save(){let s=await call({op:'status'}),until=Date.now()+15000;while(s.save.busy&&Date.now()<until){await sleep(30);s=await call({op:'status'});}assert(!s.save.busy);
     const before=s.save.completed;await call({op:'save'});until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>before)break;await sleep(30);}while(Date.now()<until);
     assert(!s.save.busy&&s.save.completed>before);assert(/^hand:\d+$/.test(s.save.last_slot)&&s.save.last_slot!==seedSlot);
@@ -234,7 +259,7 @@ export async function main(argv){
     if(pedestrian){assert.equal(data.car,null);idleFootState(s);const xy=proj4('EPSG:4326',projection(index),[data.lon,data.lat]),w=s.game.walker;
       assert(Math.hypot(xy[0]-w.x,xy[1]-w.y)<.003,'foot source save changed actual geography');assert(Math.abs(wrap((90-data.heading)*Math.PI/180-w.h))<1e-8,'foot source save changed actual heading');
     }else assert.equal(data.car?.type,parkedUnion?s.game.car.class:'hatch');assertSaved(data,evidence.expected);assertPersisted(s,evidence.expected);
-    assert.equal(data.clock,s.progress.clock);mark('courier-source-f5',s);return {slot:s.save.last_slot,data,sha256:hash(raw)};
+    assert(!('mission_portrait' in data)&&!('dialog_portrait' in data),'portrait leaked into Source save');assert.equal(data.clock,s.progress.clock);mark('courier-source-f5',s);return {slot:s.save.last_slot,data,sha256:hash(raw)};
   }
   async function menuLoad(){let s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});
     const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games?.state.open&&s.saved_games.operation==='Idle');assert(s.saved_games.state.entries<=64);
@@ -247,7 +272,15 @@ export async function main(argv){
     assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003,'genuine seed geography changed');
     if(pedestrian){await shot('pedestrian-courier-cold-eye','eye');evidence=await observeFootCourier({call,step,shot,mark,recordWalkRoute});}
     else{const door=nearestFrontDoor(s);mark('actual-original-hatch-door',s);await walk(door);await board();await step({handbrake:true},6);
-      evidence=fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined});}
+      evidence=fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined,portraitReview:portraitOnly?portraitReview:undefined,portraitOnly});}
+    if(portraitOnly){
+      assert(evidence.briefing_completed&&!evidence.completed);await retire();
+      const raw=read(path(profile,'auto'),1024*1024),data=validator.upgrade(JSON.parse(raw));assert(data,'ordinary quit Source save rejected');
+      assert.equal(data.money,evidence.before.money);assert.equal(data.jobs.done.courier??0,evidence.before.progress.courier_done);
+      assert.equal(data.jobs.failed,evidence.before.progress.failed);assert.equal(data.jobs.earned,evidence.before.progress.earned);
+      for(const field of ['dialog','mission_portrait','dialog_portrait'])assert(!Object.hasOwn(data,field),'transient illustration/dialog leaked into Source save');
+      saved={slot:'auto',sha256:hash(raw),scope:'ordinary_quit_after_actual_briefing'};passed=true;
+    }else{
     if(footCar)evidence.return_to_car=await returnToActualCar();
     s=await call({op:'pause_menu',action:'toggle'});const held={clock:s.progress.clock,car:s.game.car,progress:mission(s).progress};s=await step({throttle:1},120);assert.deepEqual({clock:s.progress.clock,car:s.game.car,progress:mission(s).progress},held,'pause advanced clock/body/reward');await call({op:'pause_menu',action:'close'});
     saved=await save();s=await menuLoad();const generation=s.graphics.generation,clock=s.progress.clock;await call({op:'gpu_destroy'});s=await ready('courier-device-recreated');assert(s.graphics.generation>generation&&s.graphics.last_fault.callback.reason==='Destroyed');assert.equal(s.progress.clock,clock);assertPersisted(s,evidence.expected);await shot('courier-device-recreated-third','third');await retire();
@@ -259,6 +292,7 @@ export async function main(argv){
     if(pedestrian||fetch){const epoch=last.pause_menu.scene_epoch;await call({op:'reset'});s=await ready('mission-ordinary-R-reset');assert(s.pause_menu.scene_epoch>epoch);assertPersisted(s,evidence.expected);if(pedestrian)idleFootState(s);
       s=await step({},1);assertPersisted(s,evidence.expected);if(pedestrian)idleFootState(s);evidence.reset={epoch_before:epoch,epoch_after:s.pause_menu.scene_epoch,ordinary_step:true};mark('mission-reset-no-replay',s);}
     await retire();passed=true;
+    }
   }catch(e){error=e;}
   finally{
     try{
@@ -269,9 +303,9 @@ export async function main(argv){
         for(const [p,h] of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),1024*1024)),h,'observer/source file changed');
         for(const [p,b] of Object.entries(inputs))assert.equal(hash(read(join(data,p),4*1024*1024)),b.sha256,'map input changed');
       }catch(e){error??=e;passed=false;}
-      passed=passed&&!error&&!interrupted&&runs.length===2&&runs.every(a=>a.exited);
+      passed=passed&&!error&&!interrupted&&runs.length===(portraitOnly?1:2)&&runs.every(a=>a.exited);
       for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-      json(join(out,'result.json'),{passed,classic_courier:!pedestrian&&!tour&&!fetch,existing_car_fetch:fetch,sightseeing_tour:tour,pedestrian_courier:pedestrian,pedestrian_recipe_qualified:pedestrian&&evidence?.recipe==='pedestrian'&&!!evidence.completed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,index_sha256:hash(indexRaw),projection:projection(index),initial_local:initial,near_cache:near,near_sha256:nearHash,
+      json(join(out,'result.json'),{passed,classic_courier:!portraitOnly&&!pedestrian&&!tour&&!fetch,mission_portrait_briefing:portraitOnly,existing_car_fetch:fetch,sightseeing_tour:tour,pedestrian_courier:pedestrian,pedestrian_recipe_qualified:pedestrian&&evidence?.recipe==='pedestrian'&&!!evidence.completed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,index_sha256:hash(indexRaw),projection:projection(index),initial_local:initial,near_cache:near,near_sha256:nearHash,
         source_hashes:sourceHashes,save_source_sha256:validator.sha256,
         courier:tour||fetch?undefined:evidence,tour:tour?evidence:undefined,fetch:fetch?evidence:undefined,directions,walk_directions:walkDirections,saved,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
     }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}

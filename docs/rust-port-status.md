@@ -1,5 +1,67 @@
 # Rust engine port: remaining-stage ledger
 
+## R174 parking ownership integrated; combined candidate next, 7 December
+
+`ed4dce0b` retains the complete authenticated parking constructor cohort as
+CPU-only Source demand through asynchronous reads, MoreCredit retries and actual
+registry publication. Its prepaid49-ticket bank is1176B on x64; cancellation,
+required-World yield, map replacement and successful publication release claims.
+It adds no main/GPU requirement and changes no actor counts or byte limits.
+Native production Clippy passes20.45s after reconciliation; the real two-home
+identity/loan check passes0.37s. The full Work/Cohort retry/cancel case is queued
+once in the combined Native unit target. Ordinary route acceptance stays open.
+
+The physics owner next returns an explicit silent-script batch wall budget,
+with fixed steps, readiness and default25ms behavior unchanged. The presentation
+owner finishes the complete authored Mission illustration bank, dialog placement,
+funding/cancellation/recovery and packaging. Main reviews complete returns into
+one runnable candidate rather than rebuilding each helper separately.
+
+The continued full-city inventory reaches3601 real tiles:3060 exact replays and
+541 new. Actual38_25 fails the old raw-vertex bound; its current cold partition
+quote also exceeds the worker allowance. The world owner is proving the whole
+tile's allocation and lossless output before another inventory replay. Neither
+this result nor the integrated27_68 fix qualifies the full city or quality tiers.
+
+The serialized device queue is idle;53.23GiB was free at04:07:50Z. R173's failed
+600s receipt remains unchanged. R174 will include the already checked browser
+Metro invoice correction and reuse unchanged walking/navigation/lifecycle proof.
+No throughput improvement, completed stage or platform release is claimed.
+
+## R173 post consumers ready; practical-run wall bound, 7 December
+
+Both targets and all three strict gates pass. Frozen Native `f79409a7`, source
+`75d08678`, clears the old post hold: Lamp, Sign and Wire waits/errors are clear.
+It reaches3,124steps /52.07s, then the unchanged600s whole-scenario guard expires
+inside the long natural-pavement witness. The run is failed/incomplete, not a
+90s readiness timeout or a proven parking funding deadlock. The final parking
+worker is active; its earlier credit text is stale. Cleanup is verified.
+
+Actual5882requests contain2837readiness yields and3124completed steps, with
+538525ms command wall time. At least2966of3045non-readiness replies complete
+only one step (97.4%). The owner is checking the25ms batch yield and the existing
+parking-home claim being cleared at worker launch rather than publication.
+Keep fixed1/60s, actor/rule/readiness guards and default interactive behavior;
+no throughput gain or completed lifecycle is inferred from these numbers.
+
+The known-unfixed browser ground-credit failure was not replayed for R173.
+Its checked correction is now integrated (`a32fb0bf`): immutable Ujezd Metro
+owners with no applicable entrances stop reserving10,747,904B of impossible
+print pixels. Catalogue/slot headers and applicable Praha's full eight prints
+remain paid. The actual held-ground reservation now fits with565630B slack;
+runtime acceptance is next. Bounded R172 Eye/402.7m positives remain unchanged.
+
+The byte-derived Native TIN admission is integrated at `0b7a0448`: all16565real
+`27_68` points and185constraints are retained, with exact ordinary topology,
+labels/heights/cells/render words, refusal and cancellation checks. Shared/
+browser/historical16384 limits remain unchanged; Native23552 derives from the
+same32MiB phase, with the same8MiB retained and100M work bounds. A full inventory
+reuses the3060-row prefix and continues; full-city/quality/art gates stay open.
+
+R173 receipts: `.codex-attachments/r173-playable-batch/qualification-summary.json`;
+Native `docs/evidence/rust-rapier-r2-smoke/1796613836268-19288`. No performance,
+full-route, complete stage or browser/platform release claim is made.
+
 ## R172 real walking guidance and streamed driving, 7 December
 
 Browser `a311bbfc`, source `db4c1141`, shows a 42-point / 476m Eye walking route
