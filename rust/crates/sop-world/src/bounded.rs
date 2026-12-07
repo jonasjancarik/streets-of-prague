@@ -567,10 +567,10 @@ impl World {
         let mut captured_ground =
             if let Some(k) = source_kerbs.as_ref() {
                 // Default retains its single physical/render traversal. Explicit
-                // detail captures the same physical stream first, using only the
-                // exact immutable bounds optimization, then drops its cut index.
+                // detail captures the same physical stream first, then drops its
+                // cut index. Both modes prepay the identical immutable bounds.
                 let budget=pavement_budget.as_ref().context("ground actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("ground worker: {e:?}"))?;
-                let extra=physics::ground_attribute_bytes()+if world.render_spacing.is_some(){physics::ground_bounds_bytes()}else{0};
+                let extra=physics::ground_attribute_bytes()+physics::ground_bounds_bytes();
                 ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");
                 let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
                 let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());

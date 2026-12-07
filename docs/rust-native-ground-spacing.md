@@ -134,3 +134,40 @@ A complete supporting-line arrangement splits a large terrain face even far beyo
 All private current/new/local split arenas and growth overlap are charged by the existing Budget before allocation; actual copying, predicates, split and emission work stays charged. Cancellation is checked between footprints and regions. The mask remains 8 MiB, existing output/part/work limits remain intact, and all partial output remains unpublished on refusal. The normal R1 World builder, capture/render join and adaptive quality paths call this same Source mask automatically; no new Scene, solver, raster, data patch or host flag is introduced. Existing Source union/height/winding, inside/outside partition and hole/cancellation cases now run both orchestration paths, including overlap-inside area without duplicate emission.
 
 Local parser/source checks only; Root must execute the existing stair_ground::source_f64 cases and the existing frontage_label_preflight on genuine Praha tile 2_17 (then existing actual ground/refusal cases as affected). Exact complete-job fit, collision/IR integrity and eventual device views remain pending, with prior failures preserved.
+
+## Default ground immutable contributor bounds
+
+The full-Praha frontage inventory next refused actual22_46 at road subtraction96:
+143,021,593 prior work plus a 6,904,488-work mask exceeded its remaining
+6,904,487 allowance. The mask peak was2,671,464B, below the unchanged8MiB
+arena; the global Source ground ceiling remains150,000,000 work. The original
+failed inventory receipt is preserved.
+
+The one-pass Default physical/render producer now uses the same immutable
+contributor Bounds already used by physical-only and explicit-quality passes.
+It computes polygon and upper-triangle f64 bounds once after their complete
+construction, then borrows them for each ordered mask. Each freshly draped
+input surface still computes its own bounds. The inclusive1e-7 rejection,
+contributor sequence, earcut, holes, clipping, interpolation, winding and output
+order are unchanged; no mutable input or derived surface bound is cached.
+
+The existing worker preflight now prepays Bounds in Default too, before its
+allocation: at most8192 four-f64 rows plus the typed Bounds header (262,200B
+on64-bit). Actual counts/capacities are checked and the live cache is deducted
+from remaining phase credit beside old output and mask storage. Its point scans
+and each later bounds query remain metered; cancellation remains checked. No
+job, mask, mesh, output, or work limit changes. Native and browser use this same
+World producer without a host-specific switch.
+
+Local qualification: World lib/example strict clippy passes. Existing
+actual_2_2_mask_exclusion_preserves_source_faces_and_order passes with6,133
+retained faces and an added every-f64-bit comparison. The existing
+frontage_label_preflight on genuine Praha22_46 now completes the authenticated
+R1 World build and reports186 supported close clusters. Its120 Source modeled
+wall absences and2 missing-house-art clusters remain explicit separate content
+gaps; this is not full-city artwork or device acceptance. The old all-mode
+failure and new single-tile output are retained under ignored working records.
+Shared wasm32 World strict clippy also passes. The successful tool does not
+export final ground-work or mask-peak counters; admission proves its existing
+guards passed, not a measured final margin. Native eye/TPV/overhead acceptance
+and the larger city inventory remain separate Root qualifications.

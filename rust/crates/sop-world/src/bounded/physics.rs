@@ -501,7 +501,6 @@ impl World {
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
         #[cfg(test)] eprintln!("ground actual phase tile=({},{}),render_quality={quality}",self.tiles[0].metadata.i,self.tiles[0].metadata.j);
-        let cached=!matches!(picture,GroundPicture::Default{..});
         ensure!(!quality||c.is_none(),"render batch cannot emit physical triangles");
         let mut grade_cache=None;
         let mut work = 0u64;
@@ -571,11 +570,14 @@ impl World {
             ensure!(upper.len() < 4096, "R1 upper footprint limit");
             push(&mut upper, t)?;
         }
-        let cached_bounds=if cached{
+        // Only immutable contributor polygons/upper triangles are cached. The
+        // bounds of each freshly draped input stay below, per surface. Default
+        // uses the same conservative cache as physical-only/quality traversal.
+        let cached_bounds={
             let bytes=ground_render::Bounds::bytes(ordered.len(),upper.len())?;let _=picture.remaining(bytes)?;
             let cache=ground_render::Bounds::prepare(ordered.iter().map(|(_,p)|*p),&upper,SOURCE_GROUND_WORK-work,cancel)?;
             work=work.checked_add(cache.work).context("ground immutable bounds preparation work")?;Some(cache)
-        }else{None};
+        };
         let (mut terrain_mask, scans) = coverage_prepared(
             ordered.iter().enumerate().map(|(i,(_,p))|(*p,cached_bounds.as_ref().map(|b|b.polys[i]))),
             &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,SOURCE_GROUND_WORK-work,None,
@@ -752,8 +754,9 @@ mod coverage_tests {
     #[test]
     fn actual_2_2_mask_exclusion_preserves_source_faces_and_order() {
         let files = Files(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../public/data/ujezd_now"),
+            std::env::var_os("SOP_TEST_UJEZD_DATA").map(std::path::PathBuf::from)
+                .unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../public/data/ujezd_now")),
         );
         let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
         let plain = ready(TileBytes::fetch(
@@ -812,6 +815,8 @@ mod coverage_tests {
             let(mut cached,_)=coverage_prepared(polys.iter().enumerate().map(|(i,p)|(*p,Some(cache.polys[i]))),&[],Some(&cache.extra),None,100_000_000-cache.work,Some(bounds)).unwrap();
             let mut cached_faces=Vec::new();cached.clip_source(&input,|t|push(&mut cached_faces,t)).unwrap();
             assert_eq!(b,cached_faces,"immutable bounds cache keeps exact Source mask output/order");
+            assert!(b.iter().flatten().flatten().zip(cached_faces.iter().flatten().flatten())
+                .all(|(a,b)|a.to_bits()==b.to_bits()),"cached contributor bounds preserve every f64 bit");
             retained_faces += b.len();
             saved += reference.work().saturating_sub(bounded.work());
         }
