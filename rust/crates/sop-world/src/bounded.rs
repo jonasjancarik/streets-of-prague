@@ -1027,7 +1027,13 @@ impl World {
             } else {
                 world.add_bridges()?;
             }
-            world.add_tunnels(capture,render_profile)?;
+            let tunnel_scope=if render_profile!=crate::ground_work::Profile::Shared&&render_parts.is_some(){
+                let mut scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);
+                scope.capture=capture.as_deref().map_or(0,crate::physics_source::Collector::construction_limit_bytes);
+                Some(scope)
+            }else{None};
+            let tunnel_parts=render_parts.zip(tunnel_scope);
+            world.add_tunnels(capture,render_profile,tunnel_parts,source_cancel)?;
             if let Some(span) = ipr_span {
                 *span = Some(world.mesh.vertices.len());
             }
