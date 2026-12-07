@@ -177,7 +177,43 @@ function pavementDeparture(s,before){
  assert(d.last&&Number.isInteger(d.last.slot)&&Number.isInteger(d.last.generation),'actual natural departure full identity absent');
  return {kind:'actual-natural-pavement-departure',id:structuredClone(d.last),departed:d.departed};
 }
+// Two bounded observations from actual successful drive replies. The existing
+// owned-drive projection retains settings; no extra command or input is needed.
+export function parkedAutoSample(s,previous=null){
+ const g=s.settings?.graphics;
+ if(g?.stored?.choice!=='auto'||s.game.paused||!s.game.driving||speed(s)<=.1)return null;
+ const epoch=s.physics.epoch,steps=s.physics.scene.steps,elapsed=s.game.elapsed;
+ const point=[s.game.car.x,s.game.car.y];
+ assert(Number.isSafeInteger(epoch)&&Number.isSafeInteger(steps)&&steps>=0&&Number.isFinite(elapsed)&&point.every(Number.isFinite),'actual moving Auto Source state');
+ if(previous&&(epoch!==previous.physics_epoch||steps<previous.scene_steps+60||elapsed<=previous.elapsed||Math.hypot(point[0]-previous.point[0],point[1]-previous.point[1])<=.1))return null;
+ const automatic=g.automatic??null,timing=g.auto_frame_timing??null;
+ if(automatic){assert.equal(automatic.accepted,g.source_inputs.tier,'accepted Auto session differs from drawn Source inputs');assert.equal(automatic.accepted,g.view.auto_tier);}
+ if(timing){
+  assert(Number.isSafeInteger(timing.pending_callbacks)&&timing.pending_callbacks>=0&&timing.pending_callbacks<=timing.callback_limit&&timing.callback_limit===120,'actual bounded Auto callback ownership');
+  if(timing.active){assert.equal(timing.hold_ms,0);assert(timing.latest&&['interval_ms','cpu_to_submit_ms','submit_to_ack_ms','work_ms'].every(k=>Number.isFinite(timing.latest[k])&&timing.latest[k]>=0),'active Auto timing has no completed finite sample');}
+ }
+ const sample=structuredClone({elapsed,paused:s.game.paused,driving:s.game.driving,point,speed:speed(s),physics_epoch:epoch,scene_steps:steps,
+  frames:s.frames??null,graphics_generation:s.graphics?.generation??null,automatic,timing,source_inputs:g.source_inputs??null,drawn_tier:g.view?.auto_tier??null,
+  last_error:g.last_error??null,refused:g.refused??null,source_input_error:g.source_input_error??null,
+  physical_samples:g.antialiasing?.physical_samples??null,current_shadow_quality:g.current_shadow_quality??null,filtering_scale:g.texture_filtering?.scale??null,
+  resolution:g.resolution??null,texture_resolution:g.texture_resolution??null});
+ assert(Buffer.byteLength(JSON.stringify(sample))<=8192,'bounded two-sample Auto receipt');
+ return sample;
+}
 export async function selfTest(){
+ // Protocol-only observations: retain real fields without filtering an
+ // inactive/pending policy into a fictional ready result, or issuing a call.
+ const autoProtocol={game:{paused:false,driving:true,elapsed:12,car:{x:1,y:2,vx:1,vy:0}},physics:{epoch:2,scene:{steps:720}},settings:{graphics:{stored:{choice:'auto'},source_inputs:{tier:'high',aniso:1,lamp_map:2048},view:{auto_tier:'high'},automatic:{enabled:true,accepted:'high',pending:false,retiring_old_frames:false},auto_frame_timing:{active:true,hold_ms:0,pending_callbacks:1,callback_limit:120,current_capture_frame:80,latest:{interval_ms:16,cpu_to_submit_ms:4,submit_to_ack_ms:5,work_ms:5}}}}};
+ const firstAuto=parkedAutoSample(autoProtocol);assert(firstAuto);assert.equal(firstAuto.automatic.enabled,true);assert.equal(firstAuto.timing.current_capture_frame,80);
+ const advancedAuto=structuredClone(autoProtocol);advancedAuto.game.elapsed=13;advancedAuto.game.car.x=2;advancedAuto.physics.scene.steps=780;advancedAuto.settings.graphics.auto_frame_timing.current_capture_frame=140;
+ const secondAuto=parkedAutoSample(advancedAuto,firstAuto);assert(secondAuto&&secondAuto.elapsed>firstAuto.elapsed&&secondAuto.scene_steps>firstAuto.scene_steps);
+ assert.equal(parkedAutoSample(autoProtocol,firstAuto),null);advancedAuto.physics.scene.steps=779;assert.equal(parkedAutoSample(advancedAuto,firstAuto),null);advancedAuto.physics.scene.steps=780;
+ for(const change of [s=>s.game.paused=true,s=>s.game.driving=false,s=>s.settings.graphics.stored.choice='high',s=>s.game.car.vx=0]){const other=structuredClone(advancedAuto);change(other);assert.equal(parkedAutoSample(other),null);}
+ const inactiveAuto=structuredClone(advancedAuto);inactiveAuto.settings.graphics.automatic.enabled=false;inactiveAuto.settings.graphics.automatic.pending=true;inactiveAuto.settings.graphics.auto_frame_timing.active=false;inactiveAuto.settings.graphics.auto_frame_timing.latest=null;
+ assert.equal(parkedAutoSample(inactiveAuto).automatic.enabled,false,'pending/inactive facts must stay honest');
+ const foreignAuto=structuredClone(advancedAuto);foreignAuto.settings.graphics.automatic.accepted='low';assert.throws(()=>parkedAutoSample(foreignAuto),/accepted Auto session/);
+ const excessAuto=structuredClone(advancedAuto);excessAuto.settings.graphics.auto_frame_timing.pending_callbacks=121;assert.throws(()=>parkedAutoSample(excessAuto),/callback ownership/);
+ assert.equal(firstAuto.point[0],1,'retained first sample must not alias later reply mutation');
  const long={walkLength:61.219,id:'forward'},short={walkLength:25,id:'reverse'},tie={walkLength:25,id:'later'};
  assert.equal(shortestParkedApproach([long,short,tie]),short);assert.equal(shortestParkedApproach([]),undefined);assert.throws(()=>shortestParkedApproach(Array(5).fill(long)));
  // Protocol assertions only: an absent projection is never a retirement proof.
@@ -435,9 +471,9 @@ export async function observeParked(c,validator){
   mark('source-parked-reverse-egress-complete',{...s,parked_egress:{start:egressStart,goal,steps:egressSteps,controls:egressControls,point:[s.game.car.x,s.game.car.y]}});
  }
  const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;routes.record=c.recordRoute?.(q.drive_route);break;}}
- assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y],driveControls=[];let lastProgress=0,best=Infinity;const driveProof={anchor,routes,points:way.points.length,first:way.points.slice(0,4),controls:driveControls,last:null};
+ assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y],driveControls=[];let lastProgress=0,best=Infinity;const driveProof={anchor,routes,points:way.points.length,first:way.points.slice(0,4),controls:driveControls,last:null,initial_device_generation:s.graphics?.generation??null,auto_samples:[]};
  mark('source-parked-actual-road-plan',{...s,parked_drive:driveProof});
- while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;best=Infinity;lastProgress=driven;continue;}const count=parkedCruiseSteps(s,id,way.points[segment],control.input,Math.min(6,3600-driven));if(driveControls.length<8&&driven%60<count)driveControls.push({steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],target:way.points[segment]});s=await driveStep(control.input,count);owned(s,id,body);driven+=count;assert(Number.isFinite(s.game.car.damage),'actual driven car damage invalid');const remaining=Math.hypot(s.game.car.x-way.points[segment][0],s.game.car.y-way.points[segment][1]);driveProof.last={steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],segment,remaining};if(remaining<best-.25){best=remaining;lastProgress=driven;}assert(driven-lastProgress<300,'ordinary parked road drive is physically obstructed: '+JSON.stringify({id,segment,point:[s.game.car.x,s.game.car.y],target:way.points[segment],egress:parkedEgress(s,{...s.game.car,id})}));}
+ while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;best=Infinity;lastProgress=driven;continue;}const count=parkedCruiseSteps(s,id,way.points[segment],control.input,Math.min(6,3600-driven));if(driveControls.length<8&&driven%60<count)driveControls.push({steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],target:way.points[segment]});s=await driveStep(control.input,count);owned(s,id,body);if(driveProof.auto_samples.length<2){const sample=parkedAutoSample(s,driveProof.auto_samples.at(-1));if(sample)driveProof.auto_samples.push(sample);}driven+=count;assert(Number.isFinite(s.game.car.damage),'actual driven car damage invalid');const remaining=Math.hypot(s.game.car.x-way.points[segment][0],s.game.car.y-way.points[segment][1]);driveProof.last={steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],segment,remaining};if(remaining<best-.25){best=remaining;lastProgress=driven;}assert(driven-lastProgress<300,'ordinary parked road drive is physically obstructed: '+JSON.stringify({id,segment,point:[s.game.car.x,s.game.car.y],target:way.points[segment],egress:parkedEgress(s,{...s.game.car,id})}));}
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-anchor[0],s.game.car.y-anchor[1])>10);for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);assert(speed(s)<.1);
  for(const view of['third','eye','overhead']){s=await shot('source-parked-owned-'+view,view);owned(s,id,body);if(view==='eye')assert.equal(s.cockpit.refusal,null);}
  await call({op:'pause',value:true});s=await call({op:'status'});const held=ownershipSnapshot(s);await call({op:'gpu_destroy'});s=await ready('source-parked-device-recovery');assert.deepEqual(ownershipSnapshot(s),held);await call({op:'pause',value:false});
@@ -460,7 +496,7 @@ export async function observeParked(c,validator){
  const resetUntaken=probeProof?verifyUntakenReset(s,probeProof,await inspect(probeId,resetEpoch+1)):null;
  assert.equal(s.traffic_take.evictions,evictions);assert.equal(s.progress.money,money);mark('source-parked-diagnostic-reset-and-save',s);
  await c.saved('hand:1');await c.menuReload('source-parked-foot-menu-reload');
- return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,egress:{steps:egressSteps,start:egressStart,proof:egress,controls:egressControls},drive_controls:driveControls,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,diagnostic_relocation:true,reset_identity:resetIdentity,reset_untaken:resetUntaken,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/Native diagnostic relocation/Source menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
+ return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,egress:{steps:egressSteps,start:egressStart,proof:egress,controls:egressControls},drive_controls:driveControls,moving_auto_samples:driveProof.auto_samples,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,diagnostic_relocation:true,reset_identity:resetIdentity,reset_untaken:resetUntaken,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/Native diagnostic relocation/Source menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
 }
 // Optional ordinary extension of the same city runner. It observes actual Source
 // cadence and current actors; no placement, timer edit, heat or NPC controls.
