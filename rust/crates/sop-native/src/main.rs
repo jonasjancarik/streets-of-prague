@@ -8873,6 +8873,7 @@ impl App {
         // Retire the observed device before capture/refresh or any upload.
         self.recover_observed_device_loss();
         let brief_wait = matches!(&command,Command::Step{brief_when_waiting:true,..});
+        let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
             value["photo"] = self.photo_status();
@@ -9003,6 +9004,9 @@ impl App {
                 })
                 .into();
         }
+        // A positive owned-drive reply never replaces the existing zero-step
+        // wait projection. Both optional requests retain their original scope.
+        let value = native_scripted_wait::owned_drive_reply(value,brief_drive);
         native_scripted_wait::reply(value,brief_wait)
     }
     fn scripted_steps(

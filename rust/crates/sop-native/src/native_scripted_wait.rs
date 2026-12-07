@@ -199,9 +199,104 @@ pub fn reply(mut value: Value, requested: bool) -> Value {
     json!({"brief_wait":true,"validation_scope":SCOPE,"batch":batch,"game":{"paused":paused},"validation":validation})
 }
 
+/// Exact successful observeParked pursuit/reverse inputs. All rows used by its
+/// corridor, ownership and ordinary validators remain; no actor set is sampled.
+/// Unlike a waiting reply, this retains the current game, selected physical body,
+/// complete nearby physical/logical obstacles, contacts, and every role proof.
+pub fn owned_drive_validation(value: &mut Value) -> Value {
+    let mut result = value.take();
+    keep(&mut result, &[
+        "handling", "presentation_error", "tile_errors", "physics", "navigation",
+        "player_vehicle", "settings", "cycles", "police", "fire", "medical", "refuse",
+        "capture_draw", "crowd", "traffic", "motion", "game", "progress", "parking", "batch",
+    ]);
+    keep_at(&mut result, "/physics", &[
+        "error", "scene", "io", "epoch", "held_source_prefix", "r2_unsupported_trunk",
+        "r2_consumer_wait", "r2", "r2_external_people", "compiled", "requested", "r2_requested",
+        "owner_record_reservation_bytes", "memory_profile", "shape_reservation_limit_bytes",
+        "aggregate_owner_record_reservation_bytes", "reservation_bytes", "ready", "r2_ready",
+    ]);
+    keep_at(&mut result, "/physics/io", &["upgrade", "cpu_admission", "cache_cpu_bytes_including_temporary"]);
+    keep_at(&mut result, "/physics/io/upgrade", &["error"]);
+    keep_at(&mut result, "/physics/io/cpu_admission", &["limit_bytes"]);
+    keep_at(&mut result, "/physics/r2", &[
+        "original_present", "active", "local_envelope", "sparse_contact_admission", "proxy_slots",
+        "known_record_capacity_bytes", "primitive_shape_capacity_bytes", "owned_four_wheel",
+        "nearby_four_wheel", "contacts",
+    ]);
+    keep_at(&mut result, "/crowd", &["state"]);
+    keep_at(&mut result, "/crowd/state", &["poses", "fault"]);
+    keep_at(&mut result, "/traffic", &["poses", "cycle_poses", "state"]);
+    keep_at(&mut result, "/traffic/state", &["profiles", "fault"]);
+    keep_at(&mut result, "/motion", &["poses", "cycle_poses", "loose_life", "fault"]);
+    keep_at(&mut result, "/motion/loose_life", &["sequence"]);
+    keep_at(&mut result, "/police", &["role_lod", "body_presence", "error", "gpu_error", "runtime"]);
+    keep_at(&mut result, "/police/runtime", &["fault", "cars", "patrols", "officers"]);
+    for family in ["/fire", "/medical", "/refuse"] {
+        keep_at(&mut result, family, &["role_lod"]);
+    }
+    result
+}
+pub const OWNED_DRIVE_SCOPE: &str = "praha_parked_owned_drive_v1";
+pub fn owned_drive_reply(mut value: Value, requested: bool) -> Value {
+    let batch = &value["batch"];
+    if !requested
+        || !batch["requested"].as_u64().is_some_and(|n| (1..=120).contains(&n))
+        || !batch["completed"].as_u64().is_some_and(|n| n > 0 && n <= batch["requested"].as_u64().unwrap_or(0))
+        || !matches!(batch["reason"].as_str(), Some("complete" | "yield"))
+        || batch["dt"].as_f64() != Some(1. / 60.)
+        || !batch["simulation_seconds"].as_f64().is_some_and(|s| s.is_finite() && s > 0.)
+        || value["game"]["paused"] != false || value["game"]["driving"] != true
+        || !value["game"]["boarding"]["play"].is_null()
+        || value["player_vehicle"]["controlled"] != true || value["player_vehicle"]["phase"] != "Seated"
+        || !value["player_vehicle"]["id"].is_object()
+        || value["player_vehicle"]["id"] != value["physics"]["r2"]["owned_four_wheel"]["id"]
+        || value["physics"]["ready"] != true || value["physics"]["r2_ready"] != true
+        || value["physics"]["held_source_prefix"] != false
+        || ["/error", "/failure", "/physics/error", "/presentation_error", "/physics/io/upgrade/error",
+            "/physics/r2_unsupported_trunk", "/physics/r2_consumer_wait", "/traffic/state/fault",
+            "/motion/fault", "/crowd/state/fault", "/police/error", "/police/gpu_error", "/police/runtime/fault"]
+            .iter().any(|p| value.pointer(p).is_some_and(|v| !v.is_null()))
+        || value["physics"]["scene"]["fault"] == true
+        || ["/tile_errors", "/navigation/errors", "/navigation/metadata/errors"].iter()
+            .any(|p| value.pointer(p).and_then(Value::as_array).is_some_and(|v| !v.is_empty()))
+    { return value; }
+    let mut projected = owned_drive_validation(&mut value);
+    projected["brief_owned_drive"] = true.into();
+    projected["validation_scope"] = OWNED_DRIVE_SCOPE.into();
+    projected
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn successful_owned_drive_projection_is_opt_in_and_keeps_real_owners() {
+        // Protocol records only; actual captured inputs are checked separately
+        // against the unchanged Node consumers. No simulated actor is created.
+        let id=json!({"slot":3488,"generation":1});
+        let value=json!({"batch":{"requested":6,"completed":3,"reason":"yield","dt":1./60.,"simulation_seconds":3./60.},"game":{"paused":false,"driving":true,"boarding":{"play":null}},"player_vehicle":{"id":id,"controlled":true,"phase":"Seated"},"physics":{"ready":true,"r2_ready":true,"held_source_prefix":false,"scene":{"steps":100,"chunk_limit":49},"r2":{"owned_four_wheel":{"id":id,"body_handle":[17,2]},"nearby_four_wheel":[{"id":id}],"contacts":[]}},"motion":{"poses":[{"id":id}],"cycle_poses":[]},"not_a_drive_consumer":[1,2,3]});
+        assert_eq!(owned_drive_reply(value.clone(),false),value);
+        let projected=owned_drive_reply(value.clone(),true);
+        assert_eq!(projected["brief_owned_drive"],true);
+        for path in ["/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/contacts","/motion/poses"]{assert_eq!(projected.pointer(path),value.pointer(path));}
+        assert!(projected.get("not_a_drive_consumer").is_none());
+        assert_eq!(reply(projected.clone(),true),projected,"positive and waiting requests keep separate scopes");
+        for (path,bad) in [
+            ("/batch/completed",json!(0)),("/batch/reason",json!("preparing")),("/batch/dt",json!(0.02)),
+            ("/game/paused",json!(true)),("/game/driving",json!(false)),("/game/boarding/play",json!({"phase":"walk"})),
+            ("/player_vehicle/id/generation",json!(2)),("/player_vehicle/controlled",json!(false)),
+            ("/physics/r2_ready",json!(false)),("/physics/held_source_prefix",json!(true)),
+            ("/physics/scene/fault",json!(true)),("/physics/error",json!("actual refusal")),
+            ("/presentation_error",json!("actual renderer failure")),("/tile_errors",json!(["actual tile failure"])),
+        ]{
+            let mut failed=value.clone();
+            let (parent,key)=path.rsplit_once('/').unwrap();let target=if parent.is_empty(){&mut failed}else{failed.pointer_mut(parent).unwrap()};target[key]=bad;
+            assert_eq!(owned_drive_reply(failed.clone(),true),failed,"{path} must retain the full response");
+        }
+        let mut wait=value.clone();wait["batch"]=json!({"requested":1,"completed":0,"reason":"ground","dt":1./60.,"simulation_seconds":0.});
+        assert_eq!(reply(owned_drive_reply(wait.clone(),true),true),reply(wait,true),"existing compact wait remains exactly unchanged");
+    }
     #[test]
     fn selected_full_ids_revisions_and_complete_role_keys_survive_projection() {
         // Protocol records only: this constructs no actor, pose or Scene.

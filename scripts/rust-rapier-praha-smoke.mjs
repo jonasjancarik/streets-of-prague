@@ -9,7 +9,7 @@ import {pathToFileURL} from 'node:url';
 import proj4 from 'proj4';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
-import {fixedStepper,validateBriefWait,selfTest as fixedStepTest} from './rust-fixed-steps.mjs';
+import {fixedStepper,validateBriefWait,validateBriefOwnedDrive,selfTest as fixedStepTest} from './rust-fixed-steps.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {projection,checkSeed,nearestFrontDoor} from './rust-courier-smoke.mjs';
@@ -22,8 +22,9 @@ import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
 import {checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
-export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false){
+export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false){
   if(s.brief_wait){assert(briefWhenWaiting,'compact wait was not requested');validateBriefWait(s);validatePrahaReply(s.validation,scenarioValidate);return s;}
+  if(s.brief_owned_drive){assert(briefOwnedDrive,'compact owned drive was not requested');validateBriefOwnedDrive(s);}
   assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);scenarioValidate?.(s);return s;
 }
 const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
@@ -153,10 +154,11 @@ export async function main(argv,scenario=null){
   const groundSpacingCheck=argv.includes('--ground-spacing-check'),lookCheck=argv.includes('--look-check'),roofCheck=argv.includes('--roof-quality-check'),canopyCheck=argv.includes('--canopy-check');
   const resumeCheck=argv.includes('--resume-check')||groundSpacingCheck||lookCheck||roofCheck;
   const briefWhenWaiting=argv.includes('--brief-when-waiting');
+  const briefOwnedDrive=argv.includes('--brief-owned-drive');assert(!briefOwnedDrive||scenario?.ownedDriveProjection===true,'compact owned drive requires the ordinary parked observer');
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||/^--(binary|seed-profile|seed-slot|facade-cache|test-step-budget-ms)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||/^--(binary|seed-profile|seed-slot|facade-cache|test-step-budget-ms)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
@@ -172,6 +174,7 @@ export async function main(argv,scenario=null){
   const binary=resolve(root,option('binary')??'rust/target/release/sop-native.exe'),binaryHash=hash(read(binary,512*1024*1024));
   const inputs=Object.fromEntries(['index.json','street-furniture.json','lamps.bin.gz','tiles/52_61.json','tiles/52_61.height.bin.gz','tiles/52_61.tin.bin.gz','tiles/52_61.levels.bin.gz','tiles/52_61.ipr.bin.gz',...(source.western?['tiles/51_61.json','tiles/51_61.height.bin.gz','tiles/51_61.tin.bin.gz','tiles/51_61.levels.bin.gz','tiles/51_61.ipr.bin.gz']:[])].map(p=>{const b=read(join(data,p),2*1024*1024);return[p,{bytes:b.length,sha256:hash(b)}];}));
   const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-physics/src/engine/mod.rs','rust/crates/sop-physics/src/engine/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-physics/src/engine/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),evidenceInputLimit(p)))]));
+  if(briefOwnedDrive)for(const p of ['rust/crates/sop-native/src/native_scripted_wait.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   const out=join(root,scenario?'docs/evidence/rust-rapier-r2-smoke':'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
   if(canopyCheck)for(const p of ['src/graphics.ts','src/settings.ts','src/trees.ts','src/webgpu/trees.ts','rust/crates/sop-world/src/models/standing_trees.rs','rust/crates/sop-render/src/standing_trees.rs','rust/crates/sop-render/src/standing_trees/frame.rs','rust/crates/sop-render/src/standing_trees/fine_leaves.rs','rust/shaders/standing_trees.wgsl','rust/crates/sop-native/src/native_standing_trees.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-app/src/settings.rs','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(roofCheck)for(const p of ['src/shading.ts','src/map/roofClutter.ts','rust/crates/sop-world/src/building_shell/roof_surface.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/shaders/native_roof_clutter.wgsl','rust/shaders/native_landmarks.wgsl'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
@@ -185,11 +188,12 @@ export async function main(argv,scenario=null){
   const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
-  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(!s.brief_wait&&(command.op==='status'||s.game))last=s;return s;}
-  function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting);}
+  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
+  function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
   // Semantic refusals are not pending IO: surface them on a held step too.
   // Keep the generic fixed stepper's real ground/preparation retry policy.
   const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true,briefWhenWaiting}),step=fixed.step;
+  const ownedDriveStep=briefOwnedDrive?(input,count=1)=>fixed.step(input,count,{briefOwnedDrive:true}):step;
   function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics_record:storeTracePhysics(out,trace.length,s.physics),bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive,parked_approach:s.parked_approach,parked_setup:s.parked_setup});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
@@ -316,13 +320,13 @@ export async function main(argv,scenario=null){
       mark('saved-foot-resume-checked',s);await stop();passed=true;
     }else{
     if(!scenario?.ownedSeed&&!scenario?.initialFoot){s=await walkTo(nearestFrontDoor(s),'walk-to-real-hatch');s=await board();}
-    if(scenario?.initialFoot){assert(!s.game.driving&&!s.game.boarding.play&&s.game.walker.flight===null);mark('source-foot-scenario-start',{...s,parked_setup:{initial_foot:true,original_prelude:false,seed_unchanged:true}});}if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},scenario?.initialFoot?'foot':'car'));result=await (scenario?.observe??observe)({call,step,shot,mark,ready,data,index,initialFoot:!!scenario?.initialFoot,parkingTurn,inspectBins,walkTo,turnTo,recordWalkRoute,recordRoute:way=>recordWalkRoute(way,'drive'),saved,menuReload,profile,source,facadeProof,neighborObserver:source.western?context=>observeWestern({...context,source,recordWalkRoute}):null});if(helpCheck)result.controls_help=helpPictures;await stop();
+    if(scenario?.initialFoot){assert(!s.game.driving&&!s.game.boarding.play&&s.game.walker.flight===null);mark('source-foot-scenario-start',{...s,parked_setup:{initial_foot:true,original_prelude:false,seed_unchanged:true}});}if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},scenario?.initialFoot?'foot':'car'));result=await (scenario?.observe??observe)({call,step,ownedDriveStep,shot,mark,ready,data,index,initialFoot:!!scenario?.initialFoot,parkingTurn,inspectBins,walkTo,turnTo,recordWalkRoute,recordRoute:way=>recordWalkRoute(way,'drive'),saved,menuReload,profile,source,facadeProof,neighborObserver:source.western?context=>observeWestern({...context,source,recordWalkRoute}):null});if(helpCheck)result.controls_help=helpPictures;await stop();
     const savedSnapshot=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,savedSnapshot.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
     }
   }catch(e){error=e;
     // Compact waits never replace last's complete owner picture. Obtain the
     // actual FULL status even if the existing failure capture cannot publish.
-    if(briefWhenWaiting&&active?.confirmed&&!active.exited)try{await call({op:'status'});}catch{/* Preserve the original gameplay failure. */}
+    if((briefWhenWaiting||briefOwnedDrive)&&active?.confirmed&&!active.exited)try{await call({op:'status'});}catch{/* Preserve the original gameplay failure. */}
     // The existing capture records parking/upgrade owners that ordinary status
     // omits. Preserve the real held picture before shutting down a readiness failure.
     if(active?.confirmed&&!active.exited)try{await call({op:'capture',path:join(out,'failure-current.png')});}catch{/* Preserve the original gameplay failure. */}
