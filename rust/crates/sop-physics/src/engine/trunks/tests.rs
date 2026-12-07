@@ -115,9 +115,12 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         // count. Substitute ONLY its actual recorded native comparisons plus
         // the recorded cold prefix; all current index/query work is still billed.
         work=work.checked_sub(query.sort_work).unwrap()+usize::try_from(q["sort_work"].as_u64().unwrap()).unwrap()+usize::try_from(q["prefix_work"].as_u64().unwrap()).unwrap();
-        assert_eq!(work as u64,q["index_work"].as_u64().unwrap(),"exact current index invoice before any algorithm experiment");
+        let recorded_envelope=q.get("envelope_work").map_or(0,|v|v.as_u64().unwrap());
+        assert!(recorded_envelope==0||recorded_envelope==roots as u64*4);
+        let expected=q["index_work"].as_u64().unwrap().checked_sub(recorded_envelope).unwrap()+roots as u64*4;
+        assert_eq!(work as u64,expected,"recorded index plus the actual current four envelope comparisons per body");
         assert_eq!(last["physics"]["trunks"]["snapped"],0,"reader does not invent uncaptured fallen-tree state");
-        eprintln!("EXACT recorded swept Bounds: {roots}; epoch={}, step={steps}, actual native index={work}; source query only, not a solver/cook replay",q["epoch"]);
+        eprintln!("EXACT recorded swept Bounds: {roots}; epoch={}, step={steps}, recorded index={}, actual current index={work}; source query only, not a solver/cook replay",q["epoch"],q["index_work"]);
     }
     eprintln!("captured standing index: work={work}, roots={roots}, scratch=1058");
     for row in last["physics"]["installed"].as_array().unwrap(){
@@ -142,7 +145,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         eprintln!("captured standing tile{pair:?}: rows={}, work={}, cumulative={work}, row_cost_bins(<=32,<=64,<=256,>256)={bins:?}",standing.instances.count(),work-before);
     }
     if exact.is_none(){assert_eq!(total,if old{2726}else if parking{1595}else if standing{1991}else if cook_hold{1595}else{974});}assert!(work<=65536);
-    eprintln!("actual captured standing reader: {total} source rows,{roots} actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
+    eprintln!("actual captured standing reader: {total} source rows,{roots} roots, input={}, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",if exact.is_some(){"exact recorded swept bounds"}else{"PARTIAL conservative Source-class dimensions/1.3m sweeps"},Trunks::records_bytes());
 }
 #[test]
 fn standing_body_rows_cover_brute_force_bounds_without_far_axis_work() {
@@ -189,6 +192,23 @@ fn standing_body_rows_cover_brute_force_bounds_without_far_axis_work() {
     // Both sorting and actual index reads stay in the same honest meter.
     let mut work=65536;let scan=query.candidates([-1.,-1.,1.,1.],&mut work);
     assert!(matches!(scan,Err(Error::Limit)));
+    // Closed union faces, corners and padding-only overlap use the same final
+    // predicate, rather than a raw/unpadded envelope or rounded coordinates.
+    let b=Bounds{min:DVec3::new(-2.,-1.,-3.),max:DVec3::new(4.,2.,5.)};
+    let mut local=body_scratch([Some(b)]);let mut work=0;
+    let query=body_query(&mut local,&mut work).unwrap();
+    assert_eq!(query.envelope,[-2.,-3.,4.,5.]);
+    for clip in [[-2.,-3.,-2.,-3.],[4.,5.,4.,5.],[-2.-f64::EPSILON,-3.,-2.-f64::EPSILON,-3.],
+        [4.+8.*f64::EPSILON,0.,4.+8.*f64::EPSILON,0.],[-1000.,0.,-999.,1.],
+        [999.,0.,1000.,1.],[0.,-1000.,1.,-999.],[0.,999.,1.,1000.]]{
+        let before=work;let mut scan=query.candidates(clip,&mut work).unwrap();let padded=scan.clip;
+        let expected=b.min.x<=padded[2]&&b.max.x>=padded[0]&&b.min.z<=padded[3]&&b.max.z>=padded[1];
+        assert_eq!(scan.next(&mut work).unwrap().is_some(),expected);
+        assert!(scan.next(&mut work).unwrap().is_none());
+        if !expected{assert!((1..=4).contains(&(work-before)),"remote rejection still pays every actual short-circuit comparison");}
+    }
+    let mut work=65536;
+    assert!(matches!(query.candidates([999.,0.,1000.,1.],&mut work),Err(Error::Limit)));
 }
 #[test]
 fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {

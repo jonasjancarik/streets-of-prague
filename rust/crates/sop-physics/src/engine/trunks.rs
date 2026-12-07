@@ -250,7 +250,7 @@ struct QueryRefusal<'a> {
 }
 impl std::fmt::Debug for QueryRefusal<'_> {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
-        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work)?;
+        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"envelope_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work,self.bodies.len()*4)?;
         for (i,c) in self.chunks.iter().enumerate(){
             if i!=0{f.write_str(",")?;}
             write!(f,"[{},{},{},{},{}]",c.ticket.tile.0,c.ticket.tile.1,c.ticket.generation,
@@ -293,6 +293,7 @@ struct BodyQuery<'a> {
     half_x: f64,
     half_z: f64,
     sort_work: usize,
+    envelope: [f64;4],
 }
 // All scratch, slice/cursor headers and four simultaneously live iterator
 // copies fit inside the previous paid Option<Bounds>[1058] array alone.
@@ -302,6 +303,7 @@ const _: () = assert!(BODY_CAPACITY<=u16::MAX as usize
         +std::mem::size_of::<Refusal>()+std::mem::size_of::<usize>()
         +std::mem::size_of::<QueryRefusal<'static>>()+3*std::mem::size_of::<usize>()
         +std::mem::size_of::<[[f64;3];2]>()
+        +std::mem::size_of::<[f64;4]>()+std::mem::size_of::<usize>()
         <=std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>());
 // Internal partition only: no Source/grid/collider geometry is quantized.
 // Both query axes retain actual f64 bounds and conservative roundoff padding.
@@ -311,9 +313,16 @@ fn body_row(b: &Bounds) -> f64 { ((b.min.z * 0.5 + b.max.z * 0.5) / BODY_ROW).fl
 fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<BodyQuery<'a>, Error> {
     let bodies=&mut scratch.bodies[..scratch.len];
     let mut half_x = 0_f64;let mut half_z = 0_f64;
+    let mut envelope=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];
     for b in bodies.iter() {
         *work += 1;
         if !b.min.is_finite() || !b.max.is_finite() || !b.min.cmple(b.max).all() {return Err(Error::Invalid);}
+        // Same complete proposed/swept bodies as the row index. These four
+        // charged min/max comparisons permit an exact conservative rejection
+        // of remote Source forests without repeating their row searches.
+        *work += 4;
+        envelope[0]=envelope[0].min(b.min.x);envelope[1]=envelope[1].min(b.min.z);
+        envelope[2]=envelope[2].max(b.max.x);envelope[3]=envelope[3].max(b.max.z);
         half_x = half_x.max((b.max.x - b.min.x) * 0.5);
         half_z = half_z.max((b.max.z - b.min.z) * 0.5);
     }
@@ -337,7 +346,7 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
     }
     if !half_x.is_finite() || !half_z.is_finite() { return Err(Error::Invalid); }
     if *work > 65536 {return Err(Error::Limit);}
-    Ok(BodyQuery {bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work})
+    Ok(BodyQuery {bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work,envelope})
 }
 #[derive(Clone, Copy)]
 struct BodyCandidates<'a> {
@@ -393,6 +402,18 @@ impl BodyQuery<'_> {
         if clip.iter().any(|v|!v.is_finite()) || lo>hi || bottom>top {return Err(Error::Invalid);}
         let pad=64.*f64::EPSILON*(lo.abs()+hi.abs()+bottom.abs()+top.abs()+self.half_x+self.half_z+1.);
         if !pad.is_finite() {return Err(Error::Invalid);}
+        // Use the SAME padded closed interval as each body's final 2D test.
+        // Strict separation alone rejects; touching and padded-only overlap
+        // still follow the unchanged ordered row/candidate proof below.
+        let outside={*work+=1;hi+pad<self.envelope[0]}
+            ||{*work+=1;lo-pad>self.envelope[2]}
+            ||{*work+=1;top+pad<self.envelope[1]}
+            ||{*work+=1;bottom-pad>self.envelope[3]};
+        if *work>65536{return Err(Error::Limit);}
+        if outside {
+            return Ok(BodyCandidates{bodies:self.bodies,rows:&[],cursor:0,at:0,until:0,
+                lower:0.,upper:0.,upper_row:0.,clip:[lo-pad,bottom-pad,hi+pad,top+pad]});
+        }
         let lower_row=((bottom-self.half_z-pad)/BODY_ROW).floor();
         let upper_row=((top+self.half_z+pad)/BODY_ROW).floor();
         let start=self.rows.partition_point(|r| {

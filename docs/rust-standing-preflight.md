@@ -140,3 +140,38 @@ partial-input reader paths retain their explicit scope and expectations.
 This is exact query-input evidence, not a solver/cook/vehicle-owner replay.
 Runtime capture of all228 inputs remains pending the batched R169 route. No new
 query-envelope/index optimization or fit claim is included before measurement.
+
+## R170 complete-input query envelope
+
+Native a7934e2a/source03516ff9, receipt1796606288978-14640, clears the initial
+parking hold and reaches597steps before the same65537 Source-query refusal at
+50_60 row1185. The failure-only seam captures ALL228 actual swept Bounds and all
+nine ordered home tickets. Index work is2402, including1682 native sort comparisons;
+the tree/model/placement source used by the existing owned CPU graph is unchanged.
+
+A bounded diagnostic leaf reuses those fingerprint-authenticated own dependencies
+and the actual query/template functions. Comparing every one of3204 genuine Source
+rows gives identical ordered decisions:3 Required,0 Unsupported. The complete old
+query costs65907; the measured whole-body XZ envelope costs51600, including all
+912 additional construction comparisons and every short-circuit query comparison.
+50_60 alone changes25529→7162work; increased work on other homes is included.
+The diagnostic uncaps only its isolated old/new comparison to measure the old full
+cost; runnable production and the corrected existing reader retain65536 unchanged.
+
+The production32B envelope is built in the existing finite-bounds pass. Rejection
+uses strict separation against the SAME padded closed interval as the final body
+test. Tangencies/padding-only intersections continue through the unchanged ordered
+row proof. There is no spatial grid, heap allocation, Source/actor omission, geometry
+change or new owner. Complete scratch including construction/formatting temporaries
+is57936B on x64, below the original59248B reservation. The failure field records
+envelope construction work so the reader pays the actual current index on either
+old or new captures without substituting a cheaper sort or dropping the new cost.
+
+The extracted existing exact-input reader passes all228 roots/3204rows under the
+real65536 cap (51600). The existing complete/brute-force ordered candidate case,
+integral-key fallback, closed corners/padding, all four remote sides and paid work
+refusal pass; the production compile-time whole-scratch assertion also passes.
+These are Source-query CPU proofs, not a Scene-record/solver/cook or full-route pass.
+No frame-rate gain is claimed. Receipts and exact dependency hashes are in the
+owned Physics target's `receipts/r170-standing-exact/`; the interrupted cold Cargo
+reader attempt remains recorded separately and was not a completed check.
