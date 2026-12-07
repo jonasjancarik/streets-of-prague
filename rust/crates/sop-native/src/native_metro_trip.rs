@@ -434,7 +434,6 @@ impl State {
             return Ok(());
         }
         self.failed_ticket = None;
-        self.note = None;
         p.ticket_capture = TicketCapture::Purchased;
         self.tickets_bought += 1;
         self.phase = Some(Phase::Pick);
