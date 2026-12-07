@@ -24,7 +24,7 @@ pub(crate) fn hatch(code:&str)->Result<String>{
  let mut s=code.to_owned();
  crate::car_environment::output_field(&mut s,"@location(11) wear_local:vec3<f32>,@location(12) wear_original:vec3<f32>")?;
  replace(&mut s,"out.clip=camera.view_projection*world;","out.wear_local=position;out.wear_original=color;out.clip=camera.view_projection*world;")?;
- replace(&mut s,"let color=car_weather(in.color*plate_color,n);","let color=source_car_wear(car_weather(in.color*plate_color,n),in.wear_local,in.world,in.wear_original,1.);")?;
+ replace(&mut s,"let color=car_weather(in.color*plate_color,n);","let color=source_car_wear(car_weather(in.color*plate_color,n),in.wear_local,in.world,in.wear_original,n,1.);")?;
  s.push_str(WGSL);Ok(s)
 }
 /// World geometry remains unworn; only the genuine far-car entry supplies the
@@ -39,7 +39,7 @@ pub(crate) fn far(s:&mut String)->Result<()>{
  // Only fs_traffic calls this closure. Ordinary world fragments retain their
  // exact colour and do not pay for per-pixel vehicle wear.
  s.push_str(WGSL);
- s.push_str("\nfn source_world_color(i:Output)->vec3<f32>{let worn=source_car_wear(i.color,i.wear_local,i.world,i.wear_original,1.);return worn;}");
+ s.push_str("\nfn source_world_color(i:Output)->vec3<f32>{let worn=source_car_wear(i.color,i.wear_local,i.world,i.wear_original,normalize(i.normal),1.);return worn;}");
  Ok(())
 }
 
@@ -53,4 +53,30 @@ impl crate::Renderer{
    && self.native_paint_ready() && self.native_asphalt_ready() && self.standing_tree_look_ready()
    && self.car_shade_ready() && self.car_environment_status().is_some_and(|s|s.staged&&s.strips_loaded)
  }
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Vec3;
+    #[test]
+    fn captured_eye_roof_quad_keeps_finite_wear_normal_and_source_nonzero_path() {
+        // R176 genuine Original Hatch Eye, row0/1 columns16/17, opaque roof
+        // triangle9037. Actual source GLB hashes match formed-hatch.json.gz.
+        // At this footprint absolute world x/z lose the subpixel differences.
+        let p10=Vec3::new(-4198.08935546875,13.717233657836914,-2246.77099609375);
+        let p01=Vec3::new(-4198.08935546875,13.717081069946289,-2246.77099609375);
+        let p11=Vec3::new(-4198.08935546875,13.717124938964844,-2246.77099609375);
+        let geometric=(p11-p01).cross(p11-p10);
+        assert_eq!(geometric,Vec3::ZERO);
+        assert!(!geometric.normalize().is_finite(),"old producer feeds NaN into wear/bloom");
+        let fallback=Vec3::new(0.11013292,-0.86123353,0.49266884).normalize();
+        let to_eye=Vec3::new(-0.74,-0.27,-0.61);
+        let selected=|g:Vec3,f:Vec3|{let l=g.length_squared();let face=if l>0.&&l.is_finite(){g.normalize()}else{f};if face.dot(to_eye)<0.{-face}else{face}};
+        let repaired=selected(geometric,fallback);assert!(repaired.is_finite());assert!((repaired.length()-1.).abs()<1e-6);assert!(repaired.dot(to_eye)>=0.);
+        for valid in [Vec3::X,Vec3::Y*0.1,Vec3::new(1.,2.,3.)]{let face=valid.normalize();let original=if face.dot(to_eye)<0.{-face}else{face};assert_eq!(selected(valid,fallback),original,"valid Source derivative path changed");}
+        for invalid in [Vec3::NAN,Vec3::splat(f32::INFINITY)]{assert_eq!(selected(invalid,fallback),repaired);}
+        assert_eq!(selected(geometric,-fallback),repaired,"backface fallback orientation");
+        assert!(super::WGSL.contains("var face=fallback_normal;"));
+        assert!(super::WGSL.contains("if length2>0. && length2<=bitcast<f32>(0x7f7fffffu){face=normalize(geometric);}"));
+    }
 }
