@@ -24,6 +24,8 @@ pub struct Constraints {
     exhausted: bool,
 }
 impl Constraints {
+    pub(super) fn completed_point_scratch_bytes(&self)->usize{self.points.capacity()*16+self.vertex.capacity()*std::mem::size_of::<usize>()+self.mesh.halfedges.capacity()*std::mem::size_of::<usize>()}
+
     pub fn new(mesh: Triangulation, points: Vec<[f64; 2]>) -> Result<Self> {
         let n = mesh.triangles.len();
         ensure!(

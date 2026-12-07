@@ -5,6 +5,8 @@ use crate::{ground_subdivision as g, ground_quality::Spacing, road_height::Side}
 #[derive(Clone, Copy)]
 pub(in super::super) enum GroundPicture { None { bytes:usize }, Default { bytes:usize }, Quality { spacing:Spacing, bytes:usize } }
 impl GroundPicture {
+    pub(super) fn capped(self,cap:usize)->Self{match self{Self::None{bytes}=>Self::None{bytes:bytes.min(cap)},Self::Default{bytes}=>Self::Default{bytes:bytes.min(cap)},Self::Quality{spacing,bytes}=>Self::Quality{spacing,bytes:bytes.min(cap)}}}
+
     pub(super) fn remaining(self,held:usize)->Result<Self>{match self{Self::Quality{spacing,bytes}=>Ok(Self::Quality{spacing,bytes:bytes.checked_sub(held).context("ground render actual phase overlap")?}),Self::Default{bytes}=>Ok(Self::Default{bytes:bytes.checked_sub(held).context("ground default actual phase overlap")?}),Self::None{bytes}=>Ok(Self::None{bytes:bytes.checked_sub(held).context("ground physical actual phase overlap")?})}}
     pub(super) fn render(self,mesh:&mut Mesh,t:[[f64;3];3],color:[f32;3],up:bool)->Result<()>{
         if matches!(self,Self::None{..}){return Ok(());}

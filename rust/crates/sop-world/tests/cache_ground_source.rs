@@ -573,3 +573,59 @@ fn actual_native_48_59_stages_complete_tunnel_families_under_same_worker() -> Re
     println!("actual48_59: Source={stats:?},chunks={},retained={}B,worker={}B,cancel_calls={}/{}",a.chunks.len(),a.cpu_budget_bytes,WorkerBudget::Maximum.bytes(),calls.get(),total_calls);
     drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+#[ignore = "requires SOP_NATIVE_DATA pointing at genuine full Prague data"]
+fn actual_native_52_66_tin_phases_preserve_complete_world_and_credit() -> Result<()> {
+    use sop_world::ground_work::Profile;
+    let files=Files(PathBuf::from(std::env::var("SOP_NATIVE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);let id=TileId(52,66);
+    let bytes=|profile|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?.with_ground_work(profile);ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
+    assert!(bytes(Profile::Shared)?.build_r1(index.clone(),Some(sources.clone()),None,||false).is_err(),"Shared admission is unchanged");
+    let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
+    let mut loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("same384MiB worker")?;
+    let calls=std::cell::Cell::new(0usize);
+    let a=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||{calls.set(calls.get()+1);false})?;
+    let total_calls=calls.get();loan.shrink_to(a.cpu_budget_bytes)?;
+    let mut second=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("paid second actual producer")?;
+    let b=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||false)?;second.shrink_to(b.cpu_budget_bytes)?;
+    let pa=a.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual full Source physics")?;
+    let pb=b.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual repeated Source physics")?;
+    assert!(pa.same_geometry(pb),"same ordered f64 families, vertices, winding and indices");
+    let stats=pa.stats();assert!(stats.layers>0&&stats.triangles>0);
+    assert_eq!(a.source_digest,b.source_digest);assert_eq!(a.chunks.len(),b.chunks.len());
+    for(a,b)in a.chunks.iter().zip(b.chunks.iter()){assert_eq!(a.indices,b.indices);assert_eq!(bytemuck::cast_slice::<_,u8>(&a.vertices),bytemuck::cast_slice::<_,u8>(&b.vertices));assert_eq!((a.bounds,a.double_sided,a.visibility,a.material,a.role),(b.bounds,b.double_sided,b.visibility,b.material,b.role));}
+    // Independent Source topology reference over the COMPLETE laid family,
+    // across its spatial chunks. All temporary diagnostic owners are prepaid.
+    let audit=cache.reserve_temporary_cpu(64*1024*1024).context("paid whole-family reference")?;
+    for family in [sop_world::MaterialFamily::Pavement,sop_world::MaterialFamily::Setts]{
+        let mut reference=sop_world::Mesh::default();
+        for chunk in a.chunks.iter().filter(|c|c.role==sop_world::render_roles::Role::GroundOverlay&&c.material==family){for &i in &chunk.indices{reference.vertices.push(chunk.vertices[i as usize]);}}
+        assert!(!reference.vertices.is_empty(),"actual road family retained its visible Source material");
+        assert!(reference.vertices.capacity()*std::mem::size_of::<sop_world::Vertex>()<=16*1024*1024);
+        let expected=reference.vertices.iter().map(|v|v.uv[0].to_bits()).collect::<Vec<_>>();
+        reference.materials.push(sop_world::MaterialRange{vertices:0..reference.vertices.len(),family:sop_world::MaterialFamily::Pavement});
+        let stats=sop_world::pavement_laying::apply(&mut reference,index.tile_bounds(id).context("actual reference tile bounds")?,Default::default(),&||false).map_err(|e|anyhow::anyhow!("Source whole-family laying: {family:?}: {e:?}"))?;
+        assert_eq!(expected,reference.vertices.iter().map(|v|v.uv[0].to_bits()).collect::<Vec<_>>(),"Source global family layingAngles UVs survived staging: {family:?}");
+        println!("actual52_66 Source laying family={family:?},corners={},components={},scratch={}",stats.corners,stats.components,stats.scratch_peak);
+    }
+    drop(audit);
+    drop(b);drop(second);
+    let support_loan=cache.reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes()).context("same176MiB CPU World worker")?;
+    let support=bytes(Profile::NativeFullCityCache49)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+    assert_eq!(a.source_digest,support.source_digest);assert_eq!(a.world.structure_triangles,support.world.structure_triangles);
+    assert_eq!(a.world.landmark_base_grid_digest(),support.world.landmark_base_grid_digest());
+    let bounds=index.tile_bounds(id).context("actual52_66 bounds")?;
+    for row in 0..=16{for col in 0..=16{let x=bounds[0]+(bounds[2]-bounds[0])*col as f64/16.;let y=bounds[1]+(bounds[3]-bounds[1])*row as f64/16.;
+        assert_eq!(a.world.ground(x,y).to_bits(),support.world.ground(x,y).to_bits());assert_eq!(a.world.rooftop_owned(x,y).to_bits(),support.world.rooftop_owned(x,y).to_bits());assert_eq!(a.world.water_at(x,y),support.world.water_at(x,y));
+        for level in [0,1,-1]{assert_eq!(a.world.level_height(x,y,level).to_bits(),support.world.level_height(x,y,level).to_bits());assert_eq!(a.world.cell_at(x,y,level,0.),support.world.cell_at(x,y,level,0.));}
+    }}
+    drop(support);drop(support_loan);
+    assert!(total_calls>32);let cancelled_loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("paid late cancelled candidate")?;calls.set(0);
+    assert!(bytes(Profile::NativeFullCityCache49)?.build_r1(index,Some(sources),None,||{calls.set(calls.get()+1);calls.get()>total_calls-16}).is_err());
+    assert!(calls.get()>total_calls-16,"late cancellation after complete real TIN/World stages");assert_eq!(cache.counts().cpu_bytes,loan.bytes()+cancelled_loan.bytes());drop(cancelled_loan);
+    println!("actual52_66: Source={stats:?},chunks={},retained={}B,worker={}B,cancel_calls={}/{}",a.chunks.len(),a.cpu_budget_bytes,WorkerBudget::Maximum.bytes(),calls.get(),total_calls);
+    drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+}
