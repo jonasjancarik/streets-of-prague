@@ -175,7 +175,11 @@ impl App {
     /// A missing camera or accepted stopped picture keeps the previous owners.
     fn parking_semantic_keep(&self,target:Option<[f64;2]>)->Result<Option<[Option<sop_world::streaming::TileId>;49]>> {
         let (Some(stream),Some(gpu),Some(camera))=(&self.streaming,&self.gpu,self.camera)else{return Ok(None);};
-        if self.scene_stop.holds_picture() || self.menu_loading || self.menu_candidate.is_some() { return Ok(None); }
+        // Retirement cannot discard an accepted stopped picture. Additive
+        // construction at its genuine actor target must still precede the new
+        // Scene's first import/readback, which is what releases that picture.
+        let stopped=self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),Some(stream.index()))?;
+        if (stopped&&target.is_none()) || self.menu_loading || self.menu_candidate.is_some() { return Ok(None); }
         let aspect=f64::from(gpu.config.width.max(1))/f64::from(gpu.config.height.max(1));
         let load=if self.game.view==sop_core::play::View::Overhead {self.overhead_zoom.offscreen_radius(camera.fov,aspect)?+220.}else{self.graphics_settings.inputs().view};
         let mut circles=[([0.;2],0.);9];let mut len=0;
