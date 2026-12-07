@@ -34,6 +34,9 @@ required-features = ["legacy-source-carriers"]
 name = "native_cycle_view"
 required-features = ["legacy-source-carriers"]
 [[test]]
+name = "native_cycle_scene"
+required-features = ["legacy-source-carriers"]
+[[test]]
 name = "native_physics_main"
 required-features = ["legacy-source-carriers"]
 [[test]]
