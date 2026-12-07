@@ -152,6 +152,7 @@ fn actual_source_directions_route_cursors_and_resumable_walks() {
             assert_eq!(n.get(), c["near"].as_array().unwrap().len());
         }
         for (i, c) in d.walking.iter().enumerate() {
+            for actual_owned in [false,true] {
             let mut g = WalkGraph::default();
             let mut batches: Vec<_> = d
                 .batches
@@ -209,7 +210,7 @@ fn actual_source_directions_route_cursors_and_resumable_walks() {
                     }
                 }
             };
-            let label = format!("{} walk{i}", d.name);
+            let label = format!("{} walk{i} actual={actual_owned}", d.name);
             compare(&json!(actual), &c["expected"], &label);
             compare(&json!(steps), &c["steps"], &label);
             assert_eq!(
@@ -227,6 +228,7 @@ fn actual_source_directions_route_cursors_and_resumable_walks() {
                 c["clock"].as_array().unwrap().len(),
                 "{label} clock count"
             );
+            }
         }
         for (i, c) in d.routes.iter().enumerate() {
             let mut g = DriveGraph::default();
@@ -580,6 +582,19 @@ fn defensive_caps_foreign_callbacks_clock_errors_and_cancel_return_all_reservati
     );
     assert!(!called.get());
     assert_eq!(tiny.usage().bytes, 0);
+    let before=budget.usage().bytes;
+    let references=budget.reserve_memory(std::mem::size_of::<Vec<Arc<WalkEdge>>>()+std::mem::size_of_val(wg.edges())).unwrap();
+    let mut actual=WalkingSearch::new_actual(&budget,spot(2.,0.),spot(8.,0.),SearchLimits::default()).unwrap();
+    let prepaid=budget.usage().bytes;
+    let wrong=WalkGraph::default();called.set(false);
+    assert!(matches!(actual.resume(&wrong,&mut|_,_|{called.set(true);vec![]},&mut|_,_,_|{called.set(true);true},&mut||{called.set(true);0.}),Err(NetworkError::Invalid("foreign walking allocation budget"))));
+    assert!(!called.get());assert_eq!(budget.usage().bytes,prepaid);assert_eq!(wrong.budget().usage().bytes,0);
+    let mut clock=0.;
+    assert!(matches!(actual.resume(&wg,&mut|_,_|wg.edges().to_vec(),&mut|_,_,_|true,&mut||{clock+=2.;clock}).unwrap(),WalkingStep::Yield));
+    drop(actual);drop(references);assert_eq!(budget.usage().bytes,before,"yielded actual query cancellation refunds every owned obligation");
+    let exhausted=budget.reserve_memory(budget.limits().bytes-before).unwrap();
+    assert!(WalkingSearch::new_actual(&budget,spot(2.,0.),spot(8.,0.),SearchLimits::default()).is_err());
+    assert_eq!(budget.usage().bytes,budget.limits().bytes);drop(exhausted);assert_eq!(budget.usage().bytes,before);
 }
 #[test]
 fn route_plans_retained_twins_and_zero_length_cycles_have_explicit_lifecycle_gates() {
@@ -718,4 +733,56 @@ fn actual_ujezd_source_directions_fit_captured_browser_headroom(){
     while lo<hi{let mid=lo+(hi-lo)/2;match query(mid,true){Ok(Some(way))=>{assert_eq!(signature(&way),expected);drop(way);hi=mid;},Err(NetworkError::Limit(_))=>lo=mid+1,other=>panic!("unexpected actual query {other:?}")};assert_eq!(budget.usage().bytes,baseline);}
     println!("actual R167 Ujezd Source UI: complete minimum peak={lo} B, escaping output={retained} B, captured room=408131 B, workspace={workspace} B");
     assert!(query(lo-1,true).is_err());assert_eq!(budget.usage().bytes,baseline);
+    // Same real map and Vsehrdova pin for the on-foot consumer. Begin at the
+    // authored footway endpoint nearest the genuine Original startup foot;
+    // only roundoff-equivalent zero-length connectors are admitted here.
+    // Native's strict World support/clearance callback remains unchanged.
+    let start_edge=walk.edges().iter().find(|e|e.raw().id=="3974477228>8916155339>0").unwrap();
+    let from_foot=*start_edge.raw().pts.last().unwrap();assert_eq!(from_foot,[-7.92,-164.34]);
+    let foot=WalkSpot{x:from_foot[0],y:from_foot[1],level:Some(0)};
+    let pin=WalkSpot{x:goal[0],y:goal[1],level:None};
+    let walk_workspace=workspace+8192+std::mem::size_of::<WalkingSearch>();
+    let walk_query=|room:usize,actual:bool|{
+        let pressure=budget.reserve_memory(budget.limits().bytes-baseline-room).unwrap();
+        let workspace=budget.reserve_memory(walk_workspace)?;
+        let mut loans:[Option<GraphMemory>;2]=[None,None];let mut calls=0;let mut provider_error=None;
+        let mut search=if actual{WalkingSearch::new_actual(&budget,foot,pin,limits)}else{WalkingSearch::new(foot,pin,limits)}?;
+        let mut clock=0.;let mut clocks=0;let mut accesses=0;let mut yields=0;
+        let mut output=None;
+        for _ in 0..256{
+            let step=search.resume(&walk,&mut|p,r|{
+                let lo=[((p[0]-r+origin[0])/size).floor() as i32,((p[1]-r+origin[1])/size).floor() as i32];
+                let hi=[((p[0]+r+origin[0])/size).floor() as i32,((p[1]+r+origin[1])/size).floor() as i32];
+                let mut selected=rows.iter().filter_map(|(ij,_,w)|{
+                    let dist=(((f64::from(ij[0])+0.5)*size-origin[0]-p[0]).hypot((f64::from(ij[1])+0.5)*size-origin[1]-p[1])-size*0.71).max(0.);
+                    (ij[0]>=lo[0]&&ij[0]<=hi[0]&&ij[1]>=lo[1]&&ij[1]<=hi[1]&&dist<=r).then_some((dist,*ij,w))
+                }).collect::<Vec<_>>();
+                selected.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                let n=selected.iter().map(|(_,_,w)|w.edges().len()).sum::<usize>();
+                let memory=match budget.reserve_memory(n*std::mem::size_of::<Arc<WalkEdge>>()+std::mem::size_of::<Vec<Arc<WalkEdge>>>()){Ok(m)=>m,Err(e)=>{provider_error=Some(e);return Vec::new();}};
+                loans[calls]=Some(memory);calls+=1;
+                let mut out=Vec::with_capacity(n);out.extend(selected.into_iter().flat_map(|(_,_,w)|w.edges().iter().cloned()));assert_eq!(out.capacity(),n);out
+            },&mut|a,b,_|{accesses+=1;(a[0]-b[0]).hypot(a[1]-b[1])<1e-8},&mut||{clocks+=1;clock+=2.;clock});
+            if let Some(e)=provider_error.take(){return Err(e);}
+            match step?{WalkingStep::Yield=>yields+=1,WalkingStep::Complete(way)=>{output=Some(way);break;}}
+        }
+        drop(search);drop(loans);drop(workspace);drop(pressure);
+        output.map(|w|(w,[yields,accesses,clocks])).ok_or(NetworkError::Limit("actual walking fixture slices"))
+    };
+    let walk_signature=|way:&WalkingWay|json!({"line":way.line(),"turns":way.turns(),"reached":way.reached(),"nearest_path":way.nearest_path(),"streets":way.streets()});
+    assert!(matches!(walk_query(408_131,false),Err(NetworkError::Limit("retained graph budget"))));assert_eq!(budget.usage().bytes,baseline);
+    let (old,events)=walk_query(16*1024*1024,false).unwrap();let old=old.expect("real authored Ujezd walking route");let expected=walk_signature(&old);drop(old);assert_eq!(budget.usage().bytes,baseline);
+    let old_drive=query(408_131,true).unwrap().unwrap();
+    let (new_walk,_)=walk_query(408_131,true).unwrap();let new_walk=new_walk.unwrap();assert_eq!(walk_signature(&new_walk),expected);
+    drop(new_walk);assert_eq!(budget.usage().bytes,baseline+retained);drop(old_drive);assert_eq!(budget.usage().bytes,baseline,"Drive to Walk mode handoff refunds both real output owners");
+    let (way,actual_events)=walk_query(408_131,true).unwrap();let way=way.unwrap();assert_eq!(walk_signature(&way),expected);assert_eq!(actual_events,events);assert!(events[0]>0,"real resumable search");
+    let walk_retained=budget.usage().bytes-baseline;
+    let (candidate,_)=walk_query(408_131,true).unwrap();let candidate=candidate.unwrap();assert_eq!(walk_signature(&candidate),expected);drop(candidate);assert_eq!(budget.usage().bytes,baseline+walk_retained);
+    assert!(matches!(walk_query(walk_retained+walk_workspace+4096+128,true),Err(NetworkError::Limit(_))));assert_eq!(walk_signature(&way),expected);assert_eq!(budget.usage().bytes,baseline+walk_retained);
+    drop(way);assert_eq!(budget.usage().bytes,baseline);
+    let mut lo=walk_workspace;let mut hi=408_131;
+    while lo<hi{let mid=lo+(hi-lo)/2;match walk_query(mid,true){Ok((Some(way),events))=>{assert_eq!(walk_signature(&way),expected);assert_eq!(events,actual_events);drop(way);hi=mid;},Err(NetworkError::Limit(_))=>lo=mid+1,other=>panic!("unexpected actual walking query {other:?}")};assert_eq!(budget.usage().bytes,baseline);}
+    println!("actual Ujezd walking UI: minimum peak={lo} B, retained={walk_retained} B, current+candidate={} B, workspace={walk_workspace} B, events={events:?}",lo+walk_retained);
+    assert!(walk_query(lo-1,true).is_err());assert_eq!(budget.usage().bytes,baseline);
+
 }

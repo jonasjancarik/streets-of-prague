@@ -4,7 +4,7 @@ use crate::navigation::Navigation;
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use sop_core::{
     interaction::distance,
-    network::{NetworkError, Point, WalkEdge},
+    network::{GraphMemory, NetworkError, Point, WalkEdge},
     play::{Game, Ground},
     routing::{SearchLimits, WalkSpot, WalkingSearch, WalkingStep, WalkingWay},
 };
@@ -21,7 +21,10 @@ pub const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_SLICES: usize = 256;
 const MAX_WORLD_CALLS: usize = 131072;
-const QUERY_BYTES: usize = 4096 * 64 + MAX_CANDIDATES * 32 + 8192;
+// Existing fixed callback/reply context, plus the actual typed search/loan
+// headers. Nearby storage and returned reference payloads are charged below.
+const QUERY_HEADER_BYTES: usize = 8192 + std::mem::size_of::<WalkingSearch>()
+    + std::mem::size_of::<[Option<GraphMemory>;2]>();
 const LIMITS: SearchLimits = SearchLimits {
     nodes: 8192,
     heap_entries: 16384,
@@ -137,6 +140,7 @@ fn candidates(
     r: f64,
     nearby: &mut NearbyTiles,
     revision: u64,
+    loan: &mut Option<GraphMemory>,
 ) -> Result<Vec<Arc<WalkEdge>>, Reply> {
     if r != 30. && r != 20. {
         return Err(error(
@@ -159,6 +163,10 @@ fn candidates(
             NetworkError::Limit("walking candidate references"),
         ));
     }
+    let bytes=count.checked_mul(std::mem::size_of::<Arc<WalkEdge>>())
+        .and_then(|b|b.checked_add(std::mem::size_of::<Vec<Arc<WalkEdge>>>()))
+        .ok_or_else(||error(revision,NetworkError::Limit("walking candidate invoice")))?;
+    let memory=nav.walk.budget().reserve_memory(bytes).map_err(|e|error(revision,e))?;
     let mut edges = Vec::new();
     edges.try_reserve_exact(count).map_err(|_| {
         error(
@@ -166,7 +174,9 @@ fn candidates(
             NetworkError::Limit("walking candidate allocation"),
         )
     })?;
+    if edges.capacity()!=count{return Err(error(revision,NetworkError::Limit("walking candidate capacity")));}
     edges.extend(near.walk_shared().cloned());
+    *loan=Some(memory);
     Ok(edges)
 }
 struct Foot<'a, G> {
@@ -361,15 +371,17 @@ pub fn query(
         y: p[1],
         level: Some(level),
     };
-    let _query_memory = match nav.walk.budget().reserve_memory(QUERY_BYTES) {
+    let bytes=NearbyTiles::retained_bytes_bound(4096).expect("fixed walking tile capacity")+QUERY_HEADER_BYTES;
+    let _query_memory = match nav.walk.budget().reserve_memory(bytes) {
         Ok(m) => m,
         Err(e) => return error(revision, e),
     };
+    let mut loans:[Option<GraphMemory>;2]=[None,None];let mut calls=0;
     let mut nearby = match NearbyTiles::new(4096) {
         Ok(n) => n,
         Err(_) => return error(revision, NetworkError::Limit("walking tile storage")),
     };
-    let mut search = match WalkingSearch::new(from, goal, LIMITS) {
+    let mut search = match WalkingSearch::new_actual(nav.walk.budget(),from, goal, LIMITS) {
         Ok(s) => s,
         Err(e) => return error(revision, e),
     };
@@ -383,7 +395,12 @@ pub fn query(
                 if failed.borrow().is_some() {
                     return Vec::new();
                 }
-                match candidates(nav, coverage, point, radius, &mut nearby, revision) {
+                let Some(loan)=loans.get_mut(calls)else{
+                    *failed.borrow_mut()=Some(error(revision,NetworkError::Invalid("walking provider call order")));
+                    return Vec::new();
+                };
+                calls+=1;
+                match candidates(nav, coverage, point, radius, &mut nearby, revision,loan) {
                     Ok(edges) => edges,
                     Err(e) => {
                         *failed.borrow_mut() = Some(e);

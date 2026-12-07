@@ -148,3 +148,43 @@ The first command requires `SOP_POLICE_ROUTE_DATA` pointing at the genuine
 `public/data/ujezd_now`. Root's existing browser navigation full-profile route
 must next get beyond Drive here planning into a real ribbon/turn/line; ordinary
 Native Satnav uses the same adapter. No new observer or replay corpus is added.
+
+## Shared actual-paid pedestrian workspace
+
+Ordinary N/map/Confirm keeps the picked goal. After a genuine E exit, Eye uses
+Core WalkingSearch with real walker support/level and the unchanged World
+clearance callback. Third person and overhead retain Source's get-in-a-car card.
+Native and browser path-share this one adapter; no new Main state, save field,
+movement, clock or route rule is added.
+
+The old pedestrian adapter reserved794,624B before its Nearby query and then
+requested the historical10,490,368B maximum Scratch. Source UI now prepays the
+actual4096-entry Nearby storage, typed search/two-callback loan headers and the
+unchanged8KiB fixed callback/reply context. Both exact candidate-reference Vecs
+are funded before cloning. WalkingSearch::new_actual places the existing actual
+Scratch into its existing Option: no Search field/size growth. Resume rejects
+a foreign budget before any callback/clock or owner mutation. State boxes,
+node/name/heap growth, chain capacity, exact selected slice workspace, points,
+turns/names and final output are funded before allocation. The actual surviving
+capacities are validated before the same allocation escapes with WalkingWay.
+State/temporary payloads drop before credits on refusal, yield cancellation or
+retirement; the historical constructor remains unchanged.
+
+The existing real25-tile Ujezd case also queries the same Vsehrdova pin on foot
+from the genuine authored footway endpoint[-7.92,-164.34] nearest the Source
+Original startup foot. It admits only roundoff-equivalent zero-length connectors,
+so this graph test fabricates no clear ground or off-network link. Its exact
+line, turns, flags and4yields/7access/9clock calls match the historical search.
+On64-bit Native the complete peak is168,992B (including74,120B caller workspace),
+retained output6,154B and current-walk+candidate175,146B, under408,131B available.
+The real drive-output to walk-candidate overlap is also checked; all failure,
+foreign-budget and yielded cancellation refunds remain explicit. Native uses
+its existing128MiB Graph budget; browser keeps32MiB. Larger actual obligations
+can still truthfully refuse; this is not a universal/full-city fit claim.
+
+The existing navigation observer records its actual E-exit location before
+switching to Eye, then waits for genuine on-foot guidance to the SAME picked
+place, preserves the no-car indicator rule, and restores the previous view
+before ordinary re-entry. No CPU fixture endpoint is used to place the player.
+The live connector/World and actual exit-location qualification belongs to the
+next serialized game run; CPU input parity does not certify physical passage.

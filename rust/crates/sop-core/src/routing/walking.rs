@@ -132,6 +132,13 @@ struct Parts {
     nearest_path: bool,
 }
 impl WalkingSearch {
+    /// Same resumable Source search; only actual allocation obligations are
+    /// admitted. The caller prepays each returned nearby reference Vec.
+    pub fn new_actual(budget:&GraphBudget,from:WalkSpot,goal:WalkSpot,limits:SearchLimits)->Result<Self,NetworkError>{
+        let mut search=Self::new(from,goal,limits)?;
+        search.scratch=Some(Scratch::new_actual(budget,limits)?);
+        Ok(search)
+    }
     pub fn new(from: WalkSpot, goal: WalkSpot, limits: SearchLimits) -> Result<Self, NetworkError> {
         finite_point([from.x, from.y])?;
         finite_point([goal.x, goal.y])?;
@@ -152,6 +159,9 @@ impl WalkingSearch {
     ) -> Result<WalkingStep, NetworkError> {
         if matches!(self.phase, Phase::Finished) {
             return Err(NetworkError::Invalid("finished walking search"));
+        }
+        if self.scratch.as_ref().is_some_and(|s|s.actual.is_some()&&!s.allocation.budget().same_owner(g.budget())){
+            return Err(NetworkError::Invalid("foreign walking allocation budget"));
         }
         let mut scratch = if let Some(s) = self.scratch.take() {
             s
@@ -234,6 +244,7 @@ impl WalkingSearch {
                                 Some(self.goal),
                                 access,
                                 self.limits,
+                                &mut scratch,
                             )?));
                         }
                         let target = b.as_ref().map_or([self.goal.x, self.goal.y], |(e, p)| {
@@ -275,6 +286,7 @@ impl WalkingSearch {
                             a.path().length() - hit.s,
                             &mut scratch,
                         )?;
+                        if scratch.actual.is_some(){scratch.stage(std::mem::size_of::<State>())?;}
                         phase = Phase::Loop(Box::new(state));
                     }
                     Phase::Loop(mut state) => {
@@ -358,12 +370,14 @@ impl WalkingSearch {
                                 .nodes
                                 .get(n.as_ref())
                                 .ok_or(NetworkError::Invalid("walking predecessor"))?;
+                            if scratch.actual.is_some(){scratch.stage(4*std::mem::size_of::<Leg>())?;}
                             legs.push(step.leg.clone());
                             node = step.parent.clone();
                         }
                         legs.reverse();
                         let reached = state.finish.is_some();
                         if let Some(finish) = state.finish.take() {
+                            if scratch.actual.is_some(){scratch.stage(4*std::mem::size_of::<Leg>())?;}
                             legs.push(finish);
                         }
                         return Ok(Ok(follow(
@@ -371,6 +385,7 @@ impl WalkingSearch {
                             if reached { Some(self.goal) } else { None },
                             access,
                             self.limits,
+                            &mut scratch,
                         )?));
                     }
                     Phase::Finished => {
@@ -386,6 +401,12 @@ impl WalkingSearch {
                 Ok(WalkingStep::Yield)
             }
             Ok(Ok(Some(parts))) => {
+                if scratch.actual.is_some(){
+                    let bytes=std::mem::size_of::<WalkingWay>()+parts.line.retained_bytes()
+                        +parts.turns.capacity()*std::mem::size_of::<Turn>()
+                        +parts.turns.iter().map(|t|t.onto.as_ref().map_or(0,String::capacity)).sum::<usize>();
+                    scratch.validate_output(&parts.line,&parts.turns,0,bytes)?;
+                }
                 let allocation = scratch.finish(&parts.line, &parts.turns, 0)?;
                 Ok(WalkingStep::Complete(Some(WalkingWay {
                     line: parts.line,
@@ -406,6 +427,7 @@ fn follow(
     goal: Option<WalkSpot>,
     access: &mut impl FnMut(Point, Point, i32) -> bool,
     limits: SearchLimits,
+    scratch: &mut Scratch,
 ) -> Result<Option<Parts>, NetworkError> {
     let mut pts: Vec<Point> = vec![];
     let mut turns = vec![];
@@ -418,6 +440,11 @@ fn follow(
             continue;
         }
         let e = &leg.edge;
+        if scratch.actual.is_some(){
+            let lo=leg.from.min(leg.to);let hi=leg.from.max(leg.to);
+            let count=2+e.path().cum().iter().filter(|&&s|s>lo&&s<hi).count();
+            scratch.slice(count)?;
+        }
         let points = slice_path(e.path(), leg.from, leg.to);
         let a = points[0];
         let b = points[1];
@@ -444,6 +471,7 @@ fn follow(
                 .checked_add(onto.map_or(0, |n| n.len()))
                 .filter(|n| *n <= limits.bytes)
                 .ok_or(NetworkError::Limit("walking turn text"))?;
+            if scratch.actual.is_some(){scratch.stage(4*std::mem::size_of::<Turn>()+2*onto.map_or(0,String::len))?;}
             turns.push(Turn {
                 at: distance_so_far,
                 kind,
@@ -458,7 +486,7 @@ fn follow(
                 continue;
             }
             distance_so_far += d;
-            push_point(&mut pts, p, limits.line_points)?;
+            owned_point(&mut pts, p, limits.line_points,scratch)?;
         }
         if pts.len() > 1 {
             let last = pts[pts.len() - 1];
@@ -475,7 +503,7 @@ fn follow(
         let last = pts.last().copied().unwrap_or([q.x, q.y]);
         let pin = [goal.x, goal.y];
         if pts.is_empty() {
-            push_point(&mut pts, last, limits.line_points)?;
+            owned_point(&mut pts, last, limits.line_points,scratch)?;
         }
         if distance(last[0] - pin[0], last[1] - pin[1]) > 0.25 {
             let level = leg.edge.raw().level.unwrap_or(if leg.edge.raw().bridge {
@@ -486,7 +514,7 @@ fn follow(
                 0
             });
             if access(last, pin, level) {
-                push_point(&mut pts, pin, limits.line_points)?;
+                owned_point(&mut pts, pin, limits.line_points,scratch)?;
             } else {
                 nearest_path = true;
             }
@@ -494,7 +522,7 @@ fn follow(
     }
     if pts.len() == 1 && nearest_path {
         let p = pts[0];
-        push_point(&mut pts, p, limits.line_points)?;
+        owned_point(&mut pts, p, limits.line_points,scratch)?;
     }
     if pts.len() > 1 {
         Ok(Some(Parts {
@@ -507,4 +535,8 @@ fn follow(
     } else {
         Ok(None)
     }
+}
+fn owned_point(pts:&mut Vec<Point>,point:Point,max:usize,scratch:&mut Scratch)->Result<(),NetworkError>{
+    if scratch.actual.is_some(){scratch.output(pts.len()+1)?;}
+    push_point(pts,point,max)
 }
