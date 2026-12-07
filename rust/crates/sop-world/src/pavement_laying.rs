@@ -326,6 +326,7 @@ pub(crate) fn apply_family(
 /// Existing worker/capture reservations supplied by the actual TileJob owner.
 #[derive(Clone, Copy, Debug)]
 pub struct PreparationBudget {
+    pub(crate) ground_work:crate::ground_work::Profile,
     pub(crate) phase_limit: usize,
     pub(crate) external_bytes: usize,
     pub(crate) phase_base: usize,

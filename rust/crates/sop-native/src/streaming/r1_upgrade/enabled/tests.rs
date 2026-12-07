@@ -123,6 +123,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     // MapScope owns both its map-data loan and the separate real Scene credit.
     let shared_bytes=scope.as_ref().map_or(0,|s|s.bytes()+crate::native_physics_main::SCENE_RESERVATION);
     let work = Work {
+        ground_work:Default::default(),
         neighbors:Vec::new(),
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum,
         key: key.clone(),

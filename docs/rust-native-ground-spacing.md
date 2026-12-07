@@ -6,7 +6,7 @@
 
 Actual Source tileWorker ignores the fine option without a real TIN (lattice uses8m); only TIN reads fine. This is retained rather than pretending the Ujezd fine chip changes Source geometry. flat follows the real Source finish policy. Boundary conformity remains2m at every render spacing. Bridge/tunnel/slab/stair structural geometry and all cells/support samplers stay authoritative and independent of spacing.
 
-The render child uses the existing128MiB shared subdivision ceiling capped by the actual remaining prepaid worker. Existing StageScope counts World, old raw IPR/buildings/models, stairs/coverage, kerb recipe and current Collector. The physical clipping index is dropped before new render scratch. Each subphase additionally subtracts real earlier output, the existing8MiB mask and bounded two-buffer131072-triangle input growth before allocating shared subdivision scratch or mesh growth. Existing250M combined work,16MiB per ground mesh,384MiB worker and96MiB finished packet remain enforced. The physical and render passes' work is charged together before paved layers. Unknown, failed, cancelled or over-budget candidates refuse; they cannot replace a live page.
+The render child uses the existing128MiB shared subdivision ceiling capped by the actual remaining prepaid worker. Existing StageScope counts World, old raw IPR/buildings/models, stairs/coverage, kerb recipe and current Collector. The physical clipping index is dropped before new render scratch. Each subphase additionally subtracts real earlier output, the existing8MiB mask and bounded two-buffer131072-triangle input growth before allocating shared subdivision scratch or mesh growth. The render subdivision child keeps its existing work ceiling; the combined Source physical/render work uses the explicit ground-work profile below. The16MiB per ground mesh,384MiB worker and96MiB finished packet remain enforced. The physical and render passes' work is charged together before paved layers. Unknown, failed, cancelled or over-budget candidates refuse; they cannot replace a live page.
 
 ## Native request, publication and persistence
 
@@ -257,3 +257,52 @@ as they are emitted, and storage is dropped before its arena charge is refunded,
 including failure/cancellation. Constructor refusals refund only their own
 unused storage charge. No Scene, manager, cache, index build, arrangement,
 global cap, actor count, material or Source data format changes.
+
+## Explicit Native Cache49 work profile
+
+The summary implementation still reaches the shared150M work refusal after
+terrain and108 ordered surfaces on actual Praha24_65. Through the last completed
+surface it charges149,991,140 work, including71,125,236 query work and60,012,866
+other clipping work. Three tram beds and the kerb phase remain. The attempted
+already-increasing-ID bypass regressed the charged work and was reverted;
+its failed receipt remains separate.
+
+Only the new NativeFullCityCache49 Scene mode selects the finite200M Source
+cold-work profile. Shared/public Mask, browser and historical Native9/R1 retain
+150M. Public Mask construction cannot request the Native allowance. The same
+private Source f64 producer, mask/index/arrangement, contributor and triangle
+order run under either profile. All byte, vertex, footprint, output, worker and
+current/candidate admission limits remain unchanged. The render refinement child
+keeps its existing work sublimit; this is not a claim that every two-pass quality
+request or the complete city fits.
+
+The immutable Copy descriptor travels in the existing TileBytes and preparation
+budget; it adds no allocation or retained geometry. The seed captures the same
+validated Native R1/R2 constructor choice before the runtime spawn, since State
+is created later. Regular/capture and R1 replacement jobs borrow the current
+State selector, which requires requested R2 and either the fixed cold Cache49
+choice or the actual existing Scene::memory_profile()==NativeFullCityCache49.
+Shared loaders retain their API and delegate to Shared. Existing sizeof-based
+input/worker ownership and unchanged fixed cold headers cover the descriptor;
+no borrowed storage credit is released or shifted.
+
+The existing frontage tool accepts --native-full-city and uses this same typed
+TileBytes descriptor, not a second builder. The focused real24_65 run completes
+at155,827,333 final ground work. Its largest measured mask is2,679,840B below8MiB.
+The final Collector has139,569 vertices/141,654 triangles,7,569,616B retained
+and11,797,712B construction peak; World retained3,514,590B and the finished tile
+CPU quote25,396,672B. These are different owners, not one combined mask peak.
+The whole R1/Shell/close job returns107 supported clusters;26 Source-modeled-wall
+absences and one missing house-art cluster remain, with no geometry refusal.
+
+The frozen tool SHA is4fc81ac10f6287adaef78944fb4391abe8531c21d9ecd7c4fb1c3e940a2ae04b.
+Its BelowNormal child ran1.0269512s; concurrent CPU correctness timing is not a
+clean performance or device claim. Source/index/asset/tool hashes are unchanged
+before/after. The original150M failures and the regressing bypass remain in
+separate ignored receipts. Profile refusal/bit-equivalence tests, all7 existing
+mask/order cases and actual Ujezd2_2's same6,133 face bits/order pass. Native
+feature and no-default foundation strict clippy and complete shared Web/Wasm
+strict clippy pass. Optional all-test declarations remain blocked by old
+include-source carriers; forwarding rustc --test through clippy also reproduces
+the known dependency/dev-extern setup failure and is not a source diagnostic.
+Serialized Native eye/TPV/overhead acceptance remains a separate Root gate.

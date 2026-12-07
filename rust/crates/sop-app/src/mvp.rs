@@ -141,6 +141,10 @@ pub async fn load_streamed_with_facades_bins_physics_and_standing<D:AssetSource,
 }
 #[allow(clippy::too_many_arguments)]
 pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request,shell:sop_world::building_shell::Request)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
+    load_streamed_with_native_shell_work(data,assets,at,facades,prepare_bins,capture_physics,standing,shell,sop_world::ground_work::Profile::Shared).await
+}
+#[allow(clippy::too_many_arguments)]
+pub async fn load_streamed_with_native_shell_work<D:AssetSource,A:AssetSource,C:AssetSource>(data:&D,assets:&A,at:[f64;2],facades:Option<&C>,prepare_bins:bool,capture_physics:bool,standing:sop_world::standing_trees::Request,shell:sop_world::building_shell::Request,ground_work:sop_world::ground_work::Profile)->Result<(Mvp,sop_world::tile_job::PreparedTile)> {
     let index = Arc::new(MapIndex::fetch(data).await?);
     let coverage = sop_world::streaming::Coverage::new(&index);
     let id = coverage
@@ -182,6 +186,7 @@ pub async fn load_streamed_with_native_shell<D:AssetSource,A:AssetSource,C:Asset
         None
     };
     let catalogue_owner = catalogue.as_ref().and_then(|r| r.as_ref().ok()).cloned();
+    let bytes=bytes.with_ground_work(ground_work);
     let mut tile = if capture_physics {
         bytes.build_r1(index, Some(Arc::new(sources)), catalogue_owner, || false)?
     } else {

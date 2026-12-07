@@ -20,6 +20,7 @@ pub struct TileBytes {
     ground_spacing:Option<crate::ground_quality::Spacing>,
     roof_clutter:bool,
     worker_budget:physics_budget::WorkerBudget,
+    ground_work:crate::ground_work::Profile,
     passages:crate::passages::State,
     shell:Result<Option<crate::building_shell::Inputs>,String>,
     shell_requested:bool,
@@ -167,6 +168,7 @@ impl TileBytes {
     /// Actual Source ground/render producer without an IR Collector. Required
     /// neighboring support uses the same producer; never a readiness flag alone.
     pub fn with_source_ground(mut self)->Self{self.source_ground_requested=true;self}
+    pub fn with_ground_work(mut self,profile:crate::ground_work::Profile)->Self{self.ground_work=profile;self}
     /// Render-only Source subdivision; the physical default recipe stays fixed.
     pub fn with_roof_clutter(mut self, on:bool)->Self{self.roof_clutter=on;self}
     pub fn with_ground_spacing(mut self, spacing:crate::ground_quality::Spacing)->Result<Self>{self.ground_spacing=Some(spacing.validate()?);self.source_ground_requested=true;Ok(self)}
@@ -281,6 +283,7 @@ impl TileBytes {
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
             worker_budget:physics_budget::WorkerBudget::Maximum,
+            ground_work:Default::default(),
             passages,
             shell:Ok(None),shell_requested:false,ground_relief_request:Default::default(),relief_inputs:None,
             standing_request:Default::default(),land_use_request:Default::default(),mapped_fences_request:Default::default(),static_tram_request:Default::default(),
@@ -783,7 +786,7 @@ impl TileBytes {
             facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),
             facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024,
         ]);
-        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes})});
+        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes,ground_work:self.ground_work})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,

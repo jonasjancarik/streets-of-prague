@@ -11388,6 +11388,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         });
     }
     let police=options.police;let police_r2=options.rapier_r2;
+    let ground_work=native_physics_main::source_work_for_mode(capture_physics,police_r2);
     let resume_input = options.resume.clone().zip(options.save_dir.clone());
     let standing_request=if streamed&&options.source_atmosphere{sop_world::standing_trees::Request::Requested}else{sop_world::standing_trees::Request::Unrequested};
     let start = startup_position(&options.at, None).unwrap_or(if source_anywhere{[0.,0.]}else{[2.7,-184.]});
@@ -11443,7 +11444,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
                         start,
                         facade_cache.as_ref(),
                         capture_physics,
-                        standing_request,if source_atmosphere{sop_world::building_shell::Request::Requested}else{Default::default()},
+                        standing_request,if source_atmosphere{sop_world::building_shell::Request::Requested}else{Default::default()},ground_work,
                     )
                     .await?;
                     (mvp, Some(Box::new(seed)))

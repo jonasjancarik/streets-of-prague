@@ -295,6 +295,9 @@ impl State {
         ensure!(self.scene.is_none()&&!requested||self.scene.is_none()&&self.requested,"R2 admission requires the shared Scene before configuration");
         self.r2_requested=requested;Ok(())
     }
+    pub fn native_full_city_cache49_selected(&self)->bool{
+        self.requested&&self.r2_requested&&self.scene.as_deref().is_none_or(|s|s.memory_profile()==crate::native_physics::SceneMemoryProfile::NativeFullCityCache49)
+    }
     #[allow(dead_code,reason="Single-body carrier compatibility beside the keyed pair host")]
     pub fn prepare_r2(&mut self,epoch:u64,car:&Car,matrix:[[f64;4];4],input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>)->Result<bool> {
         self.prepare_r2_pair(epoch,car,matrix,input,trees,None)

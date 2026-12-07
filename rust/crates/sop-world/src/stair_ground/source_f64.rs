@@ -32,7 +32,13 @@ impl Mask {
         triangles:impl IntoIterator<Item=[ [f64;3];3]>,limits:Limits,
         cancel:Option<&dyn Fn()->bool>,input_bounds:Option<[f64;4]>,
     )->Result<Self>{
-        let mut out = Self::controlled(&Prepared::default(), limits, None)?;
+        Self::source_triangles_profile(triangles,limits,cancel,input_bounds,crate::ground_work::Profile::Shared)
+    }
+    pub(crate) fn source_triangles_profile(
+        triangles:impl IntoIterator<Item=[[f64;3];3]>,limits:Limits,cancel:Option<&dyn Fn()->bool>,
+        input_bounds:Option<[f64;4]>,profile:crate::ground_work::Profile,
+    )->Result<Self>{
+        let mut out = Self::controlled_source(&Prepared::default(), limits, None,profile)?;
         let prepared:Result<()>=(||{
         for tri in triangles {
             ensure!(!cancel.is_some_and(|f| f()), "source footprint cancelled");

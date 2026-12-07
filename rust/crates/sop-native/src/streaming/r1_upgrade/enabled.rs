@@ -196,6 +196,7 @@ impl Drop for State {
     }
 }
 struct Work {
+    ground_work:sop_world::ground_work::Profile,
     neighbors:Vec<sop_world::native_wires::Coverage>,
     budget:sop_world::tile_job::physics_budget::WorkerBudget,
     key: Key,
@@ -233,7 +234,7 @@ impl Work {
                 "R1 upgrade map owner changed"
             );
             let (standing,standing_admitted,land,fences,tram)={let old=self.key.world.upgrade().context("R1 standing source World retired")?;(old.standing_request,old.standing.is_some(),old.land_use_request,old.mapped_fences_request,old.static_tram_request)};
-            let bytes=bytes.with_worker_budget(self.budget).with_roof_clutter(self.key.roof_clutter).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
+            let bytes=bytes.with_ground_work(self.ground_work).with_worker_budget(self.budget).with_roof_clutter(self.key.roof_clutter).with_standing_request(standing).with_land_use_request(land).with_mapped_fences_request(fences).with_static_tram_request(tram);
             let bytes=if let Some(spacing)=self.key.spacing{bytes.with_ground_spacing(spacing)?}else{bytes};
             let tile=if self.key.capture {
                 bytes.build_r1_with_coverage(index,sources,catalogue,&self.neighbors,||self.cancel.load(Ordering::Acquire))?
@@ -806,6 +807,7 @@ impl Streaming {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         let work = Work {
+            ground_work:physics.source_ground_work_profile(),
             neighbors:pins,
             budget,
             key: key.clone(),

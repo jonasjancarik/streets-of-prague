@@ -16,9 +16,18 @@ const _:()=assert!(SOURCE_CHUNKS==crate::native_physics::NATIVE_R2_SOURCE_CHUNKS
 #[cfg(feature="rapier-physics")]
 pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_19_cache2048_tiles49";
 pub(super) fn scene_reservation(r2:bool)->usize{if r2{R2_SCENE_RESERVATION}else{SCENE_RESERVATION}}
+/// Same validated cold constructor choice as the Native Cache49 Scene.
+pub(crate) fn source_work_for_mode(requested:bool,r2:bool)->sop_world::ground_work::Profile{
+    #[cfg(feature="rapier-physics")]
+    if requested&&r2{return sop_world::ground_work::Profile::NativeFullCityCache49;}
+    let _=(requested,r2);sop_world::ground_work::Profile::Shared
+}
 pub use clock::DT;
 impl State {
     pub fn new_mode(requested:bool,r2:bool)->Result<Self>{let mut state=Self::new(requested);state.enable_r2(r2)?;Ok(state)}
+    pub fn source_ground_work_profile(&self)->sop_world::ground_work::Profile{
+        let selected=self.native_full_city_cache49_selected();source_work_for_mode(selected,selected)
+    }
 }
 #[path="native_physics_main/map_scope.rs"]
 mod map_scope;
@@ -48,4 +57,26 @@ pub use crate::native_physics::LegacyHatchRole;
 pub enum LegacyHatchRole {
     DrivenPhysical,
     NullControl,
+}
+
+#[cfg(test)]
+mod work_profile_tests {
+    use super::*;
+    use sop_world::ground_work::Profile;
+    #[test]
+    fn source_work_selection_requires_the_native_r2_constructor() {
+        for (requested,r2) in [(false,false),(false,true),(true,false)] {
+            assert_eq!(source_work_for_mode(requested,r2),Profile::Shared);
+        }
+        #[cfg(feature="rapier-physics")]
+        {
+            assert_eq!(source_work_for_mode(true,true),Profile::NativeFullCityCache49);
+            let cold=State::new_mode(true,true).unwrap();
+            assert_eq!(cold.source_ground_work_profile(),Profile::NativeFullCityCache49);
+            assert_eq!(State::new_mode(true,false).unwrap().source_ground_work_profile(),Profile::Shared);
+        }
+        #[cfg(not(feature="rapier-physics"))]
+        assert_eq!(source_work_for_mode(true,true),Profile::Shared);
+        assert_eq!(State::new(false).source_ground_work_profile(),Profile::Shared);
+    }
 }
