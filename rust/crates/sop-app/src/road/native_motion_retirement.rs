@@ -81,3 +81,30 @@ mod mission_tests {
  }
 
 }
+/// Borrow the genuine Source loose owner while its accepted picture is retired.
+/// No token survives its actual lease splice; full generation/kind/issuer match.
+pub struct LoosePictureRetirement<'a>{vehicle:&'a CityVehicle,_issuer:&'a sop_core::city_identity::CityIds}
+impl LoosePictureRetirement<'_>{
+    pub fn matches(&self,id:CityActorId)->bool{self.vehicle.id()==id}
+    pub fn check(&self,pictures:impl Iterator<Item=(CityActorId,sop_core::driving::VehicleKind,bool)>)->Result<(),Error>{
+        let mut found=false;
+        for (n,(id,kind,loose)) in pictures.enumerate(){
+            if n==1024{return Err(Error::Limit);}
+            if id.slot()==self.vehicle.id().slot(){
+                if id!=self.vehicle.id()||kind!=self.vehicle.car.kind()||!loose||found{return Err(Error::Provider);}
+                found=true;
+            }
+        }
+        // A genuine owner may retire before its first accepted picture.
+        Ok(())
+    }
+}
+impl NativeMotion{
+    pub fn loose_picture_retirement<'a>(&'a self,id:CityActorId,ids:&'a sop_core::city_identity::CityIds)->Result<LoosePictureRetirement<'a>,Error>{
+        self.return_phase()?;self.mission_retirement_ready(id)?;
+        let vehicle=self.vehicle(id).ok_or(Error::MissingBody)?;
+        if !vehicle.has_city_owner(ids)&&!ids.parked_pool().is_some_and(|p|vehicle.has_city_owner(&p)){return Err(Error::Provider);}
+        if !ids.is_live(id)||ids.source_loose_scope().map_err(|_|Error::Provider)?.position(vehicle.car.source_loose()).map_err(|_|Error::Provider)?.is_none(){return Err(Error::Provider);}
+        Ok(LoosePictureRetirement{vehicle,_issuer:ids})
+    }
+}

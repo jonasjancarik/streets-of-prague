@@ -25,7 +25,7 @@ pub fn retire_scene(physics:&RefCell<&mut native_physics_main::State>,physical:O
     Ok(())
 }
 #[allow(clippy::too_many_arguments,reason="One borrowed Source life/Scene/lease/reference transaction, with no second owner")]
-pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,epoch:u32,physical:Option<(u64,u64)>,physics:&RefCell<&mut native_physics_main::State>,bodies:&B,traffic:&mut NativeTraffic,motion:&mut NativeMotion,mut registry:Option<&mut Registry>,mut book:Option<&mut NativeSharedBikes>,mut sources:Option<&mut Sources>,mut fires:Option<&mut native_fires::State>,mission:Option<&NativeMissionRuntime>,mut reference:impl FnMut(sop_core::fire::Key)->bool,offscreen:&mut impl FnMut(f64,f64)->bool,prepare_original:&mut impl FnMut()->Result<SourceOriginalRetirement,crate::native_player_vehicle::Error>)->Result<Option<SourceOriginalRetirement>>{
+pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,epoch:u32,physical:Option<(u64,u64)>,physics:&RefCell<&mut native_physics_main::State>,bodies:&B,traffic:&mut NativeTraffic,motion:&mut NativeMotion,bridge:&mut crate::native_motion_bridge::NativeMotionBridge,mut registry:Option<&mut Registry>,mut book:Option<&mut NativeSharedBikes>,mut sources:Option<&mut Sources>,mut fires:Option<&mut native_fires::State>,mission:Option<&NativeMissionRuntime>,mut reference:impl FnMut(sop_core::fire::Key)->bool,offscreen:&mut impl FnMut(f64,f64)->bool,prepare_original:&mut impl FnMut()->Result<SourceOriginalRetirement,crate::native_player_vehicle::Error>)->Result<Option<SourceOriginalRetirement>>{
     if !motion.source_loose_life_ready(life.sequence()).map_err(|e|anyhow::anyhow!("Source loose life receipt: {e:?}"))?{return Ok(None);}
     ensure!(physical.is_none_or(|s|s.0==u64::from(epoch)),"Source loose physical epoch");
     #[cfg(feature="rapier-physics")]
@@ -39,6 +39,7 @@ pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::s
         let (_,remove,_)=decision(motion,registry.as_deref(),i,at,offscreen)?;
         if remove.is_none(){continue;}
         let v=motion.loose()[i].vehicle();traffic.source_loose_retirement_ready(v)?;
+        bridge.source_loose_picture_retirement_ready(motion,v.id(),traffic.police_ids()).with_context(||format!("Source loose picture preflight id={:?},epoch={epoch},life={}",v.id(),life.sequence()))?;
         motion.mission_retirement_ready(v.id()).map_err(|e|anyhow::anyhow!("Source loose retirement phase: {e:?}"))?;
         if v.is_source_shared_bike(){book.as_deref().context("actual shared removal owner absent")?.loose_far_ready(life,v).map_err(|e|anyhow::anyhow!("Source shared removal preflight: {e:?}"))?;}
         let k=key(v.id());if reference(k)||referenced(mission,Key::City(v.id()))||fires.as_ref().is_some_and(|f|f.contains(k)){sources.as_deref().context("Source referenced retirement storage absent")?.preflight_retire_actual(v.id())?;retained+=1;}
@@ -65,6 +66,7 @@ pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::s
         let v=motion.loose()[i].vehicle();
         if v.is_source_shared_bike(){book.as_deref_mut().unwrap().loose_far_removed(life,v).map_err(|e|anyhow::anyhow!("Source shared removal witness: {e:?}"))?;}
         traffic.mark_source_loose_retired(v)?;retire_scene(physics,physical,Some(id))?;
+        bridge.retire_source_loose_picture(motion,id,traffic.police_ids()).with_context(||format!("Source loose picture retirement id={id:?},epoch={epoch},life={}",life.sequence()))?;
         let v=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("Source actual loose splice: {e:?}"))?;
         if linked{registry.as_deref_mut().unwrap().taken(id)?;}
         let r=reference(key(id))||referenced(mission,Key::City(id));

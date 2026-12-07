@@ -52,6 +52,8 @@ pub struct SourceFrame {
 mod reservations;
 #[path = "native_motion_retirement.rs"]
 mod retirement;
+#[allow(unused_imports,reason="Borrowed exact picture retirement also serves host-only consumers")]
+pub use retirement::LoosePictureRetirement;
 #[path="native_motion_scripted.rs"] mod scripted;
 #[cfg_attr(test, allow(unused_imports, reason = "Public transition type is not named by every standalone movement carrier"))]
 pub use scripted::PreSnapshotReturn;

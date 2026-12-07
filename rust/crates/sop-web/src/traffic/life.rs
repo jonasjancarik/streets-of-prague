@@ -1,11 +1,12 @@
 //! Same Source loose maintenance at the genuine CityLife boundary. All body
 //! movement and current contacts remain with the existing Scene/Motion owners.
 use super::*;
+use anyhow::Context;
 use crate::native_motion::Key;
 use sop_app::road_motion::loose_life::Observation;
 use crate::native_player_vehicle::SourceOriginalRetirement;
 #[allow(clippy::too_many_arguments,reason="Actual shared Source receipt, existing body owner and sole Scene")]
-pub(super) fn run(life:&shared::CityLife,traffic:&mut shared::NativeTraffic,motion:&mut crate::native_motion::NativeMotion,player:&crate::native_player_vehicle::NativePlayerVehicle,game:&sop_core::play::Game,scene:&mut sop_physics::Scene,epoch:u64,camera:sop_core::Camera,radius:f64)->Result<Option<SourceOriginalRetirement>>{
+pub(super) fn run(life:&shared::CityLife,traffic:&mut shared::NativeTraffic,motion:&mut crate::native_motion::NativeMotion,bridge:&mut crate::native_motion_bridge::NativeMotionBridge,player:&crate::native_player_vehicle::NativePlayerVehicle,game:&sop_core::play::Game,scene:&mut sop_physics::Scene,epoch:u64,camera:sop_core::Camera,radius:f64)->Result<Option<SourceOriginalRetirement>>{
     if !motion.source_loose_life_ready(life.sequence()).map_err(|e|anyhow::anyhow!("Source loose life receipt: {e:?}"))?{return Ok(None);}
     let physical=scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("actual loose Scene receipt: {e:?}"))?;
     ensure!(physical.0==epoch,"actual loose Scene epoch");
@@ -18,7 +19,9 @@ pub(super) fn run(life:&shared::CityLife,traffic:&mut shared::NativeTraffic,moti
             // This browser runtime has no station/rental owner. Such a source
             // remains an explicit dependency rather than losing its real book.
             ensure!(!v.is_source_shared_bike(),"actual browser shared-rental retirement owner required");
-            traffic.source_loose_retirement_ready(v)?;count+=1;
+            traffic.source_loose_retirement_ready(v)?;
+            bridge.source_loose_picture_retirement_ready(motion,v.id(),traffic.police_ids()).context("actual Source loose picture preflight")?;
+            count+=1;
         }
     }
     traffic.source_loose_retirement_room(count)?;
@@ -36,6 +39,7 @@ pub(super) fn run(life:&shared::CityLife,traffic:&mut shared::NativeTraffic,moti
             ensure!(scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("actual loose Scene: {e:?}"))?==physical,"stale physical Source removal");
             traffic.mark_source_loose_retired(motion.vehicle(id).expect("same checked loose owner"))?;
             scene.retire_r2_car(epoch,Some(id)).map_err(|e|anyhow::anyhow!("actual loose body retirement: {e:?}"))?;
+            bridge.retire_source_loose_picture(motion,id,traffic.police_ids()).context("actual Source loose picture retirement")?;
             drop(motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("Source actual loose splice: {e:?}"))?);
         }
     }

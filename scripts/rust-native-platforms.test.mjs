@@ -87,6 +87,15 @@ test('Unix release artifact check reads real embedded identity and refuses dirty
   writeFileSync(f.binary,Buffer.concat([macho(),nativeBuildRecord(identity)]));
   const plan={target:mac,source:{commit:identity.commit,native:identity.native,describe:identity.game},expectedExecutable:f.binary,remappings:[],sdk:{deploymentTarget:'13.0'}};
   const proof=verifyNativeHostReleaseArtifact(plan);assert.equal(proof.sourceCommitVerified,false);assert.equal(proof.reproducibleBuildVerified,false);
+  // The actual Docker source mount may already use the public virtual namespace.
+  const canonical=Buffer.concat([macho(),nativeBuildRecord(identity),Buffer.from('/sop/source/rust/input.rs')]);writeFileSync(f.binary,canonical);
+  assert(verifyNativeHostReleaseArtifact({...plan,remappings:[{from:'/sop/source',to:'/sop/source'}]}));
+  assert.throws(()=>verifyNativeHostReleaseArtifact({...plan,remappings:[{from:'/sop/source',to:'/sop/different'}]}),/physical remap roots/);
+  writeFileSync(f.binary,Buffer.concat([macho(),nativeBuildRecord(identity),Buffer.from('/sop/custom/input.rs')]));
+  assert.throws(()=>verifyNativeHostReleaseArtifact({...plan,remappings:[{from:'/sop/custom',to:'/sop/custom'}]}),/physical remap roots/);
+  writeFileSync(f.binary,Buffer.concat([macho(),nativeBuildRecord(identity),Buffer.from('/private-build/source/input.rs')]));
+  assert.throws(()=>verifyNativeHostReleaseArtifact({...plan,remappings:[{from:'/private-build/source',to:'/private-build/source'}]}),/physical remap roots/);
+  writeFileSync(f.binary,Buffer.concat([macho(),nativeBuildRecord(identity)]));
   const uuid=macho(),at=32+uuid.readUInt32LE(20);uuid.writeUInt32LE(3,16);uuid.writeUInt32LE(uuid.readUInt32LE(20)+24,20);uuid.writeUInt32LE(0x1b,at);uuid.writeUInt32LE(24,at+4);uuid.fill(7,at+8,at+24);writeFileSync(f.binary,Buffer.concat([uuid,nativeBuildRecord(identity)]));
   assert.throws(()=>verifyNativeHostReleaseArtifact(plan),/UUID\/build-id/);writeFileSync(f.binary,Buffer.concat([macho(),nativeBuildRecord(identity)]));
   assert.throws(()=>verifyNativeHostReleaseArtifact({...plan,sdk:{deploymentTarget:'14.0'}}),/minimum OS/);

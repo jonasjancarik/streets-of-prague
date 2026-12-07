@@ -183,6 +183,18 @@ impl NativeMotionBridge {
     }
     pub fn parked_handback_picture_ready(&self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_picture_room(0,0)?;motion.parked_handback_ready(id).map_err(Error::Motion)?;if self.cycle_poses[..self.traffic_cycles].iter().any(|p|p.id==id){return Err(Error::Sequence);}Ok(())}
     pub fn handback_parked_picture(&mut self,motion:&NativeMotion,id:CityActorId)->Result<(),Error>{self.parked_handback_picture_ready(motion,id)?;self.poses.retain(|p|p.id!=id);self.cycle_poses.retain(|p|p.id!=id);Ok(())}
+    /// Called while the real Source lease and its issuer are still borrowed.
+    pub fn source_loose_picture_retirement_ready(&self,motion:&NativeMotion,id:CityActorId,ids:&sop_core::city_identity::CityIds)->Result<(),Error>{
+        self.parked_picture_room(0,0)?;
+        let proof=motion.loose_picture_retirement(id,ids).map_err(Error::Motion)?;
+        proof.check(self.poses.iter().map(|p|(p.id,VehicleKind::FourWheel(p.class),p.loose)).chain(self.cycle_poses.iter().enumerate().map(|(i,p)|(p.id,VehicleKind::TwoWheel(p.kind),p.loose&&i>=self.traffic_cycles))))
+            .map_err(|error|{tracing::error!(?id,?error,frame=?motion.external_contact_scope(),life=?motion.source_loose_life_sequence(),"Source loose picture retirement preflight");Error::Ownership})
+    }
+    pub fn retire_source_loose_picture(&mut self,motion:&NativeMotion,id:CityActorId,ids:&sop_core::city_identity::CityIds)->Result<(),Error>{
+        self.source_loose_picture_retirement_ready(motion,id,ids)?;
+        let proof=motion.loose_picture_retirement(id,ids).map_err(Error::Motion)?;
+        self.poses.retain(|p|!proof.matches(p.id));self.cycle_poses.retain(|p|!proof.matches(p.id));Ok(())
+    }
     pub(crate) fn continuation_bytes()->usize{std::mem::size_of::<Option<ContactPhase>>()}
     pub fn pre_snapshot_return(&self,motion:&NativeMotion,epoch:u64,stamp:u64,id:CityActorId)->Result<native_motion::PreSnapshotReturn,Error>{
         if self.fault.is_some()||self.pending.is_some(){return Err(Error::Sequence)}
@@ -297,6 +309,7 @@ impl NativeMotionBridge {
                 .map(|v| v.car.kind())
                 .or_else(|| owned(Key::City(pose.id)));
             if kind != Some(VehicleKind::FourWheel(pose.class)) {
+                tracing::error!(id=?pose.id,expected=?VehicleKind::FourWheel(pose.class),actual=?kind,frame=?motion.external_contact_scope(),life=?motion.source_loose_life_sequence(),"loose wheel picture actual owner mismatch");
                 return self.latch(Err(Error::Ownership));
             }
         }
@@ -590,6 +603,7 @@ impl NativeMotionBridge {
             &mut dyn FnMut() -> f64,
             &mut NativeMotion,
             &mut NativeTraffic,
+            &mut Self,
         ) -> Result<bool, NetworkError>,
         on_bus_refill:Option<&mut native_traffic::BusRefillFn<'_>>,
         on_retired:&mut dyn FnMut(sop_core::traffic::CityVehicle)->Result<(),NetworkError>,
@@ -612,7 +626,7 @@ impl NativeMotionBridge {
                 random,
                 admission,
                 ready,
-                &mut |life, random, traffic| on_city_life(life, random, &mut motion.borrow_mut(), traffic),
+                &mut |life, random, traffic| on_city_life(life, random, &mut motion.borrow_mut(), traffic,self),
                 on_bus_refill,
                 on_retired,
                 &mut Some(&mut before),
