@@ -110,6 +110,11 @@ impl State {
         if !self.credit_ready()||!self.birth_required.contains(&ticket.tile)||!scope.matches(&self.scene,self.epoch,ticket){return Ok(false);}
         self.lend_shape_credit(target,bytes)
     }
+    pub(crate) fn shape_worker_recipe(&self,head:usize)->Result<Option<(sop_world::tile_job::physics_budget::WorkerBudget,usize)>>{
+        if !self.credit_ready(){return Ok(None);}
+        let unused=sop_physics::R2_SHAPE_BYTES.checked_sub(self.scene.status().shape_reservation_bytes).context("Source actual shapes exceed prepaid category")?;
+        Ok(credit::generated_shape_recipe(head,unused))
+    }
     fn lend_shape_credit(&mut self,target:&mut TemporaryCpu,bytes:usize)->Result<bool>{
         let shape=self.scene.status().shape_reservation_bytes;
         let available=sop_physics::R2_SHAPE_BYTES.checked_sub(shape).context("Source actual shapes exceed prepaid category")?;

@@ -2,6 +2,15 @@
 use anyhow::{Result, ensure};
 use sop_world::streaming::TemporaryCpu;
 use std::sync::Arc;
+/// Quote only an already-supported Generated recipe. The caller must still
+/// authenticate its stop/birth phase before transferring any Scene credit.
+pub(crate) fn generated_shape_recipe(head:usize,unused_shape:usize)->Option<(sop_world::tile_job::physics_budget::WorkerBudget,usize)>{
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let bytes=head.checked_add(unused_shape)?.min(WorkerBudget::Generated.bytes());
+    let recipe=if bytes==WorkerBudget::Generated.bytes(){WorkerBudget::Generated}else{WorkerBudget::generated_within(bytes).ok()?};
+    let borrowed=bytes.checked_sub(head)?;
+    (borrowed>0).then_some((recipe,borrowed))
+}
 pub(crate) struct SceneCredit {
     pub(super) charge: TemporaryCpu,
     pub(super) full: usize,
@@ -88,6 +97,48 @@ impl Drop for WorkerCredit {
 mod credit_tests {
     use super::*;
     use sop_world::streaming::Cache;
+    #[test]
+    fn actual_r182_birth_remaining_recipe_keeps_used_shapes_and_restores_before_publish(){
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let cache=Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
+        let scene_bytes=152_124_960;let actual_shape=17_248_016;
+        let other=cache.reserve_temporary_cpu(566_611_908-scene_bytes).unwrap();
+        let mut charge=cache.reserve_temporary_cpu(scene_bytes).unwrap();
+        let head=cache.cpu_headroom();assert_eq!(head,238_694_460);
+        let unused=sop_physics::R2_SHAPE_BYTES-actual_shape;
+        assert!(WorkerBudget::generated_within(head).is_err());
+        assert!(WorkerBudget::Generated.bytes()-head>unused);
+        let(recipe,borrowed)=generated_shape_recipe(head,unused).unwrap();
+        assert_eq!((recipe.bytes(),borrowed),(352_518_444,113_823_984));
+        assert!(generated_shape_recipe(1,unused).is_none());
+        assert!(generated_shape_recipe(usize::MAX,unused).is_none());
+        let mut permit=cache.reserve_temporary_cpu(recipe.bytes()-borrowed).unwrap();
+        let foreign=Cache::<()>::new(Default::default()).unwrap();
+        let mut foreign_loan=foreign.reserve_temporary_cpu(1).unwrap();
+        assert!(charge.move_bytes_to(&mut foreign_loan,borrowed).is_err());
+        assert_eq!(charge.bytes(),scene_bytes);
+        charge.move_bytes_to(&mut permit,borrowed).unwrap();
+        assert_eq!(permit.bytes(),recipe.bytes());
+        assert_eq!(charge.bytes(),scene_bytes-unused);
+        let scene=Arc::new(std::sync::Mutex::new(SceneCredit{charge,full:scene_bytes}));
+        let mut worker=WorkerCredit::new(permit,Some(scene.clone()));
+        assert!(!scene.lock().unwrap().funded());
+        assert!(!worker.restore(head+1).unwrap());
+        assert_eq!(worker.borrowed(),borrowed);
+        let used=cache.counts().cpu_bytes;
+        assert!(worker.restore(32*1024*1024).unwrap());
+        assert_eq!(cache.counts().cpu_bytes,used);
+        assert!(scene.lock().unwrap().funded());
+        let mut permit=worker.into_inner();
+        assert_eq!(permit.bytes(),head);
+        // The same discarded/cancelled worker restores before its own loan
+        // refunds; no constructor, solve or State::ready is called here.
+        scene.lock().unwrap().charge.move_bytes_to(&mut permit,borrowed).unwrap();
+        drop(WorkerCredit::new(permit,Some(scene.clone())));
+        assert!(scene.lock().unwrap().funded());
+        assert_eq!(cache.counts().cpu_bytes,scene_bytes+other.bytes());
+        drop((scene,other));assert_eq!(cache.counts().cpu_bytes,0);
+    }
     fn credit() -> (
         Cache<()>,Arc<std::sync::Mutex<SceneCredit>>,WorkerCredit,TemporaryCpu,
     ) {credit_at(435_201_732,152_124_856,63_794_096)}

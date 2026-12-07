@@ -1045,11 +1045,17 @@ impl State {
                         Ok(scope)=>scope.flatten(),Err(error)=>{credit_error=Some(error);return false;}
                     }}else{None};
                     if credit_boundary||birth.is_some(){
-                        let deficit=JOB.saturating_sub(cache.cpu_headroom());
-                        if let Some(mut candidate)=cache.reserve_temporary_cpu(JOB-deficit){
+                        // A valid sealed birth may fund less than the maximum
+                        // job while still covering an existing exact recipe.
+                        // The same scope authorizes the transfer, never the quote.
+                        let quote=match physics.shape_worker_recipe(cache.cpu_headroom()){
+                            Ok(quote)=>quote,Err(error)=>{credit_error=Some(error);return false;}
+                        };
+                        if let Some((recipe,deficit))=quote
+                            &&let Some(mut candidate)=cache.reserve_temporary_cpu(recipe.bytes()-deficit){
                             let borrowed=if let Some(scope)=birth.as_ref(){physics.lend_birth_worker_credit(&mut candidate,deficit,ticket,scope)}else{physics.lend_worker_credit(&mut candidate,deficit)};
                             match borrowed{
-                                Ok(true)=>permit=Some(candidate),Ok(false)=>{},Err(error)=>credit_error=Some(error),
+                                Ok(true)=>{admitted_recipe=recipe;permit=Some(candidate);},Ok(false)=>{},Err(error)=>credit_error=Some(error),
                             }
                         }
                     }
