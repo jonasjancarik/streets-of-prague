@@ -175,3 +175,46 @@ These are Source-query CPU proofs, not a Scene-record/solver/cook or full-route 
 No frame-rate gain is claimed. Receipts and exact dependency hashes are in the
 owned Physics target's `receipts/r170-standing-exact/`; the interrupted cold Cargo
 reader attempt remains recorded separately and was not a completed check.
+
+## R171 complete support: finite Native item room
+
+Native775500ef/source785eb151, receipt1796608116176-26880, clears the597 standing
+query and progresses past1333 to1533steps/25.55s. It then refuses complete support
+admission. This is a new failure, not a standing/cook success for the whole route.
+
+The retained293 unique road/two-wheel bodies all have matching genuine Source
+Traffic/Motion pictures. Their centre tiles occupy the current9 installed owners;
+both Source's minimum8m and maximum16m support bounds require the SAME10 tiles.
+Actual Van72:1 is current, not loose/stale/duplicated, with accepted epoch2/seq1533
+body69:5055 at[-4555.989776334129,2058.9055561045116]. Its mandatory minimum x
+-4563.9897763 crosses the51_60 edge-4563.84 into50_60. Hatch31:1 still genuinely
+occupies53_61 at level1. No current Source body/support owner may be cut to retain9.
+
+Historical Shared/default64max/9default and NativeFullCity9 remain exact contracts.
+Native alone selects NativeFullCityCache49 and the explicit status tag
+`native_full_city_192_19_cache2048_tiles49`, matching its existing49-page Cache.
+Pins, expected tickets, chunk storage and the retirement scratch are prepaid by
+their exact typed delta before allocation. The historical128KiB host category is
+retained; only additional storage is added inside the unchanged19MiB records share.
+Current/prior Scene epochs retain separate complete211MiB loans; cook/converted
+input/old page owners retain the same escaping worker loans and publication guards.
+Shape192MiB, static128, props32, CPU2GiB, GPU1GiB, Source inputs and all actor rules
+stay fixed. Item room does not grant shape/cook/GPU memory or readiness.
+
+The actual missing50_60 Source quote authenticates all raw contributors, shell,
+signs and physics Kind coverage, with zero skipped landmark/shelter contributors:
+8layers,99051vertices,103138triangles; IR5906128B, packetCPU28023399B. The existing
+Cooked conversion/Parry invoice gives19326480B retained shapes,31190544B cold
+construction and3614880B conversion. Old shapes159466124B plus candidate are
+178792604B<201326592B. Its complete98747143B cook pin fits the existing385875968B
+(368MiB) worker. The actual current Cache CPU is1434311658B, headroom713171990B;
+its required render union272576396B is below395115532B and already protects50_60.
+Replacement GPU/current/Queue and every full Scene collider/shape admission guard
+still run before publication. This quote does not assert future whole-scene fit.
+
+The actual receipt reader proves historical9 refuses atomically, retaining its
+prior9 pins/bytes, while Native49 can retain all9 plus50_60 with both real pin
+buffers funded. It replays retained support only, not unrecorded proposed births,
+Scene cooking or the solver. Existing profile/refusal tests keep historical tags
+strict, and require the new exact tag/chunk_limit49. Actual gameplay/device closure
+uses the unchanged ordinary parked/pavement route; it remains pending a new batch.

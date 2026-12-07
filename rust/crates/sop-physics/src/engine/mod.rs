@@ -53,14 +53,16 @@ pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
 pub const R2_OWNER_RECORD_BYTES:usize=19*1024*1024;
 pub const R2_SHAPE_BYTES:usize=125*1024*1024;
 pub const NATIVE_R2_SHAPE_BYTES:usize=192*1024*1024;
+/// Same finite Native page-owner ceiling; item room does not grant shape bytes.
+pub const NATIVE_R2_SOURCE_CHUNKS:usize=49;
 /// A finite host memory contract, independent of solver/actor/source rules.
 /// Scene::new always selects Shared; only an explicitly funded host opts in.
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 #[serde(rename_all="snake_case")]
-pub enum SceneMemoryProfile { Shared, NativeFullCity }
+pub enum SceneMemoryProfile { Shared, NativeFullCity, NativeFullCityCache49 }
 impl SceneMemoryProfile {
-    const fn chunk_limit(self)->usize{match self{Self::Shared=>64,Self::NativeFullCity=>9}}
-    const fn shape_limit(self)->usize{match self{Self::Shared=>R2_SHAPE_BYTES,Self::NativeFullCity=>NATIVE_R2_SHAPE_BYTES}}
+    const fn chunk_limit(self)->usize{match self{Self::Shared=>64,Self::NativeFullCity=>9,Self::NativeFullCityCache49=>NATIVE_R2_SOURCE_CHUNKS}}
+    const fn shape_limit(self)->usize{match self{Self::Shared=>R2_SHAPE_BYTES,Self::NativeFullCity|Self::NativeFullCityCache49=>NATIVE_R2_SHAPE_BYTES}}
 }
 /// Same shared32 props and baseline R1 proxy, independent of R2 actor cuboids.
 fn base_shape_capacity_bytes(limits:Limits)->usize {(limits.props+1)*128}
@@ -185,6 +187,7 @@ pub struct Status {
     pub epoch: u64,
     pub steps: u64,
     pub chunks: usize,
+    pub chunk_limit: usize,
     pub props: usize,
     pub static_collider_limit: usize,
     pub detached: usize,
@@ -361,6 +364,13 @@ pub struct Scene {
     fault: bool,
 }
 impl Scene {
+    /// Persistent item-dependent storage only. Source Worlds/IR and all shapes
+    /// retain their separate real Cache/cook/Scene credits. Both pin buffers,
+    /// expected tickets and current chunk headers are allocated before use.
+    pub fn source_chunk_record_capacity_bytes(chunks:usize)->Result<usize,Error>{
+        if chunks==0||chunks>64{return Err(Error::Limit);}
+        chunks.checked_mul(std::mem::size_of::<Chunk>()+std::mem::size_of::<Ticket>()+2*std::mem::size_of::<TileId>()).ok_or(Error::Limit)
+    }
     /// Canonical source identity only; no query, readiness promotion or pin.
     pub fn owns_index(&self,index:&Arc<MapIndex>)->bool{Arc::ptr_eq(&self.map,index)}
     fn record_limit(&self)->usize{if self.r2_budget{R2_OWNER_RECORD_BYTES}else{OWNER_RECORD_BYTES}}
@@ -374,7 +384,8 @@ impl Scene {
     }
     /// The caller reserves this profile's complete Scene share before entering.
     /// Counts, input ownership, shape receipts and all replacement guards stay
-    /// under the same Scene; the profile changes only the finite shape ceiling.
+    /// under the same Scene. NativeCache49 also changes the finite item room;
+    /// its host prepays the exact additional records before this allocation.
     pub fn new_with_memory_profile(epoch:u64,map:Arc<MapIndex>,assets:Arc<bins::Assets>,limits:Limits,memory_profile:SceneMemoryProfile)->Result<Self,Error>{
         let pins=Self::new_pins(epoch,&map,limits,memory_profile)?;
         Ok(Self {
@@ -945,6 +956,7 @@ impl Scene {
             epoch: self.epoch,
             steps: self.steps,
             chunks: self.chunks.len(),
+            chunk_limit:self.limits.chunks,
             props: self.props.len(),
             static_collider_limit: self.limits.colliders,
             detached: self.props.iter().filter(|p| p.detached).count(),

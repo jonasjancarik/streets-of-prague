@@ -574,7 +574,7 @@ impl Streaming {
             .flatten();
         let coverage = Arc::new(Coverage::new(&index));
         let mut cache = Cache::new(Budget {
-            tiles: 49,
+            tiles: crate::native_physics_main::SOURCE_CHUNKS,
             jobs: 2,
             cpu_bytes: cpu_budget(r2),
             // Prepaid independent post actor buffers; tile GPU budget remains

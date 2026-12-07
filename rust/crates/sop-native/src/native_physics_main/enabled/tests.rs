@@ -122,6 +122,50 @@ fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!(crate::native_physics::R2_SHAPE_BYTES,125*1024*1024,"shared/browser partition is unchanged");
     assert_eq!(record_budget(false)+shape_budget(false),SCENE_RESERVATION);assert_eq!(record_budget(true)+shape_budget(true),super::super::R2_SCENE_RESERVATION);
     assert!(scene_inline_bytes()>=std::mem::size_of::<Scene>());
+    assert_eq!(scene_limits(false).chunks,9);
+    assert_eq!(scene_limits(true).chunks,49);
+    assert_eq!(source_chunk_record_delta(false),0);
+    let delta=source_chunk_record_delta(true);
+    assert_eq!(delta,Scene::source_chunk_record_capacity_bytes(49).unwrap()-Scene::source_chunk_record_capacity_bytes(9).unwrap()+40*std::mem::size_of::<Option<Ticket>>());
+    assert!(delta>0&&delta<16*1024,"exact typed extra records, inside the unchanged19MiB mode credit");
+    eprintln!("Native49 exact Source pin/ticket/chunk record delta={delta}B; current+prior Source epochs each retain their own complete Scene credit");
+}
+#[test]
+#[ignore="requires the preserved R171 full last-status receipt and authentic Praha index"]
+fn actual_r171_tenth_source_pin_preserves_current_union_and_memory(){
+    use crate::native_physics::pins::{Error as PinError,Footprint,Pins};
+    let path=std::env::var_os("SOP_R2_SUPPORT_RECEIPT").expect("preserved R171 last.json");
+    let raw=std::fs::read(path).unwrap();assert!(raw.len()<=16*1024*1024);
+    let record:serde_json::Value=serde_json::from_slice(&raw).unwrap();let s=record.get("last").unwrap_or(&record);
+    assert_eq!(s["physics"]["scene"]["steps"],1533);assert_eq!(s["physics"]["epoch"],2);
+    assert_eq!(s["physics"]["memory_profile"],"native_full_city_192_19_cache2048");
+    let data=std::path::PathBuf::from(std::env::var_os("SOP_FUNI_STANDING_DATA").expect("authentic Praha data root"));
+    let map=Arc::new(MapIndex::decode(&std::fs::read(data.join("index.json")).unwrap()).unwrap());
+    let key=|id:&serde_json::Value|(id["slot"].as_u64().unwrap(),id["generation"].as_u64().unwrap());
+    let picture=[&s["traffic"]["poses"],&s["motion"]["poses"],&s["traffic"]["cycle_poses"],&s["motion"]["cycle_poses"]].into_iter().filter_map(|v|v.as_array()).flatten().map(|p|key(&p["id"])).collect::<std::collections::BTreeSet<_>>();
+    let rows=s["physics"]["r2"]["nearby_four_wheel"].as_array().unwrap().iter().chain(s["physics"]["r2"]["ridden_bikes"].as_array().unwrap()).collect::<Vec<_>>();
+    assert_eq!(rows.len(),293);let mut ids=std::collections::BTreeSet::new();
+    let mut centres=Vec::new();
+    for row in rows{
+        let id=key(&row["id"]);assert!(ids.insert(id)&&picture.contains(&id),"every actual body has one full-ID Source picture");
+        let r=&row["readback"];assert_eq!(r["owner"],2);assert_eq!(r["sequence"],1533);
+        let m:[[f64;4];4]=serde_json::from_value(r["model"].clone()).unwrap();assert!(m.iter().flatten().all(|v|v.is_finite()));
+        centres.push([m[3][0],-m[3][2]]);
+    }
+    // Source readiness_radius is at least8m and refuses above16m. Identical
+    // complete unions at both endpoints prove this retained-body tile set
+    // without guessing an unrecorded chassis variant or proposed birth pose.
+    let footprints=|radius:f64|centres.iter().map(move|p|Footprint{bounds:[p[0]-radius,p[1]-radius,p[0]+radius,p[1]+radius]});
+    let mut old=Pins::new(map.clone(),9,centres.len()).unwrap();old.prepare(&map,footprints(0.)).unwrap();
+    let prior=old.demands().map(|d|d.tile).collect::<Vec<_>>();assert_eq!(prior.len(),9);
+    let old_bytes=old.owned_bytes();assert_eq!(old.prepare(&map,footprints(8.)),Err(PinError::Limit));
+    assert_eq!(old.demands().map(|d|d.tile).collect::<Vec<_>>(),prior);assert_eq!(old.owned_bytes(),old_bytes);
+    let mut next=Pins::new(map.clone(),49,centres.len()).unwrap();next.prepare(&map,footprints(8.)).unwrap();
+    let accepted=next.demands().map(|d|d.tile).collect::<Vec<_>>();assert_eq!(accepted.len(),10);assert!(accepted.contains(&TileId(50,60)));
+    assert!(prior.iter().all(|t|accepted.contains(t)),"all9 prior real support owners remain required");
+    next.prepare(&map,footprints(16.)).unwrap();assert_eq!(next.demands().map(|d|d.tile).collect::<Vec<_>>(),accepted);
+    assert_eq!(next.owned_bytes()-old_bytes,80*std::mem::size_of::<TileId>(),"both fully allocated pin buffers prepaid");
+    eprintln!("R171 actual293 current-body Source pictures: identical min8/max16 union10; historical9 refuses atomically, Native49 retains all9+50_60. Proposed births/cook/solver are not replayed.");
 }
 #[test]
 fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
@@ -145,7 +189,8 @@ fn r2_scene_credit_is_real_before_allocation_and_retained_until_acknowledged(){
     assert_eq!(old.status()["shape_reservation_limit_bytes"],192*1024*1024);
     assert_eq!(old.status()["memory_profile"],super::super::R2_MEMORY_PROFILE);
     let actual=old.scene.as_ref().unwrap().status();
-    assert_eq!(actual.memory_profile,crate::native_physics::SceneMemoryProfile::NativeFullCity);
+    assert_eq!(actual.memory_profile,crate::native_physics::SceneMemoryProfile::NativeFullCityCache49);
+    assert_eq!(actual.chunk_limit,49);
     assert_eq!((actual.shape_limit_bytes,actual.static_collider_limit),(192*1024*1024,128));
     old.reset();
     drop(scope);assert_eq!(cache.counts().cpu_bytes,before);

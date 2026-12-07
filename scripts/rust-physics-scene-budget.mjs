@@ -8,7 +8,7 @@ export function sceneBudget(p){
   // Absent metadata belongs to the immutable historical 1 MiB partition.
   const records=p.owner_record_reservation_bytes??1024*1024;
   const native=p.reservation_bytes===211*1024*1024;
-  if(native){assert.equal(p.memory_profile,'native_full_city_192_19_cache2048','unknown Native Scene profile');assert.equal(p.scene.memory_profile,'native_full_city');assert.equal(p.shape_reservation_limit_bytes,192*1024*1024);assert.equal(p.scene.shape_limit_bytes,192*1024*1024);if(p.io?.cpu_admission?.limit_bytes!==undefined)assert.equal(p.io.cpu_admission.limit_bytes,2048*1024*1024);}
+  if(native){const cache49=p.memory_profile==='native_full_city_192_19_cache2048_tiles49';assert(cache49||p.memory_profile==='native_full_city_192_19_cache2048','unknown Native Scene profile');assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert(p.scene.chunks<=(cache49?49:9),'Native Source item ceiling');assert.equal(p.shape_reservation_limit_bytes,192*1024*1024);assert.equal(p.scene.shape_limit_bytes,192*1024*1024);if(p.io?.cpu_admission?.limit_bytes!==undefined)assert.equal(p.io.cpu_admission.limit_bytes,2048*1024*1024);}
   const full=[128,144,211].map(n=>n*1024*1024).includes(p.reservation_bytes);
   assert(full?p.r2_requested&&records===19*1024*1024:records===1024*1024 || (p.reservation_bytes===96*1024*1024 && records===2*1024*1024),'unknown physics owner partition');
   assert(p.scene.owned_bytes<=records,'physics owner records exceed charged partition');
@@ -33,6 +33,11 @@ export function selfTest(){
     const wrong=structuredClone(p);wrong.shape_reservation_limit_bytes++;assert.throws(()=>sceneBudget(wrong));assert.throws(()=>checkLocalR2({physics:wrong}));
     const over=structuredClone(p);over.scene.shape_reservation_bytes++;assert.throws(()=>sceneBudget(over));
     const cpuWrong=structuredClone(p);cpuWrong.io.cpu_admission.limit_bytes++;assert.throws(()=>checkLocalR2({physics:cpuWrong}));
-    if(shape===192){for(const key of ['memory_profile','reservation_bytes','owner_record_reservation_bytes']){const bad=structuredClone(p);bad[key]=key==='memory_profile'?'unknown':bad[key]+1;assert.throws(()=>sceneBudget(bad));}}
+    if(shape===192){for(const key of ['memory_profile','reservation_bytes','owner_record_reservation_bytes']){const bad=structuredClone(p);bad[key]=key==='memory_profile'?'unknown':bad[key]+1;assert.throws(()=>sceneBudget(bad));}
+      const oldOver=structuredClone(p);oldOver.scene.chunks=10;assert.throws(()=>sceneBudget(oldOver));assert.throws(()=>checkLocalR2({physics:oldOver}));
+      const next=structuredClone(p);next.memory_profile='native_full_city_192_19_cache2048_tiles49';next.scene.memory_profile='native_full_city_cache49';next.scene.chunk_limit=49;next.scene.chunks=10;
+      assert.equal(sceneBudget(next),192*1024*1024);checkLocalR2({physics:next});
+      for(const mutate of [s=>s.scene.chunks=50,s=>s.scene.chunk_limit=50,s=>s.scene.shape_reservation_bytes++,s=>s.io.cpu_admission.limit_bytes++]){const bad=structuredClone(next);mutate(bad);assert.throws(()=>sceneBudget(bad));}
+    }
   }
 }

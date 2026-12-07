@@ -354,6 +354,14 @@ fn sealed_source_cooking_is_bounded_and_install_is_map_owned() {
     assert_eq!(full.status().memory_profile,SceneMemoryProfile::NativeFullCity);
     assert_eq!((full.status().shape_limit_bytes,full.status().static_collider_limit),(192*1024*1024,128));
     assert_eq!(full.limits.chunks,9);assert_eq!(full.limits.props,32);
+    let cache_limits=Limits{chunks:NATIVE_R2_SOURCE_CHUNKS,..native};
+    let mut cache_owner=Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),cache_limits,SceneMemoryProfile::NativeFullCityCache49).unwrap();
+    cache_owner.configure_r2_budget().unwrap();
+    assert_eq!((cache_owner.status().chunk_limit,cache_owner.status().shape_limit_bytes,cache_owner.status().static_collider_limit),(49,192*1024*1024,128));
+    assert_eq!(cache_owner.status().owned_bytes-full.status().owned_bytes,Scene::source_chunk_record_capacity_bytes(49).unwrap()-Scene::source_chunk_record_capacity_bytes(9).unwrap(),"actual persistent current owner vectors match the typed prepayment delta");
+    assert!(matches!(Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),Limits{chunks:50,..cache_limits},SceneMemoryProfile::NativeFullCityCache49),Err(Error::Limit)));
+    assert!(matches!(Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),Limits{shape_bytes:NATIVE_R2_SHAPE_BYTES+1,..cache_limits},SceneMemoryProfile::NativeFullCityCache49),Err(Error::Limit)));
+    drop(cache_owner);
     let mut bounded=Scene::new_with_memory_profile(1,source.index().clone(),assets.clone(),Limits{shape_bytes:63*1024*1024,..native},SceneMemoryProfile::NativeFullCity).unwrap();
     bounded.configure_r2_budget().unwrap();assert_eq!(bounded.status().shape_limit_bytes,63*1024*1024);
     drop(full);drop(bounded);

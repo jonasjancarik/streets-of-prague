@@ -9,8 +9,12 @@ pub(super) const SCENE_RESERVATION:usize=96*1024*1024;
 // This explicit Native full-city profile prepays192MiB shapes+19MiB records;
 // shared/browser125+19 and all explicit low-budget Scene constructors stay fixed.
 pub(super) const R2_SCENE_RESERVATION:usize=211*1024*1024;
+/// Same finite Native render/CPU page-owner capacity; no additional byte credit.
+pub(super) const SOURCE_CHUNKS:usize=49;
 #[cfg(feature="rapier-physics")]
-pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_19_cache2048";
+const _:()=assert!(SOURCE_CHUNKS==crate::native_physics::NATIVE_R2_SOURCE_CHUNKS);
+#[cfg(feature="rapier-physics")]
+pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_19_cache2048_tiles49";
 pub(super) fn scene_reservation(r2:bool)->usize{if r2{R2_SCENE_RESERVATION}else{SCENE_RESERVATION}}
 pub use clock::DT;
 impl State {
