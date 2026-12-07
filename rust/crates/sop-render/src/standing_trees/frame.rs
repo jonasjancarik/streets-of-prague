@@ -97,18 +97,28 @@ impl Frame {
     /// A live edit reuses only the exact accepted Source picture. Unknown,
     /// revised or retired contributors refuse before changing retained rows.
     pub fn check_canopy(&self, canopy: bool, detail: bool, visit: &mut impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>))) -> Result<()> {
+        ensure!(self.canopy_ready(canopy,detail,visit)?,"standing canopy source picture is preparing");
+        Ok(())
+    }
+    /// Full world/revision membership is readiness, not a capacity failure.
+    /// A paused whole transaction can rebuild this picture before checking it;
+    /// scalar edits retain the stricter already-current-picture entry point.
+    pub fn canopy_ready(&self,canopy:bool,detail:bool,visit:&mut impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>)))->Result<bool>{
         let mut worlds = 0usize;
         let mut failure = false;
+        let mut source_failed = false;
         visit(&mut |world| {
+            source_failed |= world.standing_request==sop_world::standing_trees::Request::Requested&&world.standing_error.is_some();
             let Some(data) = &world.standing else { failure |= world.standing_request == sop_world::standing_trees::Request::Requested; return; };
             worlds += 1;
             let weak = Arc::downgrade(world);
             failure |= !self.tiles.iter().any(|t| Weak::ptr_eq(&t.world, &weak) && t.revision == data.revision() && t.mask.len() == data.instances.count());
         });
-        ensure!(!failure && worlds == self.tiles.len() && self.status.tiles == worlds, "standing canopy source picture is preparing");
+        ensure!(!source_failed,"standing Source preparation failed; current picture kept");
+        if failure||worlds!=self.tiles.len()||self.status.tiles!=worlds{return Ok(false);}
         ensure!(self.status.rebuilds < u64::MAX, "standing rebuild counter");
         ensure!(packed_count(self.status.trees, self.status.kinds[3], detail, canopy)? <= MAX_PACKED, "standing complete visible instance capacity");
-        Ok(())
+        Ok(true)
     }
     pub fn prepare(
         &mut self,
@@ -447,10 +457,8 @@ mod tests {
     }
     #[test]
     fn actual_standing_lod_reuse_and_weak_retirement() -> Result<()> {
-        let files = Files(
-            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../public/data/ujezd_now"),
-        );
+        let files = Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(std::path::PathBuf::from).unwrap_or_else(||
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
         let index = Arc::new(MapIndex::decode(&std::fs::read(
             files.0.join("index.json"),
         )?)?);
@@ -533,6 +541,31 @@ mod tests {
         assert!(packed_count(MAX_PACKED/2+1,0,false,true)?>MAX_PACKED);
         for kind in 0..10{assert_eq!(super::super::casts_shadow(kind,false),kind<6);assert_eq!(super::super::casts_shadow(kind,true),kind<6||kind==8);}
         assert_eq!(Arc::strong_count(&world),owners,"quality keeps no World pins");
+        // A whole-preset roof/ground replacement has a new authentic World Arc
+        // even with the same Source trees. The scalar guard correctly waits;
+        // the transaction must run this same producer before publishing rows.
+        let replacement=ready(TileBytes::fetch(&files,&world.index,TileId(2,1)))?
+            .with_standing_request(sop_world::standing_trees::Request::Requested)
+            .build_with_sources_and_coverage_and_bins_and_physics(world.index.clone(),None,&[],None,false,||false)?.world;
+        assert!(!Arc::ptr_eq(&world,&replacement));
+        let replacement_weak=Arc::downgrade(&replacement);
+        let accepted=frame.status.packed;
+        assert!(!frame.canopy_ready(false,input.detail,&mut |v|v(&replacement))?);
+        assert!(frame.check_canopy(false,input.detail,&mut |v|v(&replacement)).is_err());
+        assert_eq!(frame.status.packed,accepted,"pending never publishes phantom rows");
+        input.canopy=false;input.wood_detail=0.75;
+        assert!(frame.prepare(input,&mut |v|v(&replacement))?);
+        assert!(frame.canopy_ready(input.canopy,input.detail,&mut |v|v(&replacement))?);
+        assert_eq!(frame.status.trees,count);assert_eq!(frame.status.kinds,kinds);
+        assert_eq!(frame.status.wood_detail,0.75);
+        // Cancellation/rollback restores the accepted recipe BEFORE unfreezing.
+        input.canopy=true;input.wood_detail=1.;
+        assert!(!frame.canopy_ready(input.canopy,input.detail,&mut |v|v(&world))?);
+        assert!(frame.prepare(input,&mut |v|v(&world))?);
+        assert!(frame.canopy_ready(input.canopy,input.detail,&mut |v|v(&world))?);
+        assert_eq!(frame.status.trees,count);assert_eq!(frame.status.kinds,kinds);
+        drop(replacement);assert!(replacement_weak.upgrade().is_none());
+        assert_eq!(Arc::strong_count(&world),owners,"replacement/rollback retain only weak picture identity");
         drop(world);
         assert!(weak.upgrade().is_none());
         assert!(frame.prepare(input, &mut |_| {})?);
