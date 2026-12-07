@@ -1,5 +1,52 @@
 # Rust engine port: remaining-stage ledger
 
+## R181 whole bridge startup works; R182 owns reset, crossing and Bus bootstrap
+
+Wholea1d0dba1b combines complete52_66 geometry, exact parked-stop publication,
+shared bridge startup and cold Bus Graph/Cache ownership. Remaining-configuration
+strict passes52.689s and the one Native unit graph340.364s. The new ownership
+case initially fails fixture setup: FigureKit preparation omitted production's
+prepare_actions VAT step. Test-only14e03d511 (integrated as05b40b518) corrects
+that path; the worker's actual case passes1/0 in0.10s. Its isolated cold dependency
+build costs799.009s. The original failed receipt remains failed; no second Main
+unit graph is built. Normal production source staysa1d0 for this candidate.
+
+The production-only continuation R181P passes165.243s Native and184.666s Wasm,
+freezing Native624c505a/rawWasm7ea9c15d/hosted3a36eec1 and preparing exact QA.
+Native1796650464121-7744 runs244.326s: ordinary parked entry, reverse egress,
+actual road target, owned TPV/Eye/overhead and GPU recovery proceed. Reset reaches
+epoch3, then generic exact retirement fails ForeignSource before first R2 import.
+Wholeaddca1a18 is integrated: typed parking retirement authenticates map/epoch,
+genuine issuer/live Source order and true road-body absence before mutation.
+Fresh or exact unconsumed stopped-import states qualify; generic retirement stays
+strict. Real lease red/green, rejection, Source order and refund proof pass;
+Native61.258s/Wasm47.038s/no-Physics39.631s strict checks pass. Full reset/menu/
+fresh restore remains the next affected Native device gate.
+
+Browser1796651076890-23412 now passes actual bridge player/Original/starter
+startup, ordinary Hatch entry and genuine pedestrian horn reaction. Its37.184s
+route fails recovery at[87.03463,-23.40054] after213 solved world impacts; jobs,
+required pages and GPU have no hold. The actual2_2 CPU contact probe finds level0
+quay parapet triangles near the real bumper, extending through the level1 deck.
+The owner checks Source crossing/wall semantics before a geometry or control fix.
+The observer's setup-refusal label alone does not classify the underlying cause.
+
+Independent full176 browser1796651594467-31376 times out in cold preparation.
+Actual Graph is now30670801B with24 metadata rows; SourceJob is idle and real
+CPU/Queue credit is ready. Canonical153 is decoded but not uploaded. The Bus owner
+finds an adopted-picture readiness predicate vacuously true before first adoption,
+blocking the pending constructor's upload. Its narrow correction retains the
+nonempty live decoded Pool and genuine model/Queue ACK gates. No blind timeout,
+budget increase or population/route cut is accepted.
+
+The same immutable city producer completes9500 Source tiles through88_35,
+next88_36. Continuations stop on Native ownership priority with no producer refusal;
+interrupted final rows are excluded and input/tool/order identities are retained.
+Main collects complete reset, real bridge-contact and Bus bootstrap corrections
+for R182, reusing unchanged proof and batching production/device work. Practical
+reply projection is checkpointed behind the actual bridge blocker. All failed
+receipts, frozen artifacts and remaining feature/platform/browser scope stay.
+
 ## R180 reset advances; R181 collects complete bridge, parking and Graph fixes
 
 Source26c04f3e0 builds and freezes as Nativea5497b98 and hostedWasm79a09955.
