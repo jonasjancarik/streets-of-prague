@@ -17,13 +17,21 @@ required pages and the settled minimap. Import then fails256.733s while preparin
 a second City against the nearly full published Graph. Its owner is connecting
 a separately Cache-paid candidate Graph and phase-safe collider cooking; each
 City keeps its32MiB Graph limit and the overall768MiB Cache remains unchanged.
-The complete save/import return is pending; this is not browser lifecycle success.
+Whole7d2995cc6 is integrated with fresh-budget signals, exact-order road replay,
+Metro old-loan retention and named census, and synchronous candidate cooking that
+restores the complete Scene charge before install. Seven CPU cases and actual
+2_3 Source/Cook pass; final Wasm strict15.004s passes. Captured-state proof keeps
+31608127B escaping World/cook below33203552B unborrowed credit. This is not yet
+full browser constructor or lifecycle success; those follow in the combined batch.
 
 Full176 first passes cold actor/caption admission, then fails a missing QA Praha
 path. Script-only7e300df63 fixes the canonical data override with both-area CPU
 preflights. Frozen reuse1796659947142-33524 then stops after21.140s at the genuine
 linked-bus-start setup assertion. The observer owner is correcting actual setup;
-no Rust rebuild is needed for that correction. QA restores, Root source and all
+wholee8abd8613 is integrated as8f83dad30. Actual Source projection/street placement
+predicts a genuine foot spawn1.49m from the same existing platform, correcting
+the old268.41m error; explicit starts remain supported. No Rust rebuild is needed
+for that correction. QA restores, Root source and all
 frozen package hashes remain unchanged. Both failed receipts stay failed.
 
 Actual Linux ELF35cbf03f executes help/build identity successfully; notices cover
