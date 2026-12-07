@@ -16,9 +16,11 @@ and `scripts/rust.ps1` behavior remain separate and unchanged by the host CLI.
 ## Actual host preparation and explicit build boundary
 
 Use a full, clean chosen checkout; keep the user's working checkout intact.
-Plan refuses sparse/dirty/hidden/link source inputs, an existing target, implicit
+Plan refuses sparse/dirty/hidden/linked build inputs, an existing target, implicit
 Cargo configuration and conflicting inherited build/compiler/linker flags.
-Do not silently clear those flags in a wrapper. The fresh target must be outside
+The exact tracked instruction-only `.claude/skills` alias is authenticated and
+reported under the shared [source policy](rust-native-build-identity.md); other
+links and submodules remain refused. Do not silently clear flags in a wrapper. The fresh target must be outside
 the checkout, tool homes and any mutable `rust/target`.
 
 Prepare (outside this recipe) the exact Rust version in `rust/rust-toolchain.toml`,
