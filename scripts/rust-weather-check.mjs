@@ -1,5 +1,6 @@
 // Ordinary fixed weather through the actual pause row, never field injection.
 import assert from'node:assert/strict';
+import{pathToFileURL}from'node:url';
 import{setTimeout as sleep}from'node:timers/promises';
 const frozen=s=>({game:s.game,progress:s.progress,time:s.weather_fx.time});
 const indices={auto:0,clear:1,cloudy:2,rain:3,storm:4,mist:5,snow:6};
@@ -37,6 +38,38 @@ export async function checkWeather({call,step,shot,mark,recreate}){
  mark('actual-fixed-rain-snow',s);return{pictures,weather_gain_before:gainBefore,weather_gain_after:weatherGain,source_clock_mutated_by_controls:false,source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,audio_output_measured:false,visual_review_required:true,precision_parity_claim:false,performance_qualified:false};
 }
 
+// Flash is the actual Source hemi-light event; Source has no bolt geometry.
+const flashState=s=>{const{view,paused,...game}=s.game;return{game,progress:s.progress,time:s.weather_fx.time,conditions:s.weather_fx.conditions,scene_steps:s.physics?.scene?.steps};};
+function newFlash(s,baseline){const c=s.progress.weather.conditions;assert(Number.isSafeInteger(c.strikes)&&c.strikes>=baseline&&Number.isFinite(c.flash)&&c.flash>=0&&c.flash<=1,'actual finite Source lightning event');assert.deepEqual(s.weather_fx.conditions,c,'weather picture/event owner differs');return c.strikes>baseline&&c.flash>=.15;}
+export async function observeLightning({call,step,shot,mark,recreate}){
+ let s=await call({op:'status'});assert(!s.game.paused,'lightning observes the ordinary running storm');
+ const baseline=s.progress.weather.conditions.strikes;let sampled=0;
+ // A12-tick sample spans only.2s, shorter than Source's.7s flicker. This
+ // finite120s storm window observes a genuine ambient strike, never injects one.
+ while(!newFlash(s,baseline)&&sampled<7200){s=await step({},12);sampled+=12;}
+ assert(newFlash(s,baseline),'no genuine Source flash in bounded storm window');
+ const event={strikes:s.progress.weather.conditions.strikes,flash:s.progress.weather.conditions.flash,clock:s.progress.clock,elapsed:s.game.elapsed,sampled_steps:sampled};
+ const held=structuredClone(flashState(s)),pictures=[];let paused=false;
+ mark('actual-source-lightning-event',s);
+ try{
+  s=await call({op:'pause',value:true});paused=true;assert(s.game.paused);assert.deepEqual(flashState(s),held,'pausing changed the actual flash event');
+  for(const view of ['third','eye','overhead']){
+   const p=await shot('weather-storm-'+view,view);assert(p.game.paused);assert.deepEqual(flashState(p),held,'paused lightning picture advanced actors/weather/strikes');
+   assert(p.weather_fx.conditions.flash>=.15);pictures.push(weatherCapture(p,'storm',view));
+  }
+  if(recreate){
+   const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await recreate();assert.equal(s.graphics.generation,generation+1);assert(s.game.paused);assert.deepEqual(flashState(s),held,'recovery changed the actual paused flash');
+   const p=await shot('weather-storm-recreated','third');assert.deepEqual(flashState(p),held);pictures.push(weatherCapture(p,'storm','third'));
+  }
+  mark('actual-source-lightning-paused-pictures',await call({op:'status'}));
+ }finally{if(paused)await call({op:'pause',value:false});}
+ let decay=0;s=await call({op:'status'});
+ while(s.progress.weather.conditions.flash>0&&decay<720){s=await step({},12);decay+=12;}
+ assert.equal(s.progress.weather.conditions.flash,0,'Source flash did not decay after ordinary resume');assert(s.progress.weather.conditions.strikes>=event.strikes);
+ mark('actual-source-lightning-resumed-decay',s);
+ return{pictures,event,paused_state_preserved:true,resumed_decay_steps:decay,lightning_picture_qualified:true,visual_review_required:true,thunder:{live_delivery:s.audio?.weather??null,audio_output_measured:false,scope:'Current practical is muted; existing Weather DSP source-fixture timing/mute/epoch proof is separate. No live audible-output claim.'}};
+}
+
 // Reuses the accepted ordinary selector/capture/lifecycle. Rain and Snow receipts
 // remain separate; this adds only the previously unavailable modes.
 export async function checkRemainingWeather({call,step,shot,mark,recreate,live=false}){
@@ -65,10 +98,28 @@ export async function checkRemainingWeather({call,step,shot,mark,recreate,live=f
  assert.equal(s.progress.weather.kind,'cloudy','Source automatic mist becomes cloudy');mark('actual-automatic-weather',s);
  s=await selectWeather({call,step,shot},'storm');
  for(let n=0;n<120;n++)s=await step({},60);assert(s.progress.weather.conditions.storm>.9&&s.progress.weather.conditions.rain>.9);
- const strikes=s.progress.weather.conditions.strikes;
- await call({op:'view',view:'eye'});await waitWeather({call},'storm');
- for(const view of ['third','eye','overhead']){const p=await shot('weather-storm-'+view,view);pictures.push(weatherCapture(p,'storm',view));}
- if(recreate){s=await call({op:'status'});const held=frozen(s),generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await recreate();assert.equal(s.graphics.generation,generation+1);assert.deepEqual(frozen(s),held,'recovery changed actual weather');pictures.push(weatherCapture(await shot('weather-storm-recreated','third'),'storm','third'));}
+ const lightning=await observeLightning({call,step,shot,mark,recreate});pictures.push(...lightning.pictures);
  s=await call({op:'status'});mark('actual-storm-mist-automatic',s);
- return{pictures,live_report:liveReport,weather_gain_after:s.audio_preferences.volumes[6],source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,storm_strikes_observed:strikes,lightning_picture_qualified:false,audio_output_measured:false,visual_review_required:true,performance_qualified:false};
+ return{pictures,live_report:liveReport,weather_gain_after:s.audio_preferences.volumes[6],source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,storm_strikes_observed:s.progress.weather.conditions.strikes,lightning,lightning_picture_qualified:lightning.lightning_picture_qualified,audio_output_measured:false,visual_review_required:true,performance_qualified:false};
 }
+
+// CPU observer-port check only: no game, actor placement or weather RNG injection.
+export async function selfTest(){
+ const fixture=()=>{
+  const conditions={storm:1,rain:1,snow:0,mist:0,flash:0,strikes:3};
+  const s={game:{view:'eye',paused:false,elapsed:10,walker:{x:1,y:2}},progress:{clock:43200,weather:{kind:'storm',fixed:true,conditions}},physics:{scene:{steps:4}},graphics:{generation:1},audio:{weather:{last:null}},weather_fx:{ready:true,fixed:true,kind:'storm',time:10,conditions,gpu_buffer_bytes:368240,gpu_texture_bytes:5184,pending:false,cover:[0,0,0,1]}};
+  let samples=0;const copy=()=>structuredClone(s),ports={};
+  ports.call=async c=>{if(c.op==='pause')s.game.paused=c.value;else if(c.op==='gpu_destroy')s.graphics.ready=false;else assert.equal(c.op,'status');return copy();};
+  ports.step=async(_,count)=>{if(!s.game.paused){samples++;s.game.elapsed+=count/60;s.progress.clock+=count/60;s.physics.scene.steps+=count;s.weather_fx.time+=count/60;if(samples===2){conditions.strikes++;conditions.flash=.85;}else if(samples>2)conditions.flash=0;}return copy();};
+  ports.shot=async(_,view)=>{s.game.view=view;await ports.step({},24);return{...copy(),camera:{},capture_draw:{rain_draws:1,rain_instances:view==='overhead'?13000:3500,snow_draws:0,snow_instances:0,mist_draws:0,mist_sheets:0}};};
+  ports.recreate=async()=>{s.graphics.generation++;s.graphics.ready=true;return copy();};ports.mark=()=>{};return{s,ports};
+ };
+ const {s,ports}=fixture();assert(!newFlash(s,3));
+ const receipt=await observeLightning(ports);assert.equal(receipt.event.strikes,4);assert.equal(receipt.event.sampled_steps,24);assert.equal(receipt.resumed_decay_steps,12);assert.equal(receipt.pictures.length,4);assert(!s.game.paused);assert.equal(receipt.thunder.audio_output_measured,false);
+ const a=fixture().s,b=structuredClone(a);b.game.view='overhead';b.game.paused=true;assert.deepEqual(flashState(a),flashState(b));b.game.walker.x+=.01;assert.notDeepEqual(flashState(a),flashState(b));
+ const mismatch=fixture().s;mismatch.weather_fx.conditions={...mismatch.weather_fx.conditions,flash:1};assert.throws(()=>newFlash(mismatch,3),/owner differs/);
+ const stale=fixture().s;stale.progress.weather.conditions.flash=.85;assert(!newFlash(stale,3),'old flash is not a new strike');
+ const bad=fixture();const call=bad.ports.call;bad.ports.call=async c=>{const value=await call(c);if(c.op==='pause'&&c.value)value.game.walker.x+=1;return value;};await assert.rejects(observeLightning(bad.ports),/pausing changed/);
+ console.log('PASS actual-flash observer freshness,12-tick sampling,pause/view-only invariants,recovery,decay and muted-audio scope; CPU port fixture only.');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href&&process.argv.includes('--self-test'))await selfTest();
