@@ -1,5 +1,45 @@
 # Rust engine port: remaining-stage ledger
 
+## R176 ordinary entry and546m browser progress; actual admissions next
+
+Both outputs pass all five combined gates on4b50654c7: Nativee45505f8,
+rawWasm452059fe/hosted5e888697. The short full HDR/Glow control passes45.57s.
+It finds3866 nonfinite primary Eye pixels, first[17,0], spread to every Glow
+pixel; TPV has none. Actual roof triangle9037 has valid normals but its close
+absolute-world f32 derivatives collapse. Whole producer correctionacc53d7ed is
+integrated: all eight car wear paths use their existing oriented world normal
+only for a zero/nonfinite geometric derivative. Actual-quad, complete WGSL/GLES,
+Native/default/Wasm checks pass. Matching device correction remains open.
+
+The authentic initialFoot/nearest-real-door observer is integrated at6e1634f76.
+It removes the unrelated Original boarding prelude and proves the real estate
+3488/front door2 at0.574m with actual surface/body clearance. Frozene45505f8 now
+performs normal E entry, cancellation/remount and1.04575m Rapier reverse movement;
+its sole same-ID body is Seated/controlled. It then fails actual readiness at
+4.05sim seconds. No trunk error remains. The aggregate air label actually hides
+a sealed Police response birth needing Source53_61 generation72: candidate
+CPU22187659B is ready, required GPU399986764B exceeds adjusted393664988B.
+The physics owner handles real consumer/Queue/current-candidate admission.
+Full driving/save/return lifecycle remains failed. Receipt1796634338010-4824
+and the former walk-wall failures are preserved.
+
+The first browser route passes the old Graph failure, then its observer mistakes
+four earlier radio failures for a new generation15 failure. Isolated2fb39a886
+authenticates current owner/context/page/generation and counter deltas. One
+reuse-wrapper attempt omitted canonical map environment (preserved setup failure);
+the corrected same-Wasm route passes radio and drives546.863970m/148.3sim seconds,
+beyond the former489m boundary. It then holds actual ColdGround:318767104B needed,
+305060484B headroom,13706620B short. Seven wanted donors total12993078B, so dropping
+them cannot solve the deficit and is forbidden. No job/borrowed-shape/GPU wait
+or console error is inferred. Codex ground_cold owns a complete same-producer
+support-World/phase correction in the existing idle leaf slot. The prior
+resident/donor fix remains valid bounded work, not whole-route acceptance.
+
+Frozen failures and explicit observer/package provenance are under
+`.codex-attachments/r176-playable-batch/`; QA source/package is restored after
+each declared two-file observer overlay. The next candidate collects compatible
+complete admission/producer fixes; scheduled Bus remains required and owned.
+
 ## R176 complete compatible returns integrated, 7 December
 
 One candidate combines the lossless contact bank, complete47_60 dense-tile
