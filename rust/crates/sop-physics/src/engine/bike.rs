@@ -140,6 +140,7 @@ impl Bike {
         let tires = super::tires::Tires::new_count(&tuning, 2)?;
         let vehicle =
             RaycastVehicle::insert(&mut backend.world, &config).map_err(|_| Error::Invalid)?;
+        backend.world.colliders[vehicle.collider_handle()].user_data=super::bridge_opening::SOURCE_ORIGIN;
         let b = &mut backend.world.bodies[vehicle.chassis_handle()];
         let omega = Vector::new(0., car.w, 0.);
         b.set_linvel(
@@ -205,12 +206,23 @@ impl Bike {
     pub fn take_landing(&mut self) -> Option<sop_core::physical::Landing> {
         self.landing.take()
     }
+    #[cfg(test)]
     pub fn update(
         &mut self,
         backend: &mut Backend,
         controls: Option<Controls>,
         tires: super::tires::Targets,
         source_tip: Option<i8>,
+    ) -> Result<(), Error> {
+        self.update_with_sources(backend,controls,tires,source_tip,&[])
+    }
+    pub fn update_with_sources(
+        &mut self,
+        backend: &mut Backend,
+        controls: Option<Controls>,
+        tires: super::tires::Targets,
+        source_tip: Option<i8>,
+        chunks:&[super::Chunk],
     ) -> Result<(), Error> {
         if source_tip.is_some_and(|s| s != -1 && s != 1) {
             return Err(Error::Invalid);
@@ -277,8 +289,11 @@ impl Bike {
                 0.,
             ],
         };
+        let origin=super::bridge_opening::origin(backend,self.body());
+        let bounds=self.vehicle.source_ray_bounds(&backend.world);
+        let hooks=super::bridge_opening::Hooks{chunks};
         self.vehicle
-            .update_before_step(&mut backend.world, FIXED_DT, &command)
+            .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
         self.pedaling = controls.is_some() && gas > 0.;
         self.landing = None;

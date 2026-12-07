@@ -1,6 +1,7 @@
 //! Bounded Stage 2 CPU world: immutable terrain, source polygons and a 0.5m collision raster.
 pub mod roof_projection;
 pub mod weather_projection;
+mod bridge_opening;
 use crate::{HeightGrid, MapIndex, Mesh, TileMetadata};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -1483,7 +1484,15 @@ impl World {
                 |x, y, ux, uy| self.door_height(&doors, x, y, ux, uy),
                 &mut source,
             )?;
-            let parapets = crate::steps::parapets_with_source(&edges, &mut source)?;
+            let parapets = crate::steps::parapets_with_source(&edges, &mut |t| {
+                if let Some(c)=capture.as_deref_mut(){
+                    let mut work=0;
+                    let covered=self.bridge_parapet_mask(t,&mut work);
+                    c.cold_source_work(work)?;
+                    c.triangle(crate::physics_source::Kind::StepWall,if covered{crate::physics_source::Provenance::BridgeGroundParapet}else{crate::physics_source::Provenance::StepWall},0,crate::physics_source::Role::Solid,t)?;
+                }
+                Ok(())
+            })?;
             self.step_triangles += (walls.faces.vertices.len() + parapets.vertices.len()) / 3;
             crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
                 [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.]

@@ -50,6 +50,9 @@ pub enum Provenance {
     RoadDrape,
     Kerb,
     StepWall,
+    /// Original ground-parapet faces wholly within an actual positive bridge mask.
+    /// They remain Solid; the sole Scene applies Source height-specific openings.
+    BridgeGroundParapet,
     SurveyedStair,
     PristineIpr,
     PassageLining,
@@ -69,7 +72,7 @@ impl Provenance {
             Self::TerrainTin | Self::TerrainLattice => Kind::Terrain,
             Self::RoadDrape => Kind::Road,
             Self::Kerb => Kind::Kerb,
-            Self::StepWall => Kind::StepWall,
+            Self::StepWall | Self::BridgeGroundParapet => Kind::StepWall,
             Self::SurveyedStair => Kind::SurveyedStair,
             Self::PristineIpr | Self::PassageLining | Self::Landmark | Self::OsmBuilding => Kind::Building,
             Self::Barrier => Kind::Barrier,
@@ -473,6 +476,9 @@ impl<'a> Collector<'a> {
         }
         *owned = *owned - old + bytes;
         Ok(())
+    }
+    pub(crate) fn cold_source_work(&mut self, work: usize) -> Result<()> {
+        let result=self.take(work); self.reject(result)
     }
     pub fn triangle(
         &mut self,

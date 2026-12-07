@@ -461,6 +461,7 @@ impl Proxies {
                     ColliderBuilder::cylinder(half_height,radius).translation(Vector::new(0.,offset,0.))
                         .sensor(true).mass(0.).collision_groups(InteractionGroups::none()),
             }
+            .user_data(if matches!(s.key,Key::Car(_)|Key::Person(_)|Key::ExternalPerson(_)|Key::Walker){super::bridge_opening::SOURCE_ORIGIN}else{0})
             .friction(0.)
             .friction_combine_rule(CoefficientCombineRule::Min)
             .restitution(0.25);

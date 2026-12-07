@@ -3,6 +3,7 @@
 //! Logical saves and GPU/device recovery do not serialize/recreate this owner.
 pub mod actors;
 mod backend;
+mod bridge_opening;
 mod heap;
 mod cook;
 pub mod hatch;

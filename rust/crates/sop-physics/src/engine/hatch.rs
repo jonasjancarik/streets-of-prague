@@ -184,6 +184,7 @@ impl Hatch {
         };
         let vehicle =
             RaycastVehicle::insert(&mut backend.world, &config).map_err(|_| Error::Invalid)?;
+        backend.world.colliders[vehicle.collider_handle()].user_data=super::bridge_opening::SOURCE_ORIGIN;
         let body = &mut backend.world.bodies[vehicle.chassis_handle()];
         let omega = Vector::new(0., car.w, 0.);
         // Car velocities describe its model origin. Rapier linvel belongs to COM.
@@ -270,6 +271,7 @@ impl Hatch {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn update(
         &mut self,
         backend: &mut Backend,
@@ -277,7 +279,18 @@ impl Hatch {
         tires: super::tires::Targets,
         source:&Car,
     ) -> Result<(), Error> {
+        self.update_with_sources(backend,controls,tires,source,&[])
+    }
+    pub(super) fn update_with_sources(
+        &mut self,
+        backend: &mut Backend,
+        controls: Option<Controls>,
+        tires: super::tires::Targets,
+        source:&Car,
+        chunks:&[super::Chunk],
+    ) -> Result<(), Error> {
         Self::validate_controls(controls)?;
+        backend.world.colliders[self.collider()].user_data=super::bridge_opening::source_origin_tag(self.reference_up);
         let damage=super::wheel_damage::Cache::preview(self.wheel_damage,source)?;
         if self.tires.apply(self.vehicle.controller_mut(), tires)? {
             backend.world.wake_up(self.body(), true);
@@ -373,8 +386,11 @@ impl Hatch {
                     * FIXED_DT
             }),
         };
+        let origin=self.source_reference(backend).to_array();
+        let bounds=self.vehicle.source_ray_bounds(&backend.world);
+        let hooks=super::bridge_opening::Hooks{chunks};
         self.vehicle
-            .update_before_step(&mut backend.world, FIXED_DT, &command)
+            .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
         super::wheel_damage::scrub(&mut self.vehicle,&mut backend.world,damage.wheels,self.mass,if self.spec.drive==Drive::Fwd{0.6}else if self.spec.drive==Drive::Rwd{0.51}else{0.55})?;
         self.wheel_damage=Some(damage);

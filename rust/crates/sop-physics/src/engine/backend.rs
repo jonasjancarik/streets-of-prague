@@ -130,8 +130,11 @@ impl Backend {
         self.world.bodies[prop.body].set_body_type(RigidBodyType::Dynamic, true);
     }
     pub fn step(&mut self) {
+        self.step_with_sources(&[]);
+    }
+    pub(super) fn step_with_sources(&mut self,chunks:&[super::Chunk]) {
         self.source_changed();
-        self.world.step_with_events(&super::trunks::root_proxy::Hooks,&());
+        self.world.step_with_events(&super::bridge_opening::Hooks{chunks},&());
     }
     pub fn pose(&self, prop: Body) -> ([f64; 3], [f64; 4]) {
         let body = &self.world.bodies[prop.body];

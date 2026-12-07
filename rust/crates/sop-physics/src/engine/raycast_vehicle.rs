@@ -494,6 +494,23 @@ impl RaycastVehicle {
         dt: f64,
         command: &VehicleCommand,
     ) -> Result<(), VehicleError> {
+        self.update_before_step_filtered(world,dt,command,&support_collider)
+    }
+    /// Same four/two ray segments Rapier is about to cast, in map x/north.
+    pub(super) fn source_ray_bounds(&self,world:&PhysicsWorld)->[f64;4]{
+        let pose=world.bodies[self.chassis].position();
+        let mut b=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];
+        for w in self.controller.wheels().iter().take(self.wheel_count as usize){
+            let a=*pose*w.chassis_connection_point_cs;
+            let end=a+pose.rotation*w.direction_cs*(w.suspension_rest_length+w.radius);
+            for p in [a,end]{b[0]=b[0].min(p.x);b[1]=b[1].min(-p.z);b[2]=b[2].max(p.x);b[3]=b[3].max(-p.z);}
+        }
+        b
+    }
+    pub(super) fn update_before_step_filtered(
+        &mut self,world:&mut PhysicsWorld,dt:f64,command:&VehicleCommand,
+        support:&impl Fn(ColliderHandle,&rapier3d_f64::geometry::Collider)->bool,
+    )->Result<(),VehicleError>{
         validate_dt(world, dt)?;
         command.validate()?;
         self.check_live(world)?;
@@ -532,7 +549,7 @@ impl RaycastVehicle {
             }
         }
 
-        let filter = QueryFilter::default().exclude_rigid_body(self.chassis).predicate(&support_collider);
+        let filter = QueryFilter::default().exclude_rigid_body(self.chassis).predicate(support);
         let queries = world.broad_phase.as_query_pipeline_mut(
             world.narrow_phase.query_dispatcher(),
             &mut world.bodies,

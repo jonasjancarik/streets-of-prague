@@ -170,11 +170,21 @@ impl Riders {
         for p in input.iter().flatten(){let id=p.vehicle.id();let rider=self.slots.iter_mut().flatten().find(|r|r.id==id).ok_or(Error::ForeignSource)?;rider.bike.sync_source_mass(backend,&p.vehicle.car,epoch,id)?;}
         Ok(())
     }
+    #[cfg(test)]
     pub fn update(
         &mut self,
         backend: &mut Backend,
         input: &mut Inputs<'_>,
         road: sop_core::vehicle::RoadConditions,
+    ) -> Result<(), Error> {
+        self.update_with_sources(backend,input,road,&[])
+    }
+    pub fn update_with_sources(
+        &mut self,
+        backend: &mut Backend,
+        input: &mut Inputs<'_>,
+        road: sop_core::vehicle::RoadConditions,
+        chunks:&[super::Chunk],
     ) -> Result<(), Error> {
         for r in self.slots.iter_mut().flatten() {
             let p = input
@@ -190,6 +200,7 @@ impl Riders {
                 ctl,
                 tires,
                 &p.vehicle.car,
+                chunks,
             )?;
         }
         Ok(())

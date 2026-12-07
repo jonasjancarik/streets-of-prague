@@ -880,7 +880,7 @@ impl Scene {
             r.proxies.before(&mut self.backend, input)?;
             let before=original.as_ref().map(|(car,_)|[car.x,car.y]);
             let peer_before = owned.as_ref().map(|(_, c, _)| [c.x, c.y]);
-            if let Some(h)=r.hatch.as_mut(){h.update(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap(),original.as_ref().unwrap().0).map_err(|e|e.at("Hatch wheel update"))?;}
+            if let Some(h)=r.hatch.as_mut(){h.update_with_sources(&mut self.backend,original.as_ref().unwrap().1,tires.unwrap(),original.as_ref().unwrap().0,&self.chunks).map_err(|e|e.at("Hatch wheel update"))?;}
             if let Some((_,source,_))=owned.as_mut(){r.owned.as_mut().unwrap().hatch.commit_import(&self.backend,source)?;}
             if let Some((_, source, ctl)) = owned.as_ref() {
                 r.owned.as_mut().unwrap().hatch.update(
@@ -888,9 +888,10 @@ impl Scene {
                     *ctl,
                     other_tires.unwrap(),
                     source,
+                    &self.chunks,
                 )?;
             }
-            r.riders.update(&mut self.backend,ridden,road)?;
+            r.riders.update_with_sources(&mut self.backend,ridden,road,&self.chunks)?;
             if let(Some((car,_)),Some(body))=(original.as_mut(),chassis){self.shatter_shelters_body(car,None,body)?;}
             if let(Some((id,car,_)),Some(body))=(owned.as_mut(),peer){self.shatter_shelters_body(car,Some(*id),body)?;}
             for p in ridden.iter_mut().flatten(){let id=p.vehicle.id();let body=r.riders.bodies().find(|(actual,_)|*actual==id).ok_or(Error::ForeignSource)?.1;self.shatter_shelters_body(&mut p.vehicle.car,Some(id),body)?;}
@@ -934,7 +935,7 @@ impl Scene {
                     if let Some(row)=prop.row {self.knocks.push(Knock{row,speed,point,normal});}
                 }
             }
-            self.backend.step();
+            self.backend.step_with_sources(&self.chunks);
             r.proxies.restore_frozen_trams(&mut self.backend)?;
             self.steps += 1;
             if !self.backend.finite() {

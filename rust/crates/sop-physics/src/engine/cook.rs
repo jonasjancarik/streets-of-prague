@@ -306,12 +306,16 @@ impl Cooked {
             // Preserve degenerates for the actual shape builder; errors refuse
             // the candidate instead of silently rewriting source geometry.
             let [e, n, h] = layer.origin();
-            let collider = ColliderBuilder::trimesh(vertices, triangles)
+            let mut collider = ColliderBuilder::trimesh(vertices, triangles)
                 .map_err(|_| CookError::Shape)?
                 .translation(Vector::new(e, h, -n))
                 .friction(0.7)
                 .restitution(0.25)
                 .build();
+            if layer.provenance()==sop_world::physics_source::Provenance::BridgeGroundParapet {
+                collider.user_data=super::bridge_opening::parapet_tag(source.tile());
+                collider.set_active_hooks(rapier3d_f64::prelude::ActiveHooks::MODIFY_SOLVER_CONTACTS);
+            }
             // Static Source shapes are immutable after construction. Pinned
             // Parry reports every owned Vec capacity (including its BVH), not
             // allocator/RSS usage. The old48V+256T invoice remains the cold

@@ -135,10 +135,11 @@ impl Controller {
         ctl: Option<Controls>,
         t: Targets,
         source: &Car,
+        chunks:&[super::Chunk],
     ) -> Result<(), Error> {
         match self {
-            Self::FourWheel(v) => v.update(b,ctl,t,source),
-            Self::Bike(v) => v.update(b, ctl, t, source.two_wheel().and_then(|s| s.tipped)),
+            Self::FourWheel(v) => v.update_with_sources(b,ctl,t,source,chunks),
+            Self::Bike(v) => v.update_with_sources(b, ctl, t, source.two_wheel().and_then(|s| s.tipped),chunks),
         }
     }
     pub fn publish(&mut self, b: &Backend, epoch: u64, c: &mut Car) -> Result<(), Error> {
