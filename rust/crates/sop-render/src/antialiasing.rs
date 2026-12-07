@@ -14,6 +14,8 @@ pub(crate) mod visit;
 pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transaction::{Candidate, Invoice};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use transaction::Configuration;
 /// Existing complete Source vectors: eight mapped-fence designs and eight
 /// tram-surface kinds with their normal/top-only variants. Their constructors
 /// reserve/check exactly these capacities before creating any pipeline.

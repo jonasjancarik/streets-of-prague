@@ -13,12 +13,23 @@ struct Row {
     old: wgpu::RenderPipeline,
     new: wgpu::RenderPipeline,
 }
+#[derive(Clone,Copy)]
+pub(crate) struct Configuration {
+    pub choice: Choice,
+    pub extent: SourceExtent,
+    pub soft: bool,
+    pub post: bool,
+    pub ambient: bool,
+}
 pub struct Candidate {
     owner: Arc<()>,
     scene: Arc<()>,
     generation: u64,
     from: u32,
     to: u32,
+    from_soft: bool,
+    soft: bool,
+    probe: Option<crate::car_probe::FilterPipelines>,
     rows: Vec<Row>,
     volume_key: Option<wgpu::RenderPipeline>,
     post_key: Option<Arc<()>>,
@@ -30,6 +41,9 @@ pub struct Candidate {
     target: ReadySourceTarget,
 }
 impl Candidate {
+    pub fn retained_auxiliary_gpu_bytes(&self)->Result<usize>{
+        crate::manual_quality::auxiliary_quote(self.to,self.post.is_some(),self.post.as_ref().is_some_and(|p|p.ambient_ready()),self.river.is_some())
+    }
     pub fn target(&self) -> &ReadySourceTarget {
         &self.target
     }
@@ -50,12 +64,17 @@ impl Renderer {
         self.source_scene().map(|s| s.sample_count())
     }
     pub fn antialiasing_invoice(&self, choice: Choice, extent: SourceExtent) -> Result<Invoice> {
+        self.quality_antialiasing_invoice(Configuration{choice,extent,soft:self.shadow_quality().soft,post:self.source_post_ready(),ambient:self.source_post_ambient_ready()})
+    }
+    pub(crate) fn quality_antialiasing_invoice(&self, configuration:Configuration) -> Result<Invoice> {
+        let Configuration{choice,extent,soft,post,ambient}=configuration;
         let current = self
             .source_scene()
             .context("antialiasing needs installed Source scene")?;
         self.check_source_owner(current)?;
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
+        crate::shadow_quality::validate_filter_backend(self.device.adapter_info().backend, soft)?;
         let samples = choice.physical_samples();
         crate::source_scene::validate_multisample_formats(
             self.adapter
@@ -84,7 +103,7 @@ impl Renderer {
             valid,
             "installed Source family sample mismatch; previous kept"
         );
-        let post = self.source_post.is_some();
+        let post = self.source_post.is_some() || post || ambient;
         if post || self.local_mist_ready() {
             ensure!(
                 self.adapter
@@ -94,7 +113,7 @@ impl Renderer {
                 "Source AA depth readers require genuine sampled depth"
             );
         }
-        let ambient = self.source_post_ambient_ready();
+        let ambient = ambient || self.source_post_ambient_ready();
         let mut cpu =
             size_of::<Candidate>() + slots * size_of::<Row>() + super::pipeline::SCRATCH_BYTES;
         if post {
@@ -106,15 +125,17 @@ impl Renderer {
         }
         if self.local_mist_ready() {
             cpu += crate::local_mist::AA_CPU_BYTES;
-            if self.shadow_quality().soft {
+            if soft {
                 cpu += crate::shadow_quality::SHADER_CPU_BYTES;
             }
         }
         if self.source_river.is_some() {
             cpu += 2 * size_of::<wgpu::Texture>();
         }
-        let auxiliary = self.retained_source_post_buffer_bytes()
-            + self.retained_source_post_texture_bytes()
+        if soft != self.shadow_quality().soft && self.car_probe.is_some() {
+            cpu += size_of::<crate::car_probe::FilterPipelines>() + crate::car_probe::filter_scratch_bytes();
+        }
+        let auxiliary = if post { crate::source_post::GLOW_GPU_BYTES + if ambient { crate::source_post::AMBIENT_GPU_BYTES } else { 0 } } else { 0 }
             + if self.source_river.is_some() {
                 crate::source_river_mirror::owner_texture_bytes(samples)?
             } else {
@@ -143,7 +164,15 @@ impl Renderer {
         cpu: &sop_world::streaming::TemporaryCpu,
         gpu: &sop_world::streaming::TemporaryGpu,
     ) -> Result<Candidate> {
-        let actual = self.antialiasing_invoice(choice, extent)?;
+        self.prepare_quality_antialiasing(Configuration{choice,extent,soft:self.shadow_quality().soft,post:self.source_post_ready(),ambient:self.source_post_ambient_ready()}, invoice, cache, cpu, gpu).await
+    }
+    pub(crate) async fn prepare_quality_antialiasing<T>(
+        &self, configuration:Configuration, invoice: Invoice,
+        cache: &sop_world::streaming::Cache<T>, cpu: &sop_world::streaming::TemporaryCpu,
+        gpu: &sop_world::streaming::TemporaryGpu,
+    ) -> Result<Candidate> {
+        let Configuration{choice,extent,soft,post,ambient}=configuration;
+        let actual = self.quality_antialiasing_invoice(configuration)?;
         ensure!(
             actual.cpu_bytes == invoice.cpu_bytes
                 && actual.auxiliary_gpu_bytes == invoice.auxiliary_gpu_bytes
@@ -183,12 +212,14 @@ impl Renderer {
                 {
                     return;
                 }
-                match p.prepare_samples(&self.device, to) {
-                    Ok(Some(new)) => rows.push(Row {
+                let prepared = if soft == self.shadow_quality().soft {
+                    p.prepare_samples(&self.device, to).and_then(|p| p.context("Source colour recipe absent"))
+                } else { p.prepare_filter(&self.device, to, soft) };
+                match prepared {
+                    Ok(new) => rows.push(Row {
                         old: p.raw_clone(),
                         new,
                     }),
-                    Ok(None) => {}
                     Err(e) => error = Some(e),
                 }
             });
@@ -199,14 +230,17 @@ impl Renderer {
                 .precipitation
                 .as_ref()
                 .and_then(|p| p.volume.as_ref())
-                .map(|v| v.prepare_aa_depth(self, to))
+                .map(|v| v.prepare_quality_depth(self, to, soft))
                 .transpose()?;
-            let post = self.prepare_post_aa(to).await?;
+            let probe = if soft != self.shadow_quality().soft {
+                self.car_probe.as_ref().map(|_| crate::car_probe::FilterPipelines::prepare_filter(self, Some(soft))).transpose()?
+            } else { None };
+            let post = self.prepare_post_quality(to, post, ambient).await?;
             let river = self.prepare_river_aa(to)?;
             let target = self
                 .prepare_source_target_aa(extent, to, post.as_ref(), volume.as_ref())
                 .await?;
-            Ok((post, volume, river, target))
+            Ok((post, volume, river, target, probe))
         }
         .await;
         // Pop every scope even when any private candidate construction failed.
@@ -220,13 +254,16 @@ impl Renderer {
             validation.is_none() && oom.is_none(),
             "Source AA candidate {validation:?} {oom:?}"
         );
-        let (post, volume, river, target) = staged?;
+        let (post, volume, river, target, probe) = staged?;
         Ok(Candidate {
             owner,
             scene,
             generation,
             from,
             to,
+            from_soft: self.shadow_quality().soft,
+            soft,
+            probe,
             rows,
             post,
             volume,
@@ -245,6 +282,10 @@ impl Renderer {
     /// All checks precede the infallible swap. Same Scene token, accepted
     /// picture, banks, uniforms, bindings and physical owners survive.
     pub fn publish_antialiasing(&mut self, candidate: Candidate) -> Result<ReadySourceTarget> {
+        self.check_antialiasing(&candidate)?;
+        Ok(self.publish_checked_antialiasing(candidate))
+    }
+    pub(crate) fn check_antialiasing(&self, candidate: &Candidate) -> Result<()> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let current = self.source_scene().context("AA current Source scene")?;
@@ -252,7 +293,8 @@ impl Renderer {
             Arc::ptr_eq(&candidate.owner, &self.lighting_owner)
                 && Arc::ptr_eq(&candidate.scene, current.city_token())
                 && candidate.generation == self.source_generation
-                && candidate.from == current.sample_count(),
+                && candidate.from == current.sample_count()
+                && candidate.from_soft == self.shadow_quality().soft,
             "stale AA candidate; current kept"
         );
         let mut valid = true;
@@ -265,7 +307,7 @@ impl Renderer {
         ensure!(
             valid
                 && candidate.volume.is_some() == self.local_mist_ready()
-                && candidate.post.is_some() == self.source_post.is_some()
+                && (self.source_post.is_none() || candidate.post.is_some())
                 && candidate.river.is_some() == self.source_river.is_some(),
             "AA installed owners changed; current kept"
         );
@@ -288,8 +330,12 @@ impl Renderer {
             "AA depth/reflection owner replaced; current kept"
         );
         if let Some(probe)=&self.car_probe{probe.check(self)?;ensure!(probe.queue_ready(self)?,"pending Source probe capture; AA current kept");}
+        if let Some(probe) = &candidate.probe { probe.check(self)?; }
+        Ok(())
+    }
+    pub(crate) fn publish_checked_antialiasing(&mut self, candidate: Candidate) -> ReadySourceTarget {
         let Candidate {
-            to,
+            to, from_soft, soft, probe,
             rows,
             post,
             volume,
@@ -297,6 +343,8 @@ impl Renderer {
             target,
             ..
         } = candidate;
+        let mut prepared_probe = probe;
+        if let Some(probe) = &mut prepared_probe { probe.visit_keys_mut(&mut |key| { if let Some(row) = rows.iter().find(|r| r.old == *key) { *key = row.new.clone(); } }); }
         if let Some(probe)=&mut self.car_probe{probe.pipelines.visit_keys_mut(&mut |key|{if let Some(row)=rows.iter().find(|r|r.old==*key){*key=row.new.clone();}});}
         self.visit_mut(&mut |p| {
             if p.is_world() && !p.is_depth_reader() {
@@ -305,8 +353,10 @@ impl Renderer {
                     .find(|r| p.same_raw(&r.old))
                     .expect("all Source pipeline identities checked");
                 p.publish_samples(row.new.clone(), to);
+                if soft != from_soft { p.publish_filter(row.new.clone(), soft); }
             }
         });
+        if let Some(probe) = prepared_probe { self.car_probe.as_mut().expect("checked probe owner").pipelines = probe; }
         self.commit_samples(to);
         if let Some(volume) = volume {
             self.precipitation
@@ -320,7 +370,7 @@ impl Renderer {
         self.source_post = post;
         self.source_river = river;
         self.publish_mirror_samples(to);
-        Ok(target)
+        target
     }
 }
 fn same_key(a: Option<&Arc<()>>, b: Option<&Arc<()>>) -> bool {

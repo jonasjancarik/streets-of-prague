@@ -136,14 +136,14 @@ pub(crate) const AA_CPU_BYTES:usize=std::mem::size_of::<AaDepth>()+crate::antial
 #[cfg(not(target_arch="wasm32"))]
 impl Ready{
     pub(crate) fn aa_key(&self)->wgpu::RenderPipeline{self.pipeline.raw_clone()}
-    pub(crate) fn prepare_aa_depth(&self,r:&Renderer,samples:u32)->Result<AaDepth>{
+    pub(crate) fn prepare_quality_depth(&self,r:&Renderer,samples:u32,soft:bool)->Result<AaDepth>{
         ensure!(matches!(samples,1|4),"Source mist AA samples");
         let atmosphere=r.shared_atmosphere.as_ref().context("Source mist current atmosphere")?;
         let layout=r.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source AA stored opaque depth"),entries:&[wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:samples>1},count:None}]});
         let frame_layout=self.pipeline.get_bind_group_layout(1);
         let pipeline_layout=r.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Source AA volume with retained frame/noise/geometry"),bind_group_layouts:&[Some(&r.camera_layout),Some(&frame_layout),Some(&layout),Some(&atmosphere.layout)],immediate_size:0});
-        let module=crate::portable_depth::create_with_quality(&r.device,wgpu::ShaderModuleDescriptor{label:Some("Source AA volume actual stored-depth variant"),source:wgpu::ShaderSource::Wgsl(shader(samples)?.into())},r.shadow_quality());
-        let pipeline=self.pipeline.prepare_depth_variant(&r.device,samples,pipeline_layout,module)?;
+        let module=crate::portable_depth::create_with_quality(&r.device,wgpu::ShaderModuleDescriptor{label:Some("Source AA volume actual stored-depth variant"),source:wgpu::ShaderSource::Wgsl(shader(samples)?.into())},crate::shadow_quality::Quality{soft,..r.shadow_quality()});
+        let pipeline=self.pipeline.prepare_depth_variant(&r.device,samples,pipeline_layout,module,Some(soft))?;
         Ok(AaDepth{layout,pipeline,samples})
     }
     pub(crate) fn publish_aa_depth(&mut self,candidate:AaDepth){self.depth_layout=candidate.layout;self.pipeline=candidate.pipeline;self.samples=candidate.samples;}

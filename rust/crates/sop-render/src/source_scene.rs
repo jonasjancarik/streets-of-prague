@@ -494,6 +494,7 @@ impl TargetQuote{
   if post{gpu+=crate::source_post::post_target_bytes([extent.width,extent.height],ambient)?+crate::source_post::BLUR_BUFFER_BYTES;}
   if mirror{gpu+=crate::source_mirror::target_bytes([extent.width,extent.height],samples)?;}
   let cpu_retained=std::mem::size_of::<ReadySourceTarget>()
+   +if cfg!(not(target_arch="wasm32")){2*std::mem::size_of::<usize>()}else{0}
    +if post{(1+2*crate::source_post::BLOOM_MIPS)*std::mem::size_of::<wgpu::Texture>()+2*crate::source_post::BLOOM_MIPS*std::mem::size_of::<wgpu::TextureView>()+crate::source_post::BLUR_PASSES*std::mem::size_of::<wgpu::BindGroup>()}else{0}
    +if mirror{(if samples==1{2}else{4})*std::mem::size_of::<wgpu::Texture>()}else{0};
   let cpu_cold=4*crate::source_shaders::OUTPUT_SCALE_WGSL.len()+if post{crate::source_post::GLOW_TARGET_CPU_COLD_BYTES}else{0}+if mirror&&samples>1{2*std::mem::size_of::<wgpu::Texture>()}else{0};
@@ -636,6 +637,8 @@ impl ReadySourceScene {
     }
 }
 pub struct ReadySourceTarget {
+    #[cfg(not(target_arch="wasm32"))]
+    identity:Arc<()>,
     renderer: Arc<()>,
     scene: Arc<()>,
     generation: u64,
@@ -657,6 +660,57 @@ pub struct ReadySourceTarget {
     /// Wet-street mirror textures (half size) and the ground's binding to them,
     /// present when the mirror owner was installed before this target.
     mirror: Option<crate::source_mirror::MirrorTarget>,
+}
+/// A paused Native settings transaction retains the SAME already rendered HDR,
+/// post and encoded canvas. Only the physical HUD is redrawn while pages stage.
+/// The caller prepays this typed handle record; no image/buffer is allocated.
+#[cfg(not(target_arch="wasm32"))]
+pub struct RetainedSourceDisplay {
+    renderer:Arc<()>, scene:Arc<()>, generation:u64,
+    target:std::sync::Weak<()>, extent:SourceExtent, post:bool, ambient:bool,
+}
+#[cfg(not(target_arch="wasm32"))]
+impl ReadySourceTarget {
+    pub fn retain_display(&self,post:bool,ambient:bool)->RetainedSourceDisplay{
+        RetainedSourceDisplay{renderer:self.renderer.clone(),scene:self.scene.clone(),generation:self.generation,
+            target:Arc::downgrade(&self.identity),extent:self.extent,post:post&&self.post_ready(),ambient:ambient&&self.post_ambient_ready()}
+    }
+}
+#[cfg(not(target_arch="wasm32"))]
+impl Renderer {
+    pub fn check_retained_source_display(&self,target:&ReadySourceTarget,held:&RetainedSourceDisplay)->Result<()> {
+        self.device_loss.poll_and_check(&self.device,&self.lighting_owner)?;
+        ensure!(Arc::ptr_eq(&held.renderer,&self.lighting_owner)&&Arc::ptr_eq(&held.renderer,&target.renderer)
+            &&Arc::ptr_eq(&held.scene,&target.scene)&&held.generation==target.generation&&held.target.ptr_eq(&Arc::downgrade(&target.identity))
+            &&held.extent==target.extent,"retained Source target replaced; accepted preset kept");
+        self.check_source_owner(self.source_scene().context("retained Source scene absent")?)?;
+        Ok(())
+    }
+    pub fn draw_retained_source_display(&self,target:&ReadySourceTarget,held:&RetainedSourceDisplay,output:OutputAttachment<'_>)->Result<DrawStats>{
+        self.check_retained_source_display(target,held)?;
+        ensure!(output.extent==held.extent.viewport()&&output.view.texture().format().remove_srgb_suffix()==output.format.format(),"retained physical viewport changed");
+        let source=self.source_scene().unwrap();
+        let mut stats=DrawStats::default();
+        let mut encoder=self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor{label:Some("Source paused preset retained picture and physical HUD")});
+        let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source accepted canvas / live Settings"),color_attachments:&[Some(wgpu::RenderPassColorAttachment{view:output.view,depth_slice:None,resolve_target:None,ops:wgpu::Operations{load:wgpu::LoadOp::Clear(wgpu::Color::BLACK),store:wgpu::StoreOp::Store}})],..Default::default()});
+        let index=output.format.index();
+        if let Some((_,_,bind))=&target.encoded{
+            pass.set_pipeline(&source.present[index]);pass.set_bind_group(0,bind,&[]);pass.draw(0..3,0..1);
+        }else if held.post{
+            self.source_post.as_ref().context("retained post owner absent")?.draw_output(&mut pass,target.post.as_ref().context("retained post target absent")?,index,held.ambient)?;
+        }else{
+            pass.set_pipeline(&source.output[index]);pass.set_bind_group(0,&target.output,&[]);pass.draw(0..3,0..1);
+        }
+        if let Some(map)=&self.minimap{stats.minimap_draws+=map.draw(&mut pass,output.format.format());}
+        let mission=self.mission_portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
+        let portraits=self.portraits.as_ref().and_then(|p|p.draw(&mut pass,output.format.format(),crate::portraits::Output::Source));
+        if let Some(hud)=&self.hud{pass.set_pipeline(&source.hud[index]);pass.set_vertex_buffer(0,hud.vertices.slice(..));pass.draw(0..hud.count,0..1);stats.hud_draws+=1;}
+        drop(pass);
+        self.queue.submit([encoder.finish()]);
+        if let(Some(p),Some(drawn))=(&self.mission_portraits,mission){p.submitted(drawn);}
+        if let(Some(p),Some(drawn))=(&self.portraits,portraits){p.submitted(drawn);}
+        Ok(stats)
+    }
 }
 impl ReadySourceTarget {
     #[cfg(not(target_arch = "wasm32"))]
@@ -1382,6 +1436,8 @@ impl Renderer {
             "source target preparation failed: {validation:?} {oom:?}"
         );
         Ok(ReadySourceTarget {
+            #[cfg(not(target_arch="wasm32"))]
+            identity:Arc::new(()),
             renderer: Arc::clone(&self.lighting_owner),
             scene: Arc::clone(&scene.token),
             generation: scene.generation,

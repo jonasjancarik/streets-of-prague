@@ -316,6 +316,7 @@ impl Pipeline {
         samples: u32,
         layout: wgpu::PipelineLayout,
         module: wgpu::ShaderModule,
+        soft: Option<bool>,
     ) -> Result<Self> {
         ensure!(
             self.world && self.depth_reader,
@@ -333,13 +334,13 @@ impl Pipeline {
         recipe.layout = layout;
         recipe.vertex = module.clone();
         recipe.fragment = Some(module);
-        let raw = recipe.prepare(device, samples,self.soft);
+        let raw = recipe.prepare(device, samples,soft);
         Ok(Self {
             raw,
             world: true,
             depth_reader: true,
             samples,
-            soft:self.soft,
+            soft,
             // This independently specialized descriptor is paid in AA_CPU_BYTES
             // before preparation; the installed recipe remains immutable/alive.
             recipe: Some(Arc::new(recipe)),
