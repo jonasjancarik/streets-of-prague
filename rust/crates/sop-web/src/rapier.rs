@@ -310,11 +310,9 @@ impl State {
     }
     fn install_current(&mut self,cache:&Cache<PreparedTile>,coverage:&Coverage,game:&Game,ground:&impl Ground)->Result<()>{
         self.plan(coverage, game)?;
-        for resident in cache
-            .residents()
-            .filter(|r| r.payload.is_some() && self.required.contains(&r.ticket.tile))
-        {
-            let tile = resident.payload.as_ref().unwrap();
+        for resident in cache.residents() {
+            if !self.required.contains(&resident.ticket.tile){continue;}
+            let Some(tile)=resident.payload.as_ref()else{continue;};
             let source = tile
                 .physics
                 .as_ref()
@@ -323,19 +321,31 @@ impl State {
                 .context("Source restore physics IR absent")?;
             let conversion = Cooked::conversion_bytes(source)
                 .map_err(|e| anyhow::anyhow!("Source cook conversion: {e:?}"))?;
-            let _cold = cache
-                .reserve_temporary_cpu(
-                    tile.cpu_budget_bytes + conversion + CookLimits::default().reservation_bytes,
-                )
-                .context("Source restore collider construction credit")?;
+            // The borrowed resident tile already has its real Cache owner; no
+            // World or IR copy is made by this synchronous cooker. Only actual
+            // conversion and bounded cook construction need a new loan.
+            let bytes=conversion.checked_add(CookLimits::default().reservation_bytes).context("Source restored cook overlap")?;
+            let base=bytes.min(cache.cpu_headroom());
+            let mut permit=cache.reserve_temporary_cpu(base).context("Source restore collider construction credit")?;
+            if base<bytes {
+                ensure!(self.lend_worker_credit(&mut permit,bytes-base)?,"stopped candidate Scene cook shape credit");
+            }
+            let mut credit=self.worker_credit(permit);
             let cooked = cook(tile, || false)?;
+            // Restore BEFORE any Scene mutation. Keep the escaping World pin
+            // conservatively in this proof beside the genuine resident owner.
+            let live=tile.cpu_budget_bytes.checked_add(cooked.owned_bytes_without_world().map_err(|e|anyhow::anyhow!("Source restored cook owner: {e:?}"))?).context("Source restored cook escaping overlap")?;
+            ensure!(credit.restore(live)?,"Source restored cook exceeds unborrowed worker credit");
+            // Tuple fields drop in order on every failed expect/install path:
+            // the unpublished shape dies before its genuine temporary loan.
+            let mut paid=(Some(cooked),credit.into_inner());
             self
                 .scene.checked_mut()?
                 .expect(self.epoch, resident.ticket)
                 .map_err(error)?;
             self
                 .scene.checked_mut()?
-                .install(self.epoch, resident.ticket, cooked)
+                .install(self.epoch, resident.ticket, paid.0.take().expect("same prepared restored cook"))
                 .map_err(error)?;
         }
         // Readiness with a paused candidate is checked without advancing Game/Scene.

@@ -37,7 +37,7 @@ impl State{
             let Some(permit)=self.cache.reserve_temporary_cpu(metro::network::RIDE_COLD+cold_headers())else{self.cold_wait=true;return Ok(None)};
             let field=metro::network::Field::new(density,&self.index,&city.roads.walk)?;
             ensure!(self.cache.owns_temporary_cpu(&city.graph_owner()),"Metro actual City Graph credit");
-            if let Some(previous)=&metro.reusable{
+            if let Some(previous)=metro.reusable.as_ref().filter(|p|p.network.budget().same_owner(&city.graph)){
                 let prepared=previous.candidate(&self.cache,&self.index,&city.roads.walk,field,city.graph_owner())?;
                 metro.trip.install_prepared(u32::try_from(epoch)?,&self.index,&city.roads.walk,&metro.assets.source.catalogue,prepared)?;
                 metro.reusable=None;
@@ -50,7 +50,7 @@ impl State{
             let work=metro::Work::Network{key,assets:metro.assets.clone(),field,budget:city.graph.clone(),credit:city.graph_owner()};
             return Ok(Some((metro.next_key(Purpose::Network)?,permit,work)));
         }
-        if let Some(prepared)=metro.trip.prepared.as_ref().filter(|_|metro.ride_credit.is_none()){
+        if let Some(prepared)=metro.trip.prepared.as_ref().filter(|p|metro.ride_credit.is_none()||renderer.metro_ride_admission(&p.geometry).is_err()){
             let quote=sop_render::metro_ride::preparation_bytes(&prepared.geometry)?;
             let Some(permit)=self.cache.reserve_temporary_cpu(quote.candidate_cpu+cold_headers()+sop_render::shadow_quality::SHADER_CPU_BYTES)else{self.cold_wait=true;return Ok(None)};
             let Some(cpu)=self.cache.reserve_temporary_cpu(quote.candidate_cpu)else{self.cold_wait=true;return Ok(None)};
@@ -92,7 +92,11 @@ impl State{
             Ok(metro::Finished::Network{key,prepared})=>{
                 metro.network=None;
                 let city=self.traffic.as_ref().filter(|c|c.epoch==metro.epoch).context("Metro actual current arrival City")?;
-                metro.trip.complete_preparation(key,u32::try_from(metro.epoch)?,&self.index,&city.roads.walk,&metro.assets.source.catalogue,||prepared)?;
+                if metro.trip.complete_preparation(key,u32::try_from(metro.epoch)?,&self.index,&city.roads.walk,&metro.assets.source.catalogue,||prepared)? {
+                    // A distinct budget prepared an authentic new network.
+                    // Keep the old reusable owner through stale/error paths.
+                    metro.reusable=None;
+                }
             }
             Ok(metro::Finished::Markers{ready,mut upload,mut retained})=>{
                 let r=renderer.context("Metro actual marker publication renderer")?;

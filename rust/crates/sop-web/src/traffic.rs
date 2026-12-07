@@ -21,6 +21,7 @@ mod take;
 mod police;
 pub(crate) mod picture;
 mod population;
+mod graph;
 pub(crate) use step::{Scope,BirthWorkerScope};
 pub(crate) use population::{Population,Change as PopulationChange};
 
@@ -54,7 +55,7 @@ impl Runtime {
 
 /// Scene-city CPU reservation. The graph's hard guard is the same amount
 /// actually prepaid from Cache; it cannot spend Native's larger allowance.
-pub(crate) const GRAPH_BYTES:usize=32*1024*1024;
+pub(crate) const GRAPH_BYTES:usize=graph::BYTES;
 pub(crate) struct City{
     pub roads:roads::Roads,pub runtime:Runtime,
     pub bridge:crate::native_motion_bridge::NativeMotionBridge,pub crowd:crate::native_crowd::NativeCrowd,pub contacts:crate::native_motion_bridge::cycles::NativeCycleContacts,pub people:crate::native_person_contacts::NativePersonContacts,pub plan:Box<ridden::State>,pub ids:CityIds,pub graph:sop_core::network::GraphBudget,
@@ -86,15 +87,15 @@ impl City{
     /// `population` is the canonical process-start snapshot (first City) or the
     /// accepted snapshot of the City being replaced; it is never reread here.
     pub fn new(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,population:Population)->Result<Box<Self>>{
-        let bytes=GRAPH_BYTES+std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+2*std::mem::size_of::<usize>();
-        let credit=std::sync::Arc::new(cache.reserve_temporary_cpu(bytes).ok_or_else(||anyhow::anyhow!("traffic city shared Graph prepayment"))?);
-        let graph=sop_core::network::GraphBudget::new(sop_core::network::GraphLimits{bytes:GRAPH_BYTES,..Default::default()});
+        let (graph,credit)=graph::reserve(cache)?;
         Self::with_graph(cache,index,coverage,epoch,graph,credit,population)
     }
     /// The held arrival copies THIS City's exact room and current factors.
     pub fn candidate(&self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64)->Result<Box<Self>>{
         ensure!(epoch!=self.epoch&&cache.owns_temporary_cpu(&self._graph_credit),"candidate same Cache/fresh scene");
-        Self::with_graph(cache,index,coverage,epoch,self.graph.clone(),self._graph_credit.clone(),self.population)
+        // Two mutable Cities require two real prepaid owners. Sharing the old
+        // budget would make a valid atomic load compete with its published roster.
+        Self::new(cache,index,coverage,epoch,self.population)
     }
     #[allow(clippy::too_many_arguments,reason="Existing Scene-city owners plus the one accepted population snapshot")]
     fn with_graph(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,graph:sop_core::network::GraphBudget,graph_credit:std::sync::Arc<sop_world::streaming::TemporaryCpu>,population:Population)->Result<Box<Self>>{

@@ -129,6 +129,13 @@ impl State{
     pub fn renderer_dropped(&mut self){
         self.marker_credit=None;self.ride_credit=None;self.markers.gpu_reset();self.trip.gpu_owner=None;self.trip.gpu_error=None;
     }
+    /// A reusable book from a retired City retains its genuine old Graph loan.
+    /// Count that loan separately until the new-budget book actually installs.
+    pub fn extra_graph_bytes(&self,current:Option<&sop_core::network::GraphBudget>)->usize{
+        let prepared=self.trip.prepared.as_ref();
+        prepared.map_or(0,|p|p.extra_graph_bytes(current))
+            +self.reusable.as_ref().filter(|r|prepared.is_none_or(|p|!p.shares_graph_credit(r))).map_or(0,|p|p.extra_graph_bytes(current))
+    }
     pub fn bytes(&self)->usize{self.credit.bytes()+self.assets.bytes()+self.marker_credit.as_ref().map_or(0,|p|p.cpu.bytes())+self.ride_credit.as_ref().map_or(0,|p|p.cpu.bytes())}
     pub fn status(&self)->serde_json::Value{serde_json::json!({"epoch":self.epoch,"markers":self.markers.status(),"trip":self.trip.status(),"pending":self.pending,"opening":self.opening,"cpu_bytes":self.bytes(),"marker_gpu":self.marker_credit.as_ref().map(|c|c.gpu.bytes()),"ride_gpu":self.ride_credit.as_ref().map(|c|c.gpu.bytes()),"error":self.error})}
 }
