@@ -1,5 +1,54 @@
 # Rust engine port: remaining-stage ledger
 
+## R185 relocation readiness and real driver cohorts integrated
+
+R184 source37a69bc63 passes Release Native25.093s/no-Physics20.829s/Wasm13.779s
+and production173.571s Native/76.942s Wasm, freezing4718525a/raw8b322736/
+hostedA884F6D6. Native1796660935051-4548 runs315.532s: the previous picture
+Ownership is clear, but reset still holds at Scene3/step16. Actual pages are ready,
+jobs idle and all Motion/Cycle/Physics faults clear. The genuine cause is the old
+smoothed lamp origin4.5km from the relocated player. Its retired reference terrain
+blocks positive dt, preventing that origin from following the player.
+
+Wholea565ad098 is integrated as4191eb0d2: reset, restore, Place and Travel carry
+the exact previous/new actor point. Genuine relocation reinitializes Source origin;
+same-position stopped/device publication retains it. Native35.183s/Wasm55.385s
+strict checks pass. The actual Praha69_51/production Lamp Env case compiles in the
+126.690s metadata check but is explicitly UNRUN, queued for one meaningful warm
+Native unit batch. Its32 lamp updates are not32 Scene simulation steps. The public
+ViewOrigin regression is being executed separately without Native code generation.
+Full reset/menu/fresh acceptance remains a device gate.
+
+Browser1796661331225-2444 stops150.937s before import: Person1131:g1 enters the
+rear corridor, reducing clearance to2.403788m below the existing2.5m guard. The
+page remains playable; the guard correctly stops. Whole2d29cc7d0 keeps all route,
+480-step/30-reverse/outer-deadline guards and adds ordinary brake/yield for a real
+crossing pedestrian. Civil startup time differs between runs; no clock/actor freeze
+or invented time-control hook is introduced. Actual captured route/Node checks pass.
+
+Full1761796661557578-33204 reaches the corrected actual start, then fails before
+first accepted frame. Genuine scheduledBus45:g1 incorrectly enters ordinary
+near-car driver roles although its body uses the separate Bus provider. The same
+whole return derives civilian roles from the exact published occupied near-body
+cohort. Bus/Minibus/Police retain their authentic providers and the full-ID guard
+still rejects an invalid role. The real-cabin Render CPU case passes; its212.627s
+command includes World/Render code generation, not Native. Final Wasm20.774s
+strict passes. Full176, Source import and ordinary route still need live acceptance.
+
+Linux licence compatibility fixb932 is integrated asf753c6e0d. Original failed
+assembly stays untouched; separate repaired output verifies55083 files/1545936058B.
+Real Linux archive137.8s and fresh extraction58.996s pass, including actual0755/
+0644 permissions. Archive63511717 is769594897B; extracted ELF remains35cbf03f,
+with clean8e066 build identity confirmed by execution from a read-only volume.
+No recompilation or repeated full-source dry plan was needed. This is a package
+proof for that recorded source, not current full-port/device qualification.
+Linux GUI/audio/GPU/controller and M5 Mac build/device checks remain open.
+
+Independent Native whole-Quality preset implementation continues with one owner
+covering UI, authentic tiers/Custom, existing paid target retention during paused
+page preparation, typed admission/publication, preferences and recovery. It is
+not enabled or qualified yet. Auto and every remaining plan stage stay required.
+
 ## R184 lifecycle retirement integrated; candidate save ownership follows
 
 R183 freezes Native2e5d4230 and hostedWasmBFCEAFE5 after the three Release

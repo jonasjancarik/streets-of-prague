@@ -31,7 +31,27 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R184
+## Current critical path and owners, R185
+
+1. Main integrates whole relocation/driver/control returns and builds one combined
+   Native/Wasm candidate. Serialize actual Native reset/menu/fresh, normal Source
+   route/import and full176. Reuse unchanged worker checks and frozen failures.
+2. ground_cold owns reset readiness end to end. Wholea565 is integrated: genuine
+   player relocation reinitializes the lamp origin; same-position recovery retains
+   it. Public CPU policy check and actual device transition follow; the real World/
+   Native Env regression remains explicitly unrun until a meaningful warm unit batch.
+3. bus_recovery owns complete normal route and full176 acceptance. Whole2d29 is
+   integrated with exact occupied-body driver cohorts and bounded real pedestrian
+   yielding. All IDs, separate Bus providers, collision guards and budgets remain.
+4. lighting_recovery owns complete Native manual Quality presets, including all
+   application wiring and existing page/target/Queue owners. Keep it independent
+   of this small critical batch until the whole transaction is ready; Auto follows.
+
+Linux full-city archive/extraction/ELF identity are positive and all owned children
+closed. No Linux display/audio/GPU/controller or Mac acceptance is inferred. Fixed
+slots, separate targets,25GiB guard and all remaining browser/platform scope persist.
+
+## Previous critical path and owners, R184
 
 1. Main reviews complete returns and builds one compatible candidate, then owns
    the serialized Native lifecycle, browser save/import and full176 checks. Whole
