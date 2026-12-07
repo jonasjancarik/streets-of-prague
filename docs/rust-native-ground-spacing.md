@@ -306,3 +306,52 @@ strict clippy pass. Optional all-test declarations remain blocked by old
 include-source carriers; forwarding rustc --test through clippy also reproduces
 the known dependency/dev-extern setup failure and is not a source diagnostic.
 Serialized Native eye/TPV/overhead acceptance remains a separate Root gate.
+
+## Native Cache49 TIN input room
+
+The next full Native200M inventory reproduces the exact3,033-row old prefix,
+then adds27 close-input rows from24_65 through27_67. It stops at27_68 before
+TIN topology allocation:16,565 points exceed the historical16,384 count guard.
+The real133,006B decoded TIN has no extra heights,12 lines and197 indices,
+expanding to185 segments. Its existing conservative transient expression is
+26,399,744B, below the unchanged32MiB phase. No mask/Collector peak was
+observable at that failed preflight, and no final city/art aggregate was emitted.
+
+Native Cache49 now derives its finite point ceiling directly from that same
+phase: (32MiB-9MiB fixed transient)/1024 =23,552. The caller quote and derivation
+share one constant. Shared/browser/historical capture still admits16,384.
+The same existing Native descriptor reaches early byte preflight, decoded TIN
+preflight and construction; no additional Native/Scene selector or state exists.
+Delaunay/constraint buffers are sized Vecs with usize indices, and retained
+indices areu32; even the derived count remains belowu16::MAX. Existing1MiB
+encoded-input,65,536 height,8,192 segment,32,768 input-index,262,144 reference,
+8MiB retained and100M TIN work bounds, finite/box/constraint validation and
+cancellation stay unchanged. No point is removed or quantized differently.
+
+The focused whole27_68 job now completes at6,542,288 ground work. Its measured
+mask peak is2,444,712B; the separate Collector retains2,185,936B and peaks at
+6,473,936B, with32,109 vertices/46,276 triangles. World retained3,255,304B and
+finished tile CPU quote7,880,977B. Shell/close preparation is genuinely ready
+with zero authored walls, hence zero close clusters, without geometry/art
+refusals. The checked tool SHA isdf5abaeb8729433962141dd44922559ccdaa8f960f61c1eccac44001336d1bb6.
+Its BelowNormal child ran0.34614s; this is concurrent correctness timing only.
+Source/index/tool inputs remain SHA-identical before/after.
+
+The inventory still qualifies the one-pass Default Source producer. Native
+stored default2/8 can select None, while Custom preserves an explicit Some2/8
+and other canonical spacing selects Some. Some performs the existing physical
+None pass with Collector, then a separate Quality picture without Collector;
+their actual work sum must fit200M. Quality seed/finish/grade children still
+keep150M and actual output/phase bounds. Their triangulated input counts differ,
+so neither doubling the Default work nor inferring quality fit is justified.
+Actual two-pass qualification and the remaining full-city inventory stay open.
+
+Qualification: existing TIN topology/render-word parity runs52_61,51_61 and27_68,
+including exact labels, point/height/constraint tables, lookup cells, sampled
+height and mid-algorithm cancellation.27_68 keeps all185 constraints/lost0,
+32,844 triangles,2,440,640B retained and1,107,933 metered TIN work. Shared refusal
+and derived Native upper-bound/work/cancellation cases pass. The existing
+missing/invalid declared TIN/tunnel input case also passes. World lib/example
+Native-target and World wasm32 strict clippy pass. An optional all-tests clippy
+attempt stops on the unrelated sparse hatch-street.glb integration fixture;
+that setup failure is preserved and is not a Source geometry diagnostic.

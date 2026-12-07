@@ -9,6 +9,15 @@ pub(crate) const CAPTURE_SEGMENTS: usize = 8192;
 pub(crate) const CAPTURE_REFERENCES: usize = 262_144;
 pub(crate) const CAPTURE_RETAINED: usize = 8 * 1024 * 1024;
 pub(crate) const CAPTURE_WORK: u64 = 100_000_000;
+const FIXED_TRANSIENT_BYTES:usize=65536*16+CAPTURE_REFERENCES*16+4*1024*1024;
+const POINT_TRANSIENT_BYTES:usize=1024;
+const NATIVE_POINTS:usize=(CAPTURE_TRANSIENT_BYTES-FIXED_TRANSIENT_BYTES)/POINT_TRANSIENT_BYTES;
+const _:()=assert!(NATIVE_POINTS==23552&&NATIVE_POINTS<=u16::MAX as usize);
+fn point_limit(profile:crate::ground_work::Profile)->usize{match profile{
+    crate::ground_work::Profile::Shared=>CAPTURE_POINTS,
+    #[cfg(not(target_arch="wasm32"))]
+    crate::ground_work::Profile::NativeFullCityCache49=>NATIVE_POINTS,
+}}
 pub(super) struct Budget<'a> {
     cancelled: &'a dyn Fn() -> bool,
     work: u64,
@@ -32,6 +41,9 @@ pub(super) fn take(b: &mut Option<&mut Budget<'_>>, n: usize) -> Result<()> {
 impl File {
     /// Validate counts before allocating nested decoded point/height arrays.
     pub(crate) fn capture_preflight(bytes: &[u8]) -> Result<()> {
+        Self::capture_preflight_with_profile(bytes,crate::ground_work::Profile::Shared)
+    }
+    pub(crate) fn capture_preflight_with_profile(bytes:&[u8],profile:crate::ground_work::Profile)->Result<()>{
         ensure!(
             bytes.len() >= 44 && bytes.len() <= 1024 * 1024 && &bytes[..4] == b"TIN1",
             "R1 TIN header/bytes"
@@ -39,7 +51,7 @@ impl File {
         let count = |o| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize;
         let (points, heights, lines, indices) = (count(28), count(32), count(36), count(40));
         ensure!(
-            (3..=CAPTURE_POINTS).contains(&points)
+            (3..=point_limit(profile)).contains(&points)
                 && points.checked_add(heights).is_some_and(|n| n <= 65536)
                 && lines <= CAPTURE_SEGMENTS
                 && indices <= 32768,
@@ -51,17 +63,18 @@ impl File {
         // can overlap the final conversion. This remains BELOW the existing
         // worker's reserved 32 MiB TIN phase, not another reservation.
         let transient = points
-            .checked_mul(1024)
-            .and_then(|v| v.checked_add(65536 * 16))
-            .and_then(|v| v.checked_add(CAPTURE_REFERENCES * 16))
-            .and_then(|v| v.checked_add(4 * 1024 * 1024))
+            .checked_mul(POINT_TRANSIENT_BYTES)
+            .and_then(|v| v.checked_add(FIXED_TRANSIENT_BYTES))
             .context("R1 TIN transient overflow")?;
-        ensure!(transient <= 32 * 1024 * 1024, "R1 TIN transient32MiB limit");
+        ensure!(transient <= CAPTURE_TRANSIENT_BYTES, "R1 TIN transient32MiB limit");
         Ok(())
     }
     pub(crate) fn build_captured(self, cancelled: &dyn Fn() -> bool) -> Result<Tin> {
+        self.build_captured_with_profile(cancelled,crate::ground_work::Profile::Shared)
+    }
+    pub(crate) fn build_captured_with_profile(self,cancelled:&dyn Fn()->bool,profile:crate::ground_work::Profile)->Result<Tin>{
         ensure!(
-            self.xy.len() <= CAPTURE_POINTS && self.segs.len() <= CAPTURE_SEGMENTS,
+            self.xy.len() <= point_limit(profile) && self.segs.len() <= CAPTURE_SEGMENTS,
             "R1 TIN decoded count limit"
         );
         ensure!(
@@ -127,11 +140,18 @@ mod tests {
 
     #[test]
     fn actual_praha_captured_tin_preserves_default_topology_and_render_words() {
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let root =std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from)
+            .map(|p|p.join("data/praha_now"))
+            .unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
         let index =
             crate::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
-        for (i, j, expected) in [(52, 61, (2879, 28)), (51, 61, (2783, 6))] {
+        for (i, j, expected) in [(52, 61, Some((2879, 28))), (51, 61, Some((2783, 6))), (27,68,None)] {
+            let profile=if (i,j)==(27,68){
+                #[cfg(not(target_arch="wasm32"))]
+                {crate::ground_work::Profile::NativeFullCityCache49}
+                #[cfg(target_arch="wasm32")]
+                {continue;}
+            }else{crate::ground_work::Profile::Shared};
             let tile = crate::TileMetadata::decode(
                 &std::fs::read(root.join(format!("tiles/{i}_{j}.json"))).unwrap(),
                 &index,
@@ -143,11 +163,12 @@ mod tests {
                 &std::fs::read(root.join(format!("tiles/{i}_{j}.tin.bin.gz"))).unwrap(),
             )
             .unwrap();
-            File::capture_preflight(&bytes).unwrap();
+            if profile==crate::ground_work::Profile::Shared{File::capture_preflight(&bytes).unwrap();}
+            else{assert!(File::capture_preflight(&bytes).is_err(),"historical count limit remains unchanged");File::capture_preflight_with_profile(&bytes,profile).unwrap();}
             let ordinary = File::decode(&bytes, tile.r#box).unwrap().build().unwrap();
             let captured = File::decode(&bytes, tile.r#box)
                 .unwrap()
-                .build_captured(&|| false)
+                .build_captured_with_profile(&|| false,profile)
                 .unwrap();
             assert_eq!(ordinary.triangles, captured.triangles);
             assert_eq!(ordinary.labels, captured.labels);
@@ -156,7 +177,7 @@ mod tests {
             assert_eq!(ordinary.file.h, captured.file.h);
             assert_eq!(ordinary.cells, captured.cells);
             assert_eq!(ordinary.step_cells, captured.step_cells);
-            assert_eq!((captured.kept, captured.lost), expected);
+            if let Some(expected)=expected{assert_eq!((captured.kept, captured.lost), expected);}
             assert_eq!(
                 (ordinary.kept, ordinary.lost),
                 (captured.kept, captured.lost)
@@ -200,11 +221,11 @@ mod tests {
             assert!(
                 File::decode(&bytes, tile.r#box)
                     .unwrap()
-                    .build_captured(&|| {
+                    .build_captured_with_profile(&|| {
                         let n = calls.get() + 1;
                         calls.set(n);
                         n > 1024
-                    })
+                    },profile)
                     .err()
                     .unwrap()
                     .to_string()
@@ -219,6 +240,14 @@ mod tests {
         header[..4].copy_from_slice(b"TIN1");
         header[28..32].copy_from_slice(&((CAPTURE_POINTS + 1) as u32).to_le_bytes());
         assert!(File::capture_preflight(&header).is_err());
+        #[cfg(not(target_arch="wasm32"))]
+        {
+            let native=crate::ground_work::Profile::NativeFullCityCache49;
+            File::capture_preflight_with_profile(&header,native).unwrap();
+            assert_eq!(NATIVE_POINTS*POINT_TRANSIENT_BYTES+FIXED_TRANSIENT_BYTES,CAPTURE_TRANSIENT_BYTES);
+            header[28..32].copy_from_slice(&((NATIVE_POINTS+1)as u32).to_le_bytes());
+            assert!(File::capture_preflight_with_profile(&header,native).is_err());
+        }
         header[28..32].copy_from_slice(&3u32.to_le_bytes());
         header[32..36].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(File::capture_preflight(&header).is_err());

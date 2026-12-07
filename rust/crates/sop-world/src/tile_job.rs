@@ -531,7 +531,7 @@ impl TileBytes {
             }
             let _: Required = serde_json::from_slice(&decoded_metadata)
                 .context("physics requires actual roads and areas inputs")?;
-            drop(physics_budget::tin(self.tin.as_deref(),&tile,&index)?);
+            drop(physics_budget::tin(self.tin.as_deref(),&tile,&index,self.ground_work)?);
             // Validate actual structure kind and aggregate grids before either
             // decoder or mask construction. This is not a terrain substitute.
             drop(physics_budget::levels(
@@ -648,13 +648,14 @@ impl TileBytes {
             ])?
         }else{0};
         let tin = if source_render {
-            physics_budget::tin(self.tin.as_deref(),&tile,&index)?
+            physics_budget::tin(self.tin.as_deref(),&tile,&index,self.ground_work)?
                 .map(|raw| {
                     let peak=checked_bytes([captured_input,raw.capacity(),physics_budget::TIN_BUILD_BYTES,self.facade_staging_bytes])?;
                     ensure!(peak<=worker_bytes,"R1 actual TIN build phase budget");
                     #[cfg(test)]
                     eprintln!("R1 TIN build phase={peak}/{} raw={} includes encoded facade={}",worker_bytes,raw.capacity(),self.facade_staging_bytes);
-                    crate::tin::File::decode(&raw,tile.r#box)?.build_captured(&cancelled)
+                    let file=crate::tin::File::decode(&raw,tile.r#box)?;
+                    if self.ground_work==crate::ground_work::Profile::Shared{file.build_captured(&cancelled)}else{file.build_captured_with_profile(&cancelled,self.ground_work)}
                 }).transpose()?
         } else {
             self.tin.as_ref().map(|bytes|crate::tin::File::decode(&unpack(bytes)?,tile.r#box)?.build()).transpose()?

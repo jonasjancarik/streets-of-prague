@@ -50,7 +50,7 @@ pub const RETAINED_BYTES: usize = 96 * 1024 * 1024;
 /// Same input/metadata category in the existing336MiB capture recipe.
 pub(crate) const INPUT_BYTES: usize = 48 * 1024 * 1024;
 /// Bounded TIN triangulation completes before IPR/World output construction.
-pub(super) const TIN_BUILD_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const TIN_BUILD_BYTES: usize = crate::tin::CAPTURE_TRANSIENT_BYTES;
 /// Logical phase bounds, not allocator/RSS measurements. `persistent` includes
 /// actual encoded facade/index Vec capacities until those Vecs are dropped.
 #[derive(Clone, Copy, Debug)]
@@ -153,6 +153,7 @@ pub(super) fn tin(
     bytes: Option<&[u8]>,
     tile: &TileMetadata,
     index: &MapIndex,
+    profile:crate::ground_work::Profile,
 ) -> Result<Option<Vec<u8>>> {
     let declared = index
         .tin
@@ -165,7 +166,7 @@ pub(super) fn tin(
     bytes
         .map(|bytes| {
             let raw = decoded(bytes, 1024 * 1024)?;
-            crate::tin::File::capture_preflight(&raw)?;
+            if profile==crate::ground_work::Profile::Shared{crate::tin::File::capture_preflight(&raw)?;}else{crate::tin::File::capture_preflight_with_profile(&raw,profile)?;}
             Ok(raw)
         })
         .transpose()
@@ -247,7 +248,7 @@ impl TileBytes {
         );
         let metadata = decoded(&self.metadata, METADATA)?;
         let tile = TileMetadata::decode(&metadata, &index, self.id.0, self.id.1)?;
-        drop(tin(self.tin.as_deref(), &tile, &index)?);
+        drop(tin(self.tin.as_deref(), &tile, &index,self.ground_work)?);
         drop(levels(self.levels.as_deref(), &tile, &index)?);
         ensure!(
             tile.ipr

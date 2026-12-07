@@ -114,15 +114,15 @@ fn declared_tin_and_tunnel_require_actual_supported_inputs() {
     )
     .unwrap();
     let bytes = ready(files.read("tiles/52_61.tin.bin.gz")).unwrap();
-    assert!(tin(Some(&bytes), &tile, &index).unwrap().is_some());
+    assert!(tin(Some(&bytes), &tile, &index,crate::ground_work::Profile::Shared).unwrap().is_some());
     assert!(
-        tin(None, &tile, &index)
+        tin(None, &tile, &index,crate::ground_work::Profile::Shared)
             .unwrap_err()
             .to_string()
             .contains("missing")
     );
-    assert!(tin(Some(&[0; 44]), &tile, &index).is_err());
-    assert!(tin(Some(&vec![0; READ_BYTES + 1]), &tile, &index).is_err());
+    assert!(tin(Some(&[0; 44]), &tile, &index,crate::ground_work::Profile::Shared).is_err());
+    assert!(tin(Some(&vec![0; READ_BYTES + 1]), &tile, &index,crate::ground_work::Profile::Shared).is_err());
     let tunnel = TileMetadata::decode(
         &ready(files.read("tiles/51_61.json")).unwrap(),
         &index,
