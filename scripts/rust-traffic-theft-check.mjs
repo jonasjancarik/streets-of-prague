@@ -112,6 +112,46 @@ export function parkedStreet(data,index,row){
 }
 function actualOwnedContacts(s,id){return(s.physics.r2.contacts??[]).filter(c=>same(c.source,id)||same(c.key?.Car,id));}
 export function parkedCruiseSteps(s,id,point,input,limit=6){return actualOwnedContacts(s,id).length?1:cruiseStepCount(s,point,input,Math.min(6,limit));}
+// Native diagnostic relocation keeps the actual lease synchronously. The next
+// Source loose-life round may retire that unlinked car beyond600m (main3079).
+export function takenResetProof(s,id){
+ assert(s.motion.body_states.some(p=>same(p.id,id))&&s.player_vehicle.loose_cabins.some(p=>same(p.id,id)&&p.empty),'taken car owner absent before diagnostic relocation');
+ const pose=s.motion.poses.find(p=>same(p.id,id));assert(pose,'actual returned taken pose absent before diagnostic relocation');
+ return{id:structuredClone(id),point:[pose.x??pose.transform.origin[0],pose.y??pose.transform.origin[1]],epoch:s.physics.epoch,life:s.motion.loose_life.sequence,witness:null};
+}
+export function sampleTakenReset(s,proof){
+ if(s.physics?.epoch!==proof.epoch+1)return;
+ if((s.traffic?.state?.retired_source_ids??[]).some(id=>same(id,proof.id))){
+  const life=s.motion?.loose_life?.sequence;assert(Number.isSafeInteger(life)&&life>proof.life,'taken retirement lacks a genuine new Source life receipt');
+  proof.witness??={epoch:s.physics.epoch,life,id:structuredClone(proof.id)};
+ }
+}
+export function verifyTakenReset(s,proof){
+ assert.equal(s.physics.epoch,proof.epoch+1);
+ assert(!s.parking.live.nearby.some(p=>same(p.id,proof.id)),'R returned a genuinely taken car to its tile');
+ if(s.motion.body_states.some(p=>same(p.id,proof.id))){assert(!proof.witness,'retired same-ID still has a Motion body owner');return{kind:'same_id_retained',id:proof.id};}
+ const distance=Math.hypot(proof.point[0]-s.game.walker.x,proof.point[1]-s.game.walker.y);
+ assert(distance>600&&proof.witness,'R lost the taken owner without the exact Source far-retirement witness');
+ assert(!s.player_vehicle.loose_cabins.some(p=>same(p.id,proof.id)),'Source retired car retained its live loose cabin');
+ return{kind:'source_far_retired',id:proof.id,distance,witness:proof.witness};
+}
+export function sourceVehicleInspection(value,id,epoch){
+ assert.equal(value.profile,'native_actual_source_vehicle');assert.equal(value.epoch,epoch);assert.equal(value.namespace_valid,true);assert.equal(typeof value.map,'string');assert(same(value.query,id),'Source inspection request changed fullID');
+ for(const row of[value.parking,value.motion,value.retired&&{id:value.retired}])if(row)assert(same(row.id,id),'Source inspection returned a different fullID');
+ return value;
+}
+export function verifyUntakenReset(s,proof,inspection){
+ sourceVehicleInspection(inspection,proof.id,proof.epoch+1);
+ if(inspection.parking){assert(inspection.parking.linked,'untaken Source association absent');assert.equal(inspection.parking.damage,proof.damage);return{kind:'same_id_linked',id:proof.id,logical:inspection.parking.logical};}
+ const slot=inspection.allocator_slot;
+ const released=Array.isArray(slot)&&slot.length===2&&Number.isSafeInteger(slot[0])&&slot[0]>proof.id.generation&&typeof slot[1]==='boolean';
+ const witness=proof.witness??(same(inspection.retired,proof.id)?{epoch:inspection.epoch,id:proof.id}:null);
+ const distance=Math.hypot(proof.point[0]-s.game.walker.x,proof.point[1]-s.game.walker.y);
+ const oldHome=s.parking.live.source_tiles.some(row=>row.ticket.tile.every((n,i)=>n===proof.ticket.tile[i]));
+ assert(distance>600&&released&&!oldHome,'untaken Source identity vanished without its exact far home-drop/allocator witness');
+ assert(!inspection.motion,'dropped untaken Source actor retained a Motion owner');
+ return{kind:'source_home_dropped',id:proof.id,distance,ticket:proof.ticket,allocator_slot:slot,witness};
+}
 // These are genuine registry e.pavement rows, not inferred nearby parked bays.
 // A station proof is only a Source run/heading precondition; actual clearance
 // and the one session-RNG choice remain exclusively in the live scheduler.
@@ -140,6 +180,23 @@ function pavementDeparture(s,before){
 export async function selfTest(){
  const long={walkLength:61.219,id:'forward'},short={walkLength:25,id:'reverse'},tie={walkLength:25,id:'later'};
  assert.equal(shortestParkedApproach([long,short,tie]),short);assert.equal(shortestParkedApproach([]),undefined);assert.throws(()=>shortestParkedApproach(Array(5).fill(long)));
+ // Protocol assertions only: an absent projection is never a retirement proof.
+ const taken={slot:3488,generation:1},resetBefore={physics:{epoch:2},motion:{body_states:[{id:taken}],poses:[{id:taken,x:-4194.040971348778,y:2213.1760152542256}],loose_life:{sequence:2108}},player_vehicle:{loose_cabins:[{id:taken,empty:true}]}};
+ const proof=takenResetProof(resetBefore,taken),resetAfter={physics:{epoch:3},game:{walker:{x:2.7,y:-184}},motion:{body_states:[],loose_life:{sequence:2109}},traffic:{state:{retired_source_ids:[]}},parking:{live:{nearby:[]}},player_vehicle:{loose_cabins:[]}};
+ assert.throws(()=>verifyTakenReset(resetAfter,proof),/exact Source far-retirement witness/);
+ sampleTakenReset({...resetAfter,traffic:{state:{retired_source_ids:[{...taken,generation:2}]}}},proof);assert.equal(proof.witness,null,'numeric slot reuse is not the taken fullID');
+ sampleTakenReset({...resetAfter,traffic:{state:{retired_source_ids:[taken]}}},proof);assert.equal(verifyTakenReset(resetAfter,proof).kind,'source_far_retired');
+ const nearProof={...proof,point:[2.7+600,-184]};assert.throws(()=>verifyTakenReset(resetAfter,nearProof),/exact Source far-retirement witness/,'Source600m boundary remains strict');
+ const retained=structuredClone(resetAfter);retained.motion.body_states=[{id:taken}];assert.equal(verifyTakenReset(retained,{...proof,witness:null}).kind,'same_id_retained');assert.throws(()=>verifyTakenReset(retained,proof),/retired same-ID/);
+ const lost=structuredClone(resetBefore);lost.motion.body_states=[];assert.throws(()=>takenResetProof(lost,taken),/owner absent/);
+ const probeProof={id:taken,epoch:2,point:proof.point,ticket:{tile:[52,61],generation:1},damage:0,witness:null},inspection={profile:'native_actual_source_vehicle',epoch:3,map:'praha',namespace_valid:true,query:taken,parking:{id:taken,linked:true,logical:true,damage:0},motion:null,retired:null};
+ assert.equal(verifyUntakenReset(resetAfter,probeProof,inspection).kind,'same_id_linked','far retained logical owner need not be among nearest16');
+ assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,{...inspection,parking:{...inspection.parking,damage:1}}));
+ const dropped={...inspection,parking:null,retired:taken,allocator_slot:[2,false]};resetAfter.parking.live.source_tiles=[];assert.equal(verifyUntakenReset(resetAfter,probeProof,dropped).kind,'source_home_dropped');
+ resetAfter.parking.live.source_tiles=[{ticket:probeProof.ticket}];assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,dropped),/exact far home-drop/);resetAfter.parking.live.source_tiles=[{ticket:{...probeProof.ticket,generation:2}}];assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,dropped),/exact far home-drop/,'a replaced live home is not an onDrop');resetAfter.parking.live.source_tiles=[];
+ assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,{...dropped,retired:{...taken,generation:2}}),/different fullID/);
+ assert.throws(()=>verifyUntakenReset(resetAfter,probeProof,{...dropped,allocator_slot:[1,true]}),/exact far home-drop/);assert.equal(verifyUntakenReset(resetAfter,probeProof,{...dropped,allocator_slot:[2,true]}).kind,'source_home_dropped','actual slot reuse must not alias the retired probe');
+
  const profile=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles.find(p=>p.class==='sedan'&&p.variant?.id==='diesel');
  const id={slot:4,generation:1},m={kind:profile.class,owner:7,sequence:9,wheel_count:4,mass:profile.spec.mass,linear_velocity:[0,0,0],angular_velocity:[0,0,0],wheel_rotation:[1,2,3,4],wheel_steering:[0,0,0,0],suspension_length:[.2,.2,.2,.2],wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]};
  const s={game:{walker:{x:0,y:3},walker_support:{level:0}},physics:{epoch:7,scene:{steps:9},r2:{nearby_four_wheel:[{id,body_handle:[4,1],readback:m}],proxies:[]}},traffic:{state:{profiles:[{id,class:profile.class,variant:profile.variant,entry_geometry:profile.geometry}]},poses:[{id,class:profile.class,x:0,y:0,h:0,vx:0,vy:0,level:0,wheel_picture:{physical:false,external:m}}]}};
@@ -387,13 +444,23 @@ export async function observeParked(c,validator){
  const slot='hand:2',completed=s.save.completed;s=await call({op:'save',slot});const until=Date.now()+15000;while(s.save.busy||s.save.completed===completed){assert(Date.now()<until,'actual parked Source save did not finish');await new Promise(r=>setTimeout(r,20));s=await call({op:'status'});}
  const data=validator.upgrade(JSON.parse(readFileSync(join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'))));assert(data&&data.car?.type===selected.source.class);assert.equal(data.car.damage,s.game.car.damage);assert.equal(data.car.paint,s.player_vehicle.paint);for(const field of['id','driver','cabin','external_stop','stopped_import'])assert(!(field in data.car),'runtime authority leaked into Source record');
  s=await call({op:'interact'});for(let n=0;n<420&&(s.player_vehicle.id||s.game.boarding.play);n++)s=await step({},1);assert(!s.game.driving&&!s.player_vehicle.id&&s.player_vehicle.loose_cabins.some(v=>same(v.id,id)&&v.empty));
- const resetEpoch=s.physics.epoch,probe=s.parking.live.nearby.find(p=>!p.logical&&!p.stopped_import),probeId=probe?.id;s=await call({op:'reset'});assert(!s.error,'ordinary R reset refused a safe owner boundary');
- for(let n=0;n<1800&&(s.stopped_scene?.pending_reset||s.stopped_scene?.picture||s.physics.epoch!==resetEpoch+1||!s.physics.r2_ready);n++)s=await step({handbrake:true},1);
- check(s);assert.equal(s.physics.epoch,resetEpoch+1);assert(!s.stopped_scene?.pending_reset&&!s.stopped_scene?.picture&&s.physics.r2_ready);assert(s.motion.poses.some(p=>same(p.id,id)),'R reset lost the taken same-ID car');assert(!s.parking.live.nearby.some(p=>same(p.id,id)),'R reset returned a genuinely taken car to its tile');
- if(probeId){const row=s.parking.live.nearby.find(p=>same(p.id,probeId));assert(row,'R reset lost the untaken actual parked identity');assert.equal(row.damage,probe.damage);}
- assert.equal(s.traffic_take.evictions,evictions);assert.equal(s.progress.money,money);mark('source-parked-same-id-reset-and-save',s);
+ const resetEpoch=s.physics.epoch,resetProof=takenResetProof(s,id),probe=s.parking.live.nearby.find(p=>!p.logical&&!p.stopped_import),probeId=probe?.id;
+ const inspect=async(query,epoch)=>sourceVehicleInspection(await call({op:'source_vehicle',slot:query.slot,generation:query.generation}),query,epoch);
+ const takenBefore=await inspect(id,resetEpoch);assert(takenBefore.motion&&!takenBefore.parking,'genuinely taken owner must be unlinked before R');
+ const probeBefore=probeId?await inspect(probeId,resetEpoch):null;let probeProof=null;
+ if(probeBefore){assert(probeBefore.parking?.linked,'untaken probe lost its actual Source association before R');assert.equal(probeBefore.parking.damage,probe.damage);probeProof={id:probeId,point:probeBefore.parking.point,ticket:probeBefore.parking.ticket,damage:probe.damage,epoch:resetEpoch,witness:null};}
+ s=await call({op:'reset'});assert(!s.error,'diagnostic relocation refused a safe owner boundary');
+ const takenAtReset=await inspect(id,s.physics.epoch);assert(takenAtReset.motion&&!takenAtReset.parking,'diagnostic relocation must first preserve the actual unlinked taken owner');
+ if(probeId){const actual=await inspect(probeId,s.physics.epoch);assert(actual.parking?.linked,'diagnostic relocation must first preserve the actual untaken Source owner');assert.equal(actual.parking.damage,probe.damage);}
+ assert(s.motion.body_states.some(p=>same(p.id,id)),'diagnostic relocation synchronously lost the taken same-ID owner');sampleTakenReset(s,resetProof);
+ for(let n=0;n<1800&&(s.stopped_scene?.pending_reset||s.stopped_scene?.picture||s.physics.epoch!==resetEpoch+1||!s.physics.r2_ready);n++)s=await step({handbrake:true},1,{onReply:reply=>{sampleTakenReset(reply,resetProof);if(probeProof&&reply.physics?.epoch===resetEpoch+1&&(reply.traffic?.state?.retired_source_ids??[]).some(id=>same(id,probeId)))probeProof.witness??={epoch:reply.physics.epoch,id:probeId};}});
+ check(s);assert.equal(s.physics.epoch,resetEpoch+1);assert(!s.stopped_scene?.pending_reset&&!s.stopped_scene?.picture&&s.physics.r2_ready);const takenAfter=await inspect(id,resetEpoch+1);assert.equal(Boolean(takenAfter.motion),s.motion.body_states.some(p=>same(p.id,id)),'taken actual-owner query differs from complete Motion body-state diagnostic');
+ if(takenAfter.retired)sampleTakenReset({...s,traffic:{state:{retired_source_ids:[takenAfter.retired]}}},resetProof);
+ const resetIdentity=verifyTakenReset(s,resetProof);
+ const resetUntaken=probeProof?verifyUntakenReset(s,probeProof,await inspect(probeId,resetEpoch+1)):null;
+ assert.equal(s.traffic_take.evictions,evictions);assert.equal(s.progress.money,money);mark('source-parked-diagnostic-reset-and-save',s);
  await c.saved('hand:1');await c.menuReload('source-parked-foot-menu-reload');
- return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,egress:{steps:egressSteps,start:egressStart,proof:egress,controls:egressControls},drive_controls:driveControls,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/ordinary reset/menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
+ return{completed:true,branch:'ordinary_empty_source_tile_car',census,vehicle:id,body_handle:body,source_owned_slot:slot,queries,routes,driven_steps:driven,egress:{steps:egressSteps,start:egressStart,proof:egress,controls:egressControls},drive_controls:driveControls,cancelled_entry:true,empty_car_no_crime:true,scene_reset:resetEpoch+1,diagnostic_relocation:true,reset_identity:resetIdentity,reset_untaken:resetUntaken,untaken_reset_probe:probeId??null,scope:'actual accepted parked four-wheel E/cancel/remount/road/cab/GPU/Source-save/Native diagnostic relocation/Source menu/fresh; occupied theft remains separate; natural pavement departures and parked Moto device interaction remain pending',performance_qualified:false};
 }
 // Optional ordinary extension of the same city runner. It observes actual Source
 // cadence and current actors; no placement, timer edit, heat or NPC controls.

@@ -7179,15 +7179,6 @@ impl App {
         from_pad: bool,
     ) {
         self.pointer.invalidate();
-        // Source L3 is radio only. Native keyboard R also has an interim reset
-        // action, which must not accidentally become a controller action.
-        if from_pad
-            && state == ElementState::Pressed
-            && key == KeyCode::KeyR
-            && !(self.game.driving && self.game.car.two_wheel().is_none() && self.radio.is_some())
-        {
-            return;
-        }
         if !from_pad {
             self.pad.keyboard_used();
             if state == ElementState::Pressed {
@@ -7532,18 +7523,6 @@ impl App {
                         || self.keys.contains(&KeyCode::ShiftRight);
                     if let Err(error) = self.radio_tune(previous) {
                         tracing::warn!(%error,"radio station change refused");
-                    }
-                }
-                KeyCode::KeyR
-                    if self.recovery.state.wasted_t <= 0.
-                        && self.recovery.pending.is_none()
-                        && self.city_continuation.is_none()
-                        && !self.player_air.active()&&!self.player_air.pending()
-                        && self.player_vehicle.city_id().is_none() =>
-                {
-                    let reset = self.reset_game_when_ready();
-                    if let Err(error) = reset {
-                        self.scene_stop.pending_reset=false;tracing::warn!(%error,"native reset refused before mutation");
                     }
                 }
                 KeyCode::Digit1 => self.game.view = View::Third,
@@ -9189,6 +9168,7 @@ impl App {
         {
             return serde_json::json!({"error":"saved game is restoring"});
         }
+        if let Command::SourceVehicle{slot,generation}=command{return match self.source_vehicle_status(slot,generation){Ok(value)=>value,Err(error)=>serde_json::json!({"error":format!("{error:#}")})};}
         if let Command::MapSearch{input}=command{let error=self.map_search_action(input).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::Map{action}=command{let error=self.map_action(action).err().map(|e|format!("{e:#}"));let mut value=self.execute_command(Command::Status,event_loop);if let Some(error)=error{value["error"]=error.into();}return value;}
         if let Command::MapPointer{x,y}=command{let result=self.map_pointer(x,y);let mut value=self.execute_command(Command::Status,event_loop);match result{Ok(accepted)=>value["map_pointer_accepted"]=accepted.into(),Err(error)=>value["error"]=format!("{error:#}").into()}return value;}
@@ -9644,6 +9624,7 @@ impl App {
             | Command::Metrics
             | Command::Save { .. }
             | Command::Mission { .. }
+            | Command::SourceVehicle { .. }
             | Command::DriveRoute { .. }
             | Command::WalkRoute { .. }
             | Command::BoatApproach { .. }

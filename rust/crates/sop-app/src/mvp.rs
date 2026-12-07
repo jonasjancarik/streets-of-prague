@@ -278,6 +278,8 @@ pub enum PhotoAction {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
     Status,
+    /// Read-only Native Source ownership inspection; never constructs an actor ID.
+    SourceVehicle {slot:u32,generation:u32},
     Map{action:MapAction},
     MapPointer{x:f64,y:f64},
     MapSearch{#[serde(flatten)] input:MapSearchInput},
@@ -427,6 +429,7 @@ pub enum Command {
     Pause {
         value: Option<bool>,
     },
+    /// Native diagnostic scene relocation; not the ordinary Source R binding.
     Reset,
     View {
         view: View,

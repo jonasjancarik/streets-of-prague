@@ -151,6 +151,10 @@ impl CityIds {
             owner: self.clone(),
         })
     }
+    /// Read-only current issuer metadata. No identity or lease is constructed.
+    pub fn namespace_slot_state(&self,slot:u32)->Option<(u32,bool)>{
+        self.0.state.lock().expect("city identity lock").slots.get(slot as usize).map(|s|(s.generation,s.live))
+    }
     pub fn is_live(&self, id: CityActorId) -> bool {
         self.0.state
             .lock()
@@ -314,6 +318,8 @@ mod tests {
         let first = ids.allocate().unwrap();
         assert_eq!(first.id().slot(), 0);
         assert_eq!(first.id().generation(), 1);
+        assert_eq!(ids.namespace_slot_state(first.id().slot()),Some((1,true)));
+        assert_eq!(ids.namespace_slot_state(3),None);
         let mut reserved = ids.reserve_capacity(1).unwrap();
         let ordinary = ids.allocate().unwrap();
         assert_eq!(ordinary.id().slot(), 1);
@@ -330,9 +336,11 @@ mod tests {
         drop(reserved);
         assert_eq!(ids.available(), 0);
         drop(actual);
+        assert_eq!(ids.namespace_slot_state(2),Some((2,false)));
         let next = ids.allocate().unwrap();
         assert_eq!(next.id().slot(), 2);
         assert_eq!(next.id().generation(), 2);
+        assert_eq!(ids.namespace_slot_state(next.id().slot()),Some((2,true)));
         assert_eq!(budget.usage().bytes, usage + foreign_credit);
     }
     #[test]

@@ -90,6 +90,18 @@ impl State {
     }
 }
 impl App {
+    pub(super) fn source_vehicle_status(&self,slot:u32,generation:u32)->Result<serde_json::Value>{
+        anyhow::ensure!(slot<1_048_576&&generation>0,"Source inspection ID scalars out of range");
+        let stream=self.streaming.as_ref().context("Source inspection actual map absent")?;
+        let ids=self.city_ids.as_ref().context("Source inspection actual namespace absent")?;
+        let traffic=self.city_traffic.as_ref().context("Source inspection actual Traffic absent")?;
+        anyhow::ensure!(traffic.police_ids().same_namespace(ids),"Source inspection same actual namespace");
+        let motion=self.city_motion.as_ref().map(|(m,_)|m);
+        let vehicle=motion.and_then(|m|m.loose().iter().map(|v|v.vehicle()).find(|v|v.id().slot()==slot&&v.id().generation()==generation));
+        if let Some(v)=vehicle{anyhow::ensure!(v.has_city_owner(ids)||ids.parked_pool().is_some_and(|p|v.has_city_owner(&p)),"Source inspection Motion actual issuer");}
+        let parking=if let Some(r)=&self.parking.live{anyhow::ensure!(r.owns(stream.index(),self.scene_epoch),"Source inspection Registry actual map/epoch");r.inspect_source(slot,generation,motion,ids)?}else{None};
+        Ok(serde_json::json!({"profile":"native_actual_source_vehicle","epoch":self.scene_epoch,"map":stream.index().area,"namespace_valid":true,"allocator_slot":ids.namespace_slot_state(slot),"query":{"slot":slot,"generation":generation},"parking":parking,"motion":vehicle.map(|v|serde_json::json!({"id":v.id(),"point":[v.car.x,v.car.y],"damage":v.car.damage,"source_member":v.car.source_loose().is_member()})),"retired":traffic.retired_source_id(slot,generation)}))
+    }
     pub(super) fn parking_requested(&self) -> bool {
         self.options.stream && self.options.traffic && self.options.rapier_r2 && !self.options.foundation
     }

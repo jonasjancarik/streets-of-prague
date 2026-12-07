@@ -15,6 +15,13 @@ supplied executable; the packager does not substitute public provenance files
 for compiled banks. Full authenticated images are packaged unchanged; the
 process-captured next-start texture preference still acts in the renderer.
 
+Native R follows Source: it changes the radio station while seated in a
+four-wheel vehicle and does nothing on foot. The scripted diagnostic `reset`
+command remains a scene-replacement stress check at the historical MVP
+coordinates; it is not a Source R action or a new-game spawn contract. Older
+receipts labelled “ordinary R reset” retain their results as historical evidence.
+Actual Source save, menu load and fresh-process resume remain separate gates.
+
 ## Explicit inputs and dry plan
 
 Use the already-built, qualified candidate **by its exact immutable path**.
