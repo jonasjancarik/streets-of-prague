@@ -86,7 +86,7 @@ fn physical(c:vec3<f32>,n:vec3<f32>,v:vec3<f32>,world:vec3<f32>,code:f32,geometr
  let hemi=base_hemi(n,light.sky.xyz,light.ground.xyz);
  var out=source_direct_diffuse(n,v,light.sun.xyz,radiance,diffuse,dielectric,1.)+source_direct_specular(n,light.sun.xyz,radiance,ggx(f0,rough,n,v,light.sun.xyz),source_direct_compensation(fab,f0))+source_indirect_diffuse(hemi,diffuse,source_single_scatter(fab,dielectric,1.),source_multi_scatter(fab,dielectric,1.));
  // No environment radiance is fabricated. Only actual sun contributes to the
- // source clearcoat direct lobe; true probe/coat reflection is a named gap.
+ // Source clearcoat direct lobe; environment/sky coat is added after physical().
  let coat=max(dot(n,light.sun.xyz),0.)*radiance*ggx(vec3(.04),ccrough,n,v,light.sun.xyz);
  out=out*(vec3(1.)-cc*source_fresnel(vec3(.04),1.,nv))+coat*cc;return out;
 }
@@ -109,7 +109,7 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  let code=round(i.surface.y);
  let finish=select(select(select(select(i.coat,.085,code==6.),.065,code==4.),.018,code==3.),1.,glass);
  let lamp=source_lamp_light(i.world,n,false);
- let mirrored=finish*car_coat(c,n,v,lamp,f32(i.car_area));
+ let mirrored=finish*source_coach_reflection(car_coat(c,n,v,lamp,f32(i.car_area)),n,v,i.world,glass||code==1.,glass);
  var lit:vec3<f32>;var alpha=1.;
  if(glass){lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud_at(i.world),1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(.22),45.,cloud_at(i.world));let code=round(i.surface.y);let cover=step(7.5,code);let rear=select(0.,.18,code==7.);let grazing=pow(1.-abs(dot(n,v)),3.);alpha=mix(.39+smoothstep(1.22,1.41,i.surface.w)*.15+rear,.085,cover)+grazing*mix(.32,.26,cover);}else{lit=physical(c,n,v,i.world,round(i.surface.y),geometry_rough);}
  lit+=i.color*max(i.surface.x,0.)*1.6+mirrored+c*lamp;return formed_fog(vec4(lit,alpha),i.depth);

@@ -78,6 +78,7 @@ pub mod source_streaks;
 pub mod light_fx;
 /// Source car environment atlas (reflections.ts strips, car paint/glass gloss).
 pub mod car_environment;
+pub mod hero_sky;
 #[cfg(not(target_arch="wasm32"))]
 pub mod car_probe;
 mod shelter_chips;

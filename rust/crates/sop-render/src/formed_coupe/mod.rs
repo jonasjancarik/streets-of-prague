@@ -294,6 +294,34 @@ fn validate_source_mode(s:&PreparedFormedCoupe,l:&wgpu::Limits,mode:crate::road_
     );
     Ok(())
 }
+pub(crate) fn material_entries()->[wgpu::BindGroupLayoutEntry;3]{[
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 0,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Texture {
+                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                                view_dimension: wgpu::TextureViewDimension::D2,
+                                multisampled: false,
+                            },
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 1,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                            count: None,
+                        },
+                        wgpu::BindGroupLayoutEntry {
+                            binding: 2,
+                            visibility: wgpu::ShaderStages::FRAGMENT,
+                            ty: wgpu::BindingType::Buffer {
+                                ty: wgpu::BufferBindingType::Uniform,
+                                has_dynamic_offset: false,
+                                min_binding_size: wgpu::BufferSize::new(16),
+                            },
+                            count: None,
+                        },
+                    ]}
 impl Renderer {
     pub async fn prepare_formed_coupe(&self, s: &PreparedFormedCoupe) -> Result<ReadyFormedCoupe> {
         self.prepare_formed_coupe_profile(s,crate::formed_sedan::Profile::NativeSunHemi).await
@@ -324,6 +352,7 @@ impl Renderer {
             .as_ref()
             .context("formed Coupe requires actual near source poses")?;
         near.check(self)?;
+        crate::hero_sky::validate(self,scene.profile(),&crate::city_cars::near::formed_pose_layout_entries(mode),&material_entries())?;
         let light = self
             .shared_lighting
             .as_ref()
@@ -382,34 +411,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("formed Coupe shared plate/weather layout"),
-                    entries: &self.car_environment()?.material_layout_entries(&[
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 0,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Texture {
-                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                                view_dimension: wgpu::TextureViewDimension::D2,
-                                multisampled: false,
-                            },
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 1,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 2,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Buffer {
-                                ty: wgpu::BufferBindingType::Uniform,
-                                has_dynamic_offset: false,
-                                min_binding_size: wgpu::BufferSize::new(16),
-                            },
-                            count: None,
-                        },
-                    ]),
+                    entries: &self.car_environment()?.material_layout_entries(&material_entries()),
                 });
         let environment = self.car_environment()?;
 

@@ -29,6 +29,7 @@ const _:()=assert!(BODY_PICTURE_PAYLOAD_BYTES+BODY_PICTURE_UPLOAD_BYTES+64*1024<
 const _:()=assert!(size_of::<ReadyNearCityCars>()+size_of::<crate::formed_sedan::ReadyFormedSedan>()+2*size_of::<crate::hatch::ReadyHatch>()+8*size_of::<dents::Dents>()+4*(size_of::<player::DrivenInstance>()+size_of::<Tagged>())<=64*1024);
 // Every consumer of the shared near-car vertex shader uses this pose ABI,
 // including ordinary police bodies that retain the legacy wheel path.
+pub(crate) fn formed_pose_layout_entries(mode:crate::road_pose::Mode)->Vec<wgpu::BindGroupLayoutEntry>{let mut entries=if mode==crate::road_pose::Mode::Storage{pose_layout_entries(MAX_INSTANCES).to_vec()}else{vec![mode.entry(0,(MAX_INSTANCES*INSTANCE_BYTES)as u64),mode.entry(1,(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64)]};entries.push(mode.entry(2,(MAX_INSTANCES*size_of::<dents::Dents>())as u64));entries}
 fn pose_layout_entries(capacity: usize) -> [wgpu::BindGroupLayoutEntry; 2] {
     std::array::from_fn(|binding| wgpu::BindGroupLayoutEntry {
         binding: binding as u32,
@@ -1031,7 +1032,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("near traffic shared source pose storage"),
-                entries: &{let mut entries=if mode==crate::road_pose::Mode::Storage{pose_layout_entries(MAX_INSTANCES).to_vec()}else{vec![mode.entry(0,(MAX_INSTANCES*INSTANCE_BYTES)as u64),mode.entry(1,(MAX_INSTANCES*size_of::<crate::hatch::ExternalWheels>())as u64)]};entries.push(mode.entry(2,(MAX_INSTANCES*size_of::<dents::Dents>())as u64));entries},
+                entries: &formed_pose_layout_entries(mode),
             });
         let material_layout =
             self.device

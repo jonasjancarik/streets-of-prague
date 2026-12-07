@@ -82,6 +82,10 @@ pub fn with_entries(own:&[wgpu::BindGroupLayoutEntry])->Vec<wgpu::BindGroupLayou
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
+    /// Actual installed atmosphere-profile detailed-car consumers, not a
+    /// claim that a particular pixel or frame displayed their reflection.
+    pub sedan_sky_reflection:bool,
+    pub coupe_sky_reflection:bool,
     /// The strips texture is in (the canonical `reflections.webp`).
     pub strips_loaded: bool,
     pub bus_consumer:bool,
@@ -388,6 +392,8 @@ impl crate::Renderer {
     }
     pub fn car_environment_status(&self) -> Option<Status> {
         self.car_environment.as_ref().map(|e| Status {
+            sedan_sky_reflection:self.formed_sedan.as_ref().is_some_and(|s|s.ready.sky_reflection()),
+            coupe_sky_reflection:self.formed_coupe.as_ref().is_some_and(|s|s.ready.source_profile()==crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost),
             strips_loaded: e.strips,
             shared_with_displays: e.shared_with_displays,
             bus_consumer:self.bus_service.as_ref().is_some_and(|b|b.check(self).is_ok()),

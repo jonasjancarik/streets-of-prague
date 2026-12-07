@@ -18,6 +18,20 @@ export function checkTires(s,expected=null){
  return structuredClone(a);
 }
 function roadBefore(s){const c=s.progress.weather.conditions;return{wet:c.wet,snow:c.cover,street_snow:1-c.cleared,driven:true};}
+// Derived installed-kit witness on the existing weather pictures. Old frozen
+// binaries stay usable and explicitly produce no witness for this new consumer.
+export function coachSkyCapture(s,installed=s){
+ // Capture receipts have the draw cohort; the already-read current status has
+ // the installed owner. No additional IPC/status assembly for this witness.
+ const e=installed.shared_lighting?.car_environment?.renderer;
+ if(!e||!Object.hasOwn(e,'sedan_sky_reflection'))return null;
+ const applicable=installed.shared_lighting.atmosphere?.ready;
+ assert.equal(typeof applicable,'boolean','actual atmosphere profile readiness absent');
+ const d=s.capture_draw,sedan=d?.formed_sedan_draws>0,coupe=d?.formed_coupe_draws>0;
+ if(applicable&&sedan)assert.equal(e.sedan_sky_reflection,true,'drawn detailed Sedan lacks authentic moving sky consumer');
+ if(applicable&&coupe)assert.equal(e.coupe_sky_reflection,true,'drawn detailed Coupe lacks authentic coach-glass sky consumer');
+ return{applicable,sedan_drawn:sedan,coupe_drawn:coupe,sedan_consumer:e.sedan_sky_reflection,coupe_consumer:e.coupe_sky_reflection,visual_review_required:true};
+}
 export async function observeWeather({call,step,shot,mark,guard,drive,source,ready,sprayCheck=false}){
  // Shared ordinary menu helper belongs to the complete precipitation slice.
  const {selectWeather,waitWeather,weatherCapture}=await import('./rust-weather-check.mjs');
@@ -69,7 +83,7 @@ export async function observeWeather({call,step,shot,mark,guard,drive,source,rea
   for(const view of['third','overhead']){
    if(view!=='overhead')await waitWeather({call},kind);
    const captured=await shot('r2-'+kind+'-'+view,view);sameOwner(captured);checkTires(captured);
-   pictures.push(weatherCapture(captured,kind,view));
+   pictures.push({...weatherCapture(captured,kind,view),coach_sky:coachSkyCapture(captured,s)});
   }
   receipts.push({kind,waited_steps:waited,pre_drive:before,post_drive:applied,start:position,source_segment:[a,b],reverse_fraction:sprayCheck?1:.5,reverse_target:sprayCheck?a:midpoint,pictures});
   s=await call({op:'status'});mark('r2-'+kind+'-actual-tire-inputs',s);
@@ -77,6 +91,10 @@ export async function observeWeather({call,step,shot,mark,guard,drive,source,rea
  return{status:s,receipt:{spray,steps:s.physics.scene.steps-start,phases:receipts,conditions_timing:'exact pre-Weather-update input; current Progress may be one frame newer',source_accumulation_unchanged:true,ordinary_controls:true,clear_dry_restore_claim:false,handling_parity_claim:false,performance_qualified:false,visual_review_required:true}};
 }
 export function selfTest(){
+ const sky={shared_lighting:{atmosphere:{ready:true},car_environment:{renderer:{sedan_sky_reflection:true,coupe_sky_reflection:true}}},capture_draw:{formed_sedan_draws:2,formed_coupe_draws:0}};
+ assert.equal(coachSkyCapture(sky).sedan_drawn,true);assert.equal(coachSkyCapture({}),null);
+ const absent=structuredClone(sky);absent.shared_lighting.car_environment.renderer.sedan_sky_reflection=false;assert.throws(()=>coachSkyCapture(absent));
+ const base=structuredClone(absent);base.shared_lighting.atmosphere.ready=false;assert.equal(coachSkyCapture(base).applicable,false);
  const state={game:{car:{physical_spec:{weather:1}}},physics:{r2_weather_supported:true,r2:{tires:{profile:'source_road_multiplier_rapier_grip_limit',baseline_friction_slip:[1,2,3,4],baseline_side_friction_stiffness:[1,1,1,1],applied:{conditions:{wet:1,snow:0,street_snow:1,driven:true},multiplier:.75,friction_slip:[.75,1.5,2.25,3],side_friction_stiffness:[1,1,1,1]}}}}};
  checkTires(state,state.physics.r2.tires.applied.conditions);
  for(const mutate of[s=>s.physics.r2.tires.applied.friction_slip[3]*=.75,s=>s.physics.r2.tires.applied.side_friction_stiffness[3]=NaN,s=>s.physics.r2_weather_supported=false]){

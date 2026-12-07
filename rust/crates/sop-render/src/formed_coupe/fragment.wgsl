@@ -12,7 +12,7 @@ fn coupe_shade(i:Output,front:bool,glass:bool)->vec4<f32>{
  c=source_car_wear(c,i.wear_local,i.world,i.wear_original,n,weather.z);
  let cloud=source_cloud(i.world)*COUPE_SUN;let spec=select(.065*i.coat,.22,glass);let shine=select(68.,45.,glass);
  let lit=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,base_hemi(n,light.sky.xyz,light.ground.xyz),cloud,1.)+base_phong_specular(n,v,light.sun.xyz,light.radiance.xyz,vec3(spec),shine,cloud)+c*max(i.lit,0.)*1.6
-  +select(i.coat,1.,glass)*car_coat(c,n,v,CAR_LAMP,f32(i.car_area));
+  +select(i.coat,1.,glass)*source_coach_reflection(car_coat(c,n,v,CAR_LAMP,f32(i.car_area)),n,v,i.world,glass&&round(i.finish)==8.,true);
  var alpha=1.;if(glass){alpha=.7;if(round(i.finish)==8.){let grazing=pow(1.-abs(dot(n,v)),3.);alpha=.085+grazing*.26;}}
  return coupe_fog(vec4(lit,alpha),i.view_depth);
 }

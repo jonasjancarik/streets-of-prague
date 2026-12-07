@@ -210,9 +210,10 @@ pub(crate) fn fog_bindings() -> String {
 pub fn atmosphere_shader(f: Family) -> Result<String> {
     if matches!(f, Family::Dome) {
         return Ok(prefix(&format!(
-            "{ATMOSPHERE_BINDINGS}\n{}\n{}\n{}",
+            "{ATMOSPHERE_BINDINGS}\n{}\n{}\n{}\n{}",
             crate::sky_textures::WGSL,
             crate::sky_composition::WGSL,
+            crate::hero_sky::SAMPLING,
             include_str!("../../../shaders/source_dome.wgsl")
         )));
     }
