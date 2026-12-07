@@ -31,7 +31,28 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R186
+## Current critical path and owners, R187
+
+1. Main integrates whole placement6794, manualQuality86 and host-framef86 plus
+   the existing storm observer leaf. Run one actual-data Native unit case using
+   test-only opt0, then one Native/Wasm production candidate. Device queue remains
+   serialized: Native reset/menu/fresh, combined Quality/weather and browser176/
+   Source import. No per-helper freeze or broad unit-suite replay.
+2. ground_cold owns placement/epoch lifecycle acceptance, including the real World/
+   lamps/lit regression before new view, generated/down preservation and all wrong-
+   owner guards. Whole return is integrated; remain on call for actual failures.
+3. lighting_recovery owns complete manual Quality through actual runtime fit and
+   recovery. Whole return is integrated. Auto's exact Source sampling/live-unpaused
+   transition contract is prepared, not implemented; this remains required work.
+4. bus_recovery owns frame-receipt runtime acceptance and the bounded existing
+   Source flash observer. Whole changes are integrated; no new bolt geometry or
+   audio tap. Preserve existing thunder timing/mute/epoch CPU evidence separately.
+
+The Native unit case is the one justified real-state regression after coupled
+reset failures. It does not execute the full test suite or qualify FPS. Failed
+receipts, immutable binaries and all platform/browser/visual scope persist.
+
+## Previous critical path and owners, R186
 
 1. Main reviews/integrates whole90bc retained-sign admission and builds a single
    Native-only candidate. Qualify actual reset/menu/fresh first; Native progress

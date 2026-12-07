@@ -1,5 +1,55 @@
 # Rust engine port: remaining-stage ledger
 
+## R187 whole Quality, placement ownership and scaled-frame scheduling
+
+R186 source6861fb325 passes Native46.010s/no-Physics25.963s and production269.721s,
+freezing105124b0. Native1796664821789-15920 runs226.687s, crosses required-sign
+admission and publishes Scene3, then rejects parking lamp epoch ownership before
+the first new-scene step. A relocated view is intentionally cold, so it cannot
+also authorize already-published Source parking. Whole6794a8ddd is integrated as
+7f0fd8797: acknowledged placement epoch and actual weak MapIndex live in the same
+lamp owner, independently of camera initialization. Complete genuine World cohorts
+are checked before mutation; same-map generated recipes and knocked-post masks
+survive the first new view. Wrong epoch/map/World checks remain strict.
+
+Native19.537s/Wasm9.418s checks pass. Main now executes the actual Praha World/lamp
+placement-before-view regression once, using the existing Native binary unit target
+and explicit case filter. Test-only Native opt0 avoids requiring optimized unit
+code generation; dependencies, production and performance settings are unchanged.
+The case covers cold publication, held relocation, genuine down masks, all surveyed/
+generated outputs through32 view updates and live foreign-map/World refusal.
+Until it runs, this remains a pending execution, not a passed case.
+
+Wholef86eda632 is integrated as80decb208. Browser scheduling now distinguishes
+exact1/60 nominal/control frames from all accepted Source world ticks. Genuine12x
+waiting, accumulator/input retention, partial-world and prelude continuation,
+once-only Board/watch/PID and explicit cancellation boundaries remain. Eight
+nominal frames share one paid ActorFlight/picture/IO window. Rust3 cases, JS mixed/
+warm/held/cancel/batch checks and final Wasm9.795s pass; actual browser replay
+requires the new combined Wasm. Modeled scale/debt inputs are labeled as models,
+not invented R185 failure telemetry.
+
+Whole86d293d23 is integrated as7a40110ec with all30 application/renderer/UI files.
+Ordinary manual Quality now stages the authentic five tiers and Custom through
+existing owners, retaining the same paid paused canvas and live HUD until full
+checked publication or rollback. Preferences, resize, resume, device recovery,
+exact auxiliary post/river loans and weak target identity are connected. Native/
+default/Wasm gates,3 App policy/publication/UI cases and1 actual auxiliary-credit
+case pass. The newly counted High auxiliary bill is4915840B; lower410240B and
+prepared AO adds4960B, under unchanged caps. Actual global fit/manual-tier device
+acceptance remains open. Auto is explicitly unimplemented, with its live sampling/
+transition contract prepared; manual completion does not close whole Quality.
+
+Script-only120a11c79 is integrated asd1cabcfea. Existing weather-more observes one
+real new Source flash, pauses it for TPV/Eye/overhead and recovery, then checks
+resumed decay. Source has no bolt geometry: flash lighting and delayed thunder
+runtime consumers already exist. CPU observer checks pass; actual visual evidence
+and audible output remain open. Muted practical runs make no audible-thunder claim.
+
+All three complete returns share one Native/Wasm production candidate after the
+actual-data CPU gate. Native Physical/Rapier, every remaining stage, secondary
+browser tram/AA and full platform/release scope are retained.
+
 ## R186 Native required-sign admission leads the next device batch
 
 R185 source36af108e4 passes Release Native27.829s/no-Physics26.147s/Wasm17.547s
