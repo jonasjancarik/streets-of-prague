@@ -367,6 +367,8 @@ pub struct CityVehicleOwner {
     allocation: OwnedAllocation,
 }
 impl CityVehicleOwner {
+    /// Authenticate the hosted car's existing Source append ordinal through its real lease issuer.
+    pub fn source_loose_scope(&self)->Result<crate::city_identity::SourceLooseScope,NetworkError>{self.identity.owner().source_loose_scope()}
     pub fn has_road_peer_owner(&self,primary:&CityIds)->bool{self.identity.road_peer_owned(primary)}
     pub fn source_police_taken(&self)->bool{matches!(self.cabin,CabinProvenance::SourcePoliceTaken)}
     pub fn id(&self) -> CityActorId {
@@ -391,6 +393,7 @@ impl CityVehicleOwner {
     }
 }
 impl CityVehicle {
+    pub fn source_loose_scope(&self)->Result<crate::city_identity::SourceLooseScope,NetworkError>{self.identity.owner().source_loose_scope()}
     /// Successful Source loose publication, retaining a genuine existing
     /// membership through parked activation/handback and GetIn cancellation.
     pub fn publish_source_loose(&mut self)->Result<(),NetworkError>{

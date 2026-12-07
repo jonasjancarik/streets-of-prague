@@ -102,6 +102,10 @@ impl App {
         }
         if let (Some(medical),Some((motion,_)))=(&mut self.medical.owner,&mut self.city_motion){medical.consume_retirements(&mut self.physics,motion,u64::from(self.scene_epoch))?;}
         if let (Some(fire),Some((motion,_)))=(&mut self.fire.owner,&mut self.city_motion){fire.consume_retirements(&mut self.physics,motion,u64::from(self.scene_epoch))?;}
+        if let Some((motion,_))=&self.city_motion{
+            self.player_vehicle.prepare_cabin_source_order(&self.game,motion)
+                .map_err(|e|anyhow::anyhow!("R2 cabin Source order preflight: {e:?}"))?;
+        }
         self.audio_events.r2_prop_preflight(u64::from(self.scene_epoch)).map_err(anyhow::Error::msg)?;
         self.physics.r2_consumer_wait(None);
         if let Some((motion,_))=&mut self.city_motion{motion.prepare_external_capacity().map_err(|e|anyhow::anyhow!("R2 cold receipt capacity: {e:?}"))?;}

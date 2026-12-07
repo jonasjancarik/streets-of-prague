@@ -220,6 +220,19 @@ pub enum CabinProgress {
     Returned { id: CityActorId, cancelled: bool },
 }
 impl NativePlayerVehicle {
+    /// Query-only frame preflight, before external/R2 snapshot preparation.
+    /// No world, clock, constructor or append runs here. The car's existing
+    /// same-issuer Source ordinal anchors the cached rank and final publication.
+    pub fn prepare_cabin_source_order(&mut self,game:&Game,motion:&NativeMotion)->Result<(),Error>{
+        if !game.driving&&matches!(self.phase,Some(ControlPhase::Entering|ControlPhase::Exiting)){
+            let owner=self.city.as_ref().ok_or(Error::NotControlled)?;
+            let scope=owner.source_loose_scope().map_err(|_|Error::InvalidGame)?;
+            let permit=self.return_slot.as_ref().ok_or(Error::Reservation)?;
+            if permit.id()!=owner.id()||!permit.owner().same(motion){return Err(Error::Reservation);}
+            self.return_motion.source_index=Some(motion.source_return_index(&scope,&game.car).map_err(Error::Motion)?);
+        }
+        Ok(())
+    }
     /// Call only after the actual ready-step admission, immediately before the
     /// shared Game tick. No movement, health, animation or world clock lives here.
     pub fn prepare_boarding_step(
@@ -231,6 +244,7 @@ impl NativePlayerVehicle {
         if game.paused {
             return Ok(());
         }
+        self.prepare_cabin_source_order(game,motion)?;
         if self.phase == Some(ControlPhase::Entering) {
             motion
                 .return_ready(self.return_slot.as_ref().ok_or(Error::Reservation)?)
@@ -270,18 +284,9 @@ impl NativePlayerVehicle {
         if game.car.two_wheel().is_some() || game.paused {
             return Ok(CabinProgress::None);
         }
-        // Source leaveCar pushes the same body to loose at GetIn.left, while
-        // OutRise still owns its animation target. Capture that source position
-        // now; cars appended during Rise must remain after this hosted body.
-        if self.phase == Some(ControlPhase::Exiting)
-            && !game.driving
-            && self.return_motion.source_index.is_none()
-        {
-            motion
-                .return_ready(self.return_slot.as_ref().ok_or(Error::Reservation)?)
-                .map_err(Error::Motion)?;
-            self.return_motion.source_index = Some(motion.loose().len());
-        }
+        // Project the same authenticated Source append anchor after the actual
+        // Game transition, before snapshot/proxy preparation or final return.
+        self.prepare_cabin_source_order(game,motion)?;
         match self.phase {
             Some(ControlPhase::Entering) if game.driving && !game.boarding.active() => {
                 self.phase = Some(ControlPhase::Seated);

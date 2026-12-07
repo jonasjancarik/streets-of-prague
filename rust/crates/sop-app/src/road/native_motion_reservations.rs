@@ -221,6 +221,19 @@ impl NativeMotion {
             },
         ))
     }
+    /// The actual Source append ordinal is the anchor; a packed Vec index is
+    /// only its current projection. Retiring earlier bodies and appending later
+    /// bodies must not move this same car after its genuine later successors.
+    pub fn source_return_index(&self,scope:&sop_core::city_identity::SourceLooseScope,car:&sop_core::driving::Car)->Result<usize,Error>{
+        let at=scope.position(car.source_loose()).map_err(|_|Error::Provider)?.ok_or(Error::Provider)?;
+        let mut rank=0;
+        for body in &self.loose{
+            let p=scope.position(body.vehicle.car.source_loose()).map_err(|_|Error::Provider)?.ok_or(Error::Provider)?;
+            if p==at{return Err(Error::Provider);}
+            rank+=usize::from(p<at);
+        }
+        Ok(rank)
+    }
     /// Validate the REAL destination before Game/ownership fields change.
     /// Foreign/cancelled reservations never authorize another Motion owner.
     pub fn return_ready(&self, reservation: &ReturnReservation) -> Result<(), Error> {
@@ -295,6 +308,14 @@ impl NativeMotion {
     }
     #[allow(clippy::result_large_err,reason="A refused loose publication returns the same linear body, lease and reservation")]
     pub(super) fn publish_return(&mut self,mut transfer:ControlTransfer,original:bool)->Result<(),RejectedTransfer>{
+        // Preflight and publication consume the SAME authenticated append
+        // anchor/current-rank pair. A changed topology refuses; never clamp or
+        // silently choose a different position in this later phase.
+        if original&&transfer.vehicle().car.source_loose().is_member(){
+            let valid=transfer.vehicle().source_loose_scope().map_err(|_|Error::Provider)
+                .and_then(|scope|self.source_return_index(&scope,&transfer.vehicle().car));
+            if !matches!(valid,Ok(index) if Some(index)==transfer.state.source_index){return Err(RejectedTransfer{error:Error::Sequence,transfer});}
+        }
         if transfer.vehicle_mut().publish_source_loose().is_err(){return Err(RejectedTransfer{error:Error::Provider,transfer});}
         let (vehicle, reservation, state) = transfer.into_parts();
         let i = if original {

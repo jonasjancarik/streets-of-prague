@@ -103,6 +103,7 @@ impl NativePlayerVehicle {
             if returning {
                 let slot = self.return_slot.as_ref().ok_or(Error::Reservation)?;
                 self.script_return_ready(motion, slot, Some(step))?;
+                self.prepare_cabin_source_order(game,motion)?;
                 if self
                     .return_motion
                     .source_index
