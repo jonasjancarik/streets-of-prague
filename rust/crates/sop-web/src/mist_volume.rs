@@ -137,6 +137,20 @@ impl State {
             .filter(|_| self.token > 0 && !self.current.vertices.is_empty())
             .map(|k| (self.token, k.count() as u32))
     }
+    /// Only a refused gameplay cold reservation calls this. Keep accepted
+    /// key/token/vertices and stale owner key; dropping an obsolete Weak cannot
+    /// certify freshness, hide pixels or change the next real preparation.
+    pub fn release_resident_proofs(&mut self,s:Sources<'_>){
+        let Some(grounds)=s.traffic else{return;};
+        for bank in [&mut self.current,&mut self.candidate]{
+            for proof in &mut bank.proofs{
+                if let Proof::World(WorldOwner::Traffic(key),weak)=proof
+                    &&matches!(weather_grounds::world(s.cache,s.index,s.inputs,s.traffic,key.tile),Some((WorldOwner::Page(..),_))){
+                    grounds.release_resident_weak(s.cache,s.index,s.inputs,s.coverage,*key,weak);
+                }
+            }
+        }
+    }
     pub fn prepare(
         &mut self,
         s: Sources<'_>,

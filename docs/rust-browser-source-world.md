@@ -171,3 +171,40 @@ Earlier Clear audio positives remain separate; this ordering change does not
 qualify a wet audio workload or the corrected full route without a new device
 run. No pose, velocity, actor, route point or clock is injected, and an actual
 obstruction still fails the existing bounded route checks.
+
+
+### Redundant accepted ground donors
+
+R174b's failed131.25s route had233,978B less than the unchanged318,767,104B
+SourceGround cold recipe. Its nine donors included2_2 and1_2, whose genuine
+Source inputs were already accepted as required Coarse resident pages. The
+source budget remains768MiB. This fix changes ownership priority, not content.
+
+After normal reservation/optional-weather yielding fails, the same exclusive
+Source job preflights a sufficient set of current same-map/epoch/source/digest
+duplicates. CacheGround readiness is uniform per covered tile and still requires
+Coarse/Fine; Collision-only does not qualify. Requested Shell/canonical roofs,
+source-ground mode and same-Cache loans are authenticated too. Insufficient
+reclaim preserves every donor. The chosen sufficient prefix is consumed with
+Arc::try_unwrap, dropping real World before its loan; unexpected ownership
+refusal restores the untouched donor. Sole strong and zero Weak ownership are
+required: an escaped Weak would otherwise retain the inline Arc allocation.
+The synchronous no-active-job boundary admits no intervening upgrade/callback.
+No wanted cursor, actor, RNG, clock, cap, geometry or save field changes.
+
+Only an actual refused cold-ground wait triggers the mist proof adapter. It
+checks the actual provider already selects an authenticated resident and drops
+only that obsolete Traffic Weak handle. The old proof key remains invalid;
+accepted key/token/vertices, pending/wait and draw selection remain untouched.
+Existing prepare must still complete before freshness changes. No GPU work or
+allocation is introduced. Roof/audio already prefer resident/roof-only data.
+
+The existing Native real-cache case executes the exact production donor owner
+and tests both failed2_2/1_2 inputs: real368MiB captured/material-relief resident
+recipe versus304MiB no-IR donor recipe, matching digests and complete roofs.
+It passes unchanged ready/height/revision, Collision/strong/Weak retention,
+insufficient all-or-nothing refusal, actual stale Weak invalidation, foreign
+Cache/map/epoch refusal, resident skipping and real retirement/republication.
+Native refunds are2,025,857B and2,094,537B (64-bit ABI). Native affected strict
+and shared Wasm production strict pass; the corrected browser route remains
+a serialized device gate. Earlier failed receipts stay failed.

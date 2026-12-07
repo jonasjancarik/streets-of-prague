@@ -203,6 +203,9 @@ impl WebGame {
         // A visible minimap whose rebuild was deferred for room gets the next
         // frame before optional prefetch takes the room again (one look).
         let hold=self.minimap.as_ref().is_some_and(|m|m.waiting_for_room());
+        if let Some(s)=self.source.as_ref().filter(|s|s.ground_reclaim_pending())&&let Some(volume)=self.volume.as_mut(){
+            volume.release_resident_proofs(crate::mist_volume::Sources{cache:&s.cache,index:&s.index,coverage:&s.coverage,inputs:&s.sources,traffic:s.grounds.as_ref(),weather:s.weather_grounds.as_ref()});
+        }
         self.source.as_mut().map_or(Ok(None),|s|s.job(hold,self.gpu.as_ref().map(|g|&g.renderer))).map_err(js_error)
     }
     pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
