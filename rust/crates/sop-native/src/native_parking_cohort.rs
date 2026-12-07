@@ -206,11 +206,7 @@ impl Cohort {
         posts_current: Option<bool>,
         graph: &GraphBudget,
     ) -> Result<()> {
-        let key = match &result {
-            ResultKind::Complete(done) => done.key(),
-            ResultKind::MoreCredit { work, .. } | ResultKind::GraphCredit { work } => &work.key,
-            ResultKind::Failed(done) => &done.key,
-        };
+        let key=result.key();
         if !self.owns_pending(key, index) {
             return Ok(());
         }

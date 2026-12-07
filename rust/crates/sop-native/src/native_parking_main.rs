@@ -328,6 +328,9 @@ impl App {
     }
     pub(super) fn parking_finished(&mut self, result: ResultKind) -> Result<()> {
         let (Some(stream), Some(cohort), Some(source)) = (&self.streaming, &mut self.parking.cold, &self.parking.placement) else { return Ok(()); };
+        // An already queued completion may outlive cancel/reset or a newer
+        // constructor. Reject it before consulting CURRENT placement/Worlds.
+        if !cohort.owns_pending(result.key(),stream.index()){return Ok(());}
         let current = if let ResultKind::Complete(done) = &result {
             parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?
         } else { None };

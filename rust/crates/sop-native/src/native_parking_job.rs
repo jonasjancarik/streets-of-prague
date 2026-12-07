@@ -103,6 +103,13 @@ pub(crate) enum ResultKind {
     GraphCredit { work: Work },
     Failed(Failure),
 }
+impl ResultKind {
+    pub fn key(&self)->&Key{match self{
+        Self::Complete(done)=>done.key(),
+        Self::MoreCredit{work,..}|Self::GraphCredit{work}=>&work.key,
+        Self::Failed(done)=>&done.key,
+    }}
+}
 impl Work {
     /// Fund the bounded encoded reads and existing generator peak first.
     /// Typed DTO overlap is quoted from the SAME actual bytes before parsing.
@@ -590,7 +597,10 @@ mod worker_invoice_tests{
         let cancel=retry.cancel_flag();let joined=retry.join_credit();
         cohort.yield_required_world();assert!(cancel.load(Ordering::Acquire));
         crate::streaming::claim_parking_sources(&cache,&index,&mut claimed,&[]).unwrap();
-        cohort.finish(ResultKind::Failed(Failure::worker_join(key.clone(),joined.clone())),&index,&cache,None,&graph).unwrap();
+        let late=ResultKind::Failed(Failure::worker_join(key.clone(),joined.clone()));
+        assert!(late.key().same(&key));
+        assert!(!cohort.owns_pending(late.key(),&index),"the App must discard this result before probing any current posts or wires");
+        cohort.finish(late,&index,&cache,None,&graph).unwrap();
         assert!(!cohort.owns_pending(&key,&index));assert!(cohort.error.is_none());
         let before=cache.counts().cpu_bytes;drop(retry);assert_eq!(cache.counts().cpu_bytes,before-(required-initial),"only dropped extra payload refunds; escaped original loan remains");
         drop(permit);assert!(joined.bytes()>=initial);drop(joined);
