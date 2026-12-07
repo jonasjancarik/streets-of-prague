@@ -43,6 +43,57 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 #[test]
+#[ignore = "requires SOP_SOURCE_DATA pointing at genuine Ujezd data; Root batches this coupled support case"]
+fn actual_source_support_world_omits_only_unused_render_publication() -> Result<()> {
+    let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);
+    assert_eq!(WorkerBudget::SourceSupport.bytes(),176*1024*1024);
+    let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
+    // Frozen546.86m failure: all actual existing owners remain paid.
+    let baseline=cache.reserve_temporary_cpu(cache.cpu_headroom()-305_060_484).context("actual retained owner census")?;
+    assert!(cache.reserve_temporary_cpu(WorkerBudget::SourceGround.bytes()).is_none());
+    let cold=cache.reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes()).context("support-only same Cache worker")?;
+    let prepared=|id|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?;ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
+    for id in index.tile_ids(){
+        // The reference is sequential and does not borrow the tested worker;
+        // it supplies exact original semantic results, not a second model.
+        let reference=prepared(id)?.with_source_ground().with_worker_budget(WorkerBudget::SourceGround)
+            .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,false,||false)?;
+        let support=prepared(id)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+        assert_eq!(reference.source_digest,support.source_digest);
+        let a=&reference.world;let b=&support.world;
+        assert_eq!(a.source_roof_readiness(),b.source_roof_readiness());assert!(b.source_roof_readiness().is_ready());
+        assert_eq!(a.landmark_base_grid_digest(),b.landmark_base_grid_digest());
+        assert_eq!((a.terrain_triangles,a.building_triangles,a.surface_triangles,a.step_triangles,a.structure_triangles),(b.terrain_triangles,b.building_triangles,b.surface_triangles,b.step_triangles,b.structure_triangles));
+        assert_eq!(a.retained_bytes()?,b.retained_bytes()?);
+        let bounds=index.tile_bounds(id).context("actual support bounds")?;
+        for row in 0..=16{for col in 0..=16{
+            let x=bounds[0]+(bounds[2]-bounds[0])*col as f64/16.;let y=bounds[1]+(bounds[3]-bounds[1])*row as f64/16.;
+            assert_eq!(a.ground(x,y).to_bits(),b.ground(x,y).to_bits());
+            assert_eq!(a.rooftop_owned(x,y).to_bits(),b.rooftop_owned(x,y).to_bits());
+            assert_eq!(a.water_at(x,y),b.water_at(x,y));
+            for level in std::iter::once(0).chain(a.tiles[0].metadata.structures.iter().map(|s|s.level)){
+                assert_eq!(a.level_height(x,y,level).to_bits(),b.level_height(x,y,level).to_bits());
+                assert_eq!(a.cell_at(x,y,level,0.),b.cell_at(x,y,level,0.));
+            }
+        }}
+        assert!(b.mesh.vertices.is_empty());
+        println!("actual support {id:?}: world={}B, old drawChunks={}B, loan={}B",b.retained_bytes()?,reference.ground_chunks_pin_bytes(),cold.bytes());
+    }
+    let before=cache.counts().cpu_bytes;
+    assert!(prepared(TileId(0,0))?.build_source_support_world(index.clone(),sources.clone(),||true).is_err());
+    assert_eq!(cache.counts().cpu_bytes,before);
+    // Actual escaping donor World, not a page or Collision ticket.
+    let support=prepared(TileId(0,0))?.build_source_support_world(index,sources,||false)?;
+    let bytes=support.world.retained_bytes()?+2*std::mem::size_of::<usize>();
+    let mut loan=cold;loan.shrink_to(bytes)?;
+    assert_eq!(cache.counts().cpu_bytes,baseline.bytes()+bytes);
+    let weak=Arc::downgrade(&support.world);drop(support);assert!(weak.upgrade().is_none());drop(weak);drop(loan);
+    assert_eq!(cache.counts().cpu_bytes,baseline.bytes());drop(baseline);assert_eq!(cache.counts().cpu_bytes,0);
+    Ok(())
+}
+#[test]
 #[ignore = "requires SOP_SOURCE_DATA pointing at genuine public/data/ujezd_now"]
 fn actual_source_three_tile_ground_ticket_retirement_and_gameplay() {
     let files = Files(PathBuf::from(

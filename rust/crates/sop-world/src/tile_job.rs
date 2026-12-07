@@ -17,6 +17,7 @@ pub struct TileBytes {
     signs_flags:crate::sign_placement::parking::Flags,
     landmarks:Option<crate::landmarks::Inputs>,
     source_ground_requested:bool,
+    support_world_only:bool,
     ground_spacing:Option<crate::ground_quality::Spacing>,
     roof_clutter:bool,
     worker_budget:physics_budget::WorkerBudget,
@@ -45,6 +46,8 @@ pub struct TileBytes {
 /// Bounded retained-World allowance computed from the actual produced World and
 /// its decoded source metadata size. This is accounting, not ground readiness.
 pub struct WorldPin(usize);
+/// A CPU support completion, never render or Collision page readiness.
+pub struct SupportWorld {pub world:Arc<World>,pub source_digest:[u8;32]}
 impl WorldPin {
     pub fn prepare(world: &World, decoded_metadata_bytes: usize) -> Result<Self> {
         Ok(Self(checked_bytes([
@@ -134,6 +137,20 @@ impl PreparedTile {
     }
 }
 impl TileBytes {
+    /// Identical semantic Ground/roof/Shell producer without unused render
+    /// Chunks. The caller retains the exact SourceSupport worker loan.
+    pub fn build_source_support_world(mut self,index:Arc<MapIndex>,sources:Arc<crate::tile_sources::TileSources>,cancelled:impl Fn()->bool)->Result<SupportWorld>{
+        ensure!(self.shell_requested,"support World requires actual Shell request");
+        self.source_ground_requested=true;self.support_world_only=true;
+        self.worker_budget=physics_budget::WorkerBudget::SourceSupport;
+        let packet=self.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources),&[],None,false,&cancelled)?;
+        ensure!(!cancelled()&&packet.chunks.is_empty()&&packet.physics.as_ref().is_ok_and(Option::is_none),"support World has render/Collision publication or cancellation");
+        let shell=packet.shell.as_ref().map_err(|e|anyhow::anyhow!("Source support Shell: {e}"))?.as_ref().context("Source support Shell absent")?;
+        ensure!(shell.owns(&index)&&packet.world.source_ground&&packet.world.source_roof_readiness().is_ready(),"Source support ground/roof/Shell incomplete");
+        let world=Arc::clone(&packet.world);let source_digest=packet.source_digest;
+        drop(packet); // Transient packet fields die before the escaping World.
+        Ok(SupportWorld{world,source_digest})
+    }
     /// Called only after the host has borrowed the real Source worker credit.
     /// Initial coarse seeds stay unchanged until a complete replacement exists.
     pub async fn fetch_landmarks(&mut self,assets:&impl AssetSource,index:&Arc<MapIndex>,sources:&crate::tile_sources::TileSources,previous:&[Arc<crate::landmarks::Replacement>])->Result<()> {
@@ -179,6 +196,7 @@ impl TileBytes {
         self
     }
     fn check_worker_profile(&self) -> Result<()> {
+        ensure!(self.worker_budget!=physics_budget::WorkerBudget::SourceSupport||self.support_world_only,"support recipe cannot publish a render page");
         ensure!(
             self.worker_budget == physics_budget::WorkerBudget::Maximum
                 || (self.facades.as_ref().is_ok_and(Option::is_none) || self.facades.is_err())
@@ -282,6 +300,7 @@ impl TileBytes {
             ground_spacing:Default::default(),roof_clutter:true,
             landmarks:None,
             source_ground_requested:index.countryside.as_ref().is_some_and(|c|c.tile_bounds(id).is_some()),
+            support_world_only:false,
             worker_budget:physics_budget::WorkerBudget::Maximum,
             ground_work:Default::default(),
             passages,
@@ -495,7 +514,7 @@ impl TileBytes {
         ensure!(!cancelled(), "tile preparation cancelled");
         let worker_bytes=self.worker_budget.bytes().min(allowance);
         self.check_worker_profile()?;
-        ensure!(self.worker_budget != physics_budget::WorkerBudget::SourceGround
+        ensure!(!matches!(self.worker_budget,physics_budget::WorkerBudget::SourceGround|physics_budget::WorkerBudget::SourceSupport)
             || self.source_ground_requested && !capture_physics && self.ground_spacing.is_none(),
             "support worker requires ordinary Source ground without an IR Collector");
         let source_digest = self.source_digest();
@@ -814,7 +833,7 @@ impl TileBytes {
             .with_context(|| format!("R1 World source capture at {:?}", c.observed_stats()))?;
             (world, Some(span), Some(parts))
         } else if has_passages||self.source_ground_requested {
-            let(w,start,parts)=World::streamed_tile_with_source_ground(index,tile,mesh,building_triangles,surfaces,&cancelled,coverage)?;
+            let(w,start,parts)=World::streamed_tile_with_source_ground(index,tile,mesh,building_triangles,surfaces,&cancelled,coverage,self.support_world_only)?;
             shell_start=Some(start);(w,None,Some(parts))
         } else if self.shell_requested {
             let(w,start)=World::streamed_tile_with_shell_span(index,tile,mesh,building_triangles,surfaces)?;

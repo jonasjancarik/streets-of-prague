@@ -12,12 +12,14 @@ pub(crate) struct StageScope {
 impl StageScope{fn child(self)->Result<usize>{Ok(self.limit.checked_sub(self.held()?).context("Source stage remaining worker loan")?.min(192*1024*1024))}pub(crate) fn held(self)->Result<usize>{ensure!(self.limit<=crate::tile_job::physics_budget::WORKER_BYTES,"Source stage actual worker loan");crate::streaming::checked_bytes([self.external.checked_sub(self.model_alias).context("Source stage model alias invoice")?,self.world,self.raw_ipr,self.buildings,self.stairs,self.other_meshes,self.capture,self.bores])}}
 #[derive(Default)]
 pub(crate) struct RenderParts {
+    support_only: bool,
     chunks: Vec<crate::chunks::Chunk>,
     processed_corners: usize,
     #[cfg(test)]
     reference: Mesh,
 }
 impl RenderParts {
+    pub(crate) fn support_only()->Self{Self{support_only:true,..Self::default()}}
     pub(crate) fn stage_visible(
         &mut self,
         mesh: Mesh,
@@ -62,7 +64,10 @@ impl RenderParts {
             processed_corners <= 3 * crate::physics_source::Limits::tile_capture(profile).triangles,
             "R1 processed render triangle limit"
         );
-        self.partition(mesh, scope.child()?,Some(scope),profile,cancel)?;
+        if self.support_only {
+            ensure!(scope.held()?.checked_add(crate::pavement_laying::mesh_bytes(&mesh)).is_some_and(|n|n<=scope.limit),"support component actual worker overlap");
+            drop(mesh); // No renderer consumer, Chunk allocation or publication.
+        }else{self.partition(mesh, scope.child()?,Some(scope),profile,cancel)?;}
         self.processed_corners=processed_corners;
         Ok(())
     }
@@ -149,6 +154,12 @@ impl RenderParts {
                 self.processed_corners.checked_add(mesh.vertices.len()).is_some_and(|n|n<=3*crate::physics_source::Limits::tile_capture(profile).triangles),
                 "R1 processed render triangle limit"
             );
+        }
+        if self.support_only {
+            ensure!(self.chunks.is_empty(),"support World retained render output");
+            ensure!(crate::pavement_laying::mesh_bytes(&mesh)<=budget,"support final raw owner overlap");
+            ensure!(!cancel.is_some_and(|f|f()),"support World cancelled");
+            drop(mesh);return Ok(Vec::new());
         }
         self.partition(mesh, budget,None,profile,cancel)?;
         #[cfg(test)]
