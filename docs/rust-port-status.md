@@ -1,5 +1,52 @@
 # Rust engine port: remaining-stage ledger
 
+## R176 complete compatible returns integrated, 7 December
+
+One candidate combines the lossless contact bank, complete47_60 dense-tile
+cooking, Native required-trunk room and capture-only full HDR/Glow summaries.
+Whole physics1466ba0ba reconciles with contact0d9ca1de8 and capturea457a4932.
+Worker production Native/sharedWasm gates and focused CPU cases pass. Main will
+build once and serialize the short Eye scan, affected parked lifecycle and
+browser route; no complete route, stage, visual correction or FPS claim yet.
+
+The shared contact bank keeps the full combined20480 Event/Mutation room with
+ordered allocation-free borrowed projections. Wasm actual layouts save983048B
+per city; Native saves983056B. Both32MiB Graph and768MiB Cache caps/loans remain
+unchanged. The typed pending population frontier463576B fits the recovered
+984311B; the observed304MiB Ground margin remains8781196B. App two CPU cases and
+reconciled Native33.11s/Wasm21.05s strict pass. Runtime Source-life/route acceptance
+remains open; scheduled-bus WIP is preserved and its owner resumes that feature.
+
+Actual47_60 preserves322939 triangles/208067 vertices and final Source order.
+Native-only cold construction orders large layers first, then restores original
+collider order before publication. Real live construction58033260B fits the same
+64MiB reservation; retained shapes58011868B and conversion8868876B remain inside
+their existing categories. Source capture/render staging/conversion/cooking and
+same-Cache cancellation/publication/retirement/refund CPU checks pass. The former
+disjoint sum remains diagnostic; Shared/browser limits stay unchanged.
+
+The improved same-binary parked observer reveals a real R175 Source hold at
+11.0167sim seconds: required_trunk_capacity marks the17th new required tree
+across18 current physical cycles. Six retained trees are not its cause. No cycle,
+actor radius or Source row is removed. NativeCache49 derives item room128 from
+the existing total static domain, while65,536 work/128 total-static/192MiB shape
+guards remain transactional. Actual backing80176B/scratch68096B and R2 records
+19152385B fit prepaid categories; Shared/browser logical16 remains. Two final
+exact layout/constructor cases pass. Frozen R175 lacks one complete detached-body
+sweep, so full new selection/shape fit remains the ordinary device gate.
+
+The corrected short Glow observer passes39.57s on frozenbf56883f: normal cabin/
+Prague with Glow off, black Eye with Glow on and restored, normal TPV. Original
+failed receipts remain failed. Full existing primary/bright/completed-glow scans
+are now integrated and CPU-qualified to locate the first nonfinite pixel/stage.
+They share one paid readback/callback, add no render pass or ordinary per-frame
+scan, and preserve PNG behavior if diagnostic credit is unavailable. This is
+diagnosis, not a Glow-disable workaround or an accepted Eye fix.
+
+Worker-return/integration/build/device timestamps and disk observations continue
+in `.codex-attachments/r176-timing.json` and the candidate runner receipts. The
+maintained tracker separates these bounded results from full stage acceptance.
+
 ## R175 combined candidate and actual next blockers, 7 December
 
 Cold TPV/overhead captures show the real Prague street, parked vehicles, avatar
