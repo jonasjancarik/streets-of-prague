@@ -121,6 +121,40 @@ fn authenticated_source_atlas_is_bounded_sequential_and_retained_once() {
     assert_eq!(bytes, a::GPU_BYTES);
 }
 #[test]
+#[ignore="requires actual canonical Source materials; SOP_NATIVE_PUBLIC"]
+fn actual_r190_material_recovery_decodes_inside_same_cache_and_restores_scene(){
+    use sop_world::{AssetSource,streaming::{Budget,Cache}};
+    use std::{future::Future,path::PathBuf,task::{Context,Poll,Waker}};
+    struct Files(PathBuf);
+    impl AssetSource for Files{async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}}
+    fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("immediate canonical files")}}
+    let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").unwrap()));
+    let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
+    let full=152_124_960;let other=cache.reserve_temporary_cpu(571_530_791-full).unwrap();
+    let mut scene=cache.reserve_temporary_cpu(full).unwrap();
+    let cold=sop_render::source_material_assets::Prepared::cold_bound()+sop_render::source_material_assets::META_CPU_BYTES;
+    assert_eq!(cold,299_906_880);assert!(cache.reserve_temporary_cpu(cold).is_none());
+    let base=cache.cpu_headroom();assert_eq!(base,233_775_577);
+    let borrowed=cold-base;assert_eq!(borrowed,66_131_303);assert!(borrowed<=125*1024*1024-12_893_128);
+    let mut permit=cache.reserve_temporary_cpu(base).unwrap();scene.move_bytes_to(&mut permit,borrowed).unwrap();
+    let pixels=ready(sop_render::source_material_assets::Prepared::fetch(&files,4096)).unwrap();
+    let retained=pixels.retained_bytes()+sop_render::source_material_assets::META_CPU_BYTES;
+    assert!(retained<=base,"complete actual pixels must fit beside the restored Scene charge");
+    let total=cache.counts().cpu_bytes;permit.move_bytes_to(&mut scene,borrowed).unwrap();assert_eq!(scene.bytes(),full);assert_eq!(cache.counts().cpu_bytes,total);
+    permit.shrink_to(retained).unwrap();
+    // Same next Host recovery phase: completed pixels stay paid beside all
+    // simultaneous material, rain/snow and portable volume CPU children.
+    // This is a CPU admission proof, not a Queue/device acknowledgement.
+    let gpu=cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES).unwrap();
+    let precipitation=cache.reserve_temporary_cpu(sop_render::precipitation::PREPARATION_CPU_BYTES).unwrap();
+    let volume=cache.reserve_temporary_cpu(sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).unwrap();
+    let prepare_head=cache.cpu_headroom();drop((gpu,precipitation,volume));
+    assert_eq!(pixels.atlas.rgba_layers().len(),a::BASE_BYTES);assert!(pixels.atlas.rgba_layers().as_chunks::<4>().0.iter().any(|p|p[3]!=0));
+    eprintln!("actual R190 canonical materials: cold={cold} base={base} borrowed={borrowed} retained={retained} scene={} final_head={} simultaneous_gpu_preparation_head={prepare_head}",scene.bytes(),cache.cpu_headroom());
+    drop(pixels);drop(permit);assert_eq!(cache.counts().cpu_bytes,571_530_791);
+    drop((scene,other));assert_eq!(cache.counts().cpu_bytes,0);
+}
+#[test]
 fn actual_source_tables_and_window_shader_are_valid_and_capped() {
     let m = wgpu::naga::front::wgsl::parse_str(w::WGSL).unwrap();
     wgpu::naga::valid::Validator::new(

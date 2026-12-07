@@ -522,13 +522,14 @@ impl State {
         let bytes=material_decode_bytes()?;
         let cold=self.cache.reserve_temporary_cpu(bytes).with_context(||self.refusal("Source material decode cold credit",bytes))?;
         self.material_assets=Some(assets.0.clone());
-        self.decode_materials(assets,tunnels,cold).await
+        self.decode_materials(assets,tunnels,crate::rapier::WorkerCredit::new(cold,None)).await
     }
     /// Device recovery: the host has drained the job (its loan is returned)
     /// and the lost renderer's pages are gone. Decode the same canonical
     /// pixels again under the same cold envelope. If optional (view) pages
     /// stand in the way they are retired first — they are re-requested by the
-    /// next plan; required pages are never dropped (refusal is an error).
+    /// next plan; required pages are never dropped. Only an authenticated
+    /// stopped Scene may lend unused shape room, repaid before pixels escape.
     pub async fn reload_materials(&mut self,tunnels:&[Vec<u8>;2])->Result<()> {
         // A previous recovery attempt that failed after decoding still owns
         // its pixels and their loan: prepare from those.
@@ -536,9 +537,19 @@ impl State {
         ensure!(self.materials_requested&&self.active.is_none(),"Source material recovery owner/job (drain the job before recovery)");
         let assets=crate::browser::FetchAssets(self.material_assets.clone().context("Source material asset base absent")?);
         let bytes=material_decode_bytes()?;
-        let cold=match self.cache.reserve_temporary_cpu(bytes){
-            Some(c)=>c,
-            None=>{self.shed_optional()?;self.cache.reserve_temporary_cpu(bytes).with_context(||self.refusal("Source material recovery decode (optional pages retired)",bytes))?}
+        let cold=if let Some(c)=self.cache.reserve_temporary_cpu(bytes){crate::rapier::WorkerCredit::new(c,None)}else{
+            self.shed_optional()?;
+            if let Some(c)=self.cache.reserve_temporary_cpu(bytes){crate::rapier::WorkerCredit::new(c,None)}else{
+                // Recovery has dropped its old renderer and drained SourceJob.
+                // Reuse ONLY the same authenticated stopped-Scene shape loan;
+                // all current geometry/actors and every other record stay paid.
+                ensure!(self.traffic.as_ref().is_none_or(|c|c.scene_credit_boundary()),"Source material recovery awaits completed city phase");
+                let base=self.cache.cpu_headroom().min(bytes);
+                let mut permit=self.cache.reserve_temporary_cpu(base).with_context(||self.refusal("Source material recovery base credit",base))?;
+                let physics=self.physics.as_mut().context("Source material recovery lacks stopped Scene credit")?;
+                ensure!(physics.lend_worker_credit(&mut permit,bytes-base)?,"Source material recovery requires eligible unused stopped Scene shapes");
+                physics.worker_credit(permit)
+            }
         };
         self.decode_materials(&assets,tunnels,cold).await
     }
@@ -547,7 +558,7 @@ impl State {
         let resident:usize=self.cache.residents().map(|r|r.cpu_bytes).sum();
         format!("{what}: {bytes} B refused (cache used {} of {}, residents {resident} B)",c.cpu_bytes,self.cache.cpu_limit())
     }
-    async fn decode_materials(&mut self,assets:&crate::browser::FetchAssets,tunnels:&[Vec<u8>;2],mut cold:TemporaryCpu)->Result<()> {
+    async fn decode_materials(&mut self,assets:&crate::browser::FetchAssets,tunnels:&[Vec<u8>;2],mut cold:crate::rapier::WorkerCredit)->Result<()> {
         ensure!(self.cache.owns_temporary_cpu(&cold)&&cold.bytes()==material_decode_bytes()?,"Source exact same-cache material phase credit before IO/decode");
         sop_render::source_material_assets::Prepared::validate_tunnels(tunnels)?;
         let pixels=Arc::new(sop_render::source_material_assets::Prepared::fetch(assets,4096).await?);
@@ -558,6 +569,10 @@ impl State {
         // than charging a second copy while the384MiB loan is still held.
         let retained=pixels.retained_bytes().checked_add(sop_render::source_material_assets::META_CPU_BYTES).context("Source material retained CPU invoice overflow")?;
         ensure!(self.cache.owns_temporary_cpu(&cold)&&retained<=cold.bytes(),"Source completed material CPU invoice {retained} exceeds its same-cache cold owner {}",cold.bytes());
+        // Pixels cannot escape while any Scene category is borrowed. Failure
+        // drops pixels before WorkerCredit restores its original Scene owner.
+        ensure!(cold.restore(retained)?,"Source material retained pixels exceed unborrowed recovery credit");
+        let mut cold=cold.into_inner();
         cold.shrink_to(retained)?;
         self.material=Some(MaterialHold{pixels,_permit:cold});Ok(())
     }

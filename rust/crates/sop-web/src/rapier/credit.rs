@@ -98,6 +98,32 @@ mod credit_tests {
     use super::*;
     use sop_world::streaming::Cache;
     #[test]
+    fn actual_r190_material_recovery_keeps_live_shapes_and_restores_before_pixels_escape(){
+        let cache=Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
+        let scene_bytes=152_124_960;let shape=12_893_128;let cold=299_906_880;
+        let other=cache.reserve_temporary_cpu(571_530_791-scene_bytes).unwrap();
+        let mut charge=cache.reserve_temporary_cpu(scene_bytes).unwrap();
+        let base=cache.cpu_headroom();assert_eq!(base,233_775_577);
+        assert!(cache.reserve_temporary_cpu(cold).is_none());
+        let missing=cold-base;assert_eq!(missing,66_131_303);assert!(missing<=sop_physics::R2_SHAPE_BYTES-shape);
+        let foreign=Cache::<()>::new(Default::default()).unwrap();let mut wrong=foreign.reserve_temporary_cpu(1).unwrap();
+        assert!(charge.move_bytes_to(&mut wrong,missing).is_err());assert_eq!(charge.bytes(),scene_bytes);
+        let mut permit=cache.reserve_temporary_cpu(base).unwrap();charge.move_bytes_to(&mut permit,missing).unwrap();
+        let scene=Arc::new(std::sync::Mutex::new(SceneCredit{charge,full:scene_bytes}));
+        let mut worker=WorkerCredit::new(permit,Some(scene.clone()));
+        assert!(!scene.lock().unwrap().funded());assert_eq!(worker.bytes(),cold);
+        assert!(!worker.restore(base+1).unwrap());assert_eq!(worker.borrowed(),missing);
+        let total=cache.counts().cpu_bytes;
+        assert!(worker.restore(base).unwrap());assert!(scene.lock().unwrap().funded());assert_eq!(cache.counts().cpu_bytes,total);
+        let mut permit=worker.into_inner();
+        // The real decode failure/cancel path returns the same old Scene
+        // charge after its private pixels/future have dropped.
+        scene.lock().unwrap().charge.move_bytes_to(&mut permit,missing).unwrap();
+        drop(WorkerCredit::new(permit,Some(scene.clone())));
+        assert!(scene.lock().unwrap().funded());assert_eq!(cache.counts().cpu_bytes,571_530_791);
+        drop((scene,other));assert_eq!(cache.counts().cpu_bytes,0);
+    }
+    #[test]
     fn actual_r182_birth_remaining_recipe_keeps_used_shapes_and_restores_before_publish(){
         use sop_world::tile_job::physics_budget::WorkerBudget;
         let cache=Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
