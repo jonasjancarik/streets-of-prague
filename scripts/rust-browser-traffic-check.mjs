@@ -10,7 +10,7 @@ import {pathToFileURL} from 'node:url';
 const city=s=>s.streaming?.traffic;
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at,driveFrom=null,area='ujezd'){
+export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at,driveFrom=null,area='ujezd',driveTarget={point:[-17.2,-30.8],heading:Math.PI,main:false}){
  assert(['ujezd','praha'].includes(area));
  assert(at.length===2&&constructorAt.length===2&&[...at,...constructorAt].every(Number.isFinite));
  const begun=performance.now(),read=(p,cap)=>{const file=process.env.SOP_TEST_UJEZD_DATA&&p.startsWith('public/data/ujezd_now/')?join(process.env.SOP_TEST_UJEZD_DATA,p.slice('public/data/ujezd_now/'.length)):join(root,p);assert(statSync(file).size<=cap);return readFileSync(file);},hash=b=>createHash('sha256').update(b).digest('hex');
@@ -34,15 +34,18 @@ export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-
  let driveRoute=null;
  if(driveFrom){
   // One bounded actual-map approach query; Source Route makes every junction.
-  // The target is the already-qualified westbound Vitezna continuation below.
+  // Default is the westbound entry. Continuation uses this SAME Source lane
+  // and junction builder with an explicit ordinary geographic endpoint.
+  assert(driveTarget.point?.length===2&&[...driveTarget.point,driveTarget.heading].every(Number.isFinite)&&typeof driveTarget.main==='boolean');
   const pick=(at,h)=>{let best=null;for(const e of drive.edges){if(e.width<3.5)continue;for(let station=0;station<=e.path.length;station+=3){const q=e.path.at(station),angle=Math.abs(Math.atan2(Math.sin(q.ang-h),Math.cos(q.ang-h)));if(angle>.7)continue;const d=Math.hypot(q.x-at[0],q.y-at[1]);if(!best||d<best.distance)best={edge:e,station,distance:d};}}assert(best&&best.distance<15,'actual Source route endpoint has no matching lane');return best;};
-  const first=pick(driveFrom,driveFrom[2]),goal=pick([-17.2,-30.8],Math.PI),queue=[first.edge],previous=new Map([[first.edge,null]]);
+  const first=pick(driveFrom,driveFrom[2]),goal=pick(driveTarget.point,driveTarget.heading),queue=[first.edge],previous=new Map([[first.edge,null]]);
   for(let i=0;i<queue.length&&!previous.has(goal.edge);i++){assert(i<drive.edges.length);const e=queue[i];for(const next of drive.out.get(e.v)||[]){if(next===e.twin||next.width<3.5||previous.has(next))continue;previous.set(next,e);queue.push(next);}}
-  assert(previous.has(goal.edge),'real accepted Source graph cannot connect current stock lane to Vitezna');
+  assert(previous.has(goal.edge),'real accepted Source graph cannot connect current lane to the requested geographic endpoint');
   const plan=[];for(let e=goal.edge;e;e=previous.get(e))plan.push(e);plan.reverse();assert.equal(plan[0],first.edge);
-  const route=new Route(drive,first.edge,first.station,()=>.5);route.follow(plan.slice(1));const points=[];let metres=0,done=false;
-  for(let i=0;i<4000;i++){if(route.leg.edge===goal.edge&&route.s>=goal.station){const p=route.leg.path.at(route.s);points.push([p.x,p.y]);done=true;break;}const to=route.to(goal.edge,goal.station),step=Number.isFinite(to)?Math.min(3,Math.max(0,to)):3;assert(step>0);const p=route.advance(step);points.push([p.x,p.y]);metres+=step;assert(!route.ended,'Source route ended before its genuine endpoint');}
-  assert(done&&points.length>1&&metres>90);driveRoute={source:'actual_Source_DriveGraph_Route',from:driveFrom,edges:plan.map(e=>({id:e.id,name:e.name,oneway:e.oneway,width:e.width})),points,metres,work:previous.size};
+  const route=new Route(drive,first.edge,first.station,()=>.5,driveTarget.main);route.follow(plan.slice(1));const points=[],headings=[],curves=[],seenCurves=new Set();let metres=0,done=false;
+  const rememberCurves=()=>{for(const leg of route.legs)if(!leg.edge&&!seenCurves.has(leg.path)){assert(curves.length<64&&leg.path.pts.length<=256,'bounded actual Source junction path');seenCurves.add(leg.path);curves.push({points:leg.path.pts,length:leg.path.length,turn:leg.turn});}};
+  for(let i=0;i<4000;i++){rememberCurves();if(route.leg.edge===goal.edge&&route.s>=goal.station){const p=route.leg.path.at(route.s);points.push([p.x,p.y]);headings.push(p.ang);done=true;break;}const to=route.to(goal.edge,goal.station),step=Number.isFinite(to)?Math.min(3,Math.max(0,to)):3;assert(step>0);const p=route.advance(step);points.push([p.x,p.y]);headings.push(p.ang);metres+=step;assert(!route.ended,'Source route ended before its genuine endpoint');}
+  assert(done&&points.length>1&&metres>90);driveRoute={source:'actual_Source_DriveGraph_Route',from:driveFrom,target:driveTarget,edges:plan.map(e=>({id:e.id,name:e.name,oneway:e.oneway,width:e.width,bridge:!!e.bridge,tunnel:!!e.tunnel,level:e.level??0,levels:e.levels??[],kerb:e.kerb,lane_offset:e.laneOffset,driving_width:e.kerb?.[0]!=null&&e.kerb[1]!=null?Math.min(e.width,e.kerb[0]+e.kerb[1]):e.width})),points,headings,curves,metres,work:previous.size};
  }
  const graph=new WalkGraph(),edges=rows.flatMap(r=>graph.add(r.tile.walk)),draw=edges.reduce((sum,e)=>{const p=e.pts[e.pts.length>>1];if(Math.hypot(p[0]-at[0],p[1]-at[1])>=330)return sum;return sum+e.path.length*field.pull(e);},0),wanted=Math.round(Math.min(1200,40+draw));
  assert(Number.isFinite(draw)&&wanted>=40&&wanted<=1200&&keys.length<=25);assert.equal(new Footfall(null).at(...at),.036);

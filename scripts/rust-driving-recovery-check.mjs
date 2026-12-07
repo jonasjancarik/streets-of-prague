@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {retreatTarget,recoverDriving,rememberDrivePose} from './rust-driving-recovery.mjs';
 import {sourceWorldStart,SOURCE_WORLD_START,tileOf} from './rust-browser-source-world-check.mjs';
+import {preflightPeople} from './rust-browser-traffic-check.mjs';
+import {resolve} from 'node:path';
 {
  const ordinary=['--source-world','--traffic'];
  assert.equal(sourceWorldStart(ordinary,'ujezd'),SOURCE_WORLD_START);
@@ -61,12 +63,34 @@ if(process.argv[2]){
  if(captured){
   const before=JSON.stringify(captured),trail=captured.observer_recovery.actual_trail;
   const playable=p=>captured.streaming.resident_tickets.some(r=>r.ticket.tile.join('_')===tileOf(p)&&['coarse','fine'].includes(r.readiness));
-  const target=retreatTarget(captured,trail,playable),c=captured.game.car,d=Math.hypot(target[0]-c.x,target[1]-c.y);
-  assert(trail.includes(target),'target is an actual retained traversed pose');assert(d>=3&&d<=5);assert(playable(target));
-  assert.equal(trail.indexOf(target),44,'actual R182 current-state nearest clear target');
+  if(captured.observer_recovery.classification==='observer-setup'){
+   setup(()=>retreatTarget(captured,trail,playable));
+   console.log(JSON.stringify({receipt:process.argv[2],actual_final_step:captured.fixed_steps,retreat_refused:true,scope:'actual rear body/person/page refusal preserved; no invented clear pose'}));
+  }else{
+   const target=retreatTarget(captured,trail,playable),c=captured.game.car,d=Math.hypot(target[0]-c.x,target[1]-c.y);
+   assert(trail.includes(target),'target is an actual retained traversed pose');assert(d>=3&&d<=5);assert(playable(target));
+   assert.equal(trail.indexOf(target),44,'actual R182 current-state nearest clear target');
+   console.log(JSON.stringify({receipt:process.argv[2],actual_final_step:captured.fixed_steps,target,trail_index:trail.indexOf(target),distance:d,tile:tileOf(target),scope:'actual final snapshot/trail current selection only; original pre-reverse target was not captured; no runtime replay or synthetic trail'}));
+  }
   assert.deepEqual(captured.streaming.physics.r2.readback.motion.wheel_contact,[true,true,true,true]);
   assert.equal(JSON.stringify(captured),before,'selection cannot alter actual bodies/pose/page/readiness');
-  console.log(JSON.stringify({receipt:process.argv[2],actual_final_step:captured.fixed_steps,target,trail_index:trail.indexOf(target),distance:d,tile:tileOf(target),scope:'actual final snapshot/trail current selection only; original pre-reverse target was not captured; no runtime replay or synthetic trail'}));
+  const first=frozen.trace.find(t=>t.label==='source-world-ordinary-start')?.state;
+  const begin=frozen.trace.find(t=>t.label==='source-2_2-minimap-settled')?.state;
+  if(first&&begin){
+   const root=resolve(import.meta.dirname,'..'),stock=first.streaming.traffic.startup_stock,c=begin.game.car,at=[c.x,c.y];
+   const original=frozen.trace.find(t=>t.label==='source-stock-actual-directed-entry-plan').state.source_stock_route;
+   const entry=preflightPeople(root,stock.foot,stock.target,[first.game.car.x,first.game.car.y,first.game.car.h]).drive_route;
+   assert.equal(JSON.stringify(entry.points),JSON.stringify(original.points),'existing Source entry control path is unchanged');
+   const route=preflightPeople(root,at,at,[...at,c.h],'ujezd',{point:[-91.2,312.8],heading:0,main:false}).drive_route;
+   const tiles=[...new Set(route.points.map(tileOf))],half=c.interaction_geometry.width/2;
+   assert(['1_2','1_3','2_3'].every(t=>tiles.includes(t)));assert.equal(tileOf(route.points.at(-1)),'2_3');
+   assert(route.points.length<=4000&&route.curves.length>0&&route.curves.length<=64&&route.points.length===route.headings.length);
+   const margin=Math.min(...route.edges.map(e=>e.driving_width/2-Math.abs(e.lane_offset)-half));assert(margin>0);
+   assert(route.edges.some(e=>e.oneway&&e.name==='Újezd'&&e.lane_offset===0));
+   assert(route.edges.some(e=>e.name==='Vítězná'&&e.lane_offset===1.75));
+   assert(route.edges.at(-1).name==='Hellichova');
+   console.log(JSON.stringify({source_lane_continuation:{metres:route.metres,points:route.points.length,curves:route.curves.length,tiles,minimum_lane_margin:margin,entry_points_unchanged:true,scope:'same executed Source DriveGraph laneOffset/Route junctionCurve on actual map inputs; no traffic or live controller replay'}}));
+  }
  }else{
  const s=frozen.failure_host.state;
  // The old receipt contains no recent actual local pose history. Refuse to
