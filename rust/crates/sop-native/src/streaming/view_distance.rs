@@ -300,7 +300,7 @@ impl Streaming {
             .filter(|r| r.required() && r.gpu_requested())
             .try_fold(0usize, |sum, r| {
                 let tile = r.payload.as_ref()?;
-                sum.checked_add(r.gpu_bytes.max(page_gpu_bytes(tile, renderer)))
+                sum.checked_add(r.gpu_bytes.max(if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){page_retained_gpu_bytes(tile,renderer)}else{page_gpu_bytes(tile, renderer)}))
             })
     }
     pub(crate) fn view_distance_failure(&self, renderer: &Renderer) -> Option<&str> {
@@ -335,6 +335,9 @@ pub(super) fn page_gpu_bytes(
     tile: &sop_world::tile_job::PreparedTile,
     renderer: &Renderer,
 ) -> usize {
+    page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.gpu_bytes())
+}
+fn page_gpu_bytes_with_landmarks(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,landmarks:usize)->usize{
     tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
         + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()
         + tile
@@ -357,10 +360,16 @@ pub(super) fn page_gpu_bytes(
             .and_then(|p| p.as_deref())
             .filter(|_| renderer.static_tram_ready())
             .map_or(0, |p| p.gpu_bytes())
-        + tile.world.landmarks.gpu_bytes()
+        + landmarks
         + tile
             .chimney_smoke
             .as_ref()
             .filter(|_| renderer.chimney_smoke_ready())
             .map_or(0, |p| p.gpu_bytes())
+}
+
+/// Same page after the landmark uploader's real RGB/mip acknowledgements.
+/// Every non-landmark family keeps its existing conservative invoice.
+pub(super) fn page_retained_gpu_bytes(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer)->usize{
+    page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.retained_gpu_bytes())
 }

@@ -125,9 +125,10 @@ pub(crate) struct State {
 }
 impl State {
     pub(crate) fn hold_source_retirement(&mut self){self.wait=Some("Source parked semantic retirement acknowledgement");}
-    pub(crate) fn required_render(&self,cache:&Cache<PreparedTile>,renderer:&Renderer,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool)->Option<RequiredRender>{
+    pub(crate) fn required_render(&self,cache:&Cache<PreparedTile>,renderer:&Renderer,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,protected:impl Fn(TileId)->bool)->Option<RequiredRender>{
         let p=self.pending.as_ref()?;
-        if !(p.key.scene||p.scene_expected)||!p.current(self.epoch,cache,spacing,roof_clutter,true){return None;}
+        let quality_required=protected(p.key.replacement.old().tile)&&cache.resident(p.key.replacement.old().tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.render_spacing!=spacing||p.world.render_roof_clutter!=roof_clutter);
+        if !(p.key.scene||p.scene_expected||quality_required)||!p.current(self.epoch,cache,spacing,roof_clutter,true){return None;}
         let r=cache.resident(p.key.replacement.old().tile)?;
         let render=match r.readiness{
             Readiness::Coarse|Readiness::Fine=>true,
@@ -135,7 +136,7 @@ impl State {
             _=>return Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),bytes:None,charged:false,render:true}),
         };
         Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),
-            bytes:p.candidate.as_ref().map(|c|if render{super::super::view_distance::page_gpu_bytes(&c.tile,renderer)}else{0}),charged:p.charged,render})
+            bytes:p.candidate.as_ref().map(|c|if render{if p.charged{p.gpu_bytes}else{super::super::view_distance::page_gpu_bytes(&c.tile,renderer)}}else{0}),charged:p.charged,render})
     }
     pub(crate) fn render_pin(&self)->Option<Ticket>{
         self.pending.as_ref().filter(|p|p.charged).map(|p|p.key.replacement.old())
@@ -482,7 +483,8 @@ impl Streaming {
             if render {
             // CPU/collision replacement remains independent. A new visual
             // candidate cannot spend unknown/outstanding mandatory page credit.
-            let mandatory=pending.key.scene||pending.scene_expected;
+            let mandatory=pending.key.scene||pending.scene_expected
+                ||self.required_gpu.protected(old)&&self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter);
             let prior_ready=if mandatory{self.required_gpu.base_complete}else{self.required_gpu.complete};
             if !pending.charged && !prior_ready {
                 self.upgrades.wait=Some("required_render_union");
@@ -559,6 +561,13 @@ impl Streaming {
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }
             renderer.check_tile_replacement(old, next, normal, typed)?;
+            let retained=super::super::view_distance::page_retained_gpu_bytes(&candidate.tile,renderer);
+            ensure!(renderer.acknowledged_landmark_gpu_bytes(next,&candidate.tile.world)?==candidate.tile.world.landmarks.retained_gpu_bytes(),"replacement landmark retained invoice changed");
+            let acknowledged=pending.gpu_bytes.checked_sub(retained).context("replacement retained invoice exceeds actual upload charge")?;
+            if acknowledged>0{
+                ensure!(self.cache.release_fine_gpu_bytes(old,acknowledged),"landmark acknowledged staging lost charged replacement ticket");
+                pending.gpu_bytes=retained;candidate.gpu_bytes=retained;
+            }
             } else {
                 ensure!(!pending.charged&&pending.uploaded==0&&pending.gpu_owner.is_none(),"collision-only replacement still owns a render candidate");
                 candidate.gpu_bytes=0;
@@ -739,7 +748,7 @@ impl Streaming {
             // Actual body support and required chosen/donor pages still qualify.
             let quality_needed=p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter;
             if !self.constructor_required && !scene && !r.required()&&!quality_needed{continue;}
-            if scene!=required_phase{continue;}
+            if (scene||quality_needed&&self.required_gpu.protected(r.ticket))!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
             let pending=!p.world.passages.pending_ground_neighbors().is_empty();
             let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&(!p.world.landmarks.attempted||!self.landmark_neighbors_current(p))&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
