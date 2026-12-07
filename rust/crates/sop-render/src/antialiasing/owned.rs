@@ -77,29 +77,36 @@ impl Renderer {
 
 }
 impl OwnedPreparation {
-    pub async fn prepare(self)->Result<OwnedPrepared>{
+    pub async fn prepare(self,cancel:&std::sync::atomic::AtomicBool)->Result<OwnedPrepared>{
+        let check=||->Result<()>{ensure!(!cancel.load(std::sync::atomic::Ordering::Acquire),"owned quality preparation cancelled");self.loss.check_owner(&self.owner)};
+        check()?;
         let oom=self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);let validation=self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let staged=async{
             let to=self.request.samples.physical_samples();let soft=self.request.shadows.soft;
             let mut rows:Vec<Row>=Vec::new();rows.try_reserve_exact(self.recipes.len())?;ensure!(rows.capacity()==self.recipes.len(),"owned prepared pipeline capacity");
-            for p in &self.recipes{if p.is_depth_reader()||rows.iter().any(|r|p.same_raw(&r.old)){continue;}let new=if soft==self.from_soft{p.prepare_samples(&self.device,to)?.context("Source colour recipe absent")?}else{p.prepare_filter(&self.device,to,soft)?};rows.push(Row{old:p.raw_clone(),new});}
+            for p in &self.recipes{check()?;if p.is_depth_reader()||rows.iter().any(|r|p.same_raw(&r.old)){continue;}let new=if soft==self.from_soft{p.prepare_samples(&self.device,to)?.context("Source colour recipe absent")?}else{p.prepare_filter(&self.device,to,soft)?};rows.push(Row{old:p.raw_clone(),new});}
+            check()?;
             let volume=self.volume.as_ref().map(|p|p.prepare(to,soft)).transpose()?;
             let probe=self.probe.as_ref().map(|p|p.prepare_owned(&self.device,&self.recipes,soft)).transpose()?;
+            check()?;
             let post=self.post.quality(to,self.request.post,self.request.ambient).await?;
             let river=self.river.as_ref().map(|p|p.prepare(&self.device,to)).transpose()?;
+            check()?;
             let target=self.target.prepare(self.request.extent,to,post.as_ref(),volume.as_ref().map(|v|&v.layout)).await?;
+            check()?;
             let maps=shadow_quality::RawMaps::new(&self.device,self.previous,self.request.shadows,self.close_allocated,self.close_available)?;
             let mut encoder=self.device.create_command_encoder(&Default::default());maps.clear(&mut encoder);let submission=self.queue.submit([encoder.finish()]);
             Ok::<_,anyhow::Error>((rows,volume,probe,post,river,target,maps,submission))
         }.await;
-        let validation=validation.pop();let oom=oom.pop();
         // Even a refused constructor may have issued Queue writes. Fence that
         // actual Queue before any captured owner/loan can be dropped.
         let submission=staged.as_ref().map(|s|s.7.clone()).unwrap_or_else(|_|self.queue.submit([]));
+        let validation=validation.pop();let oom=oom.pop();
         let ack=crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.loss,&self.owner,Duration::from_secs(30),"owned Auto preparation").await;
         let validation=validation.await;let oom=oom.await;
         if let Err(error)=ack{self.device.destroy();return Err(error);}
         ensure!(validation.is_none()&&oom.is_none(),"owned Auto preparation {validation:?} {oom:?}");
+        check()?;
         let(rows,volume,probe,post,river,target,maps,_)=staged?;
         Ok(OwnedPrepared{base:self,rows,post,volume,river,probe,target,maps})
     }

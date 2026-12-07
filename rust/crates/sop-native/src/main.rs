@@ -5031,6 +5031,7 @@ impl App {
         self.sync_audio_state();
     }
     fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
+        self.cancel_auto_quality_for_exit();
         self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
         if self.transfer.busy() {
             self.transfer.cancel_read();

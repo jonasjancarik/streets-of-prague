@@ -11,7 +11,6 @@ pub use frame::*;
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use std::sync::Arc;
-use wgpu::util::DeviceExt;
 
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Three RedFormat + UnsignedByteType (GTAONode's target, the denoise noise's red).
@@ -342,11 +341,7 @@ impl ReadyPost {
             let at = i * BLUR_SLOT as usize;
             data[at..at + 128].copy_from_slice(bytemuck::bytes_of(u));
         }
-        let blur_uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Source bloom blur kernels"),
-            contents: &data,
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let blur_uniforms = crate::buffer_upload::create(device,"Source bloom blur kernels",&data,wgpu::BufferUsages::UNIFORM)?;
         let plain_entries = || {
             [
                 wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(scene) },
@@ -693,11 +688,7 @@ impl Preparation {
                 fullscreen(d, "Source post output with ambient shading", &output_m, &colour_layout, "fs_post", f)
             });
             // Noise and kernel are constant: written once with the buffer.
-            let uniform = d.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Source GTAO/denoise frame"),
-                contents: bytemuck::bytes_of(&AmbientUniform::constants()),
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
+            let uniform = crate::buffer_upload::create(d,"Source GTAO/denoise frame",bytemuck::bytes_of(&AmbientUniform::constants()),wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST)?;
             let size = wgpu::Extent3d { width: DENOISE_NOISE, height: DENOISE_NOISE, depth_or_array_layers: 1 };
             let texture = d.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source denoise noise (red)"),
@@ -725,8 +716,8 @@ impl Preparation {
                 size,
             );
             let noise = texture.create_view(&Default::default());
-            ReadyAmbient { colour_layout, gtao_layout, gtao, high, output, uniform, _noise: texture, noise }
-        });
+            Ok::<_,anyhow::Error>(ReadyAmbient { colour_layout, gtao_layout, gtao, high, output, uniform, _noise: texture, noise })
+        }).transpose();
         // Pop both (the guards are !Send) before awaiting either.
         #[cfg(target_arch="wasm32")]
         let submission=self.queue.submit([]);
@@ -759,7 +750,7 @@ impl Preparation {
             composite,
             output,
             uniform,
-            ambient,
+            ambient:ambient?,
             settings: Default::default(),
         })
     }

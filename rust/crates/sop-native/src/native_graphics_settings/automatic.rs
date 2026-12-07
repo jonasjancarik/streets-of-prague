@@ -6,7 +6,9 @@ use anyhow::ensure;
 use sop_app::persistence::graphics::{auto::{self,AutoTier,Session,Selection},Choice,Tier};
 use sop_render::{antialiasing::{OwnedPrepared,OwnedCandidate,OwnedInvoice},render_resolution::Resolution};
 use sop_world::streaming::{TemporaryCpu,TemporaryGpu};
-use std::{mem::size_of,sync::{Arc,Mutex},time::Instant};
+use std::{mem::size_of,sync::Arc,time::Instant};
+mod slot;
+use slot::Slot;
 
 pub(super) struct State {
     policy:Option<AutoTier>,origin:Instant,timing_epoch:u64,desired:Option<Tier>,
@@ -19,14 +21,13 @@ pub(super) const CPU_BYTES:usize=size_of::<State>()+auto::STATE_CPU_BYTES+auto::
 struct Loans {target:crate::native_render_targets::Credit,shadow:TemporaryGpu,auxiliary:TemporaryGpu,borrowed:TemporaryGpu}
 enum Finished {Prepared(Box<OwnedPrepared>,Loans),Acknowledged(Box<OwnedCandidate>,Loans),Retired}
 struct Retired { _target:Option<sop_render::source_scene::ReadySourceTarget>,_target_credit:Option<crate::native_render_targets::Credit>,_shadow:TemporaryGpu,_auxiliary:TemporaryGpu,_candidate_shadow:TemporaryGpu,_candidate_auxiliary:TemporaryGpu,_borrowed:TemporaryGpu }
-struct Slot {value:Mutex<Option<Result<Finished>>>,_cpu:TemporaryCpu}
 struct Request {
     inputs:Effective,selection:Option<Selection>,session:Session,bill:OwnedInvoice,
-    slot:Arc<Slot>,boundary:auto::Boundary,cancel:bool,published:bool,
+    slot:Arc<Slot<Result<Finished>>>,boundary:auto::Boundary,cancel:bool,published:bool,
 }
 // Finite task/control/frame bookkeeping; recipe/shader/target scratch remains
 // separately in the actual Renderer/Target invoices, before snapshot creation.
-const REQUEST_BYTES:usize=size_of::<Request>()+size_of::<Slot>()+2*size_of::<usize>()+size_of::<crate::Event>()+size_of::<Retired>()+2*size_of::<super::auxiliary::RetirementTransfer<'static>>()
+const REQUEST_BYTES:usize=size_of::<Request>()+size_of::<Slot<Result<Finished>>>()+2*size_of::<usize>()+size_of::<crate::Event>()+size_of::<Retired>()+2*size_of::<super::auxiliary::RetirementTransfer<'static>>()
     +2*64*1024+4*1024;
 impl State {
     pub(super) fn pending(&self)->bool{self.request.is_some()}
@@ -46,12 +47,13 @@ impl State {
             "F11: GRAPHICS SETTINGS / DISMISS THIS NOTICE",
         ][i]})
     }
-    fn cancel(&mut self){if let Some(r)=&mut self.request{r.cancel=true;}self.desired=None;self.admitted=None;}
+    fn cancel(&mut self){if let Some(r)=&mut self.request{r.cancel=true;r.slot.cancel.store(true,std::sync::atomic::Ordering::Release);}self.desired=None;self.admitted=None;}
     pub(super) fn cancel_for_resize(&mut self)->bool{if self.pending(){self.cancel();self.resize=true;true}else{false}}
 }
 impl App {
     /// A suspended/retired actual device cannot leave borrowed current images
     /// alive in a worker after their installed ledger receipts are refunded.
+    pub(crate) fn cancel_auto_quality_for_exit(&mut self){self.graphics_settings.automatic.cancel();}
     pub(crate) fn retire_auto_quality_device(&mut self){if self.auto_quality_pending(){self.graphics_settings.automatic.cancel();if let Some(gpu)=&self.gpu{gpu.renderer.device.destroy();}}}
     pub(crate) fn hold_auto_cold_recovery(&mut self)->bool{if self.auto_quality_pending(){self.graphics_settings.automatic.cancel();if let Some(window)=&self.window{window.request_redraw();}true}else{false}}
     pub(crate) fn auto_quality_pending(&self)->bool{self.graphics_settings.automatic.pending()}
@@ -70,13 +72,13 @@ impl App {
     /// below still requires its actual completed owner. Cold manual starts must
     /// not hide Auto just because they have never requested an Ultra probe.
     pub(crate) fn auto_quality_selectable(&self)->bool{
-        self.auto_quality_pending()||self.options.source_atmosphere&&!self.initializing&&!self.suspended&&!self.menu_loading&&self.menu_candidate.is_none()&&self.pending_restore.is_none()&&self.cold_startup.is_none()
+        !self.exit_requested&&(self.auto_quality_pending()||self.options.source_atmosphere&&!self.initializing&&!self.suspended&&!self.menu_loading&&self.menu_candidate.is_none()&&self.pending_restore.is_none()&&self.cold_startup.is_none()
             &&self.presentation_frame_ready&&self.graphics_settings.pending_ground.is_none()&&self.graphics_settings.input_error.is_none()
             &&self.look_consumers_ready()&&self.graphics_view_reflections_ready()
             &&self.gpu.as_ref().zip(self.streaming.as_ref()).is_some_and(|(g,s)|g.auto_metrics.is_some()&&g.source_target.is_some()
                 &&g.target_failed_credit.is_none()&&g.aa_failed_credit.is_none()&&g.target_credit.as_ref().is_some_and(|c|c.owns(&s.cache))
                 &&s.manual_quality_pages_ready(&g.renderer)&&g.renderer.car_probe_queue_ready().unwrap_or(false)
-                &&(self.auto_top()==Tier::High||g.renderer.car_probe_supported()))
+                &&(self.auto_top()==Tier::High||g.renderer.car_probe_supported())))
     }
     pub(crate) fn auto_quality_available(&self)->bool{
         self.auto_quality_selectable()&&(self.auto_top()==Tier::High
@@ -133,12 +135,12 @@ impl App {
         // Both actual snapshot and actual worker loans exist before any heap
         // recipes/attachments are allocated. The factory checks this SAME Cache.
         let preparation=gpu.renderer.owned_quality_preparation(q,&stream.cache,&cpu,&auxiliary,&borrowed)?;
-        let slot=Arc::new(Slot{value:Mutex::new(None),_cpu:cpu});
+        let slot=Arc::new(Slot::new(cpu));
         let request=Request{inputs,selection,session,bill,slot:slot.clone(),boundary:auto::Boundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},cancel:false,published:false};
         let loans=Loans{target,shadow,auxiliary,borrowed};
         let runtime=self.runtime.handle().clone();let device=gpu.renderer.device.clone();
         self.runtime.spawn_blocking(move||{
-            let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||runtime.block_on(preparation.prepare())));
+            let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||runtime.block_on(preparation.prepare(&slot.cancel))));
             let result=match result{Ok(result)=>result.map(|p|Finished::Prepared(Box::new(p),loans)),Err(_)=>{device.destroy();Err(anyhow::anyhow!("owned Auto preparation panicked; actual device retired"))}};
             *slot.value.lock().unwrap()=Some(result);
         });
@@ -155,6 +157,7 @@ impl App {
             if !request.cancel&&ack&&(self.preflight_manual_population(request.inputs).is_err()||!probe_ready){
                 self.graphics_settings.automatic.request=Some(request);return;
             }
+            if request.cancel{request.slot.cancel.store(true,std::sync::atomic::Ordering::Release);}
             let result=request.slot.value.lock().unwrap().take();
             if let Some(result)=result{
                 let outcome=(||->Result<Option<Request>>{
@@ -236,6 +239,7 @@ impl App {
             if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.drain(|_,_,_|{});}
             if let Some(window)=&self.window{window.request_redraw();}return;
         }
+        if self.exit_requested{return;}
         if self.graphics_settings.automatic.resize{self.graphics_settings.automatic.resize=false;if let(Some(gpu),Some(window),Some(stream))=(&mut self.gpu,&self.window,&self.streaming)&&let Err(error)=gpu.resize(window.inner_size(),&self.runtime,Some(&stream.cache),window.scale_factor()){self.graphics_settings.refuse(Row::Quality,&error);}}
         if self.gpu.is_none()&&!self.initializing&&!self.suspended&&self.graphics_settings.automatic.deferred.is_none(){self.initialize();}
         if self.audio_preferences.graphics().choice!=Choice::Auto{self.graphics_settings.automatic.admitted=None;self.graphics_settings.automatic.desired=None;return;}
