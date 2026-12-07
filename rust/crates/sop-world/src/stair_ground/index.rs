@@ -129,6 +129,12 @@ impl Index {
         max: usize,
         b: &mut Budget,
     ) -> Result<()> {
+        self.query_with_work(footprints,bounds,out,max,b,None)
+    }
+    pub fn query_with_work(
+        &self,footprints:&[Footprint],bounds:[f64;4],out:&mut Vec<usize>,
+        max:usize,b:&mut Budget,sort_work:Option<&mut u64>,
+    )->Result<()>{
         out.clear();
         if self.nodes.is_empty() {
             return Ok(());
@@ -159,6 +165,9 @@ impl Index {
         }
         // Plane arrangement is order-sensitive at floating-point boundaries.
         // Restore source tread/nose order, never BVH traversal/centroid order.
-        sort(out, |a, c| a.cmp(&c), b)
+        let start=if sort_work.is_some(){b.work}else{0};
+        let sorted=sort(out, |a, c| a.cmp(&c), b);
+        if let Some(work)=sort_work{*work+=b.work-start;}
+        sorted
     }
 }
