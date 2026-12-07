@@ -14,12 +14,18 @@ const IR_GROWTH_BYTES: usize = 64 * 1024 * 1024;
 pub enum WorkerBudget {
     Maximum,
     Generated,
+    /// Same generated content under an actual smaller prepaid loan. Every
+    /// publication/phase must prove its live overlap before allocating.
+    GeneratedWithin { bytes: usize },
     /// Same complete Source producer, only for non-capturing support donors.
     SourceGround,
     /// Same CPU support World, without the unused128MiB render publication.
     SourceSupport,
 }
+pub const GENERATED_MIN_BYTES:usize=CAPTURE_BYTES-128*1024*1024+crate::pavement_laying::SCRATCH_BYTES;
 impl WorkerBudget {
+    pub fn generated_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::Generated.bytes()).contains(&bytes),"bounded Generated worker allowance");Ok(Self::GeneratedWithin{bytes})}
+    pub(crate) const fn actual_phases(self)->bool{matches!(self,Self::GeneratedWithin{..})}
     pub const fn for_facade_cache(cache: bool) -> Self {
         if cache {
             Self::Maximum
@@ -31,6 +37,7 @@ impl WorkerBudget {
         match self {
             Self::Maximum => WORKER_BYTES,
             Self::Generated => CAPTURE_BYTES + crate::pavement_laying::SCRATCH_BYTES,
+            Self::GeneratedWithin{bytes} => bytes,
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES + crate::pavement_laying::SCRATCH_BYTES,
             Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024 + crate::pavement_laying::SCRATCH_BYTES,
         }
@@ -40,6 +47,7 @@ impl WorkerBudget {
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES,
             Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024,
             Self::Maximum | Self::Generated => CAPTURE_BYTES,
+            Self::GeneratedWithin{..} => 0,
         }
     }
 }
