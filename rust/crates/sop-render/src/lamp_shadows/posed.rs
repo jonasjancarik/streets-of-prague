@@ -42,8 +42,11 @@ impl Maps {
         let feature=r.adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);r.device.limits().max_texture_dimension_2d>=SIZE*COUNT as u32&&feature.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING)
     }
     pub(crate) fn prepare_texture(r:&Renderer,full:bool)->Result<wgpu::Texture>{
-        ensure!(!full||Self::capable(r),"Source level3 posed lamp atlas capability unavailable");
-        Ok(r.device.create_texture(&wgpu::TextureDescriptor{label:Some(if full{"Source level3 three-slot posed depth atlas"}else{"Source inactive posed-lamp D2 depth1x1"}),size:crate::lamp_shadows::close::extent(full),mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]}))
+        Self::prepare_texture_device(&r.device,full,Self::capable(r))
+    }
+    pub(crate) fn prepare_texture_device(device:&wgpu::Device,full:bool,capable:bool)->Result<wgpu::Texture>{
+        ensure!(!full||capable,"Source level3 posed lamp atlas capability unavailable");
+        Ok(device.create_texture(&wgpu::TextureDescriptor{label:Some(if full{"Source level3 three-slot posed depth atlas"}else{"Source inactive posed-lamp D2 depth1x1"}),size:crate::lamp_shadows::close::extent(full),mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]}))
     }
     pub(crate) fn allocated(&self)->bool{self.texture.width()==SIZE*COUNT as u32&&self.texture.height()==SIZE}
     pub(crate) fn replace_texture(&mut self,texture:wgpu::Texture)->wgpu::Texture{*self.last.lock().unwrap()=None;self.passes.store(0,std::sync::atomic::Ordering::Relaxed);std::mem::replace(&mut self.texture,texture)}

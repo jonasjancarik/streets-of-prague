@@ -21,6 +21,26 @@ impl AuxiliaryCredit {
     }
 }
 
+/// Finite quality-only credit plan. Preparation performs no debit/refund or
+/// split; dropping it leaves current/candidate receipts byte-for-byte intact.
+pub(crate) struct RetirementTransfer<'a>{current:&'a mut TemporaryGpu,candidate:&'a mut TemporaryGpu,retired:usize,retained:usize}
+pub(crate) fn prepare_retirement_transfer<'a>(current:&'a mut TemporaryGpu,candidate:&'a mut TemporaryGpu,retired:usize,retained:usize)->Result<RetirementTransfer<'a>>{
+    ensure!(retired<=current.bytes(),"actual retired quality owner exceeds current credit");
+    ensure!(retained>=current.bytes()-retired,"unchanged quality resources must keep their actual credit");
+    let total=retained.checked_add(retired).context("quality retained/retired invoice overflow")?;
+    // Existing checked transfer validates the authentic ledger and complete
+    // old+new room; cancellation here changes neither real owner.
+    {let _preflight=current.prepare_transfer(candidate,total)?;}
+    Ok(RetirementTransfer{current,candidate,retired,retained})
+}
+impl RetirementTransfer<'_>{
+    /// Call only after the renderer's checked synchronous resource publication.
+    pub(crate) fn publish(self)->TemporaryGpu{
+        let retired=self.current.split_owned(self.retired).expect("preflight exact old quality receipt");
+        self.current.prepare_transfer(self.candidate,self.retained).expect("preflight exact same-Cache quality receipt").publish();retired
+    }
+}
+
 #[cfg(test)]
 mod tests{
     use super::*;
@@ -45,5 +65,18 @@ mod tests{
         let c=cache(959);let current=AuxiliaryCredit::reserve(&c,384,0).unwrap();
         assert!(AuxiliaryCredit::reserve(&c,512,64).is_err());assert_eq!(c.counts().external_gpu_bytes,384);drop(current);
         assert_eq!(c.counts().external_gpu_bytes,0);
+
+        let c=cache(960);let mut current=AuxiliaryCredit::reserve(&c,384,0).unwrap();let mut candidate=AuxiliaryCredit::reserve(&c,512,64).unwrap();
+        {let _cancel=prepare_retirement_transfer(&mut current.gpu,&mut candidate.gpu,256,640).unwrap();}
+        assert_eq!((current.bytes(),candidate.bytes()),(384,576),"cancelled plan has no partial split/refund");
+        assert!(prepare_retirement_transfer(&mut current.gpu,&mut candidate.gpu,385,640).is_err());
+        assert!(prepare_retirement_transfer(&mut current.gpu,&mut candidate.gpu,256,705).is_err());
+        assert!(prepare_retirement_transfer(&mut current.gpu,&mut candidate.gpu,256,127).is_err());
+        let foreign=cache(576);let mut other=AuxiliaryCredit::reserve(&foreign,576,0).unwrap();assert!(prepare_retirement_transfer(&mut current.gpu,&mut other.gpu,256,640).is_err());
+        let old=prepare_retirement_transfer(&mut current.gpu,&mut candidate.gpu,256,640).unwrap().publish();
+        assert_eq!((current.bytes(),candidate.bytes(),old.bytes()),(640,64,256));assert_eq!(c.counts().external_gpu_bytes,960);
+        assert!(c.reserve_temporary_gpu(1).is_none(),"old frame is still fully paid after new publication");
+        drop(candidate);assert_eq!(c.counts().external_gpu_bytes,896);drop(old);assert_eq!(c.counts().external_gpu_bytes,640,"actual old-frame ACK/drop refunds only retired ownership");
+        drop(current);assert_eq!(c.counts().external_gpu_bytes,0);
     }
 }

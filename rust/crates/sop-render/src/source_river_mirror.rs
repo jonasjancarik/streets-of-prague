@@ -181,13 +181,24 @@ fn river_attachments(device:&wgpu::Device,samples:u32)->(Vec<wgpu::Texture>,Opti
     (textures,color,depth_view)
 }
 
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) struct AaPreparation {owner:Arc<()>,camera:wgpu::Buffer,camera_bind:wgpu::BindGroup}
+#[cfg(not(target_arch="wasm32"))]
+impl AaPreparation {
+    pub(crate) fn borrowed_gpu_bytes(&self)->u64{self.camera.size()}
+    pub(crate) fn prepare(&self,device:&wgpu::Device,samples:u32)->Result<ReadyRiver>{
+        let (textures,color,depth)=river_attachments(device,samples);
+        Ok(ReadyRiver{owner:self.owner.clone(),samples,bytes:owner_texture_bytes(samples)?,camera:self.camera.clone(),camera_bind:self.camera_bind.clone(),_textures:textures,color,depth})
+    }
+}
 impl Renderer {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn prepare_river_aa(&self,samples:u32)->Result<Option<ReadyRiver>>{
-        let Some(old)=&self.source_river else{return Ok(None)};
-        old.check(&self.lighting_owner)?;
-        let (textures,color,depth)=river_attachments(&self.device,samples);
-        Ok(Some(ReadyRiver{owner:old.owner.clone(),samples,bytes:owner_texture_bytes(samples)?,camera:old.camera.clone(),camera_bind:old.camera_bind.clone(),_textures:textures,color,depth}))
+        self.river_aa_preparation()?.map(|p|p.prepare(&self.device,samples)).transpose()
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn river_aa_preparation(&self)->Result<Option<AaPreparation>>{
+        self.source_river.as_ref().map(|old|{old.check(&self.lighting_owner)?;Ok(AaPreparation{owner:old.owner.clone(),camera:old.camera.clone(),camera_bind:old.camera_bind.clone()})}).transpose()
     }
     /// The river owner for this scene's sample count (Source makes its
     /// RIVER_MIRROR target whatever the setting; natively it is prepared when

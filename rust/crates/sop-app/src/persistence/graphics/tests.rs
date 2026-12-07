@@ -1,4 +1,5 @@
 use super::*;
+use super::auto::{Session,AutoTier};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -6,6 +7,69 @@ struct Store {
     map: BTreeMap<String, String>,
     fail: bool,
     log: Vec<String>,
+}
+
+#[test]
+fn source_auto_session_keeps_installed_filter_lamp_and_startup_images_without_saving_tiers(){
+ let saved=store(&[("graphics","auto")]);let prefs=GraphicsPrefs::load(&saved);
+ let high=Session::new(&prefs,Tier::High).unwrap();
+ let lowest=high.at_auto_tier(Tier::Lowest).unwrap();
+ let mut expected=Tier::Lowest.settings();expected.aniso=1.;expected.lamp_map=2048;
+ assert_eq!(lowest.effective(),expected);assert!(!lowest.active_half_textures());
+ assert!(saved.log.is_empty());assert_eq!(prefs.choice,Choice::Auto);
+ // Auto started Low keeps Low's actual map/filter even after reaching Ultra.
+ let low=Session::new(&prefs,Tier::Low).unwrap();let ultra=low.at_auto_tier(Tier::Ultra).unwrap();
+ assert_eq!((ultra.effective().aniso,ultra.effective().lamp_map),(0.5,1024));
+ assert!(!ultra.active_half_textures());assert_eq!(prefs.effective().unwrap(),Tier::High.settings()); // Existing hosts remain gated.
+ // The live host admits only a genuine Source row; all ordinary canonical
+ // readers and recovery then see that exact session, without a new saved key.
+ let mut admitted=prefs.clone();admitted.admit_auto_session(lowest.effective(),false).unwrap();
+ assert_eq!(admitted.effective().unwrap(),expected);assert_eq!(admitted.tier(),Tier::Lowest);assert!(!admitted.look());assert!(!admitted.drawn().glow);
+ assert_eq!(Session::new(&admitted,Tier::High).unwrap().effective(),expected,"GPU/map recovery keeps the admitted session");
+ assert_eq!(admitted.with_manual_choice(Choice::Custom).unwrap().custom(),Some(custom_from(Tier::Lowest).as_str()));
+ let mut bad=expected;bad.view+=1.;assert!(admitted.admit_auto_session(bad,false).is_err());assert_eq!(admitted.effective().unwrap(),expected);assert!(saved.log.is_empty());
+ let boundary=auto::Boundary{epoch:3,device:7,viewport:[960,640]};assert!(boundary.check(boundary,false).is_ok());assert!(boundary.check(boundary,true).is_err());
+ for next in [auto::Boundary{epoch:4,..boundary},auto::Boundary{device:8,..boundary},auto::Boundary{viewport:[1280,720],..boundary},auto::Boundary{viewport:[0,640],..boundary}]{assert!(boundary.check(next,false).is_err());}
+ let mut start=store(&[("graphics","lowest")]);let mut fixed=GraphicsPrefs::load(&start);let mut session=Session::new(&fixed,Tier::High).unwrap();
+ assert!(session.active_half_textures());assert!(session.at_auto_tier(Tier::High).is_err());
+ let auto=session.select(&fixed,Choice::Auto,Tier::Ultra).unwrap();
+ assert!(start.log.is_empty());assert_eq!(auto.session().effective(),Tier::Lowest.settings());
+ assert_eq!(auto.accept(&mut fixed,&mut session,&mut start),PersistenceOutcome::Stored);
+ assert_eq!(start.log,["graphics=auto"]);assert!(Session::new(&fixed,Tier::High).unwrap().active_half_textures(),"recovery retains the actual process image choice");assert!(session.at_auto_tier(Tier::High).unwrap().active_half_textures());
+ assert!(fixed.with_manual_choice(Choice::Auto).is_err()); // No live/UI Auto unlock.
+ // Cold saved manual High has no implicit Auto/probe owner. Selecting Auto
+ // preserves High and cannot write until the host's paid preparation accepts.
+ let mut cold_store=store(&[("graphics","high")]);let mut cold=GraphicsPrefs::load(&cold_store);
+ let mut session=Session::new(&cold,Tier::High).unwrap();assert!(!cold.has_auto_session());
+ let selection=session.select(&cold,Choice::Auto,Tier::Ultra).unwrap();
+ assert_eq!(selection.session().effective(),Tier::High.settings());
+ assert_eq!(cold.choice,Choice::High);assert!(cold_store.log.is_empty());
+ drop(selection);assert_eq!(GraphicsPrefs::load(&cold_store).choice,Choice::High,"preparation refusal keeps saved/manual owner");
+ let selection=session.select(&cold,Choice::Auto,Tier::Ultra).unwrap();
+ assert_eq!(selection.accept(&mut cold,&mut session,&mut cold_store),PersistenceOutcome::Stored);
+ assert_eq!(cold_store.log,["graphics=auto"]);assert_eq!(cold.effective().unwrap(),Tier::High.settings());
+}
+
+#[test]
+fn source_auto_selection_starts_custom_from_drawn_tier_preserves_opaque_and_writes_only_choice(){
+ let mut saved=store(&[("graphics","auto")]);let mut prefs=GraphicsPrefs::load(&saved);
+ let session=Session::new(&prefs,Tier::Low).unwrap();
+ let custom=session.select(&prefs,Choice::Custom,Tier::Ultra).unwrap();
+ assert_eq!(custom.session().effective().street,Street::from_source("low").unwrap());
+ assert_eq!(custom.preferences().custom(),Some(custom_from(Tier::Low).as_str()));assert!(saved.log.is_empty());
+ let mut current=session;assert_eq!(custom.accept(&mut prefs,&mut current,&mut saved),PersistenceOutcome::Stored);
+ assert_eq!(saved.log,["graphics=custom"]);assert!(!saved.map.contains_key("graphicsCustom"));
+ let mut opaque=store(&[("graphics","custom"),("graphicsCustom",r#"{"maxRatio":1.5,"future":{"keep":7}}"#)]);
+ let mut prefs=GraphicsPrefs::load(&opaque);let original=prefs.custom().unwrap().to_owned();
+ let mut current=Session::new(&prefs,Tier::High).unwrap();let mut policy=AutoTier::new(Tier::High,Tier::High);
+ let auto=current.select(&prefs,Choice::Auto,policy.top()).unwrap();assert_eq!(auto.session().effective().tier,Tier::High);
+ policy.enter(current.effective().tier,1000.);assert_eq!(policy.tier(),Tier::High);assert_eq!(policy.hold_until(),4000.);
+ opaque.fail=true;assert_eq!(auto.accept(&mut prefs,&mut current,&mut opaque),PersistenceOutcome::Failed);
+ assert_eq!(prefs.choice,Choice::Auto);assert_eq!(current.choice(),Choice::Auto);assert_eq!(prefs.custom(),Some(original.as_str()));assert!(opaque.log.is_empty());
+ assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+ let manual=current.select(&prefs,Choice::Medium,Tier::High).unwrap();assert_eq!(manual.session().effective(),Tier::Medium.settings());
+ assert_eq!(manual.preferences().custom(),Some(original.as_str()));
+ let mut mismatch=prefs.clone();mismatch.choice=Choice::Low;assert!(current.select(&mismatch,Choice::High,Tier::High).is_err());
 }
 impl Storage for Store {
     type Error = ();

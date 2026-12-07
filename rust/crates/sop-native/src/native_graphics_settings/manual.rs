@@ -44,11 +44,11 @@ impl App {
     }
     pub(crate) fn manual_quality_status(&self)->serde_json::Value{
         let r=self.graphics_settings.manual.request.as_ref();
-        serde_json::json!({"pending":r.is_some(),"accepted_ready":self.manual_quality_accepted_ready(),"next_edit_ready":self.manual_quality_available()&&!self.manual_quality_pending(),
+        serde_json::json!({"pending":r.is_some(),"accepted_ready":self.manual_quality_accepted_ready(),"next_edit_ready":self.manual_quality_available()&&!self.manual_quality_pending()&&!self.auto_quality_pending(),
             "next_edit_wait":self.manual_quality_next_edit_wait(),"requested":r.map(|r|r.prefs.choice),"rollback":r.is_some_and(|r|r.rollback),
             "accepted_canvas_current":self.manual_quality_canvas_current(),"request_cpu_bytes":REQUEST_BYTES,
             "retained_auxiliary_credit":self.gpu.as_ref().and_then(|g|g.auxiliary_credit.as_ref()).map(AuxiliaryCredit::bytes),
-            "held_request_cpu_bytes":r.map(|r|r._cpu.bytes()),"auto_policy_ready":false})
+            "held_request_cpu_bytes":r.map(|r|r._cpu.bytes()),"auto_policy_ready":self.auto_quality_available()})
     }
     /// Accepted recipe readiness is distinct from permission to start ANOTHER
     /// transaction. An off-cone CPU replacement can legitimately keep the latter
@@ -78,6 +78,7 @@ impl App {
     }
     fn manual_quality_next_edit_wait(&self)->Option<&'static str>{
         if self.manual_quality_pending(){Some("quality_transaction")}
+        else if self.auto_quality_pending(){Some("auto_quality_transition")}
         else if self.streaming.as_ref().is_some_and(|s|!s.filtering_quiescent()){Some("source_page_preparation")}
         else if !self.manual_quality_available(){Some("required_owner")}
         else{None}
@@ -157,7 +158,7 @@ impl App {
         }
         None
     }
-    fn preflight_manual_population(&self,inputs:Effective)->Result<Option<sop_core::crowd::population::Settings>>{
+    pub(super) fn preflight_manual_population(&self,inputs:Effective)->Result<Option<sop_core::crowd::population::Settings>>{
         ensure!(self.city_continuation.is_none()&&self.contact_prefix.is_none()&&!self.scene_stop.pending_reset
             &&!self.scene_stop.holds_picture()&&self.source_crowd.cold.is_none()&&!self.source_crowd.constructing()
             &&(!self.options.traffic||self.city_traffic.as_ref().is_some_and(|t|t.population_edit_ready())),"Source population phase changed; accepted preset kept");
@@ -237,7 +238,7 @@ impl App {
         self.street_lamps.input=None;
         Ok(true)
     }
-    fn publish_manual_quality_scalars(&mut self,prefs:GraphicsPrefs,inputs:Effective,crowd:Option<sop_core::crowd::population::Settings>)->Persistence{
+    pub(super) fn publish_manual_quality_scalars(&mut self,prefs:GraphicsPrefs,inputs:Effective,crowd:Option<sop_core::crowd::population::Settings>)->Persistence{
         if let Some(crowd)=crowd{self.city_crowd.as_mut().unwrap().commit_source_factor(crowd);self.population_quality.crowd=crowd;}
         self.population_quality.traffic=inputs.traffic;
         self.post.tier_glow=inputs.post;self.post.ao_level=inputs.ao;

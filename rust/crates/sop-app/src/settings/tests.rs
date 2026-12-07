@@ -1,7 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
-    manual_quality:false,
+    manual_quality:false,automatic_quality:false,
     tunnels:true,
     crowd_density:true,traffic_density:true,
     people_shadows:false,probe:false,
@@ -16,7 +16,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
-    manual_quality:false,
+    manual_quality:false,automatic_quality:false,
     tunnels:false,
     crowd_density:false,traffic_density:false,
     people_shadows:false,probe:false,
@@ -48,6 +48,21 @@ fn manual_quality_uses_all_source_choices_preserves_custom_and_keeps_auto_gated(
         assert_eq!(p.input(Key::Activate,s),Action::Consumed,"no second edit during complete publication/rollback");
         assert!(p.back());assert_eq!(p.page(),Page::Graphics);
         s.graphics.ground_preparing=false;s.graphics.choice=Choice::Auto;
+    }
+    // A cold manual High owner can offer Auto without an already installed
+    // probe; the host selection action owes its paid preparation before accept.
+    s.supports.automatic_quality=true;s.graphics.choice=Choice::High;
+    for lang in [Lang::En,Lang::Cs]{let mut p=Panel::default();p.set_language(lang);graphics_page(&mut p);p.input(Key::Left,s);
+        assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::ManualQuality(Choice::Ultra)));
+        s.graphics.choice=Choice::Ultra;
+        assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::ManualQuality(Choice::Auto)));
+        assert_eq!(s.graphics.choice,Choice::Ultra,"UI emits intent without publishing a prepared owner");
+        s.graphics.choice=Choice::High;
+    }
+    s.supports.automatic_quality=true;s.graphics.choice=Choice::Custom;
+    for lang in [Lang::En,Lang::Cs]{let mut p=Panel::default();p.set_language(lang);graphics_page(&mut p);p.input(Key::Left,s);
+        for choice in AUTO_CHOICES{let key=if s.graphics.choice==Choice::Auto{assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::ManualQuality(Choice::High)));Key::Right}else{Key::Activate};assert_eq!(p.input(key,s),Action::Edit(Edit::ManualQuality(choice)));s.graphics.choice=choice;assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));}
+        s.graphics.choice=Choice::Custom;
     }
     let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports=BROWSER;
     assert_eq!(p.input(Key::Left,s),Action::Consumed);assert_eq!(p.page(),Page::Graphics,"browser whole manual tiers remain unimplemented");
