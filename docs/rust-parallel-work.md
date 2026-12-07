@@ -31,7 +31,34 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R178
+## Current critical path and owners, R179
+
+1. Main integrates whole compatible returns and builds one candidate after
+   workers reconcile current HEAD. R178 five gates/two ownership cases pass;
+   Native driving/cab/GPU recovery/Source save work, but the post-return-to-foot
+   ownership tail fails. Keep full failed receipts and reuse unchanged evidence.
+2. ground_cold's Native48_59 tunnel slice43d2c0b84 is integrated with actual
+   geometry/ownership/cancel proof. The same owner now fixes the exact Native
+   `R1 deferred traffic: Ownership` guard after recovery/save/E exit, including
+   application wiring and a focused regression. Preserve real car/body authority.
+3. lighting_recovery owns the browser required Generated-page preparation hold:
+   actual385875968B request versus300542265B headroom. It introduces only an
+   explicitly paid bounded Generated path with complete live phase accounting,
+   retaining Source geometry, existing ceilings, old-owner refusal and real ACKs.
+   No Scene loan is borrowed at an invalid contact phase.
+4. bus_recovery owns complete browser F takeover/driven X doors/stop service plus
+   the observed first-caption bootstrap starvation. CPU decoding is independent
+   of unrelated actor ACK; GPU upload still needs actual paid Queue readiness.
+   Include runtime/input/save/UI/ordinary176 wiring and affected local checks.
+
+World bounded.rs ownership is coordinated: ground owns the tunnel hook near1030;
+lighting owns the earlier actual attribute/preparation gate. Bus and Native
+ownership changes coordinate any shared take/Crowd ports before merging. Each
+owner has at most one complete return pending integration. No new worktree,
+per-helper production freeze or expanded reference project is queued. GPU runs
+stay serialized; the remaining platform/browser/full-scene gates are explicit.
+
+## Previous critical path and owners, R178
 
 1. Main reviews complete returns, preserves the paid shared contracts, then
    builds one compatible candidate and serializes affected device checks.

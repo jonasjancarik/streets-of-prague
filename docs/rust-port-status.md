@@ -1,5 +1,59 @@
 # Rust engine port: remaining-stage ledger
 
+## R178 road/cab/recovery/save progress; compatible R179 fixes
+
+Source1cea6bfa passes all five combined gates. Native428a0c76 is frozen at
+opt1 for correctness; rawWasm1910dacb/hosted41fe329a are frozen separately.
+Native feature/default/Wasm declaration checks take57.305/29.067/45.248s,
+the one Native unit graph341.099s, and production159.762/204.177s. The actual
+Police crew/no-Fire retention/release case passes0.185s and extended escaped
+caption ownership passes0.308s. Unchanged worker proofs are reused.
+
+Native1796640650584-28792 reaches the actual western road target and settles,
+with semantic Sources1620536B ready and Fire disabled. Its225.835s attempt then
+hits an observer4MiB read cap on a5599752B capture. Wholefe307501e corrects
+capture reads to the existing16MiB writer envelope and stores complete marked
+physics in immutable bytes/SHA sidecars. Actual boundary/refusal/round-trip
+checks pass; no game, asset, control or resource cap changes. The measured old
+last.json was15634276B and one more existing mark would exceed16MiB; corrected
+storage keeps the full evidence and bounded final record. The original failure
+stays failed.
+
+The same428 executable with only that observer change runs
+1796641790341-20168: ordinary E/cancel/remount, reverse egress, real road target,
+third/eye/overhead captures, paused GPU recovery and Source-format owned-car save
+pass. Main reviewed the cab and third-person images. After returning to foot,
+the remaining lifecycle fails `R1 deferred traffic: Ownership`; the last valid
+Scene is epoch2, ready, with the semantic owner retained. Both owned games exit0.
+The246.880s reuse remains failed; full reset/return/fresh-load acceptance is open.
+The vehicle owner now traces the exact bridge guard rather than bypassing it.
+
+Browser1796640984598-27312 passes ordinary2_1-to2_2 driving, muted horn and
+minimap, then fails required-page preparation: Generated385875968B versus
+300542265B CPU headroom, one required page missing, no pending job or GPU wait.
+Ground176MiB is ready. This265.338s failure is CPU admission/lifetime work owned
+by the streaming worker. The separate176 passenger run1796641481027-10324 fails
+initial preparation133.464s: caption153 is reserved but decoded/preparing remain
+zero. The bus owner identifies a new actor Flight submitted before every caption
+poll, starving CPU decode and upload. Its correction retains the real GPU ACK
+gate and is collected with the complete F takeover/driven X doors/stop service.
+Neither run qualifies the full browser route or Bus passenger lifecycle.
+
+The updated source1cea city tool83587aaf passes55_41 and adds74 rows, reaching
+5491 in authored block order through48_58. Actual48_59 refuses two-level tunnel
+append overlap94795144B above the existing64MiB raw envelope. Whole43d2c0b84
+stages Native tunnel level/family lifetimes with all geometry retained. The real
+case passes2.11s:223646 vertices/377033 physical triangles/15 layers/276 chunks,
+ordered f64 and chunk equality, support/levels, late cancellation and refunds.
+Retained46165270B fits the unchanged402653184B worker. Native68.881s and shared
+Wasm77.461s strict checks pass. Inventory stays5491 until a real continuation.
+
+R179 collects this tunnel slice, the actual vehicle ownership correction,
+required-page paid preparation and whole Bus driving/bootstrap. Main retains
+contracts/merge/device acceptance; three persistent feature owners handle the
+complete fixes. One combined build and affected routes follow. All failed and
+frozen evidence, full remaining stages, Physical/Rapier and browser scope remain.
+
 ## R177 visible Eye correction accepted; R178 complete passenger batch
 
 The matching R177 Native775dd7bc and hostedWasma0b81a16 pass all five build
