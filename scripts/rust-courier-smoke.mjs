@@ -227,6 +227,25 @@ export async function main(argv){
     assert(interaction.source_capsule_gap<=interaction.source_reach);
     s=await board();assertPersisted(s,evidence.expected);return {path,interaction,key:footCar.key,actual_parked_point:[s.game.car.x,s.game.car.y]};
   }
+  async function portraitReview({line,run,text}){
+    const wait=async(published=true)=>{const until=Date.now()+30000;let s;
+      do{s=await call({op:'status'});const p=s.taxi_mission?.portrait,m=mission(s);
+        assert(m.dialog.active&&m.run===run&&m.dialog.line===line&&m.current_line.text===text,'actual dialog changed while artwork prepared');
+        assert.equal(p?.error,null,JSON.stringify(p));
+        if(p?.ready&&(!published||p.published&&p.gpu?.drawn_source>0)&&p.line===line&&p.run===run&&p.speaker===m.current_line.who){assert.equal(m.dialog.portrait_ready,true);return s;}
+        await sleep(50);
+      }while(Date.now()<until);throw Error('actual mission portrait GPU/ACK readiness timeout: '+JSON.stringify(s?.taxi_mission?.portrait));};
+    let s=await wait();mark('mission-portrait-actual-ready-'+line,s);
+    if(line===1){const before={clock:s.progress.clock,game:structuredClone(s.game),text,run,line};
+      await call({op:'pause_menu',action:'toggle'});s=await step({throttle:1},60);assert(s.game.paused);assert.equal(s.progress.clock,before.clock);
+      const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await ready('mission-portrait-paused-gpu-recreated');assert(s.graphics.generation>generation);
+      s=await wait(false);assert(s.game.paused);assert.equal(s.progress.clock,before.clock);assert.equal(mission(s).current_line.text,text);
+      assert.deepEqual(s.game.car,before.game.car,'portrait recovery changed actual car');
+      await call({op:'pause_menu',action:'close'});s=await wait();mark('mission-portrait-recovery-same-dialog',s);
+      await shot('mission-portrait-recovered-eye','eye');s=await shot('mission-portrait-recovered-top','overhead');
+    }
+    return s;
+  }
   async function save(){let s=await call({op:'status'}),until=Date.now()+15000;while(s.save.busy&&Date.now()<until){await sleep(30);s=await call({op:'status'});}assert(!s.save.busy);
     const before=s.save.completed;await call({op:'save'});until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>before)break;await sleep(30);}while(Date.now()<until);
     assert(!s.save.busy&&s.save.completed>before);assert(/^hand:\d+$/.test(s.save.last_slot)&&s.save.last_slot!==seedSlot);
@@ -234,7 +253,7 @@ export async function main(argv){
     if(pedestrian){assert.equal(data.car,null);idleFootState(s);const xy=proj4('EPSG:4326',projection(index),[data.lon,data.lat]),w=s.game.walker;
       assert(Math.hypot(xy[0]-w.x,xy[1]-w.y)<.003,'foot source save changed actual geography');assert(Math.abs(wrap((90-data.heading)*Math.PI/180-w.h))<1e-8,'foot source save changed actual heading');
     }else assert.equal(data.car?.type,parkedUnion?s.game.car.class:'hatch');assertSaved(data,evidence.expected);assertPersisted(s,evidence.expected);
-    assert.equal(data.clock,s.progress.clock);mark('courier-source-f5',s);return {slot:s.save.last_slot,data,sha256:hash(raw)};
+    assert(!('mission_portrait' in data)&&!('dialog_portrait' in data),'portrait leaked into Source save');assert.equal(data.clock,s.progress.clock);mark('courier-source-f5',s);return {slot:s.save.last_slot,data,sha256:hash(raw)};
   }
   async function menuLoad(){let s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});
     const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games?.state.open&&s.saved_games.operation==='Idle');assert(s.saved_games.state.entries<=64);
@@ -247,7 +266,7 @@ export async function main(argv){
     assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003,'genuine seed geography changed');
     if(pedestrian){await shot('pedestrian-courier-cold-eye','eye');evidence=await observeFootCourier({call,step,shot,mark,recordWalkRoute});}
     else{const door=nearestFrontDoor(s);mark('actual-original-hatch-door',s);await walk(door);await board();await step({handbrake:true},6);
-      evidence=fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined});}
+      evidence=fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined,portraitReview:argv.includes('--mission-portraits')?portraitReview:undefined});}
     if(footCar)evidence.return_to_car=await returnToActualCar();
     s=await call({op:'pause_menu',action:'toggle'});const held={clock:s.progress.clock,car:s.game.car,progress:mission(s).progress};s=await step({throttle:1},120);assert.deepEqual({clock:s.progress.clock,car:s.game.car,progress:mission(s).progress},held,'pause advanced clock/body/reward');await call({op:'pause_menu',action:'close'});
     saved=await save();s=await menuLoad();const generation=s.graphics.generation,clock=s.progress.clock;await call({op:'gpu_destroy'});s=await ready('courier-device-recreated');assert(s.graphics.generation>generation&&s.graphics.last_fault.callback.reason==='Destroyed');assert.equal(s.progress.clock,clock);assertPersisted(s,evidence.expected);await shot('courier-device-recreated-third','third');await retire();

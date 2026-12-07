@@ -174,6 +174,8 @@ mod native_mission_fire;
 mod native_fire_jobs;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
 mod native_mission_dialog;
+mod native_mission_portraits;
+mod native_mission_portraits_main;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
 mod native_mission_hud;
 #[allow(dead_code, reason = "Source mission progress retains explicit receipts")]
@@ -688,6 +690,7 @@ enum Event {
     /// Start screen Character: one worker-prepared actual body (or its error).
     CharacterPrepared(u64, Result<native_character_main::Prepared, String>),
     /// Start screen Character picker: decoded Source portraits (or errors).
+    MissionPortraitDecoded(Box<native_mission_portraits::Decoded>),
     PortraitsDecoded(Box<native_character_portraits::Decoded<native_character_portraits_main::Credit>>),
     MenuLoadWritten(
         u64,
@@ -1089,6 +1092,7 @@ struct App {
     shared_bikes_budget_attempt:Option<usize>,
     shared_bikes_ui:native_shared_bikes_ui::State,
     missions: Option<native_mission_runtime::NativeMissionRuntime>,
+    mission_portraits:native_mission_portraits::State,
     mission_progress: Option<native_mission_progress::State>,
     mission_unavailable: Option<String>,
     mission_updated: bool,
@@ -7060,10 +7064,13 @@ impl App {
             let body=self.player_vehicle.body(&self.game,key).or_else(||parked.map(|b|(b.car,b.support))).or_else(||match key{native_motion::Key::City(id)=>self.city_motion.as_ref().and_then(|m|m.0.vehicle(id)).or_else(||self.city_traffic.as_ref().and_then(|t|t.vehicle(id))).map(|v|(&v.car,&v.support)).or_else(||self.fire.sources.as_deref().and_then(|s|s.retained_body(id))),native_motion::Key::Foreground=>Some(self.player_vehicle.original_storage(&self.game))});
             body.map(|(car,support)|serde_json::json!({"key":key,"car":car,"support":support,"logical_parked":parked.is_some()}))
         });
+        let portrait=self.mission_portraits.status(self.gpu.as_ref().map(|g|&g.renderer),self.missions.as_ref(),self.scene_epoch);
+        let runtime=self.missions.as_ref().map(|m|{let mut status=m.status();status["dialog"]["portrait_ready"]=portrait["ready"].clone();status});
         serde_json::json!({"requested":self.options.stream && self.options.traffic && self.options.crowd,
             "available":self.missions.is_some() && self.mission_progress.is_some(),
             "ready":self.mission_ready(), "unavailable":self.mission_unavailable,
-            "runtime":self.missions.as_ref().map(|m|m.status()),"marked_car":marked,
+            "runtime":runtime,"marked_car":marked,
+            "portrait":portrait,
             "progress":self.mission_progress.as_ref().map(|p|p.status())})
     }
     fn mission_action(&mut self, action:native_mission_host::Action) -> Result<bool> {
@@ -7627,6 +7634,10 @@ impl App {
         let runtime=self.missions.as_mut().context("missions are unavailable for this profile")?;
         let projection=self.mission_progress.as_mut().context("mission progress is unavailable")?;
         let result=runtime.handle_dialog(u64::from(self.scene_epoch),key);
+        if matches!(key,native_mission_dialog::Key::E|native_mission_dialog::Key::Enter|native_mission_dialog::Key::Space|native_mission_dialog::Key::Pointer){
+            self.mission_portraits.published=false;
+            if let Some(gpu)=&mut self.gpu{gpu.renderer.hide_mission_portraits();}
+        }
         native_mission_host::observe(runtime,projection)?;
         result.map_err(Into::into)
     }
@@ -7685,6 +7696,7 @@ impl App {
                 self.missions=None;
                 self.mission_progress=None;
                 self.mission_unavailable=Some(error.to_string());
+                self.mission_portrait_context_changed();
                 return Ok(());
             }
         };
@@ -7728,6 +7740,7 @@ impl App {
             self.missions=Some(runtime);
         }
         self.mission_unavailable=None;
+        self.mission_portrait_context_changed();
         Ok(())
     }
     fn cycle_status(&self) -> serde_json::Value {
@@ -7775,6 +7788,7 @@ impl App {
         // Only the final successful static update may republish this input.
         self.street_lamps.input = None;
         if self.recover_observed_device_loss(){return;}
+        self.mission_portraits_frame();
         if self.cycle_take.active(){return;}
         self.update_satnav(0.);
         self.refresh_navigation_line();
@@ -8382,6 +8396,7 @@ impl App {
         if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.boats.gpu_error=Some(format!("{e:#}"));}
         if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
+        gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
             // the existing navigation-map pass; these are its words and keys.
@@ -8459,7 +8474,13 @@ impl App {
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
             if let Some(rows)=self.tram_service.rows(self.pause_menu.status().language,self.progress.wallet.balance){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if let Some(runtime) = self.missions.as_ref().filter(|m|m.dialog_active()) {
-            gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
+            if let Some(stream)=&self.streaming{
+                let dpr=self.window.as_ref().map_or(1.,|w|w.scale_factor());
+                if let Err(error)=native_mission_portraits::present(&mut self.mission_portraits,runtime,&mut gpu.renderer,(gpu.config.width,gpu.config.height),(dpr,self.pad.using_pad()),&stream.cache,&mut self.pad_hints){
+                    gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
+                    tracing::warn!(%error,"mission portrait layout retained text fallback");
+                }
+            }else{gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);}
         } else if !self.departures_hud.is_empty() {
             gpu.renderer.hud(self.pad_hints.rows(&self.departures_hud,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if let Some(runtime) = self.missions.as_mut().filter(|m| {
@@ -9779,6 +9800,7 @@ impl ApplicationHandler<Event> for App {
             Event::PublishedVersion(done)=>{self.published_version_finished(*done);},
             Event::MapSearch(done)=>{if let Some(search)=self.navigation_map.search_mut(){search.finish(*done);}self.refresh(0.);if let Some(window)=&self.window{window.request_redraw();}},
             Event::CharacterPrepared(serial, result) => self.character_prepared(serial, result),
+            Event::MissionPortraitDecoded(decoded)=>self.mission_portrait_decoded(*decoded),
             Event::PortraitsDecoded(decoded) => self.portraits_decoded(*decoded),
             Event::MenuLoadRead(serial, result) => {
                 if !self.menu_loading || serial != self.menu_load_serial {
@@ -10412,7 +10434,7 @@ impl ApplicationHandler<Event> for App {
                     && !self.pause_menu.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open()
                     && !self.menu_loading && !self.game.paused => {
                 let hit=self.mouse_position.zip(self.gpu.as_ref()).is_some_and(|((x,y),gpu)|
-                    gpu.renderer.hud_status().is_some_and(|hud|hud.contains_pixel(x,y)));
+                    self.mission_portraits.hit(x,y)||gpu.renderer.hud_status().is_some_and(|hud|hud.contains_pixel(x,y)));
                 if hit && let Err(error)=self.mission_dialog_key(native_mission_dialog::Key::Pointer) {
                     tracing::warn!(%error,"phone pointer input unavailable");
                 }
@@ -11798,6 +11820,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         shared_bikes_budget_attempt:None,
         shared_bikes_ui:Default::default(),
         missions: None,
+        mission_portraits:Default::default(),
         mission_progress: None,
         mission_unavailable: None,
         mission_updated: false,

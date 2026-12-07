@@ -38,6 +38,11 @@ pub enum Key {
     Pointer,
     Other,
 }
+/// Read-only identity of one actual displayed line; no runtime/actor authority.
+#[derive(Clone,Debug)]
+pub struct PictureKey {owner:Arc<()>,pub generation:u64,pub run:u64,pub line:usize,pub who:&'static str}
+impl PartialEq for PictureKey {fn eq(&self,b:&Self)->bool{Arc::ptr_eq(&self.owner,&b.owner)&&self.generation==b.generation&&self.run==b.run&&self.line==b.line&&self.who==b.who}}
+impl Eq for PictureKey{}
 /// A linear, context-bound conversation token. Run numbers alone are not unique.
 #[derive(Debug)]
 pub struct Lease {
@@ -329,6 +334,10 @@ impl State {
         }
         Ok(self.completion)
     }
+    pub fn picture_matches(&self,key:&PictureKey)->bool{
+        self.active()&&Arc::ptr_eq(&self.owner,&key.owner)&&self.generation==key.generation&&self.prepared.as_ref().is_some_and(|p|p.run==key.run)&&self.line==key.line&&self.current_line().is_some_and(|l|l.who==key.who)
+    }
+    pub fn picture_key(&self)->Option<PictureKey>{let line=self.current_line()?;Some(PictureKey{owner:self.owner.clone(),generation:self.generation,run:self.prepared.as_ref()?.run,line:self.line,who:line.who})}
     pub fn current_line(&self) -> Option<&Line> {
         self.active()
             .then(|| &self.prepared.as_ref().expect("active prepared").lines[self.line])
@@ -433,4 +442,15 @@ mod preflight_tests {
         assert_eq!(s.generation, u64::MAX);
         assert!(!s.active());
     }
+    #[test]
+    fn portrait_line_identity_never_survives_advance_cancel_or_foreign_owner(){
+        let prepared=||Prepared{run:1,lang:Lang::En,lines:vec![Line{who:"courier",name:"Fofr",text:"First".into()},Line{who:"courier",name:"Fofr",text:"Second".into()}],rows:vec![empty_rows(),empty_rows()]};
+        let mut state=State::default();let lease=state.play(prepared()).unwrap();let old=state.picture_key().unwrap();
+        let mut other=State::default();let _foreign=other.play(prepared()).unwrap();assert!(!other.picture_matches(&old));
+        assert!(state.picture_matches(&old));state.handle(Key::E);assert!(!state.picture_matches(&old));
+        let next=state.picture_key().unwrap();assert_eq!(next.who,old.who);assert_ne!(next,old);
+        state.end(lease).unwrap();assert!(!state.picture_matches(&next));
+        let _new=state.play(prepared()).unwrap();assert!(!state.picture_matches(&old));assert!(!state.picture_matches(&next));
+    }
+
 }

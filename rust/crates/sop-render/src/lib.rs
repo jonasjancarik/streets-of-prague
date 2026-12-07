@@ -39,11 +39,14 @@ pub mod navigation_indicators;
 pub mod navigation_map;
 pub mod navigation_route;
 pub mod portraits;
+pub mod mission_portraits;
+mod mission_portraits_gpu;
+pub use mission_portraits_gpu::CPU_BYTES as MISSION_PORTRAITS_CPU_BYTES;
 mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{HudLayout, HudRejection, HudStatus};
+pub use hud::{HudPlacement,HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -190,6 +193,7 @@ pub struct Renderer {
     navigation_indicators: Option<navigation_indicators::Kit>,
     /// Source picker portraits, only while the native start screen holds.
     portraits: Option<portraits_gpu::Gpu>,
+    mission_portraits: Option<mission_portraits_gpu::Gpu>,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -611,6 +615,7 @@ impl Renderer {
             minimap,
             navigation_map: None,
             portraits: None,
+            mission_portraits: None,
             navigation_route: None,
             navigation_indicators: None,
             profiling: false,
@@ -1044,6 +1049,13 @@ impl Renderer {
     pub fn hud(&mut self, lines: &[String], width: u32, height: u32) {
         let _ = self.update_hud(lines,width,height);
     }
+    /// Same prepaid HUD geometry; explicit dialog placement has no legacy row hit map.
+    pub fn hud_at(&mut self,lines:&[String],width:u32,height:u32,placement:HudPlacement)->bool{
+        let Some(hud)=&mut self.hud else{return false;};
+        let Ok(changed)=hud.state.update_at(lines,width,height,Some(placement)) else{return false;};
+        if changed{let vertices=hud.state.vertices();self.queue.write_buffer(&hud.vertices,0,bytemuck::cast_slice(vertices));hud.count=vertices.len() as u32;if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=std::mem::size_of_val(vertices) as u64;u.1+=1;}}
+        true
+    }
     pub fn hud_with_layout(&mut self, lines: &[String], width:u32,height:u32)->Option<HudLayout> {
         self.update_hud(lines,width,height)?;
         self.hud.as_ref()?.state.layout()
@@ -1294,6 +1306,7 @@ impl Renderer {
                 .sum::<u64>()
             + self.hud.as_ref().map(|h| h.vertices.size()).unwrap_or(0)
             + self.portraits.as_ref().map_or(0, |_| portraits::INSTANCE_BYTES)
+            + self.mission_portraits.as_ref().map_or(0, |_| portraits::INSTANCE_BYTES)
     }
     /// Resident actor atlas and detailed avatar textures, separate from buffers.
     pub fn retained_actor_texture_bytes(&self) -> u64 {
@@ -1308,6 +1321,7 @@ impl Renderer {
         self.retained_castle_texture_bytes()+self.retained_ironwork_texture_bytes()+self.retained_actor_texture_bytes()
             + self.minimap_status().map_or(0, |m| m.texture_bytes)
             + self.portraits.as_ref().map_or(0, portraits_gpu::Gpu::texture_bytes)
+            + self.mission_portraits.as_ref().map_or(0, |_| mission_portraits::TEXTURE_BYTES)
             + self.retained_hatch_texture_bytes()
             + self.retained_tunnel_texture_bytes()
             + self.retained_lighting_texture_bytes()
@@ -1629,9 +1643,11 @@ impl Renderer {
         }
         let hud_start = profile.then(Instant::now);
         let mut portraits_drawn = None;
+        let mut mission_portraits_drawn = None;
         if self.hud.is_some()
             || self.minimap_status().is_some_and(|m| m.visible)
             || self.portraits.as_ref().is_some_and(portraits_gpu::Gpu::visible)
+            || self.mission_portraits.as_ref().is_some_and(mission_portraits_gpu::Gpu::visible)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HUD"),
@@ -1653,6 +1669,10 @@ impl Renderer {
                 stats.minimap_draws += map.draw(&mut pass, self.format);
             }
             // Picker poster under the text panel, which stays on top.
+            if let Some(pictures)=&self.mission_portraits{
+                mission_portraits_drawn=pictures.draw(&mut pass,self.format,portraits::Output::Hud);
+                stats.hud_draws+=u64::from(mission_portraits_drawn.is_some());
+            }
             if let Some(portraits) = &self.portraits {
                 portraits_drawn =
                     portraits.draw(&mut pass, self.format, portraits::Output::Hud);
@@ -1680,6 +1700,7 @@ impl Renderer {
             .unwrap_or(0.);
         let submit_start = profile.then(Instant::now);
         self.queue.submit([commands]);
+        if let (Some(pictures),Some(drawn))=(&self.mission_portraits,mission_portraits_drawn){pictures.submitted(drawn);}
         if let (Some(portraits), Some(drawn)) = (&self.portraits, portraits_drawn) {
             portraits.submitted(drawn);
         }

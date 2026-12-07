@@ -50,7 +50,7 @@ export function payout(s,before,plan,ratios){
     taxis:normalized(before.projection.taxis-2),couriers:normalized(before.projection.couriers+4),pubs:before.projection.pubs,money:before.money+paid};
   assertPersisted(s,expected);assert(p.dirty,'actual completion not marked for Source capture');return {paid,ratios,expected};
 }
-export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival}){
+export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival,portraitReview}){
   let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
   assert.equal(m.progress.courier_done,0,'first-time briefing requires genuine unmodified zero Courier progress');carry(s,null);
   const before={money:s.progress.money,progress:structuredClone(m.progress),projection:structuredClone(projection(s))};
@@ -61,6 +61,7 @@ export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,
   const run=m.run;assert(run>0);
   for(let line=1;line<=2;line++){
     const clock=s.progress.clock,text=m.current_line?.text;assert(text);
+    if(portraitReview)s=await portraitReview({line,run,text});
     s=await shot(`courier-brief-${line}`,'third');m=mission(s);
     assert(s.progress.clock>clock&&!s.game.paused&&m.dialog.active&&m.dialog.line===line&&m.current_line.text===text,'briefing did not preserve actual live world/dialog');
     s=await command('next');m=mission(s);

@@ -100,8 +100,16 @@ impl Rgba {
 /// Decode one actual Source portrait. Exact Source dimensions, still RGBA
 /// (VP8X with alpha), within its encoded limit; anything else is refused.
 pub fn decode(kind: Kind, bytes: &[u8]) -> Result<Rgba> {
+    let (w, h) = kind.extent();
+    let level = decode_picture(bytes, (w, h), kind.encoded_limit(), true)?;
+    Ok(Rgba { kind, levels: vec![level] })
+}
+/// Same Source UI pixel path, also used by the authored mission illustrations.
+/// Opaque skyline RGB expands backwards INSIDE an already reserved RGBA Vec.
+/// The caller's cold loan covers the complete decoder, output and bleed peak.
+pub(crate) fn decode_picture(bytes: &[u8], (w,h):(u32,u32), encoded_limit:usize, alpha:bool) -> Result<Level> {
     ensure!(
-        bytes.len() <= kind.encoded_limit(),
+        bytes.len() <= encoded_limit,
         "portrait exceeds its encoded byte limit"
     );
     ensure!(
@@ -112,31 +120,38 @@ pub fn decode(kind: Kind, bytes: &[u8]) -> Result<Rgba> {
         "portrait RIFF/WEBP framing"
     );
     let decoder = WebPDecoder::new(Cursor::new(bytes))?;
-    let (w, h) = kind.extent();
     ensure!(
         !decoder.has_animation() && decoder.dimensions() == (w, h),
         "portrait dimensions {:?}, expected {w}x{h}",
         decoder.dimensions()
     );
     ensure!(
-        decoder.color_type() == ColorType::Rgba8,
-        "portrait has no alpha channel"
+        decoder.color_type() == if alpha { ColorType::Rgba8 } else { ColorType::Rgb8 },
+        "Source picture channel contract"
     );
     let len = w as usize * h as usize * 4;
     let mut base = Vec::new();
     base.try_reserve_exact(len)?;
-    base.resize(len, 0);
+    ensure!(base.capacity()==len,"Source picture exact RGBA capacity");
+    // Reserve all four channels BEFORE decoding the three-channel source.
+    // read_image consumes its decoder; RGB/YUV scratch is gone before expansion.
+    base.resize(if alpha { len } else { len/4*3 }, 0);
     decoder.read_image(&mut base)?;
+    if !alpha {
+        base.resize(len,255);
+        for i in (0..len/4).rev() {
+            let rgb=[base[3*i],base[3*i+1],base[3*i+2]];
+            base[4*i..4*i+3].copy_from_slice(&rgb);
+            base[4*i+3]=255;
+        }
+    }
     let mut level = Level {
         width: w,
         height: h,
         pixels: base,
     };
-    bleed(&mut level)?;
-    Ok(Rgba {
-        kind,
-        levels: vec![level],
-    })
+    if alpha {bleed(&mut level)?;}
+    Ok(level)
 }
 /// Give fully clear texels next to the cut-out the mean colour of their
 /// coloured neighbours (alpha untouched), BLEED_RINGS deep, in place. Straight

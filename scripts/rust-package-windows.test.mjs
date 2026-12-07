@@ -113,6 +113,10 @@ test('full Native catalogue includes all admitted body portraits, roles and inst
   const files=new Set(Object.values(full.groups).flatMap(g=>g.files));
   assert.equal(full.groups.characters.files.filter(f=>f.startsWith('rocketbox/')).length,14);
   assert.equal(full.groups.characters.files.filter(f=>f.startsWith('portraits/')).length,28);
+  assert.equal(full.groups.missionDialog.files.length,10);
+  for(const id of ['courier','driver','paramedic-f','conductor','foreman','mechanic','barmaid','bouncer'])assert(files.has('portraits/'+id+'.webp'));
+  assert(files.has('skylines/hradcany.webp')&&files.has('portraits/cast.json'));
+  assert(full.launchers.every(l=>l.groups.includes('missionDialog')));
   for(const file of ['ironwork.webp','ironwork-normal.webp','hradcany-horizon.glb','hradcany-lights.webp','charles-arches.glb','helicopters.glb','rocketbox/medic-female-adult-05.ktx2','rocketbox/fire-male-adult-17.ktx2','rocketbox/dustman-male-adult-10.ktx2','audio/body-2.m4a'])assert(files.has(file),file);
   for(const file of files){assert.match(full.assetIdentity[file].sha256,/^[a-f0-9]{64}$/);assert(full.assetIdentity[file].bytes>0);}
   assert.equal(full.requiredPreparations.length,8);
