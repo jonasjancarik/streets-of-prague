@@ -515,6 +515,15 @@ affected local checks before handoff; avoid a new branch/worktree/target per tas
 
 ## Previous critical path, R145
 
+## Current integrated batch, R192
+
+Main builds one combined pair after exact combined Native/noPhysics/Wasm gates.
+ground_cold owns passage-cut roof/world incidents; lighting_recovery owns complete
+Auto/manual UI admission; bus_recovery owns176 continuation and named-Hatch
+Source-save observer incidents. All returns integrated, no feature return queue.
+Use prepared existing scenarios; no per-helper freeze or repeated unit graph.
+Full remaining native/browser/platform scope and persistent-slot policy remain.
+
 ## R191 combined live Auto, Source controls and recovery
 
 Integrated complete native live Auto (56f1a35dc), shared facade Look lighting

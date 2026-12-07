@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R192 combined roof ownership, valid Auto setup and recovered cameras
+
+All four returns are integrated at caf3ed5d4. Exact combined declarations pass:
+Native63.912s, no-physics32.501s, Wasm46.620s. Reuse these and focused evidence;
+build one Native correctness/Wasm production pair, without a Native unit graph.
+
+The roof slice preserves actual51_62 passage cuts in typed roof packets with
+complete same-artifact ownership before hiding coarse copies. Actual R1 CPU
+case passes1/9.45s (70.385s command): eight upward parents/60cut triangles, exact
+position/normal/color/UV, one typed copy, hidden indexed coarse copies, unchanged
+ordered physics, foreign-owner/zero-credit rejection and candidate cancel/refund.
+Actual full tile retains31010775B; shell805348B/phase67040206B. Earlier12-parent
+diagnosis used an unflipped axis convention; runtime selected the correct8.
+Original failed setup/count/fixture receipts remain, without qualified claims.
+
+Browser98be30c65 integratedb43d3d4f2 separates semantic dark from a prior-view
+camera and pairs recovered material/spray with a current-view camera. Actual
+captured-input CPU1PASS1.73s and Wasm55.406s pass. R191 recovery really completed
+generation2 with passenger/ticket46/wallet9954 retained; later Eye-to-Overhead
+semantic query caused the positive-height failure. Full continuation stays open.
+
+Quality61f0721a6 integratedc8b776108 preflights the existing authenticated probe
+extent before allocating quality candidates. It preserves Source Custom-to-Auto
+Ultra policy and coverage; user-preference clone credit is prepaid and transferred
+to the same worker loan. R191 small-Ujezd refusal was correct: append setup-observer
+classification alongside the original CPU label. Reuse the same F11 helper at a
+genuine interior Praha Foot save, unchanged clock126837/area/WGS, six declared
+150m donors. Native17.33/noPhysics9.42s and bounded actual-data adapter checks pass.
+
+Hatcha03ef1e87 integrated0f2fe2320 corrects the observer's base-variant assumption:
+actual Source constructor chooses a named model; setVariant(null) is a no-op.
+Use a real named default or explicit constructor-choice mode; keep strict name/ID
+and save/load guards. Actual Source constructor/save-format checks pass2.040s.
+R191 complementary14.596s failed receipt remains setup/Source-variant evidence;
+actual Native owned menu/cold-load acceptance is still required.
+
+Main owns the frozen pair/device queue; world, quality and bus/save owners remain
+on call for complete runtime incidents. Next checks reuse existing fixed-High
+parked lifecycle, full-Praha F11, movingAuto, genuine176 continuation and the
+complementary owned-save menu/cold load. Correctness is not FPS qualification.
+
 ## R191 combined live Auto, Source controls and recovery
 
 R191 source6833aa7be production builds pass: Native297.999s (opt1 correctness),
