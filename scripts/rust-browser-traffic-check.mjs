@@ -13,7 +13,8 @@ const wait=ms=>new Promise(r=>setTimeout(r,ms));
 export function preflightPeople(root=resolve(import.meta.dirname,'..'),at=[2.7,-184],constructorAt=at,driveFrom=null,area='ujezd',driveTarget={point:[-17.2,-30.8],heading:Math.PI,main:false}){
  assert(['ujezd','praha'].includes(area));
  assert(at.length===2&&constructorAt.length===2&&[...at,...constructorAt].every(Number.isFinite));
- const begun=performance.now(),read=(p,cap)=>{const file=process.env.SOP_TEST_UJEZD_DATA&&p.startsWith('public/data/ujezd_now/')?join(process.env.SOP_TEST_UJEZD_DATA,p.slice('public/data/ujezd_now/'.length)):join(root,p);assert(statSync(file).size<=cap);return readFileSync(file);},hash=b=>createHash('sha256').update(b).digest('hex');
+ const dataRoot=area==='ujezd'?process.env.SOP_TEST_UJEZD_DATA:process.env.SOP_NATIVE_DATA,prefix='public/data/'+area+'_now/';
+ const begun=performance.now(),read=(p,cap)=>{const file=dataRoot&&p.startsWith(prefix)?join(dataRoot,p.slice(prefix.length)):join(root,p);assert(statSync(file).size<=cap);return readFileSync(file);},hash=b=>createHash('sha256').update(b).digest('hex');
  const indexRaw=read('public/data/'+area+'_now/index.json',area==='praha'?2*1024*1024:1024*1024),metaRaw=read('public/data/'+area+'_now/footfall.json',16384),pngRaw=read('public/data/'+area+'_now/footfall.png',8*1024*1024),index=JSON.parse(indexRaw),meta=JSON.parse(metaRaw);
  assert.equal(index.area,area);assert.deepEqual(meta.box,[-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]].map(n=>Math.round(n*100)/100));
  assert.equal(pngRaw[24],8);assert.equal(pngRaw[25],0);assert(pngRaw.readUInt32BE(16)*pngRaw.readUInt32BE(20)<=4194304);
