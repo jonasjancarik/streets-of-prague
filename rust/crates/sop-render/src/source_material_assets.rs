@@ -56,7 +56,7 @@ impl Prepared {
             &assets.read("reflections.webp").await?,
             max_dimension,
         )?;
-        let atlas = crate::facade_atlas::CanonicalFacadeAtlas::decode(
+        let atlas = crate::facade_atlas::CanonicalFacadeAtlas::decode_source(
             &assets.read("facades.webp").await?,
             &assets.read("facades-mask.webp").await?,
         )?;
@@ -96,10 +96,11 @@ impl Prepared {
             + self.setts.retained_bytes()
             - std::mem::size_of_val(&self.setts)
     }
-    /// Full atlas decode's existing256MiB child plus preceding retained pixels;
-    /// later smaller scan phases remain below this same384MiB cold worker.
+    /// Actual canonical atlas/reader invoice plus preceding retained pixels;
+    /// the historical256MiB atlas and384MiB worker categories stay unchanged.
+    /// Every canonical input is authenticated before its decoder allocates.
     pub fn cold_bound() -> usize {
-        crate::facade_atlas::PREPARATION_BYTES
+        crate::facade_atlas::CANONICAL_SOURCE_PREPARATION_BYTES
             + crate::sky_textures::BANK_BYTES
             + crate::building_plaster_base::BASE_BYTES
             + crate::display_textures::BASE_BYTES

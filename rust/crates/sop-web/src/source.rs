@@ -547,7 +547,10 @@ impl State {
                 let base=self.cache.cpu_headroom().min(bytes);
                 let mut permit=self.cache.reserve_temporary_cpu(base).with_context(||self.refusal("Source material recovery base credit",base))?;
                 let physics=self.physics.as_mut().context("Source material recovery lacks stopped Scene credit")?;
-                ensure!(physics.lend_worker_credit(&mut permit,bytes-base)?,"Source material recovery requires eligible unused stopped Scene shapes");
+                let shapes=physics.scene.status().shape_reservation_bytes;
+                let unused=sop_physics::R2_SHAPE_BYTES.checked_sub(shapes).context("Source material recovery actual shape category")?;
+                ensure!(bytes-base<=unused,"Source material recovery insufficient legal unused Scene shape credit: need {} B, unused {unused} B, retained shapes {shapes} B, Cache head {base} B, cold {bytes} B",bytes-base);
+                ensure!(physics.lend_worker_credit(&mut permit,bytes-base)?,"Source material recovery awaits authenticated stopped Scene boundary");
                 physics.worker_credit(permit)
             }
         };

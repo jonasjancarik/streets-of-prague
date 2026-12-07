@@ -85,11 +85,12 @@ fn counted<T>(f: impl FnOnce() -> T) -> (T, Stats) {
 fn authenticated_source_atlas_is_bounded_sequential_and_retained_once() {
     let (_, s) = counted(|| a::CanonicalFacadeAtlas::validate_encoded(COLOR, MASK).unwrap());
     assert_eq!(s.allocations, 0);
-    let (p, s) = counted(|| a::CanonicalFacadeAtlas::decode(COLOR, MASK).unwrap());
+    let (p, s) = counted(|| a::CanonicalFacadeAtlas::decode_source(COLOR, MASK).unwrap());
     assert_eq!(p.rgba_layers().len(), a::BASE_BYTES);
     assert_eq!(s.live, a::BASE_BYTES);
     assert_eq!(p.retained_cpu_bytes(), s.live + std::mem::size_of_val(&p));
     assert!(s.peak + COLOR.len() + MASK.len() <= a::PREPARATION_BYTES);
+    assert!(s.peak + COLOR.len() + MASK.len() <= a::CANONICAL_SOURCE_PREPARATION_BYTES);
     assert!(p.rgba_layers().as_chunks::<4>().0.iter().any(|p| p[3] != 0));
     assert!(
         p.rgba_layers()
@@ -129,15 +130,22 @@ fn actual_r190_material_recovery_decodes_inside_same_cache_and_restores_scene(){
     impl AssetSource for Files{async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}}
     fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("immediate canonical files")}}
     let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").unwrap()));
-    let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
-    let full=152_124_960;let other=cache.reserve_temporary_cpu(571_530_791-full).unwrap();
-    let mut scene=cache.reserve_temporary_cpu(full).unwrap();
     let cold=sop_render::source_material_assets::Prepared::cold_bound()+sop_render::source_material_assets::META_CPU_BYTES;
-    assert_eq!(cold,299_906_880);assert!(cache.reserve_temporary_cpu(cold).is_none());
-    let base=cache.cpu_headroom();assert_eq!(base,233_775_577);
-    let borrowed=cold-base;assert_eq!(borrowed,66_131_303);assert!(borrowed<=125*1024*1024-12_893_128);
+    assert_eq!(cold,234_657_838);assert_eq!(a::PREPARATION_BYTES,256*1024*1024);
+    assert_eq!(a::CANONICAL_SOURCE_READER,"image0.25.8/image-webp0.2.4 WebPDecoder");
+    for (label,used,shapes) in [("R190",571_530_791,12_893_128),("R193",631_049_065,63_624_624)]{
+    let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
+    let full=152_124_960;let other=cache.reserve_temporary_cpu(used-full).unwrap();
+    let mut scene=cache.reserve_temporary_cpu(full).unwrap();assert!(cache.reserve_temporary_cpu(cold).is_none());
+    let base=cache.cpu_headroom();let unused=125*1024*1024-shapes;
+    if label=="R193"{assert_eq!(base,174_257_303);assert_eq!(unused,67_447_376);assert!(299_906_880-base>unused,"historical invoice cannot legally borrow enough R193 shape room");}
+    let borrowed=cold-base;assert!(borrowed<=unused);
     let mut permit=cache.reserve_temporary_cpu(base).unwrap();scene.move_bytes_to(&mut permit,borrowed).unwrap();
-    let pixels=ready(sop_render::source_material_assets::Prepared::fetch(&files,4096)).unwrap();
+    let (pixels,allocation)=counted(||ready(sop_render::source_material_assets::Prepared::fetch(&files,4096)).unwrap());
+    // Includes every sequential raw file, pinned decoder allocation and old
+    // retained family at the actual full production fetch boundary. META pays
+    // the same fixed outer/Arc/request headers before any pixels escape.
+    assert!(allocation.peak+sop_render::source_material_assets::META_CPU_BYTES<=cold);
     let retained=pixels.retained_bytes()+sop_render::source_material_assets::META_CPU_BYTES;
     assert!(retained<=base,"complete actual pixels must fit beside the restored Scene charge");
     let total=cache.counts().cpu_bytes;permit.move_bytes_to(&mut scene,borrowed).unwrap();assert_eq!(scene.bytes(),full);assert_eq!(cache.counts().cpu_bytes,total);
@@ -150,9 +158,11 @@ fn actual_r190_material_recovery_decodes_inside_same_cache_and_restores_scene(){
     let volume=cache.reserve_temporary_cpu(sop_render::local_mist::PORTABLE_PREPARATION_CPU_BYTES).unwrap();
     let prepare_head=cache.cpu_headroom();drop((gpu,precipitation,volume));
     assert_eq!(pixels.atlas.rgba_layers().len(),a::BASE_BYTES);assert!(pixels.atlas.rgba_layers().as_chunks::<4>().0.iter().any(|p|p[3]!=0));
-    eprintln!("actual R190 canonical materials: cold={cold} base={base} borrowed={borrowed} retained={retained} scene={} final_head={} simultaneous_gpu_preparation_head={prepare_head}",scene.bytes(),cache.cpu_headroom());
-    drop(pixels);drop(permit);assert_eq!(cache.counts().cpu_bytes,571_530_791);
+    assert!(prepare_head>0);assert_eq!(retained,128_202_800);
+    eprintln!("actual {label} canonical materials reader={}: cold={cold} peak={} meta={} base={base} unused_shape={unused} borrowed={borrowed} loan_margin={} retained={retained} scene={} final_head={} simultaneous_gpu_preparation_head={prepare_head}",a::CANONICAL_SOURCE_READER,allocation.peak,sop_render::source_material_assets::META_CPU_BYTES,unused-borrowed,scene.bytes(),cache.cpu_headroom());
+    drop(pixels);drop(permit);assert_eq!(cache.counts().cpu_bytes,used);
     drop((scene,other));assert_eq!(cache.counts().cpu_bytes,0);
+    }
 }
 #[test]
 fn actual_source_tables_and_window_shader_are_valid_and_capped() {

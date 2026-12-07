@@ -13,6 +13,19 @@ pub const PREPARATION_BYTES: usize = 256 * 1024 * 1024;
 /// Worst explicitly owned output+unpacked source buffers and borrowed files.
 /// Decoder internals additionally have a measured canonical regression cap.
 pub const LOGICAL_BUFFER_BYTES: usize = BASE_BYTES + 1536 * 12288 * 4 + 1_859_822;
+/// Same authenticated canonical files/reader, with a separate measured Source
+/// phase invoice. Full explicit buffers plus48MiB decoder work cover the
+/// canonical allocation regression (167772330B including both input files).
+/// Keep the historical256MiB child category unchanged for its other callers.
+pub const CANONICAL_SOURCE_PREPARATION_BYTES:usize=LOGICAL_BUFFER_BYTES+48*1024*1024;
+pub const CANONICAL_SOURCE_READER:&str="image0.25.8/image-webp0.2.4 WebPDecoder";
+const fn pinned_package(needle:&[u8])->bool{
+    let lock=include_bytes!("../../../Cargo.lock");let mut i=0;
+    while i+needle.len()<=lock.len(){let mut n=0;while n<needle.len()&&lock[i+n]==needle[n]{n+=1;}if n==needle.len(){return true;}i+=1;}false
+}
+const _:()=assert!(CANONICAL_SOURCE_PREPARATION_BYTES<=PREPARATION_BYTES
+    &&(pinned_package(b"name = \"image\"\nversion = \"0.25.8\"")||pinned_package(b"name = \"image\"\r\nversion = \"0.25.8\""))
+    &&(pinned_package(b"name = \"image-webp\"\nversion = \"0.2.4\"")||pinned_package(b"name = \"image-webp\"\r\nversion = \"0.2.4\"")),"canonical Source atlas credit requires its qualified pinned decoder");
 const COLOR_HASH: [u8; 32] =
     digest(b"66a388272034afe49c6630e191a00061d0600a883c3948991beb5ce1bffb0a6e");
 const MASK_HASH: [u8; 32] =
@@ -21,6 +34,18 @@ pub struct CanonicalFacadeAtlas {
     rgba: Vec<u8>,
 }
 impl CanonicalFacadeAtlas {
+    /// Only this qualified profile may use the smaller Source phase invoice.
+    /// Updating the general canonical asset hashes/layout does not silently
+    /// qualify changed pixels/compression for that invoice. The original
+    /// decode entry and256MiB child category remain available independently.
+    pub fn decode_source(color:&[u8],mask:&[u8])->Result<Self>{
+        ensure!(COLOR_HASH==digest(b"66a388272034afe49c6630e191a00061d0600a883c3948991beb5ce1bffb0a6e")
+            &&MASK_HASH==digest(b"9fb52455b2b78ae7f1e1f64bcb12d7086496a8af01af2521df7638a1978420bb")
+            &&(WIDTH,HEIGHT,LAYERS,LEVELS)==(256,512,144,10)
+            &&LOGICAL_BUFFER_BYTES<=CANONICAL_SOURCE_PREPARATION_BYTES,"canonical Source atlas preparation profile requires requalification");
+        // Same input SHA/length, RIFF, dimensions, channels and decoder path.
+        Self::decode(color,mask)
+    }
     /// Allocation-free success; only these exact payloads reach the decoder.
     pub fn validate_encoded(color: &[u8], mask: &[u8]) -> Result<()> {
         for (bytes, len, hash) in [(color, 1_537_888, COLOR_HASH), (mask, 321_934, MASK_HASH)] {
