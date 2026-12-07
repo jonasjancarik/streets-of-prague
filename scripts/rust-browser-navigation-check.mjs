@@ -388,7 +388,7 @@ export async function observeNavigation(page,out,record){
  const exitUntil=Date.now()+90000;
  while(!exitReady(s)){
   assert(Date.now()<exitUntil,'ordinary brake/Source admission before E: '+JSON.stringify({speed:Math.hypot(s.game.car.vx,s.game.car.vy),credit:s.streaming.physics?.worker_credit_ready,held:s.streaming.traffic?.held,pending:s.streaming.physics?.r2?.pending_contacts}));
-  s=await step(12,{throttle:0,run:false,handbrake:true});
+  s=await step(12,{throttle:0,run:false,brake:true});
  }
  record('navigation-before-Original-exit',s);
  await page.keyboard.press('KeyE');s=await step(180);
