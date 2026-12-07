@@ -110,3 +110,37 @@ resource, owner, stream-completeness and `coarse_ready` checks remain in force.
 The existing actual three-tile CPU case covers this count transition; actual
 browser qualification belongs to the corrected artifact. The failed R53 receipt
 and its additional unclassified HTTP404 console error remain preserved.
+
+## Named retained CPU owners
+
+R168's moving Source route reached genuine driving/audio but the existing strict
+ledger rejected463,856B of unnamed temporary CPU. Both allocations were already
+funded and retained: the captured `shadows.recipe_cpu_bytes` guard is461,728B;
+the actual wasm32 Police+arrest wrapper quote is2,128B. A one-off compiler
+size diagnostic verified the latter against the same production graph, and was
+removed. No allowance, loan, resource, refund, ACK or closed-ledger assertion
+is changed.
+
+The host now names each actual current/XR pipeline-recipe guard and each held
+failed-shadow candidate CPU guard. The Source owner separately names the
+current Police wrapper/arrest loan and any actual retained air-picture loan.
+A prepared save-arrival candidate can admit its own Police before publication;
+its existing candidate aggregate includes that distinct wrapper guard once.
+Cold Law has no such Cache guard; its Wanted lives in the existing Graph loan.
+State/View/route payloads and shared asset credits are not charged a second time.
+
+Pipeline/module/layout references are still fields before `_recipe_cpu` and
+drop first. Recovery destroys/drops the old BrowserGpu before its loan is
+released. Cold creation has no published WebGame yet; recovery and live shadow
+preparation hold an exclusive mutable host borrow, so their operation-local
+candidate guards cannot be sampled by status until completion. A failed shadow
+ACK instead keeps its explicit `shadow_failed` guard, which is now named until
+actual GPU teardown. There is no separate retained/retiring BrowserGpu list;
+ordinary and XR boxes are the host's actual retained owners.
+
+The unchanged `rust-browser-source-world-check.mjs` lifecycle audit is exported
+for focused offline replay. The actual failed receipt still rejects; naming
+its captured recipe guard plus the typed wrapper quote closes exactly, while
+omitting the wrapper or counting a recipe twice still rejects. This is captured
+owner arithmetic, not live producer execution. The next ordinary full-profile
+route must witness actual getter values and recovery on the serialized device.

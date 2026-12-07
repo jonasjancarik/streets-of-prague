@@ -2395,6 +2395,8 @@ impl WebGame {
             ("owned_body", owned.as_ref().map_or(0, |o| n(&o["cpu"]))),
             ("traffic_assets",self.traffic_assets.as_ref().map_or(0,|t|t.cpu_bytes())),
             ("actor_queue_callbacks",source.actor_frame_cpu_bytes()),
+            ("pipeline_recipes",self.gpu.as_ref().map_or(0,|g|g.shadow_recipe_cpu_bytes())+self.xr_graphics.as_ref().map_or(0,|x|x.gpu.shadow_recipe_cpu_bytes())),
+            ("pending_shadow_recipes",self.gpu.as_ref().and_then(|g|g.shadow_failed.as_ref()).map_or(0,|c|c.cpu.bytes())+self.xr_graphics.as_ref().and_then(|x|x.gpu.shadow_failed.as_ref()).map_or(0,|c|c.cpu.bytes())),
             ("texture_rows",self.gpu.as_ref().map_or(0,|g|g.renderer.picture_status().paid_row_bytes)+self.xr_graphics.as_ref().map_or(0,|x|x.gpu.renderer.picture_status().paid_row_bytes)),
             ("source_targets",self.gpu.as_ref().map_or(0,|g|g.target_credit.as_ref().map_or(0,|c|c.bytes().0)+g.target_failed_credit.as_ref().map_or(0,|c|c.bytes().0))),
             ("umbrellas",self.umbrellas.as_ref().map_or(0,crate::umbrella_picture::State::bytes)),

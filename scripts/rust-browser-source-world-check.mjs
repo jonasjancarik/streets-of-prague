@@ -24,7 +24,7 @@ export function carEnvironment(state){
 // Minimap + Source CPU ledger on every observed frame of the actual route:
 // storage within its paid loans, the ledger closed by named owners, the
 // accepted map shown, and each resource deferral attributed to a job loan.
-function lifecycle(){
+export function lifecycle(){
  const life={observed:0,deferred_with_job:0,deferred_without_job:0,max_deferrals:0,max_picture:0,min_headroom:Infinity,max_gpu:0,audio:false};
  life.audit=state=>{
   const l=state.cpu_ledger,m=state.minimap?.picture;life.observed++;

@@ -55,6 +55,9 @@ pub(crate) enum Law{
     Police(Box<Police>),
 }
 impl Law{
+    /// Distinct same-Cache wrapper/arrest boxes; State/View payloads use the
+    /// existing Graph owner and assets have their own separate Cache loans.
+    pub fn wrapper_cpu_bytes(&self)->usize{self.police().map_or(0,|p|p._wrappers.bytes())}
     pub fn cold(budget:&GraphBudget,heat:f64)->Result<Self>{Ok(Self::Cold(Some(Wanted::new(budget,heat)?)))}
     pub fn police(&self)->Option<&Police>{match self{Self::Police(p)=>Some(p),_=>None}}
     pub fn police_mut(&mut self)->Option<&mut Police>{match self{Self::Police(p)=>Some(p),_=>None}}

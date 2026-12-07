@@ -1567,6 +1567,8 @@ impl State {
             ("traffic_ground_donors",self.grounds.as_ref().map_or(0,grounds::State::bytes)),
             ("weather_ground_donors",self.weather_grounds.as_ref().map_or(0,weather_grounds::State::bytes)),
             ("traffic_city",self.traffic.as_ref().map_or(0,|t|t.bytes())),
+            ("police_wrappers",self.traffic.as_ref().map_or(0,|t|t.wanted.wrapper_cpu_bytes())),
+            ("police_air_picture",self.police_air_cpu.as_ref().map_or(0,TemporaryCpu::bytes)),
             ("traffic_graph",self.traffic.as_ref().map_or(0,|t|t.graph_bytes())),
             ("source_metro",self.metro.as_ref().map_or(0,|m|m.bytes())),
             ("source_footfall",self.density.as_ref().map_or(0,footfall::Prepared::bytes)),
