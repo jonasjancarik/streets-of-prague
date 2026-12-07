@@ -88,16 +88,21 @@ impl App {
         let result=(||->Result<Option<Persistence>>{
             ensure!(self.game.paused&&!self.auto_quality_pending()&&!self.manual_quality_pending(),"Auto admission requires the ordinary idle Settings boundary");
             ensure!(self.auto_quality_selectable(),"actual Source Auto selection owners are preparing or unsupported");
-            if self.auto_top()==Tier::Ultra{ensure!(self.prepare_probe_kit()?,"actual Auto probe prewarm is preparing");}
-            ensure!(self.auto_quality_available(),"complete Source Auto owners are preparing or unsupported");
+            let tier=self.audio_preferences.graphics().tier();
+            let tier=if tier==Tier::Ultra&&self.auto_top()!=Tier::Ultra{Tier::High}else{tier};
+            self.preflight_probe_extent(tier.settings().probe)?;
+            // Pay the bounded preference candidate before Session::select clones it.
+            let request_cpu=self.streaming.as_ref().context("Auto Source Cache unavailable")?.cache.reserve_temporary_cpu(REQUEST_BYTES).context("Auto selection CPU credit")?;
             let prefs=self.audio_preferences.graphics();let session=Session::new(prefs,prefs.tier()).map_err(anyhow::Error::msg)?.with_active_images(self.image_quality.half());
             let selection=session.select(prefs,Choice::Auto,self.auto_top()).map_err(anyhow::Error::msg)?;
             let next=selection.session();let inputs=next.effective();self.preflight_manual_population(inputs)?;
+            if self.auto_top()==Tier::Ultra{ensure!(self.prepare_probe_kit()?,"actual Auto probe prewarm is preparing");}
+            ensure!(self.auto_quality_available(),"complete Source Auto owners are preparing or unsupported");
             if inputs==*self.graphics_settings.inputs(){
                 let mut session=next;let receipt=self.audio_preferences.select_auto_session(selection,&mut session);
                 self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();self.admit_auto_policy(inputs.tier);return Ok(Some(receipt));
             }
-            self.start_auto_quality(inputs,next,Some(selection))?;Ok(None)
+            self.start_auto_quality(inputs,next,Some(selection),Some(request_cpu))?;Ok(None)
         })();
         match result{Ok(receipt)=>receipt,Err(error)=>{self.graphics_settings.refuse(Row::Quality,&error);None}}
     }
@@ -107,15 +112,17 @@ impl App {
         let mut policy=state.policy.take().unwrap_or_else(||AutoTier::new(tier,top));policy.enter(tier,now);
         state.policy=Some(policy);state.admitted=Some((self.scene_epoch,self.generation));state.desired=None;
     }
-    fn start_auto_quality(&mut self,inputs:Effective,session:Session,selection:Option<Selection>)->Result<()> {
+    fn start_auto_quality(&mut self,inputs:Effective,session:Session,selection:Option<Selection>,request_cpu:Option<TemporaryCpu>)->Result<()> {
         ensure!(!self.auto_quality_pending()&&!self.manual_quality_pending(),"one actual graphics candidate");
+        self.preflight_probe_extent(inputs.probe)?;
         self.preflight_manual_population(inputs)?;
         let q=self.manual_quality_gpu_request(inputs)?;
         let gpu=self.gpu.as_ref().context("Auto current GPU absent")?;let stream=self.streaming.as_ref().context("Auto Source Cache absent")?;
         ensure!(gpu.target_failed_credit.is_none()&&gpu.aa_failed_credit.is_none()&&stream.shadow_failed_gpu.is_none()
             &&gpu.target_credit.as_ref().is_some_and(|c|c.owns(&stream.cache))&&gpu.auxiliary_credit.as_ref().is_some_and(|c|c.owns(&stream.cache)),"Auto current owners have uncertain acknowledgement");
         let bill=gpu.renderer.owned_quality_invoice(q)?;
-        let cpu=stream.cache.reserve_temporary_cpu(bill.cpu_bytes.checked_add(REQUEST_BYTES).context("Auto CPU request invoice")?).context("complete live Auto CPU credit")?;
+        let mut cpu=stream.cache.reserve_temporary_cpu(bill.cpu_bytes.checked_add(if request_cpu.is_some(){0}else{REQUEST_BYTES}).context("Auto CPU request invoice")?).context("complete live Auto CPU credit")?;
+        if let Some(mut prepaid)=request_cpu{ensure!(stream.cache.owns_temporary_cpu(&prepaid)&&prepaid.bytes()>=REQUEST_BYTES,"same-cache Auto selection credit");let bytes=prepaid.bytes();prepaid.move_bytes_to(&mut cpu,bytes)?;}
         let auxiliary=stream.cache.reserve_temporary_gpu(bill.quality.auxiliary_gpu_bytes).context("Auto auxiliary/current/Queue overlap")?;
         // Temporary borrowed uniforms retain real funding if their installed
         // Scene/river owner retires while the worker is completing.
@@ -248,7 +255,7 @@ impl App {
         }
         let wanted=state.desired;self.graphics_settings.automatic=state;
         if let Some(tier)=wanted&&self.preflight_manual_population(*self.graphics_settings.inputs()).is_ok(){
-            let result=(||->Result<()>{let prefs=self.audio_preferences.graphics();let session=Session::new(prefs,prefs.tier()).map_err(anyhow::Error::msg)?.at_auto_tier(tier).map_err(anyhow::Error::msg)?;self.start_auto_quality(session.effective(),session,None)})();
+            let result=(||->Result<()>{let prefs=self.audio_preferences.graphics();let session=Session::new(prefs,prefs.tier()).map_err(anyhow::Error::msg)?.at_auto_tier(tier).map_err(anyhow::Error::msg)?;self.start_auto_quality(session.effective(),session,None,None)})();
             if let Err(error)=result{self.graphics_settings.refuse(Row::Quality,&error);self.graphics_settings.automatic.desired=None;if let Some(policy)=&mut self.graphics_settings.automatic.policy{let now=self.graphics_settings.automatic.origin.elapsed().as_secs_f64()*1000.;policy.enter(self.audio_preferences.graphics().tier(),now);}}
         }
     }

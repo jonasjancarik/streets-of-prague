@@ -787,7 +787,7 @@ try {
     }
     if(groundSpacingCheck){groundSpacingReceipt=await checkGroundSpacing({call,shot:capture,profile,expectTin:false});s=await call({op:'status'});}
     if(streetDistanceCheck){streetDistanceReceipt=await checkStreetDistance({call,shot:capture,profile});s=await call({op:'status'});}
-    if(manualQualityCheck){manualQualityReceipt=await checkManualQuality({call,shot:capture,profile,mark:record,sourceGraphics:readFileSync(join(root,'src/graphics.ts'),'utf8')});s=await call({op:'status'});}
+    if(manualQualityCheck){manualQualityReceipt=await checkManualQuality({call,shot:capture,profile,mark:record,sourceGraphics:readFileSync(join(root,'src/graphics.ts'),'utf8'),sourceIndex:index});s=await call({op:'status'});}
     s = await saved('hand:1');
     if (pointerCheck) {
       pointerReceipt = await checkPointerSettings({call,shot:capture,feedbackPath:join(out,'native-feedback.json')});
@@ -1044,7 +1044,7 @@ try {
 
   if(groundSpacingCheck){groundSpacingReceipt=await checkGroundSpacing({call,shot:capture,profile,expectTin:false});s=await call({op:'status'});}
     if(streetDistanceCheck){streetDistanceReceipt=await checkStreetDistance({call,shot:capture,profile});s=await call({op:'status'});}
-  if(manualQualityCheck){manualQualityReceipt=await checkManualQuality({call,shot:capture,profile,mark:record,sourceGraphics:readFileSync(join(root,'src/graphics.ts'),'utf8')});s=await call({op:'status'});}
+  if(manualQualityCheck){manualQualityReceipt=await checkManualQuality({call,shot:capture,profile,mark:record,sourceGraphics:readFileSync(join(root,'src/graphics.ts'),'utf8'),sourceIndex:index});s=await call({op:'status'});}
   if(firstPersonCheck) {
     const checked=await checkFirstPerson({call,step:steps,shot:capture,mark:record,profile,deviceLoss});
     s=checked.state;firstPersonReceipt=checked.receipt;
