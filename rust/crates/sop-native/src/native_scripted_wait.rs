@@ -222,7 +222,7 @@ pub fn owned_drive_validation(value: &mut Value) -> Value {
     keep_at(&mut result, "/physics/r2", &[
         "original_present", "active", "local_envelope", "sparse_contact_admission", "proxy_slots",
         "known_record_capacity_bytes", "primitive_shape_capacity_bytes", "owned_four_wheel",
-        "nearby_four_wheel", "contacts",
+        "nearby_four_wheel", "ridden_bikes", "contacts",
     ]);
     keep_at(&mut result, "/crowd", &["state"]);
     keep_at(&mut result, "/crowd/state", &["poses", "fault"]);
@@ -275,11 +275,16 @@ mod tests {
         // Protocol records only; actual captured inputs are checked separately
         // against the unchanged Node consumers. No simulated actor is created.
         let id=json!({"slot":3488,"generation":1});
-        let value=json!({"batch":{"requested":6,"completed":3,"reason":"yield","dt":1./60.,"simulation_seconds":3./60.},"game":{"paused":false,"driving":true,"boarding":{"play":null}},"player_vehicle":{"id":id,"controlled":true,"phase":"Seated"},"physics":{"ready":true,"r2_ready":true,"held_source_prefix":false,"scene":{"steps":100,"chunk_limit":49},"r2":{"owned_four_wheel":{"id":id,"body_handle":[17,2]},"nearby_four_wheel":[{"id":id}],"contacts":[]}},"motion":{"poses":[{"id":id}],"cycle_poses":[]},"traffic":{"state":{"retired_source_ids":[id]}},"not_a_drive_consumer":[1,2,3]});
+        let mut value=json!({"batch":{"requested":6,"completed":3,"reason":"yield","dt":1./60.,"simulation_seconds":3./60.},"game":{"paused":false,"driving":true,"boarding":{"play":null}},"player_vehicle":{"id":id,"controlled":true,"phase":"Seated"},"physics":{"ready":true,"r2_ready":true,"held_source_prefix":false,"scene":{"steps":100,"chunk_limit":49},"r2":{"owned_four_wheel":{"id":id,"body_handle":[17,2]},"nearby_four_wheel":[{"id":id}],"contacts":[]}},"motion":{"poses":[{"id":id}],"cycle_poses":[]},"traffic":{"state":{"retired_source_ids":[id]}},"not_a_drive_consumer":[1,2,3]});
+        // The corridor consumes this paired real full-ID pose/physical shape.
+        // Keeping cycle_poses while dropping its R2 witness invents "unknown".
+        let bike=json!({"slot":0,"generation":1});
+        value["motion"]["cycle_poses"]=json!([{"id":bike,"kind":"bike"}]);
+        value["physics"]["r2"]["ridden_bikes"]=json!([{"id":bike,"readback":{"owner":2,"sequence":100},"state":{"kind":"bike","spec":{"length":2.3,"width":0.8}}}]);
         assert_eq!(owned_drive_reply(value.clone(),false),value);
         let projected=owned_drive_reply(value.clone(),true);
         assert_eq!(projected["brief_owned_drive"],true);
-        for path in ["/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/contacts","/motion/poses","/traffic/state/retired_source_ids"]{assert_eq!(projected.pointer(path),value.pointer(path));}
+        for path in ["/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/ridden_bikes","/physics/r2/contacts","/motion/poses","/motion/cycle_poses","/traffic/state/retired_source_ids"]{assert_eq!(projected.pointer(path),value.pointer(path));}
         assert!(projected.get("not_a_drive_consumer").is_none());
         assert_eq!(reply(projected.clone(),true),projected,"positive and waiting requests keep separate scopes");
         for (path,bad) in [
