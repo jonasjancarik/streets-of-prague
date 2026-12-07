@@ -8,6 +8,11 @@ pub(crate) struct SceneCredit {
 }
 impl SceneCredit {
     pub(super) fn funded(&self)->bool{self.charge.bytes()==self.full}
+    /// The Traffic path restores the real loan without calling State::ready.
+    /// Report that live hold from its owner, never as a cached Scene refusal.
+    pub(super) fn reported_wait(&self,otherwise:Option<&'static str>)->Option<&'static str>{
+        if self.funded(){otherwise}else{Some("capturing_worker_shape_credit")}
+    }
 }
 /// Drops AFTER its worker payload. Even a JS-discarded job/result returns the
 /// same borrowed bytes before releasing the remainder of its exclusive loan.
@@ -129,6 +134,7 @@ mod credit_tests {
         // ownership transfer, not geometry readiness or the separate Scene seal.
         let(cache,scene,mut worker,unrelated)=credit_at(442_055_920,152_124_960,14_669_408);
         assert_eq!(worker.borrowed(),22_625_520);
+        assert_eq!(scene.lock().unwrap().reported_wait(None),Some("capturing_worker_shape_credit"));
         assert_eq!(worker.bytes(),385_875_968);
         assert!(!worker.restore(363_250_449).unwrap());
         assert_eq!(worker.borrowed(),22_625_520);
@@ -136,6 +142,10 @@ mod credit_tests {
         assert!(worker.restore(100*1024*1024).unwrap());
         assert_eq!(cache.counts().cpu_bytes,total);
         assert_eq!(scene.lock().unwrap().charge.bytes(),152_124_960);
+        // No State::ready/preflight ran: the actual token restoration itself
+        // clears only the credit hold, preserving any independent Scene wait.
+        assert_eq!(scene.lock().unwrap().reported_wait(None),None);
+        assert_eq!(scene.lock().unwrap().reported_wait(Some("source_colliders")),Some("source_colliders"));
         let permit=worker.into_inner();assert_eq!(permit.bytes(),363_250_448);
         drop(permit);assert_eq!(cache.counts().cpu_bytes,152_124_960+unrelated.bytes());
 

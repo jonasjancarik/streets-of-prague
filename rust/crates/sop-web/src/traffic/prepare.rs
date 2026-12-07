@@ -348,6 +348,9 @@ impl City {
                     .context("actual sparse pair proof")?,
             )
             .map_err(|e| anyhow::anyhow!("actual sparse consumer: {e:?}"))?;
+        // This profile preflights the same Scene here instead of State::ready.
+        // Its completed preflight also retires the previous Physics refusal.
+        physics.wait = None;
         self.wait = None;
         Ok(true)
     }
