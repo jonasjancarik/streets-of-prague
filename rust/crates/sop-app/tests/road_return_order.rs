@@ -91,3 +91,36 @@ fn actual_stopped_loose_waits_for_matching_scene_import_without_second_mover(){
   let c=&mut motion.vehicle_mut(id).unwrap().car;c.claim_external_stop(Some(id),3).unwrap();c.external_motion=Some(ExternalMotion{owner:3,sequence:2,..original});c.finish_external_stop(Some(id),3).unwrap();motion.queue_car_contacts_iter(3,2,std::iter::empty()).unwrap();assert_eq!(motion.advance_loose_guarded(&Flat,1./60.,false),Ok(true));assert!(!motion.loose()[0].held()&&motion.loose()[0].active_this_step());assert_eq!(motion.counters().moved,0);assert!(!motion.vehicle(id).unwrap().car.requires_external_import());motion.finish_frame_without_contacts().unwrap();assert!(ids.is_live(id));
  }
 }
+#[test]
+fn actual_reset_source_life_retires_only_its_live_picture_before_scatter_hold(){
+ use sop_app::road_motion::{Error,TrafficAccess,StandingTrafficAccess,Candidates,StandingCircles};
+ use sop_core::{city_identity::CityActorId,driving::{ExternalMotion,VehicleKind}};
+ struct EmptyTraffic;
+ impl TrafficAccess for EmptyTraffic{fn candidates(&self,_:[f64;2],_:f64,_:&mut Candidates)->Result<(),Error>{Ok(())}fn vehicle(&self,_:CityActorId)->Option<&CityVehicle>{None}fn vehicle_mut(&mut self,_:CityActorId)->Option<&mut CityVehicle>{None}fn take_for_shunt(&mut self,_:CityActorId)->Option<CityVehicle>{None}}
+ impl StandingTrafficAccess for EmptyTraffic{fn traffic_actors(&self,_:&mut Candidates)->Result<(),Error>{Ok(())}fn resting_circles(&self,_:[f64;2],_:f64,_:&mut StandingCircles)->Result<(),Error>{Ok(())}}
+ for two in [false,true]{
+  let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),2).unwrap();let foreign=CityIds::new(graph.budget(),2).unwrap();let foreign_lease=foreign.allocate().unwrap();
+  let make=|x|{let car=if two{Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,x,0.,0.).unwrap()}else{Car::from_profile(vehicle::profile(FourWheelClass::Estate,Some("Schade|Regia Kombi|2.0 D")).unwrap(),x,0.,0.).unwrap()};if two{CityVehicle::from_restored_cycle(graph.budget(),&ids,car,Support::default(),"#123456").unwrap()}else{CityVehicle::from_restored_four_wheel(graph.budget(),&ids,car,Support::default(),"#123456").unwrap()}};
+  let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();let retiring=make(-4149.);let id=retiring.id();let kind=retiring.car.kind();motion.insert_source_loose(retiring,&ids,&Flat).unwrap();let other=make(30.);let other_id=other.id();motion.insert_source_loose(other,&ids,&Flat).unwrap();let ordinal=ids.source_loose_scope().unwrap().position(motion.vehicle(id).unwrap().car.source_loose()).unwrap();
+  // These are the accepted identity/kind/role records consumed by the REAL bridge.
+  let mut pictures=vec![(id,kind,true),(other_id,kind,true)];
+  assert_eq!(foreign_lease.id(),id);assert!(foreign.is_live(id));assert!(motion.loose_picture_retirement(id,&foreign).is_err());
+  let proof=motion.loose_picture_retirement(id,&ids).unwrap();proof.check(pictures.iter().copied()).unwrap();proof.check(std::iter::empty()).unwrap();assert_eq!(proof.check([(id,kind,true),(id,kind,true)].into_iter()),Err(Error::Provider));assert_eq!(proof.check([(id,kind,false)].into_iter()),Err(Error::Provider));assert_eq!(proof.check([(id,VehicleKind::FourWheel(FourWheelClass::Hatch),true)].into_iter()),Err(Error::Provider));drop(proof);
+  let c=&mut motion.vehicle_mut(id).unwrap().car;let historic=ExternalMotion{wheel_count:if two{2}else{4},owner:2,sequence:77,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:if two{[true,true,false,false]}else{[true;4]},suspension_length:if two{[0.1,0.1,0.,0.]}else{[0.1;4]},up:1.,sleeping:false};c.external_motion=Some(historic);let stop=c.prepare_external_stop(graph.budget(),Some(id),2,3,Some(0.5)).unwrap();c.apply_external_stop(stop,Some(id),2,3).unwrap();let before=(c.x,c.y,c.vx,c.vy,c.w);
+  let mut game=Game::default();game.reset();game.car_support.track(&Flat,game.car.x,game.car.y);let mut traffic=EmptyTraffic;
+  for sequence in 1..=16{
+   if sequence>=2{let c=&mut motion.vehicle_mut(id).unwrap().car;if sequence==2{c.claim_external_stop(Some(id),3).unwrap();}c.external_motion=Some(ExternalMotion{owner:3,sequence,..historic});if sequence==2{c.finish_external_stop(Some(id),3).unwrap();}}
+   motion.vehicle_mut(other_id).unwrap().car.external_motion=Some(ExternalMotion{owner:3,sequence,..historic});
+   game.tick_with_options(&Flat,Default::default(),1./60.,Default::default());motion.queue_car_contacts_iter(3,sequence,std::iter::empty()).unwrap();motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();motion.collide(&mut game,&mut traffic,&Flat).unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();assert!(!motion.frame_pending());assert_eq!(motion.counters().moved,0);assert_eq!(ids.source_loose_scope().unwrap().position(motion.vehicle(id).unwrap().car.source_loose()).unwrap(),ordinal);
+  }
+  assert!((game.elapsed-16./60.).abs()<1e-12);let c=&motion.vehicle(id).unwrap().car;assert_eq!((c.x,c.y,c.vx,c.vy,c.w),before);
+  assert!(motion.source_loose_life_ready(2109).unwrap());let mut standing=motion.source_loose_standing(id).unwrap();assert_eq!(standing.round(sop_app::road_motion::loose_life::Observation::car(c,false,[game.walker.x,game.walker.y],false,true)),Some(sop_app::road_motion::loose_life::Removal::Far));
+  // Preflight and retire the accepted picture WHILE this genuine lease is alive.
+  let proof=motion.loose_picture_retirement(id,&ids).unwrap();proof.check(pictures.iter().copied()).unwrap();pictures.retain(|(picture,_,_)|!proof.matches(*picture));drop(proof);let retained=motion.retire_mission_loose(id).unwrap();motion.source_loose_life_complete(2109).unwrap();assert!(ids.is_live(id));assert_eq!(pictures,vec![(other_id,kind,true)]);assert!(motion.loose_picture_retirement(id,&ids).is_err());
+  // A held scatter may refresh this previous picture before another fixed step.
+  assert!(!motion.source_loose_life_ready(2109).unwrap());motion.loose_picture_retirement(other_id,&ids).unwrap().check(pictures.iter().copied()).unwrap();assert!(motion.fatal().is_none());drop(retained);
+  let new=make(-4149.);let new_id=new.id();assert_eq!(new_id.slot(),id.slot());assert_ne!(new_id.generation(),id.generation());motion.insert_source_loose(new,&ids,&Flat).unwrap();let proof=motion.loose_picture_retirement(new_id,&ids).unwrap();assert_eq!(proof.check([(id,kind,true)].into_iter()),Err(Error::Provider));proof.check(std::iter::empty()).unwrap();drop(proof);
+  // A currently borrowed/hosted actual body cannot be retired as loose.
+  let transfer=motion.take_for_control(new_id).unwrap();assert!(motion.loose_picture_retirement(new_id,&ids).is_err());motion.return_cancelled_entry(transfer).unwrap();motion.loose_picture_retirement(new_id,&ids).unwrap().check(std::iter::empty()).unwrap();assert!(ids.is_live(other_id)&&ids.is_live(new_id));assert_eq!(motion.loose().iter().map(|v|v.vehicle().id()).collect::<Vec<_>>(),vec![other_id,new_id]);
+ }
+}

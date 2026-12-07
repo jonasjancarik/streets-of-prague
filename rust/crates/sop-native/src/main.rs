@@ -4809,13 +4809,13 @@ impl App {
             #[cfg(not(feature="rapier-physics"))]
             let physical=None;
             let mut original_retirement=None;
-            let on_city_life=|life:&native_traffic::CityLife,random:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut native_traffic::NativeTraffic|{
+            let on_city_life=|life:&native_traffic::CityLife,random:&mut dyn FnMut()->f64,motion:&mut native_motion::NativeMotion,actual:&mut native_traffic::NativeTraffic,bridge:&mut native_motion_bridge::NativeMotionBridge|{
                     {
                         let mut parking=life_parking.borrow_mut();
                         let mut storage=life_sources.borrow_mut();let (sources,fires)=&mut *storage;
                         let mut prepare_original=||bodies.base.prepare_source_original_retirement(u64::from(self.scene_epoch));
                         let mut life_offscreen=|x:f64,y:f64|(x-camera.eye[0]).hypot(y+camera.eye[2])>radius;
-                        let result=native_loose_life::run(life,stream.index(),&stream.cache,self.scene_epoch,physical,&life_physics,&bodies,actual,motion,
+                        let result=native_loose_life::run(life,stream.index(),&stream.cache,self.scene_epoch,physical,&life_physics,&bodies,actual,motion,bridge,
                             parking.live.as_deref_mut(),self.shared_bikes.as_deref_mut(),sources.as_deref_mut(),fires.as_deref_mut(),self.missions.as_ref(),
                             |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original)
                             .map_err(|error|{tracing::error!(%error,"Source loose-car maintenance");sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance")})?;
@@ -8098,7 +8098,7 @@ impl App {
                     Ok(native_motion_bridge::PresentationReadiness::Ready) => {}
                     Ok(native_motion_bridge::PresentationReadiness::SupportUnavailable) => return,
                     Err(error) => {
-                        self.cycle_error = Some(format!("owned presentation readiness: {error:?}"));
+                        self.cycle_error.get_or_insert_with(||format!("owned presentation readiness: {error:?}"));
                         return;
                     }
                 }

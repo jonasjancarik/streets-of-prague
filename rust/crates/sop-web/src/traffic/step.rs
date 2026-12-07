@@ -573,8 +573,8 @@ impl City {
                 &mut || random.draw(),
                 admission,
                 &mut ready,
-                |life,draw,motion,actual|{
-                    match physics.scene.checked_mut().and_then(|scene|life::run(life,actual,motion,&owner.player,game,scene,self.epoch,scope.camera,scope.radius)){
+                |life,draw,motion,actual,bridge|{
+                    match physics.scene.checked_mut().and_then(|scene|life::run(life,actual,motion,bridge,&owner.player,game,scene,self.epoch,scope.camera,scope.radius)){
                         Ok(Some(proof))=>{original_retirement=Some(proof);return Ok(false);},
                         Ok(None)=>{},
                         Err(error)=>{life_error=Some(error);return Err(sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance"));}
