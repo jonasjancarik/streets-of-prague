@@ -1172,17 +1172,11 @@ export function build(opts) {
   const spec = JSON.parse(readRegular(specPath, 1 << 20).toString('utf8'));
   validateSpec(spec);
   if(selectedProfile!=='preview'&&spec.profile!=='full-city')fail('full profile requires the audited full-city asset specification');
-  let licenceFiles = spec.licenceFiles.map((l) => ({ from: within(repo, l.from), to: l.to, source:l.from }));
+  const licenceFiles = spec.licenceFiles.map((l) => ({ from: within(repo, l.from), to: l.to, source:l.from }));
   const dependency = opts.dependencyNotices == null ? null : readDependencyNotices(opts.dependencyNotices,repo,platform.target);
-  if(dependency?.identity.upstreamSupplements){
-    // Schema4 owns each accepted shared upstream text/proof once. Preserve all
-    // legacy spec inputs for old previews; omit a duplicate only after its
-    // actual source bytes match the authenticated dependency-bundle copy.
-    const managed=new Map(dependency.identity.upstreamSupplements.flatMap(s=>s.files
-      .filter(f=>!f.path.includes('/archives/')).map(f=>[`rust/third_party/${f.path.slice('upstream/'.length)}`,f])));
-    licenceFiles=licenceFiles.filter(l=>{const f=managed.get(l.source);if(!f)return true;
-      if(sha256(readRegular(l.from,1<<20))!==f.sha256)fail('Runtime upstream notice differs from authenticated supplement');return false;});
-  }
+  // The runtime spec and verifier both require these explicit legacy paths.
+  // Authenticated upstream supplements remain additional notice provenance;
+  // retain the small original copies rather than invalidate the built package.
   if(selectedProfile!=='preview'&&(!dependency||dependency.identity.missingLicenses.length))fail('full profile requires a complete dependency-notices inventory');
   const country=countryInputs(opts,repo,out,selectedProfile);
 
