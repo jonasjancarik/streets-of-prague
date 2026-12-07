@@ -56,7 +56,7 @@ impl Cuts {
     pub fn chunks(&self,sky:&[f32],work:&mut u64)->Result<Vec<StoneChunk>>{
         ensure!(sky.len()==self.vertices.len(),"passage roof same sky rows");
         let mut groups=BTreeMap::<(i32,i32),Vec<usize>>::new();
-        for (t,tri) in self.vertices.chunks_exact(3).enumerate(){charge(work,1)?;let p=tri[0].position;groups.entry(((p[0]/64.).floor()as i32,(p[2]/64.).floor()as i32)).or_default().push(t);}
+        for (t,tri) in self.vertices.as_chunks::<3>().0.iter().enumerate(){charge(work,1)?;let p=tri[0].position;groups.entry(((p[0]/64.).floor()as i32,(p[2]/64.).floor()as i32)).or_default().push(t);}
         let mut out=Vec::new();
         out.try_reserve_exact(groups.values().map(|g|g.len().div_ceil(8192)).sum())?;
         for tris in groups.values(){for batch in tris.chunks(8192){
