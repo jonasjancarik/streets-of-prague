@@ -46,10 +46,11 @@ preserving their opt-in checks and receipts rather than silently deleting tests.
 4. bus_recovery owns actual `24_65` clipping work. The bounded order-restoration
    slice preserves Source IDs/faces but still hits a later surface; finish the
    whole tile before returning it as ready or replaying a whole-city inventory.
-5. Claude Opus high is running read-only browser-population resource diagnosis
-   in its persistent slot. Its curated packet contains browser-owned source and
-   condensed credit evidence only. No critical core-state edits or GPU access;
-   return a concrete diagnosis for the Codex feature owner, not a new framework.
+5. Claude Opus high returned the read-only browser resource diagnosis: credit is
+   restored; its label is stale, and the actual car obstruction remains failed.
+   sedan_recovery takes the diagnostic/route precondition after its walking
+   handoff. Claude's slot is idle; its curated packet remains preserved, with no
+   native/renderer source, critical core-state edits or GPU access.
 
 ## Previous critical path and owners, R170
 

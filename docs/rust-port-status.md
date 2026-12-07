@@ -10,11 +10,16 @@ and 2,128-byte Police wrappers. These are bounded positive results, not full B1.
 
 Its later boundary preflight exposed a setup-only local metadata path. The same
 frozen package was reused for the affected continuation with the configured
-`SOP_TEST_UJEZD_DATA`, reusing the passed navigation evidence. That run reaches
-a real borrowed-Scene-credit stall: no active job, unfunded Scene and
-335,052,876 bytes of free CPU credit. Claude Opus high has a read-only curated
-browser-resource diagnosis; a Codex owner will implement any core correction.
-No native/renderer source is included in that packet. Both observer corrections
+`SOP_TEST_UJEZD_DATA`, reusing the passed navigation evidence. That run stops after
+an actual wall impact. The initial credit-stall classification inferred too much
+from a stored wait label: Claude's read-only review shows credit already restored,
+zero borrowed bytes, no active job/completion and matching Scene/traffic steps.
+The stale label misclassifies the obstruction as a readiness wait; it does not
+prove a credit deadlock. The car had already hit a wall during earlier audio
+sampling before the boundary route began. The owner will correct the diagnostic
+and route precondition; this failed run remains failed. The separate correction
+receipt preserves the original interpretation and actual fields. No native/
+renderer source was included in Claude's packet. Both observer corrections
 are integrated at `8356f89a`; QA backups were restored and package/host hashes
 verified. No game rebuild was performed for either observer-only correction.
 
