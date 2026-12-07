@@ -626,7 +626,14 @@ pub(crate) mod tests {
         let work=nav.next_metadata_work().unwrap().unwrap();
         let existing=nav.budget.reserve_memory(nav.budget.limits().bytes-nav.budget.usage().bytes-34*1024*1024).unwrap();
         let extra=nav.budget.reserve_memory(32*1024*1024).unwrap();
+        assert!(query(&nav,&coverage,from,goal),"actual route obligations fit the remaining2MiB");
+        let before=nav.budget.usage();let revision=nav.revision;
+        let exhausted=nav.budget.reserve_memory(nav.budget.limits().bytes-before.bytes).unwrap();
         assert!(!query(&nav,&coverage,from,goal));
+        assert_eq!(nav.budget.usage().bytes,nav.budget.limits().bytes);
+        assert_eq!((nav.budget.usage().edges,nav.budget.usage().points,nav.budget.usage().references,nav.revision),(before.edges,before.points,before.references,revision));
+        drop(exhausted);assert_eq!(nav.budget.usage().bytes,before.bytes);
+        assert!(query(&nav,&coverage,from,goal));
         drop(extra);
         assert!(query(&nav,&coverage,from,goal));
         assert!(nav.budget.usage().bytes<=128*1024*1024);
