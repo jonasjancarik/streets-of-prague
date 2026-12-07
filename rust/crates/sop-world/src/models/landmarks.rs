@@ -2,6 +2,7 @@
 //! The same f64 source positions feed the static physics producer; rendering
 //! receives indexed f32 attributes and the original embedded JPEG. Survey display
 //! normals use the Source up-normal photo-lighting policy; collision uses geometry.
+pub mod upload_budget;
 use super::ModelIdentity;
 use crate::{
     MapIndex, asset_hash,
@@ -602,9 +603,14 @@ impl Prepared {
             + self.textures.iter().map(Texture::mip_bytes).sum::<usize>()
             + self.textures.len() * 16
     }
-    /// Retained GPU plus every level0 Queue overlap and one shared mip uniform.
+    /// Cumulative upload work: retained allocations, every level0 copy, mip uniform.
     pub fn upload_bytes(&self) -> usize {
-        self.gpu_bytes() + self.textures.iter().map(Texture::rgba_bytes).sum::<usize>() + 4
+        self.gpu_bytes() + self.textures.iter().map(Texture::rgba_bytes).sum::<usize>() + upload_budget::MIP_UNIFORM_BYTES
+    }
+    /// All retained resources plus the maximum actually outstanding stripe.
+    pub fn bounded_upload_bytes(&self)->Result<usize>{
+        upload_budget::admission_bytes(self.gpu_bytes(),self.textures.iter().map(|t|t.size))
+            .context("landmark bounded aligned stripe invoice")
     }
 }
 

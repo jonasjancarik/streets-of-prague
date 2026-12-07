@@ -2,11 +2,15 @@
 use super::{Context, Duration, GpuImage, GpuModel, Result, ensure};
 use crate::native_asphalt::image::Mips;
 mod plan;
-use plan::{Part, Plan};
+use plan::{Part, Plan, Step};
+use sop_world::models::landmarks::upload_budget;
+const _:()=assert!(upload_budget::ROW_ALIGNMENT==wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize
+    &&upload_budget::MIP_UNIFORM_BYTES==crate::building_plaster_mips::NO_FLIP_BYTES as usize);
 pub(super) struct Upload {
     plan: Plan,
     mips: Mips,
     scratch: Vec<u8>,
+    submission:Option<(Step,wgpu::SubmissionIndex)>,
 }
 impl Upload {
     pub fn new(
@@ -50,13 +54,14 @@ impl Upload {
         );
         Ok(Self {
             plan,
+            submission:None,
             mips: Mips::new(device, wgpu::TextureFormat::Rgba8UnormSrgb),
             scratch,
         })
     }
     pub fn status(&self) -> (&'static str, usize, usize, usize, usize) {
         let (a, b, c, image) = self.plan.status();
-        (a, b, c, self.plan.debited, image)
+        (if self.submission.is_some(){"submission_ack"}else{a}, b, c, self.plan.debited, image)
     }
     pub fn cpu_bytes(&self) -> usize {
         std::mem::size_of::<Self>() + self.scratch.capacity()
@@ -86,6 +91,14 @@ pub(super) fn advance(
         return Ok(true);
     };
     let result = (|| -> Result<bool> {
+        // A timeout retains the actual submitted step and its paid Queue peak.
+        // Resume its acknowledgement before issuing ANY new writes; never
+        // duplicate an unacknowledged stripe or advance Source row/mip order.
+        if let Some((step,index))=&pending.submission{
+            finish(device,index.clone())?;
+            let step=*step;pending.submission=None;
+            pending.plan.commit(step);*left=left.saturating_sub(step.bytes);
+        }
         while let Some(step) = pending.plan.next(*left) {
             match step.part {
                 Part::Initialize => {}
@@ -122,6 +135,7 @@ pub(super) fn advance(
                     }
                 }
                 Part::Rgb { image, row, rows } => {
+                    ensure!(upload_budget::row_stride(model.textures[image].size[0]).context("landmark aligned row width")?*rows as usize<=upload_budget::QUEUE_BYTES,"landmark actual stripe exceeds prepaid Queue peak");
                     crate::native_asphalt::image::upload_rgb_rows(
                         queue,
                         &gpu.images[image].texture,
@@ -134,7 +148,10 @@ pub(super) fn advance(
                         rows,
                         &mut pending.scratch,
                     )?;
-                    finish(device, queue.submit([]))?;
+                    let index=queue.submit([]);
+                    pending.submission=Some((step,index.clone()));
+                    finish(device,index)?;
+                    pending.submission=None;
                 }
                 Part::Mip {
                     image,
@@ -154,7 +171,10 @@ pub(super) fn advance(
                         row..row + rows,
                         pending.plan.dimensions(level),
                     );
-                    finish(device, queue.submit([encoder.finish()]))?;
+                    let index=queue.submit([encoder.finish()]);
+                    pending.submission=Some((step,index.clone()));
+                    finish(device,index)?;
+                    pending.submission=None;
                 }
             }
             pending.plan.commit(step);

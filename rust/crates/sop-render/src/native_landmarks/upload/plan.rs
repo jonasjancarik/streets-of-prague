@@ -1,4 +1,5 @@
 //! Finite cold cursors over one model's shared geometry and exact image bank.
+use sop_world::models::landmarks::upload_budget;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
     Initialize,
@@ -87,7 +88,7 @@ impl Plan {
     }
     pub fn next(&self, budget: usize) -> Option<Step> {
         if !self.initialized {
-            let bytes = 16 * self.images + 4;
+            let bytes = 16 * self.images + upload_budget::MIP_UNIFORM_BYTES;
             return (budget >= bytes).then_some(Step {
                 part: Part::Initialize,
                 bytes,
@@ -120,7 +121,7 @@ impl Plan {
         let size = self.sizes[self.image];
         if self.row < size[1] {
             let stride = size[0] as usize * 8;
-            let rows = (budget / stride).min((size[1] - self.row) as usize) as u32;
+            let rows = (budget / stride).min(upload_budget::max_rows(size[0])?).min((size[1] - self.row) as usize) as u32;
             return (rows > 0).then_some(Step {
                 part: Part::Rgb {
                     image: self.image,
@@ -169,7 +170,7 @@ impl Plan {
     }
     pub fn status(&self) -> (&'static str, usize, usize, usize) {
         if !self.initialized {
-            ("initialize", 0, 16 * self.images + 4, self.image)
+            ("initialize", 0, 16 * self.images + upload_budget::MIP_UNIFORM_BYTES, self.image)
         } else if self.vertex < self.vertices {
             ("vertices", self.vertex, self.vertices, self.image)
         } else if self.index < self.index_bytes {
@@ -219,15 +220,15 @@ mod tests {
         assert!(
             drive(
                 Plan::new(1728, 1383 * 12, &[[4096, 4096]]).unwrap(),
-                156659260
+                156659272
             ) > 32
         );
     }
     #[test]
     fn authored_vertex_mapping_and_short_budgets_resume_without_skipping() {
         let mut p = Plan::new(145115, 77236 * 12, &[[2048, 2048]]).unwrap();
-        assert!(p.next(19).is_none());
-        let step = p.next(20).unwrap();
+        assert!(p.next(31).is_none());
+        let step = p.next(32).unwrap();
         p.commit(step);
         assert!(p.next(31).is_none());
         let mut vertex = 0;
@@ -278,6 +279,41 @@ mod tests {
             }
         }
         assert_eq!((image, row), (6, 512));
-        assert_eq!(p.debited, 38243924);
+        assert_eq!(p.debited, 38243936);
     }
+    #[test]
+    fn aligned_stripe_peak_survives_tiny_large_and_partial_row_budgets(){
+        let sizes=[[257,4096],[4096,4096],[511,1024]];
+        let mut p=Plan::new(394,273*12,&sizes).unwrap();
+        assert!(p.next(31).is_none());
+        let mut rows=[0;3];let mut mip_rows=[[0;13];3];
+        while !p.complete(){
+            let step=p.next(usize::MAX).unwrap();
+            // An unacknowledged submitted step has not advanced this cursor.
+            assert_eq!(p.next(usize::MAX).unwrap().part,step.part);
+            match step.part{
+                Part::Rgb{image,row,rows:count}=>{
+                    assert_eq!(row,rows[image]);
+                    let stride=upload_budget::row_stride(sizes[image][0]).unwrap();
+                    assert!(stride*count as usize<=upload_budget::QUEUE_BYTES);
+                    let raw=sizes[image][0] as usize*8;
+                    assert!(p.next(raw-1).is_none());
+                    assert!(matches!(p.next(raw).unwrap().part,Part::Rgb{rows:1,..}));
+                    rows[image]+=count;
+                }
+                Part::Mip{image,level,row,rows:count}=>{
+                    assert_eq!(row,mip_rows[image][level as usize]);
+                    mip_rows[image][level as usize]+=count;
+                }
+                _=>{},
+            }
+            p.commit(step);
+        }
+        assert_eq!(rows,sizes.map(|s|s[1]));
+        for (image,size) in sizes.iter().enumerate(){
+            let levels=32-size[0].max(size[1]).leading_zeros();
+            for level in 1..levels{assert_eq!(mip_rows[image][level as usize],(size[1]>>level).max(1));}
+        }
+    }
+
 }

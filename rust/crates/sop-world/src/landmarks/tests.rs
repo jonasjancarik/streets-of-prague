@@ -718,7 +718,7 @@ fn actual_muzeum_retained_rgb_is_lossless_opaque_rgba() {
     );
     assert_eq!(
         model.upload_bytes(),
-        model.gpu_bytes() + model.textures[0].rgba_bytes() + 4
+        model.gpu_bytes() + model.textures[0].rgba_bytes() + crate::models::landmarks::upload_budget::MIP_UNIFORM_BYTES
     );
     assert_eq!(
         crate::landmarks::PAGE_ALLOWANCE,
@@ -738,8 +738,8 @@ fn actual_manes_acknowledged_upload_funds_exact_r193_replacement_without_releasi
  let model=Prepared::survey_with_budget(&map,entry,&raw,64*1024*1024).unwrap();
  assert_eq!((model.vertices.len(),model.triangles.len()),(394,273));
  assert_eq!(model.gpu_bytes(),89_494_384);
- let overlap=model.upload_bytes()-model.gpu_bytes();assert_eq!(overlap,67_108_868);
- const LIMIT:usize=949_402_044;const PAGE:usize=292_089_740;const EXTERNAL:usize=559_824_720;const CANDIDATE:usize=163_556_600;
+ let overlap=model.upload_bytes()-model.gpu_bytes();assert_eq!(overlap,67_108_880);
+ const LIMIT:usize=949_402_044;const PAGE:usize=292_089_752;const EXTERNAL:usize=559_824_720;const CANDIDATE:usize=163_556_612;
  let mut cache=Cache::<&str>::new(Budget{tiles:1,jobs:1,cpu_bytes:1024,gpu_bytes:LIMIT}).unwrap();
  cache.reconcile([Demand{tile:TileId(54,60),required:false,cpu_required:false,gpu_requested:true,priority:0}]).unwrap();
  let old_bill=model.upload_bytes();
@@ -752,11 +752,11 @@ fn actual_manes_acknowledged_upload_funds_exact_r193_replacement_without_releasi
  // exact World/ticket/ordinal and retained actual GPU sizes before this call.
  assert!(cache.coarse_ready(old,old_bill-overlap));
  let mut claim=cache.reserve_temporary_gpu(CANDIDATE).unwrap();
- assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,1_039_852);
+ assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,1_039_840);
  let replacement=cache.begin_replacement(old,0).unwrap();let next=replacement.next();
  let mut cpu=cache.reserve_temporary_cpu(256).unwrap();
  assert!(cache.add_fine_gpu_from_claim(old,CANDIDATE,&mut claim));assert_eq!(claim.bytes(),0);
- assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,1_039_852);
+ assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,1_039_840);
  let mut charged=CANDIDATE;let retained=CANDIDATE-overlap;
  assert!(cache.release_fine_gpu_bytes(old,charged-retained));charged=retained;
  // A second settlement is a no-op; cancellation refunds only this genuine
@@ -778,5 +778,48 @@ fn actual_manes_acknowledged_upload_funds_exact_r193_replacement_without_releasi
  assert!(!cache.release_fine_gpu_bytes(old,1),"retired old generation cannot refund the new image");
  assert!(!cache.cancel_replacement(&again));drop(cpu);drop(old_frame);
  drop(external);
- println!("retained={} upload={} overlap={} exact replacement={} spare={}",model.gpu_bytes(),model.upload_bytes(),overlap,CANDIDATE,1_039_852);
+ println!("retained={} upload={} overlap={} exact replacement={} spare={}",model.gpu_bytes(),model.upload_bytes(),overlap,CANDIDATE,1_039_840);
+}
+
+#[test]
+fn actual_r194_twenty_one_page_union_funds_bounded_manes_stripes_and_keeps_cancelled_owner(){
+ use crate::{MapIndex,tile_sources::TileSources,models::landmarks::Prepared,streaming::{Budget,Cache,Demand,TileId}};
+ use crate::models::landmarks::upload_budget;
+ use std::{sync::Arc,fs};
+ let public=std::env::var("SOP_NATIVE_PUBLIC").unwrap_or_else(|_|std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public").to_string_lossy().into_owned());
+ let map=Arc::new(MapIndex::decode(&fs::read(format!("{public}/data/praha_now/index.json")).unwrap()).unwrap());
+ let sources=TileSources::decode(Some(&fs::read(format!("{public}/data/praha_now/landmarks.json")).unwrap())).unwrap();
+ let entry=sources.all_landmark_entries().unwrap().find(|e|e.name=="manes").unwrap();
+ let raw=fs::read(format!("{public}/data/praha_now/{}",entry.file.as_deref().unwrap())).unwrap();
+ let model=Prepared::survey_with_budget(&map,entry,&raw,64*1024*1024).unwrap();
+ assert_eq!((model.vertices.len(),model.triangles.len(),model.gpu_bytes()),(394,273,89_494_384));
+ const CURRENT:usize=240_276_484;const EXTERNAL:usize=560_164_752;const CAPACITY:usize=949_402_044;
+ const LEGACY_CANDIDATE:usize=163_556_600;
+ // R194's old4B uniform invoice is immutable evidence, not the new16B bill.
+ let legacy_queue=model.textures.iter().map(|t|t.rgba_bytes()).sum::<usize>()+4;
+ let retained=LEGACY_CANDIDATE-legacy_queue;
+ let peak=upload_budget::admission_bytes(model.gpu_bytes(),model.textures.iter().map(|t|t.size)).unwrap();
+ let candidate=retained-model.gpu_bytes()+peak;
+ assert_eq!((peak,candidate),(91_591_552,98_544_900));
+ let mut cache=Cache::<&str>::new(Budget{tiles:1,jobs:1,cpu_bytes:1024,gpu_bytes:CAPACITY}).unwrap();
+ cache.reconcile([Demand{tile:TileId(54,60),required:false,cpu_required:false,gpu_requested:true,priority:0}]).unwrap();
+ let old=cache.requests()[0];assert!(cache.finish(old,Ok(("current Mánes model owner",32))));assert!(cache.coarse_ready(old,model.gpu_bytes()));
+ // All other21-page current geometry AND external owners remain fully paid.
+ let other=cache.reserve_temporary_gpu(EXTERNAL+CURRENT-model.gpu_bytes()).unwrap();
+ assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,148_960_808);
+ assert!(cache.reserve_temporary_gpu(LEGACY_CANDIDATE).is_none());
+ let mut claim=cache.reserve_temporary_gpu(candidate).unwrap();
+ let replacement=cache.begin_replacement(old,0).unwrap();
+ assert!(cache.add_fine_gpu_from_claim(old,candidate,&mut claim));assert_eq!(claim.bytes(),0);
+ assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,50_415_908);
+ // No real stripe ACK has occurred: cancellation must retain the WHOLE
+ // candidate including the maximum outstanding stripe and mip uniform.
+ let cancelled=cache.retire_fine_gpu_bytes(old,candidate).unwrap();
+ assert!(cache.cancel_replacement(&replacement));
+ assert!(cache.reserve_temporary_gpu(candidate).is_none());
+ assert_eq!(cache.resident(old.tile).unwrap().gpu_bytes,model.gpu_bytes());
+ drop(cancelled);assert!(cache.reserve_temporary_gpu(candidate).is_some());
+ assert_eq!(cache.resident(old.tile).unwrap().payload,Some("current Mánes model owner"));
+ drop(other);
+ println!("live current={CURRENT} external={EXTERNAL} legacy deficit={} bounded candidate={candidate} spare={}",CURRENT+EXTERNAL+LEGACY_CANDIDATE-CAPACITY,50_415_908);
 }
