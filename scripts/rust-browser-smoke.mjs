@@ -15,7 +15,7 @@ import {observeZoom} from './rust-browser-zoom-check.mjs';
 import {observeSettings,observeDrivingPost,observeSharpness,observePopulation} from './rust-browser-settings-check.mjs';
 import {beginSavedVan,observeVanReturn,beginSavedRoad,observeRoadReturn} from './rust-browser-saved-van-check.mjs';
 import {observeTraffic,observePolice,observeFatalRecovery,preflightPeople,approachSourceOriginal} from './rust-browser-traffic-check.mjs';
-import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
+import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,sourceWorldStart,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 import {observeNavigation} from './rust-browser-navigation-check.mjs';
 import {radioFailureBaseline,radioFailureObserved} from './rust-browser-radio-receipt.mjs';
@@ -53,7 +53,7 @@ if(busCheck){
  assert.equal(statSync(join(bank,'stop-bank-v2.json')).size,1_603_150,'actual complete Source stop manifest');
  assert.equal(statSync(join(bank,'stop-images-v2.bin')).size,168_768_496,'actual range-only image bank; no eager read');
 }
-const area=opt('area')||(metroCheck||busCheck?'praha':'ujezd'),linkedStart=opt('start')||(busCheck?'14.40455,50.08105':metroCheck?'14.40939590476323,50.090805001610875':undefined);
+const area=opt('area')||(metroCheck||busCheck?'praha':'ujezd'),linkedStart=opt('start')||(busCheck?'14.40455,50.08105':metroCheck?'14.40939590476323,50.090805001610875':sourceWorldStart(args,area));
 assert(!metroCheck||area==='praha','actual Ujezd catalogue has no Metro entrances');assert(['ujezd','praha'].includes(area),'actual Source browser area');assert(area==='ujezd'||args.includes('--traffic'),'Praha prerequisite uses actual complete Source traffic');
 const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');
 const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
