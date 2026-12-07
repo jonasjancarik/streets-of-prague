@@ -104,7 +104,7 @@ fn shade(i:Out,front:bool,glass:bool)->vec4<f32>{
  if(i.surface.x<-.5){c=vec3(.05,.05,.055);}
  let snow=smoothstep(.75,.95,n.y)*smoothstep(.1,.6,weather.y)*.6;c=mix(c,vec3(.8,.82,.86),snow);
  c*=mix(1.,.85,weather.x*smoothstep(.35,.9,n.y));
- c=source_car_wear(c,i.wear_local,i.world,i.wear_original,1.);
+ c=source_car_wear(c,i.wear_local,i.world,i.wear_original,n,1.);
  // carCoat before the glass/paint branch (uniform control flow for its mips).
  let code=round(i.surface.y);
  let finish=select(select(select(select(i.coat,.085,code==6.),.065,code==4.),.018,code==3.),1.,glass);

@@ -51,7 +51,7 @@ fn source_phong_glass_shader_and_shared_pose_layout_validate_without_device() {
         );
         assert!(code.contains("out.wear_local=position;out.wear_original=color;"));
         assert!(code.contains("out.finish=round(fract(painted)*16.)"));
-        assert!(code.contains("source_car_wear(c,i.wear_local,i.world,i.wear_original,weather.z)"));
+        assert!(code.contains("source_car_wear(c,i.wear_local,i.world,i.wear_original,n,weather.z)"));
         assert_eq!(code.matches("fn source_car_wear(").count(),1);
     }
     fn send(r: &Renderer, s: &PreparedFormedCoupe) {

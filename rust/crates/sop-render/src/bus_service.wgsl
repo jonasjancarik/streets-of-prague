@@ -18,7 +18,7 @@ fn bus_swing(p:vec2<f32>,tag:f32,doors:vec4<f32>)->vec2<f32>{if tag<.5||tag>4.5{
 @fragment fn fs_bus(i:BusOutput,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{
  // Derivatives belong to uniform entry flow; surface/caption select each draw.
  let uv=vec2(i.uv.x,1.-i.uv.y);let label_dx=dpdx(uv);let label_dy=dpdy(uv);
- let n=normalize(select(-i.n,i.n,front));let v=normalize(camera.eye.xyz-i.world);let colour=select(source_car_wear(car_weather(i.c,n),i.wear_local,i.world,i.wear_original,1.),i.c,i.surface>=3u);
+ let n=normalize(select(-i.n,i.n,front));let v=normalize(camera.eye.xyz-i.world);let colour=select(source_car_wear(car_weather(i.c,n),i.wear_local,i.world,i.wear_original,n,1.),i.c,i.surface>=3u);
  // Sample the strips before any per-surface branch; labels/driver remain Lambert.
  let mirrored=car_coat(colour,n,v,source_lamp_light(i.world,n,false),f32(i.area));
  if i.surface>=4u{var tex:vec4<f32>;if i.surface==6u{tex=textureSampleGrad(bus_roofs,bus_sampler,uv,i32(i.caption),label_dx,label_dy);}else{tex=textureSampleGrad(bus_labels,bus_sampler,uv,i32(i.caption*2u+select(0u,1u,i.surface==5u)),label_dx,label_dy);}return source_apply_fog(tex,i.depth);}

@@ -124,3 +124,22 @@ the raw samples to the actual PNG before choosing a camera, scene-input or post
 correction. The existing `--mission-portraits` mode also records the samples on
 its already required captures. Root serializes device runs; no new run is implied
 by the source/CPU checks.
+
+R176's full scan established that the Eye image already contains3,866 nonfinite
+RGB pixels before bloom; the same pixels remain when Glow is off. Bloom spreads
+those values through the complete picture. The first bad pixel[17,0] meets the
+Original Hatch's opaque roof at roughly0.137m, not its hidden glazing or SELF.
+The existing complete formed-Hatch fixture's two asset hashes match the actual
+public GLBs. On that tiny footprint, absolute world coordinates near−4,198m
+round multiple neighboring positions to the same f32 components. Source car
+wear's derivative cross product can become zero before its normalization.
+
+The correction is local to that producer: use each material's existing shading
+normal only when the geometric derivative's squared length is zero or nonfinite,
+then apply the existing camera-side orientation. Finite nonzero derivatives keep
+the original Source computation. All eight car-wear closures pass the already
+computed normal, including far/near, Original, Coupe/Sedan and service families.
+There is no new varying, vertex ABI, binding, target, Queue write or gameplay
+state. The existing cold shader-text quote follows the actual included WGSL
+length; budgets remain unchanged. Glow remains enabled. Native full-scan/device
+acceptance of the correction is still required; this is not a performance claim.
