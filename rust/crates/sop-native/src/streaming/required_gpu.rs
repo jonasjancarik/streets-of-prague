@@ -380,6 +380,25 @@ impl Streaming {
         self.required_gpu.wait = Some("optional GPU retirement acknowledgement");
         Ok(())
     }
+    /// Required actor overlap can grow after a new genuine Source cohort arrives.
+    /// Existing optional overlays may yield, but required coarse pages and all CPU/
+    /// collision owners remain intact. Charge the real removed upload until ACK.
+    pub(super) fn yield_optional_actor_detail(&mut self, renderer: &mut Renderer) -> Result<()> {
+        if !self.actor_gpu_waiting() || self.required_gpu.retiring.load(Ordering::Acquire)!=0 { return Ok(()); }
+        let Some(cpu)=self.cache.reserve_temporary_cpu(RETIRE_CPU) else { return Ok(()); };
+        let mut gpu=self.shades.yield_gpu(&mut self.cache,renderer)?;
+        if gpu.is_none() { gpu=self.water.yield_gpu(&mut self.cache,renderer)?; }
+        if gpu.is_none() { gpu=self.tram_rails.yield_gpu(&mut self.cache,renderer)?; }
+        if gpu.is_none() { gpu=self.tram_bed.yield_gpu(&mut self.cache,renderer)?; }
+        let Some(gpu)=gpu else { return Ok(()); };
+        let bytes=gpu.bytes();
+        self.required_gpu.retiring.fetch_add(bytes,Ordering::AcqRel);
+        let retired=Retired{gpu:Some(gpu),_cpu:cpu,pending:self.required_gpu.retiring.clone(),bytes};
+        renderer.queue.submit([]);
+        renderer.queue.on_submitted_work_done(move||drop(retired));
+        self.last_demand=None;
+        Ok(())
+    }
     pub(super) fn required_gpu_status(&self) -> serde_json::Value {
         let s = &self.required_gpu;
         serde_json::json!({"known_union_bytes":s.known_total,"outstanding_bytes":s.outstanding,"reserved_unused_bytes":s.bytes(),"unknown_packets":s.unknown,"ready":s.complete,"current_packets_ready":s.base_complete,"scene_cpu_pending":s.scene_cpu_pending,"scene_candidate":s.candidate,"wait":s.wait,"retiring_queue_bytes":s.retiring.load(Ordering::Acquire),"protected":s.tiles.slice(),"metadata_bytes":CPU_BYTES})

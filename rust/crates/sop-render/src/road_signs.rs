@@ -511,6 +511,15 @@ impl Renderer {
             .as_ref()
             .is_some_and(|r| r.check(self).is_ok() && r.actor_current(p))
     }
+    /// Exact complete selected-cohort replacement, including mapped-buffer padding.
+    /// This is UNUSED recurring admission quota, separate from the retained actors.
+    pub fn road_sign_actor_replacement_bytes(&self, posts: &[Arc<Post>]) -> Result<usize> {
+        ensure!(posts.len() <= ACTORS, "sign selected rigid draw count");
+        posts.iter().try_fold(0usize, |total, post| {
+            let bytes=actor_upload::bytes(post.vertices().len(),size_of::<Vertex>(),wgpu::COPY_BUFFER_ALIGNMENT,self.device.limits().max_buffer_size).context("sign actor replacement bound")?;
+            total.checked_add(usize::try_from(bytes)?).context("sign actor replacement overflow")
+        })
+    }
     /// Current actors already own their GPU charge. Only genuinely new mapped
     /// buffers escape this candidate; no Queue staging buffer is created.
     pub fn road_sign_actor_upload_bytes(&self,posts:&[Arc<Post>])->Result<usize>{

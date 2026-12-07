@@ -368,7 +368,7 @@ impl crate::Renderer {
     pub fn owns_foot_shade_upload(&self, upload: &Upload) -> bool {
         self.foot_shade
             .as_ref()
-            .is_some_and(|k| upload.current_owner(&k.token))
+            .is_some_and(|k| upload.current_owner(&k.token) && k.tiles.iter().any(|t|t.ticket==upload.ticket&&t.geometry.ptr_eq(&upload.geometry)&&t.bytes==upload.bytes))
     }
     pub fn forget_foot_shade(&mut self, upload: &Upload) -> bool {
         let Some(k) = self

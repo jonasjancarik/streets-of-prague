@@ -755,6 +755,45 @@ mod signed_grid_tests {
         drop(current);drop(others);assert_eq!(cache.counts().external_gpu_bytes,0);assert_eq!(cache.counts().gpu_bytes,393331352);
     }
     #[test]
+    fn actual_required_sign_overlap_precedes_optional_detail_and_survives_queue_cancel(){
+        let mut cache=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:8,gpu_bytes:949402044}).unwrap();
+        let home=TileId(52,61);
+        cache.reconcile([Demand{tile:home,required:true,cpu_required:true,gpu_requested:true,priority:0}]).unwrap();
+        let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok(((),1))));
+        // Actual R187 invoice: this optional pair retains its original coarse page.
+        assert!(cache.coarse_ready(ticket,365730280-652212));
+        assert!(cache.add_fine_gpu_bytes(ticket,652212));
+        let mut current=cache.reserve_temporary_gpu(39515256).unwrap();
+        let others=cache.reserve_temporary_gpu(583667532-39515256).unwrap();
+        assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,4232);
+        let mut overlap=cache.reserve_temporary_gpu(0).unwrap();
+        assert!(!cache.resize_unused_gpu_claim(&mut overlap,19008));
+        let stale=Ticket{generation:ticket.generation+1,..ticket};
+        assert!(cache.retire_fine_gpu_bytes(stale,652212).is_err());
+        let queued=cache.retire_fine_gpu_bytes(ticket,652212).unwrap();
+        assert!(cache.playable(home));assert_eq!(cache.resident(home).unwrap().readiness,Readiness::Coarse);
+        assert_eq!(cache.counts().gpu_bytes,365730280-652212);
+        assert!(!cache.resize_unused_gpu_claim(&mut overlap,19008),"removed bank remains Queue-owned before actual ACK");
+        drop(queued); // Only the real Queue callback may do this in the host.
+        assert!(cache.resize_unused_gpu_claim(&mut overlap,19008));
+        assert!(!cache.add_fine_gpu_bytes(ticket,652212),"paid mandatory future quota precedes optional detail");
+        let cancelled=overlap.split_owned(19008).unwrap();
+        assert_eq!(current.bytes(),39515256);drop(cancelled);
+        assert!(cache.resize_unused_gpu_claim(&mut overlap,19008));
+        let mut candidate=overlap.split_owned(19008).unwrap();
+        // Keep old retained resources until real producer ACK; add exact new buffer.
+        current.prepare_transfer(&mut candidate,39515256+19008).unwrap().publish();
+        assert_eq!(candidate.bytes(),0);drop(candidate);
+        assert!(cache.resize_unused_gpu_claim(&mut overlap,19008),"recurring quota stays paid after publication");
+        assert!(cache.reserve_temporary_gpu(633205).is_none());
+        let before=cache.counts().external_gpu_bytes;
+        let foreign=Cache::<()>::new(Budget{gpu_bytes:949402044,..Default::default()}).unwrap();
+        assert!(!foreign.resize_unused_gpu_claim(&mut overlap,0));assert_eq!(cache.counts().external_gpu_bytes,before);
+        assert!(cache.playable(home));
+        drop(overlap);drop(current);drop(others);
+        assert_eq!(cache.counts().external_gpu_bytes,0);assert_eq!(cache.counts().gpu_bytes,365730280-652212);
+    }
+    #[test]
     fn same_cache_gpu_replacement_counts_pending_pages_and_transfers_without_gap() {
         // A genuine required union fits100, but an optional60-byte image
         // blocks it. Its CPU/support ticket survives render-only retirement;

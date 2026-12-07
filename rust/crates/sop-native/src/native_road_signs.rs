@@ -35,6 +35,7 @@ pub struct State {
     detail_budget_wait: Option<&'static str>,
     uploads: u64,
     props_ready: bool,
+    overlap_ready: bool,
 }
 fn mip(w: u32, h: u32) -> usize {
     (0..32 - w.max(h).leading_zeros())
@@ -89,7 +90,7 @@ impl State {
         cache: &Cache<PreparedTile>,
         renderer: Option<&sop_render::Renderer>,
     ) -> serde_json::Value {
-        serde_json::json!({"waiting":self.waiting,"props_ready":self.props_ready,"detail_budget_wait":self.detail_budget_wait,"error":self.error,"uploads":self.uploads,"cpu_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes)+self.pages.iter().map(|p|p._cpu.bytes()).sum::<usize>(),"gpu_bytes":self.gpu.as_ref().map_or(0,TemporaryGpu::bytes),"renderer":renderer.and_then(|r|r.road_signs_status()),"tiles":cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"requested":p.world.traffic_signs_requested,"ready":p.world.traffic_signs.get().is_some(),"error":p.world.traffic_signs_error.get(),"source":p.world.traffic_signs.get().map(|s|s.counts)}))).collect::<Vec<_>>()})
+        serde_json::json!({"waiting":self.waiting,"props_ready":self.props_ready,"overlap_ready":self.overlap_ready,"detail_budget_wait":self.detail_budget_wait,"error":self.error,"uploads":self.uploads,"cpu_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes)+self.pages.iter().map(|p|p._cpu.bytes()).sum::<usize>(),"gpu_bytes":self.gpu.as_ref().map_or(0,TemporaryGpu::bytes),"renderer":renderer.and_then(|r|r.road_signs_status()),"tiles":cache.residents().filter_map(|r|r.payload.as_ref().map(|p|serde_json::json!({"ticket":r.ticket,"requested":p.world.traffic_signs_requested,"ready":p.world.traffic_signs.get().is_some(),"error":p.world.traffic_signs_error.get(),"source":p.world.traffic_signs.get().map(|s|s.counts)}))).collect::<Vec<_>>()})
     }
     #[allow(
         clippy::too_many_arguments,
@@ -104,14 +105,15 @@ impl State {
         physics: &mut crate::native_physics_main::State,
         walker: Option<[f64; 2]>,
         street: bool,
-        actor_gpu: &mut impl FnMut(usize)->Option<TemporaryGpu>,
+        actor_gpu: &mut impl FnMut(usize, Option<usize>)->Option<TemporaryGpu>,
     ) -> Result<bool> {
         self.props_ready = false;
+        self.overlap_ready = true;
         self.waiting = true;
         self.detail_budget_wait = None;
         if self.epoch != epoch {
             // Cancel only this owner's unused prior-Scene reservation.
-            drop(actor_gpu(0));
+            drop(actor_gpu(0, Some(0)));
             #[cfg(feature = "rapier-physics")]
             self.kept.clear();
             // Same Cache keeps its current GPU/metadata credit across semantic resets.
@@ -140,7 +142,7 @@ impl State {
         }
         if renderer.road_signs_status().is_none() {
             let _cold = Self::cpu(cache, 2 * 1024 * 1024)?;
-            let Some(mut candidate) = actor_gpu(FRAME_GPU) else {return Ok(false);};
+            let Some(mut candidate) = actor_gpu(FRAME_GPU, None) else {return Ok(false);};
             runtime.block_on(renderer.prepare_road_signs())?;
             self.finish_gpu(cache, &mut candidate, renderer)?;
         }
@@ -183,7 +185,7 @@ impl State {
         { self.props_ready = true; }
         // Optional standing art must not refill space ahead of the selected
         // physical transaction that is holding the sole next solve.
-        if !self.props_ready {return Ok(false);}
+        if !self.props_ready || !self.overlap_ready {return Ok(false);}
         for ticket in live {
             let tile = cache
                 .resident(ticket.tile)
@@ -321,7 +323,7 @@ impl State {
         physics: &mut crate::native_physics_main::State,
         walker: Option<[f64; 2]>,
         street: bool,
-        actor_gpu: &mut impl FnMut(usize)->Option<TemporaryGpu>,
+        actor_gpu: &mut impl FnMut(usize, Option<usize>)->Option<TemporaryGpu>,
     ) -> Result<bool> {
         use crate::native_physics::sign_posts::LiveSource;
         if !physics.post_sources_initialized(epoch)? { return Ok(true); }
@@ -414,6 +416,11 @@ impl State {
             wanted.len() <= physics.sign_post_capacity(),
             "complete sign Source retained/selected union exceeds shared32 props"
         );
+        // Preserve one complete, genuine selected cohort replacement before any
+        // optional page/detail uploads. Current actors keep their own retained loan.
+        let future = renderer.road_sign_actor_replacement_bytes(&wanted)?;
+        let Some(unused) = actor_gpu(0, Some(future)) else { return Ok(false); };
+        drop(unused);
         // Retained rigid parts keep only their exact art recipe, never a birth World.
         for post in &wanted {
             let ids = if post.mesh() == 0 {
@@ -439,7 +446,7 @@ impl State {
                     4
                 };
             let _cpu = Self::cpu(cache, 2 * 32 * 1024 * 1024)?;
-            let Some(mut candidate) = actor_gpu(2 * bound) else {return Ok(false);};
+            let Some(mut candidate) = actor_gpu(2 * bound, None) else {return Ok(false);};
             let base = image(&source, role, ids, 64 * 1024 * 1024)?
                 .context("retained Source sign art absent")?;
             let emit = if ids.is_empty() {
@@ -459,6 +466,9 @@ impl State {
                 emit.as_ref(),
             ))?;
             self.finish_gpu(cache, &mut candidate, renderer)?;
+            drop(candidate);
+            let Some(unused) = actor_gpu(0, Some(future)) else { return Ok(false); };
+            drop(unused);
         }
         let changed = physics.sign_post_transaction_needed(&wanted);
         let scratch = if changed {
@@ -470,7 +480,7 @@ impl State {
         let bytes=if picture_changed{renderer.road_sign_actor_upload_bytes(&wanted)?}else{0};
         // Current meshes/art remain paid by self.gpu through the producer's
         // Queue ACK. Retained exact Post/atlas buffers need no new allocation.
-        let Some(mut candidate) = actor_gpu(bytes) else {return Ok(false);};
+        let Some(mut candidate) = actor_gpu(bytes, None) else {return Ok(false);};
         let mut sources = Vec::new();
         sources.try_reserve_exact(CAP)?;
         for p in &wanted {
@@ -516,6 +526,10 @@ impl State {
         if picture_changed {
             self.finish_gpu(cache, &mut candidate, renderer)?;
         }
+        // ACK/publication transferred the candidate into the exact current bill.
+        // Refill recurring UNUSED quota before optional uploads can consume it.
+        drop(candidate);
+        self.overlap_ready=actor_gpu(0, Some(future)).is_some();
         self.kept
             .retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.post)));
         self.kept.extend(additions);
