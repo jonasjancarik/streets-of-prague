@@ -1,5 +1,53 @@
 # Rust engine port: remaining-stage ledger
 
+## R174b actual artwork and ownership; remaining playable blockers, 7 December
+
+Native now displays the authored Courier speaker and readable briefing text in
+TPV and overhead, with two real Source lines. Paused GPU recovery preserves the
+same dialog, body, clock and image ACKs. Immutable captures and a separate CPU
+semantic reassessment prove unchanged money/job/reputation and ordered receipts.
+The original observer remains failed: it compared a receipt sequence as a frozen
+game counter. A real visual gap remains: recovered Eye shows a black World behind
+the readable UI. Submission counters and valid camera rays do not qualify that
+view; the presentation owner is isolating primary HDR versus post output.
+
+All three strict gates and five exact Native ownership/identity/CLI cases pass.
+Both builds pass; frozen Native692c52dc and Wasmd7b3a661 were built fromce73b480.
+Native is opt1 correctness only. The natural pavement run reaches5682steps/94.7s
+with the old readiness holds cleared, then fails its90s departure predicate.
+It never established an eligible local candidate; the integrated preflight now
+uses four authenticated Source candidates and observes departures during walking.
+
+Separate ordinary controls reach a real parked Sedan, cancel an approach and
+remount the same finite body. Two observer mistakes are corrected: the expected
+reset refusal is an exception, and a render preparation counter may advance while
+game/body state is held. The corrected run reaches driving but ends at the600s
+guard after3144steps/52.4s. Final parking/upgrade holds are clear. A real Pickup
+blocks forward egress; the Original Hatch also limits reverse space. The physics
+owner is qualifying an actually accessible car/corridor and ordinary controls,
+not changing collision rules or replaying the boxed-in setup blindly.
+
+Browser again passes navigation, walking/entry and boundary/minimap checks, then
+holds at Source population ground admission at489.38m/131.25s. Required318767104B
+exceeds actual318533126B headroom by233978B; credit is funded and no job/loan/GPU
+wait is active. The earlier Metro allowance fix helped but did not close the
+route. Claude Opus high's read-only diagnosis identifies two ground donors that
+duplicate ready resident pages; the ground owner must verify real cache/consumer
+invariants before any release. Budgets, actors and support requirements stay.
+
+R174b failed receipts remain unchanged under `.codex-attachments/r174b-playable-batch/`.
+Native cases: `rust-rapier-r2-smoke/1796619428958-29516`,
+`1796619969569-27704`, `1796621154386-4752`, `1796622058850-26428`.
+Artwork: `rust-courier-smoke/1796621445508-26780`; browser QA:
+`rust-browser-smoke/1796620629065-28804`. These evidence paths are under the
+respective Root/qualification `docs/evidence` folders. No full route, stage,
+Eye/recovery appearance, throughput or release claim is made.
+
+The next coherent batch already integrates checked Native35_48 component
+staging and proportional observer fixes. Native egress, Eye output and shared
+ground ownership have dedicated end-to-end owners. No per-helper Native rebuild,
+new worktree, physics policy change or feature cut is required by these findings.
+
 ## R174 CPU fixture refusal; larger retry candidate, 7 December
 
 All three strict gates pass on759bb6bd (51.14/28.68/37.59s). The Native test

@@ -31,30 +31,29 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R174b
+## Current critical path and owners, R175
 
-1. Main integrates compatible whole returns and owns the device queue. R174's
-   strict gates pass; a real CPU fixture-underpayment refusal stops it before
-   production/GPU. Preserve that failure. R174b combines its test-only correction
-   with the now-checked38_25 return, complete portraits and parking/batch changes.
-   Finish the ordinary playable route without per-helper production builds.
-2. lighting_recovery owns the existing parking-home claim through worker/retry/
-   publication and measured silent-test batch fragmentation. Full-cohort CPU
-   claims are integrated at `ed4dce0b`; the explicit silent wall-budget policy
-   follows in the same candidate. No new pin manager,
-   actor cuts or fixed-step changes. The exact browser Metro invoice correction
-   is integrated and awaits the same combined acceptance.
-3. bus_recovery's checked whole38_25 return is integrated at94e71bccc. Full
-   Default-city continuation and quality remain owned but await coordination;
-   do not contaminate the serialized practical/device queue with a city-wide
-   inventory. Use the existing frozen tool and persistent slot; no new worktree.
-4. sedan_recovery's complete authored Mission portrait slice is integrated;
-   its Native/shared-Wasm/real-asset CPU proofs pass. The owner retains affected
-   briefing/recovery acceptance and any real presentation defect. Metro fare
-   feedback is integrated; qualify it with a coherent transit batch, not a long
-   repeated trip just for row text.
-5. Claude's browser population diagnosis is returned. Its read-only leaf slot is
-   idle; no critical core-state writes or invented running worker counts.
+1. Main owns explicit review/merge/contracts and the serialized device queue.
+   R174b's builds and affected CPU cases pass; its failed gameplay receipts remain
+   failed. Integrate complete compatible fixes into R175, using actual reachable
+   controls and proportional semantic checks, without per-helper production builds.
+2. lighting_recovery owns ordinary parked-car egress and road-driving acceptance,
+   with all Original/Traffic/Motion/parked obstacles included. Do not push through
+   a blocked fixture or change physics on ambiguous transient parking labels.
+   The integrated genuine pavement preflight retains Source cadence/RNG/adoption
+   and catches a departure during approach; actual runtime movement stays open.
+3. bus_recovery owns a bounded shared ground-ownership correction at the browser
+   cold-reservation boundary: verify resident/donor redundancy, actual loans and
+   uniform Source readiness before releasing anything. Native35_48 staging is
+   integrated; full Default-city continuation/quality remains its follow-on.
+   This is no standing Wasm-only compile lane or new resource manager.
+4. sedan_recovery owns the real black Eye output, including complete capture/
+   resource/wiring work. Authored art is readable in TPV/overhead; Eye appearance
+   stays explicitly open. A capture-only paid raw-HDR probe may distinguish input
+   from post output; no speculative camera shift, shader clamp or renderer rewrite.
+5. Claude Opus high returned two read-only browser diagnoses; its leaf slot is
+   idle. Codex verifies shared invariants and owns implementation. No core-state
+   writes or invented running worker counts. All six persistent slots remain.
 
 Use focused worker CPU evidence. `--bin ... --tests` selects a union of targets,
 not just bin tests; forwarding `--test` through Clippy also affects dependencies.
