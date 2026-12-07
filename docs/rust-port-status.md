@@ -1,5 +1,54 @@
 # Rust engine port: remaining-stage ledger
 
+## R171 actual navigation and support union, 7 December
+
+Browser `99fc5b50`, game source `785eb151`, completes real route publication,
+paused-map presentation, GPU recovery, Original car exit/re-entry and address
+search. It drives 41.03 metres with engine, horn and radio checks. The actual CPU
+census closes at zero unnamed bytes, including the 461,728-byte pipeline recipes
+and 2,128-byte Police wrappers. These are bounded positive results, not full B1.
+
+Its later boundary preflight exposed a setup-only local metadata path. The same
+frozen package was reused for the affected continuation with the configured
+`SOP_TEST_UJEZD_DATA`, reusing the passed navigation evidence. That run stops after
+an actual wall impact. The initial credit-stall classification inferred too much
+from a stored wait label: Claude's read-only review shows credit already restored,
+zero borrowed bytes, no active job/completion and matching Scene/traffic steps.
+The stale label misclassifies the obstruction as a readiness wait; it does not
+prove a credit deadlock. The car had already hit a wall during earlier audio
+sampling before the boundary route began. The owner will correct the diagnostic
+and route precondition; this failed run remains failed. The separate correction
+receipt preserves the original interpretation and actual fields. No native/
+renderer source was included in Claude's packet. Both observer corrections
+are integrated at `8356f89a`; QA backups were restored and package/host hashes
+verified. No game rebuild was performed for either observer-only correction.
+
+Native `775500ef` clears the previous standing-query failures at steps597/1333,
+walks 5.31 metres and reaches 1,533 steps / 25.55 seconds. It then refuses complete
+support admission: 293 current road/two-wheel bodies genuinely require ten tiles,
+while this Native implementation permits nine. Exact actor membership, both
+opposite-edge witnesses and the Source8–16m union agree; no honest unused tile
+or duplicate was found. The physics owner measures the tenth tile and complete
+transition invoices before changing Native item capacity. Existing memory
+admission, Source bodies and support radii remain required. This route failed.
+Existing cold TPV/overhead captures were reviewed without another GPU run;
+the representative street, actors, surfaces and HUD are present. Wider visual
+and eye-height qualification remains open.
+
+Combined gates pass: Native strict52.91s, no-physics strict29.31s, Wasm strict41.31s,
+Native production284.17s and Wasm production182.17s. Unchanged CPU evidence was
+reused. Device runs stayed serialized: Native251.59s, browser51.92s, affected
+browser continuation68.18s. The recorded free space remains above61GiB; the
+25GiB guard applies before/during owned children. Both game runs and their
+cleanup completed. Native is an opt1 correctness build, not a performance result.
+
+Receipts: `.codex-attachments/r171-playable-batch/`; Native
+`docs/evidence/rust-rapier-r2-smoke/1796608116176-26880`; fixed QA browser
+`docs/evidence/rust-browser-smoke/1796608454869-3596` and
+`1796608794800-24336`. Frozen binaries, failed results and observer overlays remain
+separate. Full routes, all remaining stages and browser/platform release gates
+remain required.
+
 ## R170 combined routing and readiness, 7 December
 
 Source `03516ff9` passes the corrected actual route-credit case and both

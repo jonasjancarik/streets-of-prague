@@ -388,13 +388,33 @@ export async function observeNavigation(page,out,record){
  const exitUntil=Date.now()+90000;
  while(!exitReady(s)){
   assert(Date.now()<exitUntil,'ordinary brake/Source admission before E: '+JSON.stringify({speed:Math.hypot(s.game.car.vx,s.game.car.vy),credit:s.streaming.physics?.worker_credit_ready,held:s.streaming.traffic?.held,pending:s.streaming.physics?.r2?.pending_contacts}));
-  s=await step(12,{throttle:0,run:false,handbrake:true});
+  s=await step(12,{throttle:0,run:false,brake:true});
  }
  record('navigation-before-Original-exit',s);
  await page.keyboard.press('KeyE');s=await step(180);
  assert(!s.game.driving);assert.equal(s.directions.indicators.owner,null,'exit resets the phase owner');
  assert(!s.directions.indicators.frame?.published,'no glow on foot');
  report.on_foot_card=(await nav()).card;
+ // The SAME picked place now uses real pedestrian support/access in Eye.
+ // Record the actual exit location; the CPU graph fixture is not a placement.
+ const footView=s.game.view,footGoal=s.directions.satnav.goal;
+ record('navigation-walking-actual-exit',s);
+ await page.evaluate(()=>__rust.view('eye'));
+ const footUntil=Date.now()+90000;
+ for(;;){
+  s=await step(12,{throttle:0,run:false});
+  assert(!s.game.driving&&!s.game.walker.flight,'ordinary on-foot navigation');
+  assert.deepEqual(s.directions.satnav.goal,footGoal,'walking keeps the picked place');
+  const w=s.directions.satnav;
+  if(w.walking&&w.shown&&!w.hold)break;
+  assert(Date.now()<footUntil,'actual walking directions: '+JSON.stringify({position:[s.game.walker.x,s.game.walker.y,s.game.walker.z],hold:w.hold,plans:w.plans,shown:w.shown}));
+ }
+ assert(!s.directions.indicators.frame?.published,'walking has no car glow');
+ report.walking={position:[s.game.walker.x,s.game.walker.y,s.game.walker.z],goal:footGoal,points:s.directions.satnav.points,length:s.directions.satnav.length,card:(await nav()).card};
+ assert(report.walking.card.length&&report.walking.points>=2,'actual walking direction card/line');
+ record('navigation-walking-route',s);
+ await page.evaluate(view=>__rust.view(view),footView);
+ s=await step(1);
  await page.keyboard.press('KeyE');s=await step(180);assert(s.game.driving,'re-entered the same car');
 
  report.search=await observeFind(page,status,step);

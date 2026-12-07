@@ -147,10 +147,16 @@ fn actual_start_connector_level_and_reply_lease_are_read_only() {
             .budget()
             .reserve_memory(nav.walk.budget().limits().bytes - usage - 400_000)
             .unwrap();
+        let reply=query(&nav,&coverage,&world,&game,goal());
+        assert!(matches!(reply,Reply::Ready{..}),"actual obligations fit400000B");drop(reply);
+        let pressured=nav.walk.budget().usage().bytes;
+        let exhausted=nav.walk.budget().reserve_memory(nav.walk.budget().limits().bytes-pressured).unwrap();
         assert!(matches!(
             query(&nav, &coverage, &world, &game, goal()),
             Reply::Error { kind: "limit", .. }
         ));
+        assert_eq!(nav.walk.budget().usage().bytes,nav.walk.budget().limits().bytes);
+        drop(exhausted);assert_eq!(nav.walk.budget().usage().bytes,pressured);
         drop(block);
         assert_eq!(nav.walk.budget().usage().bytes, usage);
     }
