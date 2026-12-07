@@ -1280,7 +1280,10 @@ impl Streaming {
         }
         self.retire_render_fallbacks(renderer)?;
         self.sync_required_gpu(renderer,physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache)))?;
-        if self.required_gpu.complete {
+        // The exact mandatory actor claim is retried at the start of this
+        // update. Optional fine banks must not race it while still refused;
+        // all current geometry/CPU/physics owners stay retained and drawable.
+        if self.required_gpu.complete && !self.actor_gpu_waiting() {
         self.upload_wires(renderer, &mut bytes_left)?;
         self.shades.upload(&mut self.cache,renderer,&mut bytes_left)?;
         self.water.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left)?;

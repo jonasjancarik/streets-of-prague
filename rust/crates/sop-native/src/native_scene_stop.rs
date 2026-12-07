@@ -28,6 +28,7 @@ pub(super) struct State {
     prepared: Option<Box<Plan>>,
     picture: Option<Box<Plan>>,
     pub pending_reset: bool,
+    wait:Option<(&'static str,Option<CityActorId>)>,
 }
 impl State {
     pub fn holds_picture(&self) -> bool {
@@ -57,9 +58,10 @@ impl State {
         self.prepared = None;
         self.picture = None;
         self.pending_reset = false;
+        self.wait=None;
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"pending_reset":self.pending_reset,"prepared":self.prepared.is_some(),"picture":self.picture.as_ref().map(|p|serde_json::json!({"old_epoch":p.old,"epoch":p.next,"cars":p.entries.len(),"credit":p._memory.bytes()}))})
+        serde_json::json!({"pending_reset":self.pending_reset,"wait":self.wait.map(|(reason,actor)|serde_json::json!({"reason":reason,"actor":actor})),"prepared":self.prepared.is_some(),"picture":self.picture.as_ref().map(|p|serde_json::json!({"old_epoch":p.old,"epoch":p.next,"cars":p.entries.len(),"credit":p._memory.bytes()}))})
     }
 }
 fn apply(v: &mut CityVehicle, p: &mut Plan) -> Result<()> {
@@ -126,6 +128,8 @@ impl App {
                     .is_some_and(|e| matches!(e, sop_core::network::NetworkError::Limit(_))) =>
             {
                 self.scene_stop.prepared = None;
+                let reason=match e.downcast_ref::<sop_core::network::NetworkError>(){Some(sop_core::network::NetworkError::Limit(reason))=>*reason,_=>"stop preparation credit"};
+                self.scene_stop.wait=Some((reason,None));
                 Ok(false)
             }
             other => other,
@@ -134,6 +138,7 @@ impl App {
     #[cfg(feature = "rapier-physics")]
     fn prepare_scene_stop_inner(&mut self) -> Result<bool> {
         self.scene_stop.prepared = None;
+        self.scene_stop.wait=None;
         anyhow::ensure!(
             self.player_vehicle.city_id().is_none(),
             "controlled vehicle must return through its owner"
@@ -147,33 +152,20 @@ impl App {
         if !self.options.rapier_r2 {
             return Ok(true);
         }
-        if self.scene_stop.picture.is_some()
-            || self.city_continuation.is_some()
-            || self.contact_prefix.is_some()
-            || self.r2_prefix.is_some()
-            || self.player_air.active()
-            || self.player_air.pending()
-            || self.police.active()
-            || self.medical.pending()
-            || self.refuse.pending()
-            || self.fire.credit.is_some()
-            || self.fire.cannon_credit.is_some()
-            || self.fire.birth.pending()
-            || self.police.owner.as_ref().is_some_and(|p| p.air_pending())
-            || self
-                .medical
-                .owner
-                .as_ref()
-                .is_some_and(|m| !m.can_rebind_physics())
-            || self
-                .fire
-                .owner
-                .as_ref()
-                .is_some_and(|f| !f.can_rebind_physics())
-            || self.traffic_take.active()
-        {
-            return Ok(false);
-        }
+        macro_rules! hold_if{($held:expr,$reason:literal)=>{if $held{self.scene_stop.wait=Some(($reason,None));return Ok(false);}};}
+        hold_if!(self.scene_stop.picture.is_some(),"accepted stopped picture");
+        hold_if!(self.city_continuation.is_some(),"Source city continuation");
+        hold_if!(self.contact_prefix.is_some(),"Source contacts prefix");
+        hold_if!(self.r2_prefix.is_some(),"R2 retained pre-step credit");
+        hold_if!(self.player_air.active()||self.player_air.pending(),"player aircraft active/preparing");
+        hold_if!(self.police.active(),"player police transition");
+        hold_if!(self.medical.pending(),"medical Source continuation");
+        hold_if!(self.refuse.pending(),"refuse Source continuation");
+        hold_if!(self.fire.credit.is_some()||self.fire.cannon_credit.is_some()||self.fire.birth.pending(),"fire Source continuation/birth");
+        hold_if!(self.police.owner.as_ref().is_some_and(|p|p.air_pending()),"police aircraft continuation");
+        hold_if!(self.medical.owner.as_ref().is_some_and(|m|!m.can_rebind_physics()),"medical physical borrower");
+        hold_if!(self.fire.owner.as_ref().is_some_and(|f|!f.can_rebind_physics()),"fire physical borrower");
+        hold_if!(self.traffic_take.active(),"ordinary driver transition");
         let has_city = self
             .city_traffic
             .as_ref()
@@ -225,14 +217,14 @@ impl App {
             anyhow::ensure!(fx.can_rebind(stream.index(),old,next),"stopped accepted LightFx scope");
         }
         if !self.physics.external_stop_epoch_ready(u64::from(old))? {
-            return Ok(false);
+            self.scene_stop.wait=Some(("Scene actual external stop frame",None));return Ok(false);
         }
         if let Some((m, bridge)) = &self.city_motion {
             if bridge.parked_picture_room(0, 0).is_err() {
-                return Ok(false);
+                self.scene_stop.wait=Some(("Motion Bridge accepted picture",None));return Ok(false);
             }
             if m.frame_pending() {
-                return Ok(false);
+                self.scene_stop.wait=Some(("Motion frame borrower",None));return Ok(false);
             }
         }
         if self
@@ -241,7 +233,7 @@ impl App {
             .as_ref()
             .is_some_and(|s| s.pending_damage().next().is_some())
         {
-            return Ok(false);
+            self.scene_stop.wait=Some(("retained fire damage effects",None));return Ok(false);
         }
         let ids = self
             .city_ids
@@ -256,10 +248,11 @@ impl App {
             .as_ref()
             .is_some_and(|p| !p.can_rebind_source_epoch(old, next))
         {
-            return Ok(false);
+            self.scene_stop.wait=Some(("police Source epoch borrowers",None));return Ok(false);
         }
         let mut count = 0;
         let mut ready = true;
+        let mut actor_wait=None;
         self.visit_scene_stop_cars(&mut |v, retired| {
             anyhow::ensure!(
                 v.has_city_owner(&ids) || parked.as_ref().is_some_and(|p| v.has_city_owner(p)),
@@ -272,17 +265,17 @@ impl App {
                     m.vehicle(v.id()).is_some() && m.parked_handback_ready(v.id()).is_err()
                 })
             {
-                ready = false;
+                ready = false;actor_wait.get_or_insert(("parked handback borrower",Some(v.id())));
             }
             if v.car.door.is_some_and(|d| d.into_iter().any(|a| a != 0.)) {
-                ready = false;
+                ready = false;actor_wait.get_or_insert(("actual car open doors",Some(v.id())));
             }
             if !retired
                 && !self
                     .physics
                     .external_car_stop_ready(u64::from(old), Some(v.id()), &v.car)?
             {
-                ready = false;
+                ready = false;actor_wait.get_or_insert(("actual car Scene stop readback",Some(v.id())));
             }
             count += 1;
             Ok(())
@@ -294,7 +287,7 @@ impl App {
             })?;
         }
         if !ready {
-            return Ok(false);
+            self.scene_stop.wait=actor_wait;return Ok(false);
         }
         let memory = budget.reserve_memory(
             size_of::<Plan>()
@@ -365,7 +358,7 @@ impl App {
                 next,
             )? {
                 Some(p) => Some(p),
-                None => return Ok(false),
+                None => {self.scene_stop.wait=Some(("parked epoch support/import preparation",None));return Ok(false);},
             }
         } else {
             None
@@ -529,6 +522,7 @@ impl App {
             return Ok(false);
         }
         if self.police.active() {
+            self.scene_stop.wait=Some(("player police transition",None));
             self.scene_stop.pending_reset = true;
             return Ok(false);
         }
@@ -539,6 +533,7 @@ impl App {
         self.game.reset();
         self.reset_car_presentation(previous_lamp_point)?;
         self.scene_stop.pending_reset = false;
+        self.scene_stop.wait=None;
         Ok(true)
     }
     pub(super) fn finish_stopped_picture(&mut self) -> Result<()> {

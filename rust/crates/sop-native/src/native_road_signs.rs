@@ -466,12 +466,11 @@ impl State {
         } else {
             None
         };
-        let bytes = wanted
-            .iter()
-            .map(|p| std::mem::size_of_val(p.vertices()))
-            .sum::<usize>();
         let picture_changed = !renderer.road_signs_actors_current(&wanted);
-        let Some(mut candidate) = actor_gpu(if picture_changed { 2 * bytes } else { 0 }) else {return Ok(false);};
+        let bytes=if picture_changed{renderer.road_sign_actor_upload_bytes(&wanted)?}else{0};
+        // Current meshes/art remain paid by self.gpu through the producer's
+        // Queue ACK. Retained exact Post/atlas buffers need no new allocation.
+        let Some(mut candidate) = actor_gpu(bytes) else {return Ok(false);};
         let mut sources = Vec::new();
         sources.try_reserve_exact(CAP)?;
         for p in &wanted {

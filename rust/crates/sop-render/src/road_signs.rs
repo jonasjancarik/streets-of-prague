@@ -2,6 +2,7 @@
 //! Tile geometry is independent of the selected local rigid-post union.
 crate::antialiasing::visit::fields!(Ready; pipelines; owner,samples=>{owner.samples=samples;});
 pub(crate) mod filtering;
+mod actor_upload;
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -47,6 +48,7 @@ pub struct Page {
     traffic_art: Arc<Atlas>,
     meshes: [Option<Mesh>; 2],
 }
+#[derive(Clone)]
 struct Actor {
     source: Weak<Post>,
     buffer: wgpu::Buffer,
@@ -509,6 +511,21 @@ impl Renderer {
             .as_ref()
             .is_some_and(|r| r.check(self).is_ok() && r.actor_current(p))
     }
+    /// Current actors already own their GPU charge. Only genuinely new mapped
+    /// buffers escape this candidate; no Queue staging buffer is created.
+    pub fn road_sign_actor_upload_bytes(&self,posts:&[Arc<Post>])->Result<usize>{
+        ensure!(posts.len()<=ACTORS,"sign selected rigid draw count");
+        let r=self.road_signs.as_ref().context("sign renderer absent")?;r.check(self)?;
+        let mut bytes=0usize;
+        for post in posts {
+            let ids=if post.mesh()==0{&[][..]}else{post.direction_ids()};
+            let atlas=r.atlas(post.key().source,ids).context("retained sign original art recipe absent")?;
+            let size=actor_upload::bytes(post.vertices().len(),size_of::<Vertex>(),wgpu::COPY_BUFFER_ALIGNMENT,self.device.limits().max_buffer_size).context("sign actor mapped buffer bound")?;
+            let reused=r.actors.iter().any(|a|actor_upload::same(&a.source,post,&a.atlas,&atlas)&&a.buffer.size()==size);
+            if !reused{bytes=bytes.checked_add(usize::try_from(size)?).context("sign actor candidate overflow")?;}
+        }
+        Ok(bytes)
+    }
     pub fn retire_road_sign_pages(&mut self, wanted: &[Ticket]) {
         if let Some(r) = &mut self.road_signs {
             r.pages.retain(|p| wanted.contains(&p.ticket));
@@ -727,12 +744,14 @@ impl Renderer {
         ensure!(posts.len() <= ACTORS, "sign selected rigid draw count");
         let r = self.road_signs.as_ref().context("sign renderer absent")?;
         r.check(self)?;
+        let quoted=self.road_sign_actor_upload_bytes(posts)?;
         let actors = self
             .checked_sign_upload(
                 "Source sign selected body GPU acknowledgement",
                 || -> Result<Vec<Actor>> {
                     let mut actors = Vec::new();
                     actors.try_reserve_exact(ACTORS)?;
+                    let mut allocated=0usize;
                     for post in posts {
                         let ids = if post.mesh() == 0 {
                             &[][..]
@@ -742,12 +761,16 @@ impl Renderer {
                         let atlas = r
                             .atlas(post.key().source, ids)
                             .context("retained sign original art recipe absent")?;
+                        let bytes=actor_upload::bytes(post.vertices().len(),size_of::<Vertex>(),wgpu::COPY_BUFFER_ALIGNMENT,self.device.limits().max_buffer_size).context("sign actual mapped buffer bound")?;
+                        if let Some(old)=r.actors.iter().find(|a|actor_upload::same(&a.source,post,&a.atlas,&atlas)&&a.buffer.size()==bytes){actors.push(old.clone());continue;}
                         let buffer = crate::buffer_upload::create(
                             &self.device,
                             "Source sign same selected rigid mesh",
                             bytemuck::cast_slice(post.vertices()),
                             wgpu::BufferUsages::VERTEX,
                         )?;
+                        ensure!(buffer.size()==bytes,"sign actual mapped buffer differs from quote");
+                        allocated=allocated.checked_add(usize::try_from(bytes)?).context("sign actual actor allocation overflow")?;
                         actors.push(Actor {
                             source: Arc::downgrade(post),
                             buffer,
@@ -755,6 +778,7 @@ impl Renderer {
                             atlas,
                         });
                     }
+                    ensure!(allocated==quoted,"sign actor candidate changed after exact quote");
                     Ok(actors)
                 },
             )

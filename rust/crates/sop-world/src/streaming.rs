@@ -738,6 +738,23 @@ pub fn checked_bytes(parts: impl IntoIterator<Item = usize>) -> Result<usize> {
 mod signed_grid_tests {
     use super::*;
     #[test]
+    fn actual_sign_candidate_fits_only_its_new_mapped_buffers_and_retains_current_credit(){
+        let mut cache=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:8,gpu_bytes:949402044}).unwrap();
+        let home=TileId(52,61);cache.reconcile([Demand{tile:home,required:true,cpu_required:true,gpu_requested:true,priority:0}]).unwrap();let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok(((),1))));assert!(cache.coarse_ready(ticket,393331352));
+        let others=cache.reserve_temporary_gpu(555975092-40142520).unwrap();let mut current=cache.reserve_temporary_gpu(40142520).unwrap();
+        assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,95600);assert!(cache.reserve_temporary_gpu(154176).is_none());
+        let candidate=cache.reserve_temporary_gpu(77088).expect("actual single mapped candidate fits beside paid current");
+        assert_eq!(current.bytes(),40142520);drop(candidate);assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,95600,"cancel returns only candidate credit; current never refunded");
+        let mut candidate=cache.reserve_temporary_gpu(77088).unwrap();
+        // Renderer waits its real Queue before publishing/retiring old buffers.
+        // Model that acknowledgement here; this is a CPU ledger check only.
+        current.prepare_transfer(&mut candidate,40142520).unwrap().publish();assert_eq!(current.bytes(),40142520);assert_eq!(candidate.bytes(),77088);
+        drop(candidate);assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,95600);assert!(cache.playable(home));
+        let mut addition=cache.reserve_temporary_gpu(77088).unwrap();current.prepare_transfer(&mut addition,40142520+77088).unwrap().publish();
+        assert_eq!(current.bytes(),40142520+77088,"new actor joins beside all retained current meshes/art");assert_eq!(addition.bytes(),0);assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,18512);drop(addition);
+        drop(current);drop(others);assert_eq!(cache.counts().external_gpu_bytes,0);assert_eq!(cache.counts().gpu_bytes,393331352);
+    }
+    #[test]
     fn same_cache_gpu_replacement_counts_pending_pages_and_transfers_without_gap() {
         // A genuine required union fits100, but an optional60-byte image
         // blocks it. Its CPU/support ticket survives render-only retirement;
