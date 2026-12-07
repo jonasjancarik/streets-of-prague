@@ -280,7 +280,24 @@ impl Scene {
         }else{
             let h=r.hatch.take().ok_or(Error::ForeignSource)?;self.backend.remove(Body{body:h.body(),collider:h.collider()});r.last=None;removed+=1;
         }
-        if removed>1{return Err(Error::ForeignSource);}Ok(())
+        if removed>1{return Err(Error::ForeignSource);}
+        if let Some(id)=id {
+            for slot in &mut self.r2_ridden_footprints {if slot.is_some_and(|(owner,_)|owner==id){*slot=None;}}
+            if self.r2_primary_id==Some(id){self.r2_primary_id=None;self.r2_primary_footprints[1]=None;}
+        }
+        else {self.r2_primary_footprints[0]=None;}
+        Ok(())
+    }
+    /// Acknowledged Source ownership retirement invalidates only its full-ID
+    /// footprint. Rebuild cached pins from every surviving admitted owner,
+    /// including sleeping bodies, rails, Walker and retained query props.
+    pub fn refresh_source_retirement_support(&mut self,epoch:u64)->Result<(),Error>{
+        self.check_epoch(epoch)?;
+        if !self.r2_acknowledged(epoch)? {return Err(Error::ForeignSource);}
+        match self.prepare_pins_pair(None,None,self.r2_primary_footprints[0],self.r2_primary_footprints[1]) {
+            Ok(())|Err(Error::Support(_))=>Ok(()), // genuine missing support remains in pins/demands
+            Err(error)=>Err(error),
+        }
     }
     pub fn set_r2_walker_support(&mut self,point:Option<([f64;2],[f64;2])>)->Result<(),Error>{
         self.r2_walker_support=point.map(|(p,v)|{
@@ -294,13 +311,16 @@ impl Scene {
         self.prepare_r2_support_original(Some((car,matrix)),owned)
     }
     pub fn prepare_r2_support_original(&mut self,original:Option<(&Car,[[f64;4];4])>,owned:Option<(&Car,[[f64;4];4])>)->Result<(),Error>{
-        self.prepare_pins_pair(None,None,original.map(|(c,m)|source_support_footprint(c,m)).transpose()?,owned.map(|(c,m)|source_support_footprint(c,m)).transpose()?)
+        let next=[original.map(|(c,m)|source_support_footprint(c,m)).transpose()?,owned.map(|(c,m)|source_support_footprint(c,m)).transpose()?];
+        self.r2_primary_footprints=next;
+        self.r2_primary_id=self.r2.as_ref().and_then(|r|r.owned.as_ref()).map(|v|v.id);
+        self.prepare_pins_pair(None,None,next[0],next[1])
     }
     pub fn r2_ridden_falls(&self)->impl Iterator<Item=(sop_core::city_identity::CityActorId,[f64;2])>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.fallen()).map(|r|{let v=self.backend.velocity(Body{body:r.bike.body(),collider:r.bike.collider()});(r.id,[v[0],-v[2]])})}
     pub fn r2_police_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.slots.iter().flatten()).filter(|r|r.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Police)).map(|r|r.id)}
     pub fn r2_ridden_ids(&self)->impl Iterator<Item=sop_core::city_identity::CityActorId>+'_ {self.r2.iter().flat_map(|r|r.riders.ids())}
     pub fn set_r2_ridden_footprints(&mut self,input:&super::ridden::PreparedInputs<'_>)->Result<(),Error>{
-        let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{*next.get_mut(i).ok_or(Error::Limit)?=Some(source_support_footprint(&p.vehicle.car,p.matrix)?);}}
+        let mut next=[None;actors::CAPACITY];for(i,p)in input.iter().enumerate(){if let Some(p)=p{*next.get_mut(i).ok_or(Error::Limit)?=Some((p.vehicle.id(),source_support_footprint(&p.vehicle.car,p.matrix)?));}}
         self.r2_ridden_footprints=next;Ok(())
     }
     pub fn set_r2_rail_footprints(&mut self,input:&actors::Inputs)->Result<(),Error>{
@@ -700,12 +720,9 @@ impl Scene {
         } else if previous.is_some() { return Err(Error::ForeignSource); }
         if !changing&&r.owned.is_some(){self.validate_r2_owned_handback(epoch,id,car,matrix)?;}
         let original_body=r.hatch.as_ref().map(|h|Body{body:h.body(),collider:h.collider()});
-        self.prepare_pins_pair(
-            None,
-            None,
-            original.map(|(c,m)|source_support_footprint(c,m)).transpose()?,
-            Some(source_support_footprint(car,matrix)?),
-        )?;
+        let next=[original.map(|(c,m)|source_support_footprint(c,m)).transpose()?,Some(source_support_footprint(car,matrix)?)];
+        self.r2_primary_footprints=next;self.r2_primary_id=Some(id);
+        self.prepare_pins_pair(None,None,next[0],next[1])?;
         if changing {
             let r=self.r2.as_mut().unwrap();
             // Reuse the next controlled car's occupied roster slot. Even a full

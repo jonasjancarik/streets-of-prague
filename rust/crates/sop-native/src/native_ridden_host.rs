@@ -54,7 +54,23 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     let i=out.len();if i==CAPACITY{return Err("actual_ridden_physics_capacity");}
     out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent}});Ok(())
 }
+fn retired_source(id:CityActorId,traffic:Option<&NativeTraffic>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool {
+    fire.is_some_and(|p|p.retired_before_contacts(id))||traffic.is_some_and(|t|t.retired_before_contacts(id))||police.is_some_and(|p|p.retired_before_contacts(id))||medical.is_some_and(|p|p.retired_before_contacts(id))
+}
 impl Plan {
+    /// Existing Source retirement witnesses may precede the next collider cook.
+    /// No missing-ID, liveness-only or distance shortcut grants retirement.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn source_retirements(traffic:Option<&NativeTraffic>,motion:Option<&NativeMotion>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>,retained:impl Iterator<Item=CityActorId>,owned:Option<CityActorId>)->Result<[Option<CityActorId>;CAPACITY],(&'static str,CityActorId)>{
+        let mut retired=[None;CAPACITY];let mut len=0;
+        for id in retained {
+            if Some(id)==owned||sources(traffic,motion,police,medical,fire).any(|c|c.vehicle.id()==id){continue;}
+            if !retired_source(id,traffic,police,medical,fire){return Err(("actual_ridden_owner_disappeared",id));}
+            if len==CAPACITY{return Err(("actual_ridden_physics_capacity",id));}
+            retired[len]=Some(id);len+=1;
+        }
+        Ok(retired)
+    }
     #[allow(clippy::too_many_arguments)] // The existing bounded owners remain separately borrowed.
     pub fn prepare(
         traffic: Option<&NativeTraffic>,
@@ -96,7 +112,7 @@ impl Plan {
             if Some(id) == owned || out.contains(id) {
                 continue;
             }
-            if !fire.is_some_and(|p|p.retired_before_contacts(id))&&!traffic.is_some_and(|t| t.retired_before_contacts(id))&&!police.is_some_and(|p|p.retired_before_contacts(id))&&!medical.is_some_and(|p|p.retired_before_contacts(id)) {
+            if !retired_source(id,traffic,police,medical,fire) {
                 return Err("actual_ridden_owner_disappeared");
             }
             out.retired[n] = Some(id);
@@ -226,4 +242,21 @@ pub fn prepared<'a>(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod source_retirement_tests {
+    use super::*;
+    use sop_core::{city_identity::CityIds,network::DriveGraph,support::Support,vehicle::{self,FourWheelClass}};
+    #[test]
+    fn pre_admission_retirement_requires_exact_source_fullid_witness(){
+        let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();
+        let mut traffic=NativeTraffic::new(&graph,ids.clone(),crate::native_traffic::Limits{agents:4,..Default::default()}).unwrap();
+        let make=||CityVehicle::from_restored_four_wheel(graph.budget(),&ids,Car::from_profile(vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap(),Support::default(),"#123456").unwrap();
+        let first=make();let old=first.id();traffic.mark_source_loose_retired(&first).unwrap();drop(first);
+        let second=make();let id=second.id();assert_eq!(id.slot(),old.slot());assert_ne!(id.generation(),old.generation());
+        let retired=Plan::source_retirements(Some(&traffic),None,None,None,None,std::iter::once(old),None).unwrap();assert_eq!(retired[0],Some(old));
+        assert!(Plan::source_retirements(Some(&traffic),None,None,None,None,std::iter::once(id),None).is_err(),"reused numeric slot is not retired fullID witness");
+        assert!(Plan::source_retirements(Some(&traffic),None,None,None,None,std::iter::once(old),Some(old)).unwrap().iter().all(Option::is_none),"current player owner survives a historical witness");
+    }
 }

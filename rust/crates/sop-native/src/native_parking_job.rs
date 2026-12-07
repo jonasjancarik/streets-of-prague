@@ -569,7 +569,8 @@ mod worker_invoice_tests{
         for ticket in cache.requests(){let tile=ready(TileBytes::fetch(&files,&index,ticket.tile)).unwrap().with_source_ground().with_standing_request(sop_world::standing_trees::Request::Requested).build_with_sources(index.clone(),Some(sources.clone())).unwrap();let bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,bytes))));}
         let graph=GraphBudget::new(sop_core::network::GraphLimits::default());
         let target=[2.5*index.tile-index.origin[0],1.5*index.tile-index.origin[1]];
-        let mut cohort=crate::native_parking_cohort::Cohort::live(&index,&cache,&graph,(2,target,false,851),&[None;49]).unwrap().unwrap();
+        let mut keep=[None;49];for (out,tile) in keep.iter_mut().zip(tiles){*out=Some(tile);}
+        let mut cohort=crate::native_parking_cohort::Cohort::live(&index,&cache,&graph,(2,target,false,851),&[None;49],&keep).unwrap().unwrap();
         let mut claimed=[None;49];
         assert!(crate::streaming::claim_parking_sources(&cache,&index,&mut claimed,cohort.tickets()).unwrap());
         assert_eq!(claimed.iter().flatten().count(),2);

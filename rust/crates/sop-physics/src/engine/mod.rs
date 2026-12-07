@@ -347,7 +347,9 @@ pub struct Scene {
     r2: Option<Box<r2::R2>>,
     player_air_hull: Option<Box<player_air::Hull>>,
     person_queries: Option<Box<person_queries::Queries>>,
-    r2_ridden_footprints:[Option<pins::Footprint>;actors::CAPACITY],
+    r2_ridden_footprints:[Option<(sop_core::city_identity::CityActorId,pins::Footprint)>;actors::CAPACITY],
+    r2_primary_footprints:[Option<pins::Footprint>;2],
+    r2_primary_id:Option<sop_core::city_identity::CityActorId>,
     r2_rail_footprints:[Option<pins::Footprint>;actors::PROXY_CAPACITY],
     r2_walker_support:Option<pins::Footprint>,
     trunks: Option<Box<trunks::Trunks>>,
@@ -407,6 +409,8 @@ impl Scene {
             player_air_hull: None,
             person_queries: None,
             r2_ridden_footprints:[None;actors::CAPACITY],
+            r2_primary_footprints:[None;2],
+            r2_primary_id:None,
             r2_rail_footprints:[None;actors::PROXY_CAPACITY],
             r2_walker_support:None,
             trunks: None,
@@ -861,7 +865,7 @@ impl Scene {
         });
         let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
-            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().copied()).chain(self.r2_rail_footprints.iter().flatten().copied()).chain(self.r2_walker_support))
+            .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().map(|(_,f)|*f)).chain(self.r2_rail_footprints.iter().flatten().copied()).chain(self.r2_walker_support))
             .map_err(|e| match e {
                 pins::Error::ForeignMap => Error::ForeignMap,
                 pins::Error::Limit => Error::Limit,
