@@ -463,7 +463,12 @@ pub(super) struct Ground {
     pub mask_work:u64,pub refine_work:u64,
     pub terrain: Mesh,
     pub road: Mesh,
+    pub road_parts:Vec<Mesh>,
     pub kerb: Mesh,
+}
+impl Ground{
+ pub(super) fn road_parts_bytes(&self)->usize{self.road_parts.capacity()*std::mem::size_of::<Mesh>()+self.road_parts.iter().map(crate::pavement_laying::mesh_bytes).sum::<usize>()}
+ pub(super) fn kerb_and_parts_bytes(&self)->usize{crate::pavement_laying::mesh_bytes(&self.kerb)+self.road_parts_bytes()}
 }
 impl World {
     /// Source heightSampler clamps its genuine retained lattice at the tile
@@ -628,7 +633,7 @@ impl World {
         let mut out = Ground {
             work:0,mask_work:0,refine_work:0,
             terrain: Mesh::default(),
-            road: Mesh::default(),
+            road: Mesh::default(),road_parts:Vec::new(),
             kerb: Mesh::default(),
         };
         let mut seeds=Vec::new();
@@ -647,8 +652,23 @@ impl World {
         terrain_picture.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|t|terrain_picture.render(&mut out.terrain,t,[crate::linear(145),crate::linear(158),crate::linear(122)],true))?;
         drop(seeds);
         for (i, (name, p)) in ordered.iter().enumerate() {
-            let others=crate::streaming::checked_bytes([fixed,crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.kerb)])?;
+            // Native keeps complete Source material families together. This
+            // preserves one layingAngles topology across every pavement/sett
+            // family while preventing previous families from filling its16MiB
+            // raw display Mesh. All parts stay real paid siblings until stage.
+            let native=profile!=crate::ground_work::Profile::Shared;
+            if native&&i>0&&ordered[i-1].0!=*name&&crate::pavement_laying::mesh_bytes(&out.road)>=8*1024*1024{
+                ensure!(out.road_parts.len()<9,"Source road family part count");
+                let grow=(out.road_parts.len()+1).checked_mul(std::mem::size_of::<Mesh>()).context("Source road family header growth")?;
+                let held=crate::streaming::checked_bytes([out.road_parts_bytes(),crate::pavement_laying::mesh_bytes(&out.road),crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.kerb),grow])?;
+                ensure!(held<=RENDER_APPEND_BYTES,"Source road family raw64MiB growth");let _=picture.remaining(fixed.checked_add(held).context("Source road family whole growth")?)?;
+                out.road_parts.try_reserve_exact(1)?;
+                out.road_parts.push(std::mem::take(&mut out.road));
+            }
+            let raw=crate::streaming::checked_bytes([crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.kerb),out.road_parts_bytes()])?;
+            let others=crate::streaming::checked_bytes([fixed,raw])?;
             let road_picture=picture.remaining(others)?;
+            let road_picture=if native{road_picture.capped(RENDER_APPEND_BYTES.checked_sub(raw).context("Source road family raw64MiB siblings")?)}else{road_picture};
             let surface_picture=road_picture.remaining(crate::pavement_laying::mesh_bytes(&out.road))?;
             let mut input = Vec::new();
             polygon(p, &mut |t| {
@@ -720,7 +740,9 @@ impl World {
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let (mut stair_mask, scans) =
             coverage_prepared(std::iter::empty(),stairs,None,cancel,work_limit-work,None,profile)?;
-        let kerb_picture=picture.remaining(crate::streaming::checked_bytes([fixed,crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.road)])?)?;
+        let kerb_raw=crate::streaming::checked_bytes([crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.road),out.road_parts_bytes()])?;
+        let kerb_picture=picture.remaining(crate::streaming::checked_bytes([fixed,kerb_raw])?)?;
+        let kerb_picture=if profile!=crate::ground_work::Profile::Shared{kerb_picture.capped(RENDER_APPEND_BYTES.checked_sub(kerb_raw).context("Source kerb raw64MiB siblings")?)}else{kerb_picture};
         let surface_picture=kerb_picture.remaining(crate::pavement_laying::mesh_bytes(&out.kerb))?;
         let mut input = Vec::new();let mut origins=Vec::new();
         for (origin,&t) in tops.iter().enumerate() {

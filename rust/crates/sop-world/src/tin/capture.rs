@@ -12,15 +12,16 @@ pub(crate) const CAPTURE_WORK: u64 = 100_000_000;
 const FIXED_TRANSIENT_BYTES:usize=65536*16+CAPTURE_REFERENCES*16+4*1024*1024;
 const POINT_TRANSIENT_BYTES:usize=1024;
 // Native finishes constraints/side labels before lookup publication. Preserve
-// the existing all-at-once envelope; exclude only owners absent in each phase.
-// Dropped CDT points16 + vertex8 + halfedges48 minus120B seed capacity
-// release at least64B/point for n>=15. The actual capacity is checked too.
+// the existing all-at-once envelope; exclude only absent owners. The count
+// bound is provisional: actual post-shrink CDT capacities decide admission
+// after they are dropped, before lookup allocation. Duplicates/collinear
+// sources never receive credit based only on their raw point count.
 const LOOKUP_REFERENCE_BYTES:usize=CAPTURE_REFERENCES*16;
-const RELEASED_POINT_BYTES:usize=64;
+pub(super) const RELEASED_POINT_BYTES:usize=16+6*std::mem::size_of::<usize>();
 const NATIVE_LOOKUP_POINTS:usize=(CAPTURE_TRANSIENT_BYTES-FIXED_TRANSIENT_BYTES)/(POINT_TRANSIENT_BYTES-RELEASED_POINT_BYTES);
 const NATIVE_CONSTRUCTION_POINTS:usize=(CAPTURE_TRANSIENT_BYTES-FIXED_TRANSIENT_BYTES+LOOKUP_REFERENCE_BYTES)/POINT_TRANSIENT_BYTES;
 const NATIVE_POINTS:usize=if NATIVE_LOOKUP_POINTS<NATIVE_CONSTRUCTION_POINTS{NATIVE_LOOKUP_POINTS}else{NATIVE_CONSTRUCTION_POINTS};
-const _:()=assert!(NATIVE_POINTS==25122&&NATIVE_POINTS<=u16::MAX as usize);
+const _:()=assert!((std::mem::size_of::<usize>()!=8||NATIVE_POINTS==25122)&&NATIVE_POINTS<=u16::MAX as usize);
 fn phases(points:usize,profile:crate::ground_work::Profile)->Result<[usize;2]>{
  let whole=points.checked_mul(POINT_TRANSIENT_BYTES).and_then(|v|v.checked_add(FIXED_TRANSIENT_BYTES)).context("R1 TIN transient overflow")?;
  if profile==crate::ground_work::Profile::Shared||points<15{return Ok([whole;2]);}
@@ -51,6 +52,12 @@ pub(super) fn take(b: &mut Option<&mut Budget<'_>>, n: usize) -> Result<()> {
         ensure!(b.work <= CAPTURE_WORK, "R1 TIN preparation work limit");
     }
     Ok(())
+}
+pub(super) fn lookup_after_release(points:usize,released:usize)->Result<()>{
+ let credit=if points<15{0}else{points.checked_mul(RELEASED_POINT_BYTES).context("R1 TIN release overflow")?};
+ let credit=credit.min(released);
+ let whole=points.checked_mul(POINT_TRANSIENT_BYTES).and_then(|v|v.checked_add(FIXED_TRANSIENT_BYTES)).context("R1 TIN lookup phase overflow")?;
+ ensure!(whole-credit<=CAPTURE_TRANSIENT_BYTES,"R1 TIN lookup32MiB limit");Ok(())
 }
 impl File {
     /// Validate counts before allocating nested decoded point/height arrays.
@@ -91,6 +98,7 @@ impl File {
             self.h.iter().map(Vec::len).sum::<usize>() <= 65536 && self.file_bounds_captured(),
             "R1 TIN height/bounds limit"
         );
+        ensure!(phases(self.xy.len(),profile)?.into_iter().all(|n|n<=CAPTURE_TRANSIENT_BYTES),"R1 TIN decoded phase32MiB limit");
         let mut budget = Budget { cancelled, work: 0, staged:profile!=crate::ground_work::Profile::Shared };
         let tin = self.build_inner(Some(&mut budget))?;
         ensure!(
@@ -242,6 +250,24 @@ mod tests {
                     .contains("cancelled")
             );
         }
+    }
+
+    #[test]
+    fn staged_lookup_uses_actual_released_capacity_not_raw_point_count(){
+      #[cfg(not(target_arch="wasm32"))]{
+       let native=crate::ground_work::Profile::NativeFullCityCache49;
+       for n in [3,14,15,NATIVE_POINTS]{
+        let make=||File{r#box:[0.,0.,1.,1.],xy:(0..n).map(|i|[[0.,0.],[1.,0.],[0.,1.]][i%3]).collect(),h:vec![vec![(0,1.)];n],segs:vec![]};
+        let normal=make().build().unwrap();let staged=make().build_captured_with_profile(&||false,native);
+        if n==NATIVE_POINTS{assert!(staged.err().unwrap().to_string().contains("lookup32MiB"),"post-shrink sparse topology must not invent raw-count release");continue;}
+        let staged=staged.unwrap();
+        assert_eq!(normal.triangles,staged.triangles);assert_eq!(normal.labels,staged.labels);assert_eq!(normal.file.xy,staged.file.xy);assert_eq!(normal.cells,staged.cells);
+       }
+       let collinear=||File{r#box:[0.,0.,2.,1.],xy:vec![[0.,0.],[1.,0.],[2.,0.]],h:vec![vec![(0,1.)];3],segs:vec![]};
+       assert!(collinear().build().is_err());assert!(collinear().build_captured_with_profile(&||false,native).is_err());
+       let needed=24905*POINT_TRANSIENT_BYTES+FIXED_TRANSIENT_BYTES-CAPTURE_TRANSIENT_BYTES;
+       assert!(lookup_after_release(24905,needed-1).is_err());assert!(lookup_after_release(24905,needed).is_ok());
+      }
     }
 
     #[test]

@@ -74,7 +74,8 @@ mod tests {
     fn shipped_fallback_paint_matches_actual_three_get_hex_string() {
         // GLTFLoader selected hatch materials: nine Paint/DoorPaint primitives;
         // all actual THREE.Color.getHexString results are a03f3f.
-        let bytes = include_bytes!("../../../../../public/cars.glb");
-        assert_eq!(super::fallback_hatch_paint(bytes).unwrap(), "#a03f3f");
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let bytes=std::fs::read(public.join("cars.glb")).expect("actual public/cars.glb fixture");
+        assert_eq!(super::fallback_hatch_paint(&bytes).unwrap(), "#a03f3f");
     }
 }
