@@ -428,6 +428,17 @@ impl crate::Renderer {
     pub fn check_standing_tree_canopy(&self,canopy:bool,detail:bool,mut worlds:impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>)))->Result<()> {
         let ready=self.standing_trees.as_ref().context("standing model/material bank unavailable")?;ready.check(self)?;ready.frame.check_canopy(canopy,detail,&mut worlds)
     }
+    pub fn standing_tree_canopy_ready(&self,canopy:bool,detail:bool,mut worlds:impl FnMut(&mut dyn FnMut(&Arc<sop_world::bounded::World>)))->Result<bool>{
+        let ready=self.standing_trees.as_ref().context("standing model/material bank unavailable")?;ready.check(self)?;ready.frame.canopy_ready(canopy,detail,&mut worlds)
+    }
+    /// The paused whole-preset owner keeps the accepted HDR picture visible.
+    /// Flush this SAME already-paid bank/Queue share and fence its real writes
+    /// before publication, or before rollback permits a normal world draw.
+    #[cfg(not(target_arch="wasm32"))]
+    pub async fn acknowledge_standing_tree_picture(&self)->Result<()>{
+        self.flush_standing_trees()?;
+        self.wait_source_preparation().await
+    }
     /// Before all shadow/reflection/main consumers, once per actual render.
     pub(crate) fn flush_standing_trees(&self)->Result<(u64,u64)>{
         let Some(ready)=&self.standing_trees else{return Ok((0,0));};ready.check(self)?;
