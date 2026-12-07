@@ -351,6 +351,7 @@ mod tests {
             (None, false),
             (
                 Some(Ok(PreparationBudget {
+                    ground_work:Default::default(),
                     phase_limit:384*1024*1024,
                     external_bytes: 0,
                     phase_base: 384 * 1024 * 1024,
@@ -359,6 +360,7 @@ mod tests {
             ),
             (
                 Some(Ok(PreparationBudget {
+                    ground_work:Default::default(),
                     phase_limit:384*1024*1024,
                     external_bytes: 0,
                     phase_base: 0,

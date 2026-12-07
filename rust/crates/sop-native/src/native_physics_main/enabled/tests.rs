@@ -78,7 +78,7 @@ fn actual_praha_home_configures_both_scene_modes_with_once_only_owner_invoice(){
         let scope=MapScope::prepare_for_mode(index.clone(),Arc::new(Coverage::new(&index)),Some(sources.clone()),catalogue.clone(),&cache,r2).unwrap();
         let mut state=State::new_mode(true,r2).unwrap();let before=cache.counts().cpu_bytes;
         state.configure(1,scope.clone(),model.clone(),&car,LegacyHatchRole::NullControl,&cache).unwrap();
-        assert!(state.scene.is_some());assert_eq!(state.home,Some(home));assert_eq!(state.epoch,1);
+        assert!(state.scene.is_some());assert_eq!(state.home,Some(home));assert_eq!(state.epoch,1);assert_eq!(state.source_ground_work_profile(),if r2{sop_world::ground_work::Profile::NativeFullCityCache49}else{sop_world::ground_work::Profile::Shared});
         assert_eq!(cache.counts().cpu_bytes,before,"configure borrows the actual existing mode-sized charge");
         assert_eq!(state.status()["reservation_bytes"],scene_reservation(r2));
         assert_eq!(state.status()["shape_reservation_limit_bytes"],shape_budget(r2));

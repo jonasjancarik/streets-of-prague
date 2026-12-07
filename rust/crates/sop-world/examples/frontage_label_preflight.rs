@@ -104,6 +104,8 @@ fn main() -> anyhow::Result<()> {
         let (i, j) = tile.split_once('_').unwrap();
         let id = TileId(i.parse()?, j.parse()?);
         let mut bytes = block(TileBytes::fetch(&disk, &index, id))?;
+        #[cfg(not(target_arch="wasm32"))]
+        if args.iter().any(|a|a=="--native-full-city"){bytes=bytes.with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49);}
         block(bytes.fetch_shell(&disk, &index, building_shell::Request::Requested));
         let p = bytes.build_r1(index.clone(), Some(sources.clone()), None, || false)
             .map_err(|error|anyhow::anyhow!("actual tile{tile} R1 World capture: {error:#}"))?;
@@ -113,7 +115,7 @@ fn main() -> anyhow::Result<()> {
             continue;
         };
         let source=shell.close.as_ref().map_err(|e|anyhow::anyhow!("actual tile{tile} close source: {e}"))?;
-        provenance.push(serde_json::json!({"tile":tile,"source_digest":hex(p.source_digest),"close_digest":hex(source.digest),"close":true,"walls":source.walls.len(),"context_work":source.context_work,"context_input_groups":source.context_inputs[0],"context_split_triangles":source.context_inputs[1],"context_rays":source.context_inputs[2],"context_old_scan_quote_saturated":source.context_inputs[3]}));
+        provenance.push(serde_json::json!({"tile":tile,"source_digest":hex(p.source_digest),"close_digest":hex(source.digest),"close":true,"walls":source.walls.len(),"context_work":source.context_work,"context_input_groups":source.context_inputs[0],"context_split_triangles":source.context_inputs[1],"context_rays":source.context_inputs[2],"context_old_scan_quote_saturated":source.context_inputs[3],"ground_work":p.world.paved.as_ref().and_then(|p|p.stats.parent_clip_work),"world_retained_bytes":p.world.retained_bytes()?,"tile_cpu_budget_bytes":p.cpu_budget_bytes,"physics_stats":p.physics.as_ref().ok().and_then(Option::as_ref).map(|p|p.stats()),"ground_work_profile":if args.iter().any(|a|a=="--native-full-city"){"native_full_city_cache49"}else{"shared"}}));
         let labels = block(close::labels::Inputs::fetch(&disk, &index, id))
             .map_err(|error|anyhow::anyhow!("actual tile{tile} close label inputs: {error:#}"))?;
         eprintln!("{}", serde_json::json!({"tile":tile,"label_input_retained":labels.bytes,"label_input_peak_bound":labels.peak_bytes,"label_neighbor_json_bytes":labels.tile_json_bytes,"label_road_json_bytes":labels.road_json_bytes,"label_roads":labels.roads.len()}));

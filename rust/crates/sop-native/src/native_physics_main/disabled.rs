@@ -16,6 +16,7 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    pub fn native_full_city_cache49_selected(&self)->bool{false}
     // The common Source coordinator compiles in both profiles. An uncompiled
     // provider never issues a sealed capability, geometry proof or fake receipt.
     pub fn sealed_placement_stamp(&self,_epoch:u64)->Result<(u64,u64)>{anyhow::bail!("sealed placement requires compiled Rapier R2")}

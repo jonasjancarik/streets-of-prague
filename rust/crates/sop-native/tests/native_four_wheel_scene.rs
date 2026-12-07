@@ -621,7 +621,7 @@ fn startup_omission_is_exact_known_source_rule_not_missing_support(){
     let mut support=sop_core::support::Support::default();support.place(&world,30.,10.,0);
     let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van,None).unwrap(),30.,10.,0.).unwrap();
     let body=sop_core::traffic::CityVehicle::from_restored_four_wheel(&budget,&ids,car,support,"#123456").unwrap();let id=body.id();
-    let mut motion=native_motion::NativeMotion::with_graph(Default::default(),&budget).unwrap();let transfer=motion.reserve_control_return(body).unwrap();
+    let motion=native_motion::NativeMotion::with_graph(Default::default(),&budget).unwrap();let transfer=motion.reserve_control_return(body).unwrap();
     player.adopt_restored_four_wheel(&mut game,transfer,&motion,&world,sop_core::crowd::Look::SOURCE_SELF).unwrap();
     let actual=(game.car.x,game.car.y,game.car.mass(),player.controlled_look(),ids.available());
     player.replace_cold_source_original(&mut game,Car::new(20.,10.,0.),"#abcdef",Some([30.,10.]),&world).unwrap();
