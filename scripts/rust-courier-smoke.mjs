@@ -61,6 +61,23 @@ export function originalCarGap(s,car=null){
 function checkedArgs(argv){
   assert(argv.every(a=>a==='--mission-portraits'||a==='--bag-check'||a==='--pedestrian-check'||a==='--tour-check'||a==='--fetch-check'||a==='--parked-union-check'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported mission observer option');
 }
+// Recovery of this UI bank does not require an unrelated optional roof upgrade
+// to finish. The actual current pages, sole body and image ACK still must be ready.
+export function portraitRecoveryReady(s,e){
+ const g=s.graphics,p=s.physics,c=s.streaming,m=s.taxi_mission?.runtime,a=s.taxi_mission?.portrait,u=p?.io?.upgrade,j=u?.pending,r=p?.r2;
+ const optional=c?.pending_jobs===1&&u?.preparing===true&&!u.error&&u.wait==='primary_gpu_admission'
+  &&j?.cpu_ready===true&&j.scene===false&&j.capture===false&&j.epoch===e.epoch&&j.gpu_bytes===0&&j.uploaded===0;
+ return s.ready===true&&g?.ready===true&&g.initializing===false&&g.retired_callback_pending===false&&g.generation>e.generation
+  &&s.game?.paused===true&&s.progress?.clock===e.clock&&!s.restoring&&s.ground_ready===true&&s.save?.busy===false
+  &&c?.required_missing===0&&c.coarse_ready===c.wanted&&c.collision_ready===c.wanted&&c.fine_ready===c.wanted&&(c.pending_jobs===0||optional)
+  &&p?.ready===true&&p.r2_ready===true&&!p.error&&!p.held_source_prefix&&!p.r2_consumer_wait&&p.epoch===e.epoch
+  &&p.scene?.epoch===e.epoch&&p.scene.steps===e.steps&&p.scene.fault===false&&r?.active===true&&r.pending_contacts===false
+  &&r.readback?.motion?.owner===e.epoch&&r.readback.motion.sequence===e.steps
+  &&Array.isArray(r.body_handle)&&r.body_handle.length===e.body.length&&r.body_handle.every((v,i)=>v===e.body[i])
+  &&m?.epoch===e.epoch&&m.run===e.run&&m.dialog?.active===true&&m.dialog.line===e.line&&m.current_line?.text===e.text&&m.current_line.who===e.speaker
+  &&a?.ready===true&&a.pending===false&&a.error===null&&a.workers===0&&a.run===e.run&&a.line===e.line&&a.speaker===e.speaker
+  &&a.credit?.decoded_cpu===0&&a.credit.queue_gpu===0;
+}
 export async function selfTest(){
   checkedArgs(['--mission-portraits','--near-traffic-cache=actual-bank','--binary=actual-executable']);
   assert.throws(()=>checkedArgs(['--invented-portrait-mode']),/unsupported/);await contractTest();await walkTest();await footTest();await tourTest();await fetchTest();
@@ -118,9 +135,9 @@ export async function main(argv){
   // Whole-load readiness must preserve the saved clock. The new scene's
   // traffic initializes on its first ordinary step; completed-job persistence
   // is checked without pretending that acceptance is already ready.
-  async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});
+  async function ready(label,readyWhen=null){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});
     assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy){valid(s);mark(label,s);return s;}await sleep(30);
+    if(readyWhen?readyWhen(s):(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted&&!s.save.busy)){valid(s);mark(label,s);return s;}await sleep(30);
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     for(const [name,input] of Object.entries(inputs))assert.equal(hash(read(join(data,name),4*1024*1024)),input.sha256,'selected map input changed');
@@ -244,7 +261,7 @@ export async function main(argv){
     let s=await wait();mark('mission-portrait-actual-ready-'+line,s);
     if(line===1){const before={clock:s.progress.clock,game:structuredClone(s.game),text,run,line};
       await call({op:'pause_menu',action:'toggle'});s=await step({throttle:1},60);assert(s.game.paused);assert.equal(s.progress.clock,before.clock);
-      const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await ready('mission-portrait-paused-gpu-recreated');assert(s.graphics.generation>generation);
+      const generation=s.graphics.generation,recovery={generation,epoch:s.physics.epoch,steps:s.physics.scene.steps,body:structuredClone(s.physics.r2.body_handle),clock:s.progress.clock,run,line,text,speaker:mission(s).current_line.who};await call({op:'gpu_destroy'});s=await ready('mission-portrait-paused-gpu-recreated',state=>portraitRecoveryReady(state,recovery));assert(s.graphics.generation>generation);
       s=await wait(false);assert(s.game.paused);assert.equal(s.progress.clock,before.clock);assert.equal(mission(s).current_line.text,text);
       assert.deepEqual(s.game.car,before.game.car,'portrait recovery changed actual car');
       await call({op:'pause_menu',action:'close'});s=await wait();mark('mission-portrait-recovery-same-dialog',s);
