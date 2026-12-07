@@ -57,6 +57,7 @@ impl NativeStoneFrame {
         })
     }
     pub(crate) fn with_look(mut self,look:bool)->Self{
+        self.lighting=self.lighting.with_look(look);
         self.material.set_look(look);self
     }
     pub(crate) fn with_cut(mut self,cut:[f32;4])->Self{self.material=self.material.with_cut(cut);self}
