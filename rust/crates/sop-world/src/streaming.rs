@@ -130,6 +130,13 @@ pub struct TemporaryCpu {
     bytes: usize,
 }
 impl TemporaryCpu {
+    /// Reserved replacement only: debit the authentic ledger under exclusive
+    /// Cache ownership, against limit minus OTHER residents. The candidate is
+    /// still charged here; its later resident transfer cancels its own debit.
+    fn reserve_on_ledger(used:&Arc<AtomicUsize>,available:usize,bytes:usize)->Option<Self>{
+        used.try_update(Ordering::AcqRel,Ordering::Acquire,|n|n.checked_add(bytes).filter(|n|*n<=available)).ok()?;
+        Some(Self{used:used.clone(),bytes})
+    }
     pub fn bytes(&self)->usize { self.bytes }
     /// Move already paid credit between two exclusive SAME-cache owners.
     /// Their aggregate charge never changes; neither owner can clone a loan.
