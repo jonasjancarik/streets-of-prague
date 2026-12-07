@@ -34,7 +34,7 @@ pub(crate) struct Candidate {
 }
 pub(crate) struct Context {
     pub epoch: u64,
-    pub dt: f64,
+    pub view_time:crate::host::frame::ViewTime,
     pub zoom: f64,
     pub street: bool,
     pub fov: f64,
@@ -129,7 +129,9 @@ impl State {
         } else {
             ViewOrigin::default()
         };
-        let view = origin.update(epoch, actor, c.zoom, None, c.street, c.fov, c.aspect, c.dt)?;
+        let mut steps=c.view_time.steps();
+        let mut view=origin.update(epoch,actor,c.zoom,None,c.street,c.fov,c.aspect,steps.next().expect("one real view sample"))?;
+        for dt in steps{view=origin.update(epoch,actor,c.zoom,None,c.street,c.fov,c.aspect,dt)?;}
         let wanted = c.detail && c.amount > 0.01;
         let mut pending = false;
         let recipe = if wanted {

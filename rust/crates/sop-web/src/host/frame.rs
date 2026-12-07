@@ -3,20 +3,58 @@
 use anyhow::{Result,ensure};
 use sop_core::driving::Controls;
 pub(crate) const DT:f64=1./60.;
+/// Existing real-frame FX consumer admits <=.05s. Preserve every elapsed
+/// nominal slice, including a bounded variable RAF frame, without a new clock.
+pub(crate) fn nominal_deltas(real:f64)->impl Iterator<Item=f64>{
+    let count=(real/DT).ceil().max(1.)as usize;
+    std::iter::repeat_n(real/count as f64,count)
+}
 #[derive(Clone,Copy)]
 struct Pending{input:Controls,real_dt:f64,scale:f64,before:u64,due:u64,serial:u64,planned:bool,bus:Controls,stage:u8}
 #[derive(Clone,Copy,Default,serde::Serialize)]
 pub(crate) struct Receipt{
     pub serial:u64,pub completed:u64,pub complete:bool,pub mode:&'static str,
     pub real_dt:f64,pub scale:f64,pub world_before:u64,pub world_due:u64,
-    pub world_accepted:u64,pub world_remaining:u64,pub remainder:f64,
+    pub world_accepted:u64,pub world_remaining:u64,pub world_discarded:u64,pub remainder:f64,
+}
+/// Accepted world animation and unscaled frame/view time remain distinct.
+#[derive(Clone,Copy,Default)]
+pub(crate) struct Presentation{pub world:f64,pub controlled:f64,pub view:ViewTime}
+#[derive(Clone,Copy,Default,PartialEq,Eq)]
+pub(crate) struct BodyOwner{pub epoch:u64,pub id:Option<u64>,pub role:u8,pub original:bool}
+#[derive(Clone,Copy,Default)]
+pub(crate) struct ViewTime{pub seconds:f64}
+impl ViewTime{
+    /// Drain genuine deferred real time in the existing <=8 nominal-frame
+    /// window. No time is clamped/discarded and no extra picture is submitted.
+    pub fn steps(self)->impl Iterator<Item=f64>{
+        let count=(self.seconds/(8.*DT)).ceil().max(1.)as usize;
+        std::iter::repeat_n(self.seconds/count as f64,count)
+    }
 }
 #[derive(Default)]
-pub(crate) struct State{pending:Option<Pending>,serial:u64,completed:u64,last:Receipt,presentation:f64}
+pub(crate) struct State{pending:Option<Pending>,serial:u64,completed:u64,last:Receipt,presentation:Presentation,body_owner:Option<BodyOwner>}
 pub(crate) const CPU_BYTES:usize=std::mem::size_of::<State>();
 impl State{
-    pub fn defer_presentation(&mut self,dt:f64){self.presentation+=dt;}
-    pub fn take_presentation(&mut self)->f64{std::mem::take(&mut self.presentation)}
+    pub fn accept_world(&mut self,owner:BodyOwner,dt:f64){
+        if self.body_owner!=Some(owner){self.presentation.controlled=0.;self.body_owner=Some(owner);}
+        self.presentation.world+=dt;self.presentation.controlled+=dt;
+    }
+    pub fn defer_view(&mut self,real:f64){self.presentation.view.seconds+=real;}
+    pub fn take_presentation(&mut self,owner:BodyOwner)->Presentation{
+        if self.body_owner!=Some(owner){self.presentation.controlled=0.;}
+        std::mem::take(&mut self.presentation)
+    }
+    #[cfg(test)]
+    pub fn defer_presentation(&mut self,world:f64,real:f64){self.accept_world(BodyOwner::default(),world);self.defer_view(real);}
+    /// A cancelled pending frame owes only its already accepted portion. The
+    /// exact world counter stays authoritative; unaccepted debt is discarded.
+    pub fn interrupted(&self,world:u64)->Presentation{
+        let Some(p)=self.pending.filter(|p|p.planned&&p.due>0)else{return Presentation::default()};
+        let accepted=world.checked_sub(p.before).expect("accepted world interruption");
+        Presentation{world:accepted as f64*DT,controlled:0.,view:ViewTime{seconds:p.real_dt*accepted as f64/p.due as f64}}
+    }
+    pub fn reset(&mut self){self.discard();self.presentation=Presentation::default();self.body_owner=None;}
     pub fn pending(&self)->bool{self.pending.is_some()}
     pub fn completed(&self)->u64{self.completed}
     pub fn receipt(&self)->Receipt{self.last}
@@ -29,7 +67,7 @@ impl State{
         if let Some(p)=self.pending{
             let accepted=world.checked_sub(p.before).expect("monotonic accepted world counter");
             self.last=Receipt{serial:p.serial,completed:self.completed,complete:false,mode:if p.planned{"world"}else{"preparing"},real_dt:p.real_dt,scale:p.scale,
-                world_before:p.before,world_due:p.due,world_accepted:accepted,world_remaining:p.due.checked_sub(accepted).expect("accepted world ticks exceed retained frame"),remainder};
+                world_before:p.before,world_due:p.due,world_accepted:accepted,world_remaining:p.due.checked_sub(accepted).expect("accepted world ticks exceed retained frame"),world_discarded:0,remainder};
         }
     }
     pub fn planned(&self)->bool{self.pending.is_some_and(|p|p.planned)}
@@ -79,7 +117,7 @@ impl State{
     /// Existing explicit pause/load/transition/recovery boundaries discard only
     /// unaccepted scheduling debt. A Source owner's own continuation survives
     /// under its existing epoch/event rules; no old time catches up on resume.
-    pub fn discard(&mut self){self.pending=None;self.presentation=0.;self.last.complete=false;self.last.mode="discarded";self.last.world_remaining=0;self.last.remainder=0.;}
+    pub fn discard(&mut self){if self.pending.is_some(){self.last.world_discarded=self.last.world_remaining;}self.pending=None;self.last.complete=false;self.last.mode="discarded";self.last.world_remaining=0;self.last.remainder=0.;}
 }
 
 #[cfg(test)]
@@ -122,12 +160,12 @@ mod tests{
         }
         // Completed nominal frames can share one paid picture/Flight window.
         // If a later frame holds, their visual time is retained until publication.
-        s.defer_presentation(DT*6.);s.defer_presentation(DT*12.);
+        s.defer_presentation(DT*6.,DT);s.defer_presentation(DT*12.,DT);
         assert_eq!((watch,board),(1,1));let mut accumulator=DT*12.37;s.plan(12.,accumulator)?;
         assert!(s.planned());let mut world=24;while accumulator+1e-12>=DT{world+=1;accumulator=(accumulator-DT).max(0.);}
         s.finish(world,accumulator)?;assert_eq!(s.completed(),1);assert_eq!(s.receipt().world_accepted,12);
-        s.defer_presentation(DT*12.);assert!((s.take_presentation()-DT*30.).abs()<1e-12);assert_eq!(s.take_presentation(),0.);
-        s.defer_presentation(DT);s.discard();assert_eq!(s.take_presentation(),0.);Ok(())
+        s.defer_presentation(DT*12.,DT);let shown=s.take_presentation(BodyOwner::default());assert!((shown.world-DT*30.).abs()<1e-12);assert!((shown.view.steps().sum::<f64>()-DT*3.).abs()<1e-12);assert_eq!(s.take_presentation(BodyOwner::default()).world,0.);
+        s.defer_presentation(DT,DT);s.reset();assert_eq!(s.take_presentation(BodyOwner::default()).world,0.);Ok(())
     }
     #[test]
     fn actual_r185_partial_wait_and_pause_load_cancel_do_not_replay_or_ack_debt()->Result<()>{

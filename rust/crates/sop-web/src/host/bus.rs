@@ -9,7 +9,7 @@ impl WebGame{
   if source.arrival.is_some()||source.arrival_request.is_some(){return Ok(false);}
   let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
   let changed=source.traffic.as_mut().unwrap().bus_takeover(source.physics.as_mut().context("F same Scene")?,&self.mvp,self.traffic_assets.as_ref().context("F actual figures")?,self.van.as_ref().context("F actual road bank")?,&mut self.game,&ground,&self.gpu.as_ref().context("F actual Renderer")?.renderer,&mut self.session.progress,&mut self.session.random,scope)?;
-  if changed{self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.accumulator=0.;self.frame_control.discard();}
+  if changed{self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.interrupt_control_frame()?;}
   Ok(changed)
  }
  fn bus_scope(&mut self)->Result<crate::traffic::Scope>{
@@ -30,7 +30,7 @@ impl WebGame{
   let city=source.traffic.as_mut().unwrap();
   let physics=source.physics.as_mut().context("Bus same Scene")?;
   let changed=city.bus_interact(physics,&self.mvp,self.traffic_assets.as_ref().context("Bus actual figures")?,&mut self.game,&ground,&self.gpu.as_ref().context("Bus actual renderer")?.renderer,&mut self.session.progress,&mut self.session.random,scope)?;
-  if changed==Some(true){self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.accumulator=0.;self.frame_control.discard();}
+  if changed==Some(true){self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.interrupt_control_frame()?;}
   Ok(changed)
  }
  /// Board/watch/scale happen once per real frame, not once per accelerated step.

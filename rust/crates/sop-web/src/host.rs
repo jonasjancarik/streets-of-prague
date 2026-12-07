@@ -255,7 +255,8 @@ impl WebGame {
         self.configure(width, height).map_err(js_error)
     }
 
-    pub fn pause(&mut self, paused: bool) {
+    pub fn pause(&mut self, paused: bool)->Result<(),JsValue> {
+        self.interrupt_control_frame().map_err(js_error)?;
         // Resuming closes Settings; a focus/visibility hold keeps it open.
         if !paused && let Some(s) = self.settings.as_mut() {
             s.close();
@@ -265,7 +266,6 @@ impl WebGame {
             let _ = d.map.action(crate::directions::Action::Close);
         }
         self.game.paused = paused;
-        self.accumulator = 0.;self.frame_control.discard();
         self.audio.clear();
         self.haptic_impact = 0.;
         self.horn_gameplay.release();
@@ -273,7 +273,7 @@ impl WebGame {
         self.jump_pending = false;
         self.touch = Default::default();
         // Native pause/focus transitions release the held horn.
-        self.horn(false);
+        self.horn(false);Ok(())
     }
 
     /// Browser device sampling is an adapter; the native host uses this same
@@ -1070,7 +1070,7 @@ impl WebGame {
         // The ribbon/indicator kits died with that renderer; the CPU Satnav,
         // route values, map and blink phase stay (recovery is not a scene).
         if let Some(d)=self.directions.as_deref_mut(){d.graphics_lost();}
-        self.accumulator = 0.;self.frame_control.discard();
+        self.interrupt_control_frame().map_err(js_error)?;
         if let Some(source)=self.source.as_mut(){source.reset_render();source.begin_actor_recovery().map_err(js_error)?;}
         let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
         let cold=crate::gpu::Cold::new(self.source.is_some(),self.image_quality,self.source.as_ref().map(|s|&s.cache),self.shadow_quality,self.backend=="webgl2").map_err(js_error)?;
@@ -1207,7 +1207,7 @@ impl WebGame {
             x.foot_heading=self.game.walker.h-x.head_heading;
             x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};
         }
-        self.accumulator = 0.;self.frame_control.discard();
+        self.accumulator = 0.;self.frame_control.reset();
         self.pad.focus_lost();
         self.haptic_impact = 0.;
         self.horn_gameplay.release();
@@ -1794,6 +1794,21 @@ impl WebGame {
             .resize(width, height)
     }
 
+    fn body_presentation_owner(&self)->frame::BodyOwner{
+        let owner=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref());
+        let riding=self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.buses.as_ref()).filter(|b|b.active()).and_then(|b|b.owner.ride.vehicle);
+        frame::BodyOwner{epoch:owner.map_or(0,|o|o.epoch),id:owner.and_then(|o|o.player.city_id()).or(riding).map(|id|id.encoded()),role:if self.game.driving{1}else if riding.is_some(){2}else{0},original:owner.is_none_or(|o|o.player.original_present())}
+    }
+    fn complete_weather_frame(&mut self,world:f64,real:f64)->Result<()>{
+        self.session.weather_tail(world,real)?;
+        if self.materials&&let Some(source)=self.source.as_mut(){for dt in frame::nominal_deltas(real){source.weather.advance(dt)?;}}
+        Ok(())
+    }
+    fn interrupt_control_frame(&mut self)->Result<()>{
+        let owed=self.frame_control.interrupted(self.steps);
+        if owed.world>0.{self.complete_weather_frame(owed.world,owed.view.seconds)?;self.frame_control.defer_view(owed.view.seconds);}
+        self.frame_control.discard();self.accumulator=0.;Ok(())
+    }
     #[allow(clippy::too_many_arguments,reason="Existing ordinary frame controls plus bounded nominal batching")]
     fn frame_batch(&mut self,dt:f64,throttle:f64,steer:f64,brake:bool,run:bool,strafe:bool,count:u32)->Result<(),JsValue>{
         self.frame_control.begin_call(self.steps,self.accumulator);
@@ -2030,9 +2045,9 @@ impl WebGame {
                 if self.game.driving && self.game.last_impact.is_finite() {
                     self.haptic_impact = self.haptic_impact.max(self.game.last_impact);
                 }
-                // Clock, then the one Weather step (native tail order), wallet.
+                // Exact accepted world Clock/wallet tick. Weather has the same
+                // completed nominal-frame tail as Source, with separate real dt.
                 self.session.advance(1. / 60.)?;
-                if self.materials&&let Some(source)=self.source.as_mut(){source.weather.advance(1./60.)?;}
                 if let Some(source)=self.source.as_mut()&&let Some(city)=source.traffic.as_mut(){city.finish_tail(&source.index)?;}
                 // Source late honk/scareAhead: after this exact completed
                 // contacts/Population tail, never on a held/retried prefix.
@@ -2051,34 +2066,41 @@ impl WebGame {
                 }
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;
+                let owner=self.body_presentation_owner();self.frame_control.accept_world(owner,frame::DT);
             }
-            if self.accumulator+1e-12<frame::DT{self.frame_control.finish(self.steps,self.accumulator)?;}
+            if self.accumulator+1e-12<frame::DT{
+                self.frame_control.end_call(self.steps,self.accumulator);
+                let completed=self.frame_control.receipt();
+                // Source weather.update(world delta, Clock, real frame delta)
+                // follows this entire completed frame, never a partial hold.
+                self.complete_weather_frame(completed.world_accepted as f64/60.,completed.real_dt)?;
+                self.frame_control.finish(self.steps,self.accumulator)?;
+            }
         }else{
             self.frame_control.idle(if self.game.paused{"paused"}else{"metro"},if self.game.paused{0.}else{dt},self.steps,self.accumulator)?;
         }
         if self.frame_control.pending()||self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){return Ok(());}
         if !self.game.paused{self.finish_bus_frame()?;}
-        let elapsed=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
-            self.frame_control.receipt().world_accepted as f64/60.
-        }else{dt};
-        self.frame_control.defer_presentation(elapsed);
+        self.frame_control.defer_view(self.frame_control.receipt().real_dt);
         if !present{return Ok(());}
         // The one-submission window recurring ribbon/indicator writes are paid for.
         let directions_window=self.source.as_ref().is_some_and(|s|s.actor_frame_open());
         let post=self.post_settings();
         let weather_detail=self.settings.as_ref().is_none_or(crate::settings::Settings::weather_detail);
         let input=Self::source_input(&self.session,&self.game);
+        let body_presentation_owner=self.body_presentation_owner();
         let (ground,mut owner,mut weather,mut city,volume_sources,mut metro,recovery_hud)=if let Some(source)=self.source.as_mut(){
             (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref(),source.metro.as_deref_mut(),Some((&mut source.recovery_rows,&source.recovery)))
         }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None,None,None)};
         if let Some(owner)=owner.as_deref_mut()
             &&let Some(city)=city.as_deref_mut()
             &&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
-        let presentation_dt=self.frame_control.take_presentation();
+        let presentation=self.frame_control.take_presentation(body_presentation_owner);
+        let presentation_dt=presentation.world;let view_time=presentation.view;
         if let Some(owner)=owner.as_deref_mut(){
-            owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
+            owner.player.advance_presentation(&mut self.game,presentation.controlled).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
         }
-        let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation_dt)}else{self.game.advance_presentation(presentation_dt)};
+        let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation.controlled)}else{self.game.advance_presentation(presentation.controlled)};
         let mut extra_doors=[None;2];let mut door_count=0;
         if let Some(owner)=owner.as_mut(){
             if let Some(city)=city.as_deref_mut(){
@@ -2206,17 +2228,16 @@ impl WebGame {
             // Source minimap.update(..., satnav.drawn(), satnav.target): the
             // goal dot and the same retained route values as the road ribbon.
             let target=self.directions.as_deref().and_then(|d|d.satnav.target());
-            map.update(presentation_dt, show, sop_app::minimap::Actor { x, y, h }, self.pixel_ratio, target, streets.cache, streets.coverage);
+            for dt in view_time.steps(){map.update(dt, show, sop_app::minimap::Actor { x, y, h }, self.pixel_ratio, target, streets.cache, streets.coverage);}
             if self.minimap_capable && !immersive {
                 let route=self.directions.as_deref().and_then(|d|map.sampled_actor().and_then(|a|d.minimap_route([a.x,a.y])));
                 let job=self.directions.as_deref().is_some_and(|d|d.job());
                 map.draw(&mut gpu.renderer, gpu.config.width, gpu.config.height, route, job);
             }
         }
-        let camera = self.game.camera(
-            &ground,
-            presentation_dt,
-        );
+        let mut view_steps=view_time.steps();
+        let mut camera=self.game.camera(&ground,view_steps.next().expect("one real view sample"));
+        for dt in view_steps{camera=self.game.camera(&ground,dt);}
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
         // Source main.ts first-person lens on foot: the stored Field of view and
         // Walking camera through the shared eye; a headset keeps its own eyes.
@@ -2226,19 +2247,19 @@ impl WebGame {
         } else {
             let (fov, motion) = self.settings.as_ref().map_or((sop_app::persistence::preferences::FirstPersonPrefs::default().fov, true), |s| (s.first_person().fov, s.walking_motion()));
             let aspect = f64::from(gpu.config.width) / f64::from(gpu.config.height.max(1));
-            match self.eye.frame(&self.game, &ground, presentation_dt, aspect, fov, motion,bus_riding) {
-                Ok(Some(eye)) => eye,
-                Ok(None) => camera,
-                // Native keeps the previous frame's camera while a probe tile loads.
-                Err(_) => self.last_camera.unwrap_or(camera),
-            }
+            let mut lens=camera;
+            for dt in view_time.steps(){lens=match self.eye.frame(&self.game,&ground,dt,aspect,fov,motion,bus_riding){
+                Ok(Some(eye))=>eye,Ok(None)=>camera,
+                // Missing support retains the existing accepted lens.
+                Err(_)=>self.last_camera.unwrap_or(camera),
+            };}lens
         };
         let camera=if bus_riding&&self.game.view==View::Third&&!immersive{
             let city=city.as_deref_mut().expect("actual Bus passenger City");let bus=city.buses.as_mut().expect("actual Bus owner");
             let id=bus.owner.ride.vehicle.context("same Bus camera lease")?;
             let v=city.runtime.traffic.vehicle(id).or_else(||owner.as_ref().and_then(|o|o.motion.vehicle(id))).context("same Bus camera body")?;
             let part=sop_core::trams::Part{x:v.car.x,y:v.car.y,angle:v.car.h};
-            match bus.follow.tram_frame(&mut self.game,&ground,part,v.car.speed(),self.last_camera,presentation_dt){Ok(camera)=>camera,Err(_)=>self.last_camera.unwrap_or(camera)}
+            let mut followed=camera;for dt in view_time.steps(){followed=match bus.follow.tram_frame(&mut self.game,&ground,part,v.car.speed(),Some(followed),dt){Ok(next)=>next,Err(_)=>self.last_camera.unwrap_or(camera)};}followed
         }else{camera};
         // Seated first person (native NativeCockpit): the shared in-cab eye at
         // the actual seat of the body drawn this frame, on that same body
@@ -2282,7 +2303,7 @@ impl WebGame {
             if let Some(owner)=owner.as_deref_mut(){
                 let assets=self.van.as_ref().context("same saved Van Source assets absent")?;
                 owner.picture_with_areas(assets,&self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night(),&mut classify)?;
-                if let Some(state)=self.detailed.as_mut(){state.update_with_areas(&self.mvp,&self.game,&ground,camera,presentation_dt,self.session.progress.clock.night(),Some((owner,assets)),&mut classify)?;}
+                if let Some(state)=self.detailed.as_mut(){state.update_with_areas(&self.mvp,&self.game,&ground,camera,presentation.controlled,self.session.progress.clock.night(),Some((owner,assets)),&mut classify)?;}
             }else if let Some(state)=self.detailed.as_mut(){state.update_with_areas(&self.mvp,&self.game,&ground,camera,presentation_dt,self.session.progress.clock.night(),None,&mut classify)?;}
         }
         let post_sky=self.materials.then(||input.sky(camera)).transpose()?;
@@ -2342,7 +2363,7 @@ impl WebGame {
             if !self.post_picture.accept(&self.game,&ground,crate::post::Owners{owner:owner.as_deref(),city:city.as_deref()},post,context)?{return Ok(());}
         }
         let mist_candidate=if let Some(mist)=self.mist.as_mut(){
-            let context=crate::mist::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),dt:presentation_dt,zoom:self.overhead_zoom.factor(),street:input.street,fov:camera.fov,aspect:gpu.config.width as f64/gpu.config.height as f64,time:weather.as_deref().context("mist shared visual clock")?.time,amount:input.weather.mist,detail:weather_detail};
+            let context=crate::mist::Context{epoch:owner.as_deref().map_or(0,|o|o.epoch),view_time,zoom:self.overhead_zoom.factor(),street:input.street,fov:camera.fov,aspect:gpu.config.width as f64/gpu.config.height as f64,time:weather.as_deref().context("mist shared visual clock")?.time,amount:input.weather.mist,detail:weather_detail};
             Some(mist.candidate(&self.game,&ground,&self.mvp.world.index,context)?)
         }else{None};
         if let Some(spray)=self.spray.as_mut(){
