@@ -24,6 +24,12 @@ export function usableWalk(s,goal,endpointGap=10,goalLevel=null){
   assert(Math.abs(actualGap-w.gap)<1e-6,'walking endpoint summary names another gap');
   return w;
 }
+// The final goal can lie beside a long genuine Source detour. Batch only on
+// the current straight segment; corners/arrival keep single-step steering.
+export function walkingCruiseSteps(s,point){
+  const p=s.game.walker,d=Math.hypot(point[0]-p.x,point[1]-p.y),turn=wrap(Math.atan2(point[1]-p.y,point[0]-p.x)-p.h);
+  return Number.isFinite(d)&&Number.isFinite(turn)&&d>=3&&Math.abs(turn)<.08?6:1;
+}
 export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null,interrupted=()=>null,waypointRadius=.2,pace='walk'}){
   assert(Number.isFinite(waypointRadius)&&waypointRadius>=.2&&waypointRadius<=1,'bounded ordinary intermediate-node steering radius');
   assert(['walk','run'].includes(pace),'ordinary walking or running controls required');
@@ -70,7 +76,7 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       if(d<(index+1<way.points.length?waypointRadius:.2)){index++;best=Infinity;stalled=0;obstructionTried=false;if(index===way.points.length)await advance({},1);continue;}
       const p=s.game.walker,dx=point[0]-p.x,dy=point[1]-p.y;
       await call({op:'orbit',yaw:wrap(Math.atan2(dy,dx)-p.h),pitch:0});
-      const count=d<3||distance(s,goal)<20?1:6;
+      const count=walkingCruiseSteps(s,point);
       await advance(pace==='run'?{throttle:1,run:true}:{throttle:d<1?.4:.8,run:d>3&&distance(s,goal)>14},count);
       if(d<best-.05){best=d;stalled=0;}else stalled+=count;
       if(onObstruction&&!obstructionTried&&stalled>=90){
@@ -89,6 +95,10 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
 export async function selfTest(){
   const s={game:{walker:{x:0,y:0,h:0},walker_support:{level:0}},navigation:{revision:1},walk_route:{state:'ready',profile:'native_known_foot',revision:1,from:{x:0,y:0,level:0},goal:{x:50,y:0,level:null},start_access:true,start_gap:2,reached:true,nearest_path:false,gap:0,length:48,points:[[2,0],[50,0]],stations:[0,48]}};
   assert.equal(usableWalk(s,[50,0]),s.walk_route);
+  assert.equal(walkingCruiseSteps(s,[25,0]),6);
+  assert.equal(walkingCruiseSteps(s,[2,0]),1);
+  assert.equal(walkingCruiseSteps(s,[0,25]),1);
+  assert.equal(walkingCruiseSteps({...s,game:{...s.game,walker:{...s.game.walker,h:NaN}}},[25,0]),1);
   const authored=structuredClone(s);authored.walk_route.goal.level=-1;assert.equal(usableWalk(authored,[50,0],10,-1),authored.walk_route);
   assert.throws(()=>usableWalk(authored,[50,0]));
   const nearest=structuredClone(s);nearest.walk_route={...nearest.walk_route,reached:false,nearest_path:true,gap:9,length:39,points:[[2,0],[41,0]],stations:[0,39]};assert.equal(usableWalk(nearest,[50,0]),nearest.walk_route);

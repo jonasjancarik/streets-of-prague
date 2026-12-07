@@ -133,6 +133,8 @@ function pavementDeparture(s,before){
  return {kind:'actual-natural-pavement-departure',id:structuredClone(d.last),departed:d.departed};
 }
 export async function selfTest(){
+ const long={walkLength:61.219,id:'forward'},short={walkLength:25,id:'reverse'},tie={walkLength:25,id:'later'};
+ assert.equal(shortestParkedApproach([long,short,tie]),short);assert.equal(shortestParkedApproach([]),undefined);assert.throws(()=>shortestParkedApproach(Array(5).fill(long)));
  const profile=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles.find(p=>p.class==='sedan'&&p.variant?.id==='diesel');
  const id={slot:4,generation:1},m={kind:profile.class,owner:7,sequence:9,wheel_count:4,mass:profile.spec.mass,linear_velocity:[0,0,0],angular_velocity:[0,0,0],wheel_rotation:[1,2,3,4],wheel_steering:[0,0,0,0],suspension_length:[.2,.2,.2,.2],wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]};
  const s={game:{walker:{x:0,y:3},walker_support:{level:0}},physics:{epoch:7,scene:{steps:9},r2:{nearby_four_wheel:[{id,body_handle:[4,1],readback:m}],proxies:[]}},traffic:{state:{profiles:[{id,class:profile.class,variant:profile.variant,entry_geometry:profile.geometry}]},poses:[{id,class:profile.class,x:0,y:0,h:0,vx:0,vy:0,level:0,wheel_picture:{physical:false,external:m}}]}};
@@ -239,13 +241,19 @@ export async function observe(c,validator){
 }
 // The empty Source tile-car branch is deliberately separate from occupied theft.
 // Every target is a real accepted car; E uses the ordinary shared nearest selector.
+export function shortestParkedApproach(routes){
+ assert(routes.length<=4&&routes.every(r=>Number.isFinite(r.walkLength)&&r.walkLength>=0),'actual local parked candidate bound');
+ // The caller already qualified each genuine WalkingWay and egress. Stable
+ // ties preserve the established forward/reverse/Source ID ordering.
+ return routes.reduce((best,row)=>!best||row.walkLength<best.walkLength?row:best,undefined);
+}
 export async function observeParked(c,validator){
  const{call,step,mark,shot,ready,profile}=c;let s=await call({op:'status'});check(s);
  assert(s.parking?.live?.accepted>0&&!s.parking.error,'actual accepted Source parked cohort absent');
  const census=structuredClone(s.parking.live);mark('source-parked-accepted-census',s);
  for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);
  assert(speed(s)<.1);s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
- assert(!s.game.driving&&!s.game.boarding.play);const queries=[];let selected;
+ assert(!s.game.driving&&!s.game.boarding.play);const queries=[],approaches=[];
  const choices=(s.parking.live.nearby??[]).slice(0,4).flatMap(row=>{
   const source=sourceRoadProfile(row);if(!source||row.stopped_import||!row.entry_geometry||row.level!==s.game.walker_support.level||Math.hypot(row.vx,row.vy)>.1)return[];
   const egress=parkedEgress(s,row,parkedStreet(c.data,c.index,row));if(!egress.ready){queries.push({id:row.id,egress});return[];}
@@ -254,10 +262,11 @@ export async function observeParked(c,validator){
  for(const candidate of choices){
   const {row,goal}=candidate,q=await call({op:'walk_route',x:goal[0],y:goal[1]});
   queries.push({id:row.id,goal,egress:candidate.egress,state:q.walk_route?.state,length:q.walk_route?.length,gap:q.walk_route?.gap});
-  if(q.walk_route?.state==='ready'&&q.walk_route.gap<=1.5&&q.walk_route.length<=65){usableWalk(q,goal,1.5);selected=candidate;break;}
+  if(q.walk_route?.state==='ready'&&q.walk_route.gap<=1.5&&q.walk_route.length<=65){usableWalk(q,goal,1.5);approaches.push({...candidate,walkLength:q.walk_route.length});}
  }
+ const selected=shortestParkedApproach(approaches);
  assert(selected,'no real local accepted parked car has a finite body and ordinary walking route: '+JSON.stringify(queries));
- const{id}=selected.row;await walkSourceRoute(c,{goal:selected.goal,label:'ordinary-empty-source-tile-car',endpointGap:1.5,arrived:s=>Math.hypot(s.game.walker.x-selected.goal[0],s.game.walker.y-selected.goal[1])<.3,guard:check});
+ const{id}=selected.row;mark('source-parked-approach-selected',{...s,parked_approach:{id,goal:selected.goal,walk_length:selected.walkLength,egress:selected.egress,queries}});await walkSourceRoute(c,{goal:selected.goal,label:'ordinary-empty-source-tile-car',endpointGap:1.5,arrived:s=>Math.hypot(s.game.walker.x-selected.goal[0],s.game.walker.y-selected.goal[1])<.3,guard:check});
  s=await call({op:'status'});const node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,id));assert(node,'actual chosen parked body disappeared');
  roadState(s,node,selected.source);const body=structuredClone(node.body_handle),evictions=s.traffic_take.evictions,notice=structuredClone(s.police.runtime?.last_notice),money=s.progress.money;
  s=await call({op:'interact'});assert(same(s.player_vehicle.id,id)&&s.game.boarding.play?.phase==='walk','ordinary nearest E did not select the actual empty parked car');

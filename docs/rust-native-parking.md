@@ -391,3 +391,22 @@ controls away from a waypoint; turns, maneuvers and solved owned contacts stay a
 one step. All internal1/60 checks and the600s guard remain unchanged. CPU evidence
 and protocol tests do not qualify physical egress, visible behavior or speed;
 those require the next coherent qualified ordinary run.
+
+## R175 bounded walking setup
+
+The frozen parked approach followed a genuine61.219m WalkingWay but hit the
+unchanged120s observer wall bound after550 approach steps, while moving normally
+at2.90m/s and with physics ready. Its U-shaped route stays within20m of the
+final goal, so the former goal-distance condition unnecessarily forced one-step
+commands on the long straight segment. This is a setup/observer failure, not a
+proved collision obstruction. The failed receipt remains1796626673657-1104.
+
+The observer now queries all four already-admitted local choices and selects
+the shortest genuine WalkingWay, preserving egress/Source ordering for ties.
+Only aligned current segments at least3m from their waypoint use the existing
+six-step maximum; turns, near nodes and nonfinite headings stay single-step.
+Actual ordinary controls, all readiness/collision guards,120s/7200 bounds and
+natural clock/actors are unchanged. Existing marks record the selected actual
+ID/goal/length/egress and all four query outcomes before walking. CPU checks
+exercise the captured route and prior route/ownership/egress/pavement contracts;
+they do not qualify real traversal or performance. Device replay remains open.
