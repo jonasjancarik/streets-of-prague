@@ -56,7 +56,18 @@ export async function observeBus({call,step,mark,shot,recordWalkRoute,pauseResum
   const b=bus(s);assert(b.time.world_steps-world>b.time.real_frames-real,'ordinary Shift must advance all fixed world steps');assert(s.progress.clock>heldClock);assert.equal(s.progress.money,money-46);assert.equal(b.runtime.boardings,1);assert.equal(b.runtime.alightings,1);const l=b.runtime.last_landing;assert(l&&same(l.id,id)&&l.route===SOURCE_STOP.route&&l.halt===destination);currentLanding(s,l);assert(Math.hypot(l.exit[0]-l.point[0],l.exit[1]-l.point[1])<=60+1e-8);assert(s.ground_ready&&!s.blocked&&!s.game.driving);assert(!b.runtime.actors.find(a=>same(a.id,id))?.hired);mark('actual-bus176-supported-arrival',s);await shot('bus176-arrival-eye','eye');await shot('bus176-arrival-top','overhead');
   return {completed:true,id,route:SOURCE_STOP.route,reference:'176',destination,waiting_real_ticks:wait,ride_real_ticks:ticks,expected_money:money-46,arrival:l.point,due,audio_output_qualified:false,all_map_services_qualified:false};
 }
-export function selfTest(){const id={slot:4,generation:2};const s={pause_menu:{scene_epoch:3},game:{driving:false,boarding:{play:null},walker:{x:1,y:2}},buses:{requested:true,ready:true,active:true,profile:'native_known_actual_complete_bus_feed',error:null,gpu_error:null,runtime:{epoch:3,vehicle:id,captions:{capacity:64,reserved:[]},actors:[{id,route:152,reference:'176',x:1,y:2,h:0,speed:0,along:1733,dwell:8,hired:true}]}}};assert.equal(passenger(s,id).reference,'176');assert.throws(()=>passenger(s,{slot:5,generation:2}));const wrong=structuredClone(s);wrong.buses.runtime.epoch++;assert.throws(()=>bus(wrong));const unseated=structuredClone(s);unseated.game.walker.x++;assert.throws(()=>passenger(unseated,id));}
+export function selfTest(){
+ const id={slot:4,generation:2};const s={pause_menu:{scene_epoch:3},game:{driving:false,boarding:{play:null},walker:{x:1,y:2}},buses:{requested:true,ready:true,active:true,profile:'native_known_actual_complete_bus_feed',error:null,gpu_error:null,runtime:{epoch:3,vehicle:id,captions:{capacity:64,reserved:[]},actors:[{id,route:152,reference:'176',x:1,y:2,h:0,speed:0,along:1733,dwell:8,hired:true}]}}};
+ assert.equal(passenger(s,id).reference,'176');assert.throws(()=>passenger(s,{slot:5,generation:2}));
+ const wrong=structuredClone(s);wrong.buses.runtime.epoch++;assert.throws(()=>bus(wrong));
+ const unseated=structuredClone(s);unseated.game.walker.x++;assert.throws(()=>passenger(unseated,id));
+ // R189 really boarded; Web omitted the actual Core Run.along field from
+ // status. Keep the shared Native/browser finite-field contract strict.
+ const omitted=structuredClone(s);delete omitted.buses.runtime.actors[0].along;assert.throws(()=>passenger(omitted,id));
+ const invalid=structuredClone(s);invalid.buses.runtime.actors[0].along=NaN;assert.throws(()=>passenger(invalid,id));
+ const union=structuredClone(s);union.buses.runtime.actors.push({...union.buses.runtime.actors[0],id:{slot:5,generation:2},hired:false});assert.equal(bus(union).runtime.actors.length,2);
+ delete union.buses.runtime.actors[1].along;assert.throws(()=>bus(union),'every scheduled actor must retain its actual route progress');
+}
 if(process.argv[1]?.endsWith('rust-bus-passenger-check.mjs')&&process.argv.includes('--self-test')){selfTest();console.log('Bus actual-owner/ordinary observer contracts passed (no game/device).');}
 
 export function landingSelfTest(){
