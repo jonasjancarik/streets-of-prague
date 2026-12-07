@@ -412,3 +412,41 @@ chunks. Insufficient credit and cancellation refuse before output construction
 without changing input words. Both cases pass. Native World lib/example and
 shared wasm32 World strict clippy pass. Full-city continuation, two-pass quality
 and real GPU/global residency acceptance remain separately required.
+
+
+### Native captured component staging: actual35_48
+
+The bounded authored-order continuation checked167 new tiles (38_25 through
+34_55), with3,601 previously checked rows explicitly reused, for3,768 inventory
+rows. It stopped at35_48 because component staging still selected Shared and
+its262,144-corner guard, even though final partition already used the explicit
+Native profile. This is inventory coverage, not full-city or device acceptance.
+
+All captured component callers now pass the same accepted work profile and
+cancellation predicate to staging. Shared/browser/historical staging keeps
+262,144 corners and640B/corner. Native Cache49 reuses the existing byte-derived
+762,600-corner envelope and the same allocation-free structural partition quote.
+The actual StageScope owners,192MiB child,384MiB worker,786,432 total corners,
+64MiB retained chunks and all append/output limits remain unchanged. No geometry,
+triangle order, attribute words, Chunk representation or physics producer changes.
+Cancellation and insufficient credit leave the stage counter/output untouched.
+
+Actual35_48 completes. The formerly blocked GroundOverlay has299,052 corners,
+381,300 vertex capacity,16,778,880B input,1,794,292B prior parts and57,887,536B
+partition scratch. Its caller holds23,316,585B outside that child. Terrain has
+92,553 corners, kerbs62,259, paint384 and final BridgeSlab9,873. Ground work is
+84,596,345; mask peak is3,139,952B. The distinct Collector finishes154,579 triangles
+and163,572 vertices with11,573,840B peak. Finished tile CPU quote is24,481,059B;
+the existing requested-allocation counter reports51,537,736B construction peak
+and21,439,294B retained, valid=true. This excludes preexisting borrowed owners
+and is not RSS. Source/index/input hashes are unchanged.
+
+The CPU tool reports122 supported clusters,25 Source-modeled-wall-absent
+clusters and8 missing house-art clusters, with0 missing street-art clusters.
+Those content gaps remain required separately. Frozen tool SHA is
+1c3cf55f50c84ad35b1106fccf49916bc69cf285ffe83ab6d51861defd8b4b7f.
+The BelowNormal child completed in0.9224088s while Main's Native correctness
+route was active: correctness timing only, not a clean performance result.
+Native World lib/example and shared Wasm World strict checks pass. The existing
+large-raw exact-partition and refusal/cancellation cases pass with staging;
+full-city continuation, two-pass quality and real GPU/global residency remain open.
