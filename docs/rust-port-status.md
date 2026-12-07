@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R194 admission fixes and shared tram catalogue
+
+Integrated5b959063b includes the complete next compatible batch. R193 freezes
+Nativefe79d692 (194.133s) and hostedWasm1519bd87 (94.690s). ActualHigh now clears
+roof/walk/E/cancel/remount/reverse/ordinary road driving and ownedTPV capture.
+The later Eye-settle progresses13ticks before genuine retirement invalidates
+support readiness but reports success. b73fcdcf9 now yields to the next existing
+synchronize, retaining the strict source/epoch guard. Native34.024s passes; this
+NativeApp propagation is code-reviewed/declaration-checked, not a claimed live pass.
+
+Manual54_60 replacement163556600B could not fit. Actual Mánes upload invoice
+156603252B contains89494384B retained plus67108868B acknowledged staging. e3be9bed6
+retires only that completed staging, covers cold/replacement/current-union quotes
+and protects required quality claims. Actual asset/Cache CPU case passes1/.11s:
+all other captured bills retained, exact candidate fits1039852B spare after ACK;
+claim transfer/cancel/foreign generation/old-frame paths pass. Combined Native
+28.405/noPhysics13.929/Wasm26.742s declarations pass. Live all-tier fit stays open.
+
+Shared catalogue7d6be741d/6abef6f2e preserves one route algorithm and all37/442.
+Native actual consumer uses same-Cache immutable leases; browser has explicit
+on-demand preparation only, no tram runtime/boarding/model-ready claim. Actual
+parity/ownership/escaped-Line/refusal/cancel/joint-phase case passes1/.26s; exact
+retained2934374B and historical current+candidate joint head24767027B. Two32MiB
+Graphs retain independent271noon fleets. This invoice replay is not a secondScene
+or device acceptance claim; full browser tram movement/GL2/boarding remains required.
+
+R193 browser208.132s recovery had only67447376B legal shape slack but needed
+125649577B beyond174257303B Cache head. Its generic stopped-shape error hid this
+real shortfall. Guarded unchanged canonical decode now quotes234657838B cold
+instead of299906880B, retaining the historical256MiB general category. Actual
+new-entry atlas1PASS1.32s/full-material1PASS4.01s peak195049450B+4194304B metadata
+fits; borrowed60400535B stays below legal unused shapes, full152124960B Scene
+is restored before128202800B pixels escape; checked follow-on CPUhead11488709B.
+Actual payload/layout/reader guard runs before cold IO/decode. Wasm49.912s passes.
+All shapes/content/stopped checks stay intact; failed receipts remain unchanged.
+
+Main runs only the two newly affected Native metadata gates, reuses final Wasm
+and focused CPU proof, then builds one production pair. Existing lifecycle/F11/
+176/owned-load scenarios qualify actual behavior; correctness remains separate
+from FPS and every remaining native/browser/platform feature stays required.
+
 ## R193 complete compact witnesses, frame time and cancellation
 
 Integrated15a88fbb1 includes Inspector real-frame pictures, complete compact

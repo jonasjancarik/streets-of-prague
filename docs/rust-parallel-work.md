@@ -515,6 +515,14 @@ affected local checks before handoff; avoid a new branch/worktree/target per tas
 
 ## Previous critical path, R145
 
+## Current integrated batch, R194
+
+All four complete admission/catalogue slices are integrated. Main checks the two
+affected Native targets once, reuses final Wasm/CPU proofs and builds one pair.
+World owner covers support/actor lifecycles, quality owner covers required page
+GPU transactions, gameplay owner covers material recovery/176/shared tram follow-on.
+No feature cuts, new worktrees or per-helper unit graphs; devices stay serialized.
+
 ## Current integrated batch, R193
 
 Main owns one combined Native/Wasm production pair and serialized devices.
