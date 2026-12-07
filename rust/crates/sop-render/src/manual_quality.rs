@@ -8,7 +8,7 @@ use std::mem::size_of;
 
 /// Installed post uniforms/noise and river-owner attachments/camera only.
 /// Per-extent bloom/AO/wet-mirror targets stay exclusively in TargetQuote;
-/// mapped-water's independent river sink stays in its existing family carve.
+/// mapped-water's independent river sink stays with its unchanged family owner.
 pub fn auxiliary_quote(samples:u32,post:bool,ambient:bool,river:bool)->Result<usize>{
     ensure!(!ambient||post,"ambient owner needs actual post");
     Ok(usize::try_from(if post{crate::source_post::GLOW_GPU_BYTES+if ambient{crate::source_post::AMBIENT_GPU_BYTES}else{0}}else{0}

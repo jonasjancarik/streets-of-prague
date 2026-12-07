@@ -786,6 +786,7 @@ impl<S: Storage> Settings<S> {
                 sop_app::settings::Page::Materials => "Materials",
                 sop_app::settings::Page::Roofs => "Roofs",
                 sop_app::settings::Page::Population=>"Population",
+                sop_app::settings::Page::Quality=>"Quality",
             } },
             "graphics": self.graphics(),"shadow_pending":self.shadow_pending.is_some(),"ambient_pending":self.ambient_pending,"sharpness_pending":self.sharpness_pending,
             "population_entry":self.panel.population_entry_active(),

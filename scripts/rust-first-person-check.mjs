@@ -938,11 +938,7 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}
  const held=freeze(s),epoch=s.physics.epoch,draws=s.settings.graphics.population.random_draws;
  const custom=readSettings(profile,'graphicsCustom'),original=s.settings.graphics.stored.choice;
  const order=['ultra','high','medium','low','lowest','custom'],checked=[];
- const rows=Object.fromEntries(order.slice(0,5).map(t=>{
-  const row=sourceGraphics.match(new RegExp('^  '+t+': (\\{[^\\n]+\\}),?$', 'm'));
-  assert(row,'actual Source manual tier '+t);
-  return [t,JSON.parse(row[1].replace(/([a-zA-Z][a-zA-Z0-9]*):/g,'"$1":').replace(/'/g,'"'))];
- }));
+ const rows=manualQualitySourceRows(sourceGraphics);
  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
  s=await ui.ready('settings',(_,s)=>s.settings.page==='Graphics');
  assert(s.settings.graphics.whole_preset_ready,'complete Native manual owners unavailable at this ordinary station');
@@ -989,4 +985,13 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}
  if(mark)mark('manual-quality-complete',s);
  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
  return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,auto_qualified:false,device_qualified:true,performance_qualified:false};
+}
+
+export function manualQualitySourceRows(sourceGraphics){
+ assert(Buffer.byteLength(sourceGraphics)<=128*1024,"bounded actual Source graphics table");
+ return Object.fromEntries(['ultra','high','medium','low','lowest'].map(t=>{
+  const row=sourceGraphics.match(new RegExp('^  '+t+': (\\{[^\\n]+\\}),?$', 'm'));
+  assert(row,'actual Source manual tier '+t);
+  return [t,JSON.parse(row[1].replace(/([a-zA-Z][a-zA-Z0-9]*):/g,'"$1":').replace(/'/g,'"'))];
+ }));
 }

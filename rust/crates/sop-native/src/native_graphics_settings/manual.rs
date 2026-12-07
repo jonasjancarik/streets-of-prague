@@ -25,6 +25,23 @@ impl State {
     pub(crate) fn cancel(&mut self){if let Some(r)=&mut self.request{r.cancel=true;}}
 }
 impl App {
+    /// Only the ordinary physical HUD changes over the retained accepted world.
+    /// No support/camera/material refresh can publish an intermediate page.
+    pub(crate) fn refresh_manual_quality_hud(&mut self){
+        let panel=self.pointer_panel();
+        let settings=self.settings_panel.is_open().then(||self.settings_snapshot());
+        let pause=self.pause_snapshot();
+        self.sync_audio_state();
+        let Some(gpu)=&mut self.gpu else{return;};
+        let layout=if let Some(settings)=settings{
+            let rows=self.settings_panel.rows(settings);
+            gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()),gpu.config.width,gpu.config.height)
+        }else{
+            let rows=self.pause_menu.rows(pause);
+            gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()),gpu.config.width,gpu.config.height)
+        };
+        self.pointer.publish(panel,layout);
+    }
     pub(crate) fn manual_quality_status(&self)->serde_json::Value{
         let r=self.graphics_settings.manual.request.as_ref();
         serde_json::json!({"pending":r.is_some(),"requested":r.map(|r|r.prefs.choice),"rollback":r.is_some_and(|r|r.rollback),
@@ -207,9 +224,10 @@ impl App {
             &&gpu.auxiliary_credit.as_ref().is_some_and(|c|c.owns(&stream.cache)),"uncertain/current graphics ownership; accepted quality kept");
         let bill=gpu.renderer.manual_quality_invoice(q)?;
         let cpu=stream.cache.reserve_temporary_cpu(bill.cpu_bytes).context("complete manual Quality GPU preparation CPU credit")?;
-        let mut auxiliary=stream.cache.reserve_temporary_gpu(bill.auxiliary_gpu_bytes).context("manual Quality attachment/Queue overlap")?;
+        let mut auxiliary=stream.cache.reserve_temporary_gpu(bill.auxiliary_gpu_bytes).with_context(||format!("manual Quality attachment/Queue overlap: requested {}B, page+external {}B/{}B",bill.auxiliary_gpu_bytes,stream.cache.counts().gpu_bytes+stream.cache.counts().external_gpu_bytes,stream.cache.gpu_capacity()))?;
         let retained=usize::try_from(q.shadows.gpu_allowance_bytes())?;
-        let mut shadow=stream.cache.reserve_temporary_gpu(bill.shadow_gpu_bytes.max(retained.saturating_sub(stream.shadow_gpu.bytes()))).context("manual Quality old/candidate shadow maps")?;
+        let shadow_bytes=bill.shadow_gpu_bytes.max(retained.saturating_sub(stream.shadow_gpu.bytes()));
+        let mut shadow=stream.cache.reserve_temporary_gpu(shadow_bytes).with_context(||format!("manual Quality old/candidate shadow maps: requested {shadow_bytes}B, page+external {}B/{}B",stream.cache.counts().gpu_bytes+stream.cache.counts().external_gpu_bytes,stream.cache.gpu_capacity()))?;
         let mut target=crate::native_render_targets::Credit::reserve(&stream.cache,bill.attachments.target)?;
         let ready=match self.runtime.block_on(gpu.renderer.prepare_manual_quality(q,&stream.cache,&cpu,&auxiliary)){
             Ok(ready)=>ready,

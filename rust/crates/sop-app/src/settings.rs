@@ -9,7 +9,8 @@
 //! Pages: the main one (Source Controls rows, Minimap and the gates) and
 //! Graphics, Source's Display-tab graphics rows (Graphics, Custom's glow and
 //! AO, Wet streets, Water, Motion blur when driving), opened from its row.
-//! Its Graphics row opens admitted Source shadow chips; whole presets stay gated.
+//! Its Graphics row opens admitted Source shadow/surface chips. A host with the
+//! complete manual transaction also exposes levels on Left; Auto remains separate.
 use crate::persistence::graphics::{Choice, REFLECTIONS, Reflections, Tier, GROUND_FINE_CHIPS, VIEW_DISTANCE_CHIPS};
 use crate::persistence::preferences::{Lang, SourceView};
 use std::fmt::Write;

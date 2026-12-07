@@ -7825,6 +7825,11 @@ impl App {
         if self.scene_stop.pending_reset&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading&&let Err(error)=self.reset_game_when_ready(){self.scene_stop.pending_reset=false;tracing::warn!(%error,"deferred native reset refused");}
         if let Some(opened)=self.source_links.poll()&&self.controls_help.accepts_link(self.source_links.last_destination()){self.controls_help.report_link(opened);}
         self.poll_live_weather();
+        if self.manual_quality_pending(){
+            self.presentation_frame_ready=false;
+            self.refresh_manual_quality_hud();
+            return;
+        }
         // A normal support hold may return after computing a new camera but
         // before refreshing all retained draw packets. Keep the last presented
         // surface until this complete extraction reaches its publication point.
@@ -10936,7 +10941,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 // Early redraws can precede asynchronous map/model/light input
                 // preparation. No source packet is required before GPU readiness.
-                if self.gpu.is_none() || self.camera.is_none() || !self.presentation_frame_ready {
+                if self.gpu.is_none() || self.camera.is_none() || (!self.presentation_frame_ready&&!self.manual_quality_canvas_current()) {
                     return;
                 }
                 // Poll BEFORE this pending gate. A skipped draw submits no old
@@ -10944,12 +10949,14 @@ impl ApplicationHandler<Event> for App {
                 match self.gpu.as_ref().unwrap().renderer.poll_source_simple_people(){
                     Ok(true)=>{},Ok(false)=>{window.request_redraw();return;},Err(error)=>{self.fail(event_loop,format!("Source simple Queue: {error:#}"));return;}
                 }
+                let photo_life_size=self.render_life_size();
+                if !self.manual_quality_pending(){
                 let dimensions = self
                     .gpu
                     .as_ref()
                     .map(|g| (g.config.width, g.config.height))
                     .expect("checked GPU");
-                let photo_detail=self.render_detail();let photo_life_size=self.render_life_size();
+                let photo_detail=self.render_detail();
                 let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
                 let city_held=match self.population_picture_held(){Ok(held)=>held,Err(error)=>{self.fail(event_loop,format!("city accepted picture: {error:#}"));return;}};
                 if let Err(error) = Self::update_city_view(
@@ -11006,6 +11013,7 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
                 // Source car environment frame (strips on, street view, wet, snow).
                 self.refresh_car_environment();
+                }
                 if self.manual_quality_pending()&&!self.manual_quality_canvas_current(){return;}
                 let source_packet = if self.options.source_lighting&&!self.manual_quality_pending() {
                     let packet = if self.options.source_atmosphere {

@@ -90,6 +90,8 @@ mod tests {
                 (<crate::Renderer as visit::Visit>::STATIC_SLOTS + HEAP_PIPELINE_SLOTS)
                     * PIPELINE_RECIPE_CPU_BYTES
                     + pipeline::SCRATCH_BYTES
+                    + crate::shadow_quality::portable::OWNER_CPU_BYTES
+                    + std::mem::size_of::<wgpu::RenderPipeline>()
             );
         }
     }
