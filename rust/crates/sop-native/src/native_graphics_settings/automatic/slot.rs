@@ -5,7 +5,7 @@ pub(super) struct Slot<T> {
     // Drop actual result GPU owners before refunding the snapshot CPU receipt.
     pub value:Mutex<Option<T>>,
     pub cancel:AtomicBool,
-    _cpu:TemporaryCpu,
+    pub(super) _cpu:TemporaryCpu,
 }
 impl<T> Slot<T> {
     pub fn new(cpu:TemporaryCpu)->Self{Self{value:Mutex::new(None),cancel:AtomicBool::new(false),_cpu:cpu}}

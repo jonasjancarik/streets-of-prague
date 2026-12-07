@@ -952,7 +952,7 @@ impl Streaming {
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,"scene":p.key.scene,"capture":p.key.capture,
                 "old":p.key.replacement.old(),"next":p.key.replacement.next(),"render_spacing":p.key.spacing,"roof_clutter":p.key.roof_clutter,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
-                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"quoted_gpu_bytes":p.candidate.as_ref().map(|c|c.gpu_bytes),"worker_reservation_bytes":p.budget.bytes(),"worker_profile":format!("{:?}",p.budget)}))})
+                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"quoted_gpu_bytes":p.candidate.as_ref().and_then(|c|(c.gpu_bytes>0).then_some(c.gpu_bytes)),"worker_reservation_bytes":p.budget.bytes(),"worker_profile":format!("{:?}",p.budget)}))})
     }
 }
 
