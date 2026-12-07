@@ -727,7 +727,12 @@ pub(super) fn place(
         let t=[(w.b[0]-w.a[0])/w.length,(w.b[1]-w.a[1])/w.length];
         RoofWall{nx:w.nx,nz:w.nz,a:w.a,t,from:w.from,length:w.length,top:w.top_y,bays:if w.rows.is_empty(){bays(f64::from(attrs[w.tris[0]*3][3]),w.length)}else{w.rows.len()}}
     }).collect::<Vec<_>>();
-    if osm.is_none(){super::roof_surface::prepare(&mut vertices,&mut attrs,codes,&hidden,&roof_walls,stats)?;}
+    if osm.is_none(){
+        // Source computes roof attributes before openPassages cuts them. The
+        // optional clutter keeps its existing separate cut-parent exclusions.
+        let mut roof_hidden=world.landmarks.parents();roof_hidden.sort_unstable();roof_hidden.dedup();
+        super::roof_surface::prepare(&mut vertices,&mut attrs,codes,&roof_hidden,&roof_walls,stats)?;
+    }
     let roof_room=stats.preparation_limit.checked_sub(stats.preparation_bound).context("roof clutter same shell remaining credit")?;
     let (roof,roof_stats)=if osm.is_some()||!world.render_roof_clutter{(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w),&vertices,codes,&roof_walls,&hidden,roof_room)?};
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;

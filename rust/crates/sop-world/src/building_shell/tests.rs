@@ -30,6 +30,55 @@ fn area(v: [Vertex; 3]) -> f64 {
         * 0.5
 }
 #[test]
+fn actual_praha_passage_roofs_publish_cut_geometry_with_both_quality_values(){
+    use crate::{tile_job::{TileBytes,physics_budget::WorkerBudget},tile_sources::TileSources,streaming::{Budget,Cache,TileId}};
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(public.join("data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());let id=TileId(51,62);
+    let build=|clutter|{let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap();ready(bytes.fetch_shell(&files,&index,Request::Requested));bytes.with_ground_work(crate::ground_work::Profile::NativeFullCityCache49).with_worker_budget(WorkerBudget::Generated).with_roof_clutter(clutter).build_r1(index.clone(),Some(sources.clone()),None,||false).unwrap()};
+    let mut cache=Cache::<crate::tile_job::PreparedTile>::new(Budget{tiles:49,jobs:1,cpu_bytes:2*1024*1024*1024,gpu_bytes:1024*1024*1024}).unwrap();
+    cache.reconcile([crate::streaming::Demand{tile:id,priority:0,required:false,cpu_required:true,gpu_requested:false}]).unwrap();let ticket=cache.requests().into_iter().next().unwrap();
+    {let _permit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();let on=build(true);let bytes=on.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((on,bytes))));}
+    let before=cache.counts().cpu_bytes;let candidate_permit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();let off=build(false);assert!(off.cpu_budget_bytes<=candidate_permit.bytes());
+    let on=cache.resident(id).unwrap().payload.as_ref().unwrap();
+    let receipt=off.shell.as_ref().unwrap().as_ref().unwrap();let passages=off.world.passages.prepared.as_ref().unwrap();
+    let owners=receipt.passage_roof_parents(passages).unwrap();
+    assert_eq!(owners.len(),8);assert_eq!(receipt.stats.unprepared_roof_parents,0);assert_eq!(on.shell.as_ref().unwrap().as_ref().unwrap().stats.unprepared_roof_parents,0);
+    assert!(on.physics.as_ref().unwrap().as_ref().unwrap().same_geometry(off.physics.as_ref().unwrap().as_ref().unwrap()));
+    assert_eq!(on.world.passages.prepared.as_ref().unwrap().artifact(),passages.artifact());
+    assert!(receipt.stats.worker_phase_bound<=WorkerBudget::Generated.bytes());
+    let raw=crate::unpack(&ready(files.read("tiles/51_62.ipr.bin.gz")).unwrap()).unwrap();
+    let inputs=ready(Inputs::fetch(&files,&index,id)).unwrap();
+    let tile=&off.world.tiles[0].metadata;
+    let mut baseline=Mesh::ipr(&raw,[tile.r#box[0],tile.r#box[1]],tile.ipr.as_ref().unwrap()).unwrap();
+    let mut stats=Stats{preparation_bound:preparation_bound(&inputs,&raw).unwrap(),preparation_limit:crate::facade_route::MAX_PREPARATION_BYTES,..Default::default()};
+    // Independent existing Source cut consumer receives actual IPR roof
+    // attributes BEFORE cutting, matching tileWorker's ipr -> openPassages.
+    let (faces,attrs,parents,_,_,_,_)=placement::place(&off.world,&inputs,&raw,baseline.vertices.clone(),&mut stats,None).unwrap();
+    for &p in owners{let t=parents.partition_point(|v|*v<p);assert_eq!(parents[t],p);baseline.vertices[p as usize*3..p as usize*3+3].copy_from_slice(&faces[t*3..t*3+3]);}
+    let first=baseline.vertices.len();passages.apply_render(&mut baseline,0,None).unwrap();
+    let mut cursor=first;let mut expected=Vec::new();
+    for edit in &passages.edits{if owners.binary_search(&edit.parent).is_ok(){expected.extend(baseline.vertices[cursor..cursor+edit.vertices.len()].chunks_exact(3).map(|t|<[Vertex;3]>::try_from(t).unwrap()));}cursor+=edit.vertices.len();}
+    assert_eq!(expected.len(),receipt.stats.passage_roof_triangles);
+    let key=|v:[Vertex;3]|v.map(|p|p.position.map(f32::to_bits));
+    for triangle in &expected{
+        let matches=off.facade_chunks.iter().filter(|c|matches!(c.family,crate::facade_route::FacadeFamily::RoofSurface)).flat_map(|c|c.geometry.indices.chunks_exact(3).map(|i|i.iter().map(|i|c.geometry.vertices[*i as usize]).collect::<Vec<_>>())).filter(|v|key(v.as_slice().try_into().unwrap())==key(*triangle)).collect::<Vec<_>>();
+        assert_eq!(matches.len(),1,"exact passage roof must appear once in typed packet");
+        for (actual,source) in matches[0].iter().zip(triangle){assert_eq!(bytemuck::bytes_of(actual),bytemuck::bytes_of(source),"Source cut position/normal/color/UV changed");}
+        let coarse=off.chunks.iter().filter(|c|c.indices.chunks_exact(3).any(|t|key([c.vertices[t[0]as usize],c.vertices[t[1]as usize],c.vertices[t[2]as usize]])==key(*triangle))).collect::<Vec<_>>();
+        assert!(!coarse.is_empty());assert!(coarse.iter().all(|c|c.visibility.above_only&&c.visibility.street_only),"completed typed roof must hide only its actual coarse cut");
+    }
+    let foreign=crate::passages::Prepared::decode(&ready(files.read("tiles/49_62.passages.json.gz")).unwrap(),&index,TileId(49,62)).unwrap();
+    assert!(receipt.passage_roof_parents(&foreign).is_err());
+    let mut denied=Stats{preparation_limit:0,..Default::default()};let excluded=passages.edits.iter().map(|e|e.parent).collect::<Vec<_>>();
+    assert!(passage_roofs::Cuts::prepare(&off.world,&faces,&attrs,&parents,&excluded,&mut denied).is_err());
+    eprintln!("actual51_62 passage roofs parents={} triangles={} retained={} phase={} work={} physics={}",owners.len(),expected.len(),receipt.stats.bytes,receipt.stats.worker_phase_bound,receipt.stats.work,off.physics.as_ref().unwrap().as_ref().unwrap().retained_bytes());
+    drop(off);drop(candidate_permit);assert_eq!(cache.counts().cpu_bytes,before,"candidate cancellation retains current and refunds complete overlap");
+    {let _permit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();assert!(ready(TileBytes::fetch(&files,&index,id)).unwrap().build_r1(index.clone(),Some(sources),None,||true).is_err());}
+    assert_eq!(cache.counts().cpu_bytes,before,"cancelled candidate loan must refund");
+}
+#[test]
 fn actual_source_shell_keeps_complete_parent_area_and_fine_exclusion_transaction() {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));

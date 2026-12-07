@@ -9,6 +9,7 @@ pub(super) fn prepare(
     a: &[[f32; 4]],
     work: &mut u64,
     field: Option<&crate::sky_view::Field>,
+    extra:Option<(&[Vertex],&[[f32;4]])>,
 ) -> Result<Vec<f32>> {
     let tile = &world.tiles[0];
     let b = tile.metadata.r#box;
@@ -27,8 +28,11 @@ pub(super) fn prepare(
         }
     };
     let terrain = |x: f64, y: f64| tile.grid.sample(x - b[0], y - b[1]);
+    let (extra_v,extra_a)=extra.unwrap_or((&[],&[]));
+    ensure!(extra_v.len()==extra_a.len(),"passage roof sky attributes");
+    charge(work,(v.len()+extra_v.len())as u64)?;
     Ok(v.iter()
-        .zip(a)
+        .zip(a).chain(extra_v.iter().zip(extra_a))
         .map(|(p, a)| {
             if p.normal[1] > 0.5 {
                 return 1.;

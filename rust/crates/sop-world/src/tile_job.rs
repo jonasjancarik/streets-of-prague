@@ -989,7 +989,7 @@ impl TileBytes {
                 facades.as_ref().map_or(0,|f|f.retained_bytes()),facade_chunks.iter().map(|f|f.retained_bytes()).sum(),
                 facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),64*1024])?;
             ensure!(checked_bytes([live,p.render_preparation_bound(&world.mesh)?])?<=worker_bytes,"passage same actual worker envelope");
-            p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?).context("Source passage coherent visual publication")?;
+            p.apply_render(&mut world.mesh,passage_start.context("passage original IPR append location")?,shell.as_ref().ok().and_then(|s|s.as_deref())).context("Source passage coherent visual publication")?;
         }
         let sign_walls=if self.signs.is_some(){
             let live=checked_bytes([metadata_budget,world.retained_bytes()?,navigation_bytes,parking_bytes,sound_bytes,render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes),captured_ipr.as_ref().map_or(0,|b|b.capacity()),self.signs.as_ref().and_then(|s|s.as_ref().ok()).map_or(0,|s|s.retained_bytes()),64*1024])?;

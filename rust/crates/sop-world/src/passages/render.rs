@@ -15,7 +15,7 @@ impl Prepared {
         }}Ok(())
     }
     pub(crate) fn render_bound(&self)->usize{
-        (self.edits.iter().map(|e|e.vertices.len()).sum::<usize>()+self.lining.as_ref().map_or(0,|l|(l.position.len()+l.portal_position.len())/3))*size_of::<Vertex>()+self.edits.len()*size_of::<VisibilityRange>()
+        (self.edits.iter().map(|e|e.vertices.len()).sum::<usize>()+self.lining.as_ref().map_or(0,|l|(l.position.len()+l.portal_position.len())/3))*size_of::<Vertex>()+2*self.edits.len()*size_of::<VisibilityRange>()
             +self.lining.as_ref().map_or(0,|l|(l.position.len()+l.portal_position.len())/9)*size_of::<MaterialRange>()+size_of::<VisibilityRange>()+size_of::<std::ops::Range<usize>>()
     }
     pub(crate) fn render_preparation_bound(&self,mesh:&Mesh)->Result<usize>{
@@ -25,20 +25,23 @@ impl Prepared {
             mesh.vertices.len()*size_of::<Vertex>(),mesh.visibility.len()*size_of::<VisibilityRange>(),
             mesh.materials.len()*size_of::<MaterialRange>(),mesh.double_sided.len()*size_of::<std::ops::Range<usize>>()])
     }
-    pub(crate) fn apply_render(&self,mesh:&mut Mesh,start:usize)->Result<()>{
+    pub(crate) fn apply_render(&self,mesh:&mut Mesh,start:usize,roof_owner:Option<&crate::building_shell::Receipt>)->Result<()>{
+        let roof_parents=roof_owner.map(|o|o.passage_roof_parents(self)).transpose()?.unwrap_or(&[]);
         ensure!(start+self.ipr_triangles*3<=mesh.vertices.len()&&self.render_bound()<=32*1024*1024,"passage original parent/render credit");
         let mut added=Mesh::default();added.vertices.try_reserve_exact(self.edits.iter().map(|e|e.vertices.len()).sum::<usize>()+self.lining.as_ref().map_or(0,|l|(l.position.len()+l.portal_position.len())/3))?;
         added.materials.try_reserve_exact(self.lining.as_ref().map_or(0,|l|(l.position.len()+l.portal_position.len())/9))?;
-        added.visibility.try_reserve_exact(1)?;added.double_sided.try_reserve_exact(1)?;
+        added.visibility.try_reserve_exact(self.edits.len()+1)?;added.double_sided.try_reserve_exact(1)?;
         let mut hides=Vec::with_capacity(self.edits.len());
         for e in &self.edits{
             let at=start+e.parent as usize*3;let old:[Vertex;3]=mesh.vertices[at..at+3].try_into()?;
             ensure!(!mesh.visibility.iter().any(|r|r.vertices.start<at+3&&r.vertices.end>at),"passage parent also owned by a fine replacement");
             hides.push(VisibilityRange{vertices:at..at+3,policy:Visibility{above_only:true,street_only:true,..Default::default()}});
+            let beginning=added.vertices.len();
             for v in &e.vertices{
                 let mix=|a:f32,b:f32,c:f32|(f64::from(a)+v[3]*(f64::from(b)-f64::from(a))+v[4]*(f64::from(c)-f64::from(a)))as f32;
                 added.vertices.push(Vertex{position:[v[0]as f32,v[2]as f32,-v[1]as f32],normal:std::array::from_fn(|k|mix(old[0].normal[k],old[1].normal[k],old[2].normal[k])),color:std::array::from_fn(|k|mix(old[0].color[k],old[1].color[k],old[2].color[k])),uv:std::array::from_fn(|k|mix(old[0].uv[k],old[1].uv[k],old[2].uv[k]))});
             }
+            if roof_parents.binary_search(&e.parent).is_ok()&&added.vertices.len()>beginning{added.visibility.push(VisibilityRange{vertices:beginning..added.vertices.len(),policy:Visibility{above_only:true,street_only:true,..Default::default()}});}
         }
         if let Some(l)=&self.lining{
             let beginning=added.vertices.len();
