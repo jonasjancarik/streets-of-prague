@@ -109,7 +109,7 @@ pub fn resolve(
     }
     let blocked = car
         .world_samples()
-        .any(|p| world.base_cell(p[0], p[1]) != 0);
+        .any(|p| sop_core::support::untracked_cell(world,p[0],p[1]).expect("preflighted Source stock cells") != 0);
     out.omitted = if blocked {
         Some("source_world_samples_blocked")
     } else if owned_at.is_some_and(|target| (car.x - target[0]).hypot(car.y - target[1]) < 5.) {
@@ -127,7 +127,9 @@ pub fn resolve(
                 needed = Some([x, y]);
                 anyhow::bail!("startup foot support unavailable");
             }
-            let cell = world.base_cell(x, y);
+            let Some(cell)=sop_core::support::untracked_cell(world,x,y)else{
+                needed=Some([x,y]);anyhow::bail!("startup foot support unavailable");
+            };
             if cell == 0 {
                 ensure!(
                     world.height(x, y).is_finite(),
@@ -151,7 +153,7 @@ pub fn resolve(
         Err(e) => return Err(e),
     };
     ensure!(
-        world.base_cell(foot[0], foot[1]) == 0,
+        sop_core::support::untracked_cell(world,foot[0],foot[1]) == Some(0),
         "Source startup foot search returned blocked fallback"
     );
     out.foot = Some(foot);
@@ -168,7 +170,7 @@ pub fn resolve(
     }
     let blocked = bike
         .world_samples()
-        .any(|p| world.base_cell(p[0], p[1]) != 0);
+        .any(|p| sop_core::support::untracked_cell(world,p[0],p[1]).expect("preflighted Source starter cells") != 0);
     out.bike = Some(pose);
     out.bike_omitted = if blocked {
         Some("source_world_samples_blocked")
@@ -200,7 +202,7 @@ fn stock_ready(car: &Car, world: &impl Ground, needed: &mut Option<[f64; 2]>) ->
         Ok(()) => {}
     }
     for p in car.world_samples() {
-        if !world.ready(p[0], p[1]) {
+        if sop_core::support::untracked_cell(world,p[0],p[1]).is_none() {
             *needed = Some(p);
             return Ok(false);
         }
@@ -211,3 +213,6 @@ fn stock_ready(car: &Car, world: &impl Ground, needed: &mut Option<[f64; 2]>) ->
     }
     Ok(true)
 }
+#[cfg(test)]
+#[path="startup_tests.rs"]
+mod tests;

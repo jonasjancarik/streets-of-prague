@@ -105,8 +105,8 @@ impl NativePlayerVehicle {
             let bytes:[u8;7]=paint.as_bytes().try_into().map_err(|_|Error::InvalidGame)?;
             if bytes[0]!=b'#'||!bytes[1..].iter().all(u8::is_ascii_hexdigit){return Err(Error::InvalidGame);}
             sop_core::play::native_car::readiness(&car,world,0.).map_err(|e|match e{sop_core::play::native_car::Error::Unready=>Error::Unready,_=>Error::InvalidGame})?;
-            let mut blocked=false;for p in car.world_samples(){if !world.ready(p[0],p[1]){return Err(Error::Unready);}blocked|=world.base_cell(p[0],p[1])!=0;}
-            let mut support=Support::default();support.place(world,car.x,car.y,0);
+            let mut blocked=false;for p in car.world_samples(){blocked|=sop_core::support::untracked_cell(world,p[0],p[1]).ok_or(Error::Unready)?!=0;}
+            let mut support=Support::default();support.track(world,car.x,car.y);
             if support.height.is_none_or(|h|!h.is_finite()){return Err(Error::Unready);}
             let absent=blocked||owned_at.is_some_and(|p|(car.x-p[0]).hypot(car.y-p[1])<5.);
             let pose=if absent{None}else{Some(sop_core::presentation::car_transform(&car,&support,world).map_err(|e|match e{sop_core::presentation::ExtractError::Unready=>Error::Unready,_=>Error::InvalidGame})?)};
@@ -125,7 +125,7 @@ impl NativePlayerVehicle {
             ||!car.four_wheel().is_some_and(|c|c.class==FourWheelClass::Hatch&&sop_core::traffic::CityVehicle::supported_player_four_wheel(&car)) {return Err(Error::InvalidGame);}
         sop_core::play::native_car::readiness(&car,world,0.).map_err(|e|match e{sop_core::play::native_car::Error::Unready=>Error::Unready,_=>Error::InvalidGame})?;
         let mut blocked=false;
-        for p in car.world_samples(){if !world.ready(p[0],p[1]){return Err(Error::Unready);}blocked|=world.base_cell(p[0],p[1])!=0;}
+        for p in car.world_samples(){blocked|=sop_core::support::untracked_cell(world,p[0],p[1]).ok_or(Error::Unready)?!=0;}
         let absent=blocked||owned_at.is_some_and(|p|(car.x-p[0]).hypot(car.y-p[1])<5.);
         let mut player=Self{original_absent:absent,original_omitted:absent,..Self::default()};
         game.car=car;game.car_support=Support::default();

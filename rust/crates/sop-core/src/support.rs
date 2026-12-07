@@ -4,6 +4,35 @@ use crate::play::Ground;
 use serde::{Deserialize, Serialize};
 pub const CLIMB: f64 = 1.5;
 pub const ROOFTOP: i32 = 10000;
+/// Source TileWorld.grid.at for cold, untracked placement only: a genuine
+/// positive bridge mask opens blocked base terrain. Tracked actors continue
+/// using their selected level/cell; raw base-cell semantics never change.
+/// Missing ownership or a declared positive mask with unknown support refuses.
+pub fn untracked_cell(world:&impl Ground,x:f64,y:f64)->Option<u8>{
+    if !world.ready(x,y){return None;}
+    let base=world.base_cell(x,y);
+    if base==0{return Some(0);}
+    let mut bridge=false;let mut unknown=false;
+    world.each_level(x,y,&mut |level,h|{if level>0&&level!=ROOFTOP{if h.is_finite(){bridge=true;}else{unknown=true;}}});
+    if unknown{None}else{Some(if bridge{0}else{base})}
+}
+#[cfg(test)]
+mod cold_cell_tests{
+    use super::*;
+    struct World{ready:bool,level:Option<i32>,height:f64}
+    impl Ground for World{
+        fn ready(&self,_:f64,_:f64)->bool{self.ready}
+        fn height(&self,_:f64,_:f64)->f64{0.}
+        fn solid(&self,_:f64,_:f64)->bool{true}
+        fn each_level(&self,_:f64,_:f64,v:&mut dyn FnMut(i32,f64)){if let Some(l)=self.level{v(l,self.height);}}
+    }
+    #[test]
+    fn cold_global_cell_opens_only_actual_positive_bridge_and_keeps_raw_cells(){
+        for(level,height,ready,want)in[(None,0.,true,Some(255)),(Some(-1),4.,true,Some(255)),(Some(ROOFTOP),4.,true,Some(255)),(Some(1),4.,true,Some(0)),(Some(1),f64::NAN,true,None),(Some(1),4.,false,None)]{
+            let w=World{ready,level,height};assert_eq!(untracked_cell(&w,0.,0.),want);assert_eq!(w.base_cell(0.,0.),255);assert_eq!(w.cell_at(0.,0.,0,0.),255);
+        }
+    }
+}
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
