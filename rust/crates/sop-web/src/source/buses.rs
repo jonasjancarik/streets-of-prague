@@ -86,7 +86,9 @@ impl State{
   if self.active.is_some()||!self.actor_frame_ready(){return Ok(());}
   let Some(city)=self.arrival.as_ref().map(|a|&a.city).or(self.traffic.as_ref())else{return Ok(())};
   let Some(bus)=&city.buses else{return Ok(())};
-  if bus.owner.pictures_ready(r){return Ok(());}
+  // Adopted pictures may all be ready while the first pending constructor
+  // still owns a decoded caption. Only the live pool's actual upload work
+  // decides this turn; an empty adopted-record list is not that proof.
   // Never create an empty Flight: it would make the next scheduler poll wait
   // on a new picture even though no decoded caption can be uploaded yet.
   if !bus.owner.pool.has_uploads(r,&bus.owner.assets.models)?{return Ok(());}

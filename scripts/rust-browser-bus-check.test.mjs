@@ -33,8 +33,12 @@ test('cold caption scheduling precedes the fresh picture Flight and publication 
  const job=buses.slice(buses.indexOf('pub(super) fn bus_job'),buses.indexOf('pub(crate) fn upload_bus_captions'));
  assert(job.includes('.caption_work(')&&job.indexOf('.caption_work(')<job.indexOf('self.actor_frame.as_ref()'),'immutable CPU decode was gated by every fresh RAF Flight');
  const upload=buses.slice(buses.indexOf('pub(crate) fn upload_bus_captions'),buses.indexOf('pub(super) fn finish_bus'));
+ assert(!upload.includes('.pictures_ready('),'zero adopted buses vacuously satisfy pictures_ready while pending153 still needs upload');
  const ordered=(text,steps)=>{let from=-1;for(const step of steps){const at=text.indexOf(step,from+1);assert(at>from,`missing/late ${step}`);from=at;}};
  ordered(upload,['self.actor_frame_ready()','.has_uploads(','Flight::new(','upload_turn(','Flight::submit(']);
+ const captions=source('rust/crates/sop-native/src/native_bus_captions.rs');
+ const eligibility=captions.slice(captions.indexOf('    fn has_uploads('),captions.indexOf('    pub fn needs_work('));
+ assert(eligibility.includes('s.key.strong_count()>0')&&eligibility.includes('s.ready.as_ref().is_some_and(')&&eligibility.includes('!ready(slot,set.route)'),'caption eligibility must retain live lease/decoded/current route readiness, independent of adopted rows');
  const host=source('rust/crates/sop-web/src/host.rs'),frame=host.slice(host.indexOf('    pub fn frame('),host.indexOf('    pub fn status('));
  ordered(frame,['poll_device_loss()','upload_bus_captions(','actor_frame_ready()','begin_actor_frame()','self.advance(','submit_actor_frame(']);
  const actor=source('rust/crates/sop-web/src/source/actor.rs');
