@@ -974,6 +974,10 @@ impl State {
             _=>self.physics.as_ref().map(|p|p.epoch),
         }
     }
+    pub fn ground_reclaim_pending(&self)->bool{
+        self.active.is_none()&&self.credit_pending.is_none()&&self.cache.cpu_headroom()<GROUND_JOB
+            &&self.grounds.as_ref().is_some_and(|g|g.wait==Some("same_cache_traffic_ground_cold_credit"))
+    }
     pub fn job(&mut self, hold_optional: bool, renderer:Option<&sop_render::Renderer>) -> Result<Option<SourceJob>> {
         if let Some(result)=self.credit_pending.take(){
             // Only a Page build can borrow. Its completion has no renderer
@@ -1061,7 +1065,7 @@ impl State {
                 else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
         }
         if selected.is_none()&&let Some(grounds)=self.arrival.as_mut().map(|a|&mut a.grounds).or(self.grounds.as_mut())&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
-                if let Some(permit)=self.cache.reserve_temporary_cpu(GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,GROUND_JOB))){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
+                if let Some(permit)=self.cache.reserve_temporary_cpu(GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,GROUND_JOB))).or_else(||grounds.release_resident_duplicates(&self.cache,&self.index,&self.sources,&self.coverage,key,GROUND_JOB)){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
                 // This is the chosen actor/cursor's required support, not view
                 // prefetch. Use the same safe plan/renderer retirement as a
                 // refused required page or cook; otherwise optional camera

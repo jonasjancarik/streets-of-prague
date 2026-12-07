@@ -1,4 +1,5 @@
 //! One coupled actual-data check for the browser Source streaming profile.
+use anyhow::{Context as ErrorContext, Result, ensure};
 use sop_core::{
     driving::Controls,
     play::{Game, Ground},
@@ -6,15 +7,21 @@ use sop_core::{
 use sop_world::{
     AssetSource, MapIndex,
     cache_ground::CacheGround,
-    streaming::{Budget, Cache, Coverage, Demand, TileId},
+    streaming::{Budget, Cache, Coverage, Demand, TemporaryCpu, TileId},
+    tile_sources::TileSources,
     tile_job::{PreparedTile, TileBytes, physics_budget::WorkerBudget},
 };
 use std::{
     future::Future,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc,Weak},
     task::{Context, Poll, Waker},
 };
+// Execute the actual host-neutral production owners, not a second donor model.
+#[path="../../sop-web/src/source/support.rs"]
+mod support;
+#[path="../../sop-web/src/source/grounds.rs"]
+mod grounds;
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
@@ -230,4 +237,121 @@ fn actual_source_three_tile_ground_ticket_retirement_and_gameplay() {
     ));
     assert_eq!(cache.counts().pending_jobs, 0);
     assert_eq!(cache.counts().cpu_bytes, shared.bytes());
+}
+
+
+#[test]
+#[ignore = "requires SOP_SOURCE_DATA pointing at genuine public/data/ujezd_now"]
+fn actual_source_resident_donor_reclaim_preserves_support_and_reacquires() -> Result<()> {
+    const COLD:usize=WorkerBudget::SourceGround.bytes();
+    let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);
+    let coverage=Coverage::new(&index);
+    let mut cache=Cache::<PreparedTile>::new(Budget{tiles:9,jobs:1,cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024})?;
+    let _shared=cache.reserve_temporary_cpu(index.retained_bytes()?+coverage.retained_bytes_bound()+sources.retained_bytes()).context("actual shared inputs")?;
+    let order=support::Order::prepare(&cache,&index)?;if let Some(o)=&order{let _=o.bytes();}
+    let mut donors=grounds::State::new(&cache,&index,1,order.as_ref())?;
+    let (duplicate,needed,aliased,missing)=(TileId(2,2),TileId(1,2),TileId(2,1),TileId(0,2));
+    let centre=|tile|{let b=index.tile_bounds(tile).unwrap();[(b[0]+b[2])*0.5,(b[1]+b[3])*0.5]};
+    donors.plan(&cache,&index,&coverage,[duplicate,needed,aliased,missing].map(|tile|{let c=centre(tile);Ok([c,c])}))?;
+    let prepare=|tile,recipe,physics|->Result<PreparedTile>{
+        let mut bytes=ready(TileBytes::fetch(&files,&index,tile))?;
+        ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+        if physics{bytes=bytes.with_ground_relief_request(sop_world::ground_relief::Request::Requested);ready(bytes.fetch_ground_relief(&files,&index));}
+        bytes.with_source_ground().with_worker_budget(recipe)
+            .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,physics,||false)
+    };
+    for tile in [duplicate,needed,aliased]{
+        let key=donors.next(&index,&sources,&cache)?.context("genuine donor request")?;assert_eq!(key.tile,tile);
+        let loan=cache.reserve_temporary_cpu(COLD).context("real donor cold loan")?;
+        let p=prepare(tile,WorkerBudget::SourceGround,false)?;let input=p.source_digest;let world=p.world.clone();drop(p);
+        donors.publish(key,&index,&sources,world,input,loan,&cache)?;
+    }
+    let (duplicate_key,duplicate_world)=donors.world(&index,&sources,duplicate).unwrap();
+    let mut weak=Arc::downgrade(duplicate_world);
+    let alias=donors.world(&index,&sources,aliased).unwrap().1.clone();
+    let demands=|include_duplicate|[duplicate,aliased].into_iter().filter(move|&t|include_duplicate||t!=duplicate).map(|tile|Demand{tile,priority:0,required:true,cpu_required:false,gpu_requested:true});
+    cache.reconcile(demands(true))?;
+    let mut duplicate_ticket=None;
+    for _ in 0..2{
+        let loan=cache.reserve_temporary_cpu(WorkerBudget::for_facade_cache(false).bytes()).context("resident actual capture recipe")?;
+        let ticket=cache.requests()[0];let p=prepare(ticket.tile,WorkerBudget::for_facade_cache(false),true)?;assert!(matches!(&p.physics,Ok(Some(_))));assert!(matches!(&p.ground_relief,Ok(Some(_))));let bytes=p.cpu_budget_bytes;
+        assert!(cache.finish_prepared(ticket,Ok((p,bytes)),loan));
+        if ticket.tile==duplicate{duplicate_ticket=Some(ticket);}else{assert!(cache.coarse_ready(ticket,0));}
+    }
+    // CPU-only host acknowledgements model complete publication; no GPU claim.
+    let request=donors.next(&index,&sources,&cache)?.unwrap();assert_eq!(request.tile,missing);
+    let retained=donors.bytes();let before=cache.counts().cpu_bytes;
+    let filler=cache.reserve_temporary_cpu(cache.cpu_headroom()-(COLD-1)).context("actual one-byte deficit")?;
+    assert!(donors.release_resident_duplicates(&cache,&index,&sources,&coverage,request,COLD).is_none(),"Collision-only, needed and aliased owners cannot refund");
+    assert_eq!(donors.bytes(),retained);assert_eq!(cache.counts().cpu_bytes,before+filler.bytes());
+    drop(filler);
+    let ticket=duplicate_ticket.unwrap();assert!(cache.coarse_ready(ticket,0));
+    let filler=cache.reserve_temporary_cpu(cache.cpu_headroom()-(COLD-1)).context("escaped Weak allocation remains paid")?;
+    assert!(donors.release_resident_duplicates(&cache,&index,&sources,&coverage,request,COLD).is_none());
+    assert!(weak.upgrade().is_some());assert_eq!(donors.bytes(),retained);
+    let mut needed_weak=Arc::downgrade(donors.world(&index,&sources,needed).unwrap().1);let needed_key=donors.world(&index,&sources,needed).unwrap().0;
+    assert!(!donors.release_resident_weak(&cache,&index,&sources,&coverage,needed_key,&mut needed_weak));
+    assert!(needed_weak.upgrade().is_some());
+    assert!(donors.release_resident_weak(&cache,&index,&sources,&coverage,duplicate_key,&mut weak));
+    assert!(weak.upgrade().is_none());assert_eq!(donors.world(&index,&sources,duplicate).unwrap().0,duplicate_key);
+    assert_eq!(donors.bytes(),retained);drop(filler);drop(weak);
+    let donor_bytes=donors.world(&index,&sources,duplicate).unwrap().1.retained_bytes()?+2*std::mem::size_of::<usize>();
+    let filler=cache.reserve_temporary_cpu(cache.cpu_headroom()-(COLD-donor_bytes-1)).context("insufficient complete reclaim")?;
+    let used=cache.counts().cpu_bytes;
+    assert!(donors.release_resident_duplicates(&cache,&index,&sources,&coverage,request,COLD).is_none());
+    assert_eq!(cache.counts().cpu_bytes,used);assert_eq!(donors.bytes(),retained);
+    drop(filler);
+    let b=index.tile_bounds(duplicate).unwrap();
+    let points=[[b[0]+0.01,b[1]+0.01],[b[2]-0.01,b[1]+0.01],[b[0]+0.01,b[3]-0.01],[b[2]-0.01,b[3]-0.01],centre(duplicate)];
+    let sample=|cache:&Cache<PreparedTile>|{let g=CacheGround{cache,index:&index,coverage:&coverage};points.map(|p|{assert!(g.ready(p[0],p[1]));(g.height(p[0],p[1]).to_bits(),g.revision(p[0],p[1]))})};
+    let samples=sample(&cache);
+    let filler=cache.reserve_temporary_cpu(cache.cpu_headroom()-(COLD-1)).context("same one-byte deficit")?;
+    let foreign=Arc::new((*index).clone());
+    let foreign_cache=Cache::<PreparedTile>::new(Budget{tiles:9,jobs:1,cpu_bytes:768*1024*1024,gpu_bytes:1})?;
+    assert!(donors.release_resident_duplicates(&foreign_cache,&index,&sources,&coverage,request,COLD).is_none());
+    assert_eq!(foreign_cache.counts().cpu_bytes,0);
+    let used=cache.counts().cpu_bytes;
+    assert!(donors.release_resident_duplicates(&cache,&foreign,&sources,&coverage,request,COLD).is_none());
+    assert!(donors.release_resident_duplicates(&cache,&index,&sources,&coverage,grounds::Key{epoch:2,..request},COLD).is_none());
+    assert_eq!(cache.counts().cpu_bytes,used);assert_eq!(donors.bytes(),retained);
+    let loan=donors.release_resident_duplicates(&cache,&index,&sources,&coverage,request,COLD).context("actual duplicate covers cold request")?;
+    assert_eq!(loan.bytes(),COLD);assert_eq!(donors.bytes(),retained-donor_bytes);
+    assert_eq!(cache.counts().cpu_bytes,used-donor_bytes+COLD);
+    assert_eq!(sample(&cache),samples,"all covered points keep resident ready/height/revision");
+    assert!(donors.current(request)&&donors.wanted(duplicate));
+    assert!(donors.world(&index,&sources,needed).is_some());assert!(donors.world(&index,&sources,aliased).is_some());
+    assert_eq!(donors.next(&index,&sources,&cache)?.unwrap().tile,missing,"resident duplicate is skipped");
+    let status=donors.status();assert_eq!(status["donors"].as_array().unwrap().len(),2);
+    drop(loan);drop(alias);drop(filler);
+    assert_eq!(cache.reconcile(demands(false))?,[ticket]);
+    let c=centre(duplicate);assert!(!CacheGround{cache:&cache,index:&index,coverage:&coverage}.ready(c[0],c[1]));
+    let next=donors.next(&index,&sources,&cache)?.unwrap();assert_eq!(next.tile,duplicate);assert_ne!(next,request);
+    let loan=cache.reserve_temporary_cpu(COLD).context("reacquisition cold quote")?;
+    let p=prepare(duplicate,WorkerBudget::SourceGround,false)?;let input=p.source_digest;let world=p.world.clone();drop(p);
+    donors.publish(next,&index,&sources,world,input,loan,&cache)?;
+    assert!(donors.world(&index,&sources,duplicate).is_some());
+    // The failed receipt also names1_2: qualify that exact resident/donor pair
+    // with its real capture recipe, including a formerly needed Weak proof.
+    let alias=donors.world(&index,&sources,aliased).unwrap().1.clone();
+    cache.reconcile([aliased,needed].map(|tile|Demand{tile,priority:0,required:true,cpu_required:false,gpu_requested:true}))?;
+    let ticket=cache.requests()[0];assert_eq!(ticket.tile,needed);
+    let loan=cache.reserve_temporary_cpu(WorkerBudget::for_facade_cache(false).bytes()).context("actual1_2 resident recipe")?;
+    let p=prepare(needed,WorkerBudget::for_facade_cache(false),true)?;assert!(matches!(&p.physics,Ok(Some(_))));assert!(matches!(&p.ground_relief,Ok(Some(_))));let bytes=p.cpu_budget_bytes;
+    assert!(cache.finish_prepared(ticket,Ok((p,bytes)),loan));assert!(cache.coarse_ready(ticket,0));
+    let request=donors.next(&index,&sources,&cache)?.unwrap();assert_eq!(request.tile,missing);
+    let c=centre(needed);let before_ground=CacheGround{cache:&cache,index:&index,coverage:&coverage};
+    let before_sample=(before_ground.ready(c[0],c[1]),before_ground.height(c[0],c[1]).to_bits(),before_ground.revision(c[0],c[1]));
+    let needed_bytes=donors.world(&index,&sources,needed).unwrap().1.retained_bytes()?+2*std::mem::size_of::<usize>();
+    let filler=cache.reserve_temporary_cpu(cache.cpu_headroom()-(COLD-1)).context("actual1_2 cold deficit")?;
+    assert!(donors.release_resident_duplicates(&cache,&index,&sources,&coverage,request,COLD).is_none());
+    assert!(donors.release_resident_weak(&cache,&index,&sources,&coverage,needed_key,&mut needed_weak));
+    let before=donors.bytes();let loan=donors.release_resident_duplicates(&cache,&index,&sources,&coverage,request,COLD).context("actual1_2 duplicate eligible")?;
+    assert_eq!(before-donors.bytes(),needed_bytes);
+    let after_ground=CacheGround{cache:&cache,index:&index,coverage:&coverage};
+    assert_eq!((after_ground.ready(c[0],c[1]),after_ground.height(c[0],c[1]).to_bits(),after_ground.revision(c[0],c[1])),before_sample);
+    drop(loan);drop(filler);drop(alias);
+    println!("actual resident2_2 refunded={donor_bytes},resident1_2 refunded={needed_bytes},cold={COLD},ready/height/revision unchanged; needed/aliased retained, retirement reacquired");
+    Ok(())
 }

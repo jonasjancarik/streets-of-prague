@@ -64,6 +64,45 @@ impl State{
     }
     pub fn wanted(&self,tile:TileId)->bool{self.wanted.contains(&tile)}
     pub fn current(&self,key:Key)->bool{key.epoch==self.epoch&&self.wanted.contains(&key.tile)}
+    /// Synchronous, no active Source job: all readers borrow this State or keep
+    /// Weak Worlds. Reclaim only a sufficient, preflighted set of sole-strong
+    /// owners already superseded by the exact resident Source input. Escaped Weak
+    /// handles also retain the Arc allocation, so they cannot refund. An alias,
+    /// Collision-only page or missing member never supplies future credit.
+    pub fn release_resident_duplicates(&mut self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,coverage:&Coverage,request:Key,bytes:usize)->Option<TemporaryCpu>{
+        if !self.map.ptr_eq(&Arc::downgrade(index))||!cache.owns_temporary_cpu(&self._tables)||!coverage.matches_index(index)||!self.current(request)||request.serial!=self.serial{return None;}
+        if let Some(loan)=cache.reserve_temporary_cpu(bytes){return Some(loan);}
+        let deficit=bytes.checked_sub(cache.cpu_headroom())?;
+        let epoch=self.epoch;let wanted=&self.wanted;
+        let redundant=|d:&Donor|{
+            if d.key.epoch!=epoch||!wanted.contains(&d.key.tile)||!d.source.ptr_eq(&Arc::downgrade(sources))||!cache.owns_temporary_cpu(&d.loan)||Arc::strong_count(&d.world)!=1||Arc::weak_count(&d.world)!=0{return false;}
+            resident_replaces(cache,index,sources,coverage,d)
+        };
+        let mut available=0usize;let mut through=None;
+        for(i,d)in self.current.iter().enumerate(){if redundant(d){available=available.checked_add(d.loan.bytes())?;if available>=deficit{through=Some(i);break;}}}
+        let through=through?; // Insufficient reclaim changes no current owner.
+        let mut i=0;let mut ordinal=0;
+        while ordinal<=through{
+            ordinal+=1;
+            if !redundant(&self.current[i]){i+=1;continue;}
+            let Donor{key,input,source,world,loan}=self.current.remove(i);
+            match Arc::try_unwrap(world){
+                Ok(world)=>{drop(world);drop(loan);}
+                Err(world)=>{self.current.insert(i,Donor{key,input,source,world,loan});return None;}
+            }
+        }
+        // Donor declares World before loan: actual payload destruction precedes
+        // refund. No await/callback/other Cache borrower crosses this commit.
+        cache.reserve_temporary_cpu(bytes)
+    }
+    /// Invalidate only an obsolete borrowed Traffic proof. The caller retains
+    /// its old key/accepted pixels; this never certifies rebuilt presentation.
+    pub fn release_resident_weak(&self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,coverage:&Coverage,key:Key,weak:&mut Weak<World>)->bool{
+        if !self.map.ptr_eq(&Arc::downgrade(index))||!cache.owns_temporary_cpu(&self._tables)||!coverage.matches_index(index)||!self.current(key){return false;}
+        let Some(d)=self.current.iter().find(|d|d.key==key)else{return false;};
+        if !weak.ptr_eq(&Arc::downgrade(&d.world))||!resident_replaces(cache,index,sources,coverage,d){return false;}
+        *weak=Weak::new();true
+    }
     pub fn next(&mut self,index:&Arc<MapIndex>,sources:&Arc<TileSources>,cache:&Cache<PreparedTile>)->Result<Option<Key>>{
         if self.error.is_some(){return Ok(None);}
         for &tile in &self.wanted{
@@ -90,4 +129,19 @@ impl State{
     }
     pub fn bytes(&self)->usize{self._tables.bytes()+self.current.iter().map(|d|d.loan.bytes()).sum::<usize>()}
     pub fn status(&self)->serde_json::Value{serde_json::json!({"epoch":self.epoch,"wanted":self.wanted,"capacity":self.maximum,"cpu_bytes":self.bytes(),"wait":self.wait,"error":self.error,"donors":self.current.iter().map(|d|serde_json::json!({"key":d.key,"input":d.input,"bytes":d.loan.bytes()})).collect::<Vec<_>>()})}
+}
+
+fn resident_replaces(cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,coverage:&Coverage,d:&Donor)->bool{
+    let ground=sop_world::cache_ground::CacheGround{cache,index,coverage};
+    if !d.source.ptr_eq(&Arc::downgrade(sources))||!cache.owns_temporary_cpu(&d.loan){return false;}
+            let tile=d.key.tile;
+            let Some(b)=index.tile_bounds(tile)else{return false;};
+            let centre=[(b[0]+b[2])*0.5,(b[1]+b[3])*0.5];
+            // CacheGround.ready depends only on covered tile, playable stage
+            // and World/map identity. It is uniform throughout this tile.
+            coverage.at(centre)==Some(tile)&&ground.ready(centre[0],centre[1])&&cache.resident(tile).is_some_and(|r|r.payload.as_ref().is_some_and(|p|
+                p.source_digest==d.input&&p.source_context.as_ref().is_some_and(|s|Arc::ptr_eq(s,sources))
+                &&Arc::ptr_eq(&d.world.index,index)&&Arc::ptr_eq(&p.world.index,index)&&p.world.source_ground
+                &&p.world.tiles.len()==1&&p.world.tiles[0].metadata.i==tile.0&&p.world.tiles[0].metadata.j==tile.1
+                &&(!p.shell_requested||matches!(&p.shell,Ok(Some(s)) if s.owns(index)))&&p.world.source_roof_readiness().is_ready()))
 }
