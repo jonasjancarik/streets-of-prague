@@ -1165,6 +1165,10 @@ impl CycleView {
 
 pub(crate) fn simple_capacity_with_inspector()->usize{MAX_COHORT+2}
 
+// Target-sized nominal Source room used by the actual cold Graph invoice.
+#[cfg(target_arch="wasm32")]
+const _: ()=assert!(CycleView::population_bytes(2480)==2_941_056);
+
 #[cfg(test)]
 mod cache_picture_tests{
     use super::*;
@@ -1203,7 +1207,3 @@ mod cache_picture_tests{
         eprintln!("actual full-cycle picture Native-test quote={quote}; current+candidate={}",2*quote);
     }
 }
-
-// Target-sized nominal Source room used by the actual cold Graph invoice.
-#[cfg(target_arch="wasm32")]
-const _: ()=assert!(CycleView::population_bytes(2480)==2_941_056);
