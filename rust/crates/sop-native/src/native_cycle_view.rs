@@ -1178,7 +1178,8 @@ mod cache_picture_tests{
         use sop_world::streaming::{Budget,Cache};
         let root=std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").expect("actual public models"));
         let figures=std::fs::read(root.join("figures.glb")).unwrap();
-        let model=Model::decode(&figures,true).unwrap();
+        let mut model=Model::decode(&figures,true).unwrap();
+        model.prepare_actions().unwrap();
         let assets=CycleAssets::prepare(&model,&figures).unwrap();
         let read=|p|std::fs::read(root.join("rocketbox").join(p)).unwrap();
         let prepared=Arc::new(PreparedAvatar::prepare(sop_world::models::avatar::AvatarChoice::new(9).unwrap(),
