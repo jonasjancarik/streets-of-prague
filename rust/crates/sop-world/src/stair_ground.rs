@@ -289,6 +289,9 @@ impl Mask {
     pub fn work(&self) -> u64 {
         self.budget.work
     }
+    pub(crate) fn source_query_work(&self) -> u64 {
+        self.query_work
+    }
     pub fn peak_bytes(&self) -> usize {
         self.budget.peak
     }

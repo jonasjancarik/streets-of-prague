@@ -25,6 +25,7 @@ impl Mask {
         cancel: Option<&dyn Fn() -> bool>,
     ) -> Result<Self> {
         let mut out = Self::controlled(&Prepared::default(), limits, None)?;
+        let prepared:Result<()>=(||{
         for tri in triangles {
             ensure!(!cancel.is_some_and(|f| f()), "source footprint cancelled");
             checked(out.budget.take(32))?;
@@ -70,6 +71,9 @@ impl Mask {
             });
         }
         out.index = index::Index::prepare(&out.footprints, limits.footprints, &mut out.budget)?;
+        Ok(())
+        })();
+        prepared.with_context(||format!("source mask preparation footprints={}/{} work={}/{} peak_bytes={}/{} live_bytes={}",out.footprints.len(),limits.footprints,out.budget.work,limits.work,out.budget.peak,limits.bytes,out.budget.bytes))?;
         Ok(out)
     }
     /// Remove the union, with original f64 interpolation and winding. Scratch is
@@ -87,9 +91,17 @@ impl Mask {
         &mut self,
         input: &[[[f64; 3]; 3]],
         cancel: Option<&dyn Fn() -> bool>,
-        mut emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
+        emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
-        self.select_source(input, cancel, false, |_,t|emit(t))
+        self.clip_source_cancellable_work(input,cancel,false,emit)
+    }
+    /// Opt-in existing work-counter collection for a cold Source producer.
+    /// The ordinary path leaves the counters unchanged and allocates nothing.
+    pub(crate) fn clip_source_cancellable_work(
+        &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,measure_queries:bool,
+        mut emit:impl FnMut([[f64;3];3])->Result<()>,
+    )->Result<()>{
+        self.select_source(input,cancel,false,measure_queries,|_,t|emit(t))
     }
     /// Intersect genuine authored coverage with an existing completed ground
     /// surface. The default outside/physical clipping path is unchanged.
@@ -99,22 +111,23 @@ impl Mask {
         cancel: Option<&dyn Fn() -> bool>,
         mut emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
-        self.select_source(input, cancel, true, |_,t|emit(t))
+        self.select_source(input, cancel, true, false, |_,t|emit(t))
     }
     /// Same f64 cut/order/work, with the original input ordinal for a caller's
     /// bounded render attribute table. No extra geometry or nearest-face search.
-    pub(crate) fn clip_source_with_origin(&mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,emit:impl FnMut(usize,[[f64;3];3])->Result<()>)->Result<()>{self.select_source(input,cancel,false,emit)}
+    pub(crate) fn clip_source_with_origin(&mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,emit:impl FnMut(usize,[[f64;3];3])->Result<()>)->Result<()>{self.select_source(input,cancel,false,false,emit)}
     fn select_source(
-        &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,inside:bool,
+        &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,inside:bool,measure_queries:bool,
         emit:impl FnMut(usize,[[f64;3];3])->Result<()>,
     )->Result<()>{
-        self.select_source_inner(input,cancel,inside,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} live_bytes={} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.budget.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
+        self.select_source_inner(input,cancel,inside,measure_queries,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} live_bytes={} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.budget.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
     }
     fn select_source_inner(
         &mut self,
         input: &[[[f64; 3]; 3]],
         cancel: Option<&dyn Fn() -> bool>,
         inside: bool,
+        measure_queries:bool,
         mut emit: impl FnMut(usize,[[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         ensure!(
@@ -151,14 +164,16 @@ impl Mask {
             planes.clear();
             let mut wholly_covered = false;
             if signed.abs() > 1e-14 {
-                #[cfg(test)] let query_start=self.budget.work;
-                self.index.query(
+                let query_start=if measure_queries||cfg!(test){self.budget.work}else{0};
+                let queried=self.index.query(
                     &self.footprints,
                     bounds,
                     &mut nearby,
                     self.limits.footprints,
                     &mut self.budget,
-                )?;
+                );
+                if measure_queries{self.query_work+=self.budget.work-query_start;}
+                queried?;
                 #[cfg(test)]{
                     let cost=self.budget.work-query_start;measured.0+=cost;measured.1+=nearby.len();
                     let key=bounds.map(f64::to_bits);

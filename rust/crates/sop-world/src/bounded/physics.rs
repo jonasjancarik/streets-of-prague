@@ -500,6 +500,12 @@ impl World {
     pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture)->Result<Ground>{
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
+        // Opt-in cold producer diagnostics: existing metered work only, no
+        // retained state, geometry change or extra query/triangle traversal.
+        #[cfg(not(target_arch="wasm32"))]
+        let work_diagnostics=std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some();
+        #[cfg(target_arch="wasm32")]
+        let work_diagnostics=false;
         #[cfg(test)] eprintln!("ground actual phase tile=({},{}),render_quality={quality}",self.tiles[0].metadata.i,self.tiles[0].metadata.j);
         ensure!(!quality||c.is_none(),"render batch cannot emit physical triangles");
         let mut grade_cache=None;
@@ -583,6 +589,7 @@ impl World {
             &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,SOURCE_GROUND_WORK-work,None,
         )
         .context("R1 terrain coverage")?;
+        let terrain_prepare_work=terrain_mask.work();
         // Real source input-growth bound + one existing8MiB mask, paid beside
         // current output meshes before any optional refinement allocation.
         let fixed=crate::streaming::checked_bytes([cached_bounds.as_ref().map_or(0,|b|b.retained_bytes()),(if quality{3}else{2})*TRIANGLES*72,if quality{self.tiles[0].metadata.magistrala.len()*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},if coordinates{kerb_render::BYTES}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
@@ -609,13 +616,14 @@ impl World {
         };
         let mut seeds=Vec::new();
         terrain_mask
-            .clip_source_cancellable(&input, cancel, |t| {
+            .clip_source_cancellable_work(&input, cancel, work_diagnostics, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Terrain, provenance, 0, Role::Solid, t)?;}
                 if quality{push(&mut seeds,t)}else{terrain_picture.render(
                     &mut out.terrain,t,[crate::linear(145), crate::linear(158), crate::linear(122)],true)}
             })
             .context("R1 terrain subtraction")?;
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Terrain)?;}
+        if work_diagnostics{eprintln!("Source ground work tile=({},{}),surface=terrain,input={},scans={scans},prepare={terrain_prepare_work},query={},clip_other={},mask_peak={},prior={work}",self.tiles[0].metadata.i,self.tiles[0].metadata.j,input.len(),terrain_mask.source_query_work(),terrain_mask.work()-terrain_prepare_work-terrain_mask.source_query_work(),terrain_mask.peak_bytes());}
         work += scans + terrain_mask.work();
         drop(terrain_mask);
         drop(input);
@@ -663,6 +671,7 @@ impl World {
                 &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,SOURCE_GROUND_WORK-work,Some(bounds),
             )
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
+            let prepare_work=mask.work();
             let color = match *name {
                 "road" => [98,98,100].map(crate::linear),
                 "sett" => [138,132,122].map(crate::linear),
@@ -673,12 +682,13 @@ impl World {
                 _ => [0.30, 0.29, 0.26],
             };
             let render_first = out.road.vertices.len();let mut seeds=Vec::new();
-            mask.clip_source_cancellable(&input, cancel, |t| {
+            mask.clip_source_cancellable_work(&input, cancel, work_diagnostics, |t| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Road, Provenance::RoadDrape, 0, Role::Solid, t)
                     .with_context(|| format!("R1 actual road {name} polygon {i}"))?;}
                 if quality{push(&mut seeds,t)}else{road_picture.render(&mut out.road, t, color, true)}
             })
             .with_context(|| format!("R1 {name} subtraction {i}; prior work={work}, scans={scans}, mask work={}, mask peak={} /8MiB",mask.work(),mask.peak_bytes()))?;
+            if work_diagnostics{eprintln!("Source ground work tile=({},{}),surface={name},ordinal={i},input={},scans={scans},prepare={prepare_work},query={},clip_other={},mask_peak={},prior={work}",self.tiles[0].metadata.i,self.tiles[0].metadata.j,input.len(),mask.source_query_work(),mask.work()-prepare_work-mask.source_query_work(),mask.peak_bytes());}
             let mask_work=mask.work();drop(mask);drop(input);
             road_picture.finish(self,&seeds,&mut grade_cache,cancel,&mut render_work,&mut|mut t|{
                 if matches!(*name,"parking"|"sett"|"road"|"trambed"){for p in &mut t{p[2]-=k.raster.as_ref().map_or(Ok(0.),|r|r.street_depth(p[0],p[1])).map_err(|_|anyhow::anyhow!("R1 street depth query"))?*crate::kerb_height::KERB_HEIGHT;}}
