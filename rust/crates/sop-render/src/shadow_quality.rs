@@ -59,6 +59,7 @@ pub const fn lamp_texture_bytes(size: u32) -> u64 {
 /// Native and browser prepare both compile-time filter specializations; GLES
 /// aliases the same depth view at a raw-only binding. No retained pixel data or extra texture/buffer resource.
 pub const SHADER_CPU_BYTES: usize = 512 * 1024;
+pub(crate) const MAX_SOURCE_BYTES:usize=soft::MAX_SOURCE_BYTES;
 /// Extra same-view binding metadata; no image/texel/Queue allocation.
 pub const PORTABLE_BINDING_CPU_BYTES:usize=portable::RETAINED_CPU_BYTES;
 mod soft;

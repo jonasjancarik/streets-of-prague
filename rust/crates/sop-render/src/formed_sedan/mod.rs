@@ -241,6 +241,7 @@ pub struct ReadyFormedSedan {
     pub(crate) probe_sampling:Option<Arc<crate::car_probe::Sampling>>,
 }
 impl ReadyFormedSedan {
+    pub(crate) fn sky_reflection(&self)->bool{self.profile==SourceProfile::BaseLightingAtmosphereNoPost}
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
     pub(crate) fn queue_bytes(&self)->u64{self.poses.buffer_bytes()+self.poses.texture_bytes()+self.weather.size()}
     pub fn cockpit_id(&self) -> Option<CityActorId> {
@@ -416,13 +417,14 @@ pub fn shader(profile: SourceProfile) -> String {
     };
     let sun=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::sun_shadows::WGSL}else{"fn source_sun_visibility(world:vec3<f32>,normal:vec3<f32>)->f32{return 1.;}"};
     let lamps=if profile==SourceProfile::BaseLightingAtmosphereNoPost{crate::street_lamps::WGSL}else{"fn source_lamp_light(world:vec3<f32>,normal:vec3<f32>,roofs:bool)->vec3<f32>{return vec3(0.);}"};
-    format!(
+    let mut source=format!(
         "{sun}\n{lamps}\n{}\n{}\n{}\n{}\n{atmosphere}\n{}\n{}",
         crate::material_closure::WGSL,
         crate::light_models::WGSL,
         include_str!("formed.wgsl").replace("*cloud_at(world)","*cloud_at(world)*source_sun_visibility(world,n)").replace("cloud_at(i.world)","(cloud_at(i.world)*source_sun_visibility(i.world,n))"),crate::city_cars::near::dents::WGSL.replace("@group(1) @binding(2) var<storage,read> dents_bank:array<DentRows>;", "").replace("dents_bank[instance].rows","cars[instance].blows.rows"),
         crate::car_environment::frame::wgsl(),crate::source_wear::WGSL
-    )
+    );
+    crate::hero_sky::append(&mut source,profile);source
 }
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {validate_limits_mode(l,crate::road_pose::Mode::Storage)}
 pub(super) fn validate_limits_mode(l:&wgpu::Limits,mode:crate::road_pose::Mode)->Result<()>{
@@ -542,7 +544,16 @@ mod tests {
                 assert!(matches!(field.binding,Some(wgpu::naga::Binding::Location{location:actual,..}) if actual==location));
             }
             assert!(code.contains("o.coat=select(1.,mix(.08,1.,smoothstep(.035,.17,brightness))"));
-            assert!(code.contains("finish*car_coat(c,n,v,"));
+            assert!(code.contains("finish*source_coach_reflection(car_coat(c,n,v,"));
+            assert!(code.contains("glass||code==1.,glass)"));
+            crate::hero_sky::assert_source_contract(&code,profile);
+            #[cfg(not(target_arch="wasm32"))]
+            if profile==SourceProfile::BaseLightingAtmosphereNoPost{
+                let probe=crate::car_probe::installed_shader(code.clone().into()).unwrap();
+                assert!(probe.contains("fn source_coach_probe_active()->bool{return car_probe.at.w>=.5;}"));
+                let m=wgpu::naga::front::wgsl::parse_str(&probe).unwrap();
+                wgpu::naga::valid::Validator::new(wgpu::naga::valid::ValidationFlags::all(),wgpu::naga::valid::Capabilities::all()).validate(&m).unwrap();
+            }
         }
         fn send<T: Send>(_: T) {}
         fn future(r: &Renderer, s: &PreparedFormedSedan) {
@@ -552,6 +563,7 @@ mod tests {
     }
     #[test]
     fn layouts_caps_weather_and_mip_contracts_are_explicit() {
+        crate::hero_sky::assert_portable_layout(&gpu::pose_entries(crate::road_pose::Mode::UintTexture),&gpu::material_entries());
         assert_eq!(size_of::<HatchPose>(), 144);
         assert_eq!(size_of::<FormedPose>(), POSE_BYTES);
         assert_eq!(std::mem::offset_of!(FormedPose, controls), 144);

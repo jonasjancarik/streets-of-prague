@@ -69,5 +69,6 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
     // car.ts carCoat (the near shader's copy went with its lighting above).
     s.push_str(&crate::car_environment::frame::wgsl());
     s.push_str(crate::city_cars::near::dents::WGSL);
+    crate::hero_sky::append(&mut s,profile);
     Ok(s)
 }
