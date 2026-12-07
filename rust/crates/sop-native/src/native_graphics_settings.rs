@@ -19,18 +19,20 @@ use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflectio
 use sop_app::settings::{Edit, Graphics, Row};
 use sop_render::source_scene::ReadySourceTarget;
 mod manual;
+mod automatic;
 mod auxiliary;
 pub(crate) use auxiliary::AuxiliaryCredit;
 
 /// What became of the page's last graphics changes (status and the row note).
 /// One retained request plus its admission-time candidate; no per-frame JSON.
-pub const INPUT_CPU_BYTES: usize = manual::CPU_BYTES + 2*std::mem::size_of::<Option<AuxiliaryCredit>>() + std::mem::size_of::<Option<GroundEdit>>() +
+pub const INPUT_CPU_BYTES: usize = automatic::CPU_BYTES + manual::CPU_BYTES + 2*std::mem::size_of::<Option<AuxiliaryCredit>>() + std::mem::size_of::<Option<GroundEdit>>() +
     2 * std::mem::size_of::<sop_world::ground_quality::Controls>() + 2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
 #[derive(Clone,Copy,Debug)]
 struct GroundEdit { roof:Option<sop_app::persistence::graphics::RoofEdit>, previous_clutter:bool, inputs:Effective, previous:Option<sop_world::ground_quality::Spacing>, fine:u8, epoch:u32, rollback:bool, cancel:bool }
 #[derive(Debug)]
 pub struct State {
     manual:manual::State,
+    automatic:automatic::State,
     pending_ground:Option<GroundEdit>,
     inputs: Effective,
     ground:sop_world::ground_quality::Controls,
@@ -45,6 +47,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             manual:Default::default(),
+            automatic:Default::default(),
             pending_ground:None,
             inputs: AUTO_TIER.settings(),
             ground:Default::default(),
@@ -57,6 +60,7 @@ impl Default for State {
     }
 }
 impl State {
+    pub(super) fn automatic_notice(&mut self,lang:sop_app::persistence::preferences::Lang)->Option<&'static str>{self.automatic.notice(lang)}
     pub(super) fn manual_display(&self)->Option<&sop_render::source_scene::RetainedSourceDisplay>{self.manual.request.as_ref().map(|r|&r.display)}
     /// Immutable Source controls for the connected consumers. Unsupported
     /// opaque Custom requests keep the previously admitted controls.
@@ -221,7 +225,8 @@ impl App {
     /// A Graphics-page edit (Glow, AO, Wet streets). Some(receipt) once the
     /// owner accepted it and the Source key was written; None when refused.
     pub(super) fn graphics_edit(&mut self, edit: Edit) -> Option<Persistence> {
-        if let Edit::ManualQuality(choice)=edit{return self.graphics_manual_quality(choice);}
+        if let Edit::ManualQuality(choice)=edit{return if choice==sop_app::persistence::graphics::Choice::Auto{self.graphics_auto_quality()}else if self.auto_quality_pending(){None}else{self.graphics_manual_quality(choice)};}
+        if self.auto_quality_pending(){return None;}
         if self.manual_quality_pending(){return None;}
         if self.probe_request.pending(){return if matches!(edit,Edit::Probe(false)){self.graphics_car_probe(false)}else{None};}
         if self.graphics_settings.pending_ground.is_some()||self.view_distance.pending(){return None;}
@@ -591,7 +596,7 @@ impl App {
                 sop_app::settings::Shadows{sun_size:q.sun_size,edges:if q.soft&&q.sun_blur==2.{2}else if !q.soft&&q.sun_blur==1.{0}else if !q.soft&&q.sun_blur==2.{1}else{3},every_frame:q.sun_every_frame,lamp_size:q.lamp_size,lamp_level:q.lamp_level,lamp_fixed:self.options.lamp_shadows.is_some()}
             },
             choice: prefs.choice,
-            auto_tier: AUTO_TIER,
+            auto_tier: prefs.tier(),
             glow: drawn.glow,
             ambient: drawn.ao,
             // Source shows graphics.reflections: a `?reflections` asked for
@@ -641,7 +646,8 @@ impl App {
             "shadow_gpu_credit":self.streaming.as_ref().map(|s|serde_json::json!({"current":s.shadow_gpu.bytes(),"unacknowledged":s.shadow_failed_gpu.as_ref().map_or(0,|p|p.bytes()),"world_capacity":s.cache.gpu_capacity(),"world_pages":s.cache.counts().gpu_bytes,"external":s.cache.counts().external_gpu_bytes})),
             "whole_preset_ready": self.manual_quality_available()&&!self.manual_quality_pending(),
             "manual_preset":self.manual_quality_status(),
-            "auto_policy_ready":false,
+            "automatic":self.auto_quality_status(),
+            "auto_policy_ready":self.auto_quality_available(),
             "auto_frame_timing":self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.status(
                 crate::native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},
                 !self.manual_quality_pending()&&!self.occluded&&!self.suspended&&self.window.as_ref().is_some_and(|w|{let s=w.inner_size();s.width==g.config.width&&s.height==g.config.height})))),

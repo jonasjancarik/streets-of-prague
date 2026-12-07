@@ -200,8 +200,14 @@ pub struct CustomEdit {
     pub ao: Option<u8>,
 }
 
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+struct RuntimeAuto {tier:Tier,aniso:u64,lamp_map:u32,half:bool}
+pub const AUTO_SESSION_PREF_CPU_BYTES:usize=std::mem::size_of::<Option<RuntimeAuto>>();
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphicsPrefs {
+    /// Process-session only, admitted by the actual live resource owner. Never
+    /// a Source storage key; restart still uses autoStart and captured textures.
+    runtime_auto:Option<RuntimeAuto>,
     /// Source savedChoice: the stored `graphics`, else Auto (a Rust host has
     /// no `?graphics`). An unknown stored value reads Auto and stays on disk.
     pub choice: Choice,
@@ -221,6 +227,7 @@ pub struct GraphicsPrefs {
 impl Default for GraphicsPrefs {
     fn default() -> Self {
         Self {
+            runtime_auto:None,
             choice: Choice::Auto,
             custom: None,
             reflections: Reflections::Lights,
@@ -391,6 +398,15 @@ fn custom_drawn(custom: &str) -> Drawn {
 }
 
 impl GraphicsPrefs {
+    /// Preflight the exact Source tier plus Auto's two installed-value holds.
+    /// This does not admit a device, start a policy or write any preference.
+    pub fn admit_auto_session(&mut self,inputs:Effective,active_half:bool)->Result<(),&'static str>{
+        if self.choice!=Choice::Auto{return Err("Auto session requires canonical Auto choice");}
+        let mut expected=inputs.tier.settings();expected.aniso=inputs.aniso;expected.lamp_map=inputs.lamp_map;
+        if expected!=inputs||!inputs.aniso.is_finite()||inputs.lamp_map==0{return Err("not an authenticated Source Auto tier");}
+        self.runtime_auto=Some(RuntimeAuto{tier:inputs.tier,aniso:inputs.aniso.to_bits(),lamp_map:inputs.lamp_map,half:active_half});self.refresh();Ok(())
+    }
+    pub const fn has_auto_session(&self)->bool{self.runtime_auto.is_some()}
     /// Source Graphics.set for the finite manual choices. The host must stage
     /// every effective consumer before calling edit_manual_choice; Auto's
     /// measured-frame policy has a separate owner and is deliberately refused.
@@ -459,7 +475,7 @@ impl GraphicsPrefs {
     pub fn tier(&self) -> Tier {
         match self.choice {
             Choice::Custom => Tier::Ultra,
-            Choice::Auto => AUTO_TIER,
+            Choice::Auto => self.runtime_auto.map_or(AUTO_TIER,|a|a.tier),
             fixed => fixed.tier().expect("a fixed level"),
         }
     }
@@ -472,7 +488,11 @@ impl GraphicsPrefs {
     /// Admission/change only. Invalid or unsupported stored Custom values are
     /// explicit refusals; opaque Source preferences are never rewritten here.
     pub fn effective(&self)->Result<Effective,&'static str>{
-        if self.choice!=Choice::Custom{return Ok(self.tier().settings());}
+        if self.choice!=Choice::Custom{
+            let mut effective=self.tier().settings();
+            if self.choice==Choice::Auto&&let Some(a)=self.runtime_auto{effective.aniso=f64::from_bits(a.aniso);effective.lamp_map=a.lamp_map;}
+            return Ok(effective);
+        }
         let o=object(self.custom.as_deref().ok_or("Source Custom is absent")?).ok_or("Source Custom is not an object")?;
         let mut values=["";17];for (i,key) in SETTINGS_KEYS.iter().enumerate(){values[i]=o.get(key).ok_or("Source Custom field absent")?.get();}
         let mut e=Effective::decode(&values,Tier::Ultra)?;

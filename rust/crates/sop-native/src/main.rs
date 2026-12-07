@@ -3071,7 +3071,7 @@ impl App {
         };
         let snapshot = self.settings_snapshot();
         match self.settings_panel.input(key, snapshot) {
-            Action::Edit(_) if self.manual_quality_pending()=>{},
+            Action::Edit(_) if self.manual_quality_pending()||self.auto_quality_pending()=>{},
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
             Action::Edit(edit @ (Edit::ManualQuality(_) | Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
@@ -3125,7 +3125,7 @@ impl App {
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
-                manual_quality:self.manual_quality_available(),
+                manual_quality:self.manual_quality_available(),automatic_quality:self.auto_quality_available(),
                 tunnels:self.tunnels_available(),
                 crowd_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),
                 traffic_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),
@@ -5280,6 +5280,7 @@ impl App {
         true
     }
     fn initialize(&mut self) {
+        if self.hold_auto_cold_recovery(){return;}
         if self.suspended || self.initializing || self.gpu.is_some() {
             return;
         }
@@ -5549,7 +5550,9 @@ impl App {
         let (resolution,target_extent,target_credit,render_samples,auxiliary_credit,auto_metrics)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
         // Immutable accepted request captured BEFORE spawn: no non-Send App
         // borrow enters the constructor future. Both complete loans precede GPU.
-        let probe_credit=if self.graphics_settings.inputs().probe&&source_atmosphere{
+        let requested_probe=self.graphics_settings.inputs().probe;
+        let cold_auto=self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Auto;
+        let probe_credit=if (requested_probe||cold_auto)&&source_atmosphere{
             match self.streaming.as_ref().context("Source probe needs the actual Cache").and_then(|s|sop_render::car_probe::Reservation::reserve(&s.cache)){
                 Ok(c)=>Some(c),Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source probe admission: {error:#}")));return;}
             }
@@ -5592,7 +5595,7 @@ impl App {
                     &instance, Some(&surface),
                     if resident_pages { &empty_mesh } else { mesh }, profile,
                 ).await?;
-                anyhow::ensure!(probe_credit.is_none()||renderer.car_probe_supported(),"saved Source car reflection probe requires CubeArray/HDR capabilities on this Native adapter; request not silently disabled");
+                anyhow::ensure!(!requested_probe||renderer.car_probe_supported(),"saved Source car reflection probe requires CubeArray/HDR capabilities on this Native adapter; request not silently disabled");
                 if resident_pages {
                     let tile = if let Some(mvp) = &mvp {
                         let first = mvp.world.index.tiles.first()
@@ -6073,7 +6076,7 @@ impl App {
                         Err(error) => metro_error = Some(format!("{error:#}")),
                     }
                 }
-                if let Some(credit)=probe_credit{renderer.prepare_car_probe(credit).await?;}
+                if let Some(credit)=probe_credit&&renderer.car_probe_supported(){renderer.prepare_car_probe(credit).await?;}
                 if immediate {
                     anyhow::ensure!(
                         surface
@@ -8603,7 +8606,7 @@ impl App {
             let controlled=self.player_vehicle.city_id().map_or(sop_core::fire::Key::Original,sop_core::fire::Key::City);
             let car_fire=(g.driving||g.boarding.active())&&self.fire.fires.as_ref().is_some_and(|f|f.on_fire(controlled,c.burnt==Some(true)));
             let fire_notice=self.fire.owner.as_deref_mut().and_then(|owner|owner.hud_line(car_fire,g.driving&&sop_core::traffic::CityVehicle::supported_fire_body(c),&self.fire.cannon,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs));
-            let notice=fire_notice.or(notice).or_else(||self.satnav.notice(self.pause_menu.status().language,g.elapsed));
+            let notice=fire_notice.or(notice).or_else(||self.satnav.notice(self.pause_menu.status().language,g.elapsed)).or_else(||self.graphics_settings.automatic_notice(self.pause_menu.status().language));
             let rows = self.game_hud.picture_rows(Input {
                 lang: self.pause_menu.status().language,
                 area:self.streaming.as_ref().and_then(|s|s.country_place(if g.driving{[c.x,c.y]}else{[g.walker.x,g.walker.y]})).unwrap_or(&mvp.world.index.area),
@@ -9695,6 +9698,7 @@ impl App {
 }
 impl Drop for App {
     fn drop(&mut self) {
+        self.retire_auto_quality_device();
         self.retire_audio_context();
     }
 }
@@ -9718,6 +9722,7 @@ impl ApplicationHandler<Event> for App {
         self.initialize();
     }
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.retire_auto_quality_device();
         self.pad.focus_lost();
         self.suspended = true;
         self.generation += 1;
@@ -9735,6 +9740,7 @@ impl ApplicationHandler<Event> for App {
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
         self.recover_observed_device_loss();
+        let Some(event)=self.defer_auto_map(event)else{return;};
         match event {
             Event::LiveWeather(result)=>{if let Some(kind)=self.live_weather.complete(result,self.scene_epoch){let _=self.progress.weather.follow(kind,native_weather::wall_ms());}
                 if let Some(window)=&self.window{window.request_redraw();}},
@@ -10506,7 +10512,7 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::ScaleFactorChanged{..}=>{
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(native_auto_metrics::Blocked::Loading);}
-                if self.cancel_manual_quality_for_resize(){return;}
+                if self.cancel_auto_quality_for_resize_or_manual(){return;}
                 if let(Some(gpu),Some(window))=(&mut self.gpu,&self.window){
                     if let Err(error)=gpu.resize(window.inner_size(),&self.runtime,self.streaming.as_ref().map(|s|&s.cache),window.scale_factor()){
                         self.graphics_settings.refuse(sop_app::settings::Row::Sharpness,&error);
@@ -10663,15 +10669,17 @@ impl ApplicationHandler<Event> for App {
                 if self.recover_observed_device_loss() {
                     return;
                 }
+                self.poll_auto_quality();
+                if let Some(event)=self.take_auto_deferred(){self.user_event(event_loop,event);return;}
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f64();
                 self.last_frame = now;
                 let timing_block=if self.suspended||self.occluded{native_auto_metrics::Blocked::Hidden}
                     else if self.manual_quality_pending(){native_auto_metrics::Blocked::ManualQuality}
-                    else if self.started.is_none()||!self.presentation_frame_ready{native_auto_metrics::Blocked::Loading}
+                    else if self.started.is_none()||self.menu_loading||self.pending_restore.is_some()||self.cold_startup.is_some(){native_auto_metrics::Blocked::Loading}
                     else{native_auto_metrics::Blocked::Ready};
-                let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin(
-                    native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.)));
+                let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin_source(
+                    native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0))));
                 self.poll_gamepad(event_loop, dt);
                 if self.started.is_some()
                     && self.gpu.is_some()
@@ -11168,6 +11176,7 @@ impl ApplicationHandler<Event> for App {
                         if self.recover_observed_device_loss() {
                             return;
                         }
+                        self.retire_auto_quality_device();
                         self.generation += 1;
                         self.gpu = None;
                         self.initialize();

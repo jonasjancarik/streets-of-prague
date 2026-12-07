@@ -382,3 +382,7 @@ fn same_key(a: Option<&Arc<()>>, b: Option<&Arc<()>>) -> bool {
         _ => false,
     }
 }
+
+#[path="owned.rs"]
+mod owned;
+pub use owned::{OwnedPreparation,OwnedInvoice,OwnedPrepared,OwnedAcknowledgement,OwnedCandidate};

@@ -353,6 +353,13 @@ where
     pub fn graphics(&self) -> &sop_app::persistence::graphics::GraphicsPrefs {
         &self.prefs.graphics
     }
+    /// Called only after actual Native Auto admission; tier changes remain
+    /// process-session state and never write Source graphicsCustom/graphics.
+    pub(crate) fn claim_auto_slow_hint(&mut self)->bool{if self.store.get_item("slow-hint").ok().flatten().as_deref()==Some("seen"){false}else{let _=self.store.set_item("slow-hint","seen");true}}
+    pub(crate) fn publish_auto_session(&mut self,inputs:sop_app::persistence::graphics::Effective,active_half:bool)->Result<(),&'static str>{self.prefs.graphics.admit_auto_session(inputs,active_half)}
+    pub(crate) fn select_auto_session(&mut self,selection:sop_app::persistence::graphics::auto::Selection,session:&mut sop_app::persistence::graphics::auto::Session)->Persistence{
+        let outcome=selection.accept(&mut self.prefs.graphics,session,&mut self.store);self.persistence(outcome)
+    }
     pub fn set_manual_quality(&mut self,prefs:sop_app::persistence::graphics::GraphicsPrefs)->Persistence{
         let outcome=self.prefs.graphics.accept_manual_choice(prefs,&mut self.store);self.persistence(outcome)
     }

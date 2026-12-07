@@ -13,7 +13,7 @@ pub(crate) mod visit;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;
 #[cfg(not(target_arch = "wasm32"))]
-pub use transaction::{Candidate, Invoice};
+pub use transaction::{Candidate, Invoice,OwnedPreparation,OwnedInvoice,OwnedPrepared,OwnedAcknowledgement,OwnedCandidate};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use transaction::Configuration;
 /// Existing complete Source vectors: eight fence designs, sixteen tram-surface

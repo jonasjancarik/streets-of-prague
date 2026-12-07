@@ -951,15 +951,18 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}
    assert.equal(s.physics.epoch,epoch);assert.equal(g().population.random_draws,draws,'manual level consumed Source life RNG');
    assert.equal(g().last_error,null,g().last_error??'manual Quality refused');
    assert.equal(readSettings(profile,'graphicsCustom'),custom,'manual choice rewrote opaque Custom');
-   if(g().manual_preset.pending){assert.equal(g().stored.choice,before.choice);assert.equal(readSettings(profile,'graphics'),before.raw);assert(g().manual_preset.accepted_canvas_current,'pending tier lost its accepted canvas');}
-   else {
+   if(g().manual_preset.pending||g().automatic?.pending){assert.equal(g().stored.choice,before.choice);assert.equal(readSettings(profile,'graphics'),before.raw);if(g().manual_preset.pending)assert(g().manual_preset.accepted_canvas_current,'pending tier lost its accepted canvas');}
+   else if(choice==='auto'&&g().stored.choice===choice&&!g().whole_preset_ready){
+    assert(g().automatic.enabled,'Auto scalar admission has no complete owner');
+   }else {
     assert.equal(g().stored.choice,choice);assert.equal(readSettings(profile,'graphics'),choice);assert(g().whole_preset_ready);
     const e=g().source_inputs;
-    if(choice!=='custom'){
+    if(choice!=='custom'&&choice!=='auto'){
      const q=rows[choice],fields={look:'look',maxRatio:'max_ratio',samples:'samples',shadowSize:'shadow_size',shadowBlur:'shadow_blur',sunEveryFrame:'sun_every_frame',roofs:'roofs',clutter:'clutter',crowd:'crowd',traffic:'traffic',cars:'cars',lights:'lights',lampMap:'lamp_map',view:'view',aniso:'aniso'};
      for(const [a,b]of Object.entries(fields))assert.equal(e[b],q[a],choice+' Source '+a);
      assert.equal(e.people_simple,q.people==='simple');assert.equal(e.half_textures,q.textures==='half');assert.equal(e.soft_shadows,choice==='ultra');assert.equal(e.probe,choice==='ultra');
     }
+    if(choice==='auto'){assert(g().automatic.enabled,'ordinary Auto selection has no admitted live owner');assert.equal(g().automatic.accepted,e.tier);assert.equal(g().view.auto_tier,e.tier);}
     assert.equal(g().antialiasing.physical_samples,e.samples===0?1:4);assert.equal(g().texture_filtering.scale,e.aniso);
     assert.equal(g().current_shadow_quality.sun_size,e.shadow_size);assert.equal(g().current_shadow_quality.soft,e.soft_shadows);
     assert(g().material_controls.ground_replacement.required_ready);assert(g().material_controls.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready));
@@ -971,20 +974,35 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}
   }
  }
  async function press(action,wanted){const before={choice:g().stored.choice,raw:readSettings(profile,'graphics')};await call({op:'settings',action});await settled(wanted,before);}
+ async function advance(){const next=manualQualityAdvance(g().stored.choice,g().auto_policy_ready===true);await press(next.action,next.choice);}
  // Auto's drawn tier becomes an explicit manual choice, without claiming Auto.
  if(original==='auto')await press('activate',s.settings.graphics.view.auto_tier);
  const restore=g().stored.choice;
  for(const wanted of ['lowest','low','medium','high','ultra','custom']){
-  for(let n=0;g().stored.choice!==wanted;n++){
-   assert(n<6);const at=order.indexOf(g().stored.choice),target=order[(at+1)%order.length];await press('activate',target);
-  }
+  for(let n=0;g().stored.choice!==wanted;n++){assert(n<8);await advance();}
   await shot('manual-quality-'+wanted+'-eye','eye');await shot('manual-quality-'+wanted+'-top','overhead');
  }
- for(let n=0;g().stored.choice!==restore;n++){assert(n<6);const at=order.indexOf(g().stored.choice);await press('activate',order[(at+1)%order.length]);}
+ for(let n=0;g().stored.choice!==restore;n++){assert(n<8);await advance();}
+ const autoSelection=g().auto_policy_ready===true;
+ if(autoSelection){
+  for(let n=0;g().stored.choice!=='ultra';n++){assert(n<8);await advance();}
+  await press('left','auto');await shot('manual-quality-auto-eye','eye');
+  await press('activate',g().view.auto_tier);
+  for(let n=0;g().stored.choice!==restore;n++){assert(n<8);await advance();}
+ }
  await shot('manual-quality-restored-eye','eye');
  if(mark)mark('manual-quality-complete',s);
  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
- return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,auto_qualified:false,device_qualified:true,performance_qualified:false};
+ return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
+}
+
+// Existing ordinary chip protocol. Enter on Auto keeps its actually drawn
+// tier; Right deliberately selects Ultra when the fixed-tier cycle needs it.
+export function manualQualityAdvance(choice,automatic){
+ const order=['ultra','high','medium','low','lowest','custom'];
+ if(choice==='auto')return{action:'right',choice:'ultra'};
+ const at=order.indexOf(choice);assert(at>=0,'actual canonical quality choice');
+ return{action:'activate',choice:choice==='custom'&&automatic?'auto':order[(at+1)%order.length]};
 }
 
 export function manualQualitySourceRows(sourceGraphics){

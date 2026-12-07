@@ -47,7 +47,7 @@ impl App {
         serde_json::json!({"pending":r.is_some(),"requested":r.map(|r|r.prefs.choice),"rollback":r.is_some_and(|r|r.rollback),
             "accepted_canvas_current":self.manual_quality_canvas_current(),"request_cpu_bytes":REQUEST_BYTES,
             "retained_auxiliary_credit":self.gpu.as_ref().and_then(|g|g.auxiliary_credit.as_ref()).map(AuxiliaryCredit::bytes),
-            "held_request_cpu_bytes":r.map(|r|r._cpu.bytes()),"auto_policy_ready":false})
+            "held_request_cpu_bytes":r.map(|r|r._cpu.bytes()),"auto_policy_ready":self.auto_quality_available()})
     }
     pub(crate) fn manual_quality_pending(&self)->bool{self.graphics_settings.manual.request.is_some()}
     pub(crate) fn manual_quality_target(&self)->Option<Effective>{self.graphics_settings.manual.request.as_ref().filter(|r|!r.rollback&&!r.cancel).map(|r|r.inputs)}
@@ -124,7 +124,7 @@ impl App {
         }
         None
     }
-    fn preflight_manual_population(&self,inputs:Effective)->Result<Option<sop_core::crowd::population::Settings>>{
+    pub(super) fn preflight_manual_population(&self,inputs:Effective)->Result<Option<sop_core::crowd::population::Settings>>{
         ensure!(self.city_continuation.is_none()&&self.contact_prefix.is_none()&&!self.scene_stop.pending_reset
             &&!self.scene_stop.holds_picture()&&self.source_crowd.cold.is_none()&&!self.source_crowd.constructing()
             &&(!self.options.traffic||self.city_traffic.as_ref().is_some_and(|t|t.population_edit_ready())),"Source population phase changed; accepted preset kept");
@@ -204,7 +204,7 @@ impl App {
         self.street_lamps.input=None;
         Ok(true)
     }
-    fn publish_manual_quality_scalars(&mut self,prefs:GraphicsPrefs,inputs:Effective,crowd:Option<sop_core::crowd::population::Settings>)->Persistence{
+    pub(super) fn publish_manual_quality_scalars(&mut self,prefs:GraphicsPrefs,inputs:Effective,crowd:Option<sop_core::crowd::population::Settings>)->Persistence{
         if let Some(crowd)=crowd{self.city_crowd.as_mut().unwrap().commit_source_factor(crowd);self.population_quality.crowd=crowd;}
         self.population_quality.traffic=inputs.traffic;
         self.post.tier_glow=inputs.post;self.post.ao_level=inputs.ao;

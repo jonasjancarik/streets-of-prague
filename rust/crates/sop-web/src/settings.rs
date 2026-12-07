@@ -40,7 +40,7 @@ use sop_core::play::View;
 /// (the streamed Source world with the renderer's minimap capability).
 pub fn supports(minimap: bool) -> Supports {
     Supports {
-        manual_quality:false,
+        manual_quality:false,automatic_quality:false,
         tunnels:false,
         crowd_density:false,traffic_density:false,
         roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,people_shadows:false,probe:false,

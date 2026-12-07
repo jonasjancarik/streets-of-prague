@@ -119,3 +119,6 @@ mod resource_tests{
   let lookup=include_str!("street_lamps/lookup.wgsl");assert!(lookup.contains("var lamp_close:texture_depth_2d;"),"actual binding17 is D2, not three layers");
  }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use maps::RawMaps;

@@ -154,6 +154,12 @@ pub fn same_settings(a: Tier, b: Tier, webgpu: bool, xr: bool, device_ratio: f64
         && a.street.car_reach == b.street.car_reach
 }
 
+/// No pause bit: a Native live candidate must keep ordinary controls moving.
+/// Renderer Scene/module identities have their own checked publication keys.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct Boundary {pub epoch:u32,pub device:u64,pub viewport:[u32;2]}
+impl Boundary {pub fn check(self,current:Self,cancelled:bool)->Result<(),&'static str>{if cancelled||self!=current||self.viewport.contains(&0){Err("Source Auto candidate boundary retired")}else{Ok(())}}}
+
 /// What a live host has actually accepted in this process. This separate cache
 /// prevents canonical Auto preferences from pretending every tier is High.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,9 +170,12 @@ pub struct Session {
 }
 impl Session {
     pub fn new(prefs: &GraphicsPrefs, auto_start: Tier) -> Result<Self, &'static str> {
-        Ok(Self { choice:prefs.choice, effective:if prefs.choice == Choice::Auto { auto_start.settings() } else { prefs.effective()? },
-            active_half_textures:prefs.textures_at_start() })
+        Ok(Self { choice:prefs.choice, effective:if prefs.choice == Choice::Auto&&!prefs.has_auto_session() { auto_start.settings() } else { prefs.effective()? },
+            active_half_textures:prefs.runtime_auto.filter(|_|prefs.choice==Choice::Auto).map_or_else(||prefs.textures_at_start(),|a|a.half) })
     }
+    /// The Native host captures images once for the process, independently of
+    /// the current/manual/next-start preference. Recovery supplies that SAME input.
+    pub fn with_active_images(mut self,half:bool)->Self{self.active_half_textures=half;self}
     pub const fn choice(self) -> Choice { self.choice }
     pub const fn effective(self) -> Effective { self.effective }
     pub const fn active_half_textures(self) -> bool { self.active_half_textures }
@@ -194,6 +203,7 @@ impl Session {
             let tier = if self.effective.tier == Tier::Ultra && top != Tier::Ultra { Tier::High } else { self.effective.tier };
             session = session.at_auto_tier(tier)?;
         } else { session.effective = next.effective()?; }
+        if choice==Choice::Auto{next.admit_auto_session(session.effective,session.active_half_textures)?;}
         Ok(Selection { prefs:next, session })
     }
 }

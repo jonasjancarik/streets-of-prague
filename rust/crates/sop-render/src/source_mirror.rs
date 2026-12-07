@@ -434,15 +434,6 @@ impl Renderer {
             layer: "Source MIRROR_LAYER: facades/walls, standing trees, lamp models/posts/panes/glows, signals, road vehicles incl. seated drivers, two-wheelers and cranks, trams",
         })
     }
-    /// With the scene target (same extent): textures for half its size.
-    pub(crate) fn prepare_mirror_target(&self, extent: [u32; 2], samples: u32) -> Result<Option<MirrorTarget>> {
-        self.prepare_mirror_target_samples(extent,samples,false)
-    }
-    pub(crate) fn prepare_mirror_target_samples(&self, extent:[u32;2],samples:u32,aa:bool)->Result<Option<MirrorTarget>>{
-        self.check_mirror_target_samples(samples,aa)?;
-        let Some(m) = &self.source_mirror else { return Ok(None) };
-        TargetPreparation::new(&self.device,m.token.clone(),extent,samples)?.finish(self).map(Some)
-    }
     pub(crate) fn check_mirror_target_samples(&self,samples:u32,aa:bool)->Result<()>{
         if let Some(m)=&self.source_mirror{m.check(&self.lighting_owner)?;ensure!(aa||m.samples==samples,"mirror/target sample count mismatch");}
         Ok(())
@@ -482,8 +473,8 @@ impl TargetPreparation {
         let depth = make("Source mirror depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT, samples);
         let resolved_view = resolved.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
-        let resolved=resolved_view.clone();
         let mut textures = vec![resolved, depth];
+        let resolved=resolved_view.clone();
         let (color, resolve) = if samples > 1 {
             let ms = make("Source mirror multisampled HDR", HDR, wgpu::TextureUsages::RENDER_ATTACHMENT, samples);
             let view = ms.create_view(&Default::default());

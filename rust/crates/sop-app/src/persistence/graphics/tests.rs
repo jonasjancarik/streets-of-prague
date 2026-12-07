@@ -21,12 +21,21 @@ fn source_auto_session_keeps_installed_filter_lamp_and_startup_images_without_sa
  let low=Session::new(&prefs,Tier::Low).unwrap();let ultra=low.at_auto_tier(Tier::Ultra).unwrap();
  assert_eq!((ultra.effective().aniso,ultra.effective().lamp_map),(0.5,1024));
  assert!(!ultra.active_half_textures());assert_eq!(prefs.effective().unwrap(),Tier::High.settings()); // Existing hosts remain gated.
+ // The live host admits only a genuine Source row; all ordinary canonical
+ // readers and recovery then see that exact session, without a new saved key.
+ let mut admitted=prefs.clone();admitted.admit_auto_session(lowest.effective(),false).unwrap();
+ assert_eq!(admitted.effective().unwrap(),expected);assert_eq!(admitted.tier(),Tier::Lowest);assert!(!admitted.look());assert!(!admitted.drawn().glow);
+ assert_eq!(Session::new(&admitted,Tier::High).unwrap().effective(),expected,"GPU/map recovery keeps the admitted session");
+ assert_eq!(admitted.with_manual_choice(Choice::Custom).unwrap().custom(),Some(custom_from(Tier::Lowest).as_str()));
+ let mut bad=expected;bad.view+=1.;assert!(admitted.admit_auto_session(bad,false).is_err());assert_eq!(admitted.effective().unwrap(),expected);assert!(saved.log.is_empty());
+ let boundary=auto::Boundary{epoch:3,device:7,viewport:[960,640]};assert!(boundary.check(boundary,false).is_ok());assert!(boundary.check(boundary,true).is_err());
+ for next in [auto::Boundary{epoch:4,..boundary},auto::Boundary{device:8,..boundary},auto::Boundary{viewport:[1280,720],..boundary},auto::Boundary{viewport:[0,640],..boundary}]{assert!(boundary.check(next,false).is_err());}
  let mut start=store(&[("graphics","lowest")]);let mut fixed=GraphicsPrefs::load(&start);let mut session=Session::new(&fixed,Tier::High).unwrap();
  assert!(session.active_half_textures());assert!(session.at_auto_tier(Tier::High).is_err());
  let auto=session.select(&fixed,Choice::Auto,Tier::Ultra).unwrap();
  assert!(start.log.is_empty());assert_eq!(auto.session().effective(),Tier::Lowest.settings());
  assert_eq!(auto.accept(&mut fixed,&mut session,&mut start),PersistenceOutcome::Stored);
- assert_eq!(start.log,["graphics=auto"]);assert!(session.at_auto_tier(Tier::High).unwrap().active_half_textures());
+ assert_eq!(start.log,["graphics=auto"]);assert!(Session::new(&fixed,Tier::High).unwrap().active_half_textures(),"recovery retains the actual process image choice");assert!(session.at_auto_tier(Tier::High).unwrap().active_half_textures());
  assert!(fixed.with_manual_choice(Choice::Auto).is_err()); // No live/UI Auto unlock.
 }
 

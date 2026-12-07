@@ -417,9 +417,6 @@ impl Ready {
             samples,
         }))
     }
-    pub fn depth_bind(&self, r: &Renderer, view: &wgpu::TextureView) -> wgpu::BindGroup {
-        depth_bind(&r.device,&self.depth_layout,view)
-    }
     pub fn flush(&self, r: &Renderer, input: Input) -> Result<(u64, u64)> {
         let mut u = self.upload.lock().unwrap();
         ensure!(

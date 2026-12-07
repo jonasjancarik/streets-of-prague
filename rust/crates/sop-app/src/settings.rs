@@ -104,6 +104,7 @@ pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_s
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;8]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::MaterialBack];
 const QUALITY_ORDER:[Row;2]=[Row::ManualQuality,Row::QualityBack];
+const AUTO_CHOICES:[Choice;7]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
 const MANUAL_CHOICES:[Choice;6]=[Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
 const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::PopulationBack];
 const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
@@ -168,6 +169,7 @@ pub enum Save {
 pub struct Supports {
     /// Complete manual transaction. Source Auto is a separate required owner.
     pub manual_quality:bool,
+    pub automatic_quality:bool,
     /// Automatic Source passage/tunnel cutaway is connected to accepted support.
     pub tunnels:bool,
     /// The host has the first-person field of view/look/walking camera panel.
@@ -453,12 +455,14 @@ impl Panel {
         match row {
             Row::QualityBack=>{self.page=Page::Graphics;self.selected=0;self.cache=None;Action::Consumed},
             Row::ManualQuality=>{
-                let at=MANUAL_CHOICES.iter().position(|c|*c==g.choice);
+                if g.choice==Choice::Auto&&step==0{return Action::Edit(Edit::ManualQuality(Choice::parse(g.auto_tier.as_str()).expect("Source drawn tier")));}
+                let choices:&[Choice]=if s.supports.automatic_quality{&AUTO_CHOICES}else{&MANUAL_CHOICES};
+                let at=choices.iter().position(|c|*c==g.choice);
                 let next=match at{
-                    None=>{let drawn=MANUAL_CHOICES.iter().position(|c|c.tier()==Some(g.auto_tier)).unwrap_or(1);if step==0{Some(drawn)}else{chip(drawn,MANUAL_CHOICES.len(),step)}},
-                    Some(at)=>chip(at,MANUAL_CHOICES.len(),step)
+                    None=>{let drawn=choices.iter().position(|c|c.tier()==Some(g.auto_tier)).unwrap_or(1);if step==0{Some(drawn)}else{chip(drawn,choices.len(),step)}},
+                    Some(at)=>chip(at,choices.len(),step)
                 };
-                next.map_or(Action::Consumed,|i|Action::Edit(Edit::ManualQuality(MANUAL_CHOICES[i])))
+                next.map_or(Action::Consumed,|i|Action::Edit(Edit::ManualQuality(choices[i])))
             },
             Row::PopulationControls=>{self.page=Page::Population;self.selected=0;self.cache=None;Action::Consumed},
             Row::PopulationBack=>{self.page=Page::Materials;self.selected=6;self.cache=None;Action::Consumed},
@@ -804,6 +808,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::Quality if s.supports.manual_quality=>"LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES",
         Row::ManualQuality if g.ground_preparing=>"PREPARING LEVEL - PREVIOUS PICTURE KEPT",
         Row::ManualQuality if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        Row::ManualQuality if s.supports.automatic_quality=>"AUTO USES ACTUAL FRAMES - TEXTURES NEXT START",
         Row::ManualQuality=>"MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING",
         Row::QualityBack=>"ENTER RETURNS TO GRAPHICS",
         Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",

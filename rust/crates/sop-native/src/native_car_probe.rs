@@ -113,7 +113,7 @@ impl App {
         }) {
             self.probe_request.request = None;
         }
-        let on = self.graphics_settings.inputs().probe || self.probe_request.pending() || self.manual_quality_target().is_some_and(|q|q.probe);
+        let on = self.graphics_settings.inputs().probe || self.probe_request.pending() || self.manual_quality_target().or(self.auto_quality_target()).is_some_and(|q|q.probe);
         let point = if on&&self.presentation_frame_ready {
             self.street_lamps.view.map(|v| v.point)
         } else {
