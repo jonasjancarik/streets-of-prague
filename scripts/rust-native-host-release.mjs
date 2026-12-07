@@ -69,7 +69,7 @@ export function nativeHostReleasePlan(opts,env=process.env){
     tools.ld=tool(join(llvm,'bin/ld.lld'),['--version'],probe);check(run(tools.ld.selected,['--help'],probe).includes('--build-id'),'actual ELF build-id policy support');
     tools.pkgConfig=tool(which('pkg-config',probe),['--version'],probe);
     prerequisites=['alsa','libudev','wayland-client','wayland-cursor','xkbcommon'].map(name=>({name,version:run(tools.pkgConfig.path,['--modversion',name],probe)}));
-    if(existsSync('/etc/os-release'))components.push({path:'/etc/os-release',...fileIdentity('/etc/os-release')});
+    if(existsSync('/etc/os-release')){const selected='/etc/os-release',actual=realpathSync(selected);components.push({selected,path:actual,...fileIdentity(actual)});}
   }
   const flags=nativeReleaseFlags(roots,hostLinkPolicy(platform.target));
   const extra=sdk?['-isysroot',sdk.root,`-mmacosx-version-min=${sdk.deploymentTarget}`]:[`--ld-path=${tools.ld.selected}`];
