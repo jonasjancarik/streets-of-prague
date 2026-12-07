@@ -542,4 +542,59 @@ mod worker_invoice_tests{
         assert!(Work::initial_credit(worker,0).is_err(),"qualified384MiB worker cap stays unchanged");
         assert!(checked_loan_bytes([usize::MAX,1],usize::MAX).is_err());
     }
+    #[test]
+    fn actual_private_parking_homes_survive_credit_retry_and_reject_obsolete_completion(){
+        use sop_world::{AssetSource,tile_job::TileBytes,tile_sources::TileSources,streaming::{Budget,Cache,Demand,Ticket}};
+        use std::{future::Future,task::{Context as TaskContext,Poll,Waker}};
+        struct Files(std::path::PathBuf);
+        impl AssetSource for Files{
+            async fn read(&self,p:&str)->Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+            async fn read_optional(&self,p:&str)->Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+        }
+        fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("immediate real file fixture")}}
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let files=Files(public.join("data/ujezd_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024}).unwrap();
+        let tiles=[TileId(2,1),TileId(2,2)];
+        cache.reconcile(tiles.map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+        for ticket in cache.requests(){let tile=ready(TileBytes::fetch(&files,&index,ticket.tile)).unwrap().with_source_ground().with_standing_request(sop_world::standing_trees::Request::Requested).build_with_sources(index.clone(),Some(sources.clone())).unwrap();let bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,bytes))));}
+        let graph=GraphBudget::new(sop_core::network::GraphLimits::default());
+        let target=[2.5*index.tile-index.origin[0],1.5*index.tile-index.origin[1]];
+        let mut cohort=crate::native_parking_cohort::Cohort::live(&index,&cache,&graph,(2,target,false,851),&[None;49]).unwrap().unwrap();
+        let mut claimed=[None;49];
+        assert!(crate::streaming::claim_parking_sources(&cache,&index,&mut claimed,cohort.tickets()).unwrap());
+        assert_eq!(claimed.iter().flatten().count(),2);
+        let ticket=cohort.next().unwrap();let tile=cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
+        let home_bytes=Home::pin_bytes(tile).unwrap();let initial=Work::initial_credit(home_bytes,0).unwrap();
+        let permit=Arc::new(cache.reserve_temporary_cpu(initial).unwrap());
+        let home=Home::pin(&index,ticket,tile,home_bytes).unwrap();
+        let work=Work::new(Start{epoch:2,serial:852,home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot:crate::native_parking_context::Snapshot{candidate_epoch:None,posts:Vec::new(),stamp:0},night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit:permit.clone()}).unwrap();
+        let key=work.key.clone();cohort.begin(&work,&index).unwrap();
+        let lengths=tiles.map(|t|std::fs::metadata(files.0.join(format!("tiles/{}_{}.json",t.0,t.1))).unwrap().len()as usize);
+        let required=Work::typed_credit(initial,lengths,None).unwrap();assert!(required>initial);
+        cohort.finish(ResultKind::MoreCredit{work,bytes:required},&index,&cache,None,&graph).unwrap();
+        assert_eq!(cohort.needed_cpu(),Some(required-initial));
+        let extra=cache.reserve_temporary_cpu(cohort.needed_cpu().unwrap()).unwrap();
+        let retry=cohort.retry_cpu(extra).unwrap().unwrap();assert!(retry.key.same(&key));
+        cohort.resume(&retry,&index).unwrap();assert_eq!(cohort.needed_cpu(),None);
+        assert_eq!(cohort.status()["wait"],"actual Source parked-car source worker");
+        // Both the active input and the earlier/next private home remain CPU
+        // demand, independently of any main/GPU interest.
+        cache.reconcile(claimed.iter().flatten().map(|t|Demand{tile:t.tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+        assert!(cohort.tickets_current(&cache));for t in claimed.iter().flatten(){let r=cache.resident(t.tile).unwrap();assert_eq!(r.ticket,*t);assert!(r.cpu_required());}
+        let previous=claimed;let wrong=Ticket{generation:ticket.generation+1,..ticket};
+        assert!(crate::streaming::claim_parking_sources(&cache,&index,&mut claimed,&[wrong]).is_err());assert_eq!(claimed,previous);
+        let mut obsolete=key.clone();obsolete.serial+=1;assert!(!obsolete.same(&key));assert!(!key.owns(3,&index));
+        let cancel=retry.cancel_flag();let joined=retry.join_credit();
+        cohort.yield_required_world();assert!(cancel.load(Ordering::Acquire));
+        crate::streaming::claim_parking_sources(&cache,&index,&mut claimed,&[]).unwrap();
+        cohort.finish(ResultKind::Failed(Failure::worker_join(key.clone(),joined.clone())),&index,&cache,None,&graph).unwrap();
+        assert!(!cohort.owns_pending(&key,&index));assert!(cohort.error.is_none());
+        let before=cache.counts().cpu_bytes;drop(retry);assert_eq!(cache.counts().cpu_bytes,before-(required-initial),"only dropped extra payload refunds; escaped original loan remains");
+        drop(permit);assert!(joined.bytes()>=initial);drop(joined);
+        cache.reconcile([]).unwrap();assert!(!cohort.tickets_current(&cache),"real retirement still invalidates an obsolete choice");
+    }
+
 }

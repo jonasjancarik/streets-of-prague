@@ -388,7 +388,7 @@ impl App {
                 self.game=f.game;self.player_vehicle=f.player;self.city_ids=Some(cold.ids);self.city_traffic=Some(f.traffic);self.city_motion=Some(f.motion);
                 self.city_crowd=Some(cold.crowd);self.cycle_contacts=Some(f.contacts);self.person_contacts=Some(f.people);self.random=cold.random;self.progress=cold.progress;
                 self.tram_service.publish_candidate(cold.trams);self.poses=Some(poses);self.startup_stock.as_mut().unwrap().commit();self.cold_startup=None;self.source_crowd.wait=None;
-                self.parking.publish(self.scene_epoch,self.city_ids.as_ref().unwrap())?;self.street_lamps.parking_live_epoch(self.scene_epoch);
+                self.parking.publish(self.scene_epoch,self.city_ids.as_ref().unwrap(),self.streaming.as_mut())?;self.street_lamps.parking_live_epoch(self.scene_epoch);
                 self.source_crowd.publish_support(self.scene_epoch)?;Ok(())
             },
             Err(e) if credit_wait(&e)=>{self.source_crowd.cold=Some(cold);self.source_crowd.wait=Some("actual Source initial scene Graph credit");Ok(())},

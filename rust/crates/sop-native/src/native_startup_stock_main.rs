@@ -158,7 +158,7 @@ impl App {
         self.poses = Some(poses);
         self.startup_stock.as_mut().unwrap().commit();
         self.cold_startup = None;
-        self.parking.publish(self.scene_epoch,self.city_ids.as_ref().unwrap())?;self.street_lamps.parking_live_epoch(self.scene_epoch);
+        self.parking.publish(self.scene_epoch,self.city_ids.as_ref().unwrap(),self.streaming.as_mut())?;self.street_lamps.parking_live_epoch(self.scene_epoch);
         self.source_crowd.publish_support(self.scene_epoch)?;
         Ok(())
     }
