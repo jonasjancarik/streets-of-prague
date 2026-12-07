@@ -31,7 +31,25 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R187
+## Current critical path and owners, R188
+
+1. Main reviews complete returns and builds one compatible Native/Wasm pair.
+   Reuse R187's executed genuine lamp-placement CPU case and unchanged accepted
+   lifecycles; serialize affected drive/reset/menu/fresh, manual Quality and176
+   browser checks. Original failures stay failed with separate reviewed causes.
+2. ground_cold owns recurring required-sign admission through genuine current/
+   candidate/Queue credit and actual application wiring. Review protects the
+   authoritative main/probe/caster union and every sole visible content family;
+   partial paid future quota must not deadlock already-admitted physical progress.
+3. lighting_recovery's whole cold civilian AA census is integrated. It remains
+   on call for actual manual Quality fit and owns the complete live unpaused Auto
+   follow-on in the same fixed slot, preserving its separate private checkpoints.
+4. bus_recovery's whole real/world/body-owned presentation and Weather correction
+   is integrated. It owns actual176 replay incidents and bounded observer/data
+   preflight. Broad new Wasm feature work remains queued while Native contracts
+   move; browser tram/AA and full platform scope are still required.
+
+## Previous critical path and owners, R187
 
 1. Main integrates whole placement6794, manualQuality86 and host-framef86 plus
    the existing storm observer leaf. Run one actual-data Native unit case using
