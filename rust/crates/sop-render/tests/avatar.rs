@@ -1,6 +1,12 @@
 //! CPU-only GPU admission/layout/source-state checks. Never requests an adapter.
 use sop_render::avatar::{MaterialUniform, sampler, validate_source, vertex_layouts};
 use sop_world::models::avatar::{AvatarAppearance, AvatarChoice, PreparedAvatar};
+#[allow(dead_code,reason="Exercise the actual independently owned Inspector picture without a device")]
+#[path="../../sop-native/src/native_inspector_view.rs"]
+mod inspector_view;
+#[allow(dead_code,reason="Exercise the actual retained browser frame and nominal presentation drain")]
+#[path="../../sop-web/src/host/frame.rs"]
+mod browser_host_frame;
 fn prepared() -> PreparedAvatar {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
     let read = |n| std::fs::read(root.join(n)).unwrap();
@@ -136,4 +142,53 @@ fn preparation_is_send(renderer: &sop_render::Renderer, source: &PreparedAvatar)
 #[cfg(not(target_arch = "wasm32"))]
 fn preparation_future_retains_no_non_send_error_scope_guard() {
     let _ = preparation_is_send;
+}
+
+#[test]
+#[ignore="requires actual Source M013, motion and actions; SOP_NATIVE_PUBLIC"]
+fn actual_r192_inspector_picture_uses_nominal_time_after_scaled_bus_hold_and_recovery()->anyhow::Result<()>{
+    use browser_host_frame::{BodyOwner,DT,State,ViewTime};
+    use sop_core::{Camera,city_identity::CityIds,crowd::Look,driving::Controls,network::GraphBudget,player::AnimationState,presentation::Transform};
+    use std::{path::PathBuf,sync::Arc};
+    let root=PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").expect("actual public assets")).join("rocketbox");
+    let read=|name:&str|std::fs::read(root.join(name));
+    let source=Arc::new(PreparedAvatar::prepare(AvatarChoice::new(9)?,&read("male-adult-07.glb")?,&read("clips.bin")?,&read("actions.bin")?,AvatarAppearance{look:None,outfit:-1})?);
+    let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,2)?;let lease=ids.allocate()?;
+    let mut view=inspector_view::View::prepare(source.clone(),&budget)?;
+    let camera=Camera{eye:[-4363.,17.,-2106.],target:[-4365.,16.,-2106.],up:[0.,1.,0.],fov:55.,near:0.2};
+    let mut person=inspector_view::Person{id:lease.id(),look:Look{hex:[0x987654,0x345678,0x456789,0x234567],sleeves:true},animation:AnimationState::default(),transform:Transform{origin:[-4365.,2106.,15.],axes:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]}};
+    let bytes=view.status()["cpu_bytes"].clone();let owner=BodyOwner{epoch:1,id:Some(lease.id().encoded()),role:1,original:false};
+    let mut frames=State::default();let mut world=0;let mut accumulator=DT*0.37;
+    for (batch,active) in [(6,false),(8,true),(64,true)]{
+        for nominal in 0..batch{
+            accumulator+=DT*12.;frames.begin(Controls{run:true,..Default::default()},DT,12.,world,accumulator)?;
+            for accepted in 0..12{
+                world+=1;accumulator=(accumulator-DT).max(0.);frames.accept_world(owner,DT);
+                if accepted==3&&nominal==0{
+                    // Same retained frame/Source hold: no view time is offered,
+                    // and repeated readiness polls acknowledge no new ticks.
+                    frames.end_call(world,accumulator);let serial=frames.receipt().serial;
+                    for _ in 0..3{frames.begin_call(world,accumulator);assert_eq!(frames.receipt().serial,serial);assert_eq!(frames.receipt().world_accepted,4);}
+                }
+            }
+            frames.finish(world,accumulator)?;frames.defer_view(DT);
+        }
+        let shown=frames.take_presentation(owner);assert!((shown.world-batch as f64*12.*DT).abs()<1e-10);
+        assert!((shown.view.seconds-batch as f64*DT).abs()<1e-12);
+        let actual=active.then_some(person);
+        let before=view.status();assert!(view.update(actual,camera,shown.world,true,true).is_err(),"scaled aggregate still fails the unchanged real-picture guard");assert_eq!(view.status(),before);
+        // Same production drain as City.picture; action time remains the
+        // authoritative logical snapshot, never rescheduled by this view.
+        person.animation.t=world as f64*DT;
+        let actual=active.then_some(person);let mut real=0.;
+        for dt in shown.view.steps(){assert!(dt<=8.*DT);real+=dt;view.update(actual,camera,dt,true,true)?;}
+        assert!((real-batch as f64*DT).abs()<1e-12);assert_eq!(view.status()["cpu_bytes"],bytes);
+        assert_eq!(view.status()["id"].is_object(),active);assert_eq!(frames.take_presentation(owner).world,0.);
+    }
+    // Paused recovery reuses this actual controller/identity without a tick or
+    // caught-up debt. The current action snapshot remains unchanged.
+    let held=view.status();for dt in (ViewTime{seconds:0.}).steps(){view.update(Some(person),camera,dt,true,true)?;}assert_eq!(view.status(),held);
+    frames.accept_world(owner,DT);frames.defer_view(DT);frames.reset();assert_eq!(frames.take_presentation(owner).view.seconds,0.);
+    view.update(None,camera,0.,true,true)?;assert!(view.status()["id"].is_null());assert!(view.instance().is_none());assert_eq!(view.status()["extra_gameplay_random_draws"],0);
+    Ok(())
 }

@@ -110,7 +110,7 @@ impl City {
         aspect: f32,
         night: bool,
         time:f64,
-        visual_time:f64,sky:&sop_render::atmosphere::SourceSkyFrame,
+        visual_time:f64,view_time:crate::host::frame::ViewTime,sky:&sop_render::atmosphere::SourceSkyFrame,
         weather: sop_render::formed_sedan::Weather,
         r: &mut Renderer,
         umbrella:Option<crate::umbrellas::Input<'_>>,
@@ -232,7 +232,15 @@ impl City {
         if let Some(police)=self.wanted.police_mut()&&let Some(picture)=police.inspector_view.as_deref_mut(){
             ensure!(picture.owns(&assets.detailed),"Inspector same current avatar bank");
             let visual=police.inspector.as_deref().map(|i|i.visual()).transpose()?.flatten().map(|p|crate::native_inspector_view::Person{id:p.id,look:p.look,animation:p.animation,transform:p.transform});
-            picture.update(visual,camera,dt,game.view!=View::Overhead&&mvp.detailed_avatar.is_some(),mvp.detailed_avatar.is_some()&&picture.ready(r))?;
+            // Source lifeSize.frame uses unscaled frame time. Logical Inspector
+            // action/pose already contains every accepted world tick; a batched
+            // 12x ride must not feed that world delta into the view controller.
+            // Drain genuine deferred real time without extra draw/Queue work.
+            let life_size=game.view!=View::Overhead&&mvp.detailed_avatar.is_some();
+            let detail=mvp.detailed_avatar.is_some()&&picture.ready(r);
+            for real_dt in view_time.steps(){
+                picture.update(visual,camera,real_dt,life_size,detail)?;
+            }
         }
         view.plan_claims_with_life_size(
             self.bridge
