@@ -160,7 +160,11 @@ impl NativeMotion {
     #[allow(clippy::result_large_err,reason="Refusal retains actual unpublished parked owner")]
     pub fn insert_source_parked(&mut self,epoch:u32,vehicle:CityVehicle,ids:&sop_core::city_identity::CityIds,world:&impl Ground)->Result<(),RejectedVehicle>{
         if let Err(error)=self.return_phase(){return Err(RejectedVehicle{error,vehicle});}
-        if !vehicle.source_parked_origin()||native_coast::moving(&vehicle.car)||vehicle.car.external_motion.is_some_and(|m|!vehicle.source_parked_readback(m.owner,m.sequence)&&!vehicle.car.stopped_external_matches(Some(vehicle.id()),u64::from(epoch)))||vehicle.car.physical.is_some(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
+        // A Scene stop retains its exact historical velocity until the sole
+        // new Scene imports it. It is not an ordinary moving parked car, and
+        // preflight already authenticates this same ID/epoch/state witness.
+        let stopped=vehicle.car.stopped_external_matches(Some(vehicle.id()),u64::from(epoch));
+        if !vehicle.source_parked_origin()||native_coast::moving(&vehicle.car)&&!stopped||vehicle.car.external_motion.is_some_and(|m|!vehicle.source_parked_readback(m.owner,m.sequence)&&!stopped)||vehicle.car.physical.is_some(){return Err(RejectedVehicle{error:Error::Provider,vehicle});}
         let id=vehicle.id();self.insert_source_loose(vehicle,ids,world)?;let i=self.index(id).expect("published same parked ID");self.loose[i].settled=true;self.loose[i].active=false;Ok(())
     }
     pub fn source_loose_room(&self)->Result<(),Error>{

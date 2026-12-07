@@ -43,3 +43,33 @@ fn actual_early_entry_cancel_keeps_marker_and_middle_order_without_first_tick(){
  drop(motion.retire_mission_loose(order[0]).unwrap());player.prepare_cabin_source_order(&game,&motion).unwrap();assert_eq!(player.bodies(&mut game).borrowed_loose_index(Key::City(order[1])),Some(0));
  player.cancel_for_script(&mut game,&mut motion).unwrap();assert_eq!(game.elapsed,elapsed);assert_eq!(motion.loose().iter().map(|v|v.vehicle().id()).collect::<Vec<_>>(),vec![order[1],order[2]]);assert_eq!(motion.reserved_returns(),0);assert!(player.city_id().is_none());
 }
+
+#[test]
+fn actual_parked_moving_stop_reenters_same_motion_only_with_its_pending_import(){
+ use sop_core::{driving::ExternalMotion,traffic::ParkedCar};
+ let graph=DriveGraph::default();let ids=CityIds::new_with_parked_pool(graph.budget(),8,1,2).unwrap();let pool=ids.parked_pool().unwrap();let mut room=pool.reserve_capacity(2).unwrap();
+ let make=|x,room:&mut _|{let car=Car::from_profile(vehicle::profile(FourWheelClass::Estate,Some("Schade|Regia Kombi|2.0 D")).unwrap(),x,0.,0.).unwrap();ParkedCar::from_prepared(&pool,room,car,Support::default(),"#123456").unwrap()};
+ let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();let mut parked=make(20.,&mut room);parked.publish_source_loose().unwrap();let id=parked.id();let ordinal=pool.source_loose_scope().unwrap().position(parked.car().source_loose()).unwrap();
+ motion.source_parked_ready(2,&parked,&pool,&Flat).unwrap();let proof=parked.prepare_activation(graph.budget()).unwrap();motion.insert_source_parked(2,parked.activate(proof).ok().unwrap(),&pool,&Flat).unwrap();
+ // Another Source lease already in Motion remains disjoint and unchanged.
+ let mut other=make(40.,&mut room);other.publish_source_loose().unwrap();let other_id=other.id();let p=other.prepare_activation(graph.budget()).unwrap();motion.insert_source_parked(2,other.activate(p).ok().unwrap(),&pool,&Flat).unwrap();
+ let mut ordinary=motion.retire_mission_loose(other_id).unwrap();ordinary.car.vx=2.;
+ let rejected=motion.insert_source_parked(2,ordinary,&pool,&Flat).err().unwrap();assert_eq!(rejected.error,sop_app::road_motion::Error::Provider);let mut ordinary=rejected.vehicle;ordinary.car.vx=0.;motion.insert_source_parked(2,ordinary,&pool,&Flat).unwrap();
+ let mut active=motion.retire_mission_loose(id).unwrap();active.car.vx=2.;active.car.w=0.1;
+ active.car.external_motion=Some(ExternalMotion{wheel_count:4,owner:2,sequence:7,linear_velocity:[2.,0.,0.],angular_velocity:[0.,0.1,0.],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+ let velocity=(active.car.vx,active.car.vy,active.car.w,active.car.external_motion);
+ let stop=active.car.prepare_external_stop(graph.budget(),Some(id),2,3,Some(0.5)).unwrap();active.car.apply_external_stop(stop,Some(id),2,3).unwrap();
+ let parked=ParkedCar::restore_stopped(active,&pool,3).ok().unwrap();assert!(parked.car().requires_external_import());assert!(sop_core::driving::native_coast::moving(parked.car()));
+ motion.source_parked_ready(3,&parked,&pool,&Flat).unwrap();let p=parked.prepare_activation(graph.budget()).unwrap();let active=parked.activate(p).ok().unwrap();
+ // Wrong epoch, changed state or a consumed import never authorize publication.
+ let mut wrong=active.car.clone();assert!(!wrong.stopped_external_matches(Some(id),4));wrong.vx+=1.;assert!(!wrong.stopped_external_matches(Some(id),3));
+ assert!(!active.car.stopped_external_matches(Some(other_id),3));
+ let refused=motion.insert_source_parked(4,active,&pool,&Flat).err().unwrap();assert_eq!(refused.error,sop_app::road_motion::Error::Provider);assert!(refused.vehicle.car.stopped_external_matches(Some(id),3));
+ let mut changed=refused.vehicle;changed.car.vx+=1.;let refused=motion.insert_source_parked(3,changed,&pool,&Flat).err().unwrap();assert_eq!(refused.error,sop_app::road_motion::Error::Provider);let mut same=refused.vehicle;same.car.vx-=1.;
+ let published=motion.insert_source_parked(3,same,&pool,&Flat);assert!(published.is_ok(),"same preflight/publication witness refused: {:?}",published.err().map(|e|e.error));
+ let car=&motion.vehicle(id).unwrap().car;assert_eq!((car.vx,car.vy,car.w,car.external_motion),velocity);assert!(car.stopped_external_matches(Some(id),3));assert_eq!(pool.source_loose_scope().unwrap().position(car.source_loose()).unwrap(),ordinal);
+ assert!(motion.vehicle(other_id).is_some()&&ids.is_live(other_id)&&ids.is_live(id));assert_eq!(motion.loose().iter().map(|v|v.vehicle().id()).collect::<Vec<_>>(),vec![other_id,id]);
+ // Consuming the one existing import is reserved for the real Scene ack.
+ let car=&motion.vehicle(id).unwrap().car;car.claim_external_stop(Some(id),3).unwrap();assert!(car.claim_external_stop(Some(id),3).is_err());
+ let consumed=motion.retire_mission_loose(id).unwrap();assert!(motion.insert_source_parked(3,consumed,&pool,&Flat).is_err());assert!(motion.vehicle(other_id).is_some());
+}
