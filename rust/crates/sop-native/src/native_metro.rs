@@ -42,6 +42,13 @@ impl Prepared {
                 .as_ref()
                 .map_or(0, PreparedMetroMarkers::retained_bytes)
     }
+    /// Immutable applicability is the SAME prerequisite used by decode_request.
+    /// All eight slot/Arc headers remain paid even when this map cannot request
+    /// any print pixels. A different map requires its own Prepared owner.
+    #[cfg(any(target_arch="wasm32",test))]
+    pub fn detail_print_reservation_bytes(&self)->usize{
+        DETAIL_SLOTS*(Print::retained_bytes_bound()-if self.source.is_none(){Print::pixel_bytes_bound()}else{0})
+    }
 }
 struct Pending {
     serial: u64,
@@ -112,7 +119,7 @@ impl State {
     pub fn preparation_bytes(prepared:&Prepared)->usize{
         size_of::<Self>()+prepared.catalogue.entrances().len()*size_of::<sop_world::metro_markers::Placement>()
             +MAX_VISIBLE*size_of::<Instance>()+2*size_of::<usize>()
-            +DETAIL_SLOTS*Print::retained_bytes_bound()+2*256*4
+            +prepared.detail_print_reservation_bytes()+2*256*4
     }
     pub fn new(prepared: Arc<Prepared>) -> Self {
         Self {
@@ -385,5 +392,43 @@ impl State {
             decode_pending: self.pending.is_some(),
             error: self.error.as_deref(),
         }
+    }
+}
+
+#[cfg(test)]
+mod invoice_tests {
+    use super::*;
+    #[test]
+    fn actual_empty_metro_print_pixels_yield_required_ground_credit(){
+        use sop_world::streaming::{Budget,Cache};
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let prepared=|area:&str|{
+            let root=public.join(format!("data/{area}_now"));
+            let map=Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+            Prepared::decode(map,&std::fs::read(root.join("metro.json")).unwrap()).unwrap()
+        };
+        let ujezd=prepared("ujezd");let praha=prepared("praha");
+        assert!(ujezd.source.is_none()&&ujezd.catalogue.in_map_entrances()==0);
+        assert!(praha.source.is_some()&&praha.catalogue.in_map_entrances()>0);
+        let full=DETAIL_SLOTS*Print::retained_bytes_bound();
+        let pixels=DETAIL_SLOTS*Print::pixel_bytes_bound();
+        assert_eq!(praha.detail_print_reservation_bytes(),full,"every applicable map still prepays all eight prints");
+        assert_eq!(ujezd.detail_print_reservation_bytes(),full-pixels,"all slot/Arc headers remain paid");
+        assert_eq!(pixels,10_747_904);
+        let cpu=768*1024*1024;let headroom=308_584_830;let ground=318_767_104;let actual_old_metro=10_906_621;
+        let cache=Cache::<()>::new(Budget{cpu_bytes:cpu,..Default::default()}).unwrap();
+        let other=cache.reserve_temporary_cpu(cpu-headroom-actual_old_metro).unwrap();
+        let mut metro=cache.reserve_temporary_cpu(actual_old_metro).unwrap();
+        assert_eq!(cache.cpu_headroom(),headroom);
+        assert!(cache.reserve_temporary_cpu(ground).is_none(),"preserved R172 actual held-ground deficit");
+        // This is the same cold-to-retained loan shrink at publication; there
+        // are no decoded pixels or escaped print workers under source=None.
+        metro.shrink_to(actual_old_metro-pixels).unwrap();
+        let worker=cache.reserve_temporary_cpu(ground).expect("required actual304MiB worker fits after only impossible pixels are unreserved");
+        assert_eq!(cache.cpu_headroom(),565_630);
+        assert_eq!(metro.bytes(),158_717);
+        assert_eq!(other.bytes(),cpu-headroom-actual_old_metro,"no Scene/actor/donor credit lent or refunded");
+        drop(worker);drop(metro);drop(other);assert_eq!(cache.cpu_headroom(),cpu);
+        eprintln!("R172 exact held Ground318767104B: old shortfall10182274B; impossible pixel allowance{pixels}B; remaining565630B; catalogue/headers/actors/donors unchanged");
     }
 }
