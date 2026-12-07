@@ -77,10 +77,7 @@ impl State {
     pub fn picture_bytes()->usize{sop_render::bus_service::MAX_INSTANCES*size_of::<Instance>()}
     /// Only actual escaping render rows use this same-Cache owner; semantic
     /// State/Board/claims and every Source Line remain in the SAME Graph.
-    pub fn new_with_cache<T>(assets:Arc<Prepared>,epoch:u32,graph:&DriveGraph,cache:&Cache<T>,rows:sop_world::streaming::TemporaryCpu)->Result<Self>{
-        ensure!(cache.owns_temporary_cpu(&rows)&&rows.bytes()>=Self::picture_bytes(),"bus render rows actual Cache credit");
-        Self::with_rows(assets,epoch,graph,Some(rows),None)
-    }
+    #[cfg(target_arch="wasm32")]
     pub fn new_with_shared_pool<T>(assets:Arc<Prepared>,epoch:u32,graph:&DriveGraph,cache:&Cache<T>,rows:sop_world::streaming::TemporaryCpu,pool:Pool)->Result<Self>{
         ensure!(cache.owns_temporary_cpu(&rows)&&rows.bytes()>=Self::picture_bytes(),"bus render rows actual Cache credit");
         ensure!(pool.owns(&assets.models,graph.budget()),"bus shared caption model/Graph owner");
@@ -312,6 +309,7 @@ impl State {
         self.records
             .retain(|r| t.vehicle(r.id).is_some() || m.vehicle(r.id).is_some() || owned==Some(r.id));
     }
+    #[cfg(target_arch="wasm32")]
     pub fn pending_region(&self)->Option<[[f64;2];2]>{
         let p=self.pending.as_ref()?;let at=p.start.edge.path().at(p.start.station);
         let spec=&self.assets.models.metadata.bodies[usize::from(p.start.line.small())].spec;
@@ -365,6 +363,22 @@ impl State {
             return Err(NetworkError::Invalid("bus road receipts preparing"));
         }
         Ok(())
+    }
+    /// Validate every actual selection endpoint before drawing a Source start.
+    /// Accepted rows remain immutable; this only borrows existing receipts and
+    /// records genuine missing tiles in the already paid navigation room.
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn selection_ready(&mut self,nav:&Navigation,coverage:&Coverage,edges:&[Arc<DriveEdge>])->Result<bool>{
+        let mut ready=true;
+        for edge in edges{
+            match Self::node_ready(nav,coverage,&mut self.nearby,&mut self.missing,&mut self.metadata_tiles,edge){
+                Ok(())=>{},
+                Err(NetworkError::Invalid("bus road receipts preparing"))=>ready=false,
+                Err(error)=>return Err(error.into()),
+            }
+        }
+        self.hold=(!ready).then_some("road_metadata_preparing");
+        Ok(ready)
     }
     pub fn prepare_navigation(
         &mut self,

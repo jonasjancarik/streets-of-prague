@@ -755,14 +755,7 @@ impl App {
                     KeyCode::Digit4 => 3,
                     _ => 1,
                 };
-                if self.bus_service.pid.buy(
-                    &mut self.progress.wallet,
-                    self.progress.clock.t,
-                    sop_core::money::TICKETS[n],
-                ) {
-                    self.progress.ticket_capture =
-                        sop_app::persistence::live::TicketCapture::Purchased;
-                }
+                crate::native_bus_passenger::buy_ticket(&mut self.bus_service.pid,&mut self.progress,n)?;
             }
             KeyCode::Space | KeyCode::KeyR => {}
             _ => return Ok(false),

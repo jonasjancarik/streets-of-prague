@@ -57,6 +57,7 @@ export class BrowserTouch {
  paint(){this.root.dataset.driving=String(this.car);this.root.dataset.drive=this.stickOnly?'stick':'pedals';this.root.querySelector('[data-tap="interact"]').textContent=this.car?'Get out':'Get in';this.root.querySelector('#touch-mode').textContent=this.stickOnly?'Driving: stick':'Driving: pedals';}
  paintHolds(){for(const b of this.pedalArea.querySelectorAll('[data-pedal]'))b.classList.toggle('held',[...this.pedals.values()].includes(Number(b.dataset.pedal)));this.hand.classList.toggle('held',this.hands.size>0);this.hornButton.classList.toggle('held',this.horns.size>0);}
  sample(){if(!this.allowed())return [0,0,0,false,this.stickOnly];const p=[...this.pedals.values()];return [this.x,this.y,Number(p.includes(1))-Number(p.includes(-1)),this.hands.size>0,this.stickOnly];}
+ transit(active,canLeave){this.root.querySelector('[data-tap="interact"]').textContent=active?(canLeave?'Get off':'Request stop'):(this.car?'Get out':'Get in');}
  beacon_available(ready){this.root.querySelector('[data-tap="beacon"]').hidden=!ready;}
  status(){return {visible:!this.root.hidden,x:this.x,y:this.y,pedals:this.pedals.size,hand:this.hands.size,stick_only:this.stickOnly,driving:this.car};}
 }

@@ -128,7 +128,7 @@ impl City {
             .primitives
             .as_ref()
             .expect("prepared actual Figure primitives");
-        let walker = if !game.driving && !game.boarding.active() {
+        let walker = if !game.driving && !game.boarding.active() && !self.buses.as_ref().is_some_and(|b|b.active()) {
             let w = &game.walker;
             if w.flight.is_some() || w.perch.abs() > 0.05 || (w.base_scale - 1.35).abs() > 1e-8 {
                 self.wait = Some("actual_walker_unsupported_primitive");

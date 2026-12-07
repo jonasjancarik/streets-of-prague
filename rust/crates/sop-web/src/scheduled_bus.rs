@@ -1,6 +1,7 @@
 //! Scheduled Source bus passengers. Traffic owns every Run/Car/lease and the
 //! sole R2 Scene; these adapters own readiness, tickets and shared presentation.
 pub(crate) mod assets;
+mod passenger;
 use anyhow::{Context,Result,ensure};
 use sop_world::{MapIndex,streaming::{Cache,TemporaryCpu,TemporaryGpu},tile_job::PreparedTile};
 use std::{mem::size_of,sync::Arc};
@@ -41,7 +42,7 @@ pub(crate) struct State{
  pub signs:Option<crate::native_stop_bank::Runtime>,
  pub pid:sop_core::money::PidRide,pub permit:Option<crate::native_police::inspector::NoTicketPermit>,
  pub ride_at:Option<bool>,pub ticket_was:bool,pub wait_scale:f64,
- pub rows:[String;12],pub landing_wait:Option<[f64;2]>,
+ pub rows:[String;12],pub landing_wait:Option<[f64;2]>,pub waiting_send:bool,
  _memory:sop_core::network::GraphMemory,_stops:sop_core::network::GraphMemory,
 }
 impl State{
@@ -53,14 +54,16 @@ impl State{
   let pool=match pool{Some(pool)=>pool,None=>crate::native_bus_captions::Pool::with_budget(&prepared.models,graph.budget())?};
   let routes=prepared.service.routes.clone();
   let owner=crate::native_buses::State::new_with_shared_pool(prepared,epoch.try_into()?,graph,cache,row_credit,pool)?;
-  Ok(Box::new(Self{owner,stops:crate::native_departures::Prepared{routes,stops,book:Default::default()},placement:Default::default(),signs:None,pid:Default::default(),permit:None,ride_at:None,ticket_was:false,wait_scale:1.,rows:std::array::from_fn(|_|String::with_capacity(256)),landing_wait:None,_memory:headers,_stops:memory}))
+  Ok(Box::new(Self{owner,stops:crate::native_departures::Prepared{routes,stops,book:Default::default()},placement:Default::default(),signs:None,pid:Default::default(),permit:None,ride_at:None,ticket_was:false,wait_scale:1.,rows:std::array::from_fn(|_|String::with_capacity(256)),landing_wait:None,waiting_send:false,_memory:headers,_stops:memory}))
  }
  pub fn initial(&mut self,traffic:&mut crate::native_traffic::NativeTraffic,nav:&mut crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,world:&impl sop_core::play::Ground,r:&sop_render::Renderer,at:[f64;2],camera:sop_core::Camera,radius:f64,random:&mut dyn FnMut()->f64)->Result<bool>{
+  self.owner.prepare_navigation(traffic,nav,coverage,0.)?;
+  let edges=nav.candidates(coverage,at)?;
+  if !self.owner.selection_ready(nav,coverage,&edges.values)?{return Ok(false);}
   while self.owner.initial_left>0{
    if self.owner.spawn_point().is_none(){
     if !r.buses_ready(&self.owner.assets.models){self.owner.hold=Some("actual_bus_renderer_preparing");return Ok(false);}
     ensure!(self.owner.pool.spare()>0,"actual current/candidate scheduled caption union");
-    let edges=nav.candidates(coverage,at)?;
     let mut avoid=|x:f64,y:f64|(x-camera.eye[0]).hypot(y+camera.eye[2])>radius&&(!world.ready(x,y)||world.base_cell(x,y)!=255);
     if !self.owner.select_random(traffic.core_traffic(),&nav.drive,&edges.values,random,&mut avoid,crate::native_buses::Origin::Initial)?{self.owner.initial_left-=1;continue;}
    }

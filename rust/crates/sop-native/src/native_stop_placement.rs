@@ -44,6 +44,7 @@ impl buses::Ground for World<'_> {
     }
 }
 impl Placement {
+    #[cfg(target_arch="wasm32")]
     pub fn preparation_bytes()->usize{std::mem::size_of::<Self>()+4096*(std::mem::size_of::<(f64,sop_world::streaming::TileId)>()+std::mem::size_of::<Arc<DriveEdge>>())}
 
     #[cfg(not(target_arch="wasm32"))]

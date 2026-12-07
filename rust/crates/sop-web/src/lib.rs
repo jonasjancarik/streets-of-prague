@@ -270,7 +270,7 @@ mod mist;
 mod mist_volume;
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use anyhow::{Result, anyhow, ensure};
+    use anyhow::{Context, Result, anyhow, ensure};
     use sop_world::{AssetSource, MAX_ASSET_BYTES, validate_path};
     use wasm_bindgen::{JsCast, prelude::*};
     use wasm_bindgen_futures::JsFuture;

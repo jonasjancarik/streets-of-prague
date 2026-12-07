@@ -34,10 +34,12 @@ impl Lease {
         self.raw_route
     }
 }
+struct ReadyCaption{set:CaptionSet,cpu:TemporaryCpu}
+impl std::ops::Deref for ReadyCaption{type Target=CaptionSet;fn deref(&self)->&CaptionSet{&self.set}}
+type UploadTurn=[Option<(usize,Arc<ReadyCaption>)>;2];
 struct Slot {
     key: Weak<Key>,
-    ready: Option<Arc<CaptionSet>>,
-    credit:Option<TemporaryCpu>,
+    ready: Option<Arc<ReadyCaption>>,
     pending: bool,
 }
 struct Inner {
@@ -88,7 +90,7 @@ impl Inner {
             serial: 0,
             slots: std::array::from_fn(|_| Slot {
                 key: Weak::new(),
-                ready: None,credit:None,
+                ready: None,
                 pending: false,
             }),
         }
@@ -201,9 +203,9 @@ impl Inner {
             set.route == c.key.route,
             "bus caption completion actual route"
         );
-        let bytes=std::mem::size_of::<CaptionSet>()+2*std::mem::size_of::<usize>()+set.images.iter().map(|i|i.pixels.capacity()).sum::<usize>();
+        let bytes=std::mem::size_of::<ReadyCaption>()+2*std::mem::size_of::<usize>()+set.images.iter().map(|i|i.pixels.capacity()).sum::<usize>();
         cpu.shrink_to(bytes)?;
-        s.ready = Some(Arc::new(set));s.credit=Some(cpu);
+        s.ready = Some(Arc::new(ReadyCaption{set,cpu}));
         Ok(true)
     }
     pub fn cpu_ready(&self, l: &Lease) -> bool {
@@ -214,7 +216,7 @@ impl Inner {
     }
     /// At most two actual sets/oneMiB per publication turn; reuse all geometry and
     /// bindings. The current cohort must already omit genuinely retired owners.
-    fn uploads(&self,r:&Renderer,models:&PreparedBuses)->Result<[Option<(usize,Arc<CaptionSet>)>;2]>{
+    fn uploads(&self,r:&Renderer,models:&PreparedBuses)->Result<UploadTurn>{
         self.check(models)?;let mut uploads=[None,None];let mut n=0;
         for (slot,s) in self.slots.iter().enumerate(){if s.key.strong_count()>0&&let Some(set)=&s.ready&&!r.bus_caption_ready(models,slot,set.route){uploads[n]=Some((slot,set.clone()));n+=1;if n==2{break;}}}
         Ok(uploads)
@@ -223,7 +225,7 @@ impl Inner {
         self.valid(l) && self.slots[l.slot()].ready.is_none() && !self.slots[l.slot()].pending
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"capacity":RESIDENT_SETS,"spare":self.spare(),"reserved":self.slots.iter().filter_map(|s|s.key.upgrade()).map(|k|serde_json::json!({"slot":k.slot,"route":k.route,"serial":k.serial})).collect::<Vec<_>>(),"preparing":self.slots.iter().filter(|s|s.pending).count(),"decoded":self.slots.iter().filter(|s|s.ready.is_some()&&s.key.strong_count()>0).count(),"retained_credit":self.slots.iter().filter_map(|s|s.credit.as_ref()).map(TemporaryCpu::bytes).sum::<usize>(),"decoded_bytes":self.slots.iter().filter(|s|s.key.strong_count()>0).filter_map(|s|s.ready.as_ref()).map(|s|s.images.iter().map(|i|i.pixels.capacity()).sum::<usize>()).sum::<usize>()})
+        serde_json::json!({"capacity":RESIDENT_SETS,"spare":self.spare(),"reserved":self.slots.iter().filter_map(|s|s.key.upgrade()).map(|k|serde_json::json!({"slot":k.slot,"route":k.route,"serial":k.serial})).collect::<Vec<_>>(),"preparing":self.slots.iter().filter(|s|s.pending).count(),"decoded":self.slots.iter().filter(|s|s.ready.is_some()&&s.key.strong_count()>0).count(),"retained_credit":self.slots.iter().filter_map(|s|s.ready.as_ref()).map(|r|r.cpu.bytes()).sum::<usize>(),"decoded_bytes":self.slots.iter().filter(|s|s.key.strong_count()>0).filter_map(|s|s.ready.as_ref()).map(|s|s.images.iter().map(|i|i.pixels.capacity()).sum::<usize>()).sum::<usize>()})
     }
 }
 
@@ -238,11 +240,13 @@ impl Pool{
         let mut inner=Inner::new(models);inner._memory=Some(memory);inner.budget=Some(budget.clone());Ok(Self{inner:Arc::new(std::sync::Mutex::new(inner))})
     }
     #[cfg(test)]pub fn new(models:&PreparedBuses)->Self{Self{inner:Arc::new(std::sync::Mutex::new(Inner::new(models)))}}
+    #[cfg(target_arch="wasm32")]
     pub fn owns(&self,models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->bool{let inner=self.inner.lock().expect("bus pool");inner.check(models).is_ok()&&inner.budget.as_ref().is_some_and(|b|b.same_owner(budget))}
     pub fn spare(&self)->usize{self.inner.lock().expect("bus pool").spare()}
     pub fn reserve(&mut self,models:&PreparedBuses,route:usize)->Result<Lease>{self.inner.lock().expect("bus pool").reserve(models,route)}
     pub fn work(&mut self,l:&Lease,models:Arc<PreparedBuses>,cpu:TemporaryCpu)->Result<Work>{self.inner.lock().expect("bus pool").work(l,models,cpu)}
     pub fn complete(&mut self,c:Completed)->Result<bool>{self.inner.lock().expect("bus pool").complete(c)}
+    #[cfg(test)]
     pub fn cpu_ready(&self,l:&Lease)->bool{self.inner.lock().expect("bus pool").cpu_ready(l)}
     pub fn ready(&self,l:&Lease,r:&Renderer,m:&PreparedBuses)->bool{self.inner.lock().expect("bus pool").ready(l,r,m)}
     pub fn upload_turn(&self,r:&mut Renderer,m:&PreparedBuses)->Result<usize>{let uploads=self.inner.lock().expect("bus pool").uploads(r,m)?;let mut count=0;for(slot,set)in uploads.into_iter().flatten(){r.upload_bus_caption(m,slot,&set)?;count+=1;}Ok(count)}

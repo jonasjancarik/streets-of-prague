@@ -18,13 +18,13 @@ impl Police{
         }
     }
     #[allow(clippy::too_many_arguments,reason="Actual shared Inspector, current body/Scene source, graph/coverage/models/wallet and one Source RNG")]
-    pub(crate) fn inspector_step(&mut self,owner:&mut crate::van::Owner,game:&mut Game,traffic:&crate::native_traffic::NativeTraffic,crowd:&crate::native_crowd::NativeCrowd,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,model:&sop_world::models::Model,figures:&sop_world::models::figure_parts::PreparedFigureParts,world:&impl Ground,scope:crate::traffic::Scope,progress:&mut Progress,random:&mut SessionRandom,dt:f64,pay:bool)->Result<()>{
+    pub(crate) fn inspector_step(&mut self,owner:&mut crate::van::Owner,game:&mut Game,traffic:&crate::native_traffic::NativeTraffic,crowd:&crate::native_crowd::NativeCrowd,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,model:&sop_world::models::Model,figures:&sop_world::models::figure_parts::PreparedFigureParts,world:&impl Ground,scope:crate::traffic::Scope,progress:&mut Progress,random:&mut SessionRandom,dt:f64,pay:bool,riding:bool,run_now:bool)->Result<()>{
         let Some(inspector)=self.inspector.as_deref_mut()else{return Ok(())};
         if inspector.core.phase==sop_core::inspector::Phase::Off{inspector.forgive_debt_if_clear(self.owner.wanted.stars());return Ok(());}
         let bodies=owner.player.bodies(game);
         let environment=super::Environment{world,index,coverage,ids,scene:None,scope:None,signals:&self.signals,tracks,camera:scope.camera,radius:scope.radius,clock:scope.clock};
         inspector.update_with_context(scope.epoch,dt,&bodies,&mut self.owner,traffic,crowd,nav,coverage,&environment,scope.dim,scope.wardrobe,model,figures,&mut||random.draw(),&mut progress.wallet,pay,
-            crate::native_police::inspector::PlayerContext{riding:false,suppress_foot:false,in_vehicle:bodies.game().driving,air:None},false)?;
+            crate::native_police::inspector::PlayerContext{riding,suppress_foot:riding,in_vehicle:bodies.game().driving,air:None},run_now)?;
         inspector.forgive_debt_if_clear(self.owner.wanted.stars());Ok(())
     }
 }

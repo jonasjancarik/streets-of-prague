@@ -5,6 +5,14 @@ use sop_app::progress::Progress;
 use sop_core::{Camera,network::{DriveGraph,DriveEdge},play::Ground,money::PidRide};
 use sop_world::streaming::Coverage;
 use std::sync::Arc;
+/// The actual accepted Run seat follows Traffic readback once, before contacts.
+pub fn follow_seat(owner:&State,traffic:&NativeTraffic,game:&mut sop_core::play::Game,world:&impl Ground)->Result<()>{
+ if owner.active()&&!owner.ride.lost(traffic.core_traffic())?{
+  let seat=owner.ride.seat(traffic.core_traffic())?;
+  [game.walker.x,game.walker.y]=seat.position;game.walker.h=seat.heading;
+  [game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(world,seat.position[0],seat.position[1]);
+ }Ok(())
+}
 #[allow(clippy::too_many_arguments,reason="Exact Source real-frame ports; no separate clock or controller")]
 pub fn scale(owner:&mut State,traffic:&NativeTraffic,coverage:&Coverage,world:&impl Ground,dt:f64,tram_priority:bool,handbrake:bool,throttle:f64,run:bool,wait_scale:&mut f64,pid:&mut PidRide)->Result<f64>{
         pid.update(dt);

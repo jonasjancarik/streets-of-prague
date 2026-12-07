@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 mod xr;
 mod arrival;
 mod metro;
+mod bus;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool}, Van, Ordinary, Formed(crate::van::Request), Bus(crate::van::Request), Traffic }
@@ -369,6 +370,7 @@ impl WebGame {
 
     pub fn jump(&mut self) {
         if self.metro_active(){return;}
+        if self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.buses.as_ref()).is_some_and(|b|b.active()||b.owner.board.selected.is_some()){return;}
         if !self.game.paused && !self.game.driving {
             self.jump_pending = true;
         }
@@ -547,6 +549,7 @@ impl WebGame {
         if self.source.as_ref().is_some_and(|s|s.recovery.state.frozen>0.||s.recovery.state.wasted_t>0.||s.traffic.as_ref().and_then(|c|c.wanted.police()).is_some_and(|p|p.arrest.active())){return false;}
         if self.source.as_ref().and_then(|s|s.physics.as_ref()).is_some_and(|p|!p.credit_ready()){return false;}
         if self.metro_active(){return self.metro_input("confirm",false).unwrap_or(false); }
+        match self.try_bus_interact(){Ok(Some(changed))=>return changed,Ok(None)=>{},Err(error)=>{web_sys::console::error_1(&js_error(error));return false;}}
         match self.try_metro_entry(){Ok(true)=>return true,Ok(false)=>{},Err(error)=>{web_sys::console::error_1(&js_error(error));return false;}}
         if self.game.paused {
             return false;
@@ -1854,9 +1857,11 @@ impl WebGame {
             if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;return Ok(());}
         }
         let metro_active=self.metro_tick(dt)?;
+        let bus_scale=self.bus_begin_frame(dt,throttle,brake||self.pad.key_down(sop_app::gamepad::KeyCode::Space),run||self.pad.key_down(sop_app::gamepad::KeyCode::ShiftLeft))?;
+        if bus_scale==Some(0.){self.accumulator=0.;return Ok(());}
         let steps_before=self.steps;
         if !self.game.paused&&!metro_active {
-            self.accumulator += dt;
+            self.accumulator += dt*bus_scale.unwrap_or(1.);
             while self.accumulator + 1e-12 >= 1. / 60. {
                 let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
                 let options=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(Default::default(),|o|o.player.play_options(Default::default()));
@@ -2006,6 +2011,7 @@ impl WebGame {
             }
         }
         if self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){return Ok(());}
+        if !self.game.paused{self.finish_bus_frame()?;}
         let presentation_dt=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
             (self.steps-steps_before)as f64/60.
         }else{dt};

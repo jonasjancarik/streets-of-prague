@@ -74,6 +74,13 @@ impl DeferredStep {
     }
 }
 impl NativeTraffic {
+    /// The existing Source life/refill boundary, read before any Source RNG or
+    /// sole solve so browser metadata preparation cannot seal an incomplete node.
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn bus_selection_due(&self,dt:f64)->bool{
+        self.bus_refill_pending || self.batch.is_none()
+            && (self.life_t-dt<0. || self.population_life || self.population_before_life)
+    }
     pub(crate) fn population_edit_ready(&self)->bool{
         self.fault.is_none() && self.initialized && self.initial_complete() && self.batch.is_none() && self.pending.is_none() && self.pending_population.is_none() && !self.bus_refill_pending
     }

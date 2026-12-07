@@ -121,6 +121,16 @@ impl City {
             police.take(id,owner,&physics.scene,game,&mut self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,world,renderer,random,recovery)?;
             police.cancel_take();
         }
+        if self.pending.is_none()&&self.control.is_none()&&let Some(bus)=self.buses.as_mut(){
+            self.runtime.traffic.set_bus_passenger(Some(&bus.owner.ride))?;
+            bus.owner.prepare_navigation(&mut self.runtime.traffic,&self.roads,&self.coverage,1./60.)?;
+            if self.runtime.traffic.bus_selection_due(1./60.){
+                let edges=self.roads.candidates(&self.coverage,self.at)?;
+                if !bus.owner.selection_ready(&self.roads,&self.coverage,&edges.values)?{
+                    self.wait=Some("actual_source_scheduled_bus_metadata");return Ok(false);
+                }
+            }
+        }
         let (mut scope, mut controls, road) = *self.control.get_or_insert((scope, controls, road));
         if self.cycle_take.active(){
             self.held=true;
@@ -222,7 +232,7 @@ impl City {
                 .prepare_boarding_step(game, &owner.motion)
                 .map_err(|e| anyhow::anyhow!("actual boarding preparation: {e:?}"))?;
             {
-                let scripted=self.wanted.police().is_some_and(|p|p.arrest.scripted());
+                let scripted=self.wanted.police().is_some_and(|p|p.arrest.scripted())||self.buses.as_ref().is_some_and(|b|b.active());
                 let (mut finite, owned) = self.plan.borrow(
                     &mut self.runtime.traffic,
                     &mut owner.motion,
@@ -371,7 +381,7 @@ impl City {
                         if inspector.core.person.is_none(){for side in [0.,1.,-1.]{let angle=heading+side*std::f64::consts::FRAC_PI_2;let d=if side==0.{0.}else{1.5};let p=[point[0]+angle.cos()*d,point[1]+angle.sin()*d];if !world.ready(p[0],p[1]){missing=Some(p);break;}}}
                         if let Some(p)=missing{self.people_support=Some([[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]);self.wait=Some("actual_source_inspector_support");return Ok(false);}
                     }
-                    police.inspector_step(owner,game,&self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,&mvp.avatar,&assets.cycles.figures,world,scope,progress,random,1./60.,false)?;
+                    police.inspector_step(owner,game,&self.runtime.traffic,&self.crowd,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,&mvp.avatar,&assets.cycles.figures,world,scope,progress,random,1./60.,false,self.buses.as_ref().is_some_and(|b|b.active()),false)?;
                 }
                 self.pending.as_mut().unwrap().inspector=true;
             }
@@ -384,7 +394,7 @@ impl City {
                 (x - scope.camera.eye[0]).hypot(y + scope.camera.eye[2]) > scope.radius
             };
             let mut base=owner.player.bodies(game);
-            let bodies=crate::native_police::Bodies::optional(&mut base,self.wanted.police_mut().map(|p|&mut *p.owner))?;
+            let mut bodies=crate::native_police::Bodies::optional(&mut base,self.wanted.police_mut().map(|p|&mut *p.owner))?;
             let mut frame = shared::Frame {
                 game: bodies.game(),
                 dt: 1. / 60.,
@@ -407,6 +417,11 @@ impl City {
                 &mut ready,
             )?;
             let receipt = deferred.receipt();
+            drop(frame);
+            if let Some(bus)=self.buses.as_mut(){
+                bus.owner.remember_runs(&self.runtime.traffic);
+                crate::native_bus_passenger::follow_seat(&bus.owner,&self.runtime.traffic,bodies.game_mut(),world)?;
+            }
             self.crowd.update_owned_before_contacts(
                 &self.roads.walk,
                 world,
@@ -523,6 +538,12 @@ impl City {
             let mut people_error = None;
             let mut life_error = None;
             let mut original_retirement = None;
+            let mut bus_error=None;
+            let has_buses=self.buses.is_some();
+            let mut refill=|t:&mut sop_core::traffic::Traffic,rng:&mut dyn FnMut()->f64,avoid:&mut dyn FnMut(f64,f64)->bool,protected:usize|{
+                self.buses.as_mut().expect("actual scheduled bus owner").owner.refill(t,&self.roads,&self.coverage,world,renderer,&edges.values,rng,avoid,protected)
+                    .map_err(|error|{bus_error=Some(error);sop_core::network::NetworkError::Invalid("actual Source bus refill")})
+            };
             let physical=physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Source life physical scope: {e:?}"))?;
             let rest = self.bridge.finish_population_polling(
                 &mut self.runtime.traffic,
@@ -542,13 +563,13 @@ impl City {
                     }
                     people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,scope.camera,scope.radius,scope.wardrobe,true,draw,&mut|p|assets.person(mvp,p)).map_err(|error|{people_error=Some(error);sop_core::network::NetworkError::Invalid("actual Source pedestrian life")})
                 },
-                None,
+                has_buses.then_some(&mut refill as &mut shared::BusRefillFn<'_>),
                 &mut |v| {
                     drop(v);
                     Ok(())
                 },
                 |_,_,_,_,_|Ok(true),
-            ).map_err(|error|life_error.or(people_error).map_or_else(||anyhow::Error::from(error),|error|error.context("actual Source city life")))?;
+            ).map_err(|error|life_error.or(people_error).or(bus_error).map_or_else(||anyhow::Error::from(error),|error|error.context("actual Source city life")))?;
             let original_boundary=original_retirement.is_some();
             if let Some(proof)=original_retirement.as_ref(){
                 match owner.player.source_original_retirement_current(self.epoch,game,proof){

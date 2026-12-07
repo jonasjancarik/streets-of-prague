@@ -1,4 +1,5 @@
 import {MetroUI} from './metro.mjs';
+import {BusUI} from './bus.mjs';
 import {keyboardHelp} from './keyboard-help.mjs';
 import init, {WebGame} from './pkg/sop_web.js';
 import {BrowserAudio} from './audio.mjs';
@@ -18,7 +19,8 @@ let padLabel='';
 let xrPreparing=false;
 let stepping=false;
 const metro=new MetroUI(()=>game,{allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!sourceRestoring&&!help?.shown(),changed:()=>{keys.clear();touch?.clear();previous=undefined;},failure:error=>fail(error)});
-addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||!game)return;if(metro.key(e.code,e.repeat)){e.preventDefault();e.stopImmediatePropagation();}},true);
+const bus=new BusUI(()=>game,{allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!sourceRestoring&&!help?.shown()&&!game.metro_active(),failure:error=>fail(error)});
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||!game)return;if(metro.key(e.code,e.repeat)||bus.key(e.code,e.repeat)){e.preventDefault();e.stopImmediatePropagation();}},true);
 const fingers=new Map();let spread=0;
 function clearCamera(){drag=null;fingers.clear();spread=0;}
 function setView(v){if(xr.active||xr.busy||sizing||recovering||sourceDraining||contextLost||xrPreparing||sourceRestoring)return;clearCamera();game.view(v);}
@@ -68,7 +70,7 @@ function showArrival(){
  message.classList.remove('toast');message.hidden=false;
  message.textContent=s.error?'Arrival could not finish: '+s.error:!s.footfall?'Arriving · Reading the neighbourhood…':p?.constructed<p?.constructor_room*1200?`Arriving · Preparing people ${p.constructed}/${p.constructor_room*1200}…`:p?.scatter_pending?'Arriving · Placing people in the neighbourhood…':'Arriving · Preparing the streets…';
 }
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());game.frame(dt,...input);showArrival();metro.render();haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());const busInput=bus.input();input[2]=!!input[2]||busInput[0];input[3]=!!input[3]||busInput[1];game.frame(dt,...input);showArrival();metro.render();bus.render();touch.transit(bus.state.active,bus.state.can_leave);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
 // Source map and directions (satnav.ts, startmap.ts). Rust owns the choice,
 // the Satnav and every rule; the page draws the street picture in CSS pixels
 // (hit testing uses the same CSS pixels, never the world's Sharpness scale)
@@ -471,7 +473,7 @@ function pollPad(dt){
  const state=JSON.parse(game.gamepad(JSON.stringify(raw),xr.active?xr.session?.visibilityState==='visible':document.hasFocus()&&!document.hidden,dt));
  if(state.horn_tick)haptics.emit('tick');
  for(const change of state.changes){if(!change.down)continue;
-  if(metro.key(change.key,false))continue;
+  if(metro.key(change.key,false)||bus.key(change.key,false))continue;
   // The open map takes the controller: B back, A/X choose, D-pad move, LB/RB zoom.
   if(mapShown&&searchShown){const a=searchPadKeys[change.key];if(a)searchAction(a);continue;}
   if(mapShown){const a=mapPadKeys[change.key];if(a)mapAction(a);continue;}

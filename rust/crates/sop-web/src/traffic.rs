@@ -72,7 +72,17 @@ impl City{
     pub fn arrival_status(&self)->serde_json::Value{serde_json::json!({"ready":self.ready(),"wait":self.wait,"people":self.crowd.source_population_status(),"cursor":self.arrival.status()})}
     pub fn foot_before(&self)->Option<[f64;2]>{self.control.map(|(scope,_,_)|scope.foot_before)}
     fn topology_sealed(&self)->bool{self.control.is_some()||self.pending.as_ref().is_some_and(|p|p.started)||self.take.preparing()||self.cycle_take.active()||self.arrival.sealed()}
-    fn metadata_sealed(&self)->bool{self.topology_sealed()&&!self.post_solve_metadata_barrier()}
+    fn metadata_sealed(&self)->bool{self.topology_sealed()&&!self.post_solve_metadata_barrier()&&!self.cold_bus_metadata_barrier()}
+    /// All cold Crowd/Traffic constructors have completed. A selected bus owns
+    /// immutable Start edges, never an iterator over newly installed rows.
+    /// Permit only append-authenticated metadata before initial scatter starts;
+    /// there is no control, Scene step, Population or contact continuation here.
+    fn cold_bus_metadata_barrier(&self)->bool{
+        self.wait==Some("actual_source_scheduled_bus_initial")
+            &&!self.arrival.ready&&self.crowd.source_constructors_complete()
+            &&self.runtime.traffic.initial_complete()&&self.control.is_none()&&self.pending.is_none()
+            &&self.buses.as_ref().is_some_and(|b|b.owner.initial_left>0)
+    }
     /// `population` is the canonical process-start snapshot (first City) or the
     /// accepted snapshot of the City being replaced; it is never reread here.
     pub fn new(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,coverage:&std::sync::Arc<sop_world::streaming::Coverage>,epoch:u64,population:Population)->Result<Box<Self>>{

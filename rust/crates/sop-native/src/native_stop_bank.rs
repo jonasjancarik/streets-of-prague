@@ -58,10 +58,11 @@ impl Drop for Job {
         self.owner.0[self.slot].store(false, Ordering::Release);
     }
 }
+struct ReadyImage{data:Decoded,_cpu:TemporaryCpu}
+impl std::ops::Deref for ReadyImage{type Target=Decoded;fn deref(&self)->&Decoded{&self.data}}
 struct Cell {
     key: Weak<Key>,
-    data: Option<Arc<Decoded>>,
-    credit:Option<TemporaryCpu>,
+    data: Option<Arc<ReadyImage>>,
     pending: bool,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -69,7 +70,7 @@ impl Cell {
     fn new() -> Self {
         Self {
             key: Weak::new(),
-            data: None,credit:None,
+            data: None,
             pending: false,
             cancel: None,
         }
@@ -93,6 +94,7 @@ pub struct Completed {
 }
 impl Work {
     /// Same accepted key/bank and cancellation flag as the Native range read.
+    #[cfg(target_arch="wasm32")]
     pub fn range(&self)->Result<(usize,u64,usize,u64)>{
         ensure!(!self.cancel.load(Ordering::Acquire),"stop image cancelled");
         let row=&self.bank.signs[self.key.key as usize];
@@ -103,6 +105,7 @@ impl Work {
     /// Called only with the bounded206 bytes for range(); decode_image retains
     /// the exact existing compressed SHA/RGBA/owner checks. Errors still ACK
     /// this SAME linear key and keep its loans until completion is dropped.
+    #[cfg(target_arch="wasm32")]
     pub fn complete_range(self,bytes:Result<Vec<u8>>)->Completed{
         let result=bytes.and_then(|bytes|{let(id,_,len,_)=self.range()?;ensure!(bytes.len()==len,"stop exact compressed range");self.bank.decode_image(id,&bytes,&||self.cancel.load(Ordering::Acquire))}).map_err(|e|format!("{e:#}"));
         Completed{key:self.key,result,_cpu:self._cpu,_resident:self._resident,_job:self._job}
@@ -283,9 +286,9 @@ impl Pool {
         }
         let mut cpu=c._cpu;
         let data=c.result.map_err(anyhow::Error::msg)?;
-        let bytes=std::mem::size_of::<Decoded>()+2*std::mem::size_of::<usize>()+data.texture.rgba.capacity();
+        let bytes=std::mem::size_of::<ReadyImage>()+2*std::mem::size_of::<usize>()+data.texture.rgba.capacity();
         cpu.shrink_to(bytes)?;
-        cell.data=Some(Arc::new(data));cell.credit=Some(cpu);
+        cell.data=Some(Arc::new(ReadyImage{data,_cpu:cpu}));
         Ok(true)
     }
     fn cpu_bytes(&self) -> usize {
