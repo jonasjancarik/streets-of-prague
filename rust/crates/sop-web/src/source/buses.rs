@@ -44,7 +44,6 @@ impl State{
    let work=bus::Work::Service(bus::assets::ServiceWork{models,graph:city.roads.drive.identity(),budget:city.graph.clone(),staging,previous:self.buses.catalogue.clone()});
    return Ok(Some((self.bus_key(epoch,Purpose::Service)?,permit,work)));
   }
-  if !self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire)){return Ok(None);}
   let owner=city.buses.as_mut().expect("actual bus policy");
   let Some(caption_header)=self.cache.reserve_temporary_cpu(headers())else{self.cold_wait=true;return Ok(None)};
   if let Some(work)=owner.owner.caption_work(&self.cache)?{
@@ -52,6 +51,10 @@ impl State{
    return Ok(Some((self.bus_key(epoch,Purpose::Caption)?,permit,bus::Work::Caption(work))));
   }
   drop(caption_header);
+  // This work only decodes immutable model bytes under its own CPU loan.
+  // RAF has just submitted a picture Flight when source_job is called; gating
+  // CPU caption work on that fresh ACK would starve the first constructor.
+  if !self.actor_frame.as_ref().is_none_or(|f|f.done.load(Ordering::Acquire)){return Ok(None);}
   // Initial Source selection has priority over optional stop art; its pending
   // caption can progress without waiting for any gameplay draw.
   if owner.owner.initial_left>0{return Ok(None);}
@@ -84,6 +87,9 @@ impl State{
   let Some(city)=self.arrival.as_ref().map(|a|&a.city).or(self.traffic.as_ref())else{return Ok(())};
   let Some(bus)=&city.buses else{return Ok(())};
   if bus.owner.pictures_ready(r){return Ok(());}
+  // Never create an empty Flight: it would make the next scheduler poll wait
+  // on a new picture even though no decoded caption can be uploaded yet.
+  if !bus.owner.pool.has_uploads(r,&bus.owner.assets.models)?{return Ok(());}
   ensure!(self.buses.caption_gpu.as_ref().is_some_and(|c|c.bytes()==CAPTION_QUEUE),"actual scheduled caption recurring Queue loan");
   // Keep the critical credit_ready gate above Flight allocation. The independent
   // source job continues while this actual Queue callback holds gameplay.

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {passenger,driver} from './rust-browser-bus-check.mjs';
 import {BusUI} from '../rust/browser/bus.mjs';
+import {readFileSync} from 'node:fs';
 test('ordinary bus observer requires same passenger/full-ID/sole-step readback',()=>{
  const id={slot:4,generation:2},a={id,reference:'176',kind:'bus',x:1,y:2,h:0,speed:2,along:10,dwell:0,hired:true,external_motion:{owner:3,sequence:40}};
  const x={b:{active:true,runtime:{epoch:3,vehicle:id,captions:{capacity:64,reserved:[]},actors:[a]}},s:{game:{driving:false,boarding:{play:null},walker:{x:1,y:2}},streaming:{physics:{epoch:3,scene:{steps:40},r2:{nearby_four_wheel:[{id,class:'bus',readback:{owner:3,sequence:40,wheel_count:4,mass:12000}}],proxies:[]}}}}};
@@ -25,4 +26,20 @@ test('F observer rejects split Run/controller, lost return slot and stale sole-s
  const x={b:{active:false,runtime:{actors:[]}},s:{streaming:{physics:{epoch:3,scene:{steps:40},owned:{id,controlled:id,live:true,return_reserved:true},r2:{owned_four_wheel:{id,class:'bus',body_handle:7,readback:{motion:{owner:3,sequence:40,wheel_count:4}}},proxies:[]}}}}};
  assert.equal(driver(x,id).body_handle,7);
  for(const change of [y=>y.b.runtime.actors.push({id}),y=>y.s.streaming.physics.owned.return_reserved=false,y=>y.s.streaming.physics.r2.owned_four_wheel.readback.motion.sequence--,y=>y.s.streaming.physics.r2.proxies.push({key:{Car:id}})]){const y=structuredClone(x);change(y);assert.throws(()=>driver(y,id));}
+});
+test('cold caption scheduling precedes the fresh picture Flight and publication waits for the real Queue callback',()=>{
+ const source=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
+ const buses=source('rust/crates/sop-web/src/source/buses.rs');
+ const job=buses.slice(buses.indexOf('pub(super) fn bus_job'),buses.indexOf('pub(crate) fn upload_bus_captions'));
+ assert(job.includes('.caption_work(')&&job.indexOf('.caption_work(')<job.indexOf('self.actor_frame.as_ref()'),'immutable CPU decode was gated by every fresh RAF Flight');
+ const upload=buses.slice(buses.indexOf('pub(crate) fn upload_bus_captions'),buses.indexOf('pub(super) fn finish_bus'));
+ const ordered=(text,steps)=>{let from=-1;for(const step of steps){const at=text.indexOf(step,from+1);assert(at>from,`missing/late ${step}`);from=at;}};
+ ordered(upload,['self.actor_frame_ready()','.has_uploads(','Flight::new(','upload_turn(','Flight::submit(']);
+ const host=source('rust/crates/sop-web/src/host.rs'),frame=host.slice(host.indexOf('    pub fn frame('),host.indexOf('    pub fn status('));
+ ordered(frame,['poll_device_loss()','upload_bus_captions(','actor_frame_ready()','begin_actor_frame()','self.advance(','submit_actor_frame(']);
+ const actor=source('rust/crates/sop-web/src/source/actor.rs');
+ assert.match(actor,/queue\.on_submitted_work_done\(move\|\|receipt\.done\.store\(true,Ordering::Release\)\)/,'only actual Queue completion releases the frame');
+ const native=source('rust/crates/sop-native/src/native_buses.rs');
+ const constructor=native.slice(native.indexOf('    fn constructor_ready_core_native('));
+ assert(constructor.includes('self.pool.ready(')&&constructor.indexOf('self.pool.ready(')<constructor.indexOf('self.source_support('),'initial constructor must still require the authenticated uploaded caption');
 });

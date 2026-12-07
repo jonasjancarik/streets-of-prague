@@ -225,6 +225,11 @@ impl Inner {
         for (slot,s) in self.slots.iter().enumerate(){if s.key.strong_count()>0&&let Some(set)=&s.ready&&!r.bus_caption_ready(models,slot,set.route){uploads[n]=Some((slot,set.clone()));n+=1;if n==2{break;}}}
         Ok(uploads)
     }
+    #[cfg(any(target_arch="wasm32",test))]
+    fn has_uploads(&self,models:&PreparedBuses,ready:&mut impl FnMut(usize,usize)->bool)->Result<bool>{
+        self.check(models)?;
+        Ok(self.slots.iter().enumerate().any(|(slot,s)|s.key.strong_count()>0&&s.ready.as_ref().is_some_and(|set|!ready(slot,set.route))))
+    }
     pub fn needs_work(&self, l: &Lease) -> bool {
         self.valid(l) && self.slots[l.slot()].ready.is_none() && !self.slots[l.slot()].pending
     }
@@ -238,6 +243,8 @@ impl Inner {
 #[derive(Clone)]
 pub struct Pool{inner:Arc<std::sync::Mutex<Inner>>}
 impl Pool{
+    #[cfg(target_arch="wasm32")]
+    pub fn has_uploads(&self,r:&Renderer,m:&PreparedBuses)->Result<bool>{self.inner.lock().expect("bus pool").has_uploads(m,&mut|slot,route|r.bus_caption_ready(m,slot,route))}
     #[cfg(target_arch="wasm32")]
     pub fn same_owner(&self,other:&Self)->bool{Arc::ptr_eq(&self.inner,&other.inner)}
     #[cfg(target_arch="wasm32")]
@@ -273,6 +280,26 @@ mod tests {
         let bytes = std::fs::read(path).unwrap();
         let drivers = std::fs::read(root.join("car-drivers.glb")).unwrap();
         let models = Arc::new(PreparedBuses::decode(Arc::from(bytes), &drivers).unwrap());
+        // The actual first Praha constructor selected canonical route153.
+        // CPU decode is independent of an unacknowledged picture Flight;
+        // only a decoded, live set is eligible to start its paid GPU turn.
+        let cold_cache=sop_world::streaming::Cache::<()>::new(Default::default()).unwrap();
+        let mut cold=Pool::new(&models);
+        let first=cold.reserve(&models,153).unwrap();
+        assert_eq!((first.raw_route(),first.key.route),(153,153));
+        assert!(cold.needs_work(&first));
+        assert!(!cold.inner.lock().unwrap().has_uploads(&models,&mut|_,_|panic!("undecoded caption queried GPU")).unwrap());
+        let work=cold.work(&first,models.clone(),cold_cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES).unwrap()).unwrap();
+        assert!(!cold.needs_work(&first));
+        assert!(cold.complete(work.run()).unwrap());
+        assert!(cold.cpu_ready(&first));
+        assert!(cold.inner.lock().unwrap().has_uploads(&models,&mut|slot,route|{assert_eq!((slot,route),(first.slot(),153));false}).unwrap());
+        // Renderer readiness is read-only here; this CPU case does not claim
+        // a device ACK. Runtime frame ordering must wait for the real Queue
+        // callback before the initial actor constructor can observe readiness.
+        assert!(!cold.inner.lock().unwrap().has_uploads(&models,&mut|slot,route|slot==first.slot()&&route==153).unwrap());
+        assert!(!cold.needs_work(&first));
+        drop(first);drop(cold);assert_eq!(cold_cache.counts().cpu_bytes,0);
         let mut pool = Pool::new(&models);
         let cache = sop_world::streaming::Cache::<()>::new(Default::default()).unwrap();
         let lease = pool.reserve(&models, 152).unwrap();

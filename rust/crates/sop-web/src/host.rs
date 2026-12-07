@@ -1010,6 +1010,12 @@ impl WebGame {
             gpu.renderer.poll_device_loss().map_err(js_error)?;
         }
         if let Some(source)=self.source.as_mut(){
+            // Caption creation is a cold constructor dependency. Upload only
+            // after the real poll above and before this frame mints a fresh
+            // Flight; its genuine Queue ACK holds the ordinary frame below.
+            if let Some(gpu)=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()){
+                source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;
+            }
             if !source.actor_frame_ready(){self.accumulator=0.;return Ok(());}
             source.begin_actor_frame().map_err(js_error)?;
         }
