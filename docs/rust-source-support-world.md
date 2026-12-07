@@ -45,6 +45,8 @@ World/drop/refund. Execution7.56s; setup's sparse missing-index failure remains
 preserved beside the successful build/run receipts in
 `.codex-attachments/cargo-slots/claude/receipts/r177-ground/`.
 
-Production declarations and the affected ordinary browser route are qualified
-separately. This CPU result does not certify the full route, B1, a stage, browser
-performance or native FPS.
+Native production Clippy passes372.36s after this slot's cold dependency refresh;
+reconciled shared Wasm Clippy passes9.46s after correcting a needless closure
+borrow (the first failed lint receipt is retained). The affected ordinary browser
+route remains Main's device gate. This does not certify the full route, B1,
+a stage, browser performance or native FPS.

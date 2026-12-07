@@ -120,7 +120,7 @@ impl SourceJob {
                     let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"traffic donor cancelled");
-                    let support=bytes.build_source_support_world(index,sources,&cancelled)?;
+                    let support=bytes.build_source_support_world(index,sources,cancelled)?;
                     let input=support.source_digest;
                     let world=support.world;
                     ensure!(world.retained_bytes()?<=held&&!cancelled(),"traffic donor retained credit/current request");
