@@ -31,7 +31,27 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R170
+## Current critical path and owners, R171
+
+1. Main reviews complete returns and batches the next candidate. R171 has real
+   browser navigation/exit/search/GPU-recovery and zero-unnamed-CPU evidence;
+   its Native and complete browser routes remain blocked. Device queue is idle
+   after verified cleanup; do not infer a live owner from old terminal IDs.
+2. lighting_recovery owns Native ten-tile support admission through complete
+   collider/actor ownership, measured current/candidate bills and the ordinary
+   route. No actor, Source radius or collision-content cuts.
+3. sedan_recovery owns actual-paid walking queries and their ordinary Eye-view
+   navigation wiring. Observer-only braking/data-path corrections are integrated;
+   reuse the same frozen game for those checks rather than rebuild it.
+4. bus_recovery owns actual `24_65` clipping work. The bounded order-restoration
+   slice preserves Source IDs/faces but still hits a later surface; finish the
+   whole tile before returning it as ready or replaying a whole-city inventory.
+5. Claude Opus high is running read-only browser-population resource diagnosis
+   in its persistent slot. Its curated packet contains browser-owned source and
+   condensed credit evidence only. No critical core-state edits or GPU access;
+   return a concrete diagnosis for the Codex feature owner, not a new framework.
+
+## Previous critical path and owners, R170
 
 1. Main integrates compatible complete returns, builds one candidate and owns
    serialized device acceptance. Checked CPU census and conservative World crop
