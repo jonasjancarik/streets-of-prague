@@ -1,5 +1,59 @@
 # Rust engine port: remaining-stage ledger
 
+## R188 affected playable fixes; R187 results retained
+
+R187 sourceeb27125ff passes Native27.639s/no-Physics25.992s/Wasm34.281s,
+then production150.572s Native and161.979s Wasm. Frozen Native62816df2 and
+hostedWasmC0B3 are immutable. The genuine Praha lamp-placement Native regression
+executes1PASS in0.791s after80.796s test-only Native opt0 compilation. Its inputs
+and production consumers are unchanged in the current admission/settings/host
+fixes, so that evidence is reused rather than rebuilding the Native unit graph.
+
+Actual Native drive/reset stops after171.829s: Scene2/713steps, all required
+pages ready and actor/physics faults clear, but a19008B required sign candidate
+cannot fit4232B headroom. The owner is correcting recurring actor quota and
+optional residency priority. Review rejected retiring protected rail, contact-
+shade or water families without a faithful visible fallback. Required main,
+reflection and caster coverage must survive; no GPU-cap or content waiver.
+Corrected whole918297001, reconciled onto5267a11ab, is merged as56cf610a2.
+The configured32-actor pool uses the largest genuine known Source part, with
+actual mapped padding and retained-current credit separate from unused future
+quota. Paid partial quota can admit a real candidate while refill waits. The
+existing fresh-union whole-page Queue retirement also runs for actor admission,
+so no new family-specific visibility retirement remains. Exact combined Native
+49.311s/Wasm38.010s strict, captured budget case1PASS56.150s and production padded-
+pool/reuse helpers3PASS0.483s are reused. Main now runs no-Physics strict and one
+Native/Wasm production pair; it does not repeat those identical combined gates.
+
+The actual hosted176 route runs28.648s and reaches521world/89nominal frames,
+crossing the previous count-contract failure. It then rejects world-scaled
+presentation time at the real-view spring. The complete owner correction keeps
+accepted world animation separate from real camera/Weather/FX time, including
+partial holds, cancellation and controlled-body identity. Actual boarding/ride/
+ticket/save/recovery acceptance remains open pending the new combined host.
+Wholea09fbfea2 is integrated as5267a11ab; actual production camera/Clock/Weather/
+FX cases2PASS4.397s, retained-frame regressions3PASS0.742s, Node batch checks and
+current-integration Wasm strict18.295s pass. No per-world picture or world-step
+clamp is introduced; controlled animation debt cannot cross body/role ownership.
+
+Manual Quality attempt2 stops before game launch: the genuine saved Foot seed
+has advanced to43203.5333 while the observer requires exact noon43200. Attempt3
+reuses an existing genuinely validated exact-noon seed, launches, and fails7.012s
+later at the first preset: installed AA recipe capacity exceeds cold funding.
+Whole1d0564c86 is integrated as50e59967d. The real Native donor Vec reserves13
+additional civilian owners, each with7 typed pipeline slots: cold heap funding
+is115 rather than24, adding141232B before cold/recovery/candidate allocation.
+Native26.240s/Wasm8.410s strict and the existing actual typed Render census case
+1PASS support this correction. Wasm stays24 slots. Actual manual UI fit is still
+unqualified; required Auto remains a separate complete implementation work item.
+
+All four failures retain their original receipts and separate reviewed causes:
+three CPU-catchable runtime defects and one saved-seed setup failure. Main batches
+the complete fixes into the next Native/Wasm pair and serializes affected device
+checks. Physical/Rapier, all remaining visual/gameplay stages and required browser/
+platform release scope remain; recorded-source Linux packaging is not current
+device acceptance, and the M5 Mac still awaits SSH access.
+
 ## R187 whole Quality, placement ownership and scaled-frame scheduling
 
 R186 source6861fb325 passes Native46.010s/no-Physics25.963s and production269.721s,
