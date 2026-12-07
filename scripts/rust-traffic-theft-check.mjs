@@ -8,6 +8,11 @@ import {medicalDriveTargets} from './rust-medical-check.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
+export const CONTROLLED_RESET_REFUSAL='exit the controlled city vehicle before replacing the scene';
+// rust-control.command rejects native {error}; this precise guard is expected.
+export async function expectControlledResetRefusal(call){
+ await assert.rejects(()=>call({op:'reset'}),{message:CONTROLLED_RESET_REFUSAL},'controlled-city reset must refuse before mutation');
+}
 const key=id=>`${id?.slot}:${id?.generation}`;
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const same=(a,b)=>a&&b&&key(a)===key(b);
@@ -133,7 +138,7 @@ export async function observeParked(c,validator){
  assert(s.parking.live.nearby.some(p=>same(p.id,id)&&!p.logical),'cancelled approach lost actual tile association');
  s=await call({op:'interact'});assert(same(s.player_vehicle.id,id));for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);owned(s,id,body);
  assert(!s.parking.live.nearby.some(p=>same(p.id,id)),'actual takeSeat retained tile-owned car');assert.equal(s.traffic_take.evictions,evictions);assert.deepEqual(s.police.runtime?.last_notice,notice);
- const beforeReset=structuredClone({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel});const refusal=await call({op:'reset'});assert(refusal.error,'controlled-city reset must refuse before mutation');s=await call({op:'status'});assert.deepEqual({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel},beforeReset);
+ const beforeReset=structuredClone({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel});await expectControlledResetRefusal(call);s=await call({op:'status'});assert.deepEqual({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel},beforeReset);
  const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;break;}}
  assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y];
  while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}s=await step(control.input,1);owned(s,id,body);driven++;}
