@@ -103,6 +103,7 @@ mod native_character_portraits;
 mod native_character_portraits_main;
 mod native_game_hud;
 mod native_scripted_wait;
+mod native_scripted_batch;
 mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
@@ -536,6 +537,9 @@ struct Options {
     /// Silent scripted correctness only: reduce preview redraws, not physics steps.
     #[arg(long, requires = "scripted")]
     test_render_hz: Option<f64>,
+    /// Silent scripted correctness only: bounded event-turn budget, never dt/count.
+    #[arg(long, requires_all=["scripted","mute"], value_parser=clap::value_parser!(u16).range(25..=250))]
+    test_step_budget_ms: Option<u16>,
     #[arg(long)]
     mute: bool,
     /// Opt-in native save profile. Diagnostics never touch a user's saves by default.
@@ -8992,6 +8996,7 @@ impl App {
             error=Some("R1 scripted steps require exactly1/60s".into());
         } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
             if count > 1 || self.options.test_render_hz.is_some() || pad.is_some() {
+                let budget=match native_scripted_batch::budget(self.options.test_step_budget_ms,self.options.scripted,self.options.mute){Ok(v)=>v,Err(error)=>return serde_json::json!({"error":error})};
                 let at = Instant::now();
                 let elapsed_before = self.game.elapsed;
                 let mut completed = 0;
@@ -9035,7 +9040,7 @@ impl App {
                         error = Some("batched source presentation lost ready support".into());
                         break;
                     }
-                    if at.elapsed() >= Duration::from_millis(25) && completed < count {
+                    if at.elapsed() >= budget && completed < count {
                         reason = "yield";
                         break;
                     }
@@ -9050,9 +9055,12 @@ impl App {
                 {
                     window.request_redraw();
                 }
+                let work_wall_ms=at.elapsed().as_secs_f64()*1000.;
+                let status_at=Instant::now();
                 let mut result = self.execute_command(Command::Status, event_loop);
+                let status_wall_ms=status_at.elapsed().as_secs_f64()*1000.;
                 result["batch"] = serde_json::json!({"requested":count,"completed":completed,"reason":reason,
-                    "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.});
+                    "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.,"budget_ms":budget.as_millis(),"work_wall_ms":work_wall_ms,"status_wall_ms":status_wall_ms});
                 if let Some(error) = error {
                     result["error"] = error.into();
                 }
@@ -11272,6 +11280,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         "--stream is separate from the foundation and Stage 3 benchmark baseline"
     );
     options.validate_resume()?;
+    native_scripted_batch::budget(options.test_step_budget_ms,options.scripted,options.mute).map_err(anyhow::Error::msg)?;
     let trace = Arc::new(Trace::new(options.metrics_out.is_some()));
     anyhow::ensure!(
         options
@@ -12000,6 +12009,12 @@ mod startup_tests {
         eprintln!("Native production physicsScene={} R2Contact={} propBatch={} npcPropBatch={}",size_of::<super::native_physics::Scene>(),size_of::<Option<super::native_physics::actors::Contact>>(),size_of::<super::native_physics::prop_impacts::Batch>(),size_of::<super::native_physics::npc_prop_impacts::Batch>());
     }
 
+    #[test]
+    fn silent_scripted_batch_cli_is_explicit_and_bounded(){
+        let ordinary=Options::try_parse_from(["sop-native"]).unwrap();assert_eq!(ordinary.test_step_budget_ms,None);
+        let selected=Options::try_parse_from(["sop-native","--scripted","--mute","--test-step-budget-ms","250"]).unwrap();assert_eq!(selected.test_step_budget_ms,Some(250));
+        for args in [vec!["sop-native","--scripted","--test-step-budget-ms","250"],vec!["sop-native","--mute","--test-step-budget-ms","250"],vec!["sop-native","--scripted","--mute","--test-step-budget-ms","251"]]{assert!(Options::try_parse_from(args).is_err());}
+    }
     #[test]
     fn source_default_uses_r2_before_planning_and_preserves_explicit_qualification(){
         let mut normal=Options::try_parse_from(["sop-native","--stream"]).unwrap();

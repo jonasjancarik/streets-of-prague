@@ -276,3 +276,23 @@ cancel and obsolete-completion case is in the existing worker invoice target for
 the Root combined unit gate. It is not a producer/RNG/physics replay. Ordinary
 parked/pavement publication and whole-route closure still require the next frozen
 candidate. No practical speed or FPS improvement is claimed from the R173 data.
+
+## Explicit silent batch event-turn budget
+
+R173 recorded5882 Step requests,3124 completed steps and2837 readiness replies.
+At least2966 of3045 non-readiness replies (97.4%) completed exactly one step;
+5730 replies carried full status. The pavement witness started at step282 and
+continued in requested30-step groups. These counts motivate bounded scheduling
+work; they do not establish an FPS result or a10x gain.
+
+Native's opt-in `--test-step-budget-ms25..250` requires both `--scripted` and
+`--mute`; absence keeps25ms. The observer accepts the explicit
+`--test-step-budget-ms=250` and forwards it only when requested. Old binaries
+remain usable with the unchanged default observer arguments; the new flag needs
+a matching new binary. The existing120-step bound, exact1/60 Source checks,
+controls/readiness/error/lifecycle guards, every per-step refresh, final Queue
+submission and event-turn yield remain in place. Neither600s nor90s timeout is
+raised. Batch receipts separate existing work/status wall costs and aggregate a
+fixed six reason rows in the existing observer statistics, without per-frame
+logging or a new profiler. Actual practical throughput/whole-route acceptance
+must be measured on the next frozen candidate; no gain is promised.
