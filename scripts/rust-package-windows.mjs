@@ -13,7 +13,8 @@
 //        [--dependency-notices <offline-generator-bundle>]
 //        [--strict-source-paths] (production hygiene; developer previews report it)
 //   node scripts/rust-package-windows.mjs verify <package dir>
-//   node scripts/rust-package-windows.mjs archive <package dir> (fresh sibling ZIP; excludes writable profile)
+//   node scripts/rust-package-windows.mjs archive <package dir> (fresh sibling ZIP on Windows, tar.gz for Unix; excludes writable profile)
+//   node scripts/rust-package-windows.mjs extract <tar.gz> --out <fresh dir>
 //   node scripts/rust-package-windows.mjs imports <exe>
 
 import {
@@ -26,6 +27,7 @@ import { execFileSync } from 'node:child_process';
 import {nativeBuildIdentity,nativeBuildVersion} from './rust-native-build-identity.mjs';
 import {nativePlatform,WINDOWS_TARGET,unixBinaryInfo,unixImportProblems,launcherFile,posixLauncher} from './rust-native-platforms.mjs';
 import { fileURLToPath } from 'node:url';
+import {archiveUnix,extractUnix} from './rust-unix-archive.mjs';
 import { gunzipSync, inflateSync, crc32 } from 'node:zlib';
 import { lockChecksums, checkedFeatureProof, collectionCommand, renderNoticeIndex } from './rust-windows-notices.mjs';
 import {NAGA,NAGA_EVIDENCE,NAGA_LICENSES,NAGA_DIAGNOSTIC,nagaProvenance} from './rust-vendored-naga.mjs';
@@ -1429,11 +1431,13 @@ function zip(out) {
 
 export function archive(input){
   const manifest=JSON.parse(readRegular(join(realInput(input,'package directory'),MANIFEST),LIMITS.manifestBytes));
-  if(manifest.schema===UNIX_SCHEMA)fail('Unix archive requires a mode-preserving host archive and separate extraction verification; Windows ZIP helper is not applicable');
+  if(manifest.schema===UNIX_SCHEMA)return archiveUnix(input,{verifyPackage:verify,safeRelative,limits:LIMITS});
   const out=realInput(input,'package directory');
   const checked=verify(out);
   return{...checked,zip:zip(out)};
 }
+
+export function extractArchive(input,out){return extractUnix(input,out,{verifyPackage:verify,safeRelative,limits:LIMITS});}
 
 // ------------------------------------------------------------------ verify
 
@@ -1672,15 +1676,16 @@ function parse(argv) {
   return { command, opts };
 }
 
-export function packageCli(argv) {
+export async function packageCli(argv) {
   try {
     const { command, opts } = parse(argv);
     let result;
     if (command === 'build') result = build(opts);
     else if (command === 'verify') result = verify(opts._[0] ?? fail('verify <package dir>'));
-    else if (command === 'archive') result = archive(opts._[0] ?? fail('archive <package dir>'));
+    else if (command === 'archive') result = await archive(opts._[0] ?? fail('archive <package dir>'));
+    else if (command === 'extract') result = await extractArchive(opts._[0] ?? fail('extract <tar.gz> --out <fresh dir>'),opts.out ?? fail('extract requires --out'));
     else if (command === 'imports') result = (opts.target&&opts.target!==WINDOWS_TARGET?bytes=>unixBinaryInfo(bytes,opts.target):peInfo)(readRegular(realInput(opts._[0] ?? fail('imports <binary>'), 'binary')));
-    else fail('usage: rust-package-windows.mjs build|verify|archive|imports (see docs/rust-windows-portable.md)');
+    else fail('usage: rust-package-windows.mjs build|verify|archive|extract|imports (see docs/rust-windows-portable.md)');
     console.log(JSON.stringify(result, null, 2));
   } catch (e) {
     console.error(e instanceof PackageError ? `rust-package-windows: ${e.message}` : e);
@@ -1688,7 +1693,7 @@ export function packageCli(argv) {
   }
 }
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) packageCli(process.argv.slice(2));
+if (isMain) await packageCli(process.argv.slice(2));
 
 function unixGaps(platform){return [
   'System shared libraries, GPU drivers, audio devices and optional dlopen dependencies are not redistributed or qualified by this byte inspector.',

@@ -2,13 +2,14 @@
 // builds and provide no macOS/Linux runtime or clean-machine qualification.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,chmodSync} from 'node:fs';
+import {mkdirSync,mkdtempSync,writeFileSync,readFileSync,existsSync,chmodSync,lstatSync} from 'node:fs';
 import {join,dirname,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {gunzipSync,gzipSync} from 'node:zlib';
 import {nativePlatform,UNIX_TARGETS,unixBinaryInfo,unixImportProblems,launcherFile,posixLauncher} from './rust-native-platforms.mjs';
 import {hostLinkPolicy,macDeploymentTarget,nativeHostReleasePlan,verifyNativeHostReleaseArtifact} from './rust-native-host-release.mjs';
 import {nativeReleaseFlags,nativeBuildRecord} from './rust-native-build-identity.mjs';
-import {build,verify,archive} from './rust-package-windows.mjs';
+import {build,verify,archive,extractArchive} from './rust-package-windows.mjs';
 const root=resolve(import.meta.dirname,'..');mkdirSync(join(root,'.codex-attachments'),{recursive:true});
 const temp=mkdtempSync(join(root,'.codex-attachments/host-package-tests-'));
 const linux='x86_64-unknown-linux-gnu',mac='aarch64-apple-darwin';
@@ -70,11 +71,11 @@ function fixture(target){
   const spec={schema:'sop-native-runtime-assets/1',groups:{world:{files:['a.bin']},audio:{files:[]},ambience:{files:[]},tram:{files:[]}},dataRequired:{files:['index.json']},publicLicenceFiles:[],licenceFiles:[{from:'notice.txt',to:'LICENSE.txt'}],launchers:[{file:'play.cmd',title:'Fixture',args:['--stream','--mute'],groups:['world','audio','ambience','tram']}]};
   return {opts:{target,binary,public:pub,data,repo:home,spec:put('spec.json',JSON.stringify(spec)),out:join(home,'package')},home,binary};
 }
-test('Unix finite folder adapter reuses asset/map/notice validation and detects launcher/binary tamper',()=>{
+test('Unix finite folder adapter reuses asset/map/notice validation and detects launcher/binary tamper',async()=>{
   for(const target of UNIX_TARGETS){const f=fixture(target),plan=build({...f.opts,dryRun:true});assert(!existsSync(f.opts.out));assert.equal(plan.target,target);assert(plan.files.some(r=>r.path===launcherFile('play.cmd',target)));
     const result=build(f.opts);assert.equal(result.ok,true);assert.equal(result.target,target);assert(verify(f.opts.out).ok);
     const launcher=join(f.opts.out,launcherFile('play.cmd',target)),text=readFileSync(launcher,'utf8');assert(text.includes("'public/data/ujezd_now'"));assert(!text.includes('public\\data'));assert(!existsSync(join(f.opts.out,'profile')));
-    assert.throws(()=>archive(f.opts.out),/mode-preserving/);writeFileSync(launcher,text+'# tampered\n');assert.throws(()=>verify(f.opts.out),/hash mismatch|launcher/);
+    const packed=await archive(f.opts.out);assert(packed.tarGz.sha256.match(/^[a-f0-9]{64}$/));const raw=gunzipSync(readFileSync(packed.tarGz.path));let at=0,entries=[];while(raw.subarray(at,at+512).some(v=>v)){const h=raw.subarray(at,at+512),str=(a,n)=>h.subarray(a,a+n).toString().split('\0')[0],name=(str(345,155)?str(345,155)+'/':'')+str(0,100),mode=parseInt(str(100,8),8),size=parseInt(str(124,12),8);entries.push({name,mode,size,type:h[156]});at+=512+Math.ceil(size/512)*512;}assert(entries.some(e=>e.name==='package/sop-native'&&e.mode===0o755));assert(entries.some(e=>e.name==='package/'+launcherFile('play.cmd',target)&&e.mode===0o755));assert(entries.every(e=>e.type===53?e.mode===0o755:e.name==='package/sop-native'||e.name==='package/'+launcherFile('play.cmd',target)?e.mode===0o755:e.mode===0o644));assert(!entries.some(e=>e.name.includes('/profile')));const extracted=join(f.home,'extracted');const restored=await extractArchive(packed.tarGz.path,extracted);assert(restored.ok);assert(readFileSync(join(extracted,launcherFile('play.cmd',target)),'utf8')===text);if(process.platform!=='win32')assert.equal(lstatSync(join(extracted,'sop-native')).mode&0o777,0o755);await assert.rejects(()=>extractArchive(packed.tarGz.path,extracted),/already exists/);await assert.rejects(()=>archive(f.opts.out),/already exists/);writeFileSync(launcher,text+'# tampered\n');assert.throws(()=>verify(f.opts.out),/hash mismatch|launcher/);
   }
 });
 test('Unix package cannot borrow Windows notices or create a misleading ZIP',()=>{
@@ -90,4 +91,16 @@ test('Unix release artifact check reads real embedded identity and refuses dirty
   assert.throws(()=>verifyNativeHostReleaseArtifact(plan),/UUID\/build-id/);writeFileSync(f.binary,Buffer.concat([macho(),nativeBuildRecord(identity)]));
   assert.throws(()=>verifyNativeHostReleaseArtifact({...plan,sdk:{deploymentTarget:'14.0'}}),/minimum OS/);
   writeFileSync(f.binary,Buffer.concat([macho(),nativeBuildRecord({...identity,dirty:true})]));assert.throws(()=>verifyNativeHostReleaseArtifact(plan),/identity/);
+});
+// Actual transport byte mutations: no executable game or platform run involved.
+function rewriteHeader(bytes,at,edit){const b=Buffer.from(bytes),h=b.subarray(at,at+512);edit(h);h.fill(32,148,156);const sum=h.reduce((a,n)=>a+n,0);h.write(sum.toString(8).padStart(6,'0')+'\0 ',148,8);return b;}
+function tarRows(raw){const result=[];for(let at=0;raw.subarray(at,at+512).some(v=>v);){const h=raw.subarray(at,at+512),size=parseInt(h.toString('ascii',124,135),8),span=512+Math.ceil(size/512)*512;result.push({at,size,span});at+=span;}return result;}
+test('Unix archive rejects unsafe paths, links, duplicate/unlisted entries, modes, corruption and bounds',async()=>{
+ const f=fixture(linux);build(f.opts);mkdirSync(join(f.opts.out,'profile'));writeFileSync(join(f.opts.out,'profile','private-save'),'never distribute');const packed=await archive(f.opts.out),raw=gunzipSync(readFileSync(packed.tarGz.path)),rows=tarRows(raw),file=rows.find((r,i)=>i>1&&raw[r.at+156]===48);assert(file);const changeName=(h,name)=>{h.fill(0,0,100);h.fill(0,345,500);h.write(name,0,100);};
+ const bad=[['traversal',rewriteHeader(raw,file.at,h=>changeName(h,'package/../escape'))],['absolute',rewriteHeader(raw,file.at,h=>changeName(h,'/escape'))],['symlink',rewriteHeader(raw,file.at,h=>{h[156]=50;h.write('../../escape',157);})],['hardlink',rewriteHeader(raw,file.at,h=>{h[156]=49;h.write('package/sop-native',157);})],['unlisted',rewriteHeader(raw,file.at,h=>changeName(h,'package/undeclared'))],['setuid',rewriteHeader(raw,file.at,h=>h.write('0004755\0',100,8))],['size-bound',rewriteHeader(raw,rows[1].at,h=>h.write('77777777777\0',124,12))],['duplicate',Buffer.concat([raw.subarray(0,raw.length-1024),raw.subarray(file.at,file.at+file.span),Buffer.alloc(1024)])],['truncated',raw.subarray(0,raw.length-512)],['trailing',Buffer.concat([raw,Buffer.from('x')])]];
+ const corrupt=Buffer.from(raw);corrupt[file.at+512]^=1;bad.push(['payload',corrupt]);const checksum=Buffer.from(raw);checksum[file.at]^=1;bad.push(['checksum',checksum]);for(const[name,bytes]of bad){const p=join(f.home,name+'.tar.gz');writeFileSync(p,gzipSync(bytes));await assert.rejects(()=>extractArchive(p,join(f.home,'refused-'+name)),undefined,name);assert(!existsSync(join(f.home,'escape')));}
+ const damaged=readFileSync(packed.tarGz.path);damaged[damaged.length-5]^=1;const p=join(f.home,'bad-gzip.tar.gz');writeFileSync(p,damaged);await assert.rejects(()=>extractArchive(p,join(f.home,'bad-gzip')));
+});
+test('existing package CLI archives and extracts a Unix fixture end-to-end',()=>{
+ const f=fixture(mac);build(f.opts);const cli=join(root,'scripts/rust-package.mjs'),a=spawnSync(process.execPath,[cli,'archive',f.opts.out],{encoding:'utf8',timeout:30000});assert.equal(a.status,0,a.stderr);const packed=JSON.parse(a.stdout);assert(packed.tarGz.path.endsWith('.tar.gz'));const out=join(f.home,'cli-extracted'),b=spawnSync(process.execPath,[cli,'extract',packed.tarGz.path,'--out',out],{encoding:'utf8',timeout:30000});assert.equal(b.status,0,b.stderr);assert(JSON.parse(b.stdout).ok);assert(verify(out).ok);
 });

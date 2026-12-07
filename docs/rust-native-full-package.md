@@ -97,8 +97,9 @@ identity is separate and never stands in for it. Corresponding-source provision
 and any missing release obligations stay explicit. Notices include the actual
 vendored Naga provenance as well as Native dependencies and original credits.
 
-The manifest can be reused as an input catalogue by future macOS/Linux package
-implementations. This Windows PE/launcher implementation makes no cross-build,
+The same finite manifest is used by the implemented macOS/Linux folder and
+mode-preserving archive adapters; see [Unix readiness](rust-native-unix-readiness.md).
+This Windows PE/launcher implementation makes no cross-build,
 clean-machine, device, performance or other-platform acceptance claim.
 
 ## Checks in this source-only return

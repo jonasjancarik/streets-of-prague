@@ -119,9 +119,29 @@ and `profile/last-run.log`. No existing user profile is included.
 
 `node scripts/rust-package.mjs verify "$fresh_package"` rederives byte identities,
 dependencies, launcher content, maps and notices. Windows ZIP/archive behavior is
-unchanged. Unix `--zip`/the Windows archive helper deliberately refuse because
-that workflow does not preserve Unix executable modes. Mode-preserving archive,
-fresh extraction verification and actual clean-machine launch remain required.
+unchanged; Unix `--zip` remains refused. For an already verified Unix folder:
+
+```sh
+node scripts/rust-package.mjs archive "$fresh_package"
+node scripts/rust-package.mjs extract "$fresh_package.tar.gz" --out "$fresh_extraction"
+```
+
+Archive writes a fresh sibling `.tar.gz`, streaming the exact manifest catalogue
+with canonical USTAR headers, directories/binary/launchers 0755 and other files
+0644. The writable profile is excluded. It checks every input's size/hash while
+streaming; it never invokes host tar or the game. Existing archive/output paths
+refuse. Extraction requires a fresh directory under an existing real parent,
+checks bounded headers and gzip/content hashes, exact declared entries, modes,
+end blocks and complete package integrity. It refuses traversal, links, special
+entries, duplicate/case-colliding paths, undeclared files and malformed/oversized
+payloads. Only this canonical archive format is accepted, not arbitrary tar.
+A failed operation retains its partial output for diagnosis and never reports it
+as a verified package; use another fresh output after correcting the input.
+
+Windows fixtures inspect actual encoded modes and CLI round trips; they do not
+prove Unix filesystem permissions. Unix extraction sets and verifies actual
+executable modes. Real host archive/extraction and clean-machine gameplay remain
+required, as do target-specific notices and full data/asset closure.
 macOS signing/notarization/quarantine handling remains required; no security
 bypass command is supplied. Native non-Windows export-dialog, explicit clipboard
 and accessibility adapters are separate visible platform gaps.
@@ -142,7 +162,7 @@ untracked, so those jobs do **not** call map-backed test executables or claim th
 passed. Complete data-backed runtime tests, physical control/collision/save and
 device/audio/GPU acceptance on each real host remain required.
 
-Local checks: `node --test scripts/rust-native-platforms.test.mjs` (10 pass),
+Local checks: `node --test scripts/rust-native-platforms.test.mjs` (12 pass),
 existing notices (12 pass), existing Windows packaging (42 pass,13 actual-input/
 toolchain skips). Earlier sparse-fixture and Windows junction-permission setup
 failures were preserved; the complete existing fixtures passed after their real
