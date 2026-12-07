@@ -573,15 +573,40 @@ impl Renderer {
         Ok(Some(ready))
     }
     async fn prepare_post_samples(&self,samples:u32,ambient:bool,motion_blur:bool,aa:bool)->Result<ReadyPost>{
+        if let Some(scene)=&self.source_scene{ensure!(aa||scene.sample_count()==samples,"post/scene sample count mismatch");}
+        Preparation::new(self)?.prepare(samples,ambient,motion_blur).await
+    }
+}
+/// Finite same-owner post inputs for an unpaused quality worker. The existing
+/// shader/texture builder below is shared with cold/manual preparation.
+pub(crate) struct Preparation {
+    device:wgpu::Device,queue:wgpu::Queue,adapter:wgpu::Adapter,
+    #[cfg(target_arch="wasm32")]
+    device_loss:crate::device_loss::DeviceLossState,
+    lighting_owner:Arc<()>,
+    #[cfg(not(target_arch="wasm32"))]
+    previous:Option<(bool,bool,Option<PostSettings>)>,
+}
+impl Preparation {
+    pub(crate) fn new(r:&Renderer)->Result<Self>{
+        #[cfg(not(target_arch="wasm32"))]
+        let previous=r.source_post.as_ref().map(|p|Ok::<_,anyhow::Error>((p.ambient.is_some(),p.motion_blur,*p.settings.lock().map_err(|_|anyhow::anyhow!("post settings poisoned"))?))).transpose()?;
+        Ok(Self{device:r.device.clone(),queue:r.queue.clone(),adapter:r.adapter.clone(),#[cfg(target_arch="wasm32")]device_loss:r.device_loss.clone(),lighting_owner:r.lighting_owner.clone(),#[cfg(not(target_arch="wasm32"))]previous})
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) async fn quality(&self,samples:u32,post:bool,ambient:bool)->Result<Option<ReadyPost>>{
+        if self.previous.is_none()&&!post&&!ambient{return Ok(None);}
+        let ready=self.prepare(samples,ambient||self.previous.is_some_and(|p|p.0),self.previous.is_none_or(|p|p.1)).await?;
+        if let Some(previous)=self.previous{*ready.settings.lock().map_err(|_|anyhow::anyhow!("post settings poisoned"))?=previous.2;}
+        Ok(Some(ready))
+    }
+    async fn prepare(&self,samples:u32,ambient:bool,motion_blur:bool)->Result<ReadyPost>{
         let limits=self.device.limits();
         ensure!(limits.max_sampled_textures_per_shader_stage>=5&&limits.max_samplers_per_shader_stage>=1
             &&limits.max_uniform_buffers_per_shader_stage>=if ambient{3}else{2}&&limits.max_uniform_buffer_binding_size>=if ambient{AMBIENT_BYTES}else{UNIFORM_BYTES},
             "Source post hardware limits");
         if ambient{let features=self.adapter.get_texture_format_features(AO_FORMAT);ensure!(features.allowed_usages.contains(wgpu::TextureUsages::TEXTURE_BINDING|wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::COPY_DST)&&features.flags.contains(wgpu::TextureFormatFeatureFlags::FILTERABLE),"Source AO R8 render/filter/noise capability");}
         let d = &self.device;
-        if let Some(scene) = &self.source_scene {
-            ensure!(aa || scene.sample_count() == samples, "post/scene sample count mismatch");
-        }
         let sources = [if motion_blur{Module::High}else{Module::HighGlow}, if motion_blur{Module::Output}else{Module::OutputGlow}, Module::Blur, Module::Composite]
             .map(|m| module_source(m, samples, crate::grade::WGSL));
         let [high_s, output_s, blur_s, composite_s] = sources;
@@ -738,6 +763,8 @@ impl Renderer {
             settings: Default::default(),
         })
     }
+}
+impl Renderer {
     /// Existing targets built without this owner keep drawing plainly until the
     /// next target preparation; frames asking for post then fail explicitly.
     pub fn install_source_post(&mut self, ready: ReadyPost) -> Result<()> {

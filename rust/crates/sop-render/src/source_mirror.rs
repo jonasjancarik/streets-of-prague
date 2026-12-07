@@ -439,16 +439,30 @@ impl Renderer {
         self.prepare_mirror_target_samples(extent,samples,false)
     }
     pub(crate) fn prepare_mirror_target_samples(&self, extent:[u32;2],samples:u32,aa:bool)->Result<Option<MirrorTarget>>{
+        self.check_mirror_target_samples(samples,aa)?;
         let Some(m) = &self.source_mirror else { return Ok(None) };
-        m.check(&self.lighting_owner)?;
-        ensure!(aa || m.samples == samples, "mirror/target sample count mismatch");
-        let g = self.ground_mirror.as_ref().context("mirror target needs the ground hook")?;
+        TargetPreparation::new(&self.device,m.token.clone(),extent,samples)?.finish(self).map(Some)
+    }
+    pub(crate) fn check_mirror_target_samples(&self,samples:u32,aa:bool)->Result<()>{
+        if let Some(m)=&self.source_mirror{m.check(&self.lighting_owner)?;ensure!(aa||m.samples==samples,"mirror/target sample count mismatch");}
+        Ok(())
+    }
+    pub(crate) fn mirror_target_owner(&self)->Option<Arc<()>>{self.source_mirror.as_ref().map(|m|m.token.clone())}
+}
+/// New attachments only; binding the current ground atlas is a final checked
+/// publication-thread step, so no old atlas/scene textures escape to a worker.
+pub(crate) struct TargetPreparation {
+    mirror:Arc<()>,extent:[u32;2],bytes:u64,textures:Vec<wgpu::Texture>,
+    resolved:wgpu::TextureView,color:wgpu::TextureView,resolve:Option<wgpu::TextureView>,depth:wgpu::TextureView,
+}
+impl TargetPreparation {
+    pub(crate) fn new(device:&wgpu::Device,mirror:Arc<()>,extent:[u32;2],samples:u32)->Result<Self>{
         let bytes = target_bytes(extent, samples)?;
         let [w, h] = mirror_extent(extent);
-        let limits = self.device.limits();
+        let limits = device.limits();
         ensure!(w <= limits.max_texture_dimension_2d && h <= limits.max_texture_dimension_2d, "mirror extent limits");
         let make = |label, format, usage, samples| {
-            self.device.create_texture(&wgpu::TextureDescriptor {
+            device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
                 mip_level_count: 1,
@@ -468,7 +482,7 @@ impl Renderer {
         let depth = make("Source mirror depth", DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT, samples);
         let resolved_view = resolved.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
-        let ground = ground_bind(&self.device, g, self.ground_relief_atlas()?, &g.uniform, &resolved_view, "Source ground mirror (this target)");
+        let resolved=resolved_view.clone();
         let mut textures = vec![resolved, depth];
         let (color, resolve) = if samples > 1 {
             let ms = make("Source mirror multisampled HDR", HDR, wgpu::TextureUsages::RENDER_ATTACHMENT, samples);
@@ -478,8 +492,16 @@ impl Renderer {
         } else {
             (resolved_view, None)
         };
-        Ok(Some(MirrorTarget { mirror: Arc::clone(&m.token), extent: [w, h], bytes, _textures: textures, color, resolve, depth: depth_view, ground }))
+        Ok(Self{mirror,extent:[w,h],bytes,textures,resolved,color,resolve,depth:depth_view})
     }
+    pub(crate) fn finish(self,r:&Renderer)->Result<MirrorTarget>{
+        ensure!(r.source_mirror.as_ref().is_some_and(|m|Arc::ptr_eq(&m.token,&self.mirror)),"mirror owner changed before target binding");
+        let g=r.ground_mirror.as_ref().context("mirror target needs the ground hook")?;
+        let ground=ground_bind(&r.device,g,r.ground_relief_atlas()?,&g.uniform,&self.resolved,"Source ground mirror (this target)");
+        Ok(MirrorTarget{mirror:self.mirror,extent:self.extent,bytes:self.bytes,_textures:self.textures,color:self.color,resolve:self.resolve,depth:self.depth,ground})
+    }
+}
+impl Renderer {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn publish_mirror_samples(&mut self,samples:u32){if let Some(m)=&mut self.source_mirror{m.samples=samples;}}
     /// Writes the ground's frame uniform for a drawn mirror (96 B). The caller

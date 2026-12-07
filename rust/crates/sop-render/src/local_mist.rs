@@ -135,18 +135,29 @@ pub(crate) struct AaDepth {
 pub(crate) const AA_CPU_BYTES:usize=std::mem::size_of::<AaDepth>()+crate::antialiasing::RECIPE_ALLOCATION_BYTES+4*(WGSL.len()+crate::street_lamps::WGSL.len()+256)+4*std::mem::size_of::<String>()+8*std::mem::size_of::<wgpu::BindGroupLayoutEntry>();
 #[cfg(not(target_arch="wasm32"))]
 impl Ready{
+    pub(crate) fn depth_layout_snapshot(&self)->wgpu::BindGroupLayout{self.depth_layout.clone()}
     pub(crate) fn aa_key(&self)->wgpu::RenderPipeline{self.pipeline.raw_clone()}
     pub(crate) fn prepare_quality_depth(&self,r:&Renderer,samples:u32,soft:bool)->Result<AaDepth>{
-        ensure!(matches!(samples,1|4),"Source mist AA samples");
-        let atmosphere=r.shared_atmosphere.as_ref().context("Source mist current atmosphere")?;
-        let layout=r.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source AA stored opaque depth"),entries:&[wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:samples>1},count:None}]});
-        let frame_layout=self.pipeline.get_bind_group_layout(1);
-        let pipeline_layout=r.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Source AA volume with retained frame/noise/geometry"),bind_group_layouts:&[Some(&r.camera_layout),Some(&frame_layout),Some(&layout),Some(&atmosphere.layout)],immediate_size:0});
-        let module=crate::portable_depth::create_with_quality(&r.device,wgpu::ShaderModuleDescriptor{label:Some("Source AA volume actual stored-depth variant"),source:wgpu::ShaderSource::Wgsl(shader(samples)?.into())},crate::shadow_quality::Quality{soft,..r.shadow_quality()});
-        let pipeline=self.pipeline.prepare_depth_variant(&r.device,samples,pipeline_layout,module,Some(soft))?;
-        Ok(AaDepth{layout,pipeline,samples})
+        DepthPreparation::new(self,r)?.prepare(samples,soft)
     }
     pub(crate) fn publish_aa_depth(&mut self,candidate:AaDepth){self.depth_layout=candidate.layout;self.pipeline=candidate.pipeline;self.samples=candidate.samples;}
+}
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) struct DepthPreparation {device:wgpu::Device,camera:wgpu::BindGroupLayout,frame:wgpu::BindGroupLayout,atmosphere:wgpu::BindGroupLayout,pipeline:crate::antialiasing::Pipeline,quality:crate::shadow_quality::Quality}
+#[cfg(not(target_arch="wasm32"))]
+impl DepthPreparation {
+    pub(crate) fn new(current:&Ready,r:&Renderer)->Result<Self>{
+        Ok(Self{device:r.device.clone(),camera:r.camera_layout.clone(),frame:current.pipeline.get_bind_group_layout(1),
+            atmosphere:r.shared_atmosphere.as_ref().context("Source mist current atmosphere")?.layout.clone(),pipeline:current.pipeline.clone(),quality:r.shadow_quality()})
+    }
+    pub(crate) fn prepare(&self,samples:u32,soft:bool)->Result<AaDepth>{
+        ensure!(matches!(samples,1|4),"Source mist AA samples");
+        let layout=self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor{label:Some("Source AA stored opaque depth"),entries:&[wgpu::BindGroupLayoutEntry{binding:0,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Depth,view_dimension:wgpu::TextureViewDimension::D2,multisampled:samples>1},count:None}]});
+        let pipeline_layout=self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor{label:Some("Source AA volume with retained frame/noise/geometry"),bind_group_layouts:&[Some(&self.camera),Some(&self.frame),Some(&layout),Some(&self.atmosphere)],immediate_size:0});
+        let module=crate::portable_depth::create_with_quality(&self.device,wgpu::ShaderModuleDescriptor{label:Some("Source AA volume actual stored-depth variant"),source:wgpu::ShaderSource::Wgsl(shader(samples)?.into())},crate::shadow_quality::Quality{soft,..self.quality});
+        let pipeline=self.pipeline.prepare_depth_variant(&self.device,samples,pipeline_layout,module,Some(soft))?;
+        Ok(AaDepth{layout,pipeline,samples})
+    }
 }
 pub(crate) fn depth_bind(device:&wgpu::Device,layout:&wgpu::BindGroupLayout,view:&wgpu::TextureView)->wgpu::BindGroup{
     device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source current target stored depth"),layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(view)}]})

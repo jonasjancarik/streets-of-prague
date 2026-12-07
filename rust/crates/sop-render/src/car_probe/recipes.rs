@@ -2,6 +2,7 @@
 //! the SAME paid immutable AA recipes. No new shader source or asset bank.
 use crate::{Renderer, antialiasing::Pipeline};
 use anyhow::{Context, Result, ensure};
+#[derive(Clone)]
 pub(crate) struct Colour {
     pub source: wgpu::RenderPipeline,
     pub one: wgpu::RenderPipeline,
@@ -36,6 +37,7 @@ fn check<const N: usize>(
 pub(crate) const CUE_SCRATCH_BYTES:usize=2*std::mem::size_of::<Option<Colour>>();
 // The largest real capture family is the twelve signal colour entries.
 pub(crate) const FILTER_SCRATCH_BYTES:usize=std::mem::size_of::<[Option<Colour>;12]>()+crate::antialiasing::probe_scratch_bytes();
+#[derive(Clone)]
 pub(crate) struct Pipelines {
     pub world: Colour,
     pub stone: Option<[Colour; 1]>,
@@ -52,6 +54,21 @@ pub(crate) struct Pipelines {
     pub signals: Option<[Colour; 12]>,
 }
 impl Pipelines {
+    /// Only actual installed MIRROR keys. Recipes come from the same paid
+    /// installed-family snapshot; an unknown colour is refused, never omitted.
+    pub(crate) fn prepare_owned(&self,device:&wgpu::Device,recipes:&[Pipeline],soft:bool)->Result<Self>{
+        fn one(d:&wgpu::Device,old:&Colour,recipes:&[Pipeline],soft:bool)->Result<Colour>{
+            let p=recipes.iter().find(|p|p.same_raw(&old.source)).context("Source probe colour missing from installed owned recipes")?;
+            Ok(Colour{source:old.source.clone(),one:p.prepare_filter(d,1,soft)?})
+        }
+        fn rows<const N:usize>(d:&wgpu::Device,old:&Option<[Colour;N]>,recipes:&[Pipeline],soft:bool)->Result<Option<[Colour;N]>>{
+            old.as_ref().map(|old|{let mut made:[Option<Colour>;N]=std::array::from_fn(|_|None);for (to,from) in made.iter_mut().zip(old){*to=Some(one(d,from,recipes,soft)?);}Ok(made.map(|p|p.unwrap()))}).transpose()
+        }
+        Ok(Self{world:one(device,&self.world,recipes,soft)?,stone:rows(device,&self.stone,recipes,soft)?,display:rows(device,&self.display,recipes,soft)?,
+            windows:rows(device,&self.windows,recipes,soft)?,masonry:rows(device,&self.masonry,recipes,soft)?,metals:rows(device,&self.metals,recipes,soft)?,
+            finish:rows(device,&self.finish,recipes,soft)?,paint:rows(device,&self.paint,recipes,soft)?,shops:rows(device,&self.shops,recipes,soft)?,trees:rows(device,&self.trees,recipes,soft)?,
+            lamps:rows(device,&self.lamps,recipes,soft)?,trams:rows(device,&self.trams,recipes,soft)?,signals:rows(device,&self.signals,recipes,soft)?})
+    }
     pub fn prepare(r: &Renderer) -> Result<Self> {Self::prepare_filter(r,None)}
     pub(crate) fn prepare_filter(r:&Renderer,soft:Option<bool>)->Result<Self>{
         let d = &r.device;

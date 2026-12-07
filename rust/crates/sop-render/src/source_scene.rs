@@ -1345,6 +1345,29 @@ impl Renderer {
     #[allow(clippy::too_many_arguments,reason="one shared texture builder; the AA candidate supplies its actual compatible depth layout")]
     async fn prepare_source_target_post(&self,scene:&ReadySourceScene,extent:SourceExtent,post:Option<&crate::source_post::ReadyPost>,samples:u32,volume_layout:Option<&wgpu::BindGroupLayout>,aa:bool)->Result<ReadySourceTarget>{
         self.check_source_owner(scene)?;
+        ensure!(aa||scene.samples==samples,"target/scene samples changed");
+        self.check_mirror_target_samples(samples,aa)?;
+        TargetPreparation::new(self,scene)?.prepare(extent,samples,post,volume_layout).await?.finish_for(self,scene)
+    }
+}
+/// Only immutable output/depth-layout inputs. No Scene, geometry, target pixels
+/// or ground-atlas clone is retained by an asynchronous quality worker.
+pub(crate) struct TargetPreparation {
+    device:wgpu::Device,adapter:wgpu::Adapter,lighting_owner:Arc<()>,scene:Arc<()>,generation:u64,
+    output_layout:wgpu::BindGroupLayout,grade:wgpu::Buffer,
+    mist:Option<wgpu::BindGroupLayout>,mirror:Option<Arc<()>>,
+}
+pub(crate) struct PreparedTarget {target:ReadySourceTarget,mirror:Option<crate::source_mirror::TargetPreparation>}
+impl TargetPreparation {
+    pub(crate) fn new(r:&Renderer,scene:&ReadySourceScene)->Result<Self>{
+        r.check_source_owner(scene)?;
+        r.check_mirror_target_samples(scene.samples,true)?;
+        Ok(Self{device:r.device.clone(),adapter:r.adapter.clone(),lighting_owner:r.lighting_owner.clone(),scene:scene.token.clone(),generation:scene.generation,
+            output_layout:scene.output_layout.clone(),grade:scene.grade.clone(),mist:r.precipitation.as_ref().and_then(|p|p.volume.as_ref()).map(|p|p.depth_layout_snapshot()),mirror:r.mirror_target_owner()})
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn borrowed_gpu_bytes(&self)->u64{self.grade.size()}
+    pub(crate) async fn prepare(&self,extent:SourceExtent,samples:u32,post:Option<&crate::source_post::ReadyPost>,volume_layout:Option<&wgpu::BindGroupLayout>)->Result<PreparedTarget>{
         let bytes = validate_target_with_samples(extent, &self.device.limits(), samples)?;
         validate_multisample_formats(
             self.adapter.get_texture_format_features(SCENE_FORMAT),
@@ -1380,7 +1403,7 @@ impl Renderer {
         let depth = make(
             "source retained depth",
             wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.local_mist_ready()||post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
+            wgpu::TextureUsages::RENDER_ATTACHMENT | if self.mist.is_some()||post.is_some(){wgpu::TextureUsages::TEXTURE_BINDING}else{wgpu::TextureUsages::empty()},
             samples,
         );
         let multisampled = (samples > 1).then(|| {
@@ -1393,14 +1416,14 @@ impl Renderer {
         });
         let color_view = color.create_view(&Default::default());
         let depth_view = depth.create_view(&Default::default());
-        let local_mist_depth=if let Some(layout)=volume_layout{Some(crate::local_mist::depth_bind(&self.device,layout,&depth_view))}else{self.precipitation.as_ref().and_then(|p|p.volume.as_ref()).map(|v|v.depth_bind(self,&depth_view))};
+        let local_mist_depth=volume_layout.or(self.mist.as_ref()).map(|layout|crate::local_mist::depth_bind(&self.device,layout,&depth_view));
         let render_view = multisampled.as_ref().map_or_else(
             || color_view.clone(),
             |t| t.create_view(&Default::default()),
         );
         let output = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("source retained HDR grade bind"),
-            layout: &scene.output_layout,
+            layout: &self.output_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -1408,25 +1431,25 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: scene.grade.as_entire_binding(),
+                    resource: self.grade.as_entire_binding(),
                 },
             ],
         });
         let encoded=if extent.scaled(){
             let texture=make("Source encoded world canvas",wgpu::TextureFormat::Rgba8Unorm,wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,1);
             let view=texture.create_view(&Default::default());
-            let bind=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source world canvas physical display"),layout:&scene.output_layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},wgpu::BindGroupEntry{binding:1,resource:scene.grade.as_entire_binding()}]});
+            let bind=self.device.create_bind_group(&wgpu::BindGroupDescriptor{label:Some("Source world canvas physical display"),layout:&self.output_layout,entries:&[wgpu::BindGroupEntry{binding:0,resource:wgpu::BindingResource::TextureView(&view)},wgpu::BindGroupEntry{binding:1,resource:self.grade.as_entire_binding()}]});
             Some((texture,view,bind))
         }else{None};
         let post = match post {
             Some(p) => {
                 ensure!(p.sample_count() == samples, "post/target sample count mismatch");
                 p.check(&self.lighting_owner)?;
-                Some(p.prepare_targets(&self.device, [extent.width, extent.height], &color_view, &depth_view, &scene.grade, color.usage().contains(wgpu::TextureUsages::COPY_SRC))?)
+                Some(p.prepare_targets(&self.device, [extent.width, extent.height], &color_view, &depth_view, &self.grade, color.usage().contains(wgpu::TextureUsages::COPY_SRC))?)
             }
             None => None,
         };
-        let mirror = if aa{self.prepare_mirror_target_samples([extent.width,extent.height],samples,true)?}else{self.prepare_mirror_target([extent.width,extent.height],samples)?};
+        let mirror=self.mirror.as_ref().map(|token|crate::source_mirror::TargetPreparation::new(&self.device,token.clone(),[extent.width,extent.height],samples)).transpose()?;
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -1435,12 +1458,12 @@ impl Renderer {
             validation.is_none() && oom.is_none(),
             "source target preparation failed: {validation:?} {oom:?}"
         );
-        Ok(ReadySourceTarget {
+        Ok(PreparedTarget{target:ReadySourceTarget {
             #[cfg(not(target_arch="wasm32"))]
             identity:Arc::new(()),
             renderer: Arc::clone(&self.lighting_owner),
-            scene: Arc::clone(&scene.token),
-            generation: scene.generation,
+            scene: Arc::clone(&self.scene),
+            generation: self.generation,
             extent,
             samples,
             bytes,
@@ -1450,9 +1473,21 @@ impl Renderer {
             color: render_view,
             resolve: (samples > 1).then_some(color_view),
             depth: depth_view,
-            output,encoded,local_mist_depth,post,mirror,
-        })
+            output,encoded,local_mist_depth,post,mirror:None,
+        },mirror})
     }
+}
+impl PreparedTarget {
+    fn finish_for(mut self,r:&Renderer,scene:&ReadySourceScene)->Result<ReadySourceTarget>{
+        r.check_source_owner(scene)?;
+        ensure!(Arc::ptr_eq(&self.target.renderer,&r.lighting_owner)&&Arc::ptr_eq(&self.target.scene,&scene.token)&&self.target.generation==scene.generation,"target preparation owner changed");
+        self.target.mirror=self.mirror.map(|mirror|mirror.finish(r)).transpose()?;
+        Ok(self.target)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn finish(self,r:&Renderer)->Result<ReadySourceTarget>{self.finish_for(r,r.source_scene().context("target current Scene absent")?)}
+}
+impl Renderer {
     pub fn draw_source_frame(
         &self,
         target: &ReadySourceTarget,
