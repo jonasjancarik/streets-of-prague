@@ -140,7 +140,7 @@ impl State {
         draw_start: u64,
     ) -> Result<()> {
         ensure!(credit.bytes() >= CPU_BYTES, "mission CPU rows prepayment");
-        self.owned = Some(Box::new(Owned {
+        let candidate = Box::new(Owned {
             rows: std::array::from_fn(|_| String::with_capacity(COLUMNS * 4)),
             count: 0,
             instances: Vec::with_capacity(MAX_INSTANCES),
@@ -165,8 +165,8 @@ impl State {
             shown_alpha: 0.,
             error: String::with_capacity(512),
             credit,
-        }));
-        let o = self.owned.as_ref().expect("constructed dialog");
+        });
+        let o = &candidate;
         ensure!(
             size_of::<Owned>()
                 + o.rows.iter().map(String::capacity).sum::<usize>()
@@ -175,6 +175,7 @@ impl State {
                 <= o.credit.bytes(),
             "actual mission CPU row capacities"
         );
+        self.owned = Some(candidate);
         self.failed = false;
         self.wait = None;
         self.published = false;
@@ -184,8 +185,11 @@ impl State {
         if self.loading.is_some() || self.pending.is_some() || self.failed {
             return None;
         }
+        let Some(serial) = self.serial.checked_add(1) else {
+            self.note("mission picture request serial exhausted");
+            return None;
+        };
         let o = self.owned.as_ref()?;
-        let serial = self.serial.checked_add(1)?;
         self.serial = serial;
         self.loading = Some(serial);
         self.workers += 1;

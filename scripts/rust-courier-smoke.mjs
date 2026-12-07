@@ -58,7 +58,12 @@ export function originalCarGap(s,car=null){
   const along=Math.max(-run,Math.min(run,dx*co+dy*si));
   return Math.hypot(dx-co*along,dy-si*along)-half;
 }
-export async function selfTest(){await contractTest();await walkTest();await footTest();await tourTest();await fetchTest();
+function checkedArgs(argv){
+  assert(argv.every(a=>a==='--mission-portraits'||a==='--bag-check'||a==='--pedestrian-check'||a==='--tour-check'||a==='--fetch-check'||a==='--parked-union-check'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported mission observer option');
+}
+export async function selfTest(){
+  checkedArgs(['--mission-portraits','--near-traffic-cache=actual-bank','--binary=actual-executable']);
+  assert.throws(()=>checkedArgs(['--invented-portrait-mode']),/unsupported/);await contractTest();await walkTest();await footTest();await tourTest();await fetchTest();
   const i={area:'praha',bbox_wgs84:[14,50,15,51]},s={v:2,area:'praha',car:null,clock:126837,heat:0,lat:50.5,lon:14.5,heading:0,weather:{fixed:true,kind:'clear'},jobs:{done:{}}};
   assert(Math.hypot(...checkSeed(s,i))<1e-8);assert.throws(()=>checkSeed({...s,area:'ujezd'},i));assert.throws(()=>checkSeed({...s,car:{type:'hatch'}},i));
   const a={game:{car:{class:'hatch',x:0,y:0,h:0,interaction_geometry:{width:2,doors:[{n:1,real:true,side:1,front:1,back:-1},{n:2,real:true,side:-1,front:1,back:-1}]}},walker:{x:0,y:-4}},player_vehicle:{id:null,controlled:false,key:2**32+2},pause_menu:{scene_epoch:1}};
@@ -73,7 +78,7 @@ export async function selfTest(){await contractTest();await walkTest();await foo
   assert(!confirmsPort(JSON.stringify({target:'sop_native::test_server',fields:{message:'native test API listening',port:12346}}),12345));
 }
 export async function main(argv){
-  assert(argv.every(a=>a==='--bag-check'||a==='--pedestrian-check'||a==='--tour-check'||a==='--fetch-check'||a==='--parked-union-check'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported mission observer option');
+  checkedArgs(argv);
   const tour=argv.includes('--tour-check');
   const fetch=argv.includes('--fetch-check'),parkedUnion=argv.includes('--parked-union-check');assert(!parkedUnion||fetch,'parked union check uses actual Fetch lifecycle');
   const mission=fetch?fetchMission:tour?tourMission:courierMission,assertSaved=fetch?fetchSaved:tour?tourSaved:courierSaved,assertPersisted=fetch?fetchPersisted:tour?tourPersisted:courierPersisted;
