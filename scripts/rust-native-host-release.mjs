@@ -11,6 +11,7 @@ import {fileIdentity,sourcePathAudit} from './rust-package-windows.mjs';
 import {nativePlatform,unixBinaryInfo,unixImportProblems} from './rust-native-platforms.mjs';
 const check=(v,m)=>{if(!v)throw Error(`native-host-release: ${m}`);};
 const hash=b=>createHash('sha256').update(b).digest('hex');
+const VIRTUAL_ROOTS=new Set(['/sop/source','/sop/toolchain','/sop/cargo','/sop/llvm','/sop/target','/sop/sdk']);
 const inside=(root,p)=>{const r=relative(root,p);return r===''||!isAbsolute(r)&&r!=='..'&&!r.startsWith(`..${sep}`);};
 function run(file,args,env,cwd){const r=spawnSync(file,args,{env,cwd,encoding:'utf8',timeout:30000,maxBuffer:4<<20});check(!r.error&&r.status===0,`tool probe failed: ${file} ${args[0]??''}`);return r.stdout.trim();}
 function absolute(path){check(typeof path==='string'&&isAbsolute(path)&&path.length<=4096&&!/[\x00-\x1f=]/.test(path),'bounded absolute path required');return resolve(path);}
@@ -94,7 +95,7 @@ export function verifyNativeHostReleaseArtifact(plan){
   check(info.format==='Mach-O64'?info.uuid===null:info.buildIds.length===0,'actual binary does not match planned UUID/build-id suppression');
   check(!plan.sdk||info.minimumOS===`${plan.sdk.deploymentTarget}${plan.sdk.deploymentTarget.split('.').length===2?'.0':''}`,'actual Mach-O minimum OS differs');
   const strings=[raw.toString('latin1'),raw.toString('utf16le'),raw.subarray(1).toString('utf16le')];
-  check(sourcePathAudit(raw).clean&&!plan.remappings.some(m=>strings.some(s=>s.includes(m.from))),'actual binary contains physical remap roots/source paths');
+  check(sourcePathAudit(raw).clean&&!plan.remappings.some(m=>!(m.from===m.to&&VIRTUAL_ROOTS.has(m.to))&&strings.some(s=>s.includes(m.from))),'actual binary contains physical remap roots/source paths');
   return {binary:plan.expectedExecutable,...fileIdentity(plan.expectedExecutable),buildIdentity:identity,platform:info,sourceCommitVerified:false,reproducibleBuildVerified:false,packageInput:{target:plan.target,binary:plan.expectedExecutable,sourceCommit:identity.commit,strictSourcePaths:true}};
 }
 async function cli(args){
