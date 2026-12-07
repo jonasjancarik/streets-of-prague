@@ -88,8 +88,9 @@ unstamped output cannot become a clean-source claim. `sourceCommitVerified` and
 On the matching host, after the correct locked dependencies are installed:
 
 ```sh
+RUSTUP_TOOLCHAIN="1.100.1-$target" RUSTUP_NO_UPDATE_CHECK=1 \
 node scripts/rust-windows-notices.mjs --out "$fresh_notices" \
-  --target "$target" --features=sop-native/rapier-physics
+  --target "$target" --features=rapier-physics
 node scripts/rust-package.mjs build --target "$target" \
   --binary "$fresh_target/$target/release/sop-native" \
   --public "$source_public" --data "$source_public/data/praha_now" \
@@ -97,6 +98,11 @@ node scripts/rust-package.mjs build --target "$target" \
   --start=-4191.708683119387,2248.0276864637276 --out "$fresh_package" \
   --dry-run
 ```
+
+Use the exact installed host toolchain verified by the release plan. This explicit
+selection avoids rustup attempting to install the separate browser/Wasm target
+while collecting native-only offline metadata. The collector accepts the bare
+Native feature name and qualifies it for Cargo itself.
 
 Also supply all eight genuine prepared banks and complete StopBank/departure
 inputs using the existing [full-city command](rust-native-full-package.md).
