@@ -14,6 +14,21 @@ Validation: coherent wasm32 production declarations for own World → App → Ph
 
 Focused tests: World streaming::exclusive_cpu_transfer_keeps_aggregate_paid_and_rejects_foreign_or_excess; Web rapier::credit::credit_tests::{capturing_worker_restores_exact_scene_credit_before_publication, discarded_worker_repays_after_payload_and_preserves_old_scene_owner, stale_worker_keeps_old_credit_owner_until_payload_drop}. The three Web tests use the captured ledger with real Cache tokens, not substitute World geometry or readiness.
 
+R190 scheduled176 recovery paid the46 fare and retained its passenger/ticket,
+then refused the unchanged299,906,880B material decode reservation. After
+optional retirement, headroom233,775,577B was66,131,303B short. The paused,
+completed Scene owned12,893,128B of shapes, leaving118,178,872B unused. Recovery
+now reuses the same stopped-epoch/city-phase loan and WorkerCredit drop path.
+It restores the full Scene charge before publishing any completed pixels;
+retained pixels exceeding the unborrowed allowance fail and drop privately.
+The initial decode, cold/retained/Queue limits and required actors are unchanged.
+The existing facade_atlas CPU target decodes all actual canonical materials:
+128,202,800B retained,105,572,777B headroom after restoration, with the next
+material/rain-snow/portable-volume CPU children simultaneously admitted.
+The existing browser_scene_credit target checks the exact R190 same-Cache
+transfer, foreign refusal, insufficient restoration and cancellation. These
+are CPU ownership proofs; the complete176 device lifecycle remains unqualified.
+
 ## Separate material decode cold phase
 
 R120f e763/eddbabf3 receipt1796539874272-23588 failed before target allocation with Cache used416,689,484/805,306,368 and resident15,570,666. Actor preparation had already acknowledged and dropped its cold loan. The remaining388,616,884 could not fund a generic384MiB material request402,653,184 (14,036,300 short). This is separate from the capturing-page worker/Scene-shape loan above.
