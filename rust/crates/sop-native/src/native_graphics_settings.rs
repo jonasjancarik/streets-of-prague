@@ -11,8 +11,9 @@
 //! written only once its owner accepted it; a refusal puts the previous typed
 //! state back, writes nothing and says so on the row. Compatible shadow maps
 //! stage through the existing renderer and same Cache GPU loan; current kits
-//! remain usable until publication. The game, clock, physics and player body
-//! stay paused and unchanged throughout.
+//! remain usable until publication. Manual edits retain the ordinary Settings
+//! pause. Admitted Auto prepares one paid asynchronous candidate while the
+//! accepted world, controls, clock and physical authority continue normally.
 use crate::{App, native_audio_preferences::Persistence, native_post_main::PostState};
 use anyhow::{Context,Result};
 use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflections, ShadowEdit};
