@@ -27,7 +27,9 @@ Prepare (outside this recipe) the exact Rust version in `rust/rust-toolchain.tom
 currently 1.100.1, for the matching real host; a complete existing LLVM installation
 with `clang`, `clang++`, `llvm-ar` and (Linux) `ld.lld`; and the actual generated
 Source map/assets. Tool/SDK versions, resolved paths and selected SHA256s are
-recorded locally. LLVM/SDK distribution/source/licence review remains required;
+recorded locally. LLVM driver invocation names (notably `ld.lld` and `clang++`)
+are preserved separately from their resolved executable hashes, and the mapping
+is rechecked after compilation. LLVM/SDK distribution/source/licence review remains required;
 selected component records do not hash every SDK header/runtime or authenticate
 an installed distribution archive. No installer is run by plan/build.
 
