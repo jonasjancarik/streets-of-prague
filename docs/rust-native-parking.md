@@ -410,3 +410,17 @@ natural clock/actors are unchanged. Existing marks record the selected actual
 ID/goal/length/egress and all four query outcomes before walking. CPU checks
 exercise the captured route and prior route/ownership/egress/pavement contracts;
 they do not qualify real traversal or performance. Device replay remains open.
+
+## Opt-in successful owned-drive replies
+
+`rust-traffic-theft-smoke.mjs --parked-check --brief-owned-drive` requests the
+existing Step protocol's `brief_owned_drive` only inside ordinary reverse and
+road pursuit. The reply retains current game/owner/full-ID/body/contact/Scene,
+all corridor obstacles and the existing role/validation inputs. Controls,
+counts,1/60dt and readiness checks are unchanged. Default, error, status,
+mark and capture paths retain full records; existing wait behavior is unchanged.
+Older servers may ignore the optional member and return full status.
+Status is still assembled before moving the retained Values into the reply.
+Three actual R181 owned captures preserved all21 consumer comparisons and eight
+negative guard messages; their minified projection was about31% smaller. This
+measures transport payload only, not wall time or a gameplay/performance pass.

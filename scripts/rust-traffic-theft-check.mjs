@@ -182,7 +182,7 @@ export async function selfTest(){
  const reverse=pursuit(parking,1,[0,0],[[0,0],[-4,0]],{reverse:true,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3});assert(reverse.input.throttle<0);assert(Math.abs(reverse.input.steer)<1e-12,'straight ordinary reverse unexpectedly turns');
  console.log('Source geometry/profile, exact ownership, pavement race, all-body parked corridor/unknown refusal and guarded cruise checks passed; no game/device.');
 }
-function owned(s,id,body){
+export function owned(s,id,body){
  check(s);assert(s.game.driving&&!s.game.boarding.play&&s.player_vehicle.controlled&&s.player_vehicle.phase==='Seated');
  assert(same(s.player_vehicle.id,id));const v=s.physics.r2.owned_four_wheel;
  assert(v&&same(v.id,id)&&v.body_handle,'actual owned finite body absent');assert.deepEqual(v.body_handle,body,'theft replaced the same finite body');
@@ -315,6 +315,7 @@ async function adjacentSurface(call,s,from,to){
 }
 export async function observeParked(c,validator){
  const{call,step,mark,shot,ready,profile}=c;let s=await call({op:'status'});check(s);
+ const driveStep=c.ownedDriveStep??step;
  assert(s.parking?.live?.accepted>0&&!s.parking.error,'actual accepted Source parked cohort absent');
  const census=structuredClone(s.parking.live);mark('source-parked-accepted-census',s);
  s=await parkedFootState(s,call,step);const queries=[],approaches=[];
@@ -367,18 +368,19 @@ export async function observeParked(c,validator){
    assert(!control.reached,'reverse pursuit ended outside actual goal');
    egressProof.last={steps:egressSteps,input:control.input,point:[s.game.car.x,s.game.car.y],remaining:left,clearance:clear};
    if(egressControls.length<8&&egressSteps%60===0)egressControls.push({steps:egressSteps,input:control.input,point:[s.game.car.x,s.game.car.y],remaining:left});
-   s=await step(control.input,1);owned(s,id,body);egressSteps++;
+   s=await driveStep(control.input,1);owned(s,id,body);egressSteps++;
    const progress=Math.hypot(s.game.car.x-egressStart[0],s.game.car.y-egressStart[1]);assert(progress<=4.75,'ordinary reverse egress exceeded its bounded stop distance');
    if(progress>best+.1){best=progress;lastProgress=egressSteps;}
   }
   for(let n=0;speed(s)>.1&&n<180;n++){s=await step({handbrake:true},1);owned(s,id,body);assert.equal(s.game.car.damage,egressDamage);}
   assert(speed(s)<.1,'ordinary reverse egress failed to stop');assert(Math.hypot(s.game.car.x-egressStart[0],s.game.car.y-egressStart[1])<=4.75,'reverse braking exceeded bounded egress distance');
+  if(s.brief_owned_drive)s=await call({op:'status'});
   mark('source-parked-reverse-egress-complete',{...s,parked_egress:{start:egressStart,goal,steps:egressSteps,controls:egressControls,point:[s.game.car.x,s.game.car.y]}});
  }
  const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;routes.record=c.recordRoute?.(q.drive_route);break;}}
  assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y],driveControls=[];let lastProgress=0,best=Infinity;const driveProof={anchor,routes,points:way.points.length,first:way.points.slice(0,4),controls:driveControls,last:null};
  mark('source-parked-actual-road-plan',{...s,parked_drive:driveProof});
- while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;best=Infinity;lastProgress=driven;continue;}const count=parkedCruiseSteps(s,id,way.points[segment],control.input,Math.min(6,3600-driven));if(driveControls.length<8&&driven%60<count)driveControls.push({steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],target:way.points[segment]});s=await step(control.input,count);owned(s,id,body);driven+=count;assert(Number.isFinite(s.game.car.damage),'actual driven car damage invalid');const remaining=Math.hypot(s.game.car.x-way.points[segment][0],s.game.car.y-way.points[segment][1]);driveProof.last={steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],segment,remaining};if(remaining<best-.25){best=remaining;lastProgress=driven;}assert(driven-lastProgress<300,'ordinary parked road drive is physically obstructed: '+JSON.stringify({id,segment,point:[s.game.car.x,s.game.car.y],target:way.points[segment],egress:parkedEgress(s,{...s.game.car,id})}));}
+ while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;best=Infinity;lastProgress=driven;continue;}const count=parkedCruiseSteps(s,id,way.points[segment],control.input,Math.min(6,3600-driven));if(driveControls.length<8&&driven%60<count)driveControls.push({steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],target:way.points[segment]});s=await driveStep(control.input,count);owned(s,id,body);driven+=count;assert(Number.isFinite(s.game.car.damage),'actual driven car damage invalid');const remaining=Math.hypot(s.game.car.x-way.points[segment][0],s.game.car.y-way.points[segment][1]);driveProof.last={steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],segment,remaining};if(remaining<best-.25){best=remaining;lastProgress=driven;}assert(driven-lastProgress<300,'ordinary parked road drive is physically obstructed: '+JSON.stringify({id,segment,point:[s.game.car.x,s.game.car.y],target:way.points[segment],egress:parkedEgress(s,{...s.game.car,id})}));}
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-anchor[0],s.game.car.y-anchor[1])>10);for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);assert(speed(s)<.1);
  for(const view of['third','eye','overhead']){s=await shot('source-parked-owned-'+view,view);owned(s,id,body);if(view==='eye')assert.equal(s.cockpit.refusal,null);}
  await call({op:'pause',value:true});s=await call({op:'status'});const held=ownershipSnapshot(s);await call({op:'gpu_destroy'});s=await ready('source-parked-device-recovery');assert.deepEqual(ownershipSnapshot(s),held);await call({op:'pause',value:false});
