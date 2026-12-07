@@ -378,6 +378,12 @@ impl File {
                 *h = *h as f32 as f64;
             }
         }
+        if budget.as_ref().is_some_and(|b|b.staged){
+            // No lookup owner exists yet. Finish labels first, then release the
+            // completed constraint scratch before allocating either lookup.
+            ensure!(self.xy.len()<15||cdt.completed_point_scratch_bytes()>=self.xy.len()*64,"R1 TIN completed scratch release proof");
+            drop(cdt);drop(bins);drop(edges);drop(sides);drop(queue);
+        }
         let mut cells = BTreeMap::<_, Vec<_>>::new();
         let mut refs = 0usize;
         for (t, tri) in triangles.iter().enumerate() {

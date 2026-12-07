@@ -11,8 +11,21 @@ pub(crate) const CAPTURE_RETAINED: usize = 8 * 1024 * 1024;
 pub(crate) const CAPTURE_WORK: u64 = 100_000_000;
 const FIXED_TRANSIENT_BYTES:usize=65536*16+CAPTURE_REFERENCES*16+4*1024*1024;
 const POINT_TRANSIENT_BYTES:usize=1024;
-const NATIVE_POINTS:usize=(CAPTURE_TRANSIENT_BYTES-FIXED_TRANSIENT_BYTES)/POINT_TRANSIENT_BYTES;
-const _:()=assert!(NATIVE_POINTS==23552&&NATIVE_POINTS<=u16::MAX as usize);
+// Native finishes constraints/side labels before lookup publication. Preserve
+// the existing all-at-once envelope; exclude only owners absent in each phase.
+// Dropped CDT points16 + vertex8 + halfedges48 minus120B seed capacity
+// release at least64B/point for n>=15. The actual capacity is checked too.
+const LOOKUP_REFERENCE_BYTES:usize=CAPTURE_REFERENCES*16;
+const RELEASED_POINT_BYTES:usize=64;
+const NATIVE_LOOKUP_POINTS:usize=(CAPTURE_TRANSIENT_BYTES-FIXED_TRANSIENT_BYTES)/(POINT_TRANSIENT_BYTES-RELEASED_POINT_BYTES);
+const NATIVE_CONSTRUCTION_POINTS:usize=(CAPTURE_TRANSIENT_BYTES-FIXED_TRANSIENT_BYTES+LOOKUP_REFERENCE_BYTES)/POINT_TRANSIENT_BYTES;
+const NATIVE_POINTS:usize=if NATIVE_LOOKUP_POINTS<NATIVE_CONSTRUCTION_POINTS{NATIVE_LOOKUP_POINTS}else{NATIVE_CONSTRUCTION_POINTS};
+const _:()=assert!(NATIVE_POINTS==25122&&NATIVE_POINTS<=u16::MAX as usize);
+fn phases(points:usize,profile:crate::ground_work::Profile)->Result<[usize;2]>{
+ let whole=points.checked_mul(POINT_TRANSIENT_BYTES).and_then(|v|v.checked_add(FIXED_TRANSIENT_BYTES)).context("R1 TIN transient overflow")?;
+ if profile==crate::ground_work::Profile::Shared||points<15{return Ok([whole;2]);}
+ Ok([whole-LOOKUP_REFERENCE_BYTES,whole-points*RELEASED_POINT_BYTES])
+}
 fn point_limit(profile:crate::ground_work::Profile)->usize{match profile{
     crate::ground_work::Profile::Shared=>CAPTURE_POINTS,
     #[cfg(not(target_arch="wasm32"))]
@@ -21,6 +34,7 @@ fn point_limit(profile:crate::ground_work::Profile)->usize{match profile{
 pub(super) struct Budget<'a> {
     cancelled: &'a dyn Fn() -> bool,
     work: u64,
+    pub(super) staged: bool,
 }
 impl Budget<'_> {
     pub fn remaining(&self) -> u64 {
@@ -62,11 +76,7 @@ impl File {
         // and sparse node overhead; complete retained lookup and side heights
         // can overlap the final conversion. This remains BELOW the existing
         // worker's reserved 32 MiB TIN phase, not another reservation.
-        let transient = points
-            .checked_mul(POINT_TRANSIENT_BYTES)
-            .and_then(|v| v.checked_add(FIXED_TRANSIENT_BYTES))
-            .context("R1 TIN transient overflow")?;
-        ensure!(transient <= CAPTURE_TRANSIENT_BYTES, "R1 TIN transient32MiB limit");
+        ensure!(phases(points,profile)?.into_iter().all(|n|n<=CAPTURE_TRANSIENT_BYTES), "R1 TIN transient32MiB limit");
         Ok(())
     }
     pub(crate) fn build_captured(self, cancelled: &dyn Fn() -> bool) -> Result<Tin> {
@@ -81,7 +91,7 @@ impl File {
             self.h.iter().map(Vec::len).sum::<usize>() <= 65536 && self.file_bounds_captured(),
             "R1 TIN height/bounds limit"
         );
-        let mut budget = Budget { cancelled, work: 0 };
+        let mut budget = Budget { cancelled, work: 0, staged:profile!=crate::ground_work::Profile::Shared };
         let tin = self.build_inner(Some(&mut budget))?;
         ensure!(
             tin.retained_bytes() <= CAPTURE_RETAINED,
@@ -145,8 +155,8 @@ mod tests {
             .unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
         let index =
             crate::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
-        for (i, j, expected) in [(52, 61, Some((2879, 28))), (51, 61, Some((2783, 6))), (27,68,None)] {
-            let profile=if (i,j)==(27,68){
+        for (i, j, expected) in [(52, 61, Some((2879, 28))), (51, 61, Some((2783, 6))), (27,68,None),(52,66,None)] {
+            let profile=if matches!((i,j),(27,68)|(52,66)){
                 #[cfg(not(target_arch="wasm32"))]
                 {crate::ground_work::Profile::NativeFullCityCache49}
                 #[cfg(target_arch="wasm32")]
@@ -244,7 +254,8 @@ mod tests {
         {
             let native=crate::ground_work::Profile::NativeFullCityCache49;
             File::capture_preflight_with_profile(&header,native).unwrap();
-            assert_eq!(NATIVE_POINTS*POINT_TRANSIENT_BYTES+FIXED_TRANSIENT_BYTES,CAPTURE_TRANSIENT_BYTES);
+            assert!(phases(NATIVE_POINTS,native).unwrap().into_iter().all(|n|n<=CAPTURE_TRANSIENT_BYTES));
+            assert!(phases(NATIVE_POINTS+1,native).unwrap().into_iter().any(|n|n>CAPTURE_TRANSIENT_BYTES));
             header[28..32].copy_from_slice(&((NATIVE_POINTS+1)as u32).to_le_bytes());
             assert!(File::capture_preflight_with_profile(&header,native).is_err());
         }
@@ -268,11 +279,13 @@ mod tests {
         let mut budget = Budget {
             cancelled: &|| false,
             work: CAPTURE_WORK - 1,
+            staged:false,
         };
         assert!(take(&mut Some(&mut budget), 2).is_err());
         let mut budget = Budget {
             cancelled: &|| false,
             work: CAPTURE_WORK - 1,
+            staged:false,
         };
         assert!(
             make()
