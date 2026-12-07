@@ -124,7 +124,7 @@ async function driveLeg(page,state,life,points,record){
     state=recovered.state;recoveries.push(recovered.receipt);record('source-driving-recovery',{...state,observer_recovery:{...recovered.receipt,actual_trail:trail.map(p=>p.slice())}});
     last=[state.game.car.x,state.game.car.y];rememberDrivePose(trail,state);stuck.calls=0;
     if(recovered.receipt.outcome==='source-wait'){waits.calls++;run++;waits.longest=Math.max(waits.longest,run);}else{run=0;}
-   }catch(error){record('source-driving-recovery-refused',{...state,observer_recovery:{classification:error.classification??'game-regression',message:error.message,actual_trail:trail.map(p=>p.slice())}});throw error;}
+   }catch(error){record('source-driving-recovery-refused',{...state,observer_recovery:{...error.recovery,classification:error.classification??'game-regression',message:error.message,actual_trail:trail.map(p=>p.slice())}});throw error;}
   }
   // A named wait longer than ~40 s of game time is reported as the refusal.
   assert(run<240,'Bus held by a Source wait for too long: '+refusal(state));
