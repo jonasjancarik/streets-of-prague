@@ -842,7 +842,23 @@ impl NativeMotion {
             // Validate its current frame receipt; never run legacy coast or
             // zero its external velocity under a later support hold.
             if let Some(external)=v.vehicle.car.external_motion {
+                // Reset preserves historical readback until this same full-ID
+                // body is genuinely imported. Its old matching frame is not a
+                // current authority: only an unconsumed stop for the newly
+                // queued Scene may hold, without a second mover or mutation.
+                if v.vehicle.car.requires_external_import() {
+                    let pending=guarded&&self.last_external.is_some_and(|(epoch,_)|
+                        v.vehicle.car.stopped_external_matches(Some(v.vehicle.id()),epoch));
+                    if pending {
+                        v.held=true;
+                        self.counters.held+=1;
+                        continue;
+                    }
+                    tracing::error!(id=?v.vehicle.id(),expected=?self.last_external,actual=?Some((external.owner,external.sequence)),physical=v.vehicle.car.physical.is_some(),guarded,"loose stopped import lacks exact current Scene witness");
+                    return Err(Error::Sequence);
+                }
                 if self.last_external!=Some((external.owner,external.sequence)) {
+                    tracing::error!(id=?v.vehicle.id(),expected=?self.last_external,actual=?Some((external.owner,external.sequence)),guarded,"loose actual Scene readback sequence mismatch");
                     return Err(Error::Sequence);
                 }
                 v.already_advanced=false;

@@ -73,3 +73,21 @@ fn actual_parked_moving_stop_reenters_same_motion_only_with_its_pending_import()
  let car=&motion.vehicle(id).unwrap().car;car.claim_external_stop(Some(id),3).unwrap();assert!(car.claim_external_stop(Some(id),3).is_err());
  let consumed=motion.retire_mission_loose(id).unwrap();assert!(motion.insert_source_parked(3,consumed,&pool,&Flat).is_err());assert!(motion.vehicle(other_id).is_some());
 }
+#[test]
+fn actual_stopped_loose_waits_for_matching_scene_import_without_second_mover(){
+ use sop_core::{driving::ExternalMotion,traffic::ParkedCar};use sop_app::road_motion::Error;
+ for case in 0..8{
+  let graph=DriveGraph::default();let ids=CityIds::new_with_parked_pool(graph.budget(),8,1,1).unwrap();let pool=ids.parked_pool().unwrap();let mut room=pool.reserve_capacity(1).unwrap();
+  let car=Car::from_profile(vehicle::profile(FourWheelClass::Estate,Some("Schade|Regia Kombi|2.0 D")).unwrap(),20.,0.,0.).unwrap();let mut parked=ParkedCar::from_prepared(&pool,&mut room,car,Support::default(),"#123456").unwrap();parked.publish_source_loose().unwrap();let id=parked.id();let foreign=CityIds::new(graph.budget(),1).unwrap();let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();assert_eq!(motion.source_parked_ready(2,&parked,&foreign,&Flat),Err(Error::Provider));let p=parked.prepare_activation(graph.budget()).unwrap();motion.insert_source_parked(2,parked.activate(p).ok().unwrap(),&pool,&Flat).unwrap();
+  let original=ExternalMotion{wheel_count:4,owner:2,sequence:7,linear_velocity:[2.,0.,0.],angular_velocity:[0.,0.1,0.],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false};
+  let c=&mut motion.vehicle_mut(id).unwrap().car;c.vx=2.;c.w=0.1;c.external_motion=Some(original);
+  if case!=4{let proof_id=if case==5{None}else{Some(id)};let stop=c.prepare_external_stop(graph.budget(),proof_id,2,3,Some(0.5)).unwrap();c.apply_external_stop(stop,proof_id,2,3).unwrap();}
+  if case==2{c.vx+=1.;}if case==3{c.claim_external_stop(Some(id),3).unwrap();}
+  let owner=if case==1{4}else{3};let before=(c.x,c.y,c.h,c.vx,c.vy,c.w,c.external_motion);let ordinal=pool.source_loose_scope().unwrap().position(c.source_loose()).unwrap();if case!=6{motion.queue_car_contacts_iter(if case==7{2}else{owner},if case==7{7}else{1},std::iter::empty()).unwrap();}
+  let result=motion.advance_loose_guarded(&Flat,1./60.,false);
+  if case!=0{assert_eq!(result,Err(Error::Sequence),"unproven stopped state case{case} must refuse");continue;}
+  assert_eq!(result,Ok(true),"exact pending stopped import must hold rather than rejecting historical receipt");let v=&motion.loose()[0];assert!(v.held()&&!v.active_this_step());assert_eq!(motion.counters().moved,0);let c=&v.vehicle().car;assert_eq!((c.x,c.y,c.h,c.vx,c.vy,c.w,c.external_motion),before);assert!(c.stopped_external_matches(Some(id),3));assert_eq!(pool.source_loose_scope().unwrap().position(c.source_loose()).unwrap(),ordinal);assert!(pool.is_live(id));motion.finish_frame_without_contacts().unwrap();
+  // The actual once-only import claim and fresh new-Scene receipt release the hold.
+  let c=&mut motion.vehicle_mut(id).unwrap().car;c.claim_external_stop(Some(id),3).unwrap();c.external_motion=Some(ExternalMotion{owner:3,sequence:2,..original});c.finish_external_stop(Some(id),3).unwrap();motion.queue_car_contacts_iter(3,2,std::iter::empty()).unwrap();assert_eq!(motion.advance_loose_guarded(&Flat,1./60.,false),Ok(true));assert!(!motion.loose()[0].held()&&motion.loose()[0].active_this_step());assert_eq!(motion.counters().moved,0);assert!(!motion.vehicle(id).unwrap().car.requires_external_import());motion.finish_frame_without_contacts().unwrap();assert!(ids.is_live(id));
+ }
+}
