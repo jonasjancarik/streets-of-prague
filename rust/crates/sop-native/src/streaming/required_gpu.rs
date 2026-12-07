@@ -325,6 +325,8 @@ impl Streaming {
             Some("required render CPU packet unknown")
         } else if !funded {
             Some("same-cache complete required render GPU claim")
+        } else if self.actor_gpu_waiting() {
+            Some("required actor overlap admission")
         } else if scene_cpu_pending{
             Some("required Scene source/cook preparation")
         } else if candidate.is_some(){
@@ -334,7 +336,9 @@ impl Streaming {
         } else {
             None
         };
-        if funded || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
+        // The same whole-page retirement also funds genuine mandatory actor
+        // overlap. A funded page claim must not strand that independent owner.
+        if (funded && !self.actor_gpu_waiting()) || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
             return Ok(());
         }
         // Only genuinely optional pages can yield. In particular required=false

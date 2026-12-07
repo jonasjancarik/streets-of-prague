@@ -125,6 +125,11 @@ impl Post {
         let s = spec(receipt, part)?;
         Ok((s.legs, s.leg_count))
     }
+    /// Exact authenticated source part census without preparing/allocating a Post.
+    pub fn selected_geometry(receipt: &Prepared, part: Part) -> Result<([[f64; 3]; 2], usize, usize)> {
+        let s=spec(receipt,part)?;
+        Ok((s.legs,s.leg_count,s.range.len()))
+    }
     pub fn reservation_bytes(receipt: &Prepared, part: Part) -> Result<usize> {
         let s = spec(receipt, part)?;
         Ok(size_of::<Self>()
