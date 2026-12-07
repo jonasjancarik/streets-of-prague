@@ -61,9 +61,18 @@ export function assertBriefingUnchanged(before,after){
 }
 // Capture diagnostics only: black/nonfinite HDR is evidence, never normalized
 // into a successful visible-world claim. The PNG is the separate final output.
+function checkHdrSummary(s){
+ assert(s.extent.length===2&&s.extent.every(n=>Number.isSafeInteger(n)&&n>0));assert.equal(s.pixels,s.extent[0]*s.extent[1]);
+ for(const [key,max]of [['nonfinite_pixels',s.pixels],['nonfinite_channels',4*s.pixels],['negative_pixels',s.pixels]])assert(Number.isSafeInteger(s[key])&&s[key]>=0&&s[key]<=max);
+ assert.equal(s.finite_min_max.length,4);for(const r of s.finite_min_max)if(r!==null)assert(r.length===2&&r.every(Number.isFinite)&&r[0]<=r[1]);
+ assert.equal(s.first_nonfinite!==null,s.nonfinite_pixels>0);
+ if(s.first_nonfinite){const b=s.first_nonfinite;assert(b.pixel.length===2&&b.pixel.every((n,i)=>Number.isSafeInteger(n)&&n>=0&&n<s.extent[i]));assert(b.half_bits.length===4&&b.half_bits.some(n=>(n&0x7c00)===0x7c00));for(let i=0;i<4;i++){const n=b.half_bits[i];assert(Number.isInteger(n)&&n>=0&&n<=65535);const finite=(n&0x7c00)!==0x7c00;assert.equal(b.finite[i],finite);if(finite)assert(Number.isFinite(b.rgba[i]));else assert.equal(b.rgba[i],null);}}
+}
 export function checkPrimaryHdrCapture(s){
  const h=s.capture_primary_hdr;assert(h,s.capture_primary_hdr_omission??'actual primary HDR capture absent');
  assert.equal(h.format,'Rgba16Float');assert(Number.isSafeInteger(h.source_generation)&&h.source_generation>=0);
+ checkHdrSummary(h.primary);assert.deepEqual(h.primary.extent,h.world_extent);assert(Number.isSafeInteger(h.readback_bytes)&&h.readback_bytes>=h.primary.pixels*8);
+ if(h.bloom){checkHdrSummary(h.bloom.bright);checkHdrSummary(h.bloom.completed_glow);assert(s.capture_draw.post_passes>0,'stale previous-frame bloom summary');}else assert.equal(s.capture_draw.post_passes,0,'actual current bloom scan missing');
  assert.equal(h.samples_per_pixel,s.capture_samples);assert.deepEqual(h.output_extent,s.size);
  assert(h.world_extent.length===2&&h.world_extent.every(n=>Number.isSafeInteger(n)&&n>0));assert.equal(h.samples.length,4);
  for(const row of h.samples){
@@ -170,7 +179,9 @@ export async function selfTest(){await routeTest();const plan={from:{x:0,y:0},to
     const invalid=structuredClone(advanced);change(invalid);assert.throws(()=>assertBriefingUnchanged(briefing,invalid));
   }
   const hdr={format:'Rgba16Float',source_generation:1,samples_per_pixel:4,world_extent:[960,640],output_extent:[960,640],samples:Array.from({length:4},()=>({world_pixel:[480,80],output_pixel:[480,80],half_bits:[0x3c00,0,0x7c00,0x7e01],finite:[true,true,false,false],rgba:[1,0,null,null]}))};
-  const capture={capture_primary_hdr:hdr,capture_samples:4,size:[960,640]};checkPrimaryHdrCapture(capture);
+  hdr.primary={extent:[960,640],pixels:960*640,nonfinite_pixels:0,nonfinite_channels:0,negative_pixels:0,finite_min_max:[[0,1],[0,1],[0,1],[1,1]],first_nonfinite:null};hdr.bloom=null;hdr.readback_bytes=960*640*8;
+  const capture={capture_primary_hdr:hdr,capture_samples:4,size:[960,640],capture_draw:{post_passes:0}};checkPrimaryHdrCapture(capture);
+  for(const change of [h=>h.primary.pixels--,h=>h.primary.nonfinite_pixels=1,h=>h.primary.finite_min_max[0]=[1,0],h=>h.readback_bytes=0]){const bad=structuredClone(capture);change(bad.capture_primary_hdr);assert.throws(()=>checkPrimaryHdrCapture(bad));}
   for(const on of [false,true]){const status={settings:{graphics:{view:{glow:on}}},shared_lighting:{post:{state:{tier_glow:on},settings:{glow:on}}}},read=name=>name==='graphics'?'custom':JSON.stringify({post:on});assertGlowSelection(status,on,read);assert.throws(()=>assertGlowSelection(status,!on,read));assert.throws(()=>assertGlowSelection(status,on,name=>name==='graphics'?'high':read(name)));assert.throws(()=>assertGlowSelection(status,on,name=>name==='graphicsCustom'?JSON.stringify({post:!on}):read(name)));}
 
   for(const change of [s=>s.capture_primary_hdr=null,s=>s.capture_primary_hdr.samples[0].rgba[2]=0,s=>s.capture_primary_hdr.samples[0].finite[2]=true,s=>s.capture_primary_hdr.samples[0].world_pixel[0]=960,s=>s.capture_primary_hdr.source_generation=-1]){const changed=structuredClone(capture);change(changed);assert.throws(()=>checkPrimaryHdrCapture(changed));}

@@ -77,8 +77,10 @@ failed receipt remains failed. This is bounded art/counter evidence, not complet
 Eye/recovery appearance acceptance.
 
 Native test captures can now append `capture_primary_hdr` to the same sidecar
-JSON: four texels of the actual resolved `Rgba16Float` primary image that post
-reads. They are copied after that capture's scene submission, before another
+JSON: four texels and a complete finite/range scan of the actual resolved
+`Rgba16Float` primary image that post reads. When Glow drew this frame, its
+existing bright and completed-glow images are scanned too. Images are copied
+after that capture's scene submission, before another
 camera/frame can be accepted; post never modifies this input. The existing
 camera, frame, Scene/physics and body records identify the same capture. Renderer,
 Source-scene generation, target and sample-count checks precede every copy.
@@ -91,19 +93,26 @@ and bottom dialog. World and output coordinates are both recorded if resolution
 differs. This adds no rendering or recurring gameplay work. Native alone requests
 COPY_SRC when the adapter supports it; browser/WebGL2 target usage is unchanged.
 Photo/feedback stays on its existing clean path. A missing Cache, format support
-or tiny diagnostic loan produces `capture_primary_hdr_omission` and keeps the PNG.
+or actual diagnostic loan produces `capture_primary_hdr_omission` and keeps the PNG.
 
-The extra readback is exactly 4×256=1,024 GPU bytes appended to the existing
-PNG buffer; its one map callback is reused. SAME Cache CPU prepayment includes
-the mapped extension, actual typed Plan/Snapshot/loan/Arc/callback headers and
-an 8,192-byte bounded streaming JSON writer (see `native_capture_hdr::CPU_BYTES`).
+The extra readback uses the actual checked 256-aligned image rows: at960×640
+primary4,915,200 B plus two240×160 bloom images327,680 B each =5,570,560 B.
+It is appended to the existing PNG buffer and uses its one map callback. The
+SAME Cache prepays all actual GPU readback bytes and their mapped CPU image,
+typed Plan/Snapshot/scan workspace/loan/Arc/callback headers plus the8,192-byte
+streaming JSON writer (see `native_capture_hdr::CPU_FIXED_BYTES`). Admission
+precedes allocation; insufficient credit truthfully omits the diagnostic and
+preserves the PNG. The scan visits texels only (not aligned padding), reports
+finite min/max, nonfinite pixel/channel counts and the first bad pixel's exact
+half bits/coordinate. JSON stays bounded; images are not serialized into it.
 No second JSON tree or whole-record serialization Vec is introduced. Caller
 and callback retain the real loans through mapping and file serialization. Map
 success proves copy completion; aborted/error/drop paths keep the loan behind
 one actual Queue-completion fence. No future ACK is used as admission credit.
 
 The existing Courier runner has a smaller diagnostic mode: genuine Foot seed,
-ordinary walking/entry into its real Original Hatch, Eye and TPV captures, quit.
+ordinary walking/entry into its real Original Hatch, Eye Glow on/off/restored
+through ordinary paused Settings plus TPV captures, quit.
 It accepts no job and does not replay a drive/save/recovery lifecycle:
 
 ```powershell
