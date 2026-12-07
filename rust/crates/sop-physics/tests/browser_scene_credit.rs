@@ -1,3 +1,9 @@
+#[allow(dead_code,reason="Exercise the actual bounded weather FX phase alongside accepted host time")]
+#[path="../../sop-app/src/precipitation_cover.rs"]
+mod weather_fx;
+#[allow(dead_code,reason="Exercise the actual bounded Source view spring with production host clock domains")]
+#[path="../../sop-render/src/source_viewpoint.rs"]
+mod source_viewpoint;
 #[allow(dead_code,reason="Actual host frame receipt/input continuation is exercised without GPU/DOM consumers")]
 #[path="../../sop-web/src/host/frame.rs"]
 mod browser_host_frame;
@@ -121,4 +127,67 @@ fn actual_r182_birth_52_61_remaining_recipe_keeps_whole_source_and_cook(){
     assert!(live<=loan.bytes()-borrowed,"complete Scene credit must restore before publication");
     eprintln!("actual52_61 recipe={} borrowed={borrowed} packet={} cook_peak={peak} retained_live={live}; complete ordered Source/render parity",recipe.bytes(),tile.cpu_budget_bytes);
     drop((cooked,tile,loan));assert_eq!(cache.counts().cpu_bytes,0);
+}
+
+#[test]
+fn actual_source_clock_domains_view_origin_nominal_time_scaled_world_and_holds()->anyhow::Result<()>{
+    use browser_host_frame::{State,DT};use source_viewpoint::{Actor,ViewOrigin};
+    let mut origin=ViewOrigin::default();let actor=Actor{point:[-4364.5907,2114.221],velocity:[0.;2],height:100.,lead:0.3};
+    let initial=origin.update(2,actor,1.,None,true,55.,1.5,0.)?;
+    for count in [6,8,80]{
+        let mut frame=State::default();let mut world=0;let mut accumulator=DT*0.37;
+        for _ in 0..count{
+            frame.prepare(Default::default(),Default::default(),DT,world)?;accumulator+=DT*12.;frame.plan(12.,accumulator)?;
+            for _ in 0..6{world+=1;accumulator=(accumulator-DT).max(0.);}
+            frame.end_call(world,accumulator);let serial=frame.receipt().serial;
+            for _ in 0..3{frame.begin_call(world,accumulator);assert_eq!(frame.receipt().serial,serial);assert!(!frame.receipt().complete);}
+            while accumulator+1e-12>=DT{world+=1;accumulator=(accumulator-DT).max(0.);}
+            frame.finish(world,accumulator)?;frame.defer_presentation(frame.receipt().world_accepted as f64*DT,frame.receipt().real_dt);
+        }
+        let elapsed=frame.take_presentation(Default::default());assert_eq!(world,count*12);assert!((elapsed.world-count as f64*12.*DT).abs()<1e-10);
+        let mut wrong=origin;assert!(wrong.update(2,actor,1.,None,true,55.,1.5,elapsed.world).is_err(),"actual old world-dt consumer rejects whole batch");
+        let mut accepted=0.;for dt in elapsed.view.steps(){assert!((0. ..=8.*DT).contains(&dt));accepted+=dt;let view=origin.update(2,actor,1.,None,true,55.,1.5,dt)?;assert_eq!(view.point,initial.point);assert!(view.radius.is_finite());}
+        assert!((accepted-count as f64*DT).abs()<1e-12,"no real-frame time clamp/drop");
+        frame.defer_presentation(DT*12.,DT);frame.reset();assert_eq!(frame.take_presentation(Default::default()).view.steps().sum::<f64>(),0.);
+    }Ok(())
+}
+
+#[test]
+fn actual_source_clock_domains_weather_fx_partial_frame_existing_boundaries()->anyhow::Result<()>{
+    use browser_host_frame::{BodyOwner,State,DT,nominal_deltas};
+    use sop_core::{clock::{Clock,PragueTime},season::Season,weather::{Weather,Kind}};
+    let season=Season::at(180.).unwrap();let owner=BodyOwner{epoch:2,id:Some(45),role:1,original:true};
+    for count in [6,8]{
+        let mut frame=State::default();let mut clock=Clock::new(Default::default(),PragueTime{day:0,seconds:43200.});
+        let initial=clock.t;let mut weather=Weather::new(Some(Kind::Storm),clock.t,season,17).unwrap();let mut fx=weather_fx::State::default();let mut draws=0;let mut world=0;let mut accumulator=0.;
+        for _ in 0..count{
+            frame.prepare(Default::default(),Default::default(),DT,world)?;accumulator+=DT*12.;frame.plan(12.,accumulator)?;
+            for i in 0..12{clock.advance(DT);world+=1;accumulator=(accumulator-DT).max(0.);frame.accept_world(owner,DT);
+                if i==5{frame.end_call(world,accumulator);let held=serde_json::to_value(weather.conditions())?;for _ in 0..4{frame.begin_call(world,accumulator);assert_eq!(serde_json::to_value(weather.conditions())?,held);}}
+            }
+            frame.end_call(world,accumulator);let completed=frame.receipt();
+            weather.update(completed.world_accepted as f64*DT,clock.t,completed.real_dt,0.,season,||{draws+=1;if draws==1{0.}else{0.99}}).unwrap();
+            for dt in nominal_deltas(completed.real_dt){fx.advance(dt)?;}
+            frame.finish(world,accumulator)?;frame.defer_view(completed.real_dt);
+        }
+        assert_eq!(world,count*12);assert_eq!(draws,count);assert_eq!(weather.conditions().strikes,1);assert!((clock.t-initial-count as f64*12.*DT).abs()<1e-8);
+        assert!((weather.flash_age().unwrap()-(count-1)as f64*DT).abs()<1e-12);assert!(weather.conditions().flash>0.);assert!((fx.time-count as f64*DT).abs()<1e-12);
+        let shown=frame.take_presentation(owner);assert!((shown.world-world as f64*DT).abs()<1e-12);assert_eq!(shown.controlled,shown.world);
+    }
+    for boundary in ["pause","recovery","role_cancel","replacement"]{
+        let mut frame=State::default();let mut world=0;let mut clock=Clock::new(Default::default(),PragueTime{day:0,seconds:43200.});let mut weather=Weather::new(Some(Kind::Storm),clock.t,season,17).unwrap();let mut fx=weather_fx::State::default();
+        frame.prepare(Default::default(),Default::default(),DT,world)?;frame.plan(12.,DT*12.)?;
+        for _ in 0..6{world+=1;clock.advance(DT);frame.accept_world(owner,DT);}
+        let owed=frame.interrupted(world);assert_eq!(owed.world,6.*DT);assert_eq!(owed.view.seconds,DT/2.);
+        let mut draws=0;weather.update(owed.world,clock.t,owed.view.seconds,0.,season,||{draws+=1;0.}).unwrap();for dt in nominal_deltas(owed.view.seconds){fx.advance(dt)?;}
+        frame.end_call(world,6.*DT);frame.defer_view(owed.view.seconds);frame.discard();assert_eq!(frame.receipt().world_discarded,6);assert_eq!(frame.receipt().world_accepted,6);assert_eq!(frame.interrupted(world).world,0.);assert_eq!(world,6);assert_eq!(draws,1);assert_eq!(weather.conditions().strikes,1);assert_eq!(fx.time,DT/2.);
+        // Same-player recovery/pause retains accepted animation; an actual
+        // changed body retires controlled time, never lends it to the new role.
+        let changed=BodyOwner{id:Some(46),..owner};
+        if boundary=="replacement"{frame.reset();}
+        let shown=frame.take_presentation(if boundary=="role_cancel"{changed}else{owner});
+        assert!((shown.world-if boundary=="replacement"{0.}else{6.*DT}).abs()<1e-12);
+        assert!((shown.controlled-if boundary=="replacement"||boundary=="role_cancel"{0.}else{6.*DT}).abs()<1e-12);
+        let held=serde_json::to_value(weather.conditions())?;frame.idle("paused",0.,world,0.)?;assert_eq!(serde_json::to_value(weather.conditions())?,held);assert_eq!(world,6);
+    }Ok(())
 }

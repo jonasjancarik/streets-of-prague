@@ -27,6 +27,16 @@ Explicit pause, load, arrival and recovery boundaries discard unaccepted
 scheduling debt under the existing owner/cancellation policy. The inline retained
 state is prepaid by its actual target `size_of` in the Source CPU invoice.
 
+Presentation keeps accepted world animation separate from unscaled view time.
+Camera, Eye, bus follow, minimap and mist springs consume the latter through
+bounded CPU updates; batching still submits one picture. Weather receives one
+completed frame's exact world and real deltas, and FX phase follows real time.
+A same-player pause/recovery settles the accepted part of an interrupted Weather
+frame once and retains accepted animation; its unaccepted ticks are explicitly
+reported as world_discarded. Controlled animation time is tied to actual Scene,
+full body ID and role; it cannot cross a handoff. Successful Source replacement
+retires the old Scene's presentation instead of lending it to the new owner.
+
 Build with the locked Rust dependencies, installed wasm32 target and
 `wasm-bindgen-cli0.2.130`:
 

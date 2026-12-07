@@ -18,7 +18,7 @@ export async function stepControlFrames(game,count,input,{ready,advance,advanceB
   check(Number.isInteger(accepted)&&accepted>=0&&accepted<=96,'invalid accepted Source world count');
   check(Number.isSafeInteger(r.completed)&&BigInt(r.completed)===game.completed_control_frames(),'nominal frame counter/receipt mismatch');
   check(Number.isSafeInteger(r.world_accepted)&&r.world_accepted>=0&&r.world_accepted<=r.world_due
-    &&r.world_remaining===r.world_due-r.world_accepted,'invalid retained Source world receipt');
+    &&r.world_remaining===r.world_due-r.world_accepted-(r.world_discarded||0),'invalid retained Source world receipt');
   check(BigInt(r.world_before)+BigInt(r.world_accepted)===game.completed_steps(),'Source world counter/receipt mismatch');
   check(!r.complete||completed>0,'nominal completion must acknowledge its actual whole frame');
   check(!r.complete||!game.control_frame_pending(),'completed nominal frame still retains input');

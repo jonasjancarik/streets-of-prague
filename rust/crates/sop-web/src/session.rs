@@ -36,15 +36,12 @@ impl Session {
             lightning_draws: 0,
         })
     }
-    /// One fixed simulation step, in native order: the clock (step prefix),
-    /// then the Weather tail on the same clock and step (Source
-    /// weather.update(dt * run, clock.t, dt)), then the wallet. This is the
-    /// only Weather producer; pause runs no step, so it holds the forecast,
-    /// transitions, flash and lightning stream. Lightning draws ambient
-    /// Math.random, never the gameplay stream or Weather's own forecast roll.
+    /// One actual accepted world Clock/wallet tick. The completed host frame
+    /// calls the SAME Weather tail once with its world delta and unscaled real
+    /// delta, as Source weather.update(dt*run,Clock,dt). Partial holds cannot
+    /// replay that tail or advance ambient lightning/FX time.
     pub fn advance(&mut self, dt: f64) -> Result<()> {
         self.progress.clock.advance(dt);
-        self.weather_tail(dt,dt)?;
         self.progress.wallet.update(dt);
         Ok(())
     }
