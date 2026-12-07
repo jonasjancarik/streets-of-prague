@@ -283,3 +283,26 @@ standing hits and that a settling mover belongs to both hash groups. A real
 NativeTraffic-controller/bridge test hits the foreground parked car, moves and
 dents it, and transfers the original AI ID to loose ownership with one pose.
 Source all-ready active-pair and original Physical fixtures remain unchanged.
+
+### Source semantic retirement without Fire rendering
+
+R177 estate3488 clears entry, reversal and11.17866m driving, then the real
+Police Crew still references City69:g2 when Traffic retires that same car.
+The loaded-scene path had just installed a Source reference bank and then
+cleared it during the later Fire effect reset. Fire-disabled refresh did not
+restore it. The retirement guard correctly refused the absent destination.
+
+The common bank now exists independently of Fire assets and is prepaid in the
+actual Source Cache as well as the existing Graph budget. Source-loose DTO
+growth and escaping logical parked payloads pay old/new storage before
+mutation; retained cars keep their genuine leases, damage and support. A
+loaded-scene effect reset preserves only the exact just-published candidate
+bank at its matching epoch. Same-Cache refresh/recovery reuses that owner;
+genuine replacement/drop releases it. Parking uses the same complete service
+and mission reference predicate at preflight and retirement publication.
+
+The existing Native arrival-retirement test module contains the no-Fire Police
+Crew regression, including credit refusal, exact candidate reset, presentation
+rebind, real leased-car retention and final reference release. Its execution
+is assigned to the combined R178 Native bin-unit batch before device testing;
+worker production checks do not claim that runtime gate.

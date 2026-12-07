@@ -2470,6 +2470,7 @@ impl App {
         let candidate_seed=self.menu_candidate.as_ref().context("prepared load absent")?.mission_seed;
         let candidate_epoch=self.menu_candidate.as_ref().unwrap().epoch;
         let source_references=self.prepare_mission_sources(u64::from(candidate_epoch),candidate_seed.is_ok())?;
+        let prepared_source=source_references.as_ref().map(|s|std::ptr::from_ref(&**s));
         self.stop_missions_for_scene()?;
         self.install_mission_seed_prepared(candidate_seed,u64::from(candidate_epoch),source_references)?;
         let candidate = self.menu_candidate.take().context("prepared load absent")?;
@@ -2537,7 +2538,7 @@ impl App {
         if let Some(owner)=buses{self.bus_service.owner=Some(*owner);}
         self.tram_service.publish_candidate(trams);
         self.scene_epoch = epoch;self.car_areas.reset_scene();self.scene_stop.clear();
-        self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene(epoch);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
+        self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene_with_prepared_source(epoch,prepared_source);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
@@ -3363,6 +3364,7 @@ impl App {
         }
         if !self.refuse_ready(){#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_refuse_source_precredit"));self.physics.discard_wall_debt();return Ok(false);}
         if !self.medical_precredit_ready()?{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_medical_source_precredit"));self.physics.discard_wall_debt();return Ok(false);}
+        if !self.prepare_source_retention()?{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_source_semantic_retention_precredit"));self.physics.discard_wall_debt();return Ok(false);}
         if !self.fire_precredit_ready()?{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_fire_source_precredit"));self.physics.discard_wall_debt();return Ok(false);}
         // R2 preparation follows the real Source arrest transition below.
         // R1 retains its existing pre-step boundary.
@@ -4811,7 +4813,7 @@ impl App {
                         let mut storage=life_sources.borrow_mut();let (sources,fires)=&mut *storage;
                         let mut prepare_original=||bodies.base.prepare_source_original_retirement(u64::from(self.scene_epoch));
                         let mut life_offscreen=|x:f64,y:f64|(x-camera.eye[0]).hypot(y+camera.eye[2])>radius;
-                        let result=native_loose_life::run(life,stream.index(),self.scene_epoch,physical,&life_physics,&bodies,actual,motion,
+                        let result=native_loose_life::run(life,stream.index(),&stream.cache,self.scene_epoch,physical,&life_physics,&bodies,actual,motion,
                             parking.live.as_deref_mut(),self.shared_bikes.as_deref_mut(),sources.as_deref_mut(),fires.as_deref_mut(),self.missions.as_ref(),
                             |key|bodies.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}),&mut life_offscreen,&mut prepare_original)
                             .map_err(|error|{tracing::error!(%error,"Source loose-car maintenance");sop_core::network::NetworkError::Invalid("actual Source loose-car maintenance")})?;
@@ -7705,7 +7707,10 @@ impl App {
         // Initial prepare_app runs before its issuer exists. This is the SAME
         // declared primary room used by fresh_city_ids/NativeTraffic, not a new pool.
         let primary=self.city_ids.as_ref().map_or_else(||native_traffic::Limits::default().agents,|ids|ids.capacity());
-        Ok(Some(Box::new(native_fire_sources::Sources::new(&stream.navigation.drive,if services{primary}else{1})?)))
+        let ids=self.menu_candidate.as_ref().filter(|c|c.epoch==scene_epoch).and_then(|c|c.ids.as_ref()).or(self.city_ids.as_ref());
+        let source=if let Some(ids)=ids{native_fire_sources::Sources::new_with_cache(&stream.navigation.drive,ids,&stream.cache)?}
+            else{native_fire_sources::Sources::new_primary_with_cache(&stream.navigation.drive,primary,&stream.cache)?};
+        Ok(Some(Box::new(source.context("Source semantic candidate Cache prepayment unavailable")?)))
     }
     fn install_mission_seed(&mut self, seed:Result<saves::mission::Seed,saves::mission::Unavailable>, epoch:u64)->Result<()> {
         let sources=self.prepare_mission_sources(epoch,seed.is_ok())?;

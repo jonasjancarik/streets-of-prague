@@ -25,7 +25,7 @@ pub fn retire_scene(physics:&RefCell<&mut native_physics_main::State>,physical:O
     Ok(())
 }
 #[allow(clippy::too_many_arguments,reason="One borrowed Source life/Scene/lease/reference transaction, with no second owner")]
-pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,epoch:u32,physical:Option<(u64,u64)>,physics:&RefCell<&mut native_physics_main::State>,bodies:&B,traffic:&mut NativeTraffic,motion:&mut NativeMotion,mut registry:Option<&mut Registry>,mut book:Option<&mut NativeSharedBikes>,mut sources:Option<&mut Sources>,mut fires:Option<&mut native_fires::State>,mission:Option<&NativeMissionRuntime>,mut reference:impl FnMut(sop_core::fire::Key)->bool,offscreen:&mut impl FnMut(f64,f64)->bool,prepare_original:&mut impl FnMut()->Result<SourceOriginalRetirement,crate::native_player_vehicle::Error>)->Result<Option<SourceOriginalRetirement>>{
+pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,epoch:u32,physical:Option<(u64,u64)>,physics:&RefCell<&mut native_physics_main::State>,bodies:&B,traffic:&mut NativeTraffic,motion:&mut NativeMotion,mut registry:Option<&mut Registry>,mut book:Option<&mut NativeSharedBikes>,mut sources:Option<&mut Sources>,mut fires:Option<&mut native_fires::State>,mission:Option<&NativeMissionRuntime>,mut reference:impl FnMut(sop_core::fire::Key)->bool,offscreen:&mut impl FnMut(f64,f64)->bool,prepare_original:&mut impl FnMut()->Result<SourceOriginalRetirement,crate::native_player_vehicle::Error>)->Result<Option<SourceOriginalRetirement>>{
     if !motion.source_loose_life_ready(life.sequence()).map_err(|e|anyhow::anyhow!("Source loose life receipt: {e:?}"))?{return Ok(None);}
     ensure!(physical.is_none_or(|s|s.0==u64::from(epoch)),"Source loose physical epoch");
     #[cfg(feature="rapier-physics")]
@@ -46,7 +46,7 @@ pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,epoch:u32,physical:
     }
     let mut retained_parked=0;
     if let Some(r)=registry.as_deref(){count+=r.preflight_source_logical_life(at,offscreen,&mut|p|{if reference(key(p.id()))||referenced(mission,Key::City(p.id()))||fires.as_ref().is_some_and(|f|f.contains(key(p.id()))){retained_parked+=1;}Ok(traffic.source_parked_retirement_ready(p)?)})?;}
-    let parked_memory=if retained_parked>0{sources.as_deref_mut().context("actual retained parked Source store")?.prepare_retired_parked(traffic.police_ids(),retained_parked)?}else{None};
+    let parked_memory=if retained_parked>0{sources.as_deref_mut().context("actual retained parked Source store")?.prepare_retired_parked_with_cache(traffic.police_ids(),retained_parked,cache)?}else{None};
     traffic.source_loose_retirement_room(count)?;
     if retained>0{sources.as_deref().unwrap().preflight_retire_count(retained)?;}
     let mut original_standing=motion.source_original_standing();

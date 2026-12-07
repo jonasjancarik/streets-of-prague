@@ -317,6 +317,7 @@ fn body_at(
     })?;
     Ok(hit)
 }
+fn source_car_referenced(crew:&[Crew],officers:&[Officer],id:CityActorId)->bool{officers.iter().any(|o|o.car==id)||crew.iter().any(|c|c.car==id)}
 impl State {
     pub(crate) fn with_r2_response(mut self,enabled:bool)->Self{self.response_stars=if cfg!(feature="rapier-physics")&&enabled{MAX_SUPPORTED_STARS}else{2};self}
     /// Full original owner ceiling, independent of global ID namespace size.
@@ -657,7 +658,7 @@ impl State {
         self.search.update([0.; 2], None, 0., false)?;
         Ok(())
     }
-    pub(crate) fn references_source_car(&self,id:CityActorId)->bool{self.officers.iter().any(|o|o.car==id)||self.crew.iter().any(|c|c.car==id)}
+    pub(crate) fn references_source_car(&self,id:CityActorId)->bool{source_car_referenced(&self.crew,&self.officers,id)}
     pub fn vehicle(&self, id: CityActorId) -> Option<&CityVehicle> {
         self.cars
             .iter()
@@ -2490,6 +2491,35 @@ pub mod inspector;
 mod arrival_retirement_tests {
     use super::*;
 
+    #[test]
+    fn source_police_crew_retirement_is_paid_without_fire_and_keeps_real_lease_until_release(){
+        use sop_world::streaming::{Budget,Cache};
+        let graph=sop_core::network::DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();
+        let constructor=sop_core::traffic::PoliceConstructor::at_roadblock(&graph,police::roadblock::Placed{point:[-4575.99,2042.18],heading:0.},&mut||0.25).unwrap();
+        let mut support=Support::default();support.level=Some(0);support.height=Some(12.5);
+        let mut vehicle=constructor.adopt(&graph,&ids,support).unwrap();vehicle.car.damage=63.;let id=vehicle.id();
+        let mut crew=vec![Crew{car:id,lease:ids.allocate().unwrap()}];assert!(source_car_referenced(&crew,&[],id));
+        let quote=crate::native_fire_sources::Sources::capacity_bytes(ids.capacity());
+        let tiny=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:quote-1,gpu_bytes:1}).unwrap();
+        let mut state=crate::native_fire_main::State::default();
+        assert!(!state.prepare_semantic_owner(2,&graph,&ids,&tiny).unwrap());assert!(state.sources.is_none());assert!(ids.is_live(id));assert_eq!(vehicle.car.damage,63.);assert_eq!(tiny.counts().cpu_bytes,0);
+        let cache=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:quote*3,gpu_bytes:1}).unwrap();
+        assert!(state.prepare_semantic_owner(2,&graph,&ids,&cache).unwrap());
+        assert!(state.owner.is_none()&&state.assets.is_none()&&state.fires.is_none()&&state.particles.is_none(),"semantic storage must not activate Fire content");
+        let paid=cache.counts().cpu_bytes;assert!(paid>=quote);assert!(state.prepare_semantic_owner(2,&graph,&ids,&cache).unwrap());assert_eq!(cache.counts().cpu_bytes,paid,"same-Cache/GPU refresh preserves the existing owner");
+        let prepared=state.sources.as_ref().map(|s|std::ptr::from_ref(&**s));
+        state.replace_scene_with_prepared_source(2,prepared);
+        assert_eq!(cache.counts().cpu_bytes,paid,"the actual post-install effect reset must keep only this prepared owner");
+        assert!(state.sources.is_some());state.rebind_presentation(3).unwrap();
+        assert!(state.prepare_semantic_owner(3,&graph,&ids,&cache).unwrap());
+        let source=state.sources.as_mut().unwrap();source.preflight_retire_actual(id).unwrap();
+        source.retire_source(vehicle,None,source_car_referenced(&crew,&[],id),false).unwrap();
+        assert!(ids.is_live(id));assert_eq!(source.retained_body(id).unwrap().0.damage,63.);assert_eq!(source.retained_body(id).unwrap().1.height,Some(12.5));
+        source.prune_source_retired(None,|key|matches!(key,sop_core::fire::Key::City(k)if source_car_referenced(&crew,&[],k))).unwrap();assert!(ids.is_live(id));
+        crew.clear();source.prune_source_retired(None,|key|matches!(key,sop_core::fire::Key::City(k)if source_car_referenced(&crew,&[],k))).unwrap();assert!(!ids.is_live(id));
+        drop(state);assert_eq!(cache.counts().cpu_bytes,0);
+        let next=ids.allocate().unwrap();assert_eq!(next.id().slot(),id.slot());assert_ne!(next.id().generation(),id.generation());
+    }
     #[test]
     fn actual_full_source_storage_keeps_transient_officers_and_refunds_return_room(){
         struct Pavement;
