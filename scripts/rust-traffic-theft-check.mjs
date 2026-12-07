@@ -13,6 +13,15 @@ export const CONTROLLED_RESET_REFUSAL='exit the controlled city vehicle before r
 export async function expectControlledResetRefusal(call){
  await assert.rejects(()=>call({op:'reset'}),{message:CONTROLLED_RESET_REFUSAL},'controlled-city reset must refuse before mutation');
 }
+// picture() may run while the game/Scene is held. Only its successful-packet
+// diagnostic count is presentation bookkeeping; keep all other ownership data.
+export function ownershipSnapshot(s){
+ const result=structuredClone({game:s.game,progress:s.progress,owner:s.player_vehicle,
+  body:s.physics.r2.owned_four_wheel,epoch:s.physics.epoch,scene:s.physics.scene,
+  traffic_take:s.traffic_take,notice:s.police.runtime?.last_notice,outcomes:s.player_outcomes});
+ if(result.owner.presentation)delete result.owner.presentation.prepares;
+ return result;
+}
 const key=id=>`${id?.slot}:${id?.generation}`;
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 const same=(a,b)=>a&&b&&key(a)===key(b);
@@ -44,7 +53,13 @@ export function selfTest(){
  const stale=structuredClone(s);stale.physics.r2.nearby_four_wheel[0].id={...id,generation:2};assert.equal(candidates(stale).length,0);
  const foreign=structuredClone(s);foreign.physics.r2.nearby_four_wheel[0].readback.owner++;assert.throws(()=>candidates(foreign));
  const unknown=structuredClone(s);unknown.traffic.state.profiles[0].variant={id:'invented',name:'invented'};assert.equal(candidates(unknown).length,0);
- console.log('Actual Source geometry/profile and ordinary-target observer checks passed; no game/device.');
+ const held={game:{driving:true},progress:{money:10000},player_vehicle:{id:{slot:4,generation:1},presentation:{prepares:517,handoffs:1,registration:442909}},physics:{epoch:2,scene:{epoch:2,steps:720},r2:{owned_four_wheel:{body_handle:[4,1]}}},traffic_take:{evictions:0},police:{runtime:{last_notice:null}}};
+ const prepared=structuredClone(held);prepared.player_vehicle.presentation.prepares=522;
+ assert.deepEqual(ownershipSnapshot(prepared),ownershipSnapshot(held));assert.equal(held.player_vehicle.presentation.prepares,517);
+ for(const change of [s=>s.game.driving=false,s=>s.progress.money--,s=>s.player_vehicle.id.generation++,s=>s.player_vehicle.presentation.handoffs++,s=>s.player_vehicle.presentation.registration++,s=>s.physics.epoch++,s=>s.physics.scene.steps++,s=>s.physics.r2.owned_four_wheel.body_handle[1]++,s=>s.traffic_take.evictions++,s=>s.police.runtime.last_notice='changed']){
+  const changed=structuredClone(held);change(changed);assert.notDeepEqual(ownershipSnapshot(changed),ownershipSnapshot(held));
+ }
+ console.log('Actual Source geometry/profile, ordinary-target and exact ownership snapshot checks passed; no game/device.');
 }
 function owned(s,id,body){
  check(s);assert(s.game.driving&&!s.game.boarding.play&&s.player_vehicle.controlled&&s.player_vehicle.phase==='Seated');
@@ -99,8 +114,8 @@ export async function observe(c,validator){
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-anchor[0],s.game.car.y-anchor[1])>10,'ordinary stolen-car route did not progress');
  for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);assert(speed(s)<.1);
  for(const view of['third','eye','overhead']){s=await shot('traffic-owned-'+view,view);owned(s,id,body);if(view==='eye')assert.equal(s.cockpit.refusal,null);}
- await call({op:'pause',value:true});s=await call({op:'status'});const held={game:s.game,progress:s.progress,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel};
- await call({op:'gpu_destroy'});s=await ready('traffic-theft-device-recovery');assert.deepEqual({game:s.game,progress:s.progress,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel},held);await call({op:'pause',value:false});
+ await call({op:'pause',value:true});s=await call({op:'status'});const held=ownershipSnapshot(s);
+ await call({op:'gpu_destroy'});s=await ready('traffic-theft-device-recovery');assert.deepEqual(ownershipSnapshot(s),held);await call({op:'pause',value:false});
  const slot='hand:2',completed=s.save.completed;s=await call({op:'save',slot});const until=Date.now()+15000;
  while(s.save.busy||s.save.completed===completed){assert(Date.now()<until,'actual owned Source save did not finish');await new Promise(r=>setTimeout(r,20));s=await call({op:'status'});}
  const data=validator.upgrade(JSON.parse(readFileSync(join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'))));
@@ -138,13 +153,13 @@ export async function observeParked(c,validator){
  assert(s.parking.live.nearby.some(p=>same(p.id,id)&&!p.logical),'cancelled approach lost actual tile association');
  s=await call({op:'interact'});assert(same(s.player_vehicle.id,id));for(let n=0;n<420&&(!s.game.driving||s.game.boarding.play);n++)s=await step({},1);owned(s,id,body);
  assert(!s.parking.live.nearby.some(p=>same(p.id,id)),'actual takeSeat retained tile-owned car');assert.equal(s.traffic_take.evictions,evictions);assert.deepEqual(s.police.runtime?.last_notice,notice);
- const beforeReset=structuredClone({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel});await expectControlledResetRefusal(call);s=await call({op:'status'});assert.deepEqual({game:s.game,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel},beforeReset);
+ const beforeReset=ownershipSnapshot(s);await expectControlledResetRefusal(call);s=await call({op:'status'});assert.deepEqual(ownershipSnapshot(s),beforeReset);
  const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;break;}}
  assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y];
  while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;continue;}s=await step(control.input,1);owned(s,id,body);driven++;}
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-anchor[0],s.game.car.y-anchor[1])>10);for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);assert(speed(s)<.1);
  for(const view of['third','eye','overhead']){s=await shot('source-parked-owned-'+view,view);owned(s,id,body);if(view==='eye')assert.equal(s.cockpit.refusal,null);}
- await call({op:'pause',value:true});s=await call({op:'status'});const held={game:s.game,progress:s.progress,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel};await call({op:'gpu_destroy'});s=await ready('source-parked-device-recovery');assert.deepEqual({game:s.game,progress:s.progress,owner:s.player_vehicle,body:s.physics.r2.owned_four_wheel},held);await call({op:'pause',value:false});
+ await call({op:'pause',value:true});s=await call({op:'status'});const held=ownershipSnapshot(s);await call({op:'gpu_destroy'});s=await ready('source-parked-device-recovery');assert.deepEqual(ownershipSnapshot(s),held);await call({op:'pause',value:false});
  const slot='hand:2',completed=s.save.completed;s=await call({op:'save',slot});const until=Date.now()+15000;while(s.save.busy||s.save.completed===completed){assert(Date.now()<until,'actual parked Source save did not finish');await new Promise(r=>setTimeout(r,20));s=await call({op:'status'});}
  const data=validator.upgrade(JSON.parse(readFileSync(join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'))));assert(data&&data.car?.type===selected.source.class);assert.equal(data.car.damage,s.game.car.damage);assert.equal(data.car.paint,s.player_vehicle.paint);for(const field of['id','driver','cabin','external_stop','stopped_import'])assert(!(field in data.car),'runtime authority leaked into Source record');
  s=await call({op:'interact'});for(let n=0;n<420&&(s.player_vehicle.id||s.game.boarding.play);n++)s=await step({},1);assert(!s.game.driving&&!s.player_vehicle.id&&s.player_vehicle.loose_cabins.some(v=>same(v.id,id)&&v.empty));
