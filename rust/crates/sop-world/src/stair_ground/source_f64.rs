@@ -154,6 +154,7 @@ impl Mask {
         let mut nearby = Vec::new();
         let mut candidates = Vec::<&Footprint>::new();
         let mut planes = Vec::<&Edge>::new();
+        let mut source_order=index::SourceOrder::new(&mut self.budget,measure_queries||cfg!(test))?;
         let mut measured=(0u64,0usize,0usize,0usize,0u64,None::<[u64;4]>,0u64,0usize);
         let mut output_vertices = 0usize;
         let selected:Result<()>=(||{
@@ -181,13 +182,13 @@ impl Mask {
             let mut wholly_covered = false;
             if signed.abs() > 1e-14 {
                 let query_start=if measure_queries||cfg!(test){self.budget.work}else{0};
-                let queried=self.index.query_with_work(
+                let queried=self.index.query_source(
                     &self.footprints,
                     bounds,
                     &mut nearby,
                     self.limits.footprints,
                     &mut self.budget,
-                    (measure_queries||cfg!(test)).then_some(&mut measured.6),
+                    &mut source_order,
                 );
                 if measure_queries{self.query_work+=self.budget.work-query_start;}
                 if measure_queries||cfg!(test){
@@ -315,6 +316,8 @@ impl Mask {
         checked(self.budget.check_cancel())?;
         Ok(())
         })();
+        measured.6=source_order.work;
+        source_order.retire(&mut self.budget);
         if measure_queries||cfg!(test){eprintln!("Source mask actual input={} processed={} footprints={} work={} query={} sort={} nearby={} overlap={} consecutive_equal_bounds={} repeated_query_work={} completed={}",input.len(),measured.7,self.footprints.len(),self.budget.work,measured.0,measured.6,measured.1,measured.2,measured.3,measured.4,selected.is_ok());}
         selected
     }

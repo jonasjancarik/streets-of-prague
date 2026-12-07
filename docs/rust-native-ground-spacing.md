@@ -227,3 +227,32 @@ art clusters, with no geometry refusal. Tool/map inputs are SHA-pinned before
 and after, and original failures remain separate. This proves CPU admission
 and bounded work removal, not device visuals, frame-rate improvement, full-city
 inventory completion or missing fine artwork acceptance.
+
+## Praha24_65 Source query order restoration
+
+The next inventory failure was24_65, pavement subtraction96:131,099,757
+prior work and18,885,748/18,885,747 mask work. The failing mask peak was
+1,573,344B, distinct from the6,812,624B Collector peak. Existing opt-in counters
+reproduced the exact limit and showed76,476,250 query work across97 completed
+surfaces, including54,815,914 spent restoring private footprint IDs by heapsort.
+Consecutive equal bounds accounted for only793,940 work; no query cache was
+introduced. The existing diagnostic now also reports source-order work and
+the partially processed failed surface without retaining new fields.
+
+Source f64 clipping keeps the same BVH traversal, bounds acceptance, footprint
+geometry and candidate order. Lists of at most16 IDs and non-Source callers
+retain the existing heapsort. Longer Source lists restore the identical
+ascending IDs with8192 bits, matching the existing footprint ceiling. Every
+accepted ID is unique because BVH leaf ranges partition one ID permutation;
+duplicate geometry still has distinct IDs and remains in order. Range,
+duplicate-ID and complete output-count checks refuse any invalid union.
+
+One temporary Vec/header is paid before allocation inside the same8MiB mask
+budget: sizeof(SourceOrder)+128*sizeof(u64),1064B on64-bit. Its actual capacity
+is checked. Initialization, bit setting, word scanning, output and short-list
+validation are metered. The existing output Vec already has the complete
+query capacity; restoring order cannot allocate or clip it. All bits are cleared
+as they are emitted, and storage is dropped before its arena charge is refunded,
+including failure/cancellation. Constructor refusals refund only their own
+unused storage charge. No Scene, manager, cache, index build, arrangement,
+global cap, actor count, material or Source data format changes.
