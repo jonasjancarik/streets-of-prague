@@ -1,5 +1,48 @@
 # Rust engine port: remaining-stage ledger
 
+## R193 complete compact witnesses, frame time and cancellation
+
+Integrated15a88fbb1 includes Inspector real-frame pictures, complete compact
+cycle witnesses, strict full-cohort observers and quality-worker cancellation.
+Exact combined Native8.570s (prior9.161s), noPhysics16.261s and Wasm22.008s
+declarations pass. Reuse these, existing positive CPU proofs and unchanged data;
+build one Native correctness/Wasm production pair, without a Native unit graph.
+
+R192 production passes Native291.419s and Wasm production; frozen288dd3a0 and
+hosted11f10ad7 remain immutable. Roof/walk/E/cancel/remount clears. DeclaredHigh
+was initially JSON-quoted by the observer and actually loaded Auto; raw canonical
+storage plus first accepted-status verification is now integrated9eb0e64ef.
+CorrectedHigh is positively verified in later receipts. The unknown0:g1 is the
+genuine StarterBike, not Original/self. Its physical shape exists but compact
+drive replies omitted ridden_bikes while retaining cycle poses. Actual production
+Rust old/new projection into the unchanged JS consumer proves unknown-to-clear
+and new equals full response; existing Rust3cases pass1.88s, Native23.878s.
+Native/source physics and collision guards are unchanged. Strict authenticated
+cycle geometry885911be4 and projection9aee5871b are both integrated.
+
+The named ownedHatch clears its prior variant assertion, then observes90 road
+bodies against an obsolete32observer limit. Actual admitted envelope1024 now
+bounds complete cohort/retention, with only32diagnostic samples. Exact full-ID
+loose-cabin Car profiles cover parked bodies never in Traffic; canonical variant,
+mass/wheel/readback/ownership guards remain strict. Actual90road/4cycle CPU
+replay twice passes, including missing/forged/duplicate/stale/overflow negatives.
+This remains observer evidence, not actual owned menu/cold-load acceptance.
+
+Browser94.596s reaches recovered176 view changes, then inspector picture dt
+rejects aggregate world time. f3b49aa0f uses existing retained ViewTime only for
+Inspector visual updates; logical world cadence and delta guard are unchanged.
+Actual M013/production-Inspector CPU1PASS.05s and Wasm45.699s pass; full ride open.
+
+Actual Auto had a pending Medium worker when shutdown destroyed its device,
+triggering a late mapped-init panic. Cancellation now reaches the paid worker,
+checks device/cancel boundaries, uses the existing fallible buffer upload and
+retains result/CPU/GPU loans until completion/ACK or actual retirement. The real
+Slot/Cache ownership case passes1; device cancellation still needs qualification.
+CorrectedHigh F11 reaches manual requestedMedium (Auto disabled), healthy current
+canvas but fails to settle116.379s. Manual readiness remains OPEN: existing pending
+status now exposes a positive actual GPU quote or null before quoting. No cap,
+content, clock, guard or timeout was changed to claim acceptance.
+
 ## R192 combined roof ownership, valid Auto setup and recovered cameras
 
 All four returns are integrated at caf3ed5d4. Exact combined declarations pass:

@@ -515,6 +515,14 @@ affected local checks before handoff; avoid a new branch/worktree/target per tas
 
 ## Previous critical path, R145
 
+## Current integrated batch, R193
+
+Main owns one combined Native/Wasm production pair and serialized devices.
+World owner covers complete physical/projection/Source cohort incidents; quality
+owner covers manual readiness/cancellation; gameplay owner covers176 and resumes
+shared tram catalogue work only outside actual incident priority. All returns
+integrated; exact combined declarations reused. No extra unit graph/helper freeze.
+
 ## Current integrated batch, R192
 
 Main builds one combined pair after exact combined Native/noPhysics/Wasm gates.
