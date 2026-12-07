@@ -1,8 +1,14 @@
 // Source wear.ts / webgpu/wear.ts CAR_WEAR, shared by genuine car families.
 fn source_car_wear_hash(p:vec2<f32>)->f32{var q=fract(vec3(p.x,p.y,p.x)*.1031);q+=vec3(dot(q,q.yzx+vec3(33.33)));return fract((q.x+q.y)*q.z);}
 fn source_car_wear_noise(p:vec2<f32>)->f32{let i=floor(p);let t=p-i;let u=t*t*(t*(-2.)+vec2(3.));return mix(mix(source_car_wear_hash(i),source_car_wear_hash(i+vec2(1.,0.)),u.x),mix(source_car_wear_hash(i+vec2(0.,1.)),source_car_wear_hash(i+vec2(1.)),u.x),u.y);}
-fn source_car_wear(c0:vec3<f32>,p:vec3<f32>,world:vec3<f32>,original:vec3<f32>,amount:f32)->vec3<f32>{
- let face=normalize(cross(dpdx(world),dpdy(world)));let n=face*select(1.,-1.,dot(face,camera.eye.xyz-world)<0.);
+fn source_car_wear(c0:vec3<f32>,p:vec3<f32>,world:vec3<f32>,original:vec3<f32>,fallback_normal:vec3<f32>,amount:f32)->vec3<f32>{
+ // Close fragments at large map coordinates can have identical f32 world
+ // derivatives. Normalize only a genuine finite geometric normal; otherwise
+ // use this material's existing shading normal, with the same camera side.
+ let geometric=cross(dpdx(world),dpdy(world));let length2=dot(geometric,geometric);
+ var face=fallback_normal;
+ if length2>0. && length2<=bitcast<f32>(0x7f7fffffu){face=normalize(geometric);}
+ let n=face*select(1.,-1.,dot(face,camera.eye.xyz-world)<0.);
  let fine=1.-smoothstep(.04,.25,length(fwidth(p)));let along=p.x*.83+p.z*1.07;let q=vec2(along,p.y);
  let m=source_car_wear_noise(q*1.6+vec2(3.1))*.65+mix(.5,source_car_wear_noise(q*4.3+vec2(7.7)),fine)*.35;
  var c=c0*((m-.5)*.08+1.);let s=source_car_wear_noise(vec2(along*9.,p.y*.7+along*.3));

@@ -307,10 +307,11 @@ impl World {
     }
     /// Same Source ground/render producer without allocating an IR Collector.
     /// Called only after actual input and phase admission by the tile worker.
+    #[allow(clippy::too_many_arguments,reason="Same Source producer with explicit CPU-support versus render publication purpose")]
     pub(crate) fn streamed_tile_with_source_ground(
-        index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces,cancelled:&dyn Fn()->bool,passage_coverage:&[crate::native_wires::Coverage],
+        index:Arc<MapIndex>,tile:Tile,mesh:Mesh,buildings:usize,surfaces:TileSurfaces,cancelled:&dyn Fn()->bool,passage_coverage:&[crate::native_wires::Coverage],support_only:bool,
     )->Result<(Self,usize,physics::RenderParts)>{
-        let bounds=tile.metadata.r#box;let mut span=None;let mut render=physics::RenderParts::default();
+        let bounds=tile.metadata.r#box;let mut span=None;let mut render=if support_only{physics::RenderParts::support_only()}else{physics::RenderParts::default()};
         let world=Self::build(index,vec![tile],mesh,(0,buildings),bounds,false,surfaces,None,Some(&mut span),Some(&mut render),Some(cancelled),passage_coverage)?;
         Ok((world,span.context("Source ground actual IPR append location missing")?,render))
     }

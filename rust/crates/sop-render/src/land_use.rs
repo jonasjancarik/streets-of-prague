@@ -489,6 +489,7 @@ impl crate::Renderer {
         bank: Option<&sop_world::land_use::Prepared>,
     ) -> Result<()> {
         let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
+            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
             chunks: Vec::new(),
             stone:Vec::new(), close:None,
             land: Vec::new(),

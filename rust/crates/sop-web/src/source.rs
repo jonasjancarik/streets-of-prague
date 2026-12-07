@@ -40,6 +40,8 @@ pub(crate) const JOB: usize = RECIPE.bytes();
 /// Same ordinary donor geometry, with no nonexistent IR Collector charge.
 pub(crate) const GROUND_RECIPE: WorkerBudget = WorkerBudget::SourceGround;
 pub(crate) const GROUND_JOB: usize = GROUND_RECIPE.bytes();
+pub(crate) const TRAFFIC_GROUND_RECIPE: WorkerBudget = WorkerBudget::SourceSupport;
+pub(crate) const TRAFFIC_GROUND_JOB: usize = TRAFFIC_GROUND_RECIPE.bytes();
 const _: () = assert!(JOB == 368 * 1024 * 1024 && JOB < COLD);
 pub(crate) const FRAME: usize = 4 * 1024 * 1024;
 /// Ground relief/sky-view atlas slots: the 9 resident pages and one spare.
@@ -979,7 +981,7 @@ impl State {
         }
     }
     pub fn ground_reclaim_pending(&self)->bool{
-        self.active.is_none()&&self.credit_pending.is_none()&&self.cache.cpu_headroom()<GROUND_JOB
+        self.active.is_none()&&self.credit_pending.is_none()&&self.cache.cpu_headroom()<TRAFFIC_GROUND_JOB
             &&self.grounds.as_ref().is_some_and(|g|g.wait==Some("same_cache_traffic_ground_cold_credit"))
     }
     pub fn job(&mut self, hold_optional: bool, renderer:Option<&sop_render::Renderer>) -> Result<Option<SourceJob>> {
@@ -1069,7 +1071,7 @@ impl State {
                 else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
         }
         if selected.is_none()&&let Some(grounds)=self.arrival.as_mut().map(|a|&mut a.grounds).or(self.grounds.as_mut())&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
-                if let Some(permit)=self.cache.reserve_temporary_cpu(GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,GROUND_JOB))).or_else(||grounds.release_resident_duplicates(&self.cache,&self.index,&self.sources,&self.coverage,key,GROUND_JOB)){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
+                if let Some(permit)=self.cache.reserve_temporary_cpu(TRAFFIC_GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,TRAFFIC_GROUND_JOB))).or_else(||grounds.release_resident_duplicates(&self.cache,&self.index,&self.sources,&self.coverage,key,TRAFFIC_GROUND_JOB)){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
                 // This is the chosen actor/cursor's required support, not view
                 // prefetch. Use the same safe plan/renderer retirement as a
                 // refused required page or cook; otherwise optional camera
@@ -1531,7 +1533,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","area":self.index.area,"initial_point":self.initial_point,"precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","area":self.index.area,"initial_point":self.initial_point,"precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"ground_cold_bytes":TRAFFIC_GROUND_JOB,"weather_ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});

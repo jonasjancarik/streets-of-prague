@@ -120,3 +120,44 @@ input/overflow refusal and the same qualified loan limit. Rust parser and diff
 checks pass in the isolated fix tree. CPU execution, complete declarations and the
 next genuine first-step device check belong to the combined Root batch; unchanged
 failed receipts remain failures.
+
+
+## Required collision publication with a retained coarse image
+
+R176 unchanged e45505f8 reached genuine parked estate3488 entry/cancel/remount
+and reverse1.04575m. At243 Source steps the captured hold was a sealed Police
+car birth, not aircraft: air=null, stars0, and demand[-3938.84,2305.67]. Required
+53_61 had ready old image g18 and a CPU-ready capture/cook g72. Its old/current
+render union plus8,698,740B candidate was399,986,764B against393,664,988B
+adjusted page capacity. All24 current pages were required. The failed receipt
+1796634338010-4824 stays failed; no actor, collider or memory limit changes.
+
+When that exact ready-current/unpaid-candidate condition occurs, a checked
+same-Cache token now publishes the new World/IR/Scene as Collision. Strict IR
+Arc<World> identity remains unchanged. The actual old Renderer Page keeps its
+original ticket, World, chunks and whole CPU/GPU charges in a retained owner;
+current coarse visibility explicitly names that old ticket. It never certifies
+new Fine pixels. New uploads use actual spare quota and the existing uploader.
+Only after their complete publication does the old image retire; pending writes
+are submitted before its Queue acknowledgement refunds the old loans. Actual
+observed loss/destroy releases without waiting for a future successful submit.
+Streaming/Cache drop cannot release loans still held by the old Page.
+
+The49 bounded metadata/Box/Arc/callback headers are prepaid in the same Native
+CPU invoice. The retained Page also owns the invoice Arc and exact paid MapScope through its
+lifetime, so an escaping World cannot outlive shared index/source/catalogue
+credit after Streaming drops. Cloning that scope does not duplicate its loan.
+Independent asynchronous old World/chunk readers continue to prepay their own
+WorldPin/chunk pins (existing foot-shade, water and Source worker contracts);
+this change neither refunds those loans nor turns a borrowed Weak into credit.
+Ordinary same-Cache reset rebinds only authenticated current fallback tickets;
+GPU recovery drops actual old images first and cold-uploads the new CPU source.
+Main, independent caster and probe visibility use the genuine retained image;
+probe readiness keeps the old image's actual building/roof preparation proof.
+
+Focused CPU gates: existing streaming replacement tests plus
+collision_publication_keeps_old_render_payload_and_loans_until_real_retirement;
+page_retirement_preserves_owner_until_actual_ack_and_lost_device_needs_no_submit
+executes the actual pure retirement ownership helper, with the real device/Queue
+adapter remaining a combined device gate. Actual Native route/recovery and new
+fine appearance remain unqualified until that combined candidate runs.

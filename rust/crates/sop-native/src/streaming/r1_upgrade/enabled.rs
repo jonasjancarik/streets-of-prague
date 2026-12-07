@@ -1,5 +1,7 @@
 use super::super::*;
 mod physics;
+mod render_fallback;
+pub(crate) use render_fallback::CPU_BYTES as FALLBACK_CPU_BYTES;
 use physics::Cooked;
 use crate::native_physics_main::State as Physics;
 use anyhow::{Context, ensure};
@@ -106,6 +108,7 @@ fn retire_after_submission(renderer:&Renderer,gpu:TemporaryGpu,cpu:TemporaryCpu)
 #[derive(Default)]
 pub(crate) struct State {
     epoch: u64,
+    fallbacks:render_fallback::Fallbacks,
     pending: Option<Pending>,
     failed: Vec<(u64, Ticket, Option<sop_world::ground_quality::Spacing>,bool)>,
     error: Option<String>,
@@ -375,7 +378,9 @@ impl Streaming {
         bytes_left: &mut usize,
         eye: [f64;2],
     ) -> Result<()> {
+        self.retire_render_fallbacks(renderer)?;
         if self.upgrades.epoch != physics::epoch(physics,self.source_epoch) {
+            self.upgrades.rebind_fallback_epoch(&self.cache,physics::epoch(physics,self.source_epoch));
             self.upgrades.epoch = physics::epoch(physics,self.source_epoch);
             self.upgrades.required_credit_wait=None;
             self.upgrades.failed.clear();
@@ -469,6 +474,7 @@ impl Streaming {
                     return Ok(true);
                 }
             }
+            if render && self.publish_collision_before_image(physics,renderer,&mut pending)?{return Ok(false);}
             let candidate = pending.candidate.as_mut().unwrap();
             let normal = candidate.tile.chunks.len();
             let typed = candidate.tile.facade_chunks.len();
@@ -716,6 +722,7 @@ impl Streaming {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
             let scene=physics.capture_required(r.ticket.tile);
+            if self.upgrades.fallback_ticket(&self.cache,r.ticket).is_some(){continue;}
             // Finish actual new required/actor/render packets before borrowing
             // the sole Source lane for another old-page visual replacement.
             if required_coarse&&!scene{continue;}
@@ -938,7 +945,7 @@ impl Streaming {
     }
     pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
         serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,
-            "published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,"required_credit_wait":self.upgrades.required_credit_wait,
+            "render_fallbacks":self.upgrades.fallback_status(),"published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,"required_credit_wait":self.upgrades.required_credit_wait,
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,"scene":p.key.scene,"capture":p.key.capture,

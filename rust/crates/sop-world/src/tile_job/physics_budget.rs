@@ -16,6 +16,8 @@ pub enum WorkerBudget {
     Generated,
     /// Same complete Source producer, only for non-capturing support donors.
     SourceGround,
+    /// Same CPU support World, without the unused128MiB render publication.
+    SourceSupport,
 }
 impl WorkerBudget {
     pub const fn for_facade_cache(cache: bool) -> Self {
@@ -30,11 +32,13 @@ impl WorkerBudget {
             Self::Maximum => WORKER_BYTES,
             Self::Generated => CAPTURE_BYTES + crate::pavement_laying::SCRATCH_BYTES,
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES + crate::pavement_laying::SCRATCH_BYTES,
+            Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024 + crate::pavement_laying::SCRATCH_BYTES,
         }
     }
     pub(crate) const fn source_phase_bytes(self) -> usize {
         match self {
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES,
+            Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024,
             Self::Maximum | Self::Generated => CAPTURE_BYTES,
         }
     }

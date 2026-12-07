@@ -119,19 +119,13 @@ impl SourceJob {
                     Ok(Finished::TrafficMetadata(metadata))
                 }
                 Work::TrafficGround=>{
-                    ensure!(held==GROUND_RECIPE.bytes(),"traffic donor exact shared worker recipe");
+                    ensure!(held==TRAFFIC_GROUND_RECIPE.bytes(),"traffic support exact same-Cache worker recipe");
                     let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"traffic donor cancelled");
-                    let tile=bytes.with_source_ground().with_worker_budget(GROUND_RECIPE)
-                        .build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,false,cancelled)?;
-                    check_shell(&tile,&tile.world.index)?;
-                    ensure!(tile.world.source_roof_readiness().is_ready(),"traffic donor actual canonical roof receipt");
-                    let input=tile.source_digest;
-                    let world=Arc::clone(&tile.world);
-                    // All render packets/IR/input/staging die before a retained
-                    // World escapes. The result still owns the original loan.
-                    drop(tile);
+                    let support=bytes.build_source_support_world(index,sources,cancelled)?;
+                    let input=support.source_digest;
+                    let world=support.world;
                     ensure!(world.retained_bytes()?<=held&&!cancelled(),"traffic donor retained credit/current request");
                     Ok(Finished::TrafficGround{world,input})
                 }

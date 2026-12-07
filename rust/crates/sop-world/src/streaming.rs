@@ -125,6 +125,7 @@ pub struct Cache<T> {
 }
 /// A bounded worker pin/staging reservation. It remains charged even when the
 /// originating tile retires, and releases on worker/event cancellation as well.
+
 #[repr(transparent)]
 pub struct TemporaryCpu{sop:sop_core::cpu_lease::CpuLease}
 impl TemporaryCpu{
@@ -139,6 +140,7 @@ impl TemporaryCpu{
     pub fn shrink_to(&mut self,bytes:usize)->Result<()>{Ok(self.sop.shrink_to(bytes)?)}
     pub(crate) fn split_owned(&mut self,bytes:usize)->Result<Self>{Ok(Self{sop:self.sop.split_owned(bytes)?})}
     pub(crate) fn into_core(self)->sop_core::cpu_lease::CpuLease{self.sop}
+
 }
 const _:()=assert!(std::mem::size_of::<TemporaryCpu>()==2*std::mem::size_of::<usize>());
 /// Same-cache external resource reservation, including actual old/new overlap.

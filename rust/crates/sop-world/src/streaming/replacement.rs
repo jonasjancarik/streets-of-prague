@@ -318,6 +318,29 @@ impl<T> ReservedReplacementCommit<'_, T> {
         self.publish(payload);
         TemporaryGpu{used,bytes}
     }
+    /// Publish authoritative CPU/collision independently of a still-live old
+    /// render image. Transfer its ACTUAL charges before the resident changes;
+    /// the caller must keep all three returned owners until that image retires.
+    pub fn publish_collision_retaining_render(self,payload:T)->(T,TemporaryCpu,TemporaryGpu){
+        assert_eq!(self.commit.gpu_bytes,0,"collision publication owns no new image");
+        let entry=&self.commit.cache.entries[&self.commit.key.old.tile];
+        let (cpu_bytes,gpu_bytes)=(entry.cpu_bytes,entry.gpu_bytes);
+        assert!(matches!(entry.readiness,Readiness::Coarse|Readiness::Fine));
+        let cpu_used=self.commit.cache.temporary_cpu.clone();
+        let gpu_used=self.commit.cache.temporary_gpu.clone();
+        // Exclusive, allocation-free charge handoff; no admission observes the
+        // conservative instant where resident and temporary both name OLD.
+        let other_resident=self.commit.cache.entries.iter().filter(|(tile,_)|**tile!=self.commit.key.old.tile).map(|(_,e)|e.cpu_bytes).sum::<usize>();
+        let cpu=TemporaryCpu::reserve_on_ledger(&cpu_used,self.commit.cache.budget.cpu_bytes.saturating_sub(other_resident),cpu_bytes).expect("exclusive checked resident CPU transfer");
+        gpu_used.fetch_add(gpu_bytes,Ordering::AcqRel);
+        let candidate_bytes=self.commit.cpu_bytes;
+        let tile=self.commit.key.next.tile;
+        let cache=self.commit.cache;
+        let old=ReplacementCommit{cache:&mut *cache,key:self.commit.key,cpu_bytes:candidate_bytes,gpu_bytes:0}.publish(payload);
+        cache.entries.get_mut(&tile).unwrap().readiness=Readiness::Collision;
+        self.permit.shrink_to(self.permit.bytes()-candidate_bytes).expect("preflighted collision CPU transfer");
+        (old,cpu,TemporaryGpu{used:gpu_used,bytes:gpu_bytes})
+    }
     pub fn publish(self, payload: T) {
         let bytes = self.commit.cpu_bytes;
         // Establish the resident charge before removing its permit coverage.
@@ -377,6 +400,30 @@ mod tests {
         assert!(cache.finish(ticket, Ok(("old", 20))));
         assert!(cache.coarse_ready(ticket, 12));
         (cache, ticket)
+    }
+    #[test]
+    fn collision_publication_keeps_old_render_payload_and_loans_until_real_retirement(){
+        use std::sync::atomic::AtomicBool;
+        struct Payload {id:u8,live:Arc<AtomicBool>}
+        impl Drop for Payload {fn drop(&mut self){self.live.store(false,Ordering::Release);}}
+        let tile=TileId(53,61);let mut cache=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:128,gpu_bytes:20}).unwrap();
+        cache.reconcile([Demand{tile,priority:0,required:true,cpu_required:true,gpu_requested:true}]).unwrap();
+        let old=cache.requests()[0];let alive=Arc::new(AtomicBool::new(true));
+        assert!(cache.finish(old,Ok((Payload{id:1,live:alive.clone()},20))));assert!(cache.coarse_ready(old,12));
+        assert!(cache.reserve_temporary_gpu(16).is_none(),"old plus new image genuinely cannot fit");
+        let key=cache.begin_replacement(old,0).unwrap();let mut worker=cache.reserve_temporary_cpu(64).unwrap();
+        let (image,cpu,gpu)=cache.prepare_reserved_replacement(&key,24,0,&mut worker).unwrap().publish_collision_retaining_render(Payload{id:2,live:Arc::new(AtomicBool::new(true))});
+        assert_eq!(image.id,1);assert!(alive.load(Ordering::Acquire));
+        let row=cache.resident(tile).unwrap();assert_eq!(row.ticket,key.next());assert_eq!(row.readiness,Readiness::Collision);assert_eq!((row.cpu_bytes,row.gpu_bytes),(24,0));assert_eq!(row.payload.as_ref().unwrap().id,2);
+        assert!(!cache.playable(tile),"new CPU owner must not claim new Fine pixels");
+        assert!(cache.replacement_published(&key));assert!(!cache.replacement_current(&key));
+        drop(worker);assert_eq!(cache.counts().cpu_bytes,44);assert_eq!(cache.gpu_limit(),8);
+        assert!(!cache.reserve_upload(key.next(),16),"live old image cannot be spent as future credit");
+        let cpu_counter=cache.temporary_cpu.clone();let gpu_counter=cache.temporary_gpu.clone();
+        drop(cache);assert!(alive.load(Ordering::Acquire));assert_eq!(cpu_counter.load(Ordering::Acquire),20);assert_eq!(gpu_counter.load(Ordering::Acquire),12);
+        // Renderer/actual submission retains these three after Streaming drops.
+        drop(image);assert!(!alive.load(Ordering::Acquire));assert_eq!(cpu_counter.load(Ordering::Acquire),20);
+        drop((cpu,gpu));assert_eq!(cpu_counter.load(Ordering::Acquire),0);assert_eq!(gpu_counter.load(Ordering::Acquire),0);
     }
     #[test]
     fn collision_only_replacement_keeps_cpu_support_without_inventing_a_render_page() {
