@@ -10,7 +10,7 @@ use sop_app::{
 };
 use sop_core::{
     metro_trip::{Kind, Trip},
-    money::TICKETS,
+    money::{TICKETS, Wallet},
     network::WalkGraph,
     play::Ground,
 };
@@ -57,6 +57,21 @@ struct RowKey {
     trip: Option<(usize, i64)>,
     note: Option<&'static str>,
     hold: Option<&'static str>,
+    affordable: u8,
+    failed_ticket: Option<u8>,
+}
+fn affordable_fares(wallet: &Wallet) -> u8 {
+    TICKETS.iter().enumerate().fold(0, |mask, (i, fare)| {
+        mask | (u8::from(wallet.has(fare.price)) << i)
+    })
+}
+fn funds_message(lang: Lang, index: usize) -> String {
+    format!("{} ({} Kč)", if lang == Lang::Cs { "Nemáš dost peněz" } else { "Not enough money" }, TICKETS[index].price)
+}
+fn fare_row(lang: Lang, index: usize, selected: usize, wallet: &Wallet) -> String {
+    let fare = TICKETS[index];
+    let price = if wallet.has(fare.price) { format!("{} Kč", fare.price) } else { funds_message(lang, index) };
+    format!("{} {} min - {price}", if selected == index { ">" } else { " " }, fare.minutes)
 }
 pub struct State {
     pub gpu_owner: Option<sop_render::RendererOwner>,
@@ -86,6 +101,7 @@ pub struct State {
     rows: Vec<String>,
     row_key: Option<RowKey>,
     note: Option<&'static str>,
+    failed_ticket: Option<u8>,
     pub tickets_bought: u64,
     pub rides_begun: u64,
     pub arrivals: u64,
@@ -120,6 +136,7 @@ impl Default for State {
             rows: Vec::with_capacity(32),
             row_key: None,
             note: None,
+            failed_ticket: None,
             tickets_bought: 0,
             rides_begun: 0,
             arrivals: 0,
@@ -331,6 +348,7 @@ impl State {
             Phase::Pick
         });
         self.note = shut.then_some("The metro is not running now");
+        self.failed_ticket = None;
         self.watch = Some(Watch {
             xy: here,
             ground: height,
@@ -358,8 +376,8 @@ impl State {
         match phase {
             Phase::Ticket => match key {
                 Key::Back => self.close(),
-                Key::Up => {let n=if self.without_option{5}else{4};self.choice=(self.choice+n-1)%n},
-                Key::Down => self.choice=(self.choice+1)%if self.without_option{5}else{4},
+                Key::Up => {let n=if self.without_option{5}else{4};self.choice=(self.choice+n-1)%n;self.failed_ticket=None;},
+                Key::Down => {self.choice=(self.choice+1)%if self.without_option{5}else{4};self.failed_ticket=None;},
                 Key::Confirm => self.buy(self.choice, progress)?,
                 Key::Ticket1 => self.buy(0, progress)?,
                 Key::Ticket2 => self.buy(1, progress)?,
@@ -406,14 +424,17 @@ impl State {
         Ok(true)
     }
     fn buy(&mut self, i: usize, p: &mut Progress) -> Result<()> {
-        if i>=4&&self.without_authorized{self.without_authorized=false;self.dodging=true;self.phase=Some(Phase::Pick);return Ok(())}
+        if i>=4&&self.without_authorized{self.without_authorized=false;self.dodging=true;self.failed_ticket=None;self.phase=Some(Phase::Pick);return Ok(())}
         if i >= 4 {
             self.note = Some("A valid ticket is required for this ride");
             return Ok(());
         }
         if !p.wallet.buy_ticket(p.clock.t, TICKETS[i]) {
+            self.failed_ticket = Some(u8::try_from(i).expect("fixed four-fare catalogue"));
             return Ok(());
         }
+        self.failed_ticket = None;
+        self.note = None;
         p.ticket_capture = TicketCapture::Purchased;
         self.tickets_bought += 1;
         self.phase = Some(Phase::Pick);
@@ -536,6 +557,7 @@ impl State {
         self.close();
     }
     fn close(&mut self) {
+        self.failed_ticket = None;
         self.dodging=false;self.without_authorized=false;
         self.phase = None;
         self.trip = None;
@@ -579,12 +601,16 @@ impl State {
             near: if street { 0.2 } else { 1. },
         }))
     }
-    pub fn rows(&mut self, lang: Lang) -> Result<&[String]> {
+    pub fn rows(&mut self, lang: Lang, wallet: &Wallet) -> Result<&[String]> {
         if !self.active() {
             self.rows.clear();
             return Ok(&self.rows);
         }
         let cs = lang == Lang::Cs;
+        let affordable = if self.phase == Some(Phase::Ticket) { affordable_fares(wallet) } else { 0 };
+        if self.failed_ticket.is_some_and(|i| wallet.has(TICKETS[usize::from(i)].price)) {
+            self.failed_ticket = None;
+        }
         let trip_key = self.trip.as_ref().map(|t| {
             (
                 t.watched_step(),
@@ -601,6 +627,8 @@ impl State {
             trip: trip_key,
             note: self.note,
             hold: self.hold,
+            affordable,
+            failed_ticket: self.failed_ticket,
         };
         if self.row_key.as_ref() == Some(&key) {
             return Ok(&self.rows);
@@ -613,6 +641,9 @@ impl State {
         ));
         if let Some(note) = self.note {
             self.rows.push(note.into());
+        }
+        if let Some(index) = self.failed_ticket {
+            self.rows.push(funds_message(lang, usize::from(index)));
         }
         if self.hold.is_some() {
             self.rows.push(
@@ -640,13 +671,8 @@ impl State {
                     }
                     .into(),
                 );
-                for (i, t) in TICKETS.iter().enumerate() {
-                    self.rows.push(format!(
-                        "{} {} min - {} Kc",
-                        if self.choice == i { ">" } else { " " },
-                        t.minutes,
-                        t.price
-                    ));
+                for i in 0..TICKETS.len() {
+                    self.rows.push(fare_row(lang, i, self.choice, wallet));
                 }
                 self.rows.push(format!(
                     "{} {}",
@@ -790,5 +816,74 @@ impl State {
         let names = self.prepared.as_ref().map(|p| &p.network);
         let name = |i: Option<usize>| i.and_then(|i| names.map(|n| n.stations()[i].name.as_str()));
         serde_json::json!({"profile":"native_known_paid_source_metro","active":self.active(),"phase":self.phase,"epoch":self.epoch,"source_ready":self.prepared.is_some(),"pending":self.pending.is_some(),"error":self.error,"fault":self.fault,"gpu_error":self.gpu_error,"hold":self.hold,"from":name(self.from),"destination":name(self.to),"choice":self.choice,"dodging":self.dodging,"tab":self.tab,"selected":self.sel,"ticket_purchases":self.tickets_bought,"rides":self.rides_begun,"arrivals":self.arrivals,"skips":self.skips,"arrived_once":self.arrived_once,"trip":self.trip.as_ref().map(|t|serde_json::json!({"phase":t.phase(),"elapsed":t.elapsed(),"total":t.total(),"k":t.watched_step(),"r":t.watched_seconds(),"pace":t.pace(),"steps":t.steps(),"picture":t.picture().ok()})),"arrival":self.arrival.as_ref().map(|a|serde_json::json!({"target":a.target,"began":a.began,"placed":a.placed,"crowd":a.crowd,"traffic_released":a.traffic_released})),"last_arrival":self.last_arrival.as_ref().map(|a|serde_json::json!({"target":a.target,"began":a.began,"placed":a.placed,"crowd":a.crowd,"traffic_released":a.traffic_released})),"cpu_bytes":self.prepared.as_ref().map(|p|p.retained_bytes()),"footfall_hashes":self.prepared.as_ref().map(|p|p.footfall.hashes()),"inspector_enabled":self.without_option,"missing":missing})
+    }
+    /// Current Wallet facts, not a second balance or fare transaction owner.
+    pub fn fare_status(&self, wallet: &Wallet) -> serde_json::Value {
+        serde_json::json!({"choices":TICKETS.map(|fare|serde_json::json!({"minutes":fare.minutes,"price":fare.price,"affordable":wallet.has(fare.price)})),"failed_choice":self.failed_ticket.filter(|i|!wallet.has(TICKETS[usize::from(*i)].price)),"default_choice":1})
+    }
+}
+
+#[cfg(test)]
+mod fare_tests {
+    use super::*;
+    struct NoStreetQuery;
+    impl Ground for NoStreetQuery {
+        fn ready(&self, _: f64, _: f64) -> bool { panic!("ticket input must not query Street readiness") }
+        fn height(&self, _: f64, _: f64) -> f64 { panic!("ticket input must not query terrain") }
+        fn solid(&self, _: f64, _: f64) -> bool { panic!("ticket input must not query collision") }
+    }
+    #[test]
+    fn actual_source_wallet_fare_refusal_preserves_money_clock_ticket_and_capture() {
+        let source: serde_json::Value = serde_json::from_str(include_str!("../../../tests/fixtures/clock-money.json")).unwrap();
+        let fixture = source["constructors"].as_array().unwrap().iter().find(|r| r["raw"] == "7.9").unwrap();
+        let mut progress = Progress::new(sop_core::clock::PragueTime { day: 0, seconds: 43200. }, 110.).unwrap();
+        progress.wallet = Wallet::from_money_param(fixture["raw"].as_str());
+        assert_eq!(progress.wallet.balance, fixture["state"]["balance"].as_f64().unwrap());
+        let before = progress.snapshot();
+        let mut state = State { phase: Some(Phase::Ticket), ..Default::default() };
+        for key in [Key::Confirm, Key::Ticket1, Key::Ticket2, Key::Ticket3, Key::Ticket4] {
+            state.key(key, false, &mut progress, &NoStreetQuery, None, &mut || panic!("ticket input must not draw RNG")).unwrap();
+            assert_eq!(progress.snapshot(), before);
+            assert!(matches!(progress.ticket_capture, TicketCapture::Unchanged));
+            assert_eq!(state.phase(), Some(Phase::Ticket));
+            assert_eq!(state.choice, 1, "numbered purchase does not change Source selection");
+            assert_eq!(state.tickets_bought, 0);
+        }
+        assert_eq!(state.fare_status(&progress.wallet)["failed_choice"], 3);
+        assert_eq!(affordable_fares(&progress.wallet), 0);
+        // A genuine Wallet income changes affordability without a Metro key or
+        // a second balance. The default confirmation still buys90minutes.
+        progress.wallet.give(39., "job");
+        assert_eq!(affordable_fares(&progress.wallet), 3);
+        state.key(Key::Confirm, false, &mut progress, &NoStreetQuery, None, &mut || panic!("purchase must not draw RNG")).unwrap();
+        assert_eq!(state.phase(), Some(Phase::Pick));
+        assert_eq!(progress.wallet.balance, 0.);
+        assert_eq!(progress.wallet.held().unwrap().minutes, 90.);
+        assert_eq!(progress.wallet.held().unwrap().from, before["clock"].as_f64().unwrap());
+        assert!(matches!(progress.ticket_capture, TicketCapture::Purchased));
+        assert_eq!(state.tickets_bought, 1);
+        assert_eq!(state.failed_ticket, None);
+        state.close();
+        assert_eq!(state.fare_status(&progress.wallet)["failed_choice"], serde_json::Value::Null);
+    }
+    #[test]
+    fn actual_source_fare_prices_thresholds_and_localized_rows_stay_bounded() {
+        let wallet = Wallet::default();
+        assert_eq!(affordable_fares(&wallet), 15);
+        for (i, fare) in TICKETS.iter().enumerate() {
+            let poor = Wallet::new(Some(fare.price - 1.));
+            let exact = Wallet::new(Some(fare.price));
+            assert!(!poor.has(fare.price)); assert!(exact.has(fare.price));
+            for lang in [Lang::En, Lang::Cs] {
+                let denied = fare_row(lang, i, i, &poor);
+                assert!(denied.starts_with("> "));
+                assert!(denied.contains(&funds_message(lang, i)));
+                assert!(denied.chars().count() <= 128);
+                assert!(!fare_row(lang, i, i, &exact).contains(&funds_message(lang, i)));
+            }
+        }
+        assert_eq!(funds_message(Lang::Cs, 1), "Nemáš dost peněz (46 Kč)");
+        assert_eq!(funds_message(Lang::En, 1), "Not enough money (46 Kč)");
+        println!("Metro modal owned header {}B, cached row key {}B; unchanged32x128-scalar envelope", std::mem::size_of::<State>(), std::mem::size_of::<RowKey>());
     }
 }
