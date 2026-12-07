@@ -9,6 +9,7 @@ import {medicalDriveTargets} from './rust-medical-check.mjs';
 import {usableWay} from './rust-taxi-route-check.mjs';
 import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
+import {frontDoorPoint} from './rust-courier-smoke.mjs';
 export const CONTROLLED_RESET_REFUSAL='exit the controlled city vehicle before replacing the scene';
 // rust-control.command rejects native {error}; this precise guard is expected.
 export async function expectControlledResetRefusal(call){
@@ -48,9 +49,7 @@ export function candidates(s){
 // This is setup feasibility, not a second collision solver or clearance promise.
 const bodyCatalogue=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles;
 const sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2)),sourceBodyClasses=new Set(bodyCatalogue.map(p=>p.class));
-export function parkedEgress(s,target,street=null){
- const g=target.entry_geometry??target.interaction_geometry;
- assert(g&&[target.x,target.y,target.h,g.length,g.width].every(Number.isFinite)&&g.length>0&&g.width>0,'actual parked egress Source geometry absent');
+function parkingBodyRows(s,target){
  const rows=new Map(),add=(id,car,geometry)=>{if(!car)return;const k=id?key(id):'original';if(k===(target.id?key(target.id):'controlled'))return;const x=car.x??car.transform?.origin?.[0],y=car.y??car.transform?.origin?.[1];assert([x,y,car.h].every(Number.isFinite),'actual corridor body pose unavailable');rows.set(k,{id,x,y,h:car.h,geometry:geometry??car.interaction_geometry});};
  for(const row of s.parking.live.nearby)add(row.id,row,row.entry_geometry);
  for(const row of s.player_vehicle.loose_cabins??[])add(row.id,row.car);
@@ -58,6 +57,12 @@ export function parkedEgress(s,target,street=null){
  add(s.player_vehicle.id,s.game.car);add(null,s.player_vehicle.parked?.car);
  for(const row of [...(s.police?.runtime?.cars??[]),...(s.police?.runtime?.patrols??[])])add(row.id,row,row.entry_geometry);
  for(const row of [...(s.traffic.cycle_poses??[]),...(s.motion?.cycle_poses??[])])add(row.id,row,null);
+ return rows;
+}
+export function parkedEgress(s,target,street=null){
+ const g=target.entry_geometry??target.interaction_geometry;
+ assert(g&&[target.x,target.y,target.h,g.length,g.width].every(Number.isFinite)&&g.length>0&&g.width>0,'actual parked egress Source geometry absent');
+ const rows=parkingBodyRows(s,target);
  const co=Math.cos(target.h),si=Math.sin(target.h),margin=.25,extent=Math.hypot(4+g.length/2,g.width/2+margin)+sourceBodyRadius+margin;
  const unknown=[];
  for(const body of s.physics.r2.nearby_four_wheel??[]){
@@ -139,6 +144,10 @@ export async function selfTest(){
  const id={slot:4,generation:1},m={kind:profile.class,owner:7,sequence:9,wheel_count:4,mass:profile.spec.mass,linear_velocity:[0,0,0],angular_velocity:[0,0,0],wheel_rotation:[1,2,3,4],wheel_steering:[0,0,0,0],suspension_length:[.2,.2,.2,.2],wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]]};
  const s={game:{walker:{x:0,y:3},walker_support:{level:0}},physics:{epoch:7,scene:{steps:9},r2:{nearby_four_wheel:[{id,body_handle:[4,1],readback:m}],proxies:[]}},traffic:{state:{profiles:[{id,class:profile.class,variant:profile.variant,entry_geometry:profile.geometry}]},poses:[{id,class:profile.class,x:0,y:0,h:0,vx:0,vy:0,level:0,wheel_picture:{physical:false,external:m}}]}};
  const result=candidates(s);assert.equal(result.length,1);assert.deepEqual(result[0].id,id);
+ const foot={game:{driving:false,car:{vx:40,vy:0},boarding:{play:null},walker:{flight:null}}};let footCommands=0;
+ assert.equal(await parkedFootState(foot,async()=>{footCommands++;},async()=>{footCommands++;}),foot);assert.equal(footCommands,0,'on-foot setup must not brake or interact with Original');
+ const realDoors=parkedFrontDoors({...s.traffic.poses[0],entry_geometry:profile.geometry},{x:0,y:-3});assert.equal(realDoors[0].door,2);assert.equal(realDoors.length,2);
+ assert.equal(parkedCancelBackoff({x:1,y:0,h:0},[0,0]),null);assert.deepEqual(parkedCancelBackoff({x:.01,y:0,h:0},[0,0]),[.65,0]);assert.deepEqual(parkedCancelBackoff({x:0,y:0,h:Math.PI/2},[0,0]),[Math.cos(Math.PI/2)*.65,.65]);
  const door=profile.geometry.doors[0];assert.deepEqual(result[0].goal,[(door.front+door.back)/2-.25,door.side*(profile.geometry.width/2+.55)]);
  const moving=structuredClone(s);moving.traffic.poses[0].vx=.3;assert.equal(candidates(moving).length,0);
  const stale=structuredClone(s);stale.physics.r2.nearby_four_wheel[0].id={...id,generation:2};assert.equal(candidates(stale).length,0);
@@ -247,27 +256,93 @@ export function shortestParkedApproach(routes){
  // ties preserve the established forward/reverse/Source ID ordering.
  return routes.reduce((best,row)=>!best||row.walkLength<best.walkLength?row:best,undefined);
 }
+export function parkedFrontDoors(row,walker){
+ const g=row.entry_geometry;assert(g?.doors?.length<=256,'bounded real Source doors');
+ return g.doors.filter(d=>d.real&&[1,2].includes(d.n)).map(d=>({door:d.n,goal:frontDoorPoint({...row,interaction_geometry:{...g,doors:[d]}},walker)})).sort((a,b)=>Math.hypot(a.goal[0]-walker.x,a.goal[1]-walker.y)-Math.hypot(b.goal[0]-walker.x,b.goal[1]-walker.y));
+}
+export function parkedCancelBackoff(walker,goal){
+ const dx=walker.x-goal[0],dy=walker.y-goal[1],d=Math.hypot(dx,dy);assert(Number.isFinite(d));
+ // Source Walk becomes Open inside .08 m. Keep a real ordinary foot approach
+ // for the cancellation assertion; never alter a native boarding phase.
+ return d>=.3?null:[goal[0]+(d?dx/d:Math.cos(walker.h))*.65,goal[1]+(d?dy/d:Math.sin(walker.h))*.65];
+}
+export async function parkedFootState(s,call,step){
+ if(s.game.driving){
+  for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);
+  assert(speed(s)<.1,'actual controlled car did not stop');s=await call({op:'interact'});
+  for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
+ }
+ assert(!s.game.driving&&!s.game.boarding.play&&s.game.walker.flight==null,'ordinary on-foot parked setup required');return s;
+}
+// Finite observer preflight for an already adjacent real front door. Source E
+// still owns the nearest-car/door choice and the complete native Walk animation.
+export function adjacentParkedEntry(s,row,goal){
+ const w=s.game.walker,from=[w.x,w.y],d=Math.hypot(goal[0]-w.x,goal[1]-w.y);
+ const fail=reason=>({ready:false,reason,distance:d});
+ if(!(Number.isFinite(d)&&d<=1&&w.down<=0&&w.flight==null))return fail('not a settled adjacent foot actor');
+ if(s.physics.scene.detached!==0)return fail('detached prop clearance is not captured');
+ const egress=parkedEgress(s,row);if(!egress.logical_complete||egress.unknown.length)return fail('incomplete actual body census');
+ const source=sourceRoadProfile(row),node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,row.id));
+ if(!source||!node)return fail('adjacent car has no admitted finite body');roadState(s,node,source);
+ const m=node.readback.model,g=row.entry_geometry,co=Math.cos(row.h),si=Math.sin(row.h),bounds=[Infinity,Infinity,-Infinity,-Infinity];
+ const local=p=>{const x=p[0]-m[3][0],y=p[1]+m[3][2];return[x*co+y*si,-x*si+y*co];};
+ for(const x of[-g.length/2,g.length/2])for(const y of[0,source.spec.height])for(const z of[-g.width/2,g.width/2]){
+  const p=local([m[3][0]+m[0][0]*x+m[1][0]*y+m[2][0]*z,-m[3][2]-m[0][2]*x-m[1][2]*y-m[2][2]*z]);
+  bounds[0]=Math.min(bounds[0],p[0]);bounds[1]=Math.min(bounds[1],p[1]);bounds[2]=Math.max(bounds[2],p[0]);bounds[3]=Math.max(bounds[3],p[1]);
+ }
+ let minimum=Infinity;const pad=.3+d/16;
+ for(let i=0;i<=8;i++){const p=local([from[0]+(goal[0]-from[0])*i/8,from[1]+(goal[1]-from[1])*i/8]);minimum=Math.min(minimum,Math.hypot(Math.max(bounds[0]-p[0],0,p[0]-bounds[2]),Math.max(bounds[1]-p[1],0,p[1]-bounds[3])));}
+ if(minimum<=pad)return fail('actual target body crosses the local foot corridor');
+ const gap=(x,y)=>{const dx=goal[0]-from[0],dy=goal[1]-from[1],t=d?Math.max(0,Math.min(1,((x-from[0])*dx+(y-from[1])*dy)/(d*d))):0;return Math.hypot(x-from[0]-t*dx,y-from[1]-t*dy);};
+ const bodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length/2,p.geometry.width/2,p.spec.height)));
+ const envelope=Math.hypot(4+g.length/2,g.width/2+.25)+sourceBodyRadius+.25;
+ if(Math.hypot(w.x-row.x,w.y-row.y)+d+bodyRadius+.3>=envelope)return fail('local foot path exceeds independently checked body envelope');
+ let checked=0;for(const body of parkingBodyRows(s,row).values()){
+  assert(++checked<=4096,'bounded actual body census');const g=body.geometry;if(!g){if(Math.hypot(body.x-row.x,body.y-row.y)>envelope)continue;return fail('unlocated actual body geometry');}
+  const radius=bodyRadius;
+  if(gap(body.x,body.y)<=radius+.3)return fail('another actual body crosses the local foot corridor');
+ }
+ const people=[...(s.crowd?.state?.poses??[]),...(s.police?.runtime?.officers??[]).map(p=>({x:p.point[0]??p.point.x,y:p.point[1]??p.point.y}))];
+ if(people.some(p=>!Number.isFinite(p.x)||!Number.isFinite(p.y)||gap(p.x,p.y)<1))return fail('actual person or unknown pose in local foot corridor');
+ return{ready:true,distance:d,samples:9,target_minimum:minimum,required_clearance:pad,checked_bodies:checked,scope:'same accepted finite pose and complete local body census; ordinary E owns admission'};
+}
+async function adjacentSurface(call,s,from,to){
+ const level=s.game.walker_support.level,n=Math.max(1,Math.ceil(Math.hypot(to[0]-from[0],to[1]-from[1])/.25));assert(n<=4,'adjacent surface query bound');let queries=0;
+ for(let i=0;i<=n;i++)for(const[dx,dy]of[[0,0],[.3,0],[-.3,0],[0,.3],[0,-.3]]){
+  const q=await call({op:'surface',x:from[0]+(to[0]-from[0])*i/n+dx,y:from[1]+(to[1]-from[1])*i/n+dy,level});queries++;
+  if(!(q.ready&&q.level===level&&q.cell===0&&Number.isFinite(q.height)))return{ready:false,queries};
+ }return{ready:true,queries};
+}
 export async function observeParked(c,validator){
  const{call,step,mark,shot,ready,profile}=c;let s=await call({op:'status'});check(s);
  assert(s.parking?.live?.accepted>0&&!s.parking.error,'actual accepted Source parked cohort absent');
  const census=structuredClone(s.parking.live);mark('source-parked-accepted-census',s);
- for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);
- assert(speed(s)<.1);s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
- assert(!s.game.driving&&!s.game.boarding.play);const queries=[],approaches=[];
+ s=await parkedFootState(s,call,step);const queries=[],approaches=[];
  const choices=(s.parking.live.nearby??[]).slice(0,4).flatMap(row=>{
   const source=sourceRoadProfile(row);if(!source||row.stopped_import||!row.entry_geometry||row.level!==s.game.walker_support.level||Math.hypot(row.vx,row.vy)>.1)return[];
   const egress=parkedEgress(s,row,parkedStreet(c.data,c.index,row));if(!egress.ready){queries.push({id:row.id,egress});return[];}
-  return[{row,source,egress,goal:beside(row,row.entry_geometry)}];
+  return[{row,source,egress,doors:parkedFrontDoors(row,s.game.walker)}];
  }).sort((a,b)=>a.egress.reverse-b.egress.reverse||a.row.distance-b.row.distance||key(a.row.id).localeCompare(key(b.row.id)));
- for(const candidate of choices){
-  const {row,goal}=candidate,q=await call({op:'walk_route',x:goal[0],y:goal[1]});
-  queries.push({id:row.id,goal,egress:candidate.egress,state:q.walk_route?.state,length:q.walk_route?.length,gap:q.walk_route?.gap});
-  if(q.walk_route?.state==='ready'&&q.walk_route.gap<=1.5&&q.walk_route.length<=65){usableWalk(q,goal,1.5);approaches.push({...candidate,walkLength:q.walk_route.length});}
+ for(const candidate of choices)for(const {door,goal}of candidate.doors){
+  const {row}=candidate,local=adjacentParkedEntry(s,row,goal);
+  if(local.ready){const surface=await adjacentSurface(call,s,[s.game.walker.x,s.game.walker.y],goal);queries.push({id:row.id,door,goal,egress:candidate.egress,local,surface});if(surface.ready){approaches.push({...candidate,door,goal,local,walkLength:local.distance});break;}continue;}
+  const q=await call({op:'walk_route',x:goal[0],y:goal[1]});
+  queries.push({id:row.id,door,goal,egress:candidate.egress,state:q.walk_route?.state,length:q.walk_route?.length,gap:q.walk_route?.gap});
+  if(q.walk_route?.state==='ready'&&q.walk_route.gap<=1.5&&q.walk_route.length+q.walk_route.start_gap<=20){usableWalk(q,goal,1.5);approaches.push({...candidate,door,goal,walkLength:q.walk_route.length});break;}
  }
  const selected=shortestParkedApproach(approaches);
  assert(selected,'no real local accepted parked car has a finite body and ordinary walking route: '+JSON.stringify(queries));
- const{id}=selected.row;mark('source-parked-approach-selected',{...s,parked_approach:{id,goal:selected.goal,walk_length:selected.walkLength,egress:selected.egress,queries}});await walkSourceRoute(c,{goal:selected.goal,label:'ordinary-empty-source-tile-car',endpointGap:1.5,arrived:s=>Math.hypot(s.game.walker.x-selected.goal[0],s.game.walker.y-selected.goal[1])<.3,guard:check});
- s=await call({op:'status'});const node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,id));assert(node,'actual chosen parked body disappeared');
+ const{id}=selected.row;mark('source-parked-approach-selected',{...s,parked_approach:{id,goal:selected.goal,walk_length:selected.walkLength,egress:selected.egress,queries}});if(!selected.local)await walkSourceRoute(c,{goal:selected.goal,label:'ordinary-empty-source-tile-car',endpointGap:1.5,arrived:s=>Math.hypot(s.game.walker.x-selected.goal[0],s.game.walker.y-selected.goal[1])<.3,guard:check});
+ s=await call({op:'status'});
+ const backoff=parkedCancelBackoff(s.game.walker,selected.goal);
+ if(backoff){
+  const current=s.parking.live.nearby.find(p=>same(p.id,id));assert(current,'actual selected parked car retired before approach');
+  const local=adjacentParkedEntry(s,current,backoff),surface=local.ready&&await adjacentSurface(call,s,[s.game.walker.x,s.game.walker.y],backoff);
+  assert(local.ready&&surface.ready,'ordinary cancellation backoff has no proven finite body/support corridor');
+  await c.walkTo(backoff,'source-parked-cancel-backoff');s=await call({op:'status'});assert(!parkedCancelBackoff(s.game.walker,selected.goal),'ordinary backoff did not retain a real Walk approach');
+  mark('source-parked-cancel-backoff',{...s,parked_approach:{id,goal:selected.goal,backoff,local,surface}});
+ }
+ const node=s.physics.r2.nearby_four_wheel.find(b=>same(b.id,id));assert(node,'actual chosen parked body disappeared');
  roadState(s,node,selected.source);const body=structuredClone(node.body_handle),evictions=s.traffic_take.evictions,notice=structuredClone(s.police.runtime?.last_notice),money=s.progress.money;
  s=await call({op:'interact'});assert(same(s.player_vehicle.id,id)&&s.game.boarding.play?.phase==='walk','ordinary nearest E did not select the actual empty parked car');
  s=await call({op:'interact'});for(let n=0;n<600&&s.game.boarding.play;n++)s=await step({},1);
@@ -323,9 +398,7 @@ export async function observeParked(c,validator){
 export async function observePavement(c){
  const{call,step,mark,shot}=c;let s=await call({op:'status'});check(s);
  assert(s.parking?.live?.departures,'actual pavement scheduler absent');
- for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);
- if(s.game.driving){s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);}
- assert(!s.game.driving&&!s.game.boarding.play);
+ s=await parkedFootState(s,call,step);
  const before=s.parking.live.departures.departed,started=s.game.elapsed;
  const preflight=[];let station,departure=null;
  const note=state=>{const actual=pavementDeparture(state,before);if(actual&&!departure){departure=actual;mark('source-pavement-actual-departure',state);}return actual;};
