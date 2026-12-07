@@ -65,8 +65,9 @@ pub struct Line {
     pub limits: Vec<(f64, f64)>,
     pub ends: [f64; 2],
     pub timetable: TramTimetable,
-    _memory: GraphMemory,
+    storage: LineStorage,
 }
+enum LineStorage{Graph(GraphMemory),Source{credit:crate::cpu_lease::CpuLease,sha:[u8;32]}}
 impl Line {
     #[allow(clippy::too_many_arguments)]
     pub fn prepare(
@@ -82,6 +83,36 @@ impl Line {
         ends: [f64; 2],
         timetable: TramTimetable,
     ) -> Result<Self, NetworkError> {
+        Self::prepare_with(reference,colour,from,to,points,stops,turns,limits,ends,timetable,|bytes|Ok(LineStorage::Graph(budget.reserve_memory(bytes)?)))
+    }
+    /// Immutable Source definitions retain exclusive real Cache credit even
+    /// when their last Arc escapes the prepared catalogue. No mutable Service
+    /// clock, actor, identity or Graph owner is shared by this storage choice.
+    #[allow(clippy::too_many_arguments)]
+    pub fn prepare_source(reference:String,colour:Option<String>,from:String,to:String,points:Vec<Point>,stops:Vec<(f64,String,Option<String>)>,turns:Vec<(f64,f64,String)>,limits:Vec<(f64,f64)>,ends:[f64;2],timetable:TramTimetable,credit:crate::cpu_lease::CpuLease,sha:[u8;32])->Result<Arc<Self>,NetworkError>{
+        let mut line=Self::prepare_with(reference,colour,from,to,points,stops,turns,limits,ends,timetable,|bytes|{
+            if bytes.checked_add(2*size_of::<usize>()).is_none_or(|n|n>credit.bytes()){return Err(NetworkError::Limit("tram Source immutable construction credit"));}
+            Ok(LineStorage::Source{credit,sha})
+        })?;
+        let retained=line.retained_bytes().checked_add(2*size_of::<usize>()).ok_or(NetworkError::Limit("tram Source retained invoice"))?;
+        if let LineStorage::Source{credit,..}=&mut line.storage{credit.shrink_to(retained).map_err(|_|NetworkError::Limit("tram Source actual retained credit"))?;}
+        Ok(Arc::new(line))
+    }
+    /// Existing construction overlap, quoted from actual typed capacities
+    /// before the stations/angles/halts allocations. Source adds its Arc header.
+    #[allow(clippy::too_many_arguments,clippy::ptr_arg,reason="Actual escaping Vec/String capacities are required by the ownership invoice")]
+    pub fn storage_bytes(reference:&String,colour:&Option<String>,from:&String,to:&String,points:&Vec<Point>,stops:&Vec<(f64,String,Option<String>)>,turns:&Vec<(f64,f64,String)>,limits:&Vec<(f64,f64)>)->Result<usize,NetworkError>{
+        let limit=||NetworkError::Limit("tram immutable construction invoice");
+        let mut bytes=size_of::<Self>();
+        for n in [points.capacity().checked_mul(size_of::<Point>()),points.len().checked_mul(16),stops.capacity().checked_add(turns.capacity()).and_then(|n|n.checked_mul(256)),limits.capacity().checked_mul(16),Some(reference.capacity()),Some(from.capacity()),Some(to.capacity()),Some(colour.as_ref().map_or(0,String::capacity))]{bytes=bytes.checked_add(n.ok_or_else(limit)?).ok_or_else(limit)?;}
+        for(_,name,platform)in stops{bytes=bytes.checked_add(name.capacity()).and_then(|n|n.checked_add(platform.as_ref().map_or(0,String::capacity))).ok_or_else(limit)?;}
+        for(_,_,name)in turns{bytes=bytes.checked_add(name.capacity()).ok_or_else(limit)?;}
+        Ok(bytes)
+    }
+    pub fn storage_charge(&self)->usize{match &self.storage{LineStorage::Graph(memory)=>memory.bytes(),LineStorage::Source{credit,..}=>credit.bytes()}}
+    pub fn source_credit_matches(&self,owner:&crate::cpu_lease::CpuLease,sha:[u8;32])->bool{matches!(&self.storage,LineStorage::Source{credit,sha:actual}if credit.same_ledger(owner)&&*actual==sha)}
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_with(reference:String,colour:Option<String>,from:String,to:String,points:Vec<Point>,stops:Vec<(f64,String,Option<String>)>,turns:Vec<(f64,f64,String)>,limits:Vec<(f64,f64)>,ends:[f64;2],timetable:TramTimetable,fund:impl FnOnce(usize)->Result<LineStorage,NetworkError>)->Result<Self,NetworkError>{
         if points.len() < 2
             || points.len() > 16384
             || stops.len() + turns.len() > 2048
@@ -99,21 +130,7 @@ impl Line {
         {
             return Err(NetworkError::Invalid("tram source line"));
         }
-        let bytes = size_of::<Self>()
-            + points.capacity() * 16
-            + points.len() * 16
-            + (stops.capacity() + turns.capacity()) * 256
-            + limits.capacity() * 16
-            + reference.capacity()
-            + from.capacity()
-            + to.capacity()
-            + colour.as_ref().map_or(0, String::capacity)
-            + stops
-                .iter()
-                .map(|(_, n, p)| n.capacity() + p.as_ref().map_or(0, String::capacity))
-                .sum::<usize>()
-            + turns.iter().map(|(_, _, n)| n.capacity()).sum::<usize>();
-        let memory = budget.reserve_memory(bytes)?;
+        let storage=fund(Self::storage_bytes(&reference,&colour,&from,&to,&points,&stops,&turns,&limits)?)?;
         let mut stations = Vec::with_capacity(points.len());
         let mut angles = Vec::with_capacity(points.len());
         stations.push(0.);
@@ -177,7 +194,7 @@ impl Line {
             limits: limits.into_iter().map(|(s, v)| (s, v / 3.6)).collect(),
             ends,
             timetable,
-            _memory: memory,
+            storage,
         };
         for kind in [
             crate::clock::TimetableKind::Weekday,

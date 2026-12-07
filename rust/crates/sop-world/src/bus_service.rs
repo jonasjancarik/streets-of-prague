@@ -20,6 +20,13 @@ impl Preparation{
     pub fn bytes(&self)->usize{self.loan.bytes()}
     pub fn same_cache_as(&self,owner:&crate::streaming::TemporaryCpu)->bool{self.loan.same_cache_as(owner)}
     pub fn retain(&mut self,bytes:usize)->Result<crate::streaming::TemporaryCpu>{self.loan.split_owned(bytes)}
+    /// Return only the still-owned remainder after genuine immutable slices
+    /// have escaped. No bytes are refunded/reacquired by this move.
+    pub fn into_remaining(self)->crate::streaming::TemporaryCpu{self.loan}
+    /// Partition an already authenticated issuer, keeping both live portions
+    /// on the same ledger. Used when a decoded model remains beside its feed.
+    pub fn split(&mut self,bytes:usize)->Result<Self>{Ok(Self{loan:self.loan.split_owned(bytes)?})}
+    pub fn absorb(&mut self,mut remainder:crate::streaming::TemporaryCpu)->Result<()>{let bytes=remainder.bytes();remainder.move_bytes_to(&mut self.loan,bytes)}
 }
 enum Storage{Graph(GraphMemory),Cache(crate::streaming::TemporaryCpu)}
 pub struct Prepared {

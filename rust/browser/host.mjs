@@ -597,6 +597,9 @@ try{
   navigation:()=>JSON.parse(game.navigation_state()),help:{open:()=>help.open(),close:()=>help.close(),status:()=>help.status()},map:{shown:()=>mapShown&&!mapBox.hidden,view:()=>mapView,segments:()=>mapSegments,paused:()=>paused,
    search:()=>({shown:searchShown&&!searchBox.hidden,busy:searchBusy,addressBusy,attribution:document.querySelector('#map-search-attribution').textContent,focused:document.activeElement===searchInput,value:searchInput.value,view:mapView?.search??null,rows:[...searchList.children].map(li=>({label:li.textContent,selected:li.getAttribute('aria-selected')==='true'}))}),canvas:()=>{const r=mapCanvas.getBoundingClientRect();return {left:r.left,top:r.top,width:r.width,height:r.height,backing:[mapCanvas.width,mapCanvas.height]};}},orbit:(y,p)=>game.orbit(y,p),look:(y,p)=>game.look(y,p),interact:()=>game.interact(),metro:()=>JSON.parse(game.metro_state()),bus:()=>JSON.parse(game.bus_status()),
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
+  // Explicit preparation port only; the ordinary SourceJob pump owns IO and
+  // cancellation. This does not enable a Tram/Board/ride or claim model-ready.
+  tramCatalogue:{prepare:()=>{if(sizing||recovering||sourceDraining||contextLost)return false;const accepted=game.source_tram_catalogue_prepare();if(accepted)void serviceWorld();return accepted;},state:()=>JSON.parse(game.status()).streaming.tram_catalogue_preparation},
 
   step:async(count,input={})=>{
    if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');

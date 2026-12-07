@@ -2,10 +2,11 @@
 use super::*;
 use sop_physics::Cooked;
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub(super) enum Key{Bus(crate::scheduled_bus::Key),Metro(crate::metro::Key),Page(Ticket),Roof(super::roofs::Key),WeatherGround(super::weather_grounds::Key),TrafficGround(super::grounds::Key),TrafficMetadata(super::grounds::Key),Footfall(super::footfall::Key),PoliceAir(super::police_air::AirKey),PolicePeople(super::police_people::PeopleKey)}
-impl Key{pub fn tile(self)->Result<TileId>{Ok(match self{Self::Page(t)=>t.tile,Self::Roof(k)=>k.tile,Self::WeatherGround(k)=>k.tile,Self::TrafficGround(k)|Self::TrafficMetadata(k)=>k.tile,Self::Footfall(_)|Self::PoliceAir(_)|Self::PolicePeople(_)|Self::Metro(_)|Self::Bus(_)=>anyhow::bail!("map/air actor work is not a Cache tile")})}}
+pub(super) enum Key{TramCatalogue(super::tram_catalogue::CatalogueKey),Bus(crate::scheduled_bus::Key),Metro(crate::metro::Key),Page(Ticket),Roof(super::roofs::Key),WeatherGround(super::weather_grounds::Key),TrafficGround(super::grounds::Key),TrafficMetadata(super::grounds::Key),Footfall(super::footfall::Key),PoliceAir(super::police_air::AirKey),PolicePeople(super::police_people::PeopleKey)}
+impl Key{pub fn tile(self)->Result<TileId>{Ok(match self{Self::Page(t)=>t.tile,Self::Roof(k)=>k.tile,Self::WeatherGround(k)=>k.tile,Self::TrafficGround(k)|Self::TrafficMetadata(k)=>k.tile,Self::Footfall(_)|Self::PoliceAir(_)|Self::PolicePeople(_)|Self::Metro(_)|Self::Bus(_)|Self::TramCatalogue(_)=>anyhow::bail!("map/air actor work is not a Cache tile")})}}
 
 pub(super) enum Work {
+    TramCatalogue(Box<super::tram_catalogue::CatalogueWork>),
     Bus(Box<crate::scheduled_bus::Work>),
     Metro(Box<crate::metro::Work>),
     PoliceAir(Box<super::police_air::AirWork>),
@@ -28,6 +29,7 @@ pub(super) enum Work {
 }
 #[allow(clippy::large_enum_variant, reason="One bounded owned worker result; embedding its PreparedTile avoids another allocation and preserves owner-before-credit drop order")]
 pub(super) enum Finished {
+    TramCatalogue(super::tram_catalogue::CatalogueReady),
     Bus(crate::scheduled_bus::Finished),
     Metro(crate::metro::Finished),
     PoliceAir(super::police_air::AirFinished),
@@ -111,6 +113,7 @@ impl SourceJob {
             let bus_ack=matches!(&work,Work::Bus(w) if matches!(&**w,crate::scheduled_bus::Work::Caption(_)|crate::scheduled_bus::Work::Image(_)));
             ensure!(actual_print||bus_ack||!cancelled(), "Source job cancelled");
             match work {
+                Work::TramCatalogue(work)=>Ok(Finished::TramCatalogue((*work).run(&data,&index,&cancelled).await?)),
                 Work::Bus(work)=>Ok(Finished::Bus((*work).run(&data.base,data.signal.as_ref(),&index,held,&cancelled).await?)),
                 Work::Metro(work)=>Ok(Finished::Metro((*work).run(&data.base,data.signal.as_ref(),&index,held,&cancelled).await?)),
                 Work::PolicePeople(work)=>Ok(Finished::PolicePeople((*work).run().await?)),
