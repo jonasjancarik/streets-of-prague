@@ -8442,7 +8442,7 @@ impl App {
             let rows = self.pause_menu.rows(pause_snapshot);
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.metro_trip.active() {
-            match self.metro_trip.rows(self.pause_menu.status().language) {
+            match self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet) {
                 Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
                 Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
             }

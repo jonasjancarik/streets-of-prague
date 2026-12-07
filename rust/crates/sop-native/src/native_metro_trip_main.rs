@@ -382,13 +382,14 @@ impl App {
             && !self.first_person_settings.is_open()
             && !self.saved_games.is_open()
         {
-            let rows = self.metro_trip.rows(self.pause_menu.status().language)?;
+            let rows = self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet)?;
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         Ok(())
     }
     pub(super) fn metro_trip_status(&self) -> serde_json::Value {
         let mut status = self.metro_trip.status();
+        status["fares"] = self.metro_trip.fare_status(&self.progress.wallet);
         status["requested"] = self.streaming.is_some().into();
         let readiness = self.metro_trip_readiness();
         status["ready"] = readiness.is_ok().into();

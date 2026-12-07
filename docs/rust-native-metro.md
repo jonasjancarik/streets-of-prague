@@ -325,3 +325,57 @@ exits. Five selected train/recovered/arrival-Eye/top/fresh images were reviewed;
 the actual Metro cut excludes standing trees inside the ride view. Coarse
 surroundings and close-wall fresh viewing direction remain appearance limits;
 all broader transit/audio/performance gates above remain open.
+
+## Current Wallet fare feedback
+
+Inspector call/debt/payment/arrest rules were already connected through the
+existing Police/player owner. Their ordinary escalation device gate remains
+separate; this change adds no inspection, crime, arrest or save rule.
+
+The remaining ticket-screen defect was silent refusal: Native displayed every
+fare identically and an unaffordable purchase did nothing. Source `metro.ts`
+shows `Not enough money ({price})` and disables its unaffordable buttons. The
+Native adaptation now borrows the same real Wallet for the four fare labels,
+reports affordability in `metro_trip.fares`, and displays the actual attempted
+fare's EN/CS failure message. Wallet changes invalidate the existing row cache.
+Choosing again, completing a purchase or closing/reopening clears the attempt;
+GPU recreation of the same modal retains it. Source prices36/46/140/340 Kč,
+default90minutes, number/confirm behavior and atomic `Wallet.buy_ticket` remain
+unchanged. Failed purchase changes no money, ticket, capture marker, phase,
+selection, clock, terrain query or RNG. Only successful purchase marks the
+existing Source ticket capture as Purchased.
+
+The only retained additions are an inline optional four-fare index and the
+cache's affordability/index facts. Browser's existing modal quote includes the
+actual `size_of::<State>()`; Native retains the same inline owner. The existing
+32-row/128-scalar envelope covers the bounded labels and one failure row. No
+renderer, GPU bank, actor or global budget grows. Main's two row consumers and
+the path-shared browser modal borrow their actual Progress Wallet. Source save
+codecs and transient-field omission are unchanged.
+
+The existing observer validates fare facts during the ordinary paid journey.
+Its explicit `--fare-funds-only` branch accepts a separately supplied starting
+save that differs from the canonical genuine Praha Foot seed ONLY in money:
+7 Kč is the existing actual Source Wallet `money=7.9` constructor result. It
+does not edit the runtime or input profile. It follows the same real approach,
+presses E, refuses all four purchases, captures the actual menu, checks held
+clock/body/Wallet, reuses paused GPU recovery, closes normally, then checks
+Source F5/menu/fresh reload without a ticket. The result names the deliberate
+starting fixture and its canonical/input hashes; it is not earned-money or
+historical live evidence. The normal observer still requires its original seed
+hash/checkpoint and90-minute purchase.
+
+```powershell
+node scripts/rust-metro-trip-smoke.mjs --binary=EXE --near-traffic-cache=BANK --fare-funds-only --seed-profile=EXPLICIT_FIXTURE_PROFILE
+```
+
+Focused Native unit filters are
+`native_metro_trip::fare_tests::actual_source_wallet_fare_refusal_preserves_money_clock_ticket_and_capture`
+and `native_metro_trip::fare_tests::actual_source_fare_prices_thresholds_and_localized_rows_stay_bounded`.
+They use the existing Source clock-money fixture; they do not assert scene
+readiness. Native/browser production Clippy and the observer's actual-data
+self-check gate the source return. Execution of those new Native assertions,
+the low-balance device branch and actual menu readability remain explicit
+combined-batch/device gates. Existing Inspector, paid journey and save evidence
+is retained within its original scope. Mission portraits remain separate
+required art/presentation/funding work.
