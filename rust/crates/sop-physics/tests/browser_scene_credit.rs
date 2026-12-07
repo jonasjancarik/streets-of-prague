@@ -76,7 +76,15 @@ fn actual_r183_reload_joint_cache_cooks_2_3_before_scene_publication(){
 #[test]
 #[ignore="requires actual Praha Source data; SOP_NATIVE_DATA"]
 fn actual_r182_birth_52_61_remaining_recipe_keeps_whole_source_and_cook(){
-    use sop_world::{AssetSource,MapIndex,streaming::{Budget,Cache,TileId},tile_job::{TileBytes,PreparedTile,physics_budget::WorkerBudget}};
+    actual_remaining_source_and_cook(sop_world::streaming::TileId(52,61),238_694_460,sop_physics::R2_SHAPE_BYTES-17_248_016,false);
+}
+#[test]
+#[ignore="requires actual Praha Source data; SOP_NATIVE_DATA"]
+fn actual_r188_support_50_60_remaining_recipe_restores_before_scene_install(){
+    actual_remaining_source_and_cook(sop_world::streaming::TileId(50,60),172_152_681,58_856_464,true);
+}
+fn actual_remaining_source_and_cook(id:sop_world::streaming::TileId,head:usize,unused:usize,scene_case:bool){
+    use sop_world::{AssetSource,MapIndex,streaming::{Budget,Cache},tile_job::{TileBytes,PreparedTile,physics_budget::WorkerBudget}};
     use std::{sync::Arc,path::PathBuf,future::Future,task::{Context,Poll,Waker}};
     struct Files(PathBuf);
     impl AssetSource for Files{
@@ -100,22 +108,51 @@ fn actual_r182_birth_52_61_remaining_recipe_keeps_whole_source_and_cook(){
     };
     let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").expect("actual Praha Source root")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
-    assert_eq!(index.area,"praha");let id=TileId(52,61);
+    assert_eq!(index.area,"praha");
     let sources=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
-    let build=|recipe|{
+    let build=|recipe,cancel_after:usize|{
         let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap();
         ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
         bytes=bytes.with_ground_relief_request(sop_world::ground_relief::Request::Requested);
         ready(bytes.fetch_ground_relief(&files,&index));
-        bytes.with_source_ground().with_worker_budget(recipe).build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false).unwrap()
+        let calls=std::cell::Cell::new(0usize);
+        bytes.with_source_ground().with_worker_budget(recipe).build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||{calls.set(calls.get()+1);calls.get()>cancel_after})
     };
     let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
     let reference_loan=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();
-    let reference=build(WorkerBudget::Generated);let expected=witness(&reference);
+    let reference=build(WorkerBudget::Generated,usize::MAX).unwrap();let expected=witness(&reference);
     drop((reference,reference_loan));assert_eq!(cache.counts().cpu_bytes,0);
-    let(recipe,borrowed)=browser_scene_credit::generated_shape_recipe(238_694_460,sop_physics::R2_SHAPE_BYTES-17_248_016).unwrap();
-    let loan=cache.reserve_temporary_cpu(recipe.bytes()).unwrap();
-    let tile=build(recipe);let ir=tile.physics.as_ref().unwrap().as_ref().unwrap();
+    let(recipe,borrowed)=browser_scene_credit::generated_shape_recipe(head,unused).unwrap();
+    let floor=sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES;
+    assert_eq!(floor,208*1024*1024);assert!(WorkerBudget::generated_within(floor-1).is_err());
+    assert_eq!(WorkerBudget::generated_within(floor).unwrap().bytes(),floor);
+    assert!(WorkerBudget::generated_within(WorkerBudget::Generated.bytes()+1).is_err());
+    assert_eq!(WorkerBudget::Maximum.bytes(),384*1024*1024);assert_eq!(WorkerBudget::Generated.bytes(),368*1024*1024);
+    assert_eq!(WorkerBudget::SourceGround.bytes(),304*1024*1024);assert_eq!(WorkerBudget::SourceSupport.bytes(),176*1024*1024);
+    let scene_bytes=152_124_960;
+    let other=cache.reserve_temporary_cpu(768*1024*1024-head-scene_bytes).unwrap();
+    let charge=cache.reserve_temporary_cpu(scene_bytes).unwrap();
+    let scene_credit=Arc::new(std::sync::Mutex::new(browser_scene_credit::SceneCredit{full:scene_bytes,charge}));
+    let mut scene=scene_case.then(||{
+        let bins=Arc::new(sop_physics::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+        let mut scene=sop_physics::Scene::new_boxed(1,index.clone(),bins,sop_physics::Limits{shape_bytes:sop_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();scene.configure_r2_budget().unwrap();
+        assert!(scene.external_stop_epoch_ready(1).unwrap());assert!(scene.external_stop_epoch_ready(2).is_err());scene
+    });
+    assert_eq!(cache.cpu_headroom(),head);
+    assert!(cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).is_none());
+    let loan=cache.reserve_temporary_cpu(head).unwrap();
+    let mut loan=loan;
+    scene_credit.lock().unwrap().charge.move_bytes_to(&mut loan,borrowed).unwrap();
+    let mut loan=browser_scene_credit::WorkerCredit::new(loan,Some(scene_credit.clone()));
+    assert!(!loan.restore(head+1).unwrap());
+    assert!(build(recipe,100).is_err(),"actual producer cancellation drops all partial output before the worker loan");
+    // Cancellation owns no escaping output; the same production Drop restores
+    // the full Scene charge before releasing the remaining worker reservation.
+    drop(loan);assert!(scene_credit.lock().unwrap().funded());
+    let mut permit=cache.reserve_temporary_cpu(head).unwrap();
+    scene_credit.lock().unwrap().charge.move_bytes_to(&mut permit,borrowed).unwrap();
+    let mut loan=browser_scene_credit::WorkerCredit::new(permit,Some(scene_credit.clone()));
+    let tile=build(recipe,usize::MAX).unwrap();let ir=tile.physics.as_ref().unwrap().as_ref().unwrap();
     ir.check_world(&index,&tile.world,id,tile.source_digest).unwrap();
     assert_eq!(witness(&tile),expected);
     assert!(tile.shell.as_ref().is_ok_and(|s|s.is_some())&&tile.ground_relief.as_ref().is_ok_and(|g|g.is_some())&&tile.world.source_roof_readiness().is_ready());
@@ -125,8 +162,17 @@ fn actual_r182_birth_52_61_remaining_recipe_keeps_whole_source_and_cook(){
     let cooked=sop_physics::Cooked::prepare_with_conversion(ir,limits,conversion,||false).unwrap();
     let live=tile.cpu_budget_bytes+cooked.owned_bytes_without_world().unwrap();
     assert!(live<=loan.bytes()-borrowed,"complete Scene credit must restore before publication");
-    eprintln!("actual52_61 recipe={} borrowed={borrowed} packet={} cook_peak={peak} retained_live={live}; complete ordered Source/render parity",recipe.bytes(),tile.cpu_budget_bytes);
-    drop((cooked,tile,loan));assert_eq!(cache.counts().cpu_bytes,0);
+    assert!(loan.restore(live).unwrap());assert!(scene_credit.lock().unwrap().funded());
+    let loan=loan.into_inner();
+    if let Some(mut scene)=scene.take() {
+        let ticket=sop_world::streaming::Ticket{tile:id,generation:11};
+        scene.expect(1,ticket).unwrap();scene.install(1,ticket,cooked).unwrap();
+        assert_eq!(scene.tickets().collect::<Vec<_>>(),[ticket]);assert_eq!(scene.status().steps,0);
+        assert!(scene.status().shape_reservation_bytes<=sop_physics::R2_SHAPE_BYTES);
+        drop(scene);
+    }else{drop(cooked);}
+    eprintln!("actual{id:?} floor={} recipe={} head={head} borrowed={borrowed} packet={} cook_peak={peak} retained_live={live}; complete ordered Source/render parity; restore precedes install",sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES,recipe.bytes(),tile.cpu_budget_bytes);
+    drop((tile,loan,scene_credit,other));assert_eq!(cache.counts().cpu_bytes,0);
 }
 
 #[test]

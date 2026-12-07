@@ -134,12 +134,15 @@ impl Default for Limits {
         }
     }
 }
+/// Complete per-tile Collector construction peak, including old/new Vec and
+/// exact vertex-index overlap, enforced before every allocation.
+pub const TILE_CAPTURE_BYTES:usize=32*1024*1024;
 impl Limits {
     /// Per-tile capture remains inside the same32MiB IR/growth category. Only
     /// the authenticated NativeCache49 producer may use the existing Collector
     /// hard triangle domain; Shared/browser/historical Native retain262144.
     pub fn tile_capture(profile: crate::ground_work::Profile) -> Self {
-        let limits=Self {bytes:32*1024*1024,vertices:262_144,triangles:262_144,..Self::default()};
+        let limits=Self {bytes:TILE_CAPTURE_BYTES,vertices:262_144,triangles:262_144,..Self::default()};
         #[cfg(not(target_arch="wasm32"))]
         let limits=if profile==crate::ground_work::Profile::NativeFullCityCache49 {
             Self {triangles:Self::default().triangles.min(limits.bytes/std::mem::size_of::<[u32;3]>()),..limits}
