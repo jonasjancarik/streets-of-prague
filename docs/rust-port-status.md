@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## R191 combined live Auto, Source controls and recovery
+
+Integrated complete native live Auto (56f1a35dc), shared facade Look lighting
+(d1d464008), browser recovery material credit (0857b6322), and exact diagnostic
+relocation ownership with Source keyboard semantics (bfaa7312e/4a2e1519c).
+The final combined tree passes Native27.80s, no-physics14.80s and Wasm18.95s
+strict checks. Reuse these declarations and focused positive CPU proofs; build
+one Native correctness/Wasm production pair, without another unit graph.
+
+R190 Native reset actually completes Scene3/22steps, then its observer wrongly
+requires a taken car 4833m away to survive Source's genuine >600m loose lifetime.
+Source on-foot R does not reset; seated four-wheel R cycles radio. Remove only
+the interim native keyboard reset. Explicit diagnostic relocation remains, with
+exact synchronous same-ID ownership and witnessed subsequent Source retirement.
+Old ordinary-R labels and failed receipts remain historical, not reclassified passes.
+R190 manual Low-to-Lowest exposes a CPU-catchable stale facade lighting snapshot;
+shared with_look now propagates the actual lighting flag without weakening guards.
+R190 browser genuinely boards176, pays46 (wallet9954), obtains90minute ticket
+and retains29:g1 before material recovery CPU overlap fails. The recovery-only
+actual unused-shape loan restores Scene credit before material publication,
+preserving actors, normal cold invoices and all content.
+
+Auto now uses actual submitted-frame/Queue timing and one paid async candidate,
+keeps unpaused gameplay advancing and retains old resources/credits until the
+post-publication fence. Cold manual High/Low can select Auto with paid probe
+preparation. Complete implementation and CPU review are integrated; live moving
+sampling, natural transitions, all-tier device fit and recovery remain open.
+Fixed functional lifecycle uses High; separate same-route Auto run qualifies
+only observed behavior. Correctness opt1 is not FPS evidence.
+
+Main owns the frozen pair and serialized devices; ground_cold owns Source
+world/ownership incidents, lighting_recovery owns Auto/manual UI, bus_recovery
+owns176 recovery/ride/save continuation. No queued feature return remains.
+WSL2 is the only Linux environment; MacBook Air M5 SSH is not configured.
+All remaining native/browser/platform stages and visual families remain required.
+
 ## R190 reset construction, accepted settings and actual bus boarding
 
 R189 source83f819073 passes no-Physics45.428s and production278.684s Native/
