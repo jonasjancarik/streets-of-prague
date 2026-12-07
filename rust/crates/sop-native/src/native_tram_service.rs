@@ -1,6 +1,7 @@
 //! One real scheduled service/ride owner. No second mover, private traffic IDs,
 //! copied Game or persisted ride state is introduced here.
-use crate::{audio, native_tram_picture::Pictures};
+use crate::native_tram_picture::Pictures;
+use sop_app::sound::tram_actor::{Actor as TramActor,Part as TramPart};
 use anyhow::{Context,Result, ensure};
 use sop_core::{
     clock::Clock,
@@ -62,7 +63,7 @@ pub struct State {
     pub pictures: Pictures,
     bodies: Vec<Body>,
     obstacles: Vec<sop_core::traffic::Obstacle>,
-    audio_rows: Vec<audio::TramActor>,
+    audio_rows: Vec<TramActor>,
     body_sequence: u64,
     world_steps: u64,
     real_frames: u64,
@@ -106,7 +107,7 @@ impl State {
                 + MAX_TRAMS
                     * (size_of::<Body>()
                         + 21 * size_of::<sop_core::traffic::Obstacle>()
-                        + size_of::<audio::TramActor>())
+                        + size_of::<TramActor>())
                 + 2 * size_of::<usize>(),
         )?;
         let pictures = Pictures::new(&models, &prepared.lines, budget)?;
@@ -122,7 +123,7 @@ impl State {
             size_of::<Self>()
                 + bodies.capacity() * size_of::<Body>()
                 + obstacles.capacity() * size_of::<sop_core::traffic::Obstacle>()
-                + audio_rows.capacity() * size_of::<audio::TramActor>()
+                + audio_rows.capacity() * size_of::<TramActor>()
                 + pictures.retained_bytes()
                 - size_of::<Pictures>()
                 + board.retained_bytes()
@@ -174,7 +175,7 @@ impl State {
         size_of::<Self>()
             + self.bodies.capacity() * size_of::<Body>()
             + self.obstacles.capacity() * size_of::<sop_core::traffic::Obstacle>()
-            + self.audio_rows.capacity() * size_of::<audio::TramActor>()
+            + self.audio_rows.capacity() * size_of::<TramActor>()
             + self.service.retained_bytes()
             + self.net.retained_bytes()+self.passengers.retained_bytes()
             - size_of::<Service>()
@@ -217,7 +218,7 @@ impl State {
     }
     pub fn prepare_takeover(&mut self,budget:&GraphBudget)->Result<(sop_core::trams::manual::Drive,f64)>{
         ensure!(self.active()&&!self.driving(),"actual tram passenger takeover");self.service.reserve_takeover()?;
-        let need=self.service.storage_capacity();if need>self.audio_rows.capacity(){let delta=need-self.audio_rows.capacity();let credit=budget.reserve_memory(delta*size_of::<audio::TramActor>()+size_of::<GraphMemory>())?;self.audio_growth.try_reserve_exact(1)?;self.audio_rows.try_reserve_exact(need-self.audio_rows.len())?;self.audio_growth.push(credit);}
+        let need=self.service.storage_capacity();if need>self.audio_rows.capacity(){let delta=need-self.audio_rows.capacity();let credit=budget.reserve_memory(delta*size_of::<TramActor>()+size_of::<GraphMemory>())?;self.audio_growth.try_reserve_exact(1)?;self.audio_rows.try_reserve_exact(need-self.audio_rows.len())?;self.audio_growth.push(credit);}
         let v=self.ride.actual(&self.service)?;Ok(sop_core::trams::manual::Drive::lay(self.service.line_for(v),v.station,&self.net,budget)?)
     }
     pub fn commit_takeover(&mut self,drive:sop_core::trams::manual::Drive,start:f64)->Result<()>{
@@ -438,11 +439,16 @@ impl State {
         wallet: &mut Wallet,
         now: f64,
     ) -> Result<()> {
+        self.board_with(game,id,wallet,now,|source|renderer.trams_admission(source).map(|_|()))
+    }
+    /// Borrow the caller's authentic same-model picture admission. The Native
+    /// Renderer wrapper preserves its current validation and call order.
+    pub fn board_with(&mut self,game:&Game,id:TramId,wallet:&mut Wallet,now:f64,admit:impl FnOnce(&PreparedTrams)->Result<()>)->Result<()>{
         ensure!(
             self.boardable(game) == Some(id) && self.boardings < u64::MAX,
             "tram actual boarding candidate"
         );
-        renderer.trams_admission(&self.models)?;
+        admit(&self.models)?;
         self.ride.board(&mut self.service, id)?;
         self.pid.board(wallet, now);
         self.boardings += 1;
@@ -497,13 +503,13 @@ impl State {
         Ok(Some(Seat { part: p, velocity }))
     }
 
-    pub fn audio(&mut self) -> Result<&[audio::TramActor]> {
+    pub fn audio(&mut self) -> Result<&[TramActor]> {
         self.audio_rows.clear();
         for v in self.service.actors() {
             ensure!(v.id.0 <= u64::from(u32::MAX), "tram audio lifetime key");
-            self.audio_rows.push(audio::TramActor {
+            self.audio_rows.push(TramActor {
                 key: (u64::from(self.serial) << 32) | v.id.0,
-                parts: v.parts.map(|p| audio::TramPart {
+                parts: v.parts.map(|p| TramPart {
                     x: p.x,
                     y: p.y,
                     angle: p.angle,
