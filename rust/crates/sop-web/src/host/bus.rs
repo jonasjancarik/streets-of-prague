@@ -19,7 +19,7 @@ impl WebGame{
   let gpu=self.gpu.as_ref().context("Bus actual renderer")?;
   let radius=self.overhead_zoom.offscreen_radius(camera.fov,gpu.config.width as f64/gpu.config.height.max(1)as f64)?;
   let season=sop_core::season::Season::at(self.session.progress.season_day).context("Bus actual season")?;
-  Ok(crate::traffic::Scope{epoch:city.epoch,clock:self.session.progress.clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before:[self.game.walker.x,self.game.walker.y],dim:Self::source_input(&self.session,&self.game).sky(camera)?.lighting.dark,guns:self.settings.as_ref().map_or(Default::default(),|s|s.gun_difficulty())})
+  Ok(crate::traffic::Scope{epoch:city.epoch,clock:self.session.progress.clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before:[self.game.walker.x,self.game.walker.y],dim:Self::source_input(&self.session,&self.game).sample()?.0.dark,guns:self.settings.as_ref().map_or(Default::default(),|s|s.gun_difficulty())})
  }
  pub(super) fn try_bus_interact(&mut self)->Result<Option<bool>>{
   if !self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.ready()&&c.buses.is_some())||self.game.paused{return Ok(None);}

@@ -1061,7 +1061,7 @@ impl WebGame {
     pub async fn recover_graphics(&mut self) -> Result<(), JsValue> {
         self.haptic_impact = 0.;
         self.horn_gameplay.release();
-        let initial=if self.materials{let mut query=self.game.clone();Some((query.camera(&crate::source::View::new(self.source.as_ref(),&self.mvp),0.),Self::source_input(&self.session,&self.game)))}else{None};
+        let initial=if self.materials{let mut query=self.game.clone();let camera=query.camera(&crate::source::View::new(self.source.as_ref(),&self.mvp),0.);let camera=if query.view==View::Overhead{self.overhead_zoom.frame(camera).map_err(js_error)?}else{camera};Some((camera,Self::source_input(&self.session,&query)))}else{None};
         if let Some(old) = self.gpu.take() {
             self.previous_loss_callback = old.renderer.device_loss().is_lost();
             old.renderer.device.destroy();
@@ -1119,7 +1119,9 @@ impl WebGame {
             let source=self.source.as_ref().ok_or_else(||js_error("Source spray recovery Cache"))?;
             let _cold=source.cache.reserve_temporary_cpu(sop_render::spray::PORTABLE_PREPARATION_CPU_BYTES).ok_or_else(||js_error("Source spray recovery CPU credit"))?;
             next.renderer.prepare_spray(1).await.map_err(js_error)?;
-            let camera=self.last_camera.or(initial.map(|i|i.0)).ok_or_else(||js_error("Source spray recovery camera"))?;
+            // Same current-view camera used for recovered material uniforms;
+            // the preceding accepted lens may belong to another view mode.
+            let camera=initial.map(|i|i.0).or(self.last_camera).ok_or_else(||js_error("Source spray recovery camera"))?;
             let input=Self::source_input(&self.session,&self.game);
             let sky=input.sky(camera).map_err(js_error)?;
             let epoch=source.physics.as_ref().and_then(|p|p.owner.as_ref()).map_or(0,|o|o.epoch);
@@ -1961,7 +1963,7 @@ impl WebGame {
                         let radius=self.overhead_zoom.offscreen_radius(camera.fov,gpu.config.width.max(1)as f64/gpu.config.height.max(1)as f64)?;
                         let season=sop_core::season::Season::at(self.session.progress.season_day).context("actual traffic season")?;
                         let mut clock=self.session.progress.clock;clock.advance(1./60.);
-                        let scope=crate::traffic::Scope{epoch:source.physics.as_ref().context("actual traffic Scene")?.epoch,clock:clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before,dim:Self::source_input(&self.session,&self.game).sky(camera)?.lighting.dark,guns:self.settings.as_ref().map_or(Default::default(),|s|s.gun_difficulty())};
+                        let scope=crate::traffic::Scope{epoch:source.physics.as_ref().context("actual traffic Scene")?.epoch,clock:clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before,dim:Self::source_input(&self.session,&self.game).sample()?.0.dark,guns:self.settings.as_ref().map_or(Default::default(),|s|s.gun_difficulty())};
                         // AUDIO ONLY: the City's actual (scene epoch, controller
                         // step_sequence) before this call; read-only.
                         let honk_before=source.traffic.as_ref().map(|c|(c.epoch,c.runtime.traffic.step_sequence()));
