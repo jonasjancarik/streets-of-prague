@@ -952,10 +952,13 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}
    assert.equal(g().last_error,null,g().last_error??'manual Quality refused');
    assert.equal(readSettings(profile,'graphicsCustom'),custom,'manual choice rewrote opaque Custom');
    if(g().manual_preset.pending||g().automatic?.pending){assert.equal(g().stored.choice,before.choice);assert.equal(readSettings(profile,'graphics'),before.raw);if(g().manual_preset.pending)assert(g().manual_preset.accepted_canvas_current,'pending tier lost its accepted canvas');}
-   else if(choice==='auto'&&g().stored.choice===choice&&!g().whole_preset_ready){
-    assert(g().automatic.enabled,'Auto scalar admission has no complete owner');
+   else if(g().manual_preset.accepted_ready===false){
+    assert.equal(g().stored.choice,choice);assert.equal(readSettings(profile,'graphics'),choice);
    }else {
-    assert.equal(g().stored.choice,choice);assert.equal(readSettings(profile,'graphics'),choice);assert(g().whole_preset_ready);
+    assert.equal(g().stored.choice,choice);assert.equal(readSettings(profile,'graphics'),choice);
+    // Publication proves the accepted recipe. Availability for the NEXT edit
+    // can still wait for an optional off-cone Source page job to finish.
+
     const e=g().source_inputs;
     if(choice!=='custom'&&choice!=='auto'){
      const q=rows[choice],fields={look:'look',maxRatio:'max_ratio',samples:'samples',shadowSize:'shadow_size',shadowBlur:'shadow_blur',sunEveryFrame:'sun_every_frame',roofs:'roofs',clutter:'clutter',crowd:'crowd',traffic:'traffic',cars:'cars',lights:'lights',lampMap:'lamp_map',view:'view',aniso:'aniso'};
@@ -968,9 +971,11 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}
     assert(g().material_controls.ground_replacement.required_ready);assert(g().material_controls.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready));
     assert(g().resolution.viewport_matches_window);assert.equal(g().resolution.current_credit[1],g().resolution.target_owned_gpu_bytes);
     if(e.probe)assert(g().car_probe.content_ready,'Ultra needs genuine complete150m six-direction donors');
-    checked.push({choice,inputs:e,targets:g().resolution,shadows:g().current_shadow_quality,probe:g().car_probe.content_ready,next_start_textures:g().texture_resolution.next_start});return;
+    if(manualQualityProgress(g(),choice)==='ready'){
+     checked.push({choice,inputs:e,targets:g().resolution,shadows:g().current_shadow_quality,probe:g().car_probe.content_ready,next_start_textures:g().texture_resolution.next_start});return;
+    }
    }
-   assert(Date.now()<until,'complete manual Quality preparation/rollback did not settle');await sleep(30);
+   assert(Date.now()<until,`complete manual Quality preparation/rollback did not settle: ${g().manual_preset.next_edit_wait??'unready'} (${g().stored.choice})`);await sleep(30);
   }
  }
  async function press(action,wanted){const before={choice:g().stored.choice,raw:readSettings(profile,'graphics')};await call({op:'settings',action});await settled(wanted,before);}
@@ -1003,6 +1008,15 @@ export function manualQualityAdvance(choice,automatic){
  if(choice==='auto')return{action:'right',choice:'ultra'};
  const at=order.indexOf(choice);assert(at>=0,'actual canonical quality choice');
  return{action:'activate',choice:choice==='custom'&&automatic?'auto':order[(at+1)%order.length]};
+}
+
+// Readiness only; the caller retains ALL actual recipe, preference, body,
+// epoch, RNG and resource checks before accepting this ordinary UI boundary.
+export function manualQualityProgress(graphics,choice){
+ if(graphics.manual_preset.pending)return 'preparing';
+ assert.equal(graphics.stored.choice,choice,'actual manual choice was not published');
+ if(graphics.manual_preset.accepted_ready===false)return 'accepted_preparing';
+ return graphics.whole_preset_ready?'ready':'accepted_waiting_for_next_edit';
 }
 
 export function manualQualitySourceRows(sourceGraphics){

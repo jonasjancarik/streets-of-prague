@@ -25,10 +25,10 @@ impl<T> Drop for Field<T> {
 }
 /// Initialize each Option separately, with no full-size array temporary. None
 /// cannot panic and these Copy footprint elements own no destructors.
-unsafe fn footprints<const N: usize>(
-    at: *mut [Option<pins::Footprint>; N],
-) -> Field<[Option<pins::Footprint>; N]> {
-    let first = at.cast::<Option<pins::Footprint>>();
+unsafe fn footprints<T: Copy,const N: usize>(
+    at: *mut [Option<T>; N],
+) -> Field<[Option<T>; N]> {
+    let first = at.cast::<Option<T>>();
     for i in 0..N {
         // SAFETY: `at` names the complete aligned N-element destination array;
         // i is in bounds and each element is written exactly once.
@@ -90,6 +90,8 @@ impl Scene {
             player_air_hull: None,
             person_queries: None,
             r2_walker_support: None,
+            r2_primary_footprints: [None;2],
+            r2_primary_id:None,
             trunks: None,
             doorsteps: None,
             benches: None,

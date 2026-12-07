@@ -171,14 +171,45 @@ impl App {
     pub(super) fn poll_parking_constructors(&mut self, epoch: u32, target: [f64; 2], night: bool) -> Result<bool> {
         self.poll_parking_work(epoch,target,night,false)
     }
+    /// Semantic Source around/keep, separate from CPU Worlds retained by actors.
+    /// A missing camera or accepted stopped picture keeps the previous owners.
+    fn parking_semantic_keep(&self,target:Option<[f64;2]>)->Result<Option<[Option<sop_world::streaming::TileId>;49]>> {
+        let (Some(stream),Some(gpu),Some(camera))=(&self.streaming,&self.gpu,self.camera)else{return Ok(None);};
+        // Retirement cannot discard an accepted stopped picture. Additive
+        // construction at its genuine actor target must still precede the new
+        // Scene's first import/readback, which is what releases that picture.
+        let stopped=self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),Some(stream.index()))?;
+        if (stopped&&target.is_none()) || self.menu_loading || self.menu_candidate.is_some() { return Ok(None); }
+        let aspect=f64::from(gpu.config.width.max(1))/f64::from(gpu.config.height.max(1));
+        let load=if self.game.view==sop_core::play::View::Overhead {self.overhead_zoom.offscreen_radius(camera.fov,aspect)?+220.}else{self.graphics_settings.inputs().view};
+        let mut circles=[([0.;2],0.);9];let mut len=0;
+        circles[len]=([camera.eye[0],-camera.eye[2]],load);len+=1;
+        for view in stream.source_parking_views().into_iter().flatten(){circles[len]=(view.eye,f64::from(view.distance));len+=1;}
+        if let Some(point)=target {circles[len]=(point,380.);len+=1;}
+        if let Some(r)=&self.pending_restore {circles[len]=(r.target,380.);len+=1;}
+        if let Some(point)=self.police.demand(){circles[len]=(point,300.);len+=1;}
+        if self.game.boarding.play.is_some(){circles[len]=([self.game.walker.x,self.game.walker.y],160.);len+=1;circles[len]=([self.game.car.x,self.game.car.y],160.);len+=1;}
+        if let Some(photo)=self.photo.streaming(self.scene_epoch)?{circles[len]=(photo.terrain,160.);len+=1;}
+        let mut keep=stream.parking_semantic_keep(&gpu.renderer,&circles[..len])?;
+        // A live constructor's already accepted tickets remain held through its
+        // own atomic publication/cancellation, even before a GPU Page exists.
+        if let Some(cohort)=&self.parking.cold {for t in cohort.tickets(){if !keep.contains(&Some(t.tile)){let slot=keep.iter_mut().find(|t|t.is_none()).context("Source parking constructor/keep union exceeds49")?;*slot=Some(t.tile);}}}
+        Ok(Some(keep))
+    }
     #[cfg(feature="rapier-physics")]
     pub(super) fn retire_parking_tiles(&mut self)->Result<bool>{
+        if self.city_continuation.is_some()||self.contact_prefix.is_some(){return Ok(false);}
+        let Some(keep)=self.parking_semantic_keep(None)?else{return Ok(true);};
         let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
         let (Some(stream),Some((motion,bridge)),Some(traffic))=(&self.streaming,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking retirement actual scene owners");};
         anyhow::ensure!(registry.owns(stream.index(),self.scene_epoch),"parking retirement actual map/epoch");
         if !self.physics.r2_acknowledged(u64::from(self.scene_epoch))?{return Ok(false);}
+        let source_retired=crate::native_ridden_host::Plan::source_retirements(Some(traffic),Some(motion),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids(),self.player_vehicle.city_id()).map_err(|(why,id)|anyhow::anyhow!("Source pre-admission retired roster: {why},fullID={id:?},epoch={}",self.scene_epoch))?;
+        for id in source_retired.iter().flatten(){self.physics.retire_r2_car(u64::from(self.scene_epoch),Some(*id)).with_context(||format!("Source pre-admission retired fullID={id:?},epoch={}",self.scene_epoch))?;}
         let reference=|key:sop_core::fire::Key|native_loose_life::service_references(self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.refuse.owner.as_deref(),key)||self.missions.as_ref().is_some_and(|m|m.references_source_car(match key{sop_core::fire::Key::Original=>native_motion::Key::Foreground,sop_core::fire::Key::City(id)=>native_motion::Key::City(id)}));
-        while let Some(home)=registry.stale_home(stream.index(),&stream.cache){
+        let mut retired=source_retired.iter().any(Option::is_some);
+        while let Some(home)=registry.stale_home(stream.index(),&stream.cache,&keep){
+            retired=true;
             let logical_retained=registry.home_logical(home).filter(|p|{let key=sop_core::fire::Key::City(p.id());reference(key)||self.fire.fires.as_ref().is_some_and(|f|f.contains(key))}).count();
             let parked_memory=if logical_retained>0{self.fire.sources.as_deref_mut().context("parking retained logical Source store")?.prepare_retired_parked_with_cache(traffic.police_ids(),logical_retained,&stream.cache)?}else{None};
             traffic.parked_handback_ready()?;let mut retained=0;
@@ -204,7 +235,12 @@ impl App {
             }}
             if logical_retained==0{registry.retire_home(home)?;}else{registry.retire_home_with(home,&mut|p|Ok(traffic.source_parked_retirement_ready(p)?),&mut|p|{if reference(sop_core::fire::Key::City(p.id()))||self.fire.fires.as_ref().is_some_and(|f|f.contains(sop_core::fire::Key::City(p.id()))){self.fire.sources.as_deref_mut().unwrap().retain_parked(p,parked_memory.as_ref().context("parked tile retirement prepayment absent")?.clone())?;}else{drop(p);}Ok(())})?;}
             traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
-        }Ok(true)
+        }
+        if retired {
+            let point=self.player_air.current().map_or_else(||if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]},|(_,s)|s.point);
+            self.physics.refresh_source_retirement_support(u64::from(self.scene_epoch),point)?;
+        }
+        Ok(true)
     }
     #[cfg(feature="rapier-physics")]
     pub(super) fn poll_live_parking(&mut self)->Result<bool>{
@@ -222,7 +258,18 @@ impl App {
         if !live&&self.parking.candidate_ids(epoch, target).is_some() { return self.prepare_parking_picture_capacity(); }
         let Some(signals)=self.traffic_signals.source().cloned()else{self.parking.wait=Some("actual parking signal catalogue");return Ok(false);};
         if !self.prepare_parking_lamp_source()? { return Ok(false); }
+        let keep=self.parking_semantic_keep(Some(target))?;
+        if keep.is_none()&&live {self.parking.wait=Some("Source parking semantic view pending");return Ok(false);}
         let (Some(stream), Some(mvp)) = (&mut self.streaming, &self.mvp) else { return Ok(false); };
+        let keep=if let Some(keep)=keep{keep}else{
+            // Cold construction has its genuine loadNow target even before a
+            // camera exists. Retained CPU collision pages elsewhere are not births.
+            let mut selected=[None;49];let mut len=0;
+            for r in stream.cache.residents().filter(|r|r.payload.is_some()){
+                if stream.coverage.source_keeps_tile(r.ticket.tile,target,380.)?{selected[len]=Some(r.ticket.tile);len+=1;}
+            }
+            selected
+        };
         if self.parking.cold.as_ref().is_some_and(|c|if live{!c.same_scene(stream.index(),epoch)||!self.parking.live_mode}else{!c.matches(stream.index(),epoch,target)||self.parking.live_mode}) { self.parking.cancel_candidate(Some(&mut *stream)); }
         if self.signal_head_placement.is_none(){self.signal_head_placement=Some(native_signal_placement::State::new(signals,stream.index(),&stream.navigation.drive)?);}
         self.signal_head_placement.as_mut().unwrap().sync_graph(&stream.navigation.drive,stream.navigation.revision())?;
@@ -232,11 +279,11 @@ impl App {
         if self.parking.cold.is_none() {
             if live{
                 let known=self.parking.live.as_ref().unwrap().known_tiles();
-                let Some(next)=Cohort::live(stream.index(),&stream.cache,stream.navigation.drive.budget(),(epoch,target,night,self.parking.serial),&known)?else{return Ok(true);};
+                let Some(next)=Cohort::live(stream.index(),&stream.cache,stream.navigation.drive.budget(),(epoch,target,night,self.parking.serial),&known,&keep)?else{return Ok(true);};
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=true;
             }else{
                 self.source_crowd.begin_parking_support(stream, epoch)?;
-                let mut next=Cohort::new(stream.index(), epoch, target, night, &stream.cache, stream.navigation.drive.budget())?;next.seed_serial(self.parking.serial)?;
+                let mut next=Cohort::new(stream.index(), epoch, target, night, &stream.cache, stream.navigation.drive.budget(),&keep)?;next.seed_serial(self.parking.serial)?;
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=false;
             }
         }

@@ -75,6 +75,9 @@ impl State {
     }
 }
 impl Streaming {
+    pub(crate) fn source_parking_views(&self)->[Option<StreetView>;2] {
+        [self.view_distance.current,self.view_distance.candidate]
+    }
     pub(crate) fn set_view_distance(
         &mut self,
         current: Option<StreetView>,

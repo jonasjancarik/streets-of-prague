@@ -384,6 +384,17 @@ impl Streaming {
         self.required_gpu.wait = Some("optional GPU retirement acknowledgement");
         Ok(())
     }
+    pub(crate) fn parking_semantic_keep(&self,renderer:&Renderer,circles:&[([f64;2],f64)]) -> Result<[Option<TileId>;49]> {
+        let protected=self.collect_render_union(renderer,None)?;
+        let mut keep=[None;49];let mut len=0;
+        for resident in self.cache.residents().filter(|r|r.payload.is_some()) {
+            let id=resident.ticket.tile;
+            let mut wanted=protected.contains(id);
+            for &(point,radius) in circles { wanted|=self.coverage.source_keeps_tile(id,point,radius)?; }
+            if wanted { anyhow::ensure!(len<keep.len(),"Source parking semantic keep exceeds existing49 World owners");keep[len]=Some(id);len+=1; }
+        }
+        Ok(keep)
+    }
     pub(super) fn required_gpu_status(&self) -> serde_json::Value {
         let s = &self.required_gpu;
         serde_json::json!({"known_union_bytes":s.known_total,"outstanding_bytes":s.outstanding,"reserved_unused_bytes":s.bytes(),"unknown_packets":s.unknown,"ready":s.complete,"current_packets_ready":s.base_complete,"scene_cpu_pending":s.scene_cpu_pending,"scene_candidate":s.candidate,"wait":s.wait,"retiring_queue_bytes":s.retiring.load(Ordering::Acquire),"protected":s.tiles.slice(),"metadata_bytes":CPU_BYTES})

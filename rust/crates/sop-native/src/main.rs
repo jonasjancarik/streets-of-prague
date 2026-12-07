@@ -2554,6 +2554,7 @@ impl App {
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
         self.physics.reset();
+        if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(true);}
         self.controlled_appearance = appearance;
         self.controlled_view = controlled_view;
         self.source_hatch=source_hatch;
@@ -2667,6 +2668,7 @@ impl App {
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
         self.physics.reset();
+        if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(true);}
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
         self.horn_gameplay.release();
@@ -10815,6 +10817,11 @@ impl ApplicationHandler<Event> for App {
                     Err(error)=>{self.photo_error=Some(error.to_string());None},
                 };
                 debug_assert!(photo_interest.iter().all(|p|p.epoch==self.scene_epoch));
+                #[cfg(feature="rapier-physics")]
+                if self.options.rapier_r2&&self.physics.epoch()==u64::from(self.scene_epoch)&&self.parking.live.is_some(){
+                    let ready=match self.retire_parking_tiles(){Ok(ready)=>ready,Err(error)=>{self.fail(event_loop,format!("Source parking semantic lifetime: {error:#}"));return;}};
+                    if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(ready);}
+                }
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     let eye = photo_interest.map(|p|p.eye).or_else(||self
                         .camera

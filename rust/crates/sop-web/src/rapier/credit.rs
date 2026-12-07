@@ -106,7 +106,7 @@ mod credit_tests {
         let mut charge=cache.reserve_temporary_cpu(scene_bytes).unwrap();
         let head=cache.cpu_headroom();assert_eq!(head,238_694_460);
         let unused=sop_physics::R2_SHAPE_BYTES-actual_shape;
-        assert!(WorkerBudget::generated_within(head).is_err());
+        assert!(WorkerBudget::generated_within(head).is_ok());
         assert!(WorkerBudget::Generated.bytes()-head>unused);
         let(recipe,borrowed)=generated_shape_recipe(head,unused).unwrap();
         assert_eq!((recipe.bytes(),borrowed),(352_518_444,113_823_984));

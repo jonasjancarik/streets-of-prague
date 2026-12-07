@@ -124,6 +124,7 @@ pub(crate) struct State {
     required_credit_wait: Option<Ticket>,
 }
 impl State {
+    pub(crate) fn hold_source_retirement(&mut self){self.wait=Some("Source parked semantic retirement acknowledgement");}
     pub(crate) fn required_render(&self,cache:&Cache<PreparedTile>,renderer:&Renderer,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool)->Option<RequiredRender>{
         let p=self.pending.as_ref()?;
         if !(p.key.scene||p.scene_expected)||!p.current(self.epoch,cache,spacing,roof_clutter,true){return None;}
