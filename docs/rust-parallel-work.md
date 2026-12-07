@@ -31,7 +31,31 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R166
+## Current critical path and owners, R170
+
+1. Main integrates compatible complete returns, builds one candidate and owns
+   serialized device acceptance. Checked CPU census and conservative World crop
+   are integrated at `d4985466`; the measured query correction joins next.
+2. lighting_recovery owns the complete 228-body standing-query limit through
+   runtime wiring and the ordinary Native route. Keep every Source row/body and
+   the existing work/storage limits. Next behavior: continue beyond step597.
+3. sedan_recovery owns actual shared directions and the E exit failure exposed
+   after successful map/navigation/GPU recovery; then actual-paid walking queries.
+   Include application wiring and focused checks, not just a leaf helper.
+4. bus_recovery owns the next actual city ground refusal at `24_65`, following
+   exact `16_51` crop proof. Preserve geometry/order and existing limits; finish
+   the actual tile before another full inventory replay.
+5. Claude's approved browser map diagnosis is returned. Its persistent leaf slot
+   is idle, not a running worker; future use follows the same isolated leaf or
+   read-only protocol. Browser transit/cutaway checkpoints remain preserved and
+   required; none is silently completed or removed.
+
+All three Codex feature owners are active. A completed worker requires
+`followup_task` to restart; `send_message` alone only queues information. Verify
+actual status before reporting a lane as running. Reconcile integration HEAD and
+affected local checks before handoff; avoid a new branch/worktree/target per task.
+
+## Previous critical path and owners, R166
 
 1. Root integrates the complete donor bank, tree-query correction and browser
    ordinary-car ownership fix into one candidate; batch strict/build checks and

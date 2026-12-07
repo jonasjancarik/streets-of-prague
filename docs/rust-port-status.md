@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## R170 combined routing and readiness, 7 December
+
+Source `03516ff9` passes the corrected actual route-credit case and both
+production builds. Native `a7934e2a` reaches 597 fixed steps / 9.95 seconds,
+clearing the parking-wire hold. Its complete 228-body failure input is now
+captured: the existing Source query exceeds 65,536 charged work at `50_60`,
+row1185. The physics owner reproduces the complete input and measures a
+conservative rejection at 51,600 work versus 65,907, with identical Source
+decisions. Implementation checks and another actual route remain required.
+
+Browser `bc4bc318` now publishes the actual directions route, retains it through
+the paused map and GPU recovery, then fails the ordinary E exit assertion.
+The navigation owner is separating the interaction precondition from a runtime
+defect. The run is not a full lifecycle pass. Both owned runs ended; failed
+receipts, frozen packages and original logs remain unchanged. R170 used the
+unchanged R169 production strict-check evidence; its failed old pressure fixture
+was corrected to exercise genuinely exhausted credit and exact refunds.
+
+The next combined candidate already contains the checked retained CPU census
+(`231fb91d`) and conservative ground-mask crop (`d4985466`). The former names
+461,728 bytes of already-paid pipeline recipes and 2,128 bytes of Police wrapper
+boxes; it changes no credit or resource allowance. Native/Wasm production Clippy
+and four captured-owner checks pass; live census/recovery acceptance is pending.
+The crop preserves exact Source faces/order and clears actual `16_51`. A wider
+inventory records 966 new close-input rows beyond 2,067 replayed rows, then stops
+at the unchanged 150M clipping limit on `24_65`. This is not a full-city pass.
+
+R170 receipts: `.codex-attachments/r170-playable-batch/`; Native evidence
+`docs/evidence/rust-rapier-r2-smoke/1796606288978-14640`; browser evidence in the
+fixed qualification slot at `docs/evidence/rust-browser-smoke/1796606810703-23964`.
+Main continues integration/contracts, with workers owning complete query,
+navigation and world corrections. All remaining stages, Physical-only Rapier,
+secondary browser and platform/release requirements remain open as applicable.
+
 ## R168 readiness candidate, 7 December
 
 R167 source `c057ebf3` passes all six selected strict/build stages and all five
