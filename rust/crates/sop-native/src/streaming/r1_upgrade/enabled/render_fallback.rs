@@ -32,6 +32,10 @@ impl State {
     }
     pub(crate) fn forget_fallbacks(&mut self){self.fallbacks.rows.clear();}
 }
+// A completed Scene must not retain the sole Source lane while the render
+// union still needs real CPU packets from that lane. Keep the atomic path
+// only when BOTH its current pages and its candidate are actually funded.
+fn atomic_image_scene_ready(base_complete:bool,claim:Option<usize>,quote:usize)->bool{base_complete&&claim.is_some_and(|bytes|bytes>=quote)}
 impl Streaming {
     /// Genuine older image only: this never certifies new Fine preparation.
     pub(crate) fn coarse_image_ready(&self,ticket:Ticket)->bool{
@@ -58,9 +62,10 @@ impl Streaming {
         if !pending.key.scene||pending.charged||pending.uploaded!=0||pending.gpu_owner.is_some(){return Ok(false);}
         let old=pending.key.replacement.old();let next=pending.key.replacement.next();
         // Keep the existing atomic image+Scene publication when it is funded.
-        // This split addresses an actual ready-current / unpaid-next hold only.
+        // Split for unpaid-next OR unknown-current packets; retain every old Page
+        // and its genuine loans while missing required CPU packets are built.
         let Some(quote)=self.required_gpu.candidate.filter(|q|q.ticket==old&&q.next==next&&q.render&&!q.charged).and_then(|q|q.bytes)else{return Ok(false);};
-        if !self.required_gpu.base_complete||self.required_gpu.claim.as_ref().is_some_and(|c|c.bytes()>=quote){return Ok(false);}
+        if atomic_image_scene_ready(self.required_gpu.base_complete,self.required_gpu.claim.as_ref().map(TemporaryGpu::bytes),quote){return Ok(false);}
         let Some(candidate)=pending.candidate.as_ref()else{return Ok(false);};
         let Some(prior)=self.cache.resident(old.tile).filter(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)).and_then(|r|r.payload.as_ref())else{return Ok(false);};
         // A live quality change still requires its complete image transaction.
@@ -94,4 +99,37 @@ impl Streaming {
         self.geometry_changed();self.upgrades.published+=1;self.upgrades.error=None;self.upgrades.wait=None;
         Ok(true)
     }
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ use sop_world::streaming::{Budget,Demand};
+ #[test]
+ fn reset_scene_join_cannot_block_its_missing_required_render_packets(){
+  // Frozen R179: existing69_51:g72, epoch3 cooked candidate:g100,
+  // candidate claim15,381,952B fits, but seven required CPU pages are unknown.
+  const QUOTE:usize=15_381_952;
+  assert!(!atomic_image_scene_ready(false,Some(QUOTE),QUOTE));
+  assert!(atomic_image_scene_ready(true,Some(QUOTE),QUOTE));
+  assert!(!atomic_image_scene_ready(true,Some(QUOTE-1),QUOTE));
+  let old_id=TileId(69,51);let missing=TileId(69,52);
+  let mut cache=Cache::new(Budget{tiles:2,jobs:1,cpu_bytes:128,gpu_bytes:64}).unwrap();
+  cache.reconcile([Demand{tile:old_id,priority:0,required:true,cpu_required:true,gpu_requested:true}]).unwrap();
+  let old=cache.requests()[0];assert!(cache.finish(old,Ok(("exact old picture World",20))));assert!(cache.coarse_ready(old,12));
+  let key=cache.begin_replacement(old,0).unwrap();let mut worker=cache.reserve_temporary_cpu(64).unwrap();
+  cache.reconcile([old_id,missing].map(|tile|Demand{tile,priority:0,required:true,cpu_required:true,gpu_requested:true})).unwrap();
+  assert!(cache.requests().is_empty(),"joined Scene still owns the single Source job slot");
+  let (picture,cpu,gpu)=cache.prepare_reserved_replacement(&key,24,0,&mut worker).unwrap().publish_collision_retaining_render("exact new cooked World");
+  drop(worker);
+  let row=cache.resident(old_id).unwrap();assert_eq!(row.ticket,key.next());assert_eq!(row.readiness,Readiness::Collision);assert_eq!(row.payload,Some("exact new cooked World"));
+  assert_eq!(picture,"exact old picture World");assert_eq!((cpu.bytes(),gpu.bytes()),(20,12));assert_eq!(cache.counts().cpu_bytes,44);
+  assert!(!cache.playable(old_id),"collision publication never claims a new ready image");
+  let requests=cache.requests();assert_eq!(requests.len(),1);assert_eq!(requests[0].tile,missing);
+  assert!(cache.finish(requests[0],Ok(("actual missing required packet",8))));assert!(cache.coarse_ready(requests[0],4));
+  assert_eq!(cache.resident(missing).unwrap().payload,Some("actual missing required packet"));
+  assert_eq!((cpu.bytes(),gpu.bytes()),(20,12),"the missing page never spends the old picture loans");
+  assert!(!cache.cancel_replacement(&key),"published Scene cannot be cancelled by stale worker completion");
+  let _=picture;drop((cpu,gpu));assert_eq!(cache.counts().cpu_bytes,32);assert_eq!(cache.gpu_limit(),64);
+ }
 }

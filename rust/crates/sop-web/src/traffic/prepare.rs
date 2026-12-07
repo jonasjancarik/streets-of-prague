@@ -40,6 +40,8 @@ impl City {
             .owner
             .as_mut()
             .context("actual same-namespace player owner")?;
+        owner.player.prepare_cabin_source_order(game,&owner.motion)
+            .map_err(|e|anyhow::anyhow!("actual pre-solve cabin Source order: {e:?}"))?;
         if !game.step_ready_with_options(
             world,
             1. / 60.,

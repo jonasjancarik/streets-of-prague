@@ -84,6 +84,8 @@ pub(crate) fn installed<'a>(source: Cow<'a, str>) -> Result<Cow<'a, str>> {
         let at = source.find(old).unwrap();
         push(at, at + old.len(), new)?;
     }
+    const SKY_ACTIVE:&str="fn source_coach_probe_active()->bool{return false;}";
+    if let Some(at)=source.find(SKY_ACTIVE){push(at,at+SKY_ACTIVE.len(),"fn source_coach_probe_active()->bool{return car_probe.at.w>=.5;}")?;}
     edits[..len].sort_unstable_by_key(|e| e.as_ref().unwrap().at);
     let bytes = edits[..len]
         .iter()

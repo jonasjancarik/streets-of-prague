@@ -462,6 +462,70 @@ fn actual_native_55_41_keeps_both_upper_contributors_in_same_paid_mask() -> Resu
     drop(donor);drop(donor_loan);drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);
     Ok(())
 }
+
+#[test]
+#[ignore = "requires SOP_SOURCE_DATA genuine Ujezd; exact R178 required2_0 worker admission"]
+fn actual_required_2_0_remaining_worker_preserves_complete_source_and_old_owner() -> Result<()> {
+    use sop_world::tile_job::physics_budget::{GENERATED_MIN_BYTES,WorkerBudget};
+    use sop_world::asset_hash::sha256;
+    assert!(WorkerBudget::generated_within(GENERATED_MIN_BYTES-1).is_err());
+    assert!(WorkerBudget::generated_within(WorkerBudget::Generated.bytes()+1).is_err());
+    assert_eq!(WorkerBudget::generated_within(GENERATED_MIN_BYTES)?.bytes(),GENERATED_MIN_BYTES);
+    let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);
+    let input=|id,recipe|->Result<TileBytes>{
+        let mut b=ready(TileBytes::fetch(&files,&index,id))?.with_source_ground().with_worker_budget(recipe);
+        ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+        b=b.with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        ready(b.fetch_ground_relief(&files,&index));Ok(b)
+    };
+    // Ordered fingerprints preserve all44B render attributes, indices and f64
+    // Source IR; only tiny fingerprints survive the independent reference phase.
+    let witness=|p:&PreparedTile|->Result<serde_json::Value>{
+        let ir=p.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("same full Source IR")?;
+        ir.check_world(&index,&p.world,TileId(2,0),p.source_digest)?;
+        ensure!(p.shell.as_ref().is_ok_and(|s|s.is_some())&&p.ground_relief.as_ref().is_ok_and(|g|g.is_some())&&p.world.source_roof_readiness().is_ready(),"complete required Shell/relief/roof publication");
+        let layers=ir.layers().iter().map(|l|serde_json::json!({"kind":l.kind(),"provenance":l.provenance(),"level":l.level(),"role":l.role(),"origin":l.origin().map(f64::to_bits),"bounds":l.bounds().map(|b|b.map(f64::to_bits)),"positions":sha256(bytemuck::cast_slice(l.positions())),"triangles":sha256(bytemuck::cast_slice(l.triangles())),"degenerate":l.degenerate_triangles()})).collect::<Vec<_>>();
+        let chunks=p.chunks.iter().map(|c|serde_json::json!({"vertices":sha256(bytemuck::cast_slice(&c.vertices)),"indices":sha256(bytemuck::cast_slice(&c.indices)),"bounds":c.bounds.map(|b|b.map(f32::to_bits)),"double":c.double_sided,"visibility":format!("{:?}",c.visibility),"material":format!("{:?}",c.material),"role":format!("{:?}",c.role)})).collect::<Vec<_>>();
+        let bounds=index.tile_bounds(TileId(2,0)).context("exact2_0 bounds")?;let mut support=Vec::new();
+        for row in 0..=16{for col in 0..=16{let x=bounds[0]+(bounds[2]-bounds[0])*col as f64/16.;let y=bounds[1]+(bounds[3]-bounds[1])*row as f64/16.;support.push((p.world.ground(x,y).to_bits(),p.world.rooftop_owned(x,y).to_bits(),p.world.water_at(x,y),p.world.cell_at(x,y,0,0.)));}}
+        Ok(serde_json::json!({"digest":p.source_digest,"coverage":sop_world::physics_source::Kind::ALL.map(|k|format!("{:?}",ir.coverage(k))),"layers":layers,"chunks":chunks,"support":support,"relief":p.ground_relief.is_ok(),"shell":p.shell.is_ok()}))
+    };
+    let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
+    let full=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).context("full reference worker")?;
+    let reference=input(TileId(2,0),WorkerBudget::Generated)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    let expected=witness(&reference)?;let expected_cpu=reference.cpu_budget_bytes;drop(reference);drop(full);assert_eq!(cache.counts().cpu_bytes,0);
+    // Retain a REAL current required owner while reproducing ALL captured
+    // existing CPU usage. None of its geometry/Scene/actor credit is donated.
+    let mut old_credit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();
+    let old=input(TileId(1,1),WorkerBudget::Generated)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    old_credit.shrink_to(old.cpu_budget_bytes)?;let old_world=Arc::downgrade(&old.world);
+    let baseline=cache.reserve_temporary_cpu(504_764_103-old_credit.bytes()).context("exact other current owners")?;
+    assert_eq!(cache.cpu_headroom(),300_542_265);assert!(cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).is_none());
+    let recipe=WorkerBudget::generated_within(300_542_265)?;
+    let mut loan=cache.reserve_temporary_cpu(recipe.bytes()).context("same Cache paid remaining worker")?;
+    let candidate=input(TileId(2,0),recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    assert_eq!(witness(&candidate)?,expected);assert_eq!(candidate.cpu_budget_bytes,expected_cpu);
+    assert!(old_world.upgrade().is_some());assert_eq!(cache.counts().cpu_bytes,768*1024*1024);
+    loan.shrink_to(candidate.cpu_budget_bytes)?;
+    struct Escaping { payload:PreparedTile, _loan:TemporaryCpu }
+    let escaped=Escaping{payload:candidate,_loan:loan};let weak=Arc::downgrade(&escaped.payload.world);
+    drop(escaped);assert!(weak.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,504_764_103);
+    // The real Wasm Flight callback in this capture is36B. Production keeps
+    // one additional exact callback header fundable during asynchronous IO.
+    let callback_recipe=WorkerBudget::generated_within(300_542_265-36)?;
+    let callback_loan=cache.reserve_temporary_cpu(callback_recipe.bytes()).unwrap();
+    let callback_candidate=input(TileId(2,0),callback_recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    assert_eq!(cache.cpu_headroom(),36);assert_eq!(witness(&callback_candidate)?,expected);
+    drop(callback_candidate);drop(callback_loan);assert_eq!(cache.counts().cpu_bytes,504_764_103);
+    let cancelled_loan=cache.reserve_temporary_cpu(recipe.bytes()).unwrap();let calls=std::cell::Cell::new(0usize);
+    assert!(input(TileId(2,0),recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,true,||{calls.set(calls.get()+1);calls.get()>500}).is_err());
+    assert!(calls.get()>500);assert!(old_world.upgrade().is_some());drop(cancelled_loan);assert_eq!(cache.counts().cpu_bytes,504_764_103);
+    println!("actual required2_0: completeCPU={expected_cpu}, paidWorker={}, fullWorker={}, oldOwner={}, cancelCallbacks={}",recipe.bytes(),WorkerBudget::Generated.bytes(),old_credit.bytes(),calls.get());
+    drop(old);drop(old_credit);drop(baseline);assert!(old_world.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+}
+
 #[test]
 #[cfg(not(target_arch="wasm32"))]
 #[ignore = "requires SOP_NATIVE_DATA pointing at genuine full Prague data"]
@@ -507,5 +571,61 @@ fn actual_native_48_59_stages_complete_tunnel_families_under_same_worker() -> Re
     assert!(bytes(Profile::NativeFullCityCache49)?.build_r1(index,Some(sources),None,||{calls.set(calls.get()+1);calls.get()>total_calls-16}).is_err());
     assert!(calls.get()>total_calls-16,"late cancel after the actual retained tunnel stages exist");assert_eq!(cache.counts().cpu_bytes,loan.bytes()+cancelled_loan.bytes());drop(cancelled_loan);
     println!("actual48_59: Source={stats:?},chunks={},retained={}B,worker={}B,cancel_calls={}/{}",a.chunks.len(),a.cpu_budget_bytes,WorkerBudget::Maximum.bytes(),calls.get(),total_calls);
+    drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+}
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+#[ignore = "requires SOP_NATIVE_DATA pointing at genuine full Prague data"]
+fn actual_native_52_66_tin_phases_preserve_complete_world_and_credit() -> Result<()> {
+    use sop_world::ground_work::Profile;
+    let files=Files(PathBuf::from(std::env::var("SOP_NATIVE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);let id=TileId(52,66);
+    let bytes=|profile|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?.with_ground_work(profile);ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
+    assert!(bytes(Profile::Shared)?.build_r1(index.clone(),Some(sources.clone()),None,||false).is_err(),"Shared admission is unchanged");
+    let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
+    let mut loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("same384MiB worker")?;
+    let calls=std::cell::Cell::new(0usize);
+    let a=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||{calls.set(calls.get()+1);false})?;
+    let total_calls=calls.get();loan.shrink_to(a.cpu_budget_bytes)?;
+    let mut second=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("paid second actual producer")?;
+    let b=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||false)?;second.shrink_to(b.cpu_budget_bytes)?;
+    let pa=a.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual full Source physics")?;
+    let pb=b.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual repeated Source physics")?;
+    assert!(pa.same_geometry(pb),"same ordered f64 families, vertices, winding and indices");
+    let stats=pa.stats();assert!(stats.layers>0&&stats.triangles>0);
+    assert_eq!(a.source_digest,b.source_digest);assert_eq!(a.chunks.len(),b.chunks.len());
+    for(a,b)in a.chunks.iter().zip(b.chunks.iter()){assert_eq!(a.indices,b.indices);assert_eq!(bytemuck::cast_slice::<_,u8>(&a.vertices),bytemuck::cast_slice::<_,u8>(&b.vertices));assert_eq!((a.bounds,a.double_sided,a.visibility,a.material,a.role),(b.bounds,b.double_sided,b.visibility,b.material,b.role));}
+    // Independent Source topology reference over the COMPLETE laid family,
+    // across its spatial chunks. All temporary diagnostic owners are prepaid.
+    let audit=cache.reserve_temporary_cpu(64*1024*1024).context("paid whole-family reference")?;
+    for family in [sop_world::MaterialFamily::Pavement,sop_world::MaterialFamily::Setts]{
+        let mut reference=sop_world::Mesh::default();
+        for chunk in a.chunks.iter().filter(|c|c.role==sop_world::render_roles::Role::GroundOverlay&&c.material==family){for &i in &chunk.indices{reference.vertices.push(chunk.vertices[i as usize]);}}
+        assert!(!reference.vertices.is_empty(),"actual road family retained its visible Source material");
+        assert!(reference.vertices.capacity()*std::mem::size_of::<sop_world::Vertex>()<=16*1024*1024);
+        let expected=reference.vertices.iter().map(|v|v.uv[0].to_bits()).collect::<Vec<_>>();
+        reference.materials.push(sop_world::MaterialRange{vertices:0..reference.vertices.len(),family:sop_world::MaterialFamily::Pavement});
+        let stats=sop_world::pavement_laying::apply(&mut reference,index.tile_bounds(id).context("actual reference tile bounds")?,Default::default(),&||false).map_err(|e|anyhow::anyhow!("Source whole-family laying: {family:?}: {e:?}"))?;
+        assert_eq!(expected,reference.vertices.iter().map(|v|v.uv[0].to_bits()).collect::<Vec<_>>(),"Source global family layingAngles UVs survived staging: {family:?}");
+        println!("actual52_66 Source laying family={family:?},corners={},components={},scratch={}",stats.corners,stats.components,stats.scratch_peak);
+    }
+    drop(audit);
+    drop(b);drop(second);
+    let support_loan=cache.reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes()).context("same176MiB CPU World worker")?;
+    let support=bytes(Profile::NativeFullCityCache49)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+    assert_eq!(a.source_digest,support.source_digest);assert_eq!(a.world.structure_triangles,support.world.structure_triangles);
+    assert_eq!(a.world.landmark_base_grid_digest(),support.world.landmark_base_grid_digest());
+    let bounds=index.tile_bounds(id).context("actual52_66 bounds")?;
+    for row in 0..=16{for col in 0..=16{let x=bounds[0]+(bounds[2]-bounds[0])*col as f64/16.;let y=bounds[1]+(bounds[3]-bounds[1])*row as f64/16.;
+        assert_eq!(a.world.ground(x,y).to_bits(),support.world.ground(x,y).to_bits());assert_eq!(a.world.rooftop_owned(x,y).to_bits(),support.world.rooftop_owned(x,y).to_bits());assert_eq!(a.world.water_at(x,y),support.world.water_at(x,y));
+        for level in [0,1,-1]{assert_eq!(a.world.level_height(x,y,level).to_bits(),support.world.level_height(x,y,level).to_bits());assert_eq!(a.world.cell_at(x,y,level,0.),support.world.cell_at(x,y,level,0.));}
+    }}
+    drop(support);drop(support_loan);
+    assert!(total_calls>32);let cancelled_loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("paid late cancelled candidate")?;calls.set(0);
+    assert!(bytes(Profile::NativeFullCityCache49)?.build_r1(index,Some(sources),None,||{calls.set(calls.get()+1);calls.get()>total_calls-16}).is_err());
+    assert!(calls.get()>total_calls-16,"late cancellation after complete real TIN/World stages");assert_eq!(cache.counts().cpu_bytes,loan.bytes()+cancelled_loan.bytes());drop(cancelled_loan);
+    println!("actual52_66: Source={stats:?},chunks={},retained={}B,worker={}B,cancel_calls={}/{}",a.chunks.len(),a.cpu_budget_bytes,WorkerBudget::Maximum.bytes(),calls.get(),total_calls);
     drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }

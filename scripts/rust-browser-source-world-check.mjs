@@ -6,6 +6,15 @@ import {pursuit} from './rust-driving-controls.mjs';
 import {rememberDrivePose,recoverDriving} from './rust-driving-recovery.mjs';
 import {preflightPeople} from './rust-browser-traffic-check.mjs';
 import {resolve} from 'node:path';
+// Ordinary Source geographic start on most Legií, westbound into Vítězná.
+// The original southern start's accepted 2_1→2_2 prefix remains historical
+// evidence; this fixture exercises 3_2→2_2 before the same complete 2_3 route.
+// Exact Source transverse-Mercator inverse of local[145,-20], no live pose edit.
+export const SOURCE_WORLD_START='14.409025854176603,50.08132017574143';
+export function sourceWorldStart(args,area){
+ return area==='ujezd'&&args.includes('--source-world')&&args.includes('--traffic')
+  &&!args.some(a=>a==='--bus'||a==='--metro'||a==='--owned-van'||a.startsWith('--owned=')||a.startsWith('--start='))?SOURCE_WORLD_START:undefined;
+}
 // Actual shared Source atlas and accepted area word, no new world lookup.
 export function carEnvironment(state){
  if(!state.source_materials?.requested||state.source_materials.actor_contract!=='detailed')return null;
@@ -78,7 +87,7 @@ async function driveLeg(page,state,life,points,record){
   // the endpoint area without placing its centre on the sharp source node.
   if(segment===points.length-1&&Math.hypot(state.game.car.x-points[segment][0],state.game.car.y-points[segment][1])<4){segment++;continue;}
   const bounded=Date.now()<until&&calls++<1200&&state.fixed_steps-first<24000;
-  assert(bounded,'bounded Source Bus route 2_2 -> 2_3 exhausted at segment '+segment+'/'+points.length+': '+refusal(state));
+  assert(bounded,'bounded Source ordinary driving route exhausted at segment '+segment+'/'+points.length+': '+refusal(state));
   // The shared Hatch driver's6m horizon turns too late for this genuine Bus
   // radius. Plan ordinary steering over its actual turning scale instead.
   const ctl=pursuit(state,segment,start,points,{wheelbase,radius,lookahead:Math.max(6,radius*1.1),cruise:5,turnSpeed:1.5,arrival:4,earlyCornerBrake:true});
@@ -112,10 +121,10 @@ async function driveLeg(page,state,life,points,record){
    try{
     const recovered=await recoverDriving({state,trail,geometry:{wheelbase,radius},playable:p=>playable(state,tileOf(p)),waiting,withinBudget:s=>Date.now()<until&&calls++<1200&&s.fixed_steps-first+10<=24000,
      step:async input=>(state=await page.evaluate(input=>__rust.step(10,input),input)),audit});
-    state=recovered.state;recoveries.push(recovered.receipt);record('source-driving-recovery',{...state,observer_recovery:recovered.receipt});
+    state=recovered.state;recoveries.push(recovered.receipt);record('source-driving-recovery',{...state,observer_recovery:{...recovered.receipt,actual_trail:trail.map(p=>p.slice())}});
     last=[state.game.car.x,state.game.car.y];rememberDrivePose(trail,state);stuck.calls=0;
     if(recovered.receipt.outcome==='source-wait'){waits.calls++;run++;waits.longest=Math.max(waits.longest,run);}else{run=0;}
-   }catch(error){record('source-driving-recovery-refused',{...state,observer_recovery:{classification:error.classification??'game-regression',message:error.message}});throw error;}
+   }catch(error){record('source-driving-recovery-refused',{...state,observer_recovery:{classification:error.classification??'game-regression',message:error.message,actual_trail:trail.map(p=>p.slice())}});throw error;}
   }
   // A named wait longer than ~40 s of game time is reported as the refusal.
   assert(run<240,'Bus held by a Source wait for too long: '+refusal(state));
@@ -173,7 +182,8 @@ export async function observeSourceWorld(page,out,record){
  }
 
  }
- record('source-2_1-to-2_2-ordinary-drive',state);
+ const ordinaryBoundary=tileOf([first.game.car.x,first.game.car.y])+' -> '+tileOf([state.game.car.x,state.game.car.y]);
+ record('source-'+ordinaryBoundary.replace(' -> ','-to-')+'-ordinary-drive',state);
  if(first.streaming.physics?.requested){
   const a=first.streaming.physics,b=state.streaming.physics;
   assert(!b.r2.pending_contacts,'real Source road readback not acknowledged');
@@ -248,7 +258,7 @@ export async function observeSourceWorld(page,out,record){
  }
 
  const {audit,...minimap_lifecycle}=life;
- return {source_ground_route:true,ordinary_boundary:'2_1 -> 2_2',source_stock_entry:entry&&{tiles:entry.tiles,waits:entry.waits,fixed_steps:entry.fixed_steps},bus_route_2_3:{tiles:leg.tiles,waits:leg.waits,fixed_steps:leg.fixed_steps,job_preemptions:state.streaming.job_preemptions,upload_preemptions:state.streaming.upload_preemptions,page_queue_window:state.streaming.page_queue_window},fixed_steps:state.fixed_steps-first.fixed_steps,retained:state.streaming,cpu_ledger:state.cpu_ledger,minimap_lifecycle,minimap:state.minimap?.picture?.state,full_native_parity:false,device_appearance_review_required:true};
+ return {source_ground_route:true,ordinary_boundary:ordinaryBoundary,source_stock_entry:entry&&{tiles:entry.tiles,waits:entry.waits,fixed_steps:entry.fixed_steps},bus_route_2_3:{tiles:leg.tiles,waits:leg.waits,fixed_steps:leg.fixed_steps,job_preemptions:state.streaming.job_preemptions,upload_preemptions:state.streaming.upload_preemptions,page_queue_window:state.streaming.page_queue_window},fixed_steps:state.fixed_steps-first.fixed_steps,retained:state.streaming,cpu_ledger:state.cpu_ledger,minimap_lifecycle,minimap:state.minimap?.picture?.state,full_native_parity:false,device_appearance_review_required:true};
 }
 
 // Existing boundary route extension: ordinary Game > Weather chips only.

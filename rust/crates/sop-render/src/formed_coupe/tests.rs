@@ -53,12 +53,15 @@ fn source_phong_glass_shader_and_shared_pose_layout_validate_without_device() {
         assert!(code.contains("out.finish=round(fract(painted)*16.)"));
         assert!(code.contains("source_car_wear(c,i.wear_local,i.world,i.wear_original,n,weather.z)"));
         assert_eq!(code.matches("fn source_car_wear(").count(),1);
+        assert!(code.contains("glass&&round(i.finish)==8.,true)"));
+        crate::hero_sky::assert_source_contract(&code,profile);
     }
     fn send(r: &Renderer, s: &PreparedFormedCoupe) {
         fn check(_: impl Send) {}
         check(r.prepare_formed_coupe(s));
     }
     let _ = send;
+    crate::hero_sky::assert_portable_layout(&crate::city_cars::near::formed_pose_layout_entries(crate::road_pose::Mode::UintTexture),&material_entries());
 }
 #[test]
 fn actual_native_frame_is_bounded_and_allocation_free() {

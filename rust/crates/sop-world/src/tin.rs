@@ -378,6 +378,13 @@ impl File {
                 *h = *h as f32 as f64;
             }
         }
+        if budget.as_ref().is_some_and(|b|b.staged){
+            // No lookup owner exists yet. Finish labels first, then release the
+            // completed constraint scratch before allocating either lookup.
+            let released=cdt.completed_point_scratch_bytes();
+            drop(cdt);drop(bins);drop(edges);drop(sides);drop(queue);
+            capture::lookup_after_release(self.xy.len(),released)?;
+        }
         let mut cells = BTreeMap::<_, Vec<_>>::new();
         let mut refs = 0usize;
         for (t, tri) in triangles.iter().enumerate() {

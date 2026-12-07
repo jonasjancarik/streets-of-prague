@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {retreatTarget,recoverDriving,rememberDrivePose} from './rust-driving-recovery.mjs';
+import {sourceWorldStart,SOURCE_WORLD_START} from './rust-browser-source-world-check.mjs';
+{
+ const ordinary=['--source-world','--traffic'];
+ assert.equal(sourceWorldStart(ordinary,'ujezd'),SOURCE_WORLD_START);
+ for(const extra of ['--start=14.40455,50.08105','--bus','--metro','--owned=sedan','--owned-van'])assert.equal(sourceWorldStart([...ordinary,extra],'ujezd'),undefined);
+ assert.equal(sourceWorldStart(ordinary,'praha'),undefined);
+ assert.equal(sourceWorldStart(['--source-world'],'ujezd'),undefined);
+}
 const fixture=()=>({fixed_steps:10,game:{driving:true,paused:false,car:{x:0,y:0,h:0,vx:0,vy:0}},streaming:{physics:{r2:{readback:{motion:{wheel_contact:[true,true,true,true]}},nearby_four_wheel:[]}},traffic:{actors:[],crowd:{poses:[]}}}});
 const okay=()=>true,notWaiting=()=>false;
 const setup=fn=>assert.throws(fn,e=>e.classification==='observer-setup');

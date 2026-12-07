@@ -31,7 +31,30 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R179
+## Current critical path and owners, R180
+
+Main owns integration, contracts and the serialized device queue. Ready Native
+reset527ff7cfb and authentic hero skyeb2e39dc0 are integrated for one candidate.
+The reset's exact private CPU case runs once in Main's warm Native unit graph;
+worker metadata/shader/World/App evidence is reused when unchanged. Keep actual
+view/recovery/performance acceptance separate from compiled material readiness.
+
+- ground_cold owns the actual52_66 Native TIN phase lifetime within unchanged
+ 32MiB/work/retained envelopes, plus Native reset on-call ownership. Only actual
+  released CDT capacities count as credit; duplicates/degenerate data cannot
+  manufacture a lower bound. Keep unfinished checkpoints out of integrated claims.
+- bus_recovery owns the actual cold Praha retained-Graph failure end to end,
+  including full current/candidate/metadata/queue invoices and allocation order.
+  No32MiB increase, source-radius cut, population reduction or fictitious credit.
+- lighting_recovery's whole material slice has returned. It now owns the bounded
+  ordinary browser route/control fixture: actual road/traffic/clearance preflight,
+  established source starts and normal inputs, no blind timeouts or actor removal.
+
+No new worktrees or default carrier builds. Reuse the fixed pool and warm targets;
+keep CPU work below integration priority and serialize GPU/device runs. All
+remaining Native and secondary browser/platform features stay required.
+
+## Previous critical path and owners, R179
 
 1. Main integrates whole compatible returns and builds one candidate after
    workers reconcile current HEAD. R178 five gates/two ownership cases pass;

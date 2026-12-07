@@ -18,18 +18,10 @@ pub fn shader() -> Result<String> {
     s.insert_str(end, "@location(6) scalar:f32,");
     s.push_str(crate::sky_textures::WGSL);
     s.push_str(crate::sky_composition::WGSL);
-    let dome = include_str!("../../../shaders/source_dome.wgsl");
-    let a = dome.find("fn dome_noise").context("actual sky sampler")?;
-    let b = dome.find("@fragment").context("actual sky fragment")?;
-    s.push_str(&dome[a..b]);
-    let a = dome
-        .find(" let d=normalize(direction);")
-        .context("actual skyAt composition")?;
-    let body = dome[a..].replace("camera.eye.xz", "point");
-    s.push_str(
-        "fn water_sky(direction:vec3<f32>,point:vec2<f32>)->vec4<f32>{let a=source_atmosphere;\n",
-    );
-    s.push_str(&body);
+    // Same skyAt kernel as the dome and detailed-car coat. Keep the actual
+    // water world-position argument, not the dome's camera-origin argument.
+    s.push_str(crate::hero_sky::SAMPLING);
+    s.push_str("fn water_sky(direction:vec3<f32>,point:vec2<f32>)->vec4<f32>{return source_sky_at(direction,point);}\n");
     s.push_str(include_str!("../../../shaders/mapped_water.wgsl"));
     Ok(s)
 }
@@ -51,6 +43,8 @@ mod tests {
     #[test]
     fn water_complete_shader() {
         let s = super::shader().unwrap();
+        assert_eq!(s.matches("fn source_sky_at(").count(),1);
+        assert!(s.contains("return source_sky_at(direction,point);"));
         let m = wgpu::naga::front::wgsl::parse_str(&s)
             .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&s)));
         wgpu::naga::valid::Validator::new(

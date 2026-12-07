@@ -1,5 +1,53 @@
 # Rust engine port: remaining-stage ledger
 
+## R179 exit authority repaired; Native reset progress and material slice ready
+
+Whole d3527467d is frozen as Native2897d7b6 and rawWasm480777a5 /
+hostedda231738. Matching release Native/Wasm strict checks57.799/46.549s
+are reused from the identical integrated tree. Remaining-configuration strict
+passes58.426s. One Native unit build358.994s executes the complete bus queue
+funding/refusal case0.213s and extended first-caption CPU progression0.380s.
+Production builds pass157.419/185.534s. Local App2PASS and actual World cases
+are reused; no per-helper production or fresh App graph is repeated.
+
+Native1796645081249-23032 passes the former exit-ownership boundary: ordinary
+entry/cancel/remount, reverse/road/cab views, GPU recovery, owned Source save
+and return to foot proceed. R reset advances to epoch3, then actual readiness
+times out330.175s. A ready69_51:g72-to100 mandatory Scene replacement holds the
+single Source lane while seven unknown required render pages need that lane.
+Whole527ff7cfb uses the existing collision/old-image split when the base union is
+incomplete as well as when the candidate is unpaid. All real old Page, quality,
+source, loan and epoch guards remain. Native strict57.540s passes; its one new
+private Native regression is queued for Main's warm combined unit build. The
+worker's136.544s cold dependency build was stopped with owned PIDs verified;
+its setup receipt is preserved rather than duplicating that graph.
+
+Browser1796645769351-26248 stops135.827s in ordinary driving at[64.774,-27.058]:
+the recovery observer cannot prove a recent safe rear path. No Source job,
+missing required page, physics/GPU wait or console error exists there. It is an
+observer/control-fixture refusal, not evidence that required-page admission
+passed later on the full route. The observer owner preflights actual geometry
+and normal controls with the full population. Bus1796646172826-7312 reaches an
+actual retained-Graph limit17.652s during Praha road metadata preparation. The
+new queue is paid161402B; the feature owner now traces the complete live Graph
+invoice and failing allocation. The fixed32MiB limit and all content remain.
+
+Independent wholeeb2e39dc0 adds the authentic moving sky contribution to detailed
+Sedan enamel/coach glass and authenticated Coupe coach glass, preserving live
+probe precedence. Shared dome/water/car sky math, existing textures/frame data
+and exact Source weights are reused. Native13.06s/Wasm16.29s and six affected
+CPU/Naga cases pass, including coherent soft/probe variants, GL300, layout
+refusal and water. Actual extra prepaid CPU41022B; no GPU/Queue resource delta.
+Existing weather observation is wired. Appearance/recovery, genuine interior
+150m probe and positive reflected-driver witnesses remain device gates.
+
+City producer continuation reaches5586 completed rows through52_65 in authored
+order; actual52_66 next refuses TIN input admission. The Native TIN owner works
+on actual topology/lookup phase lifetimes within the same32MiB envelope. Its
+checkpoint remains unqualified and excluded from integrated claims. R180 batches
+ready Native reset/material slices and compatible complete returns; all frozen
+binaries, failed receipts, remaining stage/browser/platform scope are retained.
+
 ## R178 road/cab/recovery/save progress; compatible R179 fixes
 
 Source1cea6bfa passes all five combined gates. Native428a0c76 is frozen at

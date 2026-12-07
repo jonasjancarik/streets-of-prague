@@ -573,10 +573,11 @@ impl World {
                 // cut index. Both modes prepay the identical immutable bounds.
                 let budget=pavement_budget.as_ref().context("ground actual worker absent")?.as_ref().map_err(|e|anyhow::anyhow!("ground worker: {e:?}"))?;
                 let extra=physics::ground_attribute_bytes()+physics::ground_bounds_bytes();
-                ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");
+                if !budget.actual_phases{ensure!(budget.phase_base.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes same capture reservation");}
                 let kerb_scratch=std::mem::size_of_val(k)+k.lines.capacity()*std::mem::size_of::<crate::physics_source::kerbs::Line>()+k.lines.iter().map(|l|l.points.capacity()*16).sum::<usize>();
                 let raw_ipr=surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>());
                 let held_for=|capture_bytes|physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:stair_coverage.capacity()*72+kerb_scratch,capture:capture_bytes,bores:0,limit:budget.phase_limit}.held();
+                if budget.actual_phases{ensure!(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes actual complete worker overlap");}
                 let physical_work=if world.render_spacing.is_some(){
                     let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
                     let work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work)?.work}else{0};
@@ -610,6 +611,9 @@ impl World {
             let budget=pavement_budget.as_ref().context("Source stage requires actual worker loan")?.as_ref().map_err(|e|anyhow::anyhow!("Source stage worker: {e:?}"))?;
             physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),raw_ipr:stage_raw_ipr,buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:stairs.retained_bytes(),other_meshes:crate::streaming::checked_bytes($other)?,capture:capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),bores:captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes),limit:budget.phase_limit}
         }}}
+        // These actual siblings remain alive during all pavement topology phases.
+        // Historical recipes already cover them in the fixed capture floor.
+        let actual_pavement_siblings=if pavement_budget.as_ref().is_some_and(|b|b.as_ref().is_ok_and(|b|b.actual_phases)){crate::streaming::checked_bytes([stage_raw_ipr,buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs.retained_bytes(),captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes)])?}else{0};
         let mut paved_areas=Mesh::default();
         if !perimeter {
             let mut terrain = if let Some(g) = captured_ground.as_mut() {
@@ -628,14 +632,14 @@ impl World {
             if captured_ground.is_none() {
                 terrain = stair_ground.as_mut().unwrap().replace(terrain)?;
             }
-            let area_live=crate::pavement_laying::sum_bytes([world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&terrain),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
+            let area_live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&terrain),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
             let (areas,receipt)=world.paved_areas(pavement_budget,area_live,source_ground,&terrain,captured_ground.as_ref().map(|g|g.work),&||source_cancel.is_some_and(|f|f()));
             ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
             paved_areas=areas;world.paved=Some(receipt);
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
-                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(terrain,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())]);parts.stage_visible(terrain,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
             } else {
                 physics::append(&mut world.mesh, terrain, captured,render_profile)?;
             }
@@ -703,7 +707,7 @@ impl World {
             }
         }
         if !perimeter&&pavement_budget.is_some()&&world.tiles.iter().any(|t|!t.metadata.sheds.is_empty()){
-            let scope=stage_scope!([render_parts.as_ref().map_or(0,|p|p.retained_bytes()),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed mask actual worker credit")?;
+            let scope=stage_scope!([render_parts.as_ref().map_or(0,|p|p.retained_bytes()),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed mask actual worker credit")?;
             let geo=crate::raster::Geo{size:[bounds[2]-bounds[0],bounds[3]-bounds[1]],origin:[-bounds[0],-bounds[1]]};
             for tile in &world.tiles{let fold=width.checked_mul(height).context("shed mask fold work")? as u64;let work=20_000_000u64.checked_sub(world.sheds.work).and_then(|n|n.checked_sub(fold)).context("shed whole mask work before paint")?;let(mask,peak)=crate::tile_grid::shed_mask(&tile.metadata.sheds,geo,available,work)?;ensure!(mask.width==width&&mask.height==height,"shed actual base-grid orientation");world.sheds.mask_phase=world.sheds.mask_phase.max(held.checked_add(peak).context("shed mask phase")?);world.sheds.work+=mask.work+fold;for row in 0..height{ensure!(!source_cancel.is_some_and(|f|f()),"shed mask cancelled");for col in 0..width{let red=mask.red[(height-1-row)*width+col];if red!=0{world.cells[row*width+col]=world.cells[row*width+col].max(red);world.sheds.mask_cells+=1;}}}}
         }
@@ -831,9 +835,9 @@ impl World {
             }
         }
         if !perimeter&&pavement_budget.is_some(){
-            let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed actual remaining worker")?;
+            let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed actual remaining worker")?;
             let (sheds,mut stats)=crate::sheds::prepare(&world,available,capture.as_deref_mut(),&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("shed full phase")?;world.structure_triangles+=stats.triangles;stats.mask_cells=world.sheds.mask_cells;stats.mask_phase=world.sheds.mask_phase;stats.work+=world.sheds.work;world.sheds=stats;
-            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(sheds,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured,render_profile)?;}else{physics::append(&mut world.mesh,sheds,captured,render_profile)?;}}
+            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())]);parts.stage_visible(sheds,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured,render_profile)?;}else{physics::append(&mut world.mesh,sheds,captured,render_profile)?;}}
         }else if let Some(c)=capture.as_deref_mut(){ensure!(world.tiles.iter().all(|t|t.metadata.sheds.is_empty()),"perimeter cannot certify source sheds");c.absent(crate::physics_source::Kind::Shed)?;}
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
         let mut surfaces = Vec::new();
@@ -898,8 +902,11 @@ impl World {
             mesh = stair_ground.as_mut().unwrap().replace(mesh)?;
         }
         drop(stair_ground);
+        // Barrier/step-wall appends may have grown the building sibling since
+        // area preparation. Requote its actual current capacity before laying.
+        let actual_pavement_siblings=if pavement_budget.as_ref().is_some_and(|b|b.as_ref().is_ok_and(|b|b.actual_phases)){crate::streaming::checked_bytes([stage_raw_ipr,buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs.retained_bytes(),captured_bores.as_ref().map_or(0,crate::tunnel_earth::Index::retained_bytes)])?}else{0};
         if !perimeter {
-            let live=crate::pavement_laying::sum_bytes([world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
+            let live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
             let mut areas=std::mem::take(&mut paved_areas);let mut receipt=world.paved.unwrap_or_default();
             ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
             let areas_live=crate::pavement_laying::sum_bytes([live,crate::pavement_laying::mesh_bytes(&areas)]);
@@ -909,12 +916,12 @@ impl World {
             world.paved=Some(receipt);
             // Areas retain separate semantic materials, so depth policy never
             // changes the legacy road/base geometry or their collider receipt.
-            if captured {let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("paved render output missing")?.stage_visible(areas,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else{world.mesh.append(areas);}
+            if captured {let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes())]);render_parts.as_deref_mut().context("paved render output missing")?.stage_visible(areas,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else{world.mesh.append(areas);}
         }
         if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
             let live=world.retained_bytes().map_err(|_|crate::pavement_laying::Error::Limit).and_then(|world_bytes|crate::pavement_laying::sum_bytes([
-                world_bytes,crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&paved_areas),
-                captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb)),
+                actual_pavement_siblings,world_bytes,crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&paved_areas),
+                captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes()),
                 render_parts.as_ref().map_or(0,|p|p.retained_bytes()),
                 capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes),
             ]));
@@ -922,10 +929,28 @@ impl World {
             ensure!(receipt.error!=Some(crate::pavement_laying::Error::Cancelled),"pavement preparation cancelled");
             world.pavement=Some(receipt);
         }
+        let mut staged_road_triangles=0usize;
+        while captured_ground.as_ref().is_some_and(|g|!g.road_parts.is_empty()){
+            let mut family=captured_ground.as_mut().unwrap().road_parts.remove(0);
+            let live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&family),crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]);
+            if family.materials.iter().any(|r|r.family==crate::MaterialFamily::Setts){
+                let mut receipt=world.paved.unwrap_or_default();
+                let laying=crate::pavement_laying::prepare_optional_family(&mut family,world.tiles[0].metadata.r#box,pavement_budget,live, &||source_cancel.is_some_and(|f|f()),crate::MaterialFamily::Setts);
+                ensure!(laying.error!=Some(crate::pavement_laying::Error::Cancelled),"road family laying cancelled");receipt.road_laying=Some(laying);world.paved=Some(receipt);
+            }
+            if family.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
+                let laying=crate::pavement_laying::prepare_optional(&mut family,world.tiles[0].metadata.r#box,pavement_budget,live,&||source_cancel.is_some_and(|f|f()));
+                ensure!(laying.error!=Some(crate::pavement_laying::Error::Cancelled),"road family pavement cancelled");world.pavement=Some(laying);
+            }
+            crate::render_roles::mark(&mut family,crate::render_roles::Role::GroundOverlay)?;
+            staged_road_triangles=staged_road_triangles.checked_add(family.vertices.len()/3).context("Source staged road count")?;
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes())]);
+            render_parts.as_deref_mut().context("Source road family render output missing")?.stage_visible(family,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
+        }
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
-        world.surface_triangles = mesh.vertices.len() / 3 + world.paved.filter(|r|r.error.is_none()).map_or(0,|r|r.stats.triangles);
+        world.surface_triangles = staged_road_triangles + mesh.vertices.len() / 3 + world.paved.filter(|r|r.error.is_none()).map_or(0,|r|r.stats.triangles);
         if captured {
-            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes())]);render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
         } else {
             world.mesh.append(mesh);
         }

@@ -68,8 +68,9 @@ pub(super) struct Flight {
     accounted:Arc<AtomicUsize>,
 }
 impl Flight {
+    pub(crate) const CPU_BYTES:usize=size_of::<Self>()+2*size_of::<usize>()+size_of::<Arc<Self>>()+2*size_of::<usize>();
     pub fn new(cache:&Cache<PreparedTile>,accounted:&Arc<AtomicUsize>)->Result<Arc<Self>>{
-        let credit=cache.reserve_temporary_cpu(size_of::<Self>()+2*size_of::<usize>()+size_of::<Arc<Self>>()+2*size_of::<usize>()).context("actor frame receipt and completion callback")?;
+        let credit=cache.reserve_temporary_cpu(Self::CPU_BYTES).context("actor frame receipt and completion callback")?;
         accounted.fetch_add(credit.bytes(),Ordering::AcqRel);
         Ok(Arc::new(Self{done:AtomicBool::new(false),_credit:credit,accounted:Arc::clone(accounted)}))
     }

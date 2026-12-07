@@ -195,6 +195,8 @@ pub(crate) fn upload_mips_levels(r:&Renderer,encoder:&mut wgpu::CommandEncoder,r
     }
     texture
 }
+pub(crate) fn material_entries()->[wgpu::BindGroupLayoutEntry;6]{[texture_entry(0),sampler_entry(1),texture_entry(2),sampler_entry(3),texture_entry(4),sampler_entry(5)]}
+pub(crate) fn pose_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;2]{[mode.entry(0,(MAX_INSTANCES*POSE_BYTES)as u64),wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Buffer{ty:wgpu::BufferBindingType::Uniform,has_dynamic_offset:false,min_binding_size:wgpu::BufferSize::new(16)},count:None}]}
 impl Renderer {
     /// Cold, complete and UNINSTALLED family. Parent owns atomic draw routing.
     pub async fn prepare_formed_sedan(&self, s: &PreparedFormedSedan) -> Result<ReadyFormedSedan> {
@@ -219,6 +221,7 @@ impl Renderer {
             .as_ref()
             .context("formed family requires an installed source scene")?;
         self.check_source_owner(scene)?;
+        crate::hero_sky::validate(self,scene.profile(),&pose_entries(mode),&material_entries())?;
         let light = self
             .shared_lighting
             .as_ref()
@@ -291,19 +294,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("formed shared source pose/weather"),
-                entries: &[
-                    mode.entry(0,storage_bytes),
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(16),
-                        },
-                        count: None,
-                    },
-                ],
+                entries: &pose_entries(mode),
             });
         let pose_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("formed one shared source pose binding"),
@@ -323,14 +314,7 @@ impl Renderer {
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("formed shared genuine plate/instrument/weave"),
-                    entries: &self.car_environment()?.material_layout_entries(&[
-                        texture_entry(0),
-                        sampler_entry(1),
-                        texture_entry(2),
-                        sampler_entry(3),
-                        texture_entry(4),
-                        sampler_entry(5),
-                    ]),
+                    entries: &self.car_environment()?.material_layout_entries(&material_entries()),
                 });
         let environment = self.car_environment()?;
 
