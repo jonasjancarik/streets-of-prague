@@ -78,7 +78,9 @@ export function portraitRecoveryReady(s,e){
   &&a?.ready===true&&a.pending===false&&a.error===null&&a.workers===0&&a.run===e.run&&a.line===e.line&&a.speaker===e.speaker
   &&a.credit?.decoded_cpu===0&&a.credit.queue_gpu===0;
 }
+const expectedChildRuns=(portraitOnly,eyeCapture)=>(portraitOnly||eyeCapture)?1:2;
 export async function selfTest(){
+  assert.equal(expectedChildRuns(false,true),1);assert.equal(expectedChildRuns(true,false),1);assert.equal(expectedChildRuns(false,false),2);
   checkedArgs(['--mission-portraits','--near-traffic-cache=actual-bank','--binary=actual-executable']);
   checkedArgs(['--eye-capture-check','--near-traffic-cache=actual-bank','--binary=actual-executable']);
   assert.throws(()=>checkedArgs(['--invented-portrait-mode']),/unsupported/);await contractTest();await walkTest();await footTest();await tourTest();await fetchTest();
@@ -291,7 +293,7 @@ export async function main(argv){
     assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003,'genuine seed geography changed');
     if(pedestrian){await shot('pedestrian-courier-cold-eye','eye');evidence=await observeFootCourier({call,step,shot,mark,recordWalkRoute});}
     else{const door=nearestFrontDoor(s);mark('actual-original-hatch-door',s);await walk(door);await board();await step({handbrake:true},6);
-      evidence=eyeCapture?await observeOriginalHdr({call,shot}):fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined,portraitReview:portraitOnly?portraitReview:undefined,portraitOnly});}
+      evidence=eyeCapture?await observeOriginalHdr({call,shot,readSetting:name=>{const p=join(profile,`kv-${Buffer.from(name).toString('hex')}.json`);return existsSync(p)?read(p,65536).toString('utf8'):null;}}):fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined,portraitReview:portraitOnly?portraitReview:undefined,portraitOnly});}
     if(eyeCapture){assert(evidence.capture_completed&&!evidence.completed);await retire();passed=true;}else if(portraitOnly){
       assert(evidence.briefing_completed&&!evidence.completed);await retire();
       const raw=read(path(profile,'auto'),1024*1024),data=validator.upgrade(JSON.parse(raw));assert(data,'ordinary quit Source save rejected');
@@ -322,7 +324,7 @@ export async function main(argv){
         for(const [p,h] of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),1024*1024)),h,'observer/source file changed');
         for(const [p,b] of Object.entries(inputs))assert.equal(hash(read(join(data,p),4*1024*1024)),b.sha256,'map input changed');
       }catch(e){error??=e;passed=false;}
-      passed=passed&&!error&&!interrupted&&runs.length===(portraitOnly?1:2)&&runs.every(a=>a.exited);
+      passed=passed&&!error&&!interrupted&&runs.length===expectedChildRuns(portraitOnly,eyeCapture)&&runs.every(a=>a.exited);
       for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
       json(join(out,'result.json'),{passed,classic_courier:!eyeCapture&&!portraitOnly&&!pedestrian&&!tour&&!fetch,original_hatch_hdr_capture:eyeCapture,mission_portrait_briefing:portraitOnly,existing_car_fetch:fetch,sightseeing_tour:tour,pedestrian_courier:pedestrian,pedestrian_recipe_qualified:pedestrian&&evidence?.recipe==='pedestrian'&&!!evidence.completed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,index_sha256:hash(indexRaw),projection:projection(index),initial_local:initial,near_cache:near,near_sha256:nearHash,
         source_hashes:sourceHashes,save_source_sha256:validator.sha256,

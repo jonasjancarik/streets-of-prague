@@ -70,6 +70,15 @@ pub struct PostTargets {
     composite: wgpu::BindGroup,
     ambient: Option<AmbientTargets>,
 }
+#[cfg(not(target_arch="wasm32"))]
+impl PostTargets{
+    pub(crate) fn capture_textures(&self)->Result<([u32;2],[&wgpu::Texture;2])>{
+        let extent=bloom_extents(self.extent)[0];
+        let textures=[self._textures.first().context("HDR capture bright owner")?,self._textures.get(1).context("HDR capture completed glow owner")?];
+        ensure!(textures.iter().all(|t|t.format()==HDR&&t.sample_count()==1&&[t.width(),t.height()]==extent&&t.usage().contains(wgpu::TextureUsages::COPY_SRC)),"HDR capture bloom texture identity/usage");
+        Ok((extent,textures))
+    }
+}
 /// Exact bounded owned records for one renderer and old/new target metadata.
 /// Pixel targets and mapped/Queue data have separate CPU/GPU charges.
 pub const GLOW_CPU_RETAINED_BYTES:usize=std::mem::size_of::<ReadyPost>()+2*std::mem::size_of::<usize>()
@@ -304,6 +313,7 @@ impl ReadyPost {
         scene: &wgpu::TextureView,
         depth: &wgpu::TextureView,
         grade: &wgpu::Buffer,
+        readback: bool,
     ) -> Result<PostTargets> {
         let bytes = post_target_bytes(extent, self.ambient.is_some())?;
         let mips = bloom_extents(extent);
@@ -316,7 +326,7 @@ impl ReadyPost {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: HDR,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | if cfg!(not(target_arch="wasm32"))&&readback{wgpu::TextureUsages::COPY_SRC}else{wgpu::TextureUsages::empty()},
                 view_formats: &[],
             });
             let v = t.create_view(&Default::default());
