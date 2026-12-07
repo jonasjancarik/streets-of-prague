@@ -52,9 +52,10 @@ export function lifecycle(){
 }
 const refusal=s=>JSON.stringify({car:[s.game.car.x,s.game.car.y],physics_wait:s.streaming.physics?.wait,cold_wait:s.streaming.physics_cold_wait,gpu_wait:s.streaming.gpu_wait,page_upload:s.streaming.page_upload,cpu_headroom:s.cpu_ledger?.headroom,job:s.cpu_ledger?.job_active,job_preemptions:s.streaming.job_preemptions,upload_preemptions:s.streaming.upload_preemptions,residents:s.cpu_ledger?.residents,owners:s.cpu_ledger?.owners,standing_gpu:s.streaming.standing_gpu_bytes,page_queue_held:s.streaming.page_queue_held_bytes});
 // Source tile of a point (the served index.json origin/tile, as Coverage::at);
-// read when the route runs, from the checkout serving /data/ujezd_now.
+// Read the wrapper's actual shared data directory when configured; a normal
+// checkout keeps its original local public/data default. Missing input refuses.
 let index;
-const tileOf=([x,y])=>{index??=JSON.parse(readFileSync(new URL('../public/data/ujezd_now/index.json',import.meta.url),'utf8'));return [Math.floor((x+index.origin[0])/index.tile),Math.floor((y+index.origin[1])/index.tile)].join('_');};
+export const tileOf=([x,y])=>{index??=JSON.parse(readFileSync(process.env.SOP_TEST_UJEZD_DATA?join(resolve(process.env.SOP_TEST_UJEZD_DATA),'index.json'):new URL('../public/data/ujezd_now/index.json',import.meta.url),'utf8'));return [Math.floor((x+index.origin[0])/index.tile),Math.floor((y+index.origin[1])/index.tile)].join('_');};
 const playable=(s,tile)=>s.streaming.resident_tickets.some(r=>r.ticket.tile.join('_')===tile&&['coarse','fine'].includes(r.readiness));
 // 2_2 -> 2_3 on the ACTUAL Source drive network (legal directions, lanes
 // >= 3.5 m): Vitezna west, Ujezd north (one-way carriageways), Hellichova
