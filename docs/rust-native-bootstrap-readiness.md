@@ -144,7 +144,9 @@ observed loss/destroy releases without waiting for a future successful submit.
 Streaming/Cache drop cannot release loans still held by the old Page.
 
 The49 bounded metadata/Box/Arc/callback headers are prepaid in the same Native
-CPU invoice. The retained Page also owns the invoice Arc through its lifetime.
+CPU invoice. The retained Page also owns the invoice Arc and exact paid MapScope through its
+lifetime, so an escaping World cannot outlive shared index/source/catalogue
+credit after Streaming drops. Cloning that scope does not duplicate its loan.
 Independent asynchronous old World/chunk readers continue to prepay their own
 WorldPin/chunk pins (existing foot-shade, water and Source worker contracts);
 this change neither refunds those loans nor turns a borrowed Weak into credit.

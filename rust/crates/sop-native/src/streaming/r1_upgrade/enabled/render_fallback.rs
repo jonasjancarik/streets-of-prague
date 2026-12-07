@@ -2,7 +2,7 @@
 use super::*;
 use std::mem::size_of;
 // Field order destroys actual old payload before its final accounting owners.
-struct Retained {tile:Option<PreparedTile>,cpu:Option<TemporaryCpu>,gpu:Option<TemporaryGpu>,_headers:Arc<TemporaryCpu>}
+struct Retained {tile:Option<PreparedTile>,cpu:Option<TemporaryCpu>,gpu:Option<TemporaryGpu>,_headers:Arc<TemporaryCpu>,_map_scope:Option<Arc<crate::native_physics_main::MapScope>>}
 struct Fallback {
     old:Ticket,next:Ticket,epoch:u64,digest:[u8;32],
     world:Weak<World>,old_world:Weak<World>,owner:sop_render::RendererOwner,
@@ -66,10 +66,11 @@ impl Streaming {
         // A live quality change still requires its complete image transaction.
         if prior.world.render_spacing!=candidate.tile.world.render_spacing||prior.world.render_roof_clutter!=candidate.tile.world.render_roof_clutter||prior.source_digest!=candidate.tile.source_digest{return Ok(false);}
         ensure!(candidate.cooked.is_some(),"required collision publication lost actual cooked IR");
+        ensure!(candidate._map_scope.as_ref().is_some_and(|scope|scope.uses_cache(&self.cache)),"retained render fallback requires its actual paid shared-map owner");
         ensure!(self.upgrades.fallbacks.rows.len()<49&&!self.upgrades.fallbacks.rows.iter().any(|f|f.next.tile==old.tile),"complete retained render fallback owner bound");
         if self.upgrades.fallbacks.rows.capacity()<49{self.upgrades.fallbacks.rows.try_reserve_exact(49-self.upgrades.fallbacks.rows.len())?;}
         // Both boxes/row storage are included in the cold metadata prepayment.
-        let mut retained=Box::new(Retained{tile:None,cpu:None,gpu:None,_headers:self._cpu_admission_charge.clone()});
+        let mut retained=Box::new(Retained{tile:None,cpu:None,gpu:None,_headers:self._cpu_admission_charge.clone(),_map_scope:candidate._map_scope.clone()});
         let world=Arc::downgrade(&candidate.tile.world);let old_world=Arc::downgrade(&prior.world);let digest=candidate.tile.source_digest;
         let cpu_bytes=self.cache.resident(old.tile).unwrap().cpu_bytes;let gpu_bytes=self.cache.resident(old.tile).unwrap().gpu_bytes;
         let probe_ready=prior.facade_error.is_none()&&prior.shell.is_ok()&&prior.world.source_roof_readiness().is_ready();
