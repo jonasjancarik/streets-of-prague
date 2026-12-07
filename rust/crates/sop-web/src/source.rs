@@ -801,7 +801,7 @@ impl State {
         let epoch=physics.epoch;
         let mut city=crate::traffic::City::new(&self.cache,&self.index,&self.coverage,epoch,assets.start_population())?;
         city.at=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
-        city.view=Some(Box::new(assets.view(mvp,&city.graph)?));
+        city.view=Some(Box::new(assets.view(mvp,&self.cache)?));
         let source=crate::browser::FetchAssets(self.base.clone());
         let signal_bound=sop_world::signals::Source::preparation_bound(&assets.signals)?;
         let signal_bytes=signal_bound.checked_add(std::mem::size_of::<sop_world::signals::Source>()+2*std::mem::size_of::<usize>()).context("actual signal decode/wrapper cold quote")?;

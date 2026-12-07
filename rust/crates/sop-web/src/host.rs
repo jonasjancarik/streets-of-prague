@@ -1173,7 +1173,7 @@ impl WebGame {
                 let mut city=crate::traffic::City::new(&source.cache,&source.index,&source.coverage,epoch,old.population()).map_err(js_error)?;
                 old.roads.seed_candidate(&source.index,&mut city.roads).map_err(js_error)?;
                 let assets=self.traffic_assets.as_ref().ok_or_else(||js_error("actual Traffic CPU resources absent"))?;
-                city.view=Some(Box::new(assets.view(&self.mvp,&city.graph).map_err(js_error)?));
+                city.view=Some(Box::new(assets.view(&self.mvp,&source.cache).map_err(js_error)?));
                 let signals=std::sync::Arc::new(sop_world::signals::Source::decode(source.index.clone(),&assets.signals,&city.graph).map_err(js_error)?);
                 city.runtime.traffic.install_signals(signals,&source.index).map_err(js_error)?;
                 city.wanted=crate::police::Law::cold(&city.graph,session.baseline.as_ref().context("actual imported Source document").map_err(js_error)?.field_value(&["heat"]).map_err(js_error)?.and_then(|v|v.as_f64()).context("actual saved heat").map_err(js_error)?).map_err(js_error)?;

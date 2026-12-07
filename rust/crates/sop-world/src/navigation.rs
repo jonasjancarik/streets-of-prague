@@ -240,6 +240,144 @@ mod tests {
         }
     }
     #[test]
+    #[ignore="requires actual Praha metadata; SOP_NATIVE_DATA"]
+    fn actual_praha_bus_cold_topology_index_and_scatter_invoice() {
+        use crate::streaming::{Coverage,NearbyTiles};
+        use sop_core::{crowd::{Crowd,Limits},network::{DriveGraph,WalkGraph,GraphBudget}};
+        let root=std::path::PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").expect("actual Praha Source root"));
+        let index=std::sync::Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+        assert_eq!(index.area,"praha");
+        let coverage=Coverage::new(&index);
+        let initial=[-4369.662713652833,2382.116437682178];
+        let at=[-4362.812668739024,2382.626979087069];
+        let mut nearby=NearbyTiles::new(128).unwrap();
+        coverage.around(initial,380.,&mut nearby).unwrap();
+        let mut tiles=nearby.entries().iter().map(|(_,t)|*t).collect::<Vec<_>>();
+        assert_eq!(tiles.len(),15);
+        let input=|tile:TileId|{
+            let raw=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();
+            Input::prepare_metadata(&index,tile,&raw,&||false).unwrap()
+        };
+        coverage.around(at,330.,&mut nearby).unwrap();
+        let selection=nearby.entries().iter().map(|(_,t)|*t).collect::<Vec<_>>();
+        for tile in &selection {
+            for edge in input(*tile).drive {
+                let p=*edge.pts.last().unwrap();
+                coverage.around(p,30.,&mut nearby).unwrap();
+                for (_,tile) in nearby.entries(){if !tiles.contains(tile){tiles.push(*tile);}}
+            }
+        }
+        assert_eq!((tiles.len(),tiles[22],tiles[23]),(24,TileId(53,63),TileId(49,59)));
+        coverage.around(at,500.,&mut nearby).unwrap();
+        for (_,tile) in nearby.entries(){if !tiles.contains(tile){tiles.push(*tile);}}
+        let budget=GraphBudget::new(Default::default());
+        let mut drive=DriveGraph::with_budget(budget.clone());
+        let mut walk=WalkGraph::with_budget(budget.clone());
+        let mut crowd=Crowd::new(&walk,Limits{people:2416,..Default::default()}).unwrap();
+        let mut rows=Vec::new();
+        let mut baseline=None;let mut peak_delta=0usize;
+        // A 64-bit producer replay bounds these extra allocations conservatively
+        // for the observed 32-bit baseline. No substitute actor/controller is
+        // constructed and no production budget/roster is altered.
+        for (i,tile) in tiles.iter().enumerate(){
+            let data=input(*tile);
+            rows.push((*tile,drive.add_batch(data.drive).unwrap(),walk.add_batch(data.walk).unwrap()));
+            if i==22 {
+                let usage=budget.usage();
+                assert_eq!((usage.edges,usage.points,usage.references),(2605,16776,2855));
+                // Other already-admitted owners retain the remaining5420
+                // point credits in the actual22196-point Source receipt.
+                assert_eq!(22_196-usage.points,5420);
+                baseline=Some(usage.bytes);
+            }
+            if let Some(base)=baseline {
+                // Exact existing sync_graph replacement expression: segments
+                // are 24B on both targets (asserted by Core's owner layout).
+                let count=walk.edges().iter().map(|e|e.path().pts().len()-1).sum::<usize>();
+                let replacement=count*24+std::mem::size_of_val(walk.edges())+walk.edges().len()*8+256;
+                peak_delta=peak_delta.max(budget.usage().bytes+replacement-base);
+            }
+            crowd.sync_graph(&walk).unwrap();
+        }
+        let base=baseline.unwrap();
+        // Source's sampler retains occurrence order and duplicates, rather than
+        // substituting the graph's unique-edge list.
+        let occurrences=selection.iter().flat_map(|t|rows.iter().find(|r|r.0==*t).unwrap().2.edges().iter().cloned()).collect::<Vec<_>>();
+        let sampler=sop_core::crowd::population::Sampler::new(&walk,&occurrences,|e|Ok(e.path().length())).unwrap();
+        peak_delta=peak_delta.max(budget.usage().bytes-base);
+        drop(sampler);
+        struct Near<'a>{coverage:&'a Coverage,rows:&'a [(TileId,sop_core::network::DriveBatch,sop_core::network::WalkBatch)]}
+        impl sop_core::police::Nearby for Near<'_>{
+            fn learned_drive(&mut self,at:[f64;2],radius:f64,visit:&mut dyn FnMut(&std::sync::Arc<sop_core::network::DriveEdge>))->Result<bool,sop_core::network::NetworkError>{
+                let mut near=NearbyTiles::new(128).unwrap();self.coverage.around(at,radius,&mut near).unwrap();
+                let mut ready=true;
+                for (_,tile) in near.entries(){if let Some(row)=self.rows.iter().find(|r|r.0==*tile){for edge in row.1.edges(){visit(edge);}}else{ready=false;}}
+                Ok(ready)
+            }
+            fn drive(&mut self,at:[f64;2],radius:f64,visit:&mut dyn FnMut(&std::sync::Arc<sop_core::network::DriveEdge>))->Result<(),sop_core::network::NetworkError>{
+                if self.learned_drive(at,radius,visit)?{Ok(())}else{Err(sop_core::network::NetworkError::Invalid("actual missing Source road"))}
+            }
+            fn walk(&mut self,at:[f64;2],radius:f64,visit:&mut dyn FnMut(&std::sync::Arc<sop_core::network::WalkEdge>))->Result<(),sop_core::network::NetworkError>{
+                let mut near=NearbyTiles::new(128).unwrap();self.coverage.around(at,radius,&mut near).unwrap();
+                for (_,tile) in near.entries(){let row=self.rows.iter().find(|r|r.0==*tile).ok_or(sop_core::network::NetworkError::Invalid("actual missing Source walk"))?;for edge in row.2.edges(){visit(edge);}}
+                Ok(())
+            }
+        }
+        let network_quote=sop_core::police::Network::preparation_bytes(&drive,&walk).unwrap();
+        peak_delta=peak_delta.max(budget.usage().bytes+network_quote-base);
+        let network=sop_core::police::Network::refresh(None,&drive,&walk,&mut Near{coverage:&coverage,rows:&rows}).unwrap();
+        peak_delta=peak_delta.max(budget.usage().bytes-base);
+        let cache=crate::streaming::Cache::<()>::new(crate::streaming::Budget{cpu_bytes:768*1024*1024,..Default::default()}).unwrap();
+        let resident=cache.reserve_temporary_cpu(523_714_984).unwrap();
+        let current=cache.reserve_temporary_cpu(2_941_056).unwrap();
+        let candidate=cache.reserve_temporary_cpu(2_941_056).unwrap();
+        let cold=cache.reserve_temporary_cpu(176*1024*1024).unwrap();
+        let raw=std::fs::read(root.join("buses.json")).unwrap();
+        let dom=crate::bus_service::Prepared::preparation_bound(&raw).unwrap()+raw.capacity();
+        let mut staging=crate::bus_service::Preparation::new(&cache,cache.reserve_temporary_cpu(dom).unwrap()).unwrap();
+        let service=crate::bus_service::Prepared::prepare_source(index.clone(),drive.identity(),&budget,&raw,&||false,&mut staging).unwrap();
+        assert_eq!(service.lines.len(),602);
+        let lanes=selection.iter().flat_map(|t|rows.iter().find(|r|r.0==*t).unwrap().1.edges().iter().cloned()).collect::<Vec<_>>();
+        // All three initial Source Runs have the same fixed4096-edge plan
+        // invoice, regardless of which genuine line the later draw selects.
+        let runs=service.lines.iter().take(3).map(|line|sop_core::buses::Run::new(line.clone(),0.,&budget).unwrap()).collect::<Vec<_>>();
+        let starts=sop_core::buses::Starts::prepare(&drive,&service.lines,&lanes).unwrap();
+        // Existing traffic::bus factory's three8192B CityVehicle allocations.
+        // This is its admission invoice, not synthetic bodies or Source draws.
+        let births=budget.reserve_memory(3*8192).unwrap();
+        peak_delta=peak_delta.max(budget.usage().bytes-base);
+        // The browser also owns one Row/Arc/BTree receipt per new tile. Bound
+        // its exact field types with independent worst-case alignment gaps;
+        // Native pointer widths conservatively cover the32-bit Web receipt.
+        use std::mem::{align_of,size_of};
+        let fields=[size_of::<usize>(),32,size_of::<sop_core::network::DriveBatch>(),size_of::<sop_core::network::WalkBatch>(),size_of::<Option<crate::built_up::Receipt>>(),size_of::<sop_core::network::GraphMemory>()];
+        let alignments=[align_of::<usize>(),1,align_of::<sop_core::network::DriveBatch>(),align_of::<sop_core::network::WalkBatch>(),align_of::<Option<crate::built_up::Receipt>>(),align_of::<sop_core::network::GraphMemory>()];
+        let row=fields.iter().sum::<usize>()+fields.len()*(alignments.into_iter().max().unwrap()-1)
+            +2*size_of::<usize>()+128+11*(size_of::<TileId>()+size_of::<std::sync::Arc<usize>>())+12*size_of::<usize>();
+        let row_delta=(tiles.len()-23)*row;
+        peak_delta+=row_delta;
+        let dom_peak=cache.counts().cpu_bytes;
+        assert!(dom_peak<=768*1024*1024);
+        drop((births,starts,runs,lanes,service,staging));
+        assert_eq!(cache.counts().cpu_bytes,523_714_984+2*2_941_056+176*1024*1024);
+        // R179's authentic row23 receipt, before its failed index replacement.
+        // The old CycleView Graph invoice is measured by the Wasm compiler;
+        // the additional 8B loan field belongs to its new Cache invoice.
+        let old_view=2_941_048usize;
+        let observed=33_419_961usize;
+        // Actual target-Wasm cold Police invoices (compiler layout receipt):
+        // State+Storage26176, View47904, Local4328, Search+Routes92296,
+        // all2710 signal definitions/4016 heads980352. No officer/controller
+        // birth is invented; later actual obligations keep their existing guard.
+        let police=26_176+47_904+4328+92_296+980_352;
+        assert!(observed+peak_delta+police-old_view<32*1024*1024,"full cold Graph: baseline={observed}, delta={peak_delta}, Police={police}, view={old_view}");
+        assert_eq!(cache.counts().cpu_bytes,523_714_984+2*(old_view+8)+176*1024*1024);
+        drop(candidate);assert!(cache.owns_temporary_cpu(&current));
+        drop((cold,current,resident,network,crowd,occurrences,rows,drive,walk));
+        assert_eq!(budget.usage().bytes,0);assert_eq!(cache.counts().cpu_bytes,0);
+        eprintln!("actual Praha cold bus row23→24 +500m rows{} index/scatter/Network/selection/3Run+birth delta peak={peak_delta} (new Row receipts {row_delta}); observed Graph={observed}; moved picture={old_view}; Police={police}; Graph after peak={}; Cache current+candidate+Ground={} remaining={}; DOM={dom} peak={dom_peak}",tiles.len(),observed+peak_delta+police-old_view,523_714_984+2*(old_view+8)+176*1024*1024,768*1024*1024-(523_714_984+2*(old_view+8)+176*1024*1024));
+    }
+    #[test]
     fn metadata_absence_identity_limits_and_cancellation_are_not_empty_receipts() {
         let index=MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[10,10],"origin":[0,0],"tile":10,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":10}}"#).unwrap();
         for raw in [

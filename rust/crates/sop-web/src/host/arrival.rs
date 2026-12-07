@@ -15,7 +15,7 @@ impl WebGame{
         let mut city=old.candidate(&source.cache,&source.index,&source.coverage,epoch)?;
         old.roads.seed_candidate(&source.index,&mut city.roads)?;
         let traffic=self.traffic_assets.as_ref().context("Source arrival actual traffic bank")?;
-        city.view=Some(Box::new(traffic.view(&self.mvp,&city.graph)?));
+        city.view=Some(Box::new(traffic.view(&self.mvp,&source.cache)?));
         // Immutable definitions already belong to this exact map and shared
         // Graph budget. Time/query caches remain in each Traffic consumer.
         let signals=old.runtime.traffic.police_signal_source().context("actual published signal definitions")?;
