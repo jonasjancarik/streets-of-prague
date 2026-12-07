@@ -506,7 +506,7 @@ impl App {
             let map=Arc::clone(stream.index());
             if let Some(fx)=&mut stream.light_fx { fx.rebind(&map,p.old,p.next)?; }
         }
-        self.parking.cancel_candidate();
+        self.parking.cancel_candidate(self.streaming.as_mut());
         self.scene_stop.picture = Some(p);
         Ok(())
     }

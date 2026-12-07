@@ -242,3 +242,37 @@ pass against exact immutable r104 artifacts/r103b dependency edges, with
 123,805,957 bytes of isolated outputs. No Cargo, codegen, link or GPU run was
 performed here. Runtime execution and next actual first-step/selected-union
 acceptance remain combined Root work.
+
+## R173 private constructor Source lifetime
+
+R173 frozenf79409a7/source75d08678 clears the former1539-step post-plan refusal
+and reaches3124steps/52.0667s. It ends on the unchanged600s whole-scenario guard,
+not a demonstrated90s permanent readiness failure. The last cold cohort has an
+active52_63 worker at serial852. Its old CPU-credit label was stale: resume had
+cleared the credit wait and installed pending work without updating the label.
+The diagnostic now distinguishes pending work, real waiting kind and needed
+extra bytes; it grants no new admission right.
+
+Previously the selected parking home lost its existing Source demand as soon as
+the worker launched. Async reads, MoreCredit and publication still require that
+exact ticket. A multi-home cohort also needs completed earlier recipes. The new
+bounded49-ticket adjunct copies only authenticated Cohort.tickets and prepays
+its exact1176B x64 inline bank in Native Streaming CPU_ADMISSION_BYTES before
+construction. Validation finishes before the bank changes; no candidate array,
+World copy, actor/ID/RNG/solver or new resource manager is created.
+
+All private cohort homes remain CPU-only demand through read/credit retry and
+actual registry publication. The selected wire dependency remains separate.
+Neither main/GPU interest nor shape/item/CPU/GPU limits change. Actual cancel,
+map/epoch replacement, required-World yield and successful publication clear the
+claims. Escaped workers keep their existing payload/credit until completion; stale
+serial/epoch/ticket callbacks cannot install a result. Legitimate Source input
+retirement still refuses rather than retargeting the recipe.
+
+The local focused check uses authentic Újezd2_1/2_2 Worlds and the actual claim
+setter/parking Key to prove multi-home CPU retention, generation/serial/epoch
+refusal and escaped-loan refund. The full Native Work/Cohort MoreCredit, resume,
+cancel and obsolete-completion case is in the existing worker invoice target for
+the Root combined unit gate. It is not a producer/RNG/physics replay. Ordinary
+parked/pavement publication and whole-route closure still require the next frozen
+candidate. No practical speed or FPS improvement is claimed from the R173 data.

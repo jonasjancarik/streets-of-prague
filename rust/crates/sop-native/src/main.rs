@@ -2062,7 +2062,7 @@ impl App {
         self.cold_startup = None;
         self.restore_placed = None;
         self.menu_candidate = None;
-        self.source_crowd.cancel_unpublished();self.parking.cancel_candidate();
+        self.source_crowd.cancel_unpublished();self.parking.cancel_candidate(self.streaming.as_mut());
         self.menu_loading = false;
         self.pause_menu.report(match kind {
             saves::load::Kind::NoSave => Notice::NoSave,
@@ -2532,7 +2532,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
-        if let Some(ids)=&self.city_ids{self.parking.publish(epoch,ids)?;}self.street_lamps.parking_live_epoch(epoch);
+        if let Some(ids)=&self.city_ids{self.parking.publish(epoch,ids,self.streaming.as_mut())?;}self.street_lamps.parking_live_epoch(epoch);
         self.source_crowd.publish_support(epoch)?;
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
