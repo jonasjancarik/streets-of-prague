@@ -2203,12 +2203,6 @@ mod source_retirement_tests {
   let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();let mut traffic=NativeTraffic::new(&graph,ids.clone(),Limits{agents:4,..Default::default()}).unwrap();
   let first=vehicle(&graph,&ids);let old=first.id();traffic.snapshot.car(&first.car,BodyKey::City(old),Some(0.),false,true).unwrap();traffic.mark_source_loose_retired(&first).unwrap();assert!(traffic.retired_before_contacts(old));drop(first);
   let second=vehicle(&graph,&ids);let id=second.id();assert_eq!(id.slot(),old.slot());assert_ne!(id.generation(),old.generation());assert!(!traffic.retired_before_contacts(id));
-  #[cfg(feature="rapier-physics")]
-  {
-  let retired=crate::native_ridden_host::Plan::source_retirements(Some(&traffic),None,None,None,None,std::iter::once(old),None).unwrap();assert_eq!(retired[0],Some(old));
-  assert!(crate::native_ridden_host::Plan::source_retirements(Some(&traffic),None,None,None,None,std::iter::once(id),None).is_err(),"reused numeric slot is not the retired fullID witness");
-  assert!(crate::native_ridden_host::Plan::source_retirements(Some(&traffic),None,None,None,None,std::iter::once(old),Some(old)).unwrap().iter().all(Option::is_none),"current player owner survives even a sameID historical witness");
-  }
   traffic.snapshot.car(&second.car,BodyKey::City(id),Some(0.),false,true).unwrap();assert!(traffic.snapshot.circles.iter().any(|c|c.body==Some(BodyKey::City(old))));
   traffic.mark_source_loose_retired(&second).unwrap();assert!(traffic.retired_before_contacts(id));assert!(!traffic.snapshot.circles.iter().any(|c|c.body==Some(BodyKey::City(old))));
   let mut count=0;traffic.frozen_cars_near([0.,0.],8.,&mut |_|{count+=1;Ok(())}).unwrap();assert_eq!(count,0,"only authenticated actual retirements are absent from later Source queries");

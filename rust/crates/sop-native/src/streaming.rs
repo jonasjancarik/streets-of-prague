@@ -906,7 +906,7 @@ impl Streaming {
             #[cfg(feature="rapier-physics")]
             p.retire_unused()?;
             if self.source_retirement_ready {self.update_r1_upgrade(p,renderer,&mut bytes_left,eye)?;}
-            else {self.upgrades.wait=Some("Source parked semantic retirement acknowledgement");}
+            else {self.upgrades.hold_source_retirement();}
         }
         // A completed final source/cook changes CPU priority at this SAME
         // boundary. Physics mode or a renderer hold cannot retain idle credit.
