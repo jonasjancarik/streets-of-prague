@@ -227,7 +227,13 @@ impl Renderer {
 
 /// New map attachments only. Current lighting/cloud/atlas textures never escape
 /// to the worker; final bindings are built from the checked live owners.
-pub(crate) struct RawMaps {pub previous:Quality,pub wanted:Quality,pub sun:Option<wgpu::Texture>,pub lamps:Option<[wgpu::Texture;4]>,pub close:Option<wgpu::Texture>}
+pub(crate) struct RawMaps {
+    #[cfg(not(target_arch="wasm32"))]
+    pub previous:Quality,
+    #[cfg(not(target_arch="wasm32"))]
+    pub wanted:Quality,
+    pub sun:Option<wgpu::Texture>,pub lamps:Option<[wgpu::Texture;4]>,pub close:Option<wgpu::Texture>
+}
 impl RawMaps {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn allocated_bytes(&self)->u64{
@@ -284,7 +290,7 @@ impl RawMaps {
             })
         });
         let close_texture=if close_allocated!=(q.lamp_level>=3){Some(crate::source_scene::lamp_posed::Maps::prepare_texture_device(device,q.lamp_level>=3,close_available)?)}else{None};
-        Ok(Self{previous,wanted:q,sun,lamps,close:close_texture})
+        Ok(Self{#[cfg(not(target_arch="wasm32"))]previous,#[cfg(not(target_arch="wasm32"))]wanted:q,sun,lamps,close:close_texture})
     }
 }
 

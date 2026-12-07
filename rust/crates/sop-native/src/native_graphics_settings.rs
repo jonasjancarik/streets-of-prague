@@ -60,6 +60,7 @@ impl Default for State {
     }
 }
 impl State {
+    pub(super) fn defer_resize_for_auto(&mut self)->bool{self.automatic.cancel_for_resize()}
     pub(super) fn automatic_notice(&mut self,lang:sop_app::persistence::preferences::Lang)->Option<&'static str>{self.automatic.notice(lang)}
     pub(super) fn manual_display(&self)->Option<&sop_render::source_scene::RetainedSourceDisplay>{self.manual.request.as_ref().map(|r|&r.display)}
     /// Immutable Source controls for the connected consumers. Unsupported

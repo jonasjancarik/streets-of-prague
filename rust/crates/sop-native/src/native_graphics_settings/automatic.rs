@@ -47,6 +47,7 @@ impl State {
         ][i]})
     }
     fn cancel(&mut self){if let Some(r)=&mut self.request{r.cancel=true;}self.desired=None;self.admitted=None;}
+    pub(super) fn cancel_for_resize(&mut self)->bool{if self.pending(){self.cancel();self.resize=true;true}else{false}}
 }
 impl App {
     /// A suspended/retired actual device cannot leave borrowed current images
@@ -56,7 +57,7 @@ impl App {
     pub(crate) fn auto_quality_pending(&self)->bool{self.graphics_settings.automatic.pending()}
     pub(crate) fn auto_quality_target(&self)->Option<Effective>{self.graphics_settings.automatic.target()}
     pub(crate) fn cancel_auto_quality_for_resize_or_manual(&mut self)->bool{self.auto_quality_cancel_for_resize()||self.cancel_manual_quality_for_resize()}
-    pub(crate) fn auto_quality_cancel_for_resize(&mut self)->bool{if self.auto_quality_pending(){self.graphics_settings.automatic.cancel();self.graphics_settings.automatic.resize=true;true}else{false}}
+    pub(crate) fn auto_quality_cancel_for_resize(&mut self)->bool{self.graphics_settings.defer_resize_for_auto()}
     pub(crate) fn defer_auto_map(&mut self,event:crate::Event)->Option<crate::Event>{
         if self.auto_quality_pending()&&matches!(event,crate::Event::LoadedMvp(..)){
             self.graphics_settings.automatic.cancel();assert!(self.graphics_settings.automatic.deferred.is_none(),"one actual map publication");

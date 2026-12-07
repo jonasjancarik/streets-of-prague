@@ -133,9 +133,11 @@ pub(crate) struct AaDepth {
 }
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) const AA_CPU_BYTES:usize=std::mem::size_of::<AaDepth>()+crate::antialiasing::RECIPE_ALLOCATION_BYTES+4*(WGSL.len()+crate::street_lamps::WGSL.len()+256)+4*std::mem::size_of::<String>()+8*std::mem::size_of::<wgpu::BindGroupLayoutEntry>();
-#[cfg(not(target_arch="wasm32"))]
 impl Ready{
     pub(crate) fn depth_layout_snapshot(&self)->wgpu::BindGroupLayout{self.depth_layout.clone()}
+}
+#[cfg(not(target_arch="wasm32"))]
+impl Ready{
     pub(crate) fn aa_key(&self)->wgpu::RenderPipeline{self.pipeline.raw_clone()}
     pub(crate) fn prepare_quality_depth(&self,r:&Renderer,samples:u32,soft:bool)->Result<AaDepth>{
         DepthPreparation::new(self,r)?.prepare(samples,soft)

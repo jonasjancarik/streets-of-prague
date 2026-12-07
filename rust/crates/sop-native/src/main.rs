@@ -10525,7 +10525,7 @@ impl ApplicationHandler<Event> for App {
             }
             WindowEvent::Resized(size) => {
                 if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if size.width==0||size.height==0{native_auto_metrics::Blocked::Minimized}else{native_auto_metrics::Blocked::Loading});}
-                if self.cancel_manual_quality_for_resize(){return;}
+                if self.cancel_auto_quality_for_resize_or_manual(){return;}
                 let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
                     if let Err(error) = gpu.resize(size, &self.runtime,self.streaming.as_ref().map(|s|&s.cache),self.window.as_ref().map_or(1.,|w|w.scale_factor())) {
@@ -11168,6 +11168,7 @@ impl ApplicationHandler<Event> for App {
                         self.counter_frames += 1;
                     }
                     wgpu::CurrentSurfaceTexture::Outdated => {
+                        if self.graphics_settings.defer_resize_for_auto(){return;}
                         if let Err(error) = gpu.resize(size, &self.runtime,self.streaming.as_ref().map(|s|&s.cache),self.window.as_ref().map_or(1.,|w|w.scale_factor())) {
                             self.graphics_settings.refuse(sop_app::settings::Row::Sharpness,&error);
                             tracing::warn!(%error,"outdated resize pending; previous complete Source target retained");
