@@ -1607,7 +1607,7 @@ impl State {
             ("police_wrappers",self.traffic.as_ref().map_or(0,|t|t.wanted.wrapper_cpu_bytes())),
             ("police_air_picture",self.police_air_cpu.as_ref().map_or(0,TemporaryCpu::bytes)),
             ("traffic_graph",self.traffic.as_ref().map_or(0,|t|t.graph_bytes())),
-            ("source_metro",self.metro.as_ref().map_or(0,|m|m.bytes())),("scheduled_bus_cache",self.bus_cpu_bytes()),
+            ("source_metro",self.metro.as_ref().map_or(0,|m|m.bytes()+m.extra_graph_bytes(self.traffic.as_ref().map(|c|&c.graph)))),("scheduled_bus_cache",self.bus_cpu_bytes()),
             ("source_footfall",self.density.as_ref().map_or(0,footfall::Prepared::bytes)),
             ("arrival_candidate",self.arrival.as_ref().map_or(0,|a|a.cpu_bytes())+self.arrival_request.as_ref().map_or(0,|r|r.loan.bytes())),
             ("imported_scene_inputs",self.arrival_credit.as_ref().map_or(0,TemporaryCpu::bytes)),

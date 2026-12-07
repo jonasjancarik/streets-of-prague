@@ -26,6 +26,6 @@ impl Request{
 }
 impl Candidate{
     pub fn epoch(&self)->u64{self.city.epoch}
-    pub fn cpu_bytes(&self)->usize{self.request.loan.bytes()+self.city.bytes()+self.city.buses.as_ref().map_or(0,|b|b.private_cpu_bytes())+self.city.wanted.wrapper_cpu_bytes()+self.grounds.bytes()+self.owner.as_ref().or_else(||self.physics.as_ref().and_then(|p|p.owner.as_ref())).map_or(0,|o|o.cpu_bytes())+self.physics.as_ref().map_or(0,|p|p.cpu_reservation())}
+    pub fn cpu_bytes(&self)->usize{self.request.loan.bytes()+self.city.bytes()+self.city.graph_bytes()+self.city.buses.as_ref().map_or(0,|b|b.private_cpu_bytes())+self.city.wanted.wrapper_cpu_bytes()+self.grounds.bytes()+self.owner.as_ref().or_else(||self.physics.as_ref().and_then(|p|p.owner.as_ref())).map_or(0,|o|o.cpu_bytes())+self.physics.as_ref().map_or(0,|p|p.cpu_reservation())}
     pub fn status(&self)->serde_json::Value{serde_json::json!({"epoch":self.epoch(),"previous_epoch":self.previous_epoch,"ready":self.ready,"cpu_bytes":self.cpu_bytes(),"city":self.city.status(),"grounds":self.grounds.status(),"scene_prepared":self.physics.is_some()})}
 }

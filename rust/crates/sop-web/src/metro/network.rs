@@ -93,6 +93,8 @@ impl Prepared{
         let header=graph.budget().reserve_memory(size_of::<Self>()+2*size_of::<usize>())?;
         Ok(Arc::new(Self{catalogue:self.catalogue.clone(),footfall,network:self.network.clone(),geometry:self.geometry.clone(),assets:self.assets.clone(),header,graph_credit}))
     }
+    pub(super) fn extra_graph_bytes(&self,current:Option<&GraphBudget>)->usize{if current.is_some_and(|b|self.network.budget().same_owner(b)){0}else{self.graph_credit.bytes()}}
+    pub(super) fn shares_graph_credit(&self,other:&Self)->bool{Arc::ptr_eq(&self.graph_credit,&other.graph_credit)}
     pub fn same_cache(&self,cache:&Cache<PreparedTile>)->bool{cache.owns_temporary_cpu(&self.graph_credit)}
     pub fn retained_bytes(&self)->usize{self.header.bytes()+self.assets.bytes()+self.footfall.bytes+self.network.retained_bytes()+self.geometry.retained_bytes()}
 }

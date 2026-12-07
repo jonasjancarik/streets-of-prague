@@ -400,6 +400,7 @@ impl Roads {
 
 }
 
+#[path="roads/police_navigation.rs"]
 mod police_navigation;
 pub use police_navigation::KnownRoads;
 
@@ -431,12 +432,12 @@ fn metadata_edge_bytes(e:&sop_core::network::RawStreetEdge)->Result<usize>{
 #[cfg(test)]
 mod local_tests {
     use super::*;
-    fn map()->Arc<MapIndex>{Arc::new(MapIndex::decode(include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"),"/../../../public/data/praha_now/index.json"))).unwrap())}
+    fn map()->Arc<MapIndex>{let root=std::env::var_os("SOP_NATIVE_DATA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap())}
     fn edge(id:&str)->sop_core::network::RawStreetEdge{serde_json::from_value(serde_json::json!({"id":id,"u":"u","v":"v","hw":"residential","pts":[[0,0],[12,0]],"width":6})).unwrap()}
     fn metadata(map:&Arc<MapIndex>,tile:TileId,ids:&[&str])->Metadata{Metadata{map:Arc::downgrade(map),tile,digest:[tile.0 as u8;32],input:Input{drive:ids.iter().map(|id|edge(id)).collect(),walk:ids.iter().map(|id|edge(id)).collect()},built_up:None}}
     #[test]
     fn praha_local_receipts_pin_real_leases_and_replay_surviving_global_order(){
-        let map=map();let graph=GraphBudget::new(sop_core::network::GraphLimits{bytes:crate::traffic::GRAPH_BYTES,..Default::default()});let mut roads=Roads::new(&map,&graph).unwrap();
+        let map=map();let graph=GraphBudget::new(sop_core::network::GraphLimits{bytes:32*1024*1024,..Default::default()});let mut roads=Roads::new(&map,&graph).unwrap();
         let tiles:Vec<_>=map.tile_ids().take(3).collect();
         roads.set_domain(tiles.iter().copied()).unwrap();
         roads.install(&map,metadata(&map,tiles[0],&["shared","gone"])).unwrap();
@@ -445,12 +446,12 @@ mod local_tests {
         roads.set_domain([tiles[1]].into_iter()).unwrap();roads.retire_unborrowed().unwrap();assert_eq!(roads.ready_tiles(),2);
         drop(held);roads.retire_unborrowed().unwrap();assert_eq!(roads.ready_tiles(),1);
         assert_eq!(roads.drive.edges().iter().map(|e|e.raw().id.as_str()).collect::<Vec<_>>(),["shared","later"]);
-        let mut candidate=Roads::new(&map,&graph).unwrap();roads.seed_candidate(&map,&mut candidate).unwrap();
+        let candidate_graph=GraphBudget::new(sop_core::network::GraphLimits{bytes:32*1024*1024,..Default::default()});let mut candidate=Roads::new(&map,&candidate_graph).unwrap();roads.seed_candidate(&map,&mut candidate).unwrap();
         assert_eq!(candidate.drive.edges().iter().map(|e|e.raw().id.as_str()).collect::<Vec<_>>(),["shared","later"]);
         let foreign=map.clone();assert!(candidate.startup_scope_ready(&foreign,&[tiles[1]]).unwrap());
         let foreign=Arc::new((*map).clone());assert!(candidate.startup_scope_ready(&foreign,&[tiles[1]]).is_err());
         let before=roads.revision();roads.install(&map,metadata(&map,tiles[2],&["third"])).unwrap();assert!(roads.revision()>before);
-        assert!(roads.drive.budget().same_owner(candidate.drive.budget()));
+        assert!(!roads.drive.budget().same_owner(candidate.drive.budget()));
     }
 }
 

@@ -16,11 +16,13 @@ impl WebGame{
         old.roads.seed_candidate(&source.index,&mut city.roads)?;
         let traffic=self.traffic_assets.as_ref().context("Source arrival actual traffic bank")?;
         city.view=Some(Box::new(traffic.view(&self.mvp,&source.cache)?));
-        // Immutable definitions already belong to this exact map and shared
-        // Graph budget. Time/query caches remain in each Traffic consumer.
-        let signals=old.runtime.traffic.police_signal_source().context("actual published signal definitions")?;
-        ensure!(signals.owns(&source.index)&&signals.uses_budget(&city.graph)&&signals.source_hash()==sop_world::asset_hash::sha256(&traffic.signals),"candidate signal definition map/budget/source identity");
-        city.runtime.traffic.install_signals(signals.clone(),&source.index)?;
+        // Definitions retain the old Graph owner. The new mutable City has a
+        // distinct paid budget, so decode its exact authenticated source once.
+        let signal_bound=sop_world::signals::Source::preparation_bound(&traffic.signals)?;
+        let signal_cold=source.cache.reserve_temporary_cpu(signal_bound+std::mem::size_of::<sop_world::signals::Source>()+2*std::mem::size_of::<usize>()).context("candidate signal decode cold prepayment")?;
+        let signals=std::sync::Arc::new(sop_world::signals::Source::decode(source.index.clone(),&traffic.signals,&city.graph)?);
+        ensure!(signals.preparation_bytes()<=signal_bound,"candidate signal decode prepaid bound");
+        city.runtime.traffic.install_signals(signals,&source.index)?;drop(signal_cold);
         let data=session.baseline.as_ref().context("Source arrival imported document")?;
         city.wanted=crate::police::Law::cold(&city.graph,data.field_value(&["heat"])?.and_then(|v|v.as_f64()).context("Source arrival heat")?)?;
         city.stock.saved();
