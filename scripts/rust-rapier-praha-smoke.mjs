@@ -175,7 +175,7 @@ export async function main(argv,scenario=null){
   // Semantic refusals are not pending IO: surface them on a held step too.
   // Keep the generic fixed stepper's real ground/preparation retry policy.
   const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true,briefWhenWaiting}),step=fixed.step;
-  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach});}
+  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
       let expected=sceneHomes.get(s.physics.epoch);
@@ -211,9 +211,9 @@ export async function main(argv,scenario=null){
     for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;child.kill();}else a.log+=b;});a.timer=setTimeout(()=>child.kill(),600000);
     const until=Date.now()+20000;while(Date.now()<until&&!a.confirmed){assert(!a.exited,a.log);a.confirmed=confirmsPort(a.log,port);if(!a.confirmed)await sleep(30);}assert(a.confirmed,'owned JSON port not confirmed');return ready('source-ready');
   }
-  function recordWalkRoute(way){const raw=JSON.stringify(way),i=walkDirections.length,bytes=Buffer.byteLength(raw);assert(i<4096&&bytes<=2*1024*1024);
-    const file=i<4?'western-walk-directions-'+i+'.json':null;if(file)writeFileSync(join(out,file),raw,{flag:'wx'});
-    const r={index:i,file,stored:file!==null,bytes,sha256:hash(raw),state:way.state,revision:way.revision,gap:way.gap,length:way.length,start_access:way.start_access,start_gap:way.start_gap};walkDirections.push(r);return r;}
+  function recordWalkRoute(way,kind='walk'){assert(['walk','drive'].includes(kind));const raw=JSON.stringify(way),i=walkDirections.length,bytes=Buffer.byteLength(raw);assert(i<4096&&bytes<=2*1024*1024);
+    const file=i<4?'western-'+kind+'-directions-'+i+'.json':null;if(file)writeFileSync(join(out,file),raw,{flag:'wx'});
+    const r={index:i,kind,file,stored:file!==null,bytes,sha256:hash(raw),state:way.state,revision:way.revision,gap:way.gap,length:way.length,start_access:way.start_access,start_gap:way.start_gap};walkDirections.push(r);return r;}
   async function stop(){const a=active;await call({op:'shutdown'});await Promise.race([a.done,sleep(15000)]);assert(a.exited&&a.exit?.code===0,a.log);assert(!/panicked|uncaptured GPU error/i.test(a.log));a.cleanup={exited:true,exit:a.exit};clearTimeout(a.timer);active=null;}
   async function shot(label,view){if(last.controls_help?.open)assert.equal(last.game.view,view,'help capture must retain its actual view');else await call({op:'view',view});await step({handbrake:last.game.driving},24);
     // Streaming may retire an optional page after the last fixed step and
@@ -300,7 +300,7 @@ export async function main(argv,scenario=null){
       if(canopyCheck){result.canopy_quality=await checkCanopyQuality({call,shot,profile});s=await call({op:'status'});}
       mark('saved-foot-resume-checked',s);await stop();passed=true;
     }else{
-    if(!scenario?.ownedSeed){s=await walkTo(nearestFrontDoor(s),'walk-to-real-hatch');s=await board();}if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'car'));result=await (scenario?.observe??observe)({call,step,shot,mark,ready,data,index,parkingTurn,inspectBins,walkTo,turnTo,recordWalkRoute,saved,menuReload,profile,source,facadeProof,neighborObserver:source.western?context=>observeWestern({...context,source,recordWalkRoute}):null});if(helpCheck)result.controls_help=helpPictures;await stop();
+    if(!scenario?.ownedSeed){s=await walkTo(nearestFrontDoor(s),'walk-to-real-hatch');s=await board();}if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'car'));result=await (scenario?.observe??observe)({call,step,shot,mark,ready,data,index,parkingTurn,inspectBins,walkTo,turnTo,recordWalkRoute,recordRoute:way=>recordWalkRoute(way,'drive'),saved,menuReload,profile,source,facadeProof,neighborObserver:source.western?context=>observeWestern({...context,source,recordWalkRoute}):null});if(helpCheck)result.controls_help=helpPictures;await stop();
     const savedSnapshot=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,savedSnapshot.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
     }
   }catch(e){error=e;

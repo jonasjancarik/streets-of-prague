@@ -341,3 +341,53 @@ boundaries), and existing-script CPU precondition/negative/first-step-departure
 callback checks. These establish policy/observation contracts, not actual
 route clearance or successful natural movement. The qualified ordinary Native
 candidate must still supply those runtime proofs; no performance gain is claimed.
+
+
+## R174b parked-road egress setup
+
+The separate parked lifecycle attempt `1796622058850-26428` ends on its unchanged
+600s whole guard at 3,144 steps / 52.4s. The final parking cold/wait and held
+consumer are clear. A mid-run parking hold is not a permanent scheduler fault:
+its saved witness has one unlaunched home, ample CPU headroom, no outstanding
+required GPU and no active job/credit receipt proving a persistent conflict.
+The final upgrade also has no pending optional candidate or GPU-admission wait.
+No admission, cancellation or physics policy changes are justified by this run.
+Of 5,956 requests, 2,804 preparation replies consumed 201,377ms client time; the
+single mid-run witness cannot attribute all cumulative preparation time to parking.
+
+The controlled Sedan3480 remains in a solved contact with Pickup3479. Their
+initial Source dimensions place the pickup 6m ahead, leaving only 0.75m between
+bumpers. The real Original Hatch is behind: its initial rear gap is about1.845m,
+and the final projected gap is about1.206m. A4m reverse of this particular car
+must refuse. Parked-only and Traffic-only gap estimates omit that Original body.
+The old observer selected the first walk-accessible car and applied forward
+pursuit without checking this bay setup.
+
+The observer now qualifies actual active and logical candidates against exposed
+Source dimensions, including Original, Traffic, Police, Motion and logical cars.
+Unknown local physical/cycle shapes and an incomplete nearest-sixteen logical
+census refuse. The completeness bound includes the actual Source catalogue's
+maximum parked-body radius and the actual walker/car offset. Crowd/known officer
+positions are checked, and unlocated external people refuse. This conservative
+planar corridor is only test-driver feasibility, not another collision solver.
+The actual mapped-street orientation is read from the bounded, hashed Source tile;
+it is a direction hint, not a fabricated `CarWay` or a claim of static clearance.
+The real driving way is requested from the resulting actual occupied-car pose.
+
+Candidates facing the street with a clear front are preferred; otherwise a clear
+short reverse is allowed. A logical row may be approached by ordinary walking,
+but the existing post-walk finite same-ID body check remains mandatory before E.
+Reverse uses normal controls and actual finite physics, one step at a time, with
+repeated body clearance, unchanged authority/damage, bounded distance, braking
+and progress guards. A boxed-in car, changing corridor or unknown shape causes a
+prompt setup/obstruction failure rather than a600s push against another car.
+No car, clock, timer, collider, identity or RNG is changed by the observer.
+
+The initial actual road plan, selected Source input hash and bounded control/
+progress records use the existing direction recorder and trace marks. Ordinary
+road driving keeps its separate >10m assertion and full lifecycle/recovery/save
+checks. It reuses existing `cruiseStepCount` at maximum6 only on admitted straight
+controls away from a waypoint; turns, maneuvers and solved owned contacts stay at
+one step. All internal1/60 checks and the600s guard remain unchanged. CPU evidence
+and protocol tests do not qualify physical egress, visible behavior or speed;
+those require the next coherent qualified ordinary run.
