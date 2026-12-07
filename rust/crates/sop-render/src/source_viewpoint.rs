@@ -31,6 +31,14 @@ impl ViewOrigin {
         self.epoch = self.epoch.map(|_| epoch);
     }
 
+    /// Rebinding a genuinely relocated player starts at that player's new
+    /// Source origin. Same-position stops and device recreation retain follow.
+    pub fn rebind_player_epoch(&mut self,epoch:u32,before:[f64;2],after:[f64;2])->Result<()> {
+        ensure!(epoch>0&&before.into_iter().chain(after).all(f64::is_finite),"Source relocated view inputs");
+        if before!=after{*self=Self::default();}
+        self.rebind_epoch(epoch);Ok(())
+    }
+
     /// Existing accepted camera dt (zero while held), not Clock/Game elapsed.
     /// Source's initial height100, actor look lead, dt4 follow, independent
     /// overview-height spring, and genuine Photo target are explicit inputs.
@@ -146,4 +154,14 @@ mod tests {
         assert_eq!(held.radius.to_bits(), accepted.radius.to_bits());
         assert_eq!(held.box_xy, accepted.box_xy);
     }
+    #[test]
+    fn real_player_relocation_reinitializes_only_the_replaced_source_origin() {
+        let old=Actor{point:[-3913.10089437618,2053.5202318775378],velocity:[0.;2],height:112.4622357028481,lead:0.3};
+        let actor=Actor{point:[2.7,-184.],velocity:[0.;2],height:100.,lead:0.3};
+        let mut accepted=ViewOrigin::default();let before=accepted.update(2,old,1.,None,true,55.,1.5,0.1).unwrap();
+        let mut same=accepted;same.rebind_player_epoch(3,old.point,old.point).unwrap();let held=same.update(3,old,1.,None,true,55.,1.5,0.).unwrap();assert_eq!(before.point,held.point);assert_eq!(before.height,held.height);
+        accepted.rebind_player_epoch(3,old.point,actor.point).unwrap();let reset=accepted.update(3,actor,1.,None,true,55.,1.5,0.).unwrap();assert_eq!(reset.point,actor.point);assert_eq!(reset.height,100.);
+        let saved=accepted;assert!(accepted.rebind_player_epoch(4,[f64::NAN,0.],actor.point).is_err());assert_eq!(accepted.epoch(),saved.epoch());
+    }
+
 }

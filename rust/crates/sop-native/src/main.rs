@@ -2504,6 +2504,7 @@ impl App {
             .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
         let radio_data = prepared.data.clone();
         self.saves.install_restored_choice(prepared.data, car_key,prepared.constructor_choice)?;
+        let previous_lamp_point=native_street_lamps::player_point(&self.game);
         let retired = (
             std::mem::replace(&mut self.city_ids,ids),
             std::mem::replace(&mut self.game, prepared.game),
@@ -2544,7 +2545,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
-        if let Some(ids)=&self.city_ids{self.parking.publish(epoch,ids,self.streaming.as_mut())?;}self.street_lamps.parking_live_epoch(epoch);
+        if let Some(ids)=&self.city_ids{self.parking.publish(epoch,ids,self.streaming.as_mut())?;}self.street_lamps.parking_player_epoch(epoch,previous_lamp_point,&self.game)?;
         self.source_crowd.publish_support(epoch)?;
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
@@ -2612,7 +2613,7 @@ impl App {
         self.sync_audio_state();
         Ok(())
     }
-    fn reset_car_presentation(&mut self) -> Result<()> {
+    fn reset_car_presentation(&mut self,previous_lamp_point:[f64;2]) -> Result<()> {
         anyhow::ensure!(self.player_vehicle.current_present()&&!self.police.active(),"no current vehicle is available to reset");
         anyhow::ensure!(
             self.player_vehicle.city_id().is_none(),
@@ -2655,7 +2656,7 @@ impl App {
         self.tram_service.rebind(next_epoch);
         self.bus_service.rebind(next_epoch);
         self.funicular.epoch=next_epoch;self.ferries.epoch=next_epoch;self.stop_waiting.rebind(next_epoch);
-        self.scene_epoch = next_epoch;self.street_lamps.parking_live_epoch(next_epoch);
+        self.scene_epoch = next_epoch;self.street_lamps.parking_player_epoch(next_epoch,previous_lamp_point,&self.game)?;
         self.heavy_roads.rebind_presentation(next_epoch);self.medical.rebind_presentation(next_epoch)?;self.refuse.rebind_presentation(next_epoch)?;self.fire.rebind_presentation(next_epoch)?;self.city_continuation=None;self.contact_prefix=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
         {self.r2_prefix=None;}
@@ -9331,6 +9332,7 @@ impl App {
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let mut error = None;
         let mut camera_dt = 0.;
+        let previous_lamp_point=native_street_lamps::player_point(&self.game);
         let mut car_replaced = false;
         let mut audio_dt = None;
         match command {
@@ -9632,7 +9634,7 @@ impl App {
         if let Some(error) = error {
             return serde_json::json!({"error":error});
         }
-        if car_replaced && let Err(e) = self.reset_car_presentation() {
+        if car_replaced && let Err(e) = self.reset_car_presentation(previous_lamp_point) {
             return serde_json::json!({"error":format!("{e:#}")});
         }
         self.maybe_autosave();
@@ -9812,8 +9814,9 @@ impl ApplicationHandler<Event> for App {
                     self.reset_refuse_policy()?;self.commit_scene_stop()?;
                     let mvp = self.mvp.as_ref().context("resume model not ready")?;
                     let world = GroundView::new(&mvp.world, self.streaming.as_ref());
+                    let previous_lamp_point=native_street_lamps::player_point(&self.game);
                     let data = resume.apply(&mut self.game, &mut self.progress, foot, &world)?;
-                    self.reset_car_presentation()?;
+                    self.reset_car_presentation(previous_lamp_point)?;
                     self.police.reset_scene(police_heat);self.player_air=Default::default();
                     self.radio_remembered = if had_car {
                         remembered.map(|station| (self.car_key(), station, data.clone()))

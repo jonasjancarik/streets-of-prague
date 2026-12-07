@@ -535,8 +535,9 @@ impl App {
         self.stop_missions_for_scene()?;
         self.reset_refuse_policy()?;
         self.commit_scene_stop()?;
+        let previous_lamp_point=native_street_lamps::player_point(&self.game);
         self.game.reset();
-        self.reset_car_presentation()?;
+        self.reset_car_presentation(previous_lamp_point)?;
         self.scene_stop.pending_reset = false;
         Ok(true)
     }

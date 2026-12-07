@@ -397,6 +397,7 @@ impl State {
         self.generated.sync(&source.survey,source.lit.as_ref(),&self.owners,env)?;Ok(true)
     }
     pub(crate) fn parking_live_epoch(&mut self,epoch:u32){self.origin.rebind_epoch(epoch);}
+    pub(crate) fn parking_player_epoch(&mut self,epoch:u32,before:[f64;2],game:&sop_core::play::Game)->Result<()>{self.origin.rebind_player_epoch(epoch,before,player_point(game))}
     pub(crate) fn parking_recipe_count_bound(&self,source:&Placement)->usize{source.survey.rows().len()+self.generated.parking_recipe_count_bound()}
     pub(crate) fn parking_recipe_ready(&self,source:&Placement,world:&Arc<sop_world::bounded::World>)->bool{
         source.survey.owns(&world.index)&&source.lit_error.is_none()&&self.owners.iter().any(|w|w.upgrade().is_some_and(|p|Arc::ptr_eq(&p,world)))
@@ -912,3 +913,6 @@ impl State{
 #[path="native_street_lamps/posts_tests.rs"]
 mod posts_tests;
 
+
+/// The exact Source lamp actor used by ordinary walking/driving publication.
+pub(crate) fn player_point(game:&sop_core::play::Game)->[f64;2]{if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]}}

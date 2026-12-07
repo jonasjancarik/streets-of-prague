@@ -715,3 +715,34 @@ impl App {
         gpu.renderer.append_police_searchlight(&source.models,self.police.air_spot)
     }
 }
+
+#[cfg(test)]
+mod reset_view_tests {
+    use super::*;
+    use sop_world::{AssetSource,MapIndex,streaming::TileId,tile_job::TileBytes,tile_sources::TileSources};
+    use std::{path::PathBuf,sync::Arc,future::Future,task::{Context as TaskContext,Poll,Waker}};
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self,p:&str)->Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    fn ready<T>(f:impl Future<Output=T>)->T{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("synchronous local Source read suspended")}}
+    #[test]
+    fn actual_reset_lamp_reference_uses_new_praha_world_at_zero_dt_and_32_updates()->Result<()> {
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let files=Files(public.join("data/praha_now"));let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources=Arc::new(ready(TileSources::fetch(&files))?);
+        let packet=ready(TileBytes::fetch(&files,&index,TileId(69,51)))?.with_source_ground().with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49).build_with_sources(index,Some(sources))?;
+        let env=Env{world:&packet.world,stream:None,navigation:None};
+        let old=native_street_lamps::Actor{point:[-3913.10089437618,2053.5202318775378],velocity:[0.;2],height:112.4622357028481,lead:0.3};
+        let mut game=sop_core::play::Game::default();game.reset();let at=native_street_lamps::player_point(&game);assert_eq!(at,[2.7,-184.]);
+        let actor=native_street_lamps::Actor{point:at,velocity:[0.;2],height:100.,lead:0.3};
+        let mut lamps=native_street_lamps::State::for_profile(false)?;
+        lamps.view(2,old,1.,None,true,55.,1.5,0.)?;
+        lamps.parking_live_epoch(3);let wrong=lamps.view(3,actor,1.,None,true,55.,1.5,0.)?;assert_eq!(wrong.point,old.point);assert!(env.terrain(wrong.point).is_none(),"actual old reference53_60 has no retained World");
+        lamps.parking_player_epoch(3,old.point,&game)?;
+        for n in 0..=32{let v=lamps.view(3,actor,1.,None,true,55.,1.5,if n==0{0.}else{1./60.})?;assert_eq!(v.point,at);assert!(env.terrain(v.point).is_some_and(f64::is_finite),"actual new World69_51 reference must be ready before positive simulation credit");}
+        let held=lamps.view.unwrap();lamps.parking_player_epoch(4,at,&game)?;let same=lamps.view(4,actor,1.,None,true,55.,1.5,0.)?;assert_eq!(same.point,held.point);assert_eq!(same.height,held.height);
+        Ok(())
+    }
+}
