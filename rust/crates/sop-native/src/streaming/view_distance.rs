@@ -258,7 +258,7 @@ impl Streaming {
                 .all(|(_, id)| {
                     self.cache
                         .resident(id)
-                        .is_some_and(|r| renderer.source_view_page_drawn(r.ticket))
+                        .is_some_and(|r| renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket)))
                 }))
     }
     pub(crate) fn current_view_ready(&self) -> bool {
@@ -273,8 +273,7 @@ impl Streaming {
                 .filter(|(_, id)| view.in_cone(*id))
                 .all(|(_, id)| {
                     self.cache.resident(id).is_some_and(|r| {
-                        matches!(r.readiness, Readiness::Coarse | Readiness::Fine)
-                            && r.payload.is_some()
+                        self.coarse_image_ready(r.ticket)
                     })
                 })
     }

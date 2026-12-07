@@ -168,8 +168,8 @@ impl Streaming {
             let Some(p) = r.payload.as_ref() else {
                 return Ok(false);
             };
-            if !matches!(r.readiness, Readiness::Coarse | Readiness::Fine)
-                || !renderer.source_tile_drawn(r.ticket)
+            if !self.coarse_image_ready(r.ticket)
+                || !renderer.source_tile_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
             {
                 return Ok(false);
             }
@@ -178,9 +178,9 @@ impl Streaming {
                 "probe foreign prepared World"
             );
             anyhow::ensure!(
-                p.facade_error.is_none()
+                self.upgrades.fallback_probe_ready(&self.cache,r.ticket).unwrap_or_else(||p.facade_error.is_none()
                     && p.shell.is_ok()
-                    && p.world.source_roof_readiness().is_ready(),
+                    && p.world.source_roof_readiness().is_ready()),
                 "probe requested Source building/roof preparation is incomplete"
             );
         }

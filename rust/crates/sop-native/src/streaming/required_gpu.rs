@@ -123,7 +123,7 @@ impl Streaming {
         }
         for r in self.cache.residents() {
             if demand.is_none() && r.required()
-                || renderer.source_view_page_drawn(r.ticket)
+                || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
                 || self.upgrades.render_pin() == Some(r.ticket)
             {
                 out.add(r.ticket.tile)?;
@@ -280,6 +280,15 @@ impl Streaming {
                 complete = false;
                 continue;
             };
+            if let Some(old)=self.upgrades.fallback_ticket(&self.cache,r.ticket){
+                // The old Page has its own real payload/device/loans. This is
+                // CURRENT coarse coverage, never the new fine image or credit
+                // for a future upload. That upload uses spare paid quota below.
+                if renderer.tile_page_bytes(old).is_some(){
+                    total=total.checked_add(self.upgrades.fallback_bytes(&self.cache,r.ticket).unwrap()).context("retained fallback union overflow")?;
+                    continue;
+                }
+            }
             let bytes = view_distance::page_gpu_bytes(tile, renderer);
             total = total
                 .checked_add(bytes.max(r.gpu_bytes))

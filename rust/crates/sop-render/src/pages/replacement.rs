@@ -103,6 +103,7 @@ mod tests {
             .is_err()
         );
         let page = Page {
+            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
             chunks: Vec::new(),
             stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
             ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
@@ -115,5 +116,42 @@ mod tests {
             ..page
         };
         assert!(ready.check_commit(0, 0).is_err());
+    }
+}
+
+/// Native CPU publication keeps the complete OLD image and its real source
+/// owner. Neither a Cache drop nor a map swap may refund live renderer storage.
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) struct FallbackOwner {queue:wgpu::Queue,loss:crate::device_loss::DeviceLossState,owner:Option<Box<dyn Send+Sync>>}
+#[cfg(not(target_arch="wasm32"))]
+impl Drop for FallbackOwner {
+    fn drop(&mut self){
+        if let Some(owner)=self.owner.take(){
+            // A genuine loss/destroy callback means the old device resources
+            // are gone; waiting for a future successful submission would leak.
+            let lost=self.loss.is_lost()||self.loss.observe_retired().ok().flatten().is_some();
+            // Includes pending BufferInit/uploads even if cancellation prevents
+            // the first draw. Register against THIS flush, not prior work.
+            super::fallback_retirement::retire(owner,lost,||{self.queue.submit([]);},|owner|self.queue.on_submitted_work_done(move||drop(owner)));
+        }
+    }
+}
+#[cfg(not(target_arch="wasm32"))]
+pub const TILE_FALLBACK_CPU_BYTES:usize=std::mem::size_of::<Option<FallbackOwner>>()
+    +6*std::mem::size_of::<Box<dyn FnOnce()+Send>>()
+    +4*std::mem::size_of::<usize>();
+#[cfg(not(target_arch="wasm32"))]
+pub struct PreparedTileFallback<'a>{renderer:&'a mut Renderer,ticket:Ticket}
+#[cfg(not(target_arch="wasm32"))]
+impl Renderer {
+    pub fn prepare_tile_fallback(&mut self,ticket:Ticket)->anyhow::Result<PreparedTileFallback<'_>>{
+        anyhow::ensure!(self.pages.get(&ticket).is_some_and(|p|p.ready&&p.fallback_owner.is_none()),"actual complete old fallback page/owner");
+        Ok(PreparedTileFallback{renderer:self,ticket})
+    }
+}
+#[cfg(not(target_arch="wasm32"))]
+impl PreparedTileFallback<'_>{
+    pub fn publish(self,owner:Box<dyn Send+Sync>){
+        self.renderer.pages.get_mut(&self.ticket).expect("checked old fallback page").fallback_owner=Some(FallbackOwner{queue:self.renderer.queue.clone(),loss:self.renderer.device_loss.clone(),owner:Some(owner)});
     }
 }

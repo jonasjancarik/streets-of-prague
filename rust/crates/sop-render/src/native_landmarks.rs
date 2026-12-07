@@ -452,6 +452,7 @@ impl crate::Renderer {
                 .check(self)?;
         }
         let page = self.pages.entry(ticket).or_insert(crate::pages::Page {
+            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
             landmarks: Vec::new(),
             landmark_expected: None,
             landmark_world: None,
