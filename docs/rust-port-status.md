@@ -1,5 +1,40 @@
 # Rust engine port: remaining-stage ledger
 
+## R184 lifecycle retirement integrated; candidate save ownership follows
+
+R183 freezes Native2e5d4230 and hostedWasmBFCEAFE5 after the three Release
+strict gates and one production build per host. Native242.596s crosses the old
+Sequence refusal and reaches Scene3/step16, then genuine Source-life removal
+leaves stale accepted pictures. Wholec52a8bdb is integrated as647addb4a: borrowed
+actual issuer/generation/kind/role preflight retires the picture before the live
+lease splice in both hosts. No missing-owner waiver or second authority is added.
+The real App reset/16-tick/removal/held-scatter case passes for Estate and Bike,
+including ID reuse and rejection cases. Release Native23.207s/Wasm10.330s pass;
+Main reuses those CPU checks rather than rebuilding the Native unit graph.
+
+Browser1796659070854-6128 completes the real Source lane/junction route, all
+required pages and the settled minimap. Import then fails256.733s while preparing
+a second City against the nearly full published Graph. Its owner is connecting
+a separately Cache-paid candidate Graph and phase-safe collider cooking; each
+City keeps its32MiB Graph limit and the overall768MiB Cache remains unchanged.
+The complete save/import return is pending; this is not browser lifecycle success.
+
+Full176 first passes cold actor/caption admission, then fails a missing QA Praha
+path. Script-only7e300df63 fixes the canonical data override with both-area CPU
+preflights. Frozen reuse1796659947142-33524 then stops after21.140s at the genuine
+linked-bus-start setup assertion. The observer owner is correcting actual setup;
+no Rust rebuild is needed for that correction. QA restores, Root source and all
+frozen package hashes remain unchanged. Both failed receipts stay failed.
+
+Actual Linux ELF35cbf03f executes help/build identity successfully; notices cover
+323 registry, one vendored and six workspace packages. The full Praha dry plan
+accounts for55060 files/1545820335B. The original verifier failure stays failed;
+separate requalification of the same ELF passes with the six declared virtual-root
+identity mappings. Whole9915 is integrated as97cf3cd82; twelve affected platform
+cases pass after conflict repair. Actual package/archive/extraction and Linux
+display/audio/GPU/controller acceptance remain open. The user's available M5 Mac
+has no SSH access yet. WSL2 results will not imply ordinary Linux desktop results.
+
 ## R183 reset mover, complete replies and authenticated birth admission
 
 R182 sourceDB382 passes Release Native58.817s/no-Physics32.498s/Wasm51.995s;

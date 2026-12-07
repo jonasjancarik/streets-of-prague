@@ -31,7 +31,29 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R183
+## Current critical path and owners, R184
+
+1. Main reviews complete returns and builds one compatible candidate, then owns
+   the serialized Native lifecycle, browser save/import and full176 checks. Whole
+   Native Source-life picture retirement is integrated; unchanged CPU evidence is
+   reused. No Main feature adapters or repeated Native unit graph.
+2. bus_recovery owns the complete save-import blocker: one separately prepaid
+   candidate Graph, old/new city and Metro ownership, phased real collider cook,
+   application wiring and focused CPU scenario. Reconcile current integration
+   before final strict checks and handoff; preserve per-City and Cache limits.
+3. lighting_recovery owns the genuine linked176 start setup correction. The
+   ordinary real Source lane route now completes required pages and minimap.
+   Preserve authentic route/bank/actors; no departing-live-actor fixture retries.
+4. ground_cold's whole Source-life picture retirement is integrated, with Native
+   and Web wiring and both strict checks. It remains on call for actual Native
+   acceptance; its independent presentation/Linux slot finishes assembly/archive/
+   extraction from the retained real ELF and full Praha plan without recompiling.
+
+The R183 browser reuse is closed and QA restored. Preserve its setup failure and
+the distinct Native ownership/browser import failures. Browser scheduled tram,
+AA, wider visual/gameplay and platform/release scope remain required.
+
+## Previous critical path and owners, R183
 
 1. Main integrates whole Native pending-stop movement, complete owned-drive
    replies, authenticated partial birth credit and the Source lane/junction
