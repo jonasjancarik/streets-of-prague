@@ -31,7 +31,30 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R182
+## Current critical path and owners, R183
+
+1. Main integrates whole Native pending-stop movement, complete owned-drive
+   replies, authenticated partial birth credit and the Source lane/junction
+   observer. Build one compatible Native/Wasm candidate and serialize actual
+   reset/menu/fresh load, ordinary browser route and full176. Reuse unchanged
+   CPU proofs; no repeated Main Native unit graph or per-helper freeze.
+2. ground_cold owns Native import/loose movement through the full lifecycle;
+   exact1817 has returned and is integrated. While on call, the independent
+   presentation slot performs a real locked/offline Linux release with the
+   verified SDK, clean read-only source and1CPU/4GiB/25GiB guards. No GPU.
+3. bus_recovery owns real full176 admission and interaction acceptance. Whole
+   partial birth credit82976 is integrated with actual52_61 geometry/Cook parity
+   and restoration proof. No larger category, virtual credit or content cut.
+4. lighting_recovery owns ordinary route/controller acceptance. Whole0f78 uses
+   actual Source lane/junction geometry and sampled real ground support; all
+   required pages/endpoints/actors/controls remain. Compact87dc is integrated;
+   the next meaningful Native parked run opts in and records actual use.
+
+All R182 games are closed and QA observer overlays restored. Preserved failures
+remain failures. Browser scheduled tram and AA consumers, wider family/quality,
+platform/device and release scope stay required; none is silently omitted.
+
+## Previous critical path and owners, R182
 
 1. Main reviews complete corrections and contracts, then builds one compatible
    candidate and serializes device checks. Authenticated reset retirement and the

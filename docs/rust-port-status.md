@@ -1,5 +1,48 @@
 # Rust engine port: remaining-stage ledger
 
+## R183 reset mover, complete replies and authenticated birth admission
+
+R182 sourceDB382 passes Release Native58.817s/no-Physics32.498s/Wasm51.995s;
+production passes300.293s Native and176.911s Wasm, freezing5ff44d33/raw08ea49e9/
+hosted5d22cec4. No Main Native unit graph was repeated. Native1796655507089-26860
+runs249.285s and crosses the former exact retirement refusal. Scene3 now executes
+its first step, then loose movement refuses Sequence on historical parked readback.
+Whole1817c705 is integrated: only an exact unconsumed stop for the genuine newly
+queued Scene holds until actual import/readback; no legacy mover or Car mutation.
+Real lease red/green, eight invalid/current state combinations and resumption pass;
+Native62.735s/Wasm43.187s Release strict checks pass. Full reset remains device-open.
+
+Whole87dc25c5 is integrated with complete opt-in owned-drive protocol/producer and
+existing parked observer wiring. Same1/60 controls, counts and full consumer proof
+inputs remain. Recorded owned replies shrink2.20MB to1.53MB; no wall-time/10x gain
+is claimed. CPU/protocol/consumer-equivalence checks pass. The next meaningful
+parked run uses --brief-owned-drive and records actual positive reply counts.
+
+Browser1796656063151-31420 crosses the former bridge stop and completes the first
+ordinary driving/minimap segment, then recovery fails258.088s. Script-only5c58
+fixes final-call arrival checking and selects the nearest already-eligible clear
+retreat, with all limits/clearance unchanged. Frozen-game reuse1796657275484-14956
+fails160.126s because no actual rear pose is clear; QA restores and Root/package
+hashes stay unchanged. Actual Source continuation still used raw points instead
+of the lane/junction geometry used at entry. The owner corrects that complete
+observer path with genuine Source graph/route inputs; no game or actor change.
+
+Full1761796656603051-32548 reaches three real scheduled actors and clears first
+caption adoption, then times out133.510s on actual sealed Police birth52_61.
+Whole82976b660 is integrated: existing GeneratedWithin combines238694460B real
+headroom with113823984B eligible unused same-Cache shape credit under the same
+authenticated BirthWorkerScope. No category/limit is enlarged. Real credit and
+actual52_61 full producer/Cook parity pass: chosen352518444B, cook peak94922784B,
+escaping43917696B below unborrowed headroom, so full Scene charge restores before
+publication/cancel. Wasm strict52.109s passes; actual full176 remains device-open.
+
+Unix host identity/driver fixes8e066b17 are integrated after real Linux SDK/plan
+checks found the canonical tracked metadata alias, driver-name dispatch and OS
+metadata symlink cases. Public SDK4bb has Rust/Cargo1.100.1,Node24.22.3,LLVM14 and
+native dependencies. Actual locked/offline Linux release compilation runs in a
+local1CPU/4GiB container from clean read-only8e066 source (game equivalentDB382),
+with no network/game/GPU. Actual ELF/package/device/Mac acceptance is not inferred.
+
 ## R182 complete corrections integrated; one Release/device batch
 
 Whole01e8d25e7 carries authenticated cold parked retirement, actual Source bridge
