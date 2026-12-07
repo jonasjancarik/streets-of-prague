@@ -574,10 +574,15 @@ mod worker_invoice_tests{
         assert!(crate::streaming::claim_parking_sources(&cache,&index,&mut claimed,cohort.tickets()).unwrap());
         assert_eq!(claimed.iter().flatten().count(),2);
         let ticket=cohort.next().unwrap();let tile=cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap();
-        let home_bytes=Home::pin_bytes(tile).unwrap();let initial=Work::initial_credit(home_bytes,0).unwrap();
+        let snapshot=crate::native_parking_context::Snapshot{candidate_epoch:None,posts:Vec::new(),stamp:0};
+        let post_bytes=std::mem::size_of_val(&snapshot)+snapshot.posts.capacity()*size_of::<Post>();
+        let home_bytes=Home::pin_bytes(tile).unwrap();let initial=Work::initial_credit(home_bytes,post_bytes).unwrap();
+        let underpaid=Work::initial_credit(home_bytes,0).unwrap();
+        assert_eq!(initial-underpaid,post_bytes,"even an empty post vector retains its actual Snapshot header");
+        eprintln!("actual parking fixture paid Snapshot={post_bytes}B; initial={initial}B; former underpayment={underpaid}B");
         let permit=Arc::new(cache.reserve_temporary_cpu(initial).unwrap());
         let home=Home::pin(&index,ticket,tile,home_bytes).unwrap();
-        let work=Work::new(Start{epoch:2,serial:852,home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot:crate::native_parking_context::Snapshot{candidate_epoch:None,posts:Vec::new(),stamp:0},night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit:permit.clone()}).unwrap();
+        let work=Work::new(Start{epoch:2,serial:852,home,index:index.clone(),source:Assets::new(&files.0.to_string_lossy()).unwrap(),snapshot,night:false,graph:graph.clone(),cancel:Arc::new(AtomicBool::new(false)),permit:permit.clone()}).unwrap();
         let key=work.key.clone();cohort.begin(&work,&index).unwrap();
         let lengths=tiles.map(|t|std::fs::metadata(files.0.join(format!("tiles/{}_{}.json",t.0,t.1))).unwrap().len()as usize);
         let required=Work::typed_credit(initial,lengths,None).unwrap();assert!(required>initial);
