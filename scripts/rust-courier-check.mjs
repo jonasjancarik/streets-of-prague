@@ -50,10 +50,19 @@ export function payout(s,before,plan,ratios){
     taxis:normalized(before.projection.taxis-2),couriers:normalized(before.projection.couriers+4),pubs:before.projection.pubs,money:before.money+paid};
   assertPersisted(s,expected);assert(p.dirty,'actual completion not marked for Source capture');return {paid,ratios,expected};
 }
+// This is an ordered mission-receipt identity, not a Source money/job counter.
+// Live ticks and dialog actions advance it even when the saved progress is equal.
+export function assertBriefingUnchanged(before,after){
+ const a=structuredClone(before),b=structuredClone(after);
+ for(const x of [a,b])assert(Number.isSafeInteger(x.projection.sequence)&&x.projection.sequence>=0,'invalid briefing receipt sequence');
+ assert(b.projection.sequence>a.projection.sequence,'live briefing receipts did not advance in order');
+ delete a.projection.sequence;delete b.projection.sequence;
+ assert.deepEqual(b,a,'briefing artwork changed Source money/job counters or scene');
+}
 export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival,portraitReview,portraitOnly=false}){
   let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
   assert.equal(m.progress.courier_done,0,'first-time briefing requires genuine unmodified zero Courier progress');carry(s,null);
-  const before={money:s.progress.money,progress:structuredClone(m.progress),projection:structuredClone(projection(s))};
+  const before={epoch:m.epoch,money:s.progress.money,progress:structuredClone(m.progress),projection:structuredClone(projection(s))};
   const command=async action=>{const r=await call({op:'mission',action});assert.equal(r.mission_consumed,true,`ordinary ${action} refused: ${JSON.stringify(r.error??r.taxi_mission)}`);return r;};
   s=await command('job');m=mission(s);assert.equal(m.state,'offer');sourcePlan(m.plan);const plan=structuredClone(m.plan);
   mark('courier-j-source-offer',s);await shot('courier-offer','third');
@@ -68,7 +77,7 @@ export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,
     if(line===1)assert(m.dialog.active&&m.dialog.line===2);
   }
   assert(!m.dialog.active);s=await step({},1);assert.equal(mission(s).step,1);
-  if(portraitOnly){const after={money:s.progress.money,progress:structuredClone(mission(s).progress),projection:structuredClone(projection(s))};assert.deepEqual(after,before,'briefing artwork changed Source money/job counters');return{completed:false,briefing_completed:true,run,before,after,scope:'native_mission_portrait_briefing_only'};}
+  if(portraitOnly){const after={epoch:mission(s).epoch,money:s.progress.money,progress:structuredClone(mission(s).progress),projection:structuredClone(projection(s))};assertBriefingUnchanged(before,after);return{completed:false,briefing_completed:true,run,before,after,scope:'native_mission_portrait_briefing_only'};}
   const ratios=[],boundaries={};
   const onStep=(a,b,count)=>{const x=mission(a),y=mission(b);
     const pickup=x.state==='on'&&x.step===1&&y.state==='on'&&y.step===2;
@@ -105,6 +114,11 @@ export async function selfTest(){await routeTest();const plan={from:{x:0,y:0},to
     x=>{x.taxi_mission.runtime.awaiting_receipt=true;},x=>{x.taxi_mission.runtime.fault='actual fault';},x=>{x.taxi_mission.runtime.progress.courier_done=2;},
     x=>{x.taxi_mission.progress.earned++;},x=>{x.progress.money++;},x=>{x.taxi_mission.runtime.passenger.reserved=true;}]){
     const invalid=structuredClone(loaded);mutate(invalid);assert.throws(()=>assertPersisted(invalid,proof.expected));
+  }
+  const briefing={epoch:1,money:100,progress:{courier_done:0,earned:0},projection:{courier_done:0,earned:0,couriers:0,sequence:222,dirty:false}};
+  const advanced=structuredClone(briefing);advanced.projection.sequence=347;assertBriefingUnchanged(briefing,advanced);assert.equal(briefing.projection.sequence,222);
+  for(const change of [s=>s.epoch++,s=>s.money--,s=>s.progress.courier_done++,s=>s.projection.earned++,s=>s.projection.couriers++,s=>s.projection.dirty=true,s=>s.projection.sequence=222,s=>s.projection.sequence=221,s=>s.projection.sequence=NaN]){
+    const invalid=structuredClone(advanced);change(invalid);assert.throws(()=>assertBriefingUnchanged(briefing,invalid));
   }
   // Execute the unmodified Source classic step, including exact radius/speed
   // boundaries and its separate carry/end calls. No browser or game is started.
