@@ -16,6 +16,13 @@ pub struct DriverInstance {
     pub id: CityActorId,
     pub role: DriverRole,
 }
+/// Civilian cabin occupancy belongs to the exact ordinary-body input just
+/// published by the caller. Service-family bodies have their own donors and
+/// never enter this input. The renderer still validates every full ID against
+/// the same accepted near-car frame; this iterator grants no readiness.
+pub fn civilian_roles(input:&[super::Instance])->impl Iterator<Item=DriverInstance>+'_ {
+    input.iter().filter(|p|p.occupied).map(|p|DriverInstance{id:p.id,role:DriverRole::Civilian})
+}
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct DriverStatus {
     pub candidates: usize,
@@ -619,20 +626,18 @@ mod tests {
         city_identity::CityIds,
         network::{GraphBudget, GraphLimits},
     };
+    fn public()->std::path::PathBuf{
+        std::env::var_os("SOP_NATIVE_PUBLIC").map(Into::into).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public"))
+    }
     fn prepared() -> PreparedTrafficDrivers {
         PreparedTrafficDrivers::decode(
-            &std::fs::read(
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../public/car-drivers.glb"),
-            )
+            &std::fs::read(public().join("car-drivers.glb"))
             .unwrap(),
         )
         .unwrap()
     }
     fn cabins() -> [Vec<f64>; 8] {
-        let b = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/cars.glb"),
-        )
+        let b = std::fs::read(public().join("cars.glb"))
         .unwrap();
         let glb = gltf_json(&b);
         std::array::from_fn(|i| {
@@ -676,6 +681,31 @@ mod tests {
         });
         frame.status.near += 1;
         frame.sequence = 12;
+    }
+    #[test]
+    fn actual_bus_lease_keeps_its_own_driver_and_exact_ordinary_roles_stay_complete(){
+        let p=prepared();let c=cabins();
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),46).unwrap();
+        let leases:Vec<_>=(0..46).map(|_|ids.allocate().unwrap()).collect();
+        let bus=leases[45].id();assert_eq!(bus.slot(),45);
+        let mut near=super::super::Frame::new();
+        for(i,l)in leases[..9].iter().enumerate(){body(&mut near,l.id(),i%8,123456+i as u32);}
+        near.tagged[8].occupied=false;
+        let input:Vec<_>=near.tagged.iter().map(|b|super::super::Instance{
+            id:b.id,class:CLASSES[b.class],model:b.pose.model,paint:b.pose.paint,lamps:0,
+            position:[12.,9.],heading:0.,forward_speed:0.,angular_velocity:0.,occupied:b.occupied,wheel_picture:None,
+        }).collect();
+        let mut roles:Vec<_>=civilian_roles(&input).collect();
+        assert_eq!(roles.iter().map(|r|r.id).collect::<Vec<_>>(),leases[..8].iter().map(|l|l.id()).collect::<Vec<_>>());
+        let mut frame=DriverFrame::new();
+        assert_eq!(frame.prepare(&near,&c,p.seats(),&roles).unwrap().0.visible,8);
+        // Reproduces R184's invalid wider Traffic list: the authentic Bus lease
+        // is live in the SAME issuer, but its body/donor belongs to bus_service.
+        assert!(ids.is_live(bus)&&ids.owns(&leases[45]));
+        roles.push(DriverInstance{id:bus,role:DriverRole::Civilian});
+        assert!(frame.prepare(&near,&c,p.seats(),&roles).unwrap_err().to_string().contains("driver role outside current near traffic ID cohort"));
+        roles.pop();assert_eq!(frame.prepare(&near,&c,p.seats(),&roles).unwrap().0.visible,8);
+        assert!(ids.is_live(bus)&&ids.owns(&leases[45]),"service driver selection cannot retire the actual Bus lease");
     }
     #[test]
     fn actual_donor_fits_use_every_real_cabin_and_explicit_roles_only() {

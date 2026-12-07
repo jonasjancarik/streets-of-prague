@@ -10,7 +10,7 @@ use sop_render::{
     Renderer,
     near_city_cars::{
         self,
-        drivers::{DriverInstance, DriverRole},
+        drivers::DriverInstance,
     },
 };
 use sop_world::{
@@ -189,16 +189,11 @@ impl City {
             owner.draw.as_ref(),
             weather,
         )?;
-        for p in self.runtime.traffic.poses() {
-            if p.class==sop_core::vehicle::FourWheelClass::Police{continue;}
-            if Some(p.id) == owner.id {
-                continue;
-            }
+        // Same complete accepted body input/occupancy, never the wider Traffic
+        // roster: Bus/Minibus/Police publish through their authentic own banks.
+        for role in sop_render::near_city_drivers::civilian_roles(&pictures.near) {
             ensure!(pictures.drivers.len() < 1024, "actual driver role union");
-            pictures.drivers.push(DriverInstance {
-                id: p.id,
-                role: DriverRole::Civilian,
-            });
+            pictures.drivers.push(role);
         }
         if let Some(police)=self.wanted.police_mut(){
             let controlled=owner.player.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_police_body(&game.car))
