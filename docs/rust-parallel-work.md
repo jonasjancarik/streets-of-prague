@@ -31,7 +31,21 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R176
+## Current critical path and owners, R177
+
+Main builds whole9c2c86434 once: Source wear, semantic support World and actual
+required-page collision/visual readiness. Reuse unchanged worker checks and run
+the existing short Eye, near-door parked lifecycle and browser route on matching
+frozen outputs. lighting_recovery retains Native support/actor/Queue ownership;
+ground_cold retains actual browser support admission and is available for any
+new observed hold; sedan_recovery's whole producer fix is integrated and awaits
+device review. bus_recovery finishes the complete scheduled Bus/current-candidate
+catalogue lifetime slice for R178. Its Source-private CPU lease factory is already
+integrated via Native9c2c; its later Core lease wrapper must preserve that API.
+No new worktree or per-helper production build is queued. GPU measurements stay
+serialized; no clean FPS claim during CPU work. All stages/platforms remain.
+
+## Previous critical path and owners, R176
 
 Main integrates complete1466ba0ba/0d9ca1de8/a457a4932 into one frozen candidate.
 Reuse their actual focused CPU and production declaration evidence; one combined

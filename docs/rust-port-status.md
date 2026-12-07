@@ -1,5 +1,43 @@
 # Rust engine port: remaining-stage ledger
 
+## R177 compatible playable admissions integrated, 7 December
+
+Whole9c2c86434 combines the eight-family roof-wear producer fix, support-only
+Ground preparation and required-page CPU/visual split. Worker Native/default/
+sharedWasm checks and affected CPU cases pass. One combined correctness build
+and matching browser package follow, then the existing short Eye capture,
+authentic near-door parked lifecycle and affected browser route. Full stages,
+Eye correction, sealed-birth movement and later browser traversal remain device
+gates; no FPS gain or complete-route pass is claimed.
+
+Support-World1ba6bdcf6 returns only semantic World/digest, with no render or
+collision page completion. It drops unused mesh components before render Chunk
+publication, retaining all actual producer phase guards. The184549376B worker
+recipe replaces318767104B only for TrafficGround. All25 Újezd tiles match full
+producer digests/Ground/roof/water/levels/cell probes/basegrid/semantic triangles
+and retained World bytes; the actual546m owner census now admits under unchanged
+768MiB Cache. Cancellation, escaping owner/shrink/drop/refund pass. Native
+Clippy372.36s on the cold fixed slot and reconciled sharedWasm9.46s pass; no game
+or throughput inference follows from these CPU results.
+
+Native9c2c86434 retains the fully ready old visual page under its original
+ticket, World/chunks/material/device identity while publishing the authoritative
+new World/IR as Collision. This is selected only when the required CPU candidate
+is complete and the new image is genuinely unfunded; the funded atomic path is
+unchanged. New Fine is not asserted. Old payload, exact CPU/GPU charges, metadata
+and paid MapScope remain with the actual Page through submit acknowledgement or
+observed device loss. Map/cache/Streaming drop cannot refund a live page.
+Main/caster/probe resolve explicit old-page membership. Typed49 headers are
+prepaid; no Scene content or allowance changes. World replacement seven cases,
+actual retirement helper one case, Native feature7.90s/default7.78s and shared
+World/RenderWasm71.32s pass. The final Native-only MapScope pin reuses unchanged
+shared proofs. No cold Native test carrier is added or rebuilt.
+
+The scheduled Bus remains required and owned end to end. Its actual full-feed/
+escaped Line/Run/cache/drop checks pass, but final joint invoice and runtime
+reconciliation are unfinished. It continues in its persistent slot for the next
+compatible candidate; it is not included or declared complete in this batch.
+
 ## R176 ordinary entry and546m browser progress; actual admissions next
 
 Both outputs pass all five combined gates on4b50654c7: Nativee45505f8,
