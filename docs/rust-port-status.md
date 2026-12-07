@@ -1,5 +1,35 @@
 # Rust engine port: remaining-stage ledger
 
+## R174 CPU fixture refusal; larger retry candidate, 7 December
+
+All three strict gates pass on759bb6bd (51.14/28.68/37.59s). The Native test
+target builds327.21s; the new parking lifecycle fixture then correctly refuses
+an underpaid cold job after0.30s. The fixture omitted sizeof(Snapshot), which
+production already pays. This is a setup/fixture failure; its failed receipt is
+preserved. Test-only275a02981 pays the actual header/capacity and records the
+former underpayment. Production admission and byte limits are unchanged.
+
+The other four exact cases pass from that same compiled Native executable:
+silent-budget policy and CLI bounds, scoped GPU cancellation, and mission-line
+identity. Authored Native Mission portraits are fully wired atd063ca53e, including
+real assets, dialog placement, queued-resource lifetime, recovery and packaging;
+their worker Native/Wasm gates and four Render cases pass. Live art acceptance
+remains pending. Parking also rejects obsolete completions before consulting
+current map/post owners (759bb6bd).
+
+No production or GPU run started before the CPU stop. The checked38_25 whole
+return is therefore integrated into the retry batch at94e71bccc, avoiding a
+separate production build. Native's unchanged384MiB worker/64MiB append/output
+limits contain the actual743994 raw vertices: partition quote105678376B,
+requested fetch/build allocation peak81394990B, tile CPU23370443B. Exact
+chunk/order/word, Shared refusal and cancellation cases pass. All255436 physical
+triangles remain; full-city continuation, quality tiers and device fit stay open.
+
+R174b will run the corrected affected cases and remaining combined acceptance.
+R174 evidence is `.codex-attachments/r174-playable-batch/`; the additional four
+case results are `.codex-attachments/r174-remaining-cases/result.json`. This
+does not qualify a complete route, stage, practical speedup or release.
+
 ## R174 parking ownership integrated; combined candidate next, 7 December
 
 `ed4dce0b` retains the complete authenticated parking constructor cohort as

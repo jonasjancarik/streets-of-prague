@@ -31,27 +31,28 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R174
+## Current critical path and owners, R174b
 
-1. Main integrates compatible whole returns and owns the device queue. R173's
-   post consumers clear; its long witness hits the unchanged600s wall guard.
-   Preserve failed receipts, reuse bounded positives, and finish the ordinary
-   playable route without per-helper rebuilds or known-unfixed browser repeats.
+1. Main integrates compatible whole returns and owns the device queue. R174's
+   strict gates pass; a real CPU fixture-underpayment refusal stops it before
+   production/GPU. Preserve that failure. R174b combines its test-only correction
+   with the now-checked38_25 return, complete portraits and parking/batch changes.
+   Finish the ordinary playable route without per-helper production builds.
 2. lighting_recovery owns the existing parking-home claim through worker/retry/
    publication and measured silent-test batch fragmentation. Full-cohort CPU
    claims are integrated at `ed4dce0b`; the explicit silent wall-budget policy
    follows in the same candidate. No new pin manager,
    actor cuts or fixed-step changes. The exact browser Metro invoice correction
    is integrated and awaits the same combined acceptance.
-3. bus_recovery owns full Default-city inventory after actual24_65/27_68 fixes,
-   separating replayed prefixes, authentic art gaps, geometry failures and
-   unqualified two-pass quality. The continued3601-row inventory now reaches
-  38_25 raw append/partition bounds; prove the complete tile before wider replay.
-   Use the existing tool and persistent slot; no new worktree.
-4. sedan_recovery owns authored Mission portraits, actual decoding/CPU/GPU/Queue
-   admission, scoped cancellation/handoff/recovery, panel placement, Main wiring
-   and asset packaging. Metro fare feedback is integrated; qualify it alongside
-   a coherent transit batch rather than repeat a long trip for row text.
+3. bus_recovery's checked whole38_25 return is integrated at94e71bccc. Full
+   Default-city continuation and quality remain owned but await coordination;
+   do not contaminate the serialized practical/device queue with a city-wide
+   inventory. Use the existing frozen tool and persistent slot; no new worktree.
+4. sedan_recovery's complete authored Mission portrait slice is integrated;
+   its Native/shared-Wasm/real-asset CPU proofs pass. The owner retains affected
+   briefing/recovery acceptance and any real presentation defect. Metro fare
+   feedback is integrated; qualify it with a coherent transit batch, not a long
+   repeated trip just for row text.
 5. Claude's browser population diagnosis is returned. Its read-only leaf slot is
    idle; no critical core-state writes or invented running worker counts.
 
