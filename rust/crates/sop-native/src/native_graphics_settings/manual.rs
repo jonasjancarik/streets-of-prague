@@ -44,7 +44,7 @@ impl App {
     }
     pub(crate) fn manual_quality_status(&self)->serde_json::Value{
         let r=self.graphics_settings.manual.request.as_ref();
-        serde_json::json!({"pending":r.is_some(),"accepted_ready":self.manual_quality_accepted_ready(),"next_edit_ready":self.manual_quality_available()&&!self.manual_quality_pending(),
+        serde_json::json!({"pending":r.is_some(),"accepted_ready":self.manual_quality_accepted_ready(),"next_edit_ready":self.manual_quality_available()&&!self.manual_quality_pending()&&!self.auto_quality_pending(),
             "next_edit_wait":self.manual_quality_next_edit_wait(),"requested":r.map(|r|r.prefs.choice),"rollback":r.is_some_and(|r|r.rollback),
             "accepted_canvas_current":self.manual_quality_canvas_current(),"request_cpu_bytes":REQUEST_BYTES,
             "retained_auxiliary_credit":self.gpu.as_ref().and_then(|g|g.auxiliary_credit.as_ref()).map(AuxiliaryCredit::bytes),
@@ -78,6 +78,7 @@ impl App {
     }
     fn manual_quality_next_edit_wait(&self)->Option<&'static str>{
         if self.manual_quality_pending(){Some("quality_transaction")}
+        else if self.auto_quality_pending(){Some("auto_quality_transition")}
         else if self.streaming.as_ref().is_some_and(|s|!s.filtering_quiescent()){Some("source_page_preparation")}
         else if !self.manual_quality_available(){Some("required_owner")}
         else{None}

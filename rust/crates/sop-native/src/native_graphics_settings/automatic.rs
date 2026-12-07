@@ -17,11 +17,12 @@ impl Default for State{fn default()->Self{Self{policy:None,origin:Instant::now()
 impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("SourceAuto").field("admitted",&self.admitted).field("desired",&self.desired).field("pending",&self.request.is_some()).finish()}}
 pub(super) const CPU_BYTES:usize=size_of::<State>()+auto::STATE_CPU_BYTES+auto::SORT_SCRATCH_BYTES+size_of::<crate::Event>()+sop_app::persistence::graphics::AUTO_SESSION_PREF_CPU_BYTES;
 struct Loans {target:crate::native_render_targets::Credit,shadow:TemporaryGpu,auxiliary:TemporaryGpu,borrowed:TemporaryGpu}
-enum Finished {Prepared(Box<OwnedPrepared>,Loans),Acknowledged(Box<OwnedCandidate>,Loans)}
+enum Finished {Prepared(Box<OwnedPrepared>,Loans),Acknowledged(Box<OwnedCandidate>,Loans),Retired}
+struct Retired { _target:Option<sop_render::source_scene::ReadySourceTarget>,_target_credit:Option<crate::native_render_targets::Credit>,_shadow:TemporaryGpu,_auxiliary:TemporaryGpu,_candidate_shadow:TemporaryGpu,_candidate_auxiliary:TemporaryGpu,_borrowed:TemporaryGpu }
 struct Slot {value:Mutex<Option<Result<Finished>>>,_cpu:TemporaryCpu}
 struct Request {
     inputs:Effective,selection:Option<Selection>,session:Session,bill:OwnedInvoice,
-    slot:Arc<Slot>,boundary:auto::Boundary,cancel:bool,
+    slot:Arc<Slot>,boundary:auto::Boundary,cancel:bool,published:bool,
 }
 // Finite task/control/frame bookkeeping; recipe/shader/target scratch remains
 // separately in the actual Renderer/Target invoices, before snapshot creation.
@@ -29,7 +30,7 @@ const REQUEST_BYTES:usize=size_of::<Request>()+size_of::<Slot>()+2*size_of::<usi
     +2*64*1024+4*1024;
 impl State {
     pub(super) fn pending(&self)->bool{self.request.is_some()}
-    pub(super) fn target(&self)->Option<Effective>{self.request.as_ref().filter(|r|!r.cancel).map(|r|r.inputs)}
+    pub(super) fn target(&self)->Option<Effective>{self.request.as_ref().filter(|r|!r.cancel&&!r.published).map(|r|r.inputs)}
     pub(super) fn notice(&mut self,lang:sop_app::persistence::preferences::Lang)->Option<&'static str>{
         if !self.hint{return None;}self.hint_visible=true;
         let i=(self.origin.elapsed().as_secs()/6%4) as usize;
@@ -117,7 +118,7 @@ impl App {
         // recipes/attachments are allocated. The factory checks this SAME Cache.
         let preparation=gpu.renderer.owned_quality_preparation(q,&stream.cache,&cpu,&auxiliary,&borrowed)?;
         let slot=Arc::new(Slot{value:Mutex::new(None),_cpu:cpu});
-        let request=Request{inputs,selection,session,bill,slot:slot.clone(),boundary:auto::Boundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},cancel:false};
+        let request=Request{inputs,selection,session,bill,slot:slot.clone(),boundary:auto::Boundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},cancel:false,published:false};
         let loans=Loans{target,shadow,auxiliary,borrowed};
         let runtime=self.runtime.handle().clone();let device=gpu.renderer.device.clone();
         self.runtime.spawn_blocking(move||{
@@ -154,6 +155,7 @@ impl App {
                             });
                             Ok(Some(request))
                         }
+                        Finished::Retired=>Ok(None),
                         Finished::Acknowledged(ready,mut loans)=>{
                             let crowd=self.preflight_manual_population(request.inputs)?;
                             let q=self.manual_quality_gpu_request(request.inputs)?;
@@ -167,19 +169,41 @@ impl App {
                             ensure!(loans.target.owns(&stream.cache)&&stream.cache.owns_temporary_cpu(&request.slot._cpu)&&stream.cache.owns_temporary_gpu(&loans.shadow)&&stream.cache.owns_temporary_gpu(&loans.auxiliary)&&stream.cache.owns_temporary_gpu(&loans.borrowed),"Auto candidate Cache replaced");
                             gpu.renderer.check_owned_quality(&ready)?;loans.target.prepared(ready.target())?;
                             ensure!(ready.retained_auxiliary_gpu_bytes()?==request.bill.quality.retained_auxiliary_gpu_bytes,"Auto actual auxiliary invoice");
-                            let shadow=stream.shadow_gpu.prepare_transfer(&mut loans.shadow,usize::try_from(q.shadows.gpu_allowance_bytes())?)?;
-                            let auxiliary=gpu.auxiliary_credit.as_mut().unwrap().transfer(&mut loans.auxiliary,request.bill.quality.retained_auxiliary_gpu_bytes)?;
-                            let next=gpu.renderer.publish_owned_quality(*ready)?;drop(gpu.source_target.replace(next));gpu.target_credit=Some(loans.target);
+                            // Split only replaced owners, preserving each unchanged
+                            // current resource and every old frame's real credit.
+                            let retained=usize::try_from(q.shadows.gpu_allowance_bytes())?;
+                            let old_shadow_bytes=request.bill.retired_shadow_gpu_bytes;
+                            let old_auxiliary_bytes=request.bill.retired_auxiliary_gpu_bytes;
+                            let old_shadow_current=stream.shadow_gpu.bytes();let old_auxiliary_current=gpu.auxiliary_credit.as_ref().unwrap().bytes();
+                            ensure!(stream.cache.owns_temporary_gpu(&stream.shadow_gpu)&&gpu.auxiliary_credit.as_ref().unwrap().owns(&stream.cache)&&old_shadow_bytes<=old_shadow_current&&old_auxiliary_bytes<=old_auxiliary_current
+                                &&old_shadow_current-old_shadow_bytes+loans.shadow.bytes()>=retained
+                                &&old_auxiliary_current-old_auxiliary_bytes+loans.auxiliary.bytes()>=request.bill.quality.retained_auxiliary_gpu_bytes,"exact Auto retained/retired transfer preflight");
+                            let publication=gpu.renderer.owned_quality_publication(*ready)?;
+                            let old_shadow=stream.shadow_gpu.split_owned(old_shadow_bytes).expect("preflight exact old maps");
+                            let old_auxiliary=gpu.auxiliary_credit.as_mut().unwrap().gpu.split_owned(old_auxiliary_bytes).expect("preflight exact old auxiliary owners");
+                            let shadow=stream.shadow_gpu.prepare_transfer(&mut loans.shadow,retained).expect("preflight exact same-Cache maps");
+                            let auxiliary=gpu.auxiliary_credit.as_mut().unwrap().transfer(&mut loans.auxiliary,request.bill.quality.retained_auxiliary_gpu_bytes).expect("preflight exact same-Cache auxiliary owners");
+                            let(next,retirement)=publication.publish();
+                            let old_target=gpu.source_target.replace(next);let old_target_credit=gpu.target_credit.replace(loans.target);
                             gpu.resolution=resolution;shadow.publish();auxiliary.publish();
+                            let retired=Retired{_target:old_target,_target_credit:old_target_credit,_shadow:old_shadow,_auxiliary:old_auxiliary,_candidate_shadow:loans.shadow,_candidate_auxiliary:loans.auxiliary,_borrowed:loans.borrowed};
+                            let slot=request.slot.clone();let runtime=self.runtime.handle().clone();let device=gpu.renderer.device.clone();
+                            self.runtime.spawn_blocking(move||{
+                                let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||runtime.block_on(retirement.acknowledge())));
+                                let result=match result{Ok(result)=>result,Err(_)=>{device.destroy();Err(anyhow::anyhow!("Auto old-frame retirement panicked; actual device retired"))}};
+                                // The actual resources drop before their old receipts;
+                                // no draw can still use them past this real fence.
+                                drop(retired);*slot.value.lock().unwrap()=Some(result.map(|()|Finished::Retired));
+                            });
                             if let Some(crowd)=crowd{self.city_crowd.as_mut().unwrap().commit_source_factor(crowd);self.population_quality.crowd=crowd;}
                             self.population_quality.traffic=request.inputs.traffic;self.post.tier_glow=request.inputs.post;self.post.ao_level=request.inputs.ao;
-                            if let Some(selection)=request.selection{let mut session=request.session;self.settings_receipt=Some(self.audio_preferences.select_auto_session(selection,&mut session));}
+                            if let Some(selection)=request.selection.take(){let mut session=request.session;self.settings_receipt=Some(self.audio_preferences.select_auto_session(selection,&mut session));}
                             else{self.audio_preferences.publish_auto_session(request.inputs,self.image_quality.half()).expect("exact Auto session preflight");}
                             self.graphics_settings.read_inputs(Ok(request.inputs));self.graphics_settings.accepted();
                             self.admit_auto_policy(request.inputs.tier);
                             self.streaming.as_mut().unwrap().set_ground_spacing((spacing!=sop_world::ground_quality::Spacing::default()).then_some(spacing)).expect("validated Source spacing");
                             self.streaming.as_mut().unwrap().set_roof_clutter(request.inputs.clutter);
-                            self.street_lamps.input=None;Ok(None)
+                            self.street_lamps.input=None;request.published=true;Ok(Some(request))
                         }
                     }
                 })();
@@ -229,5 +253,5 @@ impl App {
         let(Some(gpu),Some(stream))=(&self.gpu,&self.streaming)else{return Ok(false);};
         stream.probe_interest_ready(self.scene_epoch,point,gpu.renderer.car_probe_capture_anchor(),&gpu.renderer)
     }
-    pub(crate) fn auto_quality_status(&self)->serde_json::Value{let s=&self.graphics_settings.automatic;serde_json::json!({"enabled":s.admitted==Some((self.scene_epoch,self.generation))&&self.audio_preferences.graphics().choice==Choice::Auto,"pending":s.pending(),"accepted":self.audio_preferences.graphics().tier(),"requested":s.target().map(|e|e.tier),"top":self.auto_top(),"hint":s.hint,"cpu_header_bytes":CPU_BYTES,"request_cpu_bytes":REQUEST_BYTES,"capped_windows":s.policy.as_ref().map(AutoTier::capped),"stuck_windows":s.policy.as_ref().map(AutoTier::stuck)})}
+    pub(crate) fn auto_quality_status(&self)->serde_json::Value{let s=&self.graphics_settings.automatic;serde_json::json!({"enabled":s.admitted==Some((self.scene_epoch,self.generation))&&self.audio_preferences.graphics().choice==Choice::Auto,"pending":s.request.as_ref().is_some_and(|r|!r.published),"retiring_old_frames":s.request.as_ref().is_some_and(|r|r.published),"accepted":self.audio_preferences.graphics().tier(),"requested":s.target().map(|e|e.tier),"top":self.auto_top(),"hint":s.hint,"cpu_header_bytes":CPU_BYTES,"request_cpu_bytes":REQUEST_BYTES,"capped_windows":s.policy.as_ref().map(AutoTier::capped),"stuck_windows":s.policy.as_ref().map(AutoTier::stuck)})}
 }

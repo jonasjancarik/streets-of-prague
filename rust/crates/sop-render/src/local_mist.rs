@@ -140,7 +140,7 @@ impl Ready{
     pub(crate) fn prepare_quality_depth(&self,r:&Renderer,samples:u32,soft:bool)->Result<AaDepth>{
         DepthPreparation::new(self,r)?.prepare(samples,soft)
     }
-    pub(crate) fn publish_aa_depth(&mut self,candidate:AaDepth){self.depth_layout=candidate.layout;self.pipeline=candidate.pipeline;self.samples=candidate.samples;}
+    pub(crate) fn replace_aa_depth(&mut self,candidate:AaDepth)->AaDepth{AaDepth{layout:std::mem::replace(&mut self.depth_layout,candidate.layout),pipeline:std::mem::replace(&mut self.pipeline,candidate.pipeline),samples:std::mem::replace(&mut self.samples,candidate.samples)}}
 }
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) struct DepthPreparation {device:wgpu::Device,camera:wgpu::BindGroupLayout,frame:wgpu::BindGroupLayout,atmosphere:wgpu::BindGroupLayout,pipeline:crate::antialiasing::Pipeline,quality:crate::shadow_quality::Quality}

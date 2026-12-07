@@ -13,6 +13,7 @@ struct Row {
     old: wgpu::RenderPipeline,
     new: wgpu::RenderPipeline,
 }
+pub(crate) struct RetiredAa {_rows:Vec<Row>,_probe:Option<crate::car_probe::FilterPipelines>,_volume:Option<crate::local_mist::AaDepth>,_post:Option<crate::source_post::ReadyPost>,_river:Option<crate::source_river_mirror::ReadyRiver>}
 #[derive(Clone,Copy)]
 pub(crate) struct Configuration {
     pub choice: Choice,
@@ -117,7 +118,7 @@ impl Renderer {
         }
         let ambient = ambient || self.source_post_ambient_ready();
         let mut cpu =
-            size_of::<Candidate>() + slots * size_of::<Row>() + super::pipeline::SCRATCH_BYTES;
+            size_of::<Candidate>() + size_of::<RetiredAa>() + slots * size_of::<Row>() + super::pipeline::SCRATCH_BYTES;
         if post {
             cpu += if ambient {
                 crate::source_post::AMBIENT_CPU_COLD_BYTES
@@ -335,7 +336,8 @@ impl Renderer {
         if let Some(probe) = &candidate.probe { probe.check(self)?; }
         Ok(())
     }
-    pub(crate) fn publish_checked_antialiasing(&mut self, candidate: Candidate) -> ReadySourceTarget {
+    pub(crate) fn publish_checked_antialiasing(&mut self,candidate:Candidate)->ReadySourceTarget{let(target,retired)=self.retain_checked_antialiasing(candidate);drop(retired);target}
+    pub(crate) fn retain_checked_antialiasing(&mut self, candidate: Candidate) -> (ReadySourceTarget,RetiredAa) {
         let Candidate {
             to, from_soft, soft, probe,
             rows,
@@ -358,21 +360,13 @@ impl Renderer {
                 if soft != from_soft { p.publish_filter(row.new.clone(), soft); }
             }
         });
-        if let Some(probe) = prepared_probe { self.car_probe.as_mut().expect("checked probe owner").pipelines = probe; }
+        let old_probe=prepared_probe.map(|probe|std::mem::replace(&mut self.car_probe.as_mut().expect("checked probe owner").pipelines,probe));
         self.commit_samples(to);
-        if let Some(volume) = volume {
-            self.precipitation
-                .as_mut()
-                .expect("checked weather owner")
-                .volume
-                .as_mut()
-                .expect("checked volume owner")
-                .publish_aa_depth(volume);
-        }
-        self.source_post = post;
-        self.source_river = river;
+        let old_volume=volume.map(|volume|self.precipitation.as_mut().expect("checked weather owner").volume.as_mut().expect("checked volume owner").replace_aa_depth(volume));
+        let old_post=std::mem::replace(&mut self.source_post,post);
+        let old_river=std::mem::replace(&mut self.source_river,river);
         self.publish_mirror_samples(to);
-        target
+        (target,RetiredAa{_rows:rows,_probe:old_probe,_volume:old_volume,_post:old_post,_river:old_river})
     }
 }
 fn same_key(a: Option<&Arc<()>>, b: Option<&Arc<()>>) -> bool {
@@ -385,4 +379,4 @@ fn same_key(a: Option<&Arc<()>>, b: Option<&Arc<()>>) -> bool {
 
 #[path="owned.rs"]
 mod owned;
-pub use owned::{OwnedPreparation,OwnedInvoice,OwnedPrepared,OwnedAcknowledgement,OwnedCandidate};
+pub use owned::{OwnedPreparation,OwnedInvoice,OwnedPrepared,OwnedAcknowledgement,OwnedCandidate,OwnedRetirement,OwnedPublication};

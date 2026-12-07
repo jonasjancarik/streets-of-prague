@@ -17,25 +17,44 @@ pub struct OwnedPreparation {
 /// In addition to the existing complete manual invoice: every cloned recipe
 /// may outlive its installed wrapper, so its immutable allocation is prepaid.
 #[derive(Clone,Copy)]
-pub struct OwnedInvoice {pub quality:manual_quality::Invoice,pub cpu_bytes:usize,pub borrowed_gpu_bytes:usize}
+pub struct OwnedInvoice {pub quality:manual_quality::Invoice,pub cpu_bytes:usize,pub borrowed_gpu_bytes:usize,pub retired_shadow_gpu_bytes:usize,pub retired_auxiliary_gpu_bytes:usize}
 pub struct OwnedPrepared {base:OwnedPreparation,rows:Vec<Row>,post:Option<crate::source_post::ReadyPost>,volume:Option<crate::local_mist::AaDepth>,river:Option<crate::source_river_mirror::ReadyRiver>,probe:Option<crate::car_probe::FilterPipelines>,target:crate::source_scene::PreparedTarget,maps:shadow_quality::RawMaps}
 /// Final bindings refer to the current accepted images. The host retains all
 /// current loans and excludes graphics/map/resize publication until this ACK.
 pub struct OwnedAcknowledgement {candidate:Candidate,maps:shadow_quality::PreparedShadowMaps,device:wgpu::Device,queue:wgpu::Queue,loss:crate::device_loss::DeviceLossState,owner:Arc<()>,submission:wgpu::SubmissionIndex,validation:std::pin::Pin<Box<dyn std::future::Future<Output=Option<wgpu::Error>>+Send>>,oom:std::pin::Pin<Box<dyn std::future::Future<Output=Option<wgpu::Error>>+Send>>}
 pub struct OwnedCandidate {pub(crate) attachments:Candidate,pub(crate) maps:shadow_quality::PreparedShadowMaps}
+/// Only replaced GPU owners. Native keeps the old target and exact split
+/// credits beside this bundle until this post-publication Queue fence completes.
+pub struct OwnedRetirement {_aa:RetiredAa,_maps:shadow_quality::RetiredMaps,device:wgpu::Device,queue:wgpu::Queue,loss:crate::device_loss::DeviceLossState,owner:Arc<()>,submission:Option<wgpu::SubmissionIndex>}
+impl OwnedRetirement {
+    pub async fn acknowledge(self)->Result<()>{let submission=self.submission.clone().context("Auto publication device retired before old-frame fence")?;if let Err(error)=crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.loss,&self.owner,Duration::from_secs(30),"Auto replaced current-frame owners").await{self.device.destroy();return Err(error);}Ok(())}
+}
+pub struct OwnedPublication<'a>{renderer:&'a mut Renderer,ready:OwnedCandidate}
+impl OwnedPublication<'_>{
+    /// No await or fallible owner check remains after credits have been split.
+    pub fn publish(self)->(ReadySourceTarget,OwnedRetirement){
+        let r=self.renderer;let(target,aa)=r.retain_checked_antialiasing(self.ready.attachments);let maps=r.retain_owned_shadow_maps(self.ready.maps);
+        // All old draws precede this actual Queue submission. Lost-device
+        // cleanup destroys resources before either retired receipt may refund.
+        let submission=match std::panic::catch_unwind(std::panic::AssertUnwindSafe(||r.queue.submit([]))){Ok(index)=>Some(index),Err(_)=>{r.device.destroy();None}};
+        (target,OwnedRetirement{_aa:aa,_maps:maps,device:r.device.clone(),queue:r.queue.clone(),loss:r.device_loss.clone(),owner:r.lighting_owner.clone(),submission})
+    }
+}
 impl OwnedCandidate {pub fn target(&self)->&ReadySourceTarget{self.attachments.target()}pub fn retained_auxiliary_gpu_bytes(&self)->Result<usize>{self.attachments.retained_auxiliary_gpu_bytes()}}
 impl Renderer {
     pub fn owned_quality_invoice(&self,q:manual_quality::Request)->Result<OwnedInvoice>{
         ensure!(q.filtering==self.texture_filtering(),"Auto preserves installed Source anisotropy");
         let quality=self.manual_quality_invoice(q)?;
         let mut count=0usize;self.visit(&mut |p|{if p.is_world(){count+=1;}});
-        let snapshots=size_of::<OwnedPreparation>()+size_of::<OwnedPrepared>()+size_of::<OwnedAcknowledgement>()+size_of::<OwnedCandidate>()
+        let snapshots=size_of::<OwnedPreparation>()+size_of::<OwnedPrepared>()+size_of::<OwnedAcknowledgement>()+size_of::<OwnedCandidate>()+size_of::<OwnedRetirement>()+size_of::<OwnedPublication<'static>>() +size_of::<RetiredAa>()+size_of::<shadow_quality::RetiredMaps>()
             +size_of::<crate::source_post::Preparation>()+size_of::<crate::source_scene::TargetPreparation>()+size_of::<crate::source_scene::PreparedTarget>()
             +size_of::<crate::local_mist::DepthPreparation>()+size_of::<crate::source_river_mirror::AaPreparation>()
             +2*1024+count*(size_of::<Pipeline>()+crate::antialiasing::RECIPE_ALLOCATION_BYTES)
             +crate::antialiasing::RECIPE_ALLOCATION_BYTES;
         let borrowed_gpu_bytes=48usize.checked_add(if self.source_river.is_some(){crate::source_river_mirror::CAMERA_BYTES as usize}else{0}).context("Auto uniform owner quote")?;
-        Ok(OwnedInvoice{quality,cpu_bytes:quality.cpu_bytes.checked_add(snapshots).context("owned Auto preparation CPU quote")?,borrowed_gpu_bytes})
+        let retired_shadow_gpu_bytes=self.shadow_retirement_bytes(q.shadows)?;
+        let retired_auxiliary_gpu_bytes=self.retained_manual_auxiliary_gpu_bytes()?.checked_sub(if self.source_river.is_some(){crate::source_river_mirror::CAMERA_BYTES as usize}else{0}).context("actual shared river camera owner")?;
+        Ok(OwnedInvoice{quality,retired_shadow_gpu_bytes,retired_auxiliary_gpu_bytes,cpu_bytes:quality.cpu_bytes.checked_add(snapshots).context("owned Auto preparation CPU quote")?,borrowed_gpu_bytes})
     }
     pub fn owned_quality_preparation<T>(&self,q:manual_quality::Request,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu,gpu:&sop_world::streaming::TemporaryGpu,borrowed:&sop_world::streaming::TemporaryGpu)->Result<OwnedPreparation>{
         let invoice=self.owned_quality_invoice(q)?;
@@ -54,7 +73,8 @@ impl Renderer {
             probe:(q.shadows.soft!=self.shadow_quality.soft).then(||self.car_probe.as_ref().map(|p|p.pipelines.clone())).flatten(),previous:self.shadow_quality,close_allocated:a.lamps.close.allocated(),close_available:a.lamps.close.available})
     }
     pub fn check_owned_quality(&self,ready:&OwnedCandidate)->Result<()>{self.check_antialiasing(&ready.attachments)?;self.check_shadow_maps(&ready.maps)}
-    pub fn publish_owned_quality(&mut self,ready:OwnedCandidate)->Result<ReadySourceTarget>{self.check_owned_quality(&ready)?;let target=self.publish_checked_antialiasing(ready.attachments);self.publish_checked_shadow_maps(ready.maps);Ok(target)}
+    pub fn owned_quality_publication(&mut self,ready:OwnedCandidate)->Result<OwnedPublication<'_>>{self.check_owned_quality(&ready)?;Ok(OwnedPublication{renderer:self,ready})}
+
 }
 impl OwnedPreparation {
     pub async fn prepare(self)->Result<OwnedPrepared>{

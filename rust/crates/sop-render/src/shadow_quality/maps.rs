@@ -34,7 +34,7 @@ pub struct Prepared {
     filter:Option<super::filter::Candidate>,
     pub allocated_bytes: u64,
 }
-struct Retired {
+pub(crate) struct Retired {
     #[cfg(not(target_arch="wasm32"))]
     _probe_bind:Option<wgpu::BindGroup>,
     _sun: Option<wgpu::Texture>,
@@ -51,7 +51,8 @@ pub struct Publication<'a> {
 impl Publication<'_> {
     /// Prechecked, synchronous and infallible. Previous queue work was acknowledged
     /// during prepare; all old texture/bind handles drop before its GPU loan frees.
-    pub fn publish(self) {
+    pub fn publish(self) {drop(self.retaining());}
+    fn retaining(self)->Retired {
         let r = self.renderer;
         let ready = self.ready;
         #[cfg(not(target_arch="wasm32"))]
@@ -81,7 +82,7 @@ impl Publication<'_> {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         a.lamps.size = a.lamps.textures[0].width();
         r.shadow_quality = ready.wanted;
-        drop(retired);
+        retired
     }
 }
 const _: () = assert!(std::mem::size_of::<Prepared>() + std::mem::size_of::<Retired>() < 16 * 1024);
@@ -89,6 +90,17 @@ impl Renderer {
     pub fn shadow_filter_swap_ready(&self)->bool {
         super::filter::quote(self,!self.shadow_quality.soft).is_ok()
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn shadow_retirement_bytes(&self,q:Quality)->Result<usize>{
+        let a=self.shared_atmosphere.as_ref().context("actual retained shadow maps absent")?;
+        let depth=|t:&wgpu::Texture|u64::from(t.width())*u64::from(t.height())*u64::from(t.depth_or_array_layers())*4;
+        let bytes=if q.sun_size!=a.sun_shadows.size{depth(&a.sun_shadows.texture)}else{0}
+            +if q.lamp_size!=a.lamps.size{a.lamps.textures.iter().map(|t|depth(t)*2).sum()}else{0}
+            +if a.lamps.close.allocated()!=(q.lamp_level>=3){depth(&a.lamps.close.texture)}else{0};
+        Ok(usize::try_from(bytes)?)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn retain_owned_shadow_maps(&mut self,ready:Prepared)->Retired{Publication{renderer:self,ready}.retaining()}
     pub fn shadow_replacement_bytes(&self, q: Quality) -> Result<u64> {
         q.validate()?;
         super::filter::quote(self,q.soft)?;

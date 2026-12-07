@@ -580,7 +580,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             population:sop_app::settings::Population{crowd_bits:Some(self.population_quality.crowd.factor().to_bits()),traffic_bits:Some(self.population_quality.traffic.to_bits()),room:self.population_quality.crowd.room() as u8,crowd_fixed:self.population_quality.crowd_override},
-            ground_preparing:self.manual_quality_pending()||self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
+            ground_preparing:self.manual_quality_pending()||self.auto_quality_pending()||self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
             street_distance:sop_app::persistence::graphics::view_distance_chip(self.graphics_settings.inputs.view),street_distance_ready:self.street_distance_available(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
             probe:if self.probe_request.pending(){Some(true)}else{prefs.effective().ok().map(|e|e.probe)},
@@ -644,7 +644,7 @@ impl App {
             "shadow_live_map_swap_ready":self.shadow_edit_available(),
             "shadow_live_filter_swap_ready":self.shadow_edit_available()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_filter_swap_ready()),
             "shadow_gpu_credit":self.streaming.as_ref().map(|s|serde_json::json!({"current":s.shadow_gpu.bytes(),"unacknowledged":s.shadow_failed_gpu.as_ref().map_or(0,|p|p.bytes()),"world_capacity":s.cache.gpu_capacity(),"world_pages":s.cache.counts().gpu_bytes,"external":s.cache.counts().external_gpu_bytes})),
-            "whole_preset_ready": self.manual_quality_available()&&!self.manual_quality_pending(),
+            "whole_preset_ready": self.manual_quality_available()&&!self.manual_quality_pending()&&!self.auto_quality_pending(),
             "manual_preset":self.manual_quality_status(),
             "automatic":self.auto_quality_status(),
             "auto_policy_ready":self.auto_quality_available(),
