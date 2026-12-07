@@ -50,7 +50,7 @@ export function payout(s,before,plan,ratios){
     taxis:normalized(before.projection.taxis-2),couriers:normalized(before.projection.couriers+4),pubs:before.projection.pubs,money:before.money+paid};
   assertPersisted(s,expected);assert(p.dirty,'actual completion not marked for Source capture');return {paid,ratios,expected};
 }
-export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival,portraitReview}){
+export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival,portraitReview,portraitOnly=false}){
   let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
   assert.equal(m.progress.courier_done,0,'first-time briefing requires genuine unmodified zero Courier progress');carry(s,null);
   const before={money:s.progress.money,progress:structuredClone(m.progress),projection:structuredClone(projection(s))};
@@ -68,6 +68,7 @@ export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,
     if(line===1)assert(m.dialog.active&&m.dialog.line===2);
   }
   assert(!m.dialog.active);s=await step({},1);assert.equal(mission(s).step,1);
+  if(portraitOnly){const after={money:s.progress.money,progress:structuredClone(mission(s).progress),projection:structuredClone(projection(s))};assert.deepEqual(after,before,'briefing artwork changed Source money/job counters');return{completed:false,briefing_completed:true,run,before,after,scope:'native_mission_portrait_briefing_only'};}
   const ratios=[],boundaries={};
   const onStep=(a,b,count)=>{const x=mission(a),y=mission(b);
     const pickup=x.state==='on'&&x.step===1&&y.state==='on'&&y.step===2;

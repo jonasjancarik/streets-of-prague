@@ -14,7 +14,8 @@ pub(super) const COLUMNS: usize = 128;
 pub(super) const CPU_BYTES: usize = size_of::<Owned>()
     + ROWS * COLUMNS * 4
     + crate::native_mission_portraits::MAX_INSTANCES * size_of::<Instance>()
-    + 512;
+    + 512
+    + 2 * size_of::<usize>(); // escaped dialog identity Arc header
 const MAX_INSTANCES: usize = 16;
 pub(super) struct Request {
     pub key: PictureKey,
@@ -42,6 +43,8 @@ pub(super) struct Owned {
     layout: Option<Layout>,
     fade: Option<Instant>,
     draw_start: u64,
+    image_rect: Option<[f32; 4]>,
+    shown_alpha: f32,
     error: String,
     credit: TemporaryCpu,
 }
@@ -114,6 +117,7 @@ impl State {
         let o = self.owned.as_mut().expect("same actual dialog");
         o.renderer = renderer;
         o.last_count = 0;
+        o.image_rect = None;
         o.draw_start = 0;
         // Real UI fade/rows survive same-dialog device recovery; no actor lookup.
     }
@@ -157,6 +161,8 @@ impl State {
             layout: None,
             fade: None,
             draw_start,
+            image_rect: None,
+            shown_alpha: 0.,
             error: String::with_capacity(512),
             credit,
         }));
@@ -228,14 +234,23 @@ impl State {
     }
     pub fn hit(&self, x: f64, y: f64) -> bool {
         self.published
-            && self.owned.as_ref().and_then(|o| o.layout).is_some_and(|l| {
-                let [a, b, c, d] = l.hit;
-                x.is_finite()
-                    && y.is_finite()
-                    && x >= f64::from(a)
-                    && x < f64::from(c)
-                    && y >= f64::from(b)
-                    && y < f64::from(d)
+            && self.owned.as_ref().is_some_and(|o| {
+                o.layout.is_some_and(|l| {
+                    let [a, b, c, d] = l.hit;
+                    x.is_finite()
+                        && y.is_finite()
+                        && x >= f64::from(a)
+                        && x < f64::from(c)
+                        && y >= f64::from(b)
+                        && y < f64::from(d)
+                }) || o.image_rect.is_some_and(|[a, b, c, d]| {
+                    x.is_finite()
+                        && y.is_finite()
+                        && x >= f64::from(a)
+                        && x < f64::from(c)
+                        && y >= f64::from(b)
+                        && y < f64::from(d)
+                })
             })
     }
     pub fn status(
@@ -250,7 +265,7 @@ impl State {
                 && o.renderer.current(r)
                 && Speaker::from_id(o.key.who).is_some_and(|s| r.mission_portraits_ready(s))
         });
-        serde_json::json!({"speaker":self.owned.as_ref().map(|o|o.key.who),"run":self.owned.as_ref().map(|o|o.key.run),"line":self.owned.as_ref().map(|o|o.key.line+1),"ready":ready,"pending":self.loading.is_some()||self.pending.is_some()||renderer.is_some_and(|r|r.mission_portraits_pending()),"text_published":self.published,"published":self.published&&self.owned.as_ref().zip(renderer).is_some_and(|(o,r)|o.last_count>0&&r.mission_portraits_status().is_some_and(|s|s.quads>0&&s.drawn_source.saturating_add(s.drawn_hud)>o.draw_start)),"error":if self.failed{self.owned.as_ref().map(|o|o.error.as_str())}else{None},"wait":self.wait,"workers":self.workers,"worker_cpu_bytes":self.worker_bytes,"retained_cpu_bytes":self.owned.as_ref().map_or(0,|o|o.credit.bytes()),"gpu":renderer.and_then(|r|r.mission_portraits_status()),"credit":renderer.and_then(|r|r.mission_portrait_credits()),"scope":"native_mission_illustration"})
+        serde_json::json!({"opacity":self.owned.as_ref().map_or(0.,|o|o.shown_alpha),"speaker":self.owned.as_ref().map(|o|o.key.who),"run":self.owned.as_ref().map(|o|o.key.run),"line":self.owned.as_ref().map(|o|o.key.line+1),"ready":ready,"pending":self.loading.is_some()||self.pending.is_some()||renderer.is_some_and(|r|r.mission_portraits_pending()),"text_published":self.published,"published":self.published&&self.owned.as_ref().zip(renderer).is_some_and(|(o,r)|o.last_count>0&&r.mission_portraits_status().is_some_and(|s|s.quads>0&&s.drawn_source.saturating_add(s.drawn_hud)>o.draw_start)),"error":if self.failed{self.owned.as_ref().map(|o|o.error.as_str())}else{None},"wait":self.wait,"workers":self.workers,"worker_cpu_bytes":self.worker_bytes,"retained_cpu_bytes":self.owned.as_ref().map_or(0,|o|o.credit.bytes()),"gpu":renderer.and_then(|r|r.mission_portraits_status()),"credit":renderer.and_then(|r|r.mission_portrait_credits()),"scope":"native_mission_illustration"})
     }
 }
 fn push(
@@ -371,7 +386,7 @@ pub(super) fn present<T>(
         return Ok(());
     };
     if !runtime.picture_matches(&o.key) || !o.renderer.current(renderer) {
-        renderer.hud(runtime.dialog_rows(), width, height);
+        renderer.hud(source_rows, width, height);
         return Ok(());
     }
     if o.viewport != (width, height, dpr.to_bits(), using_pad)
@@ -474,6 +489,8 @@ pub(super) fn present<T>(
             return Ok(());
         };
         renderer.mission_portrait_instances(&o.instances, queue)?;
+        o.shown_alpha = alpha;
+        o.image_rect = Some([inner[0], inner[3] - ph, inner[2], inner[3]]);
         o.last_count = o.instances.len();
         o.last[..o.last_count].copy_from_slice(&o.instances);
         state.wait = None;

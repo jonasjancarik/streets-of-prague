@@ -33,10 +33,12 @@ pub(crate) struct Gpu {
     pending: Option<Pending>,
     skyline: bool,
     speaker: Option<Speaker>,
+    queue: wgpu::Queue,
     credit: Arc<Credit>,
 }
 /// Exact typed host buffers plus the maximum one outstanding upload headers.
 /// The Vec capacities are validated against this quote before publication.
+pub const SLOT_CPU_BYTES: usize = size_of::<Option<Box<Gpu>>>();
 pub const CPU_BYTES: usize = size_of::<Gpu>()
     + size_of::<Credit>()
     + 2 * size_of::<usize>()
@@ -45,10 +47,22 @@ pub const CPU_BYTES: usize = size_of::<Gpu>()
     + size_of::<Upload>()
     + 2 * size_of::<usize>()
     + size_of::<(usize, usize, AtomicBool)>()
-    + size_of::<(Arc<Upload>, Arc<AtomicBool>)>();
+    + size_of::<(Arc<Upload>, Arc<AtomicBool>)>()
+    + 12 * size_of::<Box<dyn FnOnce() + Send>>()
+    + size_of::<Arc<Credit>>();
+impl Drop for Gpu {
+    fn drop(&mut self) {
+        // One fence at actual bank retirement, not per draw. Includes every
+        // previously submitted use; cancellation/recovery never refunds a
+        // texture while its final draw is queued. Fields drop handles first.
+        let hold = self.credit.clone();
+        self.queue.on_submitted_work_done(move || drop(hold));
+    }
+}
 impl Gpu {
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         cpu: TemporaryCpu,
         gpu: TemporaryGpu,
@@ -67,6 +81,7 @@ impl Gpu {
             pending: None,
             skyline: false,
             speaker: None,
+            queue: queue.clone(),
             credit: Arc::new(Credit {
                 _cpu: cpu,
                 _gpu: gpu,
@@ -205,7 +220,13 @@ impl crate::Renderer {
             self.mission_portraits.is_none(),
             "mission bank already prepared"
         );
-        self.mission_portraits = Some(Gpu::new(&self.device, self.format, cpu, gpu)?);
+        self.mission_portraits = Some(Box::new(Gpu::new(
+            &self.device,
+            &self.queue,
+            self.format,
+            cpu,
+            gpu,
+        )?));
         Ok(())
     }
     pub fn poll_mission_portraits(&mut self) {
@@ -228,19 +249,19 @@ impl crate::Renderer {
         }
     }
     pub fn mission_portraits_status(&self) -> Option<Status> {
-        self.mission_portraits.as_ref().map(Gpu::status)
+        self.mission_portraits.as_deref().map(Gpu::status)
     }
     pub fn mission_portraits_ready(&self, s: Speaker) -> bool {
         self.mission_portraits.as_ref().is_some_and(|g| g.ready(s))
     }
     pub fn mission_portraits_pending(&self) -> bool {
-        self.mission_portraits.as_ref().is_some_and(Gpu::pending)
+        self.mission_portraits.as_deref().is_some_and(Gpu::pending)
     }
     pub fn mission_skyline_ready(&self) -> bool {
-        self.mission_portraits.as_ref().is_some_and(Gpu::skyline)
+        self.mission_portraits.as_deref().is_some_and(Gpu::skyline)
     }
     pub fn mission_speaker_ready(&self) -> Option<Speaker> {
-        self.mission_portraits.as_ref().and_then(Gpu::speaker)
+        self.mission_portraits.as_deref().and_then(Gpu::speaker)
     }
     pub fn upload_mission_portrait(
         &mut self,

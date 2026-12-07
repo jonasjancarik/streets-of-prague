@@ -46,7 +46,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{HudPlacement,HudLayout, HudRejection, HudStatus};
+pub use hud::{PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -193,7 +193,7 @@ pub struct Renderer {
     navigation_indicators: Option<navigation_indicators::Kit>,
     /// Source picker portraits, only while the native start screen holds.
     portraits: Option<portraits_gpu::Gpu>,
-    mission_portraits: Option<mission_portraits_gpu::Gpu>,
+    mission_portraits: Option<Box<mission_portraits_gpu::Gpu>>,
     profiling: bool,
     timer: Mutex<Option<GpuTimer>>,
     uploads: Mutex<(u64, u64)>,
@@ -1647,7 +1647,7 @@ impl Renderer {
         if self.hud.is_some()
             || self.minimap_status().is_some_and(|m| m.visible)
             || self.portraits.as_ref().is_some_and(portraits_gpu::Gpu::visible)
-            || self.mission_portraits.as_ref().is_some_and(mission_portraits_gpu::Gpu::visible)
+            || self.mission_portraits.as_deref().is_some_and(mission_portraits_gpu::Gpu::visible)
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("HUD"),

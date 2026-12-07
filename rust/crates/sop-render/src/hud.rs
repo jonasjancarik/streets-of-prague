@@ -18,6 +18,8 @@ pub enum HudRejection {
 /// Explicit physical text placement; ordinary HUD defaults remain unchanged.
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct HudPlacement {pub origin:[f32;2],pub scale:f32}
+/// Added metadata only, rounded for the existing nested state/status alignment.
+pub const PLACEMENT_CPU_BYTES:usize=std::mem::size_of::<Option<HudPlacement>>().div_ceil(std::mem::align_of::<State>())*std::mem::align_of::<State>()+std::mem::size_of::<Option<[f32;4]>>().div_ceil(std::mem::align_of::<HudStatus>())*std::mem::align_of::<HudStatus>();
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct HudStatus {
     pub panel: Option<[f32;4]>,

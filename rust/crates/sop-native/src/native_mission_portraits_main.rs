@@ -154,7 +154,7 @@ impl App {
             self.mission_portraits.wait = None;
             return;
         };
-        if self.mission_portraits.loading.is_some() || self.mission_portraits.error.is_some() {
+        if self.mission_portraits.loading.is_some() || self.mission_portraits.failed {
             return;
         }
         let Some(credit) = stream

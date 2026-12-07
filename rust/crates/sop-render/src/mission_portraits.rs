@@ -189,4 +189,4 @@ pub fn decode(image: Image, bytes: &[u8]) -> Result<Decoded> {
     Ok(Decoded { image, level })
 }
 
-pub use crate::mission_portraits_gpu::{CacheHandoff, Credits};
+pub use crate::mission_portraits_gpu::{CacheHandoff, Credits, SLOT_CPU_BYTES};

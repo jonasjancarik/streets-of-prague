@@ -26,6 +26,9 @@ Pause covers the portrait with its normal menu while uploads may finish; it
 does not advance the mission/game clock. Ordinary menu/reset ownership stays
 in the existing runtime. The initial LoadedMvp Cache handoff additionally
 checks paid retained owners; it cannot orphan a private worker/queued copy.
+The optional scheduling intent uses the existing actor wait with a checked
+revision and actual Cache-admission identity. Same-sized independent requests
+invalidate it; cancellation cannot clear another owner or refund a live bank.
 
 The fixed catalogue checks each exact encoded length/SHA256, still-image alpha
 contract and authored dimensions before image allocation. The opaque skyline
@@ -43,7 +46,8 @@ Actual aligned Queue rows are reserved separately before every upload (skyline
 14,745,600B; maximum real speaker2,539,520B), and a bounded recurring quad write
 holds8,192B until actual ACK. Typed retained host/Arc/callback/String/instance
 headers are prepaid before allocation. Resource handles/pixels drop before
-loans. A queue callback retains the bank's credits even after cancellation or
+loans. A final bank-drop queue fence also covers its last submitted draw, without
+per-frame callback churn. Queue callbacks retain bank credits after cancellation or
 old-device destruction; no future ACK or hypothetical old-resource refund is
 used for admission. Refusal leaves text usable and reports the real wait/error.
 
@@ -51,8 +55,9 @@ Checks use the existing Render `portraits` integration target and production
 Native/shared-Wasm Clippy, not a game launch. The existing ordinary classic
 Courier observer adds `--mission-portraits`: wait for actual line/speaker GPU
 ACK and submitted Source draw, inspect top/eye captures, pause/recover the GPU
-on the first actual briefing line, then complete the unchanged Courier/save
-path. No actor, goal, money or pose is injected. Run only on a leased GPU:
+on the first actual briefing line, then normal quit with unchanged Source counters/money and no saved portrait
+fields. Existing Courier travel/save/resume evidence is reused; this art-only
+option does not replay or qualify that full journey. No actor, goal, money or pose is injected. Run only on a leased GPU:
 
 ```powershell
 node scripts/rust-courier-smoke.mjs --binary=EXE --near-traffic-cache=BANK --seed-profile=GENUINE_FOOT_PROFILE --mission-portraits

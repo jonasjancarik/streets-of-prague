@@ -62,7 +62,7 @@ fn every_output_format_specialises_with_one_oetf() {
 #[test]
 fn every_actual_source_portrait_decodes_as_credited() {
     let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/portraits/avatars");
+        std::env::var_os("SOP_TEST_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public")).join("portraits/avatars");
     if !root.exists() {
         eprintln!("public portraits absent; decode check skipped");
         return;
