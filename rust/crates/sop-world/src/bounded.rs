@@ -634,7 +634,7 @@ impl World {
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
-                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(terrain,captured_bores.as_ref(),scope)?;
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(terrain,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
             } else {
                 physics::append(&mut world.mesh, terrain, captured,render_profile)?;
             }
@@ -832,7 +832,7 @@ impl World {
         if !perimeter&&pavement_budget.is_some(){
             let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed actual remaining worker")?;
             let (sheds,mut stats)=crate::sheds::prepare(&world,available,capture.as_deref_mut(),&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("shed full phase")?;world.structure_triangles+=stats.triangles;stats.mask_cells=world.sheds.mask_cells;stats.mask_phase=world.sheds.mask_phase;stats.work+=world.sheds.work;world.sheds=stats;
-            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(sheds,captured_bores.as_ref(),scope)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured,render_profile)?;}else{physics::append(&mut world.mesh,sheds,captured,render_profile)?;}}
+            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(sheds,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured,render_profile)?;}else{physics::append(&mut world.mesh,sheds,captured,render_profile)?;}}
         }else if let Some(c)=capture.as_deref_mut(){ensure!(world.tiles.iter().all(|t|t.metadata.sheds.is_empty()),"perimeter cannot certify source sheds");c.absent(crate::physics_source::Kind::Shed)?;}
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
         let mut surfaces = Vec::new();
@@ -908,7 +908,7 @@ impl World {
             world.paved=Some(receipt);
             // Areas retain separate semantic materials, so depth policy never
             // changes the legacy road/base geometry or their collider receipt.
-            if captured {let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("paved render output missing")?.stage_visible(areas,captured_bores.as_ref(),scope)?;}else{world.mesh.append(areas);}
+            if captured {let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&mesh),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("paved render output missing")?.stage_visible(areas,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else{world.mesh.append(areas);}
         }
         if mesh.materials.iter().any(|r|r.family==crate::MaterialFamily::Pavement){
             let live=world.retained_bytes().map_err(|_|crate::pavement_laying::Error::Limit).and_then(|world_bytes|crate::pavement_laying::sum_bytes([
@@ -924,7 +924,7 @@ impl World {
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
         world.surface_triangles = mesh.vertices.len() / 3 + world.paved.filter(|r|r.error.is_none()).map_or(0,|r|r.stats.triangles);
         if captured {
-            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref(),scope)?;
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.kerb))]);render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
         } else {
             world.mesh.append(mesh);
         }
@@ -932,7 +932,7 @@ impl World {
             crate::render_roles::mark(&mut g.kerb, crate::render_roles::Role::GroundKerb)?;
             world.surface_triangles += g.kerb.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
-                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage(g.kerb,scope)?;
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage(g.kerb,scope,render_profile,source_cancel)?;
             } else {
                 physics::append(&mut world.mesh, g.kerb, captured,render_profile)?;
             }
@@ -945,7 +945,7 @@ impl World {
             let held=scope.held()?;let available=scope.limit.checked_sub(held).context("sports actual remaining worker")?;
             let (paint,mut stats)=crate::sports_ground::prepare(&world,available,&||source_cancel.is_some_and(|f|f()))?;
             stats.phase_bytes=stats.phase_bytes.checked_add(held).context("sports whole worker phase")?;world.surface_triangles+=stats.triangles;world.sports=stats;
-            if !paint.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(paint,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,paint,available)?;world.sports.phase_bytes=world.sports.phase_bytes.max(held.checked_add(peak).context("sports actual append overlap")?);}}
+            if !paint.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(paint,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,paint,available)?;world.sports.phase_bytes=world.sports.phase_bytes.max(held.checked_add(peak).context("sports actual append overlap")?);}}
         }
         ensure!(sports_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"sports decoration changed physical receipt");
         let markings_physics_before=capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)});
@@ -953,12 +953,12 @@ impl World {
             let sources=marking_sources.as_deref().context("required crossing landmark source unavailable")?;
             let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("crossing remaining worker credit")?;
             let (markings,mut stats)=crate::road_markings::prepare(&world,sources,available,&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("crossing whole held phase")?;world.surface_triangles+=stats.triangles;world.road_markings=stats;
-            if !markings.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(markings,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,markings,available)?;world.road_markings.phase_bytes=world.road_markings.phase_bytes.max(held.checked_add(peak).context("crossing append whole phase")?);}}
+            if !markings.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(markings,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,markings,available)?;world.road_markings.phase_bytes=world.road_markings.phase_bytes.max(held.checked_add(peak).context("crossing append whole phase")?);}}
         }
         if !perimeter&&pavement_budget.is_some()&&markings_requested{
             let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("road paint actual worker credit")?;
             let (paint,mut stats)=crate::road_markings::road::prepare(&world,marking_sources.as_deref().context("road paint source owner absent")?,available,&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("road paint whole phase")?;world.surface_triangles+=paint.vertices.len()/3;world.road_paint=stats;
-            if !paint.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(paint,captured_bores.as_ref(),scope)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,paint,available)?;world.road_paint.phase_bytes=world.road_paint.phase_bytes.max(held.checked_add(peak).context("road paint append phase")?);}}
+            if !paint.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage_visible(paint,captured_bores.as_ref(),scope,render_profile,source_cancel)?;}else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,paint,available)?;world.road_paint.phase_bytes=world.road_paint.phase_bytes.max(held.checked_add(peak).context("road paint append phase")?);}}
         }
         ensure!(markings_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"crossing paint/tactile changed physical receipt");
         // Source utility covers are decoration on actual street height. They
@@ -979,7 +979,7 @@ impl World {
                 world.surface_triangles+=stats.triangles;
                 if let Some(parts)=render_parts.as_deref_mut(){
                     let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);
-                    parts.stage_visible(utility,captured_bores.as_ref(),scope)?;
+                    parts.stage_visible(utility,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
                 }else{let peak=crate::utility_covers::append_prepaid(&mut world.mesh,utility,available)?;world.utility.phase_bytes=world.utility.phase_bytes.max(held.checked_add(peak).context("utility append whole phase")?);}
             }
         }
