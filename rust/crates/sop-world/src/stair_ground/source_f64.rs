@@ -24,6 +24,14 @@ impl Mask {
         limits: Limits,
         cancel: Option<&dyn Fn() -> bool>,
     ) -> Result<Self> {
+        Self::source_triangles_bounded(triangles,limits,cancel,None)
+    }
+    /// Bounds of the complete, freshly prepared input, never a mutable crop.
+    /// Excluded faces cannot reach any input triangle's existing exact query.
+    pub(crate) fn source_triangles_bounded(
+        triangles:impl IntoIterator<Item=[ [f64;3];3]>,limits:Limits,
+        cancel:Option<&dyn Fn()->bool>,input_bounds:Option<[f64;4]>,
+    )->Result<Self>{
         let mut out = Self::controlled(&Prepared::default(), limits, None)?;
         let prepared:Result<()>=(||{
         for tri in triangles {
@@ -46,6 +54,13 @@ impl Mask {
                 p.iter().map(|p| p[0]).fold(f64::NEG_INFINITY, f64::max),
                 p.iter().map(|p| p[1]).fold(f64::NEG_INFINITY, f64::max),
             ];
+            // Validate every original face before this conservative rejection.
+            // IDs are private Vec offsets used only for source-relative order;
+            // retaining a subsequence preserves every exact clipping tie.
+            if let Some(a)=input_bounds{
+                checked(out.budget.take(8))?;
+                if a[2]+1e-7<bounds[0]||a[3]+1e-7<bounds[1]||a[0]-1e-7>bounds[2]||a[1]-1e-7>bounds[3]{continue;}
+            }
             let edges = std::array::from_fn(|i| {
                 let a = p[i];
                 let z = p[(i + 1) % 3];
@@ -340,6 +355,25 @@ mod tests {
             Ok(())
         })?;
         assert!(result.len() > 1);
+        // Distant contributors formerly reached preparation through a large
+        // polygon AABB. Their private offsets can change; relative source
+        // order and the actual clipping result must remain bit-identical.
+        let far=[at(100.,100.),at(101.,100.),at(100.,101.)];
+        let touching=[at(3.,0.),at(4.,0.),at(3.,1.)];
+        let all=[far,cover[0],far,cover[1],touching];
+        let bounds=[offset,-0.,offset+3.,3.];
+        let mut reference=Mask::source_triangles(all,Limits::default(),None)?;
+        let mut cropped=Mask::source_triangles_bounded(all,Limits::default(),None,Some(bounds))?;
+        reference.finite_source_reference=finite;cropped.finite_source_reference=finite;
+        assert_eq!(cropped.footprints.len(),3,"touching footprint remains admitted");
+        let mut expected=Vec::new();let mut actual=Vec::new();
+        reference.clip_source(&[source],|t|{expected.push(t);Ok(())})?;
+        cropped.clip_source(&[source],|t|{actual.push(t);Ok(())})?;
+        assert_eq!(expected.len(),actual.len());
+        assert!(expected.iter().flatten().flatten().zip(actual.iter().flatten().flatten()).all(|(a,b)|a.to_bits()==b.to_bits()),"source-relative subset keeps every f64 bit and face order");
+        let invalid=[[1e6+1.,100.,0.],[1e6+2.,100.,0.],[1e6+1.,101.,0.]];
+        assert!(Mask::source_triangles_bounded([invalid],Limits::default(),None,Some(bounds)).is_err(),"distant input is still fully validated before exclusion");
+        assert!(Mask::source_triangles_bounded(all,Limits::default(),Some(&||true),Some(bounds)).is_err());
         assert!(
             result
                 .iter()

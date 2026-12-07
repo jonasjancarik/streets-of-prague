@@ -171,3 +171,59 @@ Shared wasm32 World strict clippy also passes. The successful tool does not
 export final ground-work or mask-peak counters; admission proves its existing
 guards passed, not a measured final margin. Native eye/TPV/overhead acceptance
 and the larger city inventory remain separate Root qualifications.
+
+## Praha16_51 per-footprint input bounds
+
+The next all-city failure was16_51, pavement_asphalt coverage125, with
+149,606,463 prior ground work. Opt-in cold diagnostics reproduced that exact
+count: the completed terrain+125 road masks spent108,526,003 work preparing
+footprints/indexes,13,510,030 querying and24,429,222 in other clipping work.
+Road-only preparation was103,855,074; six one-triangle surfaces alone rebuilt
+3,748,808 preparation work. The failing constructor had1,500 footprints,
+370,739/370,737 work and an actual565,696B mask peak below8MiB. Its separate
+Collector peak was5,888,720B. This proves repeated expensive preparation, not
+identical reusable contributor sets or a wall-clock performance gain.
+
+The existing crop admitted or rejected entire contributor polygons. Any
+overlapping large polygon therefore sent all its Earcut faces into mask/index
+preparation; genuine16_51 has a1,046-point road spanning227 by250m. The same
+constructor now accepts the fresh complete-input bounds and excludes only
+individual footprint AABBs definitely disjoint under the same inclusive1e-7
+test. Every original coordinate, degeneracy and cancellation check still runs
+before exclusion, and the original8192-triangle collection guard remains.
+Each new bounds comparison costs8 metered work. None takes the unchanged
+uncropped construction path.
+
+Footprint IDs are private Vec offsets used for lookup, centroid ties and the
+final source-order sort; they never identify a material, actor or RNG choice.
+Keeping a subsequence preserves their relative order, every retained normal
+and all exact interpolation. The index, arrangement, holes, union and output
+rules are unchanged. Existing raw triangles remain live/paid while the smaller
+footprint/index allocation is built; there is no keep buffer, cache, additional
+owner or retained layout growth. The same8MiB mask,150M work and job/output
+ceilings remain enforced in shared Native/browser World production.
+
+SOP_SOURCE_GROUND_WORK enables a few native cold scalar rows per surface;
+it is read once per producer invocation. Default/Wasm leaves the optional
+query counters untouched. Failed constructors now include their actual work,
+live bytes and peak in the existing error chain. No second profiling system,
+geometry traversal or clock is introduced.
+
+Qualification: all4 existing Source-f64 cases pass, including full-versus-subset
+every-bit/order comparison with interleaved distant contributors, touching
+bounds retained, invalid distant coordinates rejected, and cancellation. The
+actual Ujezd2_2 fullscan/bounded/cached comparison still emits the same6,133
+faces with exact f64 bits/order. World lib/example Native-target and shared
+wasm32 strict clippy pass.
+
+The existing actual16_51 tool now completes183 terrain/road surfaces, then the
+whole R1/Shell/close job. Through the old failing prefix, preparation falls from
+108,526,003 to12,420,434 work; other clipping stays exactly24,429,222. Query
+work changes from13,510,030 to12,495,736 under the smaller same-order index.
+Cumulative work through the last road is86,148,179; the final ground total is
+not exported. Largest measured mask peak is2,664,840B below8MiB. The complete
+tool reports184 supported clusters,97 modeled-wall absences and4 missing-house
+art clusters, with no geometry refusal. Tool/map inputs are SHA-pinned before
+and after, and original failures remain separate. This proves CPU admission
+and bounded work removal, not device visuals, frame-rate improvement, full-city
+inventory completion or missing fine artwork acceptance.

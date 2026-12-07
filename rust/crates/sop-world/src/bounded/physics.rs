@@ -419,16 +419,16 @@ fn coverage_prepared<'a>(
         ensure!(triangles.len() < 8192, "R1 coverage footprint limit");
         push(&mut triangles, t)?;
     }
-    let mask = Mask::source_triangles(
-        triangles,
-        Limits {
+    let limits=Limits {
             bytes: 8 * 1024 * 1024,
             footprints:8192,
             work: work - scans,
             ..Limits::default()
-        },
-        cancel,
-    )?;
+        };
+    let mask=match bounds{
+        Some(bounds)=>Mask::source_triangles_bounded(triangles,limits,cancel,Some(bounds))?,
+        None=>Mask::source_triangles(triangles,limits,cancel)?,
+    };
     Ok((mask, scans))
 }
 pub(super) fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: bool) -> Result<()> {
