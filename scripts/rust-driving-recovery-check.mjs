@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {retreatTarget,recoverDriving,rememberDrivePose} from './rust-driving-recovery.mjs';
+import {retreatTarget,recoverDriving,rememberDrivePose,retreatObstruction} from './rust-driving-recovery.mjs';
 import {sourceWorldStart,SOURCE_WORLD_START,tileOf} from './rust-browser-source-world-check.mjs';
 import {preflightPeople} from './rust-browser-traffic-check.mjs';
 import {resolve} from 'node:path';
@@ -55,7 +55,19 @@ const setup=fn=>assert.throws(fn,e=>e.classification==='observer-setup');
 }
 {
  const s=fixture(),inputs=[];
- await assert.rejects(recoverDriving({state:s,trail:[[-4,0]],playable:okay,waiting:notWaiting,geometry:{wheelbase:2.42,radius:5.28},audit:()=>{},step:async input=>{inputs.push(input);s.fixed_steps+=10;if(inputs.length===1)s.streaming.traffic.crowd.poses=[{id:2,x:-3,y:0}];return s;}}),e=>e.classification==='observer-setup');assert(inputs.at(-1).brake,'changed rear clearance first receives ordinary brake');
+ await assert.rejects(recoverDriving({state:s,trail:[[-4,0]],playable:okay,waiting:notWaiting,geometry:{wheelbase:2.42,radius:5.28},audit:()=>{},step:async input=>{inputs.push(input);s.fixed_steps+=10;if(inputs.length===1)s.streaming.traffic.crowd.poses=[{id:2,x:-3,y:0}];return s;}}),e=>e.classification==='observer-recovery-blocked');assert(inputs.at(-1).brake,'occupied rear clearance remains a brake/yield refusal');
+}
+{
+ const s=fixture(),inputs=[];let moving=0,yielded=0;
+ const result=await recoverDriving({state:s,trail:[[-4,0]],playable:okay,waiting:notWaiting,geometry:{wheelbase:2.42,radius:5.28},audit:()=>{},step:async input=>{
+  inputs.push(input);s.fixed_steps+=10;
+  if(input.brake){s.game.car.vx=0;if(moving>0&&++yielded===3)s.streaming.traffic.crowd.poses=[];}
+  else{assert(!retreatObstruction(s,[-4,0]),'never reverse while the real corridor is occupied');s.game.car.x-=.4;s.game.car.vx=-1;if(++moving===2)s.streaming.traffic.crowd.poses=[{id:{slot:1131,generation:1},x:-3,y:0}];}
+  return s;
+ }});
+ assert.equal(result.receipt.outcome,'retreated');assert.equal(result.receipt.yields.length,1);
+ assert.equal(result.receipt.yields[0].blocker.kind,'person');assert(result.receipt.yields[0].wait_calls>0);
+ assert(s.fixed_steps-10<=480&&moving<=30);assert(inputs.at(-1).brake);
 }
 if(process.argv[2]){
  const frozen=JSON.parse(readFileSync(process.argv[2]));
@@ -63,7 +75,14 @@ if(process.argv[2]){
  if(captured){
   const before=JSON.stringify(captured),trail=captured.observer_recovery.actual_trail;
   const playable=p=>captured.streaming.resident_tickets.some(r=>r.ticket.tile.join('_')===tileOf(p)&&['coarse','fine'].includes(r.readiness));
-  if(captured.observer_recovery.classification==='observer-setup'){
+  if(captured.observer_recovery.target&&captured.observer_recovery.reverse_calls>0&&captured.observer_recovery.message?.includes('rear clearance')){
+   const target=captured.observer_recovery.target,blocker=retreatObstruction(captured,target);
+   assert(playable(target),'R184 target page remained playable');
+   assert.equal(blocker?.kind,'person','preserve the actual moving rear obstruction');
+   assert.equal(blocker.pad,2.5);assert(blocker.gap<=blocker.pad);
+   assert.equal(blocker.id[1].slot,1131);assert.equal(blocker.id[1].generation,1);
+   console.log(JSON.stringify({receipt:process.argv[2],actual_final_step:captured.fixed_steps,target,blocker,scope:'actual rear pedestrian clearance justified brake; new bounded yield is CPU-covered, no runtime replay'}));
+  }else if(captured.observer_recovery.classification==='observer-setup'){
    setup(()=>retreatTarget(captured,trail,playable));
    console.log(JSON.stringify({receipt:process.argv[2],actual_final_step:captured.fixed_steps,retreat_refused:true,scope:'actual rear body/person/page refusal preserved; no invented clear pose'}));
   }else{
