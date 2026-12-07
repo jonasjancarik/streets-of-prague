@@ -419,6 +419,9 @@ pub enum Command {
         /// Opt-in diagnostic transport; never changes readiness or step counts.
         #[serde(default)]
         brief_when_waiting: bool,
+        /// Opt-in positive parked-drive transport; simulation and controls are unchanged.
+        #[serde(default)]
+        brief_owned_drive: bool,
     },
     Interact,
     Pause {
@@ -557,13 +560,16 @@ mod scripted_wait_protocol_tests {
     use super::*;
     #[test]
     fn scripted_wait_transport_is_explicit_and_old_requests_stay_full() {
-        for (raw,expected) in [
-            (r#"{"op":"step","dt":0.016666666666666666,"count":1}"#,false),
-            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":false}"#,false),
-            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":true}"#,true),
+        for (raw,expected,drive) in [
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1}"#,false,false),
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":false}"#,false,false),
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":true}"#,true,false),
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_owned_drive":true}"#,false,true),
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_owned_drive":false}"#,false,false),
+            (r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":true,"brief_owned_drive":true}"#,true,true),
         ] {
-            let Command::Step{dt,count,brief_when_waiting,..}=serde_json::from_str(raw).unwrap() else{panic!("actual Step command")};
-            assert_eq!(dt,1./60.);assert_eq!(count,Some(1));assert_eq!(brief_when_waiting,expected);
+            let Command::Step{dt,count,brief_when_waiting,brief_owned_drive,..}=serde_json::from_str(raw).unwrap() else{panic!("actual Step command")};
+            assert_eq!(dt,1./60.);assert_eq!(count,Some(1));assert_eq!(brief_when_waiting,expected);assert_eq!(brief_owned_drive,drive);
         }
     }
 }

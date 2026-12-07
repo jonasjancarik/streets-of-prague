@@ -38,6 +38,23 @@ function releaseSourceFixture(){
   git('init','--quiet');git('add','.');git('-c','user.name=release fixture','-c','user.email=fixture@example.invalid','commit','--quiet','-m','release fixture');
   return {root,git};
 }
+
+function instructionAliasFixture(name='.claude/skills',target='../.agents/skills'){
+ const f=releaseSourceFixture();f.git('config','core.symlinks','false');
+ mkdirSync(join(f.root,'.agents/skills'),{recursive:true});writeFileSync(join(f.root,'.agents/skills/SKILL.md'),'Instruction fixture; not compiler input\n');
+ mkdirSync(dirname(join(f.root,name)),{recursive:true});writeFileSync(join(f.root,name),target);
+ f.git('add','.');const blob=f.git('hash-object','-w',name);f.git('update-index','--add','--cacheinfo','120000,'+blob+','+name);
+ f.git('-c','user.name=release fixture','-c','user.email=fixture@example.invalid','commit','--quiet','-m','instruction alias');return f;
+}
+test('clean release authenticates only the exact tracked instruction alias',()=>{
+ const f=instructionAliasFixture();
+ if(windows){const source=cleanNativeReleaseSource(f.root,{});assert.deepEqual(source.metadataAliases,[{path:'.claude/skills',target:'../.agents/skills',blob:'2b7a412b8fa0fb7e985b0793321bd4e698f2b6cd',gitMode:'120000',checkoutKind:'windows-git-emulated'}]);}
+ else {unlinkSync(join(f.root,'.claude/skills'));symlinkSync('../.agents/skills',join(f.root,'.claude/skills'));assert.equal(cleanNativeReleaseSource(f.root,{}).metadataAliases[0].checkoutKind,'symlink');}
+ const wrong=instructionAliasFixture('.claude/skills','../../outside');assert.throws(()=>cleanNativeReleaseSource(wrong.root,{}),/symlink\/submodule/);
+ const generic=instructionAliasFixture('rust/other-link');assert.throws(()=>cleanNativeReleaseSource(generic.root,{}),/symlink\/submodule/);
+ const linked=instructionAliasFixture();const target=join(linked.root,'.agents/skills'),moved=join(linked.root,'instruction-target');renameSync(target,moved);symlinkSync(moved,target,windows?'junction':'dir');writeFileSync(join(linked.root,'.git/info/exclude'),'instruction-target/\n');assert.throws(()=>cleanNativeReleaseSource(linked.root,{}),/linked/);
+});
+
 test('release recipe rejects inherited policy without printing its values',()=>{
   checkNativeReleaseEnvironment({PATH:'ordinary',RUST_LOG:'info'});
   for(const key of ['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS','RUSTC_WRAPPER','CARGO_PROFILE_RELEASE_DEBUG','CFLAGS_x86_64_pc_windows_gnullvm','SOURCE_DATE_EPOCH','SOP_NATIVE_BUILD_JSON','GIT_INDEX_FILE']){

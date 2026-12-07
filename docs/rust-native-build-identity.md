@@ -52,7 +52,14 @@ passthrough is unchanged. Neither mode deploys, packages assets or runs the game
 
 Use a separately reviewed clean checkout; do not stage/reset the current working
 tree to manufacture a clean stamp. A full checkout is required: sparse,
-skip-worktree, assume-unchanged, submodule and tracked linked inputs refuse.
+skip-worktree, assume-unchanged, submodule and tracked build-input links refuse.
+The sole instruction-metadata exception is the repository's exact `.claude/skills`
+Git mode120000/blob `2b7a412b8fa0fb7e985b0793321bd4e698f2b6cd`: its bytes
+`../.agents/skills` must name the real internal tracked instruction directory, with
+no linked target ancestors. The alias is authenticated and reported in
+`source.metadataAliases`, never traversed as build input. Windows Git
+`core.symlinks=false` may represent that same blob as a regular file; its exact
+bytes are checked. Other links, changed targets and source-escaping aliases refuse.
 Never install tracked-path junctions into another checkout before Git checkout,
 sparse or merge operations. The recipe checks real tracked files and ancestors,
 actual HEAD/game description/commit time, the current lock SHA-256, native
