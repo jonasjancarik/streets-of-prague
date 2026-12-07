@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 mod capture;
 mod constrain;
 mod source_sampler;
+/// Same existing cold TIN phase, shared by caller prepayment and count proof.
+pub(crate) const CAPTURE_TRANSIENT_BYTES:usize=32*1024*1024;
 pub use source_sampler::{QueryError, SourceLimits, SourceSampler};
 #[doc(hidden)]
 pub mod delaunay;
