@@ -16,7 +16,7 @@ export function validateBriefWait(s) {
   return s;
 }
 export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) {
-  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,readiness_yields:0,brief_wait_replies:0};
+  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,readiness_yields:0,brief_wait_replies:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0}]))};
   async function step(input={},count=1){
     assert(Number.isInteger(count)&&count>0&&count<=100000,'bounded fixed-step count');
     let remaining=count,last;const until=Date.now()+90000;
@@ -26,9 +26,12 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
       const at=performance.now();
       last=await call({op:'step',dt:1/60,input,...(fast?{count:requested}:{}),...(briefWhenWaiting?{brief_when_waiting:true}:{})});
       if(last.brief_wait){assert(briefWhenWaiting,'unexpected compact wait');validateBriefWait(last);stats.brief_wait_replies++;}
-      stats.command_wall_ms+=performance.now()-at;stats.requests++;
+      const clientWall=performance.now()-at;stats.command_wall_ms+=clientWall;stats.requests++;
       const completed=last.batch?.completed??1;
       assert(Number.isInteger(completed)&&completed>=0&&completed<=requested,'invalid native batch receipt');
+      const row=stats.by_reason[Object.hasOwn(stats.by_reason,last.batch?.reason)?last.batch.reason:'other'];
+      row.requests++;row.requested+=requested;row.completed+=completed;row.client_wall_ms+=clientWall;
+      if(Number.isFinite(last.batch?.work_wall_ms)&&Number.isFinite(last.batch?.status_wall_ms)){row.timed_replies++;row.work_wall_ms+=last.batch.work_wall_ms;row.status_wall_ms+=last.batch.status_wall_ms;}
       remaining-=completed;stats.completed+=completed;
       stats.simulated_seconds+=last.batch?.simulation_seconds??(last.game.paused?0:1/60);
       const waiting=['ground','preparing'].includes(last.batch?.reason);
@@ -54,5 +57,7 @@ export async function selfTest(){
   await baseline.step({},1);
   assert.throws(()=>validateBriefWait({...full(1),brief_wait:true,validation_scope:'praha_r1_r2_v1',validation}));
   assert.throws(()=>validateBriefWait({brief_wait:true,validation_scope:'other'}));
-  console.log('PASS fixed-step compact/default/legacy-full/progress/count/clock contracts; no game/device');
+  const timed=fixedStepper({fast:true,call:async c=>({...full(c.count),batch:{...full(c.count).batch,work_wall_ms:12,status_wall_ms:7}}),validate:s=>s});
+  await timed.step({},3);assert.equal(timed.stats.by_reason.complete.completed,3);assert.equal(timed.stats.by_reason.complete.timed_replies,1);assert.equal(timed.stats.by_reason.complete.work_wall_ms,12);assert.equal(timed.stats.by_reason.complete.status_wall_ms,7);assert.equal(old.stats.by_reason.complete.timed_replies,0);
+  console.log('PASS fixed-step compact/default/legacy-full/progress/count/clock and bounded-reason timing contracts; no game/device');
 }
