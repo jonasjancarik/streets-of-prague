@@ -131,7 +131,7 @@ impl City {
             if owner.id.is_some()&&owner.class().is_some_and(|c|matches!(c,sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus)){bus.owner.restored=owner.id;}
             let owned=owner.player.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&game.car))
                 .and_then(|id|owner.player.retained_transform(sop_app::road_motion::Key::City(id)).map(|pose|(id,&game.car,pose,self.take.bus_driver_id()==Some(id))));
-            bus.owner.update_pictures(r,&self.runtime.traffic,&owner.motion,world,camera,game.view!=View::Overhead,40.,night,owned,owner.view(game).cockpit,&mut|id,at,lamps|pictures.areas.pack(id.encoded(),at,lamps,world))?;
+            bus.owner.update_pictures(r,&self.runtime.traffic,&owner.motion,world,camera,game.view!=View::Overhead,40.,night,owned,owner.view(game).cockpit.filter(|id|owned.is_some_and(|p|p.0==*id&&!p.3)),&mut|id,at,lamps|pictures.areas.pack(id.encoded(),at,lamps,world))?;
             if r.stop_signs_ready()&&let Some(signs)=bus.signs.as_mut(){signs.refresh(&bus.stops,bus.owner.assets.service.source_sha256,world,r,camera,aspect,game.view!=View::Overhead,dt)?;}
         }
         for p in self.bridge.merged_poses(&self.runtime.traffic) {

@@ -130,7 +130,9 @@ impl State {
         }
         #[cfg(target_arch="wasm32")]
         if matches!(p.authority,Some(Authority::Bus(_))){
-            return crowd.prepare_bus_driver(&mut p.driver,p.exit.unwrap(),graph,world,wardrobe,random,ready).map_err(Into::into);
+            let prepared=crowd.prepare_bus_driver(&mut p.driver,p.exit.unwrap(),graph,world,wardrobe,random,ready)?;
+            p.region=if prepared{None}else{p.driver.pending().map(|person|[[person.x-8.,person.y-8.],[person.x+8.,person.y+8.]])};
+            return Ok(prepared);
         }
         crowd
             .prepare_ordinary_driver(
