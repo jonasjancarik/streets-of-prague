@@ -18,15 +18,19 @@ use anyhow::{Context,Result};
 use sop_app::persistence::graphics::{AUTO_TIER, CustomEdit, Effective, Reflections, ShadowEdit};
 use sop_app::settings::{Edit, Graphics, Row};
 use sop_render::source_scene::ReadySourceTarget;
+mod manual;
+mod auxiliary;
+pub(crate) use auxiliary::AuxiliaryCredit;
 
 /// What became of the page's last graphics changes (status and the row note).
 /// One retained request plus its admission-time candidate; no per-frame JSON.
-pub const INPUT_CPU_BYTES: usize = std::mem::size_of::<Option<GroundEdit>>() +
+pub const INPUT_CPU_BYTES: usize = manual::CPU_BYTES + 2*std::mem::size_of::<Option<AuxiliaryCredit>>() + std::mem::size_of::<Option<GroundEdit>>() +
     2 * std::mem::size_of::<sop_world::ground_quality::Controls>() + 2 * std::mem::size_of::<Effective>() + std::mem::size_of::<Option<&'static str>>();
 #[derive(Clone,Copy,Debug)]
 struct GroundEdit { roof:Option<sop_app::persistence::graphics::RoofEdit>, previous_clutter:bool, inputs:Effective, previous:Option<sop_world::ground_quality::Spacing>, fine:u8, epoch:u32, rollback:bool, cancel:bool }
 #[derive(Debug)]
 pub struct State {
+    manual:manual::State,
     pending_ground:Option<GroundEdit>,
     inputs: Effective,
     ground:sop_world::ground_quality::Controls,
@@ -40,6 +44,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            manual:Default::default(),
             pending_ground:None,
             inputs: AUTO_TIER.settings(),
             ground:Default::default(),
@@ -52,6 +57,7 @@ impl Default for State {
     }
 }
 impl State {
+    pub(super) fn manual_display(&self)->Option<&sop_render::source_scene::RetainedSourceDisplay>{self.manual.request.as_ref().map(|r|&r.display)}
     /// Immutable Source controls for the connected consumers. Unsupported
     /// opaque Custom requests keep the previously admitted controls.
     pub(super) fn population_busy(&self)->bool{self.pending_ground.is_some()}
@@ -105,6 +111,7 @@ impl State {
     /// Leaving Settings forgets a refusal note (the state itself is kept).
     pub(super) fn cancel_ground(&mut self){if let Some(p)=&mut self.pending_ground{p.cancel=true;}}
     pub fn closed(&mut self) {
+        self.manual.cancel();
         self.cancel_ground();
         self.refused = None;
     }
@@ -214,6 +221,8 @@ impl App {
     /// A Graphics-page edit (Glow, AO, Wet streets). Some(receipt) once the
     /// owner accepted it and the Source key was written; None when refused.
     pub(super) fn graphics_edit(&mut self, edit: Edit) -> Option<Persistence> {
+        if let Edit::ManualQuality(choice)=edit{return self.graphics_manual_quality(choice);}
+        if self.manual_quality_pending(){return None;}
         if self.probe_request.pending(){return if matches!(edit,Edit::Probe(false)){self.graphics_car_probe(false)}else{None};}
         if self.graphics_settings.pending_ground.is_some()||self.view_distance.pending(){return None;}
         match edit {
@@ -263,7 +272,7 @@ impl App {
                 Some(self.audio_preferences.set_water(on))
             }
             Edit::Look(on)=>self.graphics_look(on),
-            Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
+            Edit::ManualQuality(_) | Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
         }
     }
     /// Source setCustom: Custom is chosen (from the level drawn, or the
@@ -285,6 +294,7 @@ impl App {
             // The owner kept (or restored) its prepared chain and target; its
             // typed state goes back with them.
             self.post = previous;
+            self.recover_failed_graphics_candidate();
             self.graphics_settings.refuse(row, &error);
             return None;
         }
@@ -350,6 +360,7 @@ impl App {
     /// New actual Source scene/stream owners restore the cached canonical or
     /// Custom ground through the same candidate lane, never relabel old pages.
     pub(super) fn sync_stored_ground_spacing(&mut self){
+        if self.manual_quality_pending(){return;}
         if self.graphics_settings.pending_ground.is_some()||self.graphics_settings.input_error.is_some(){return;}
         let target=self.graphics_settings.stored_ground_target(self.audio_preferences.graphics().choice);
         if let Some(stream)=&mut self.streaming {stream.sync_roof_clutter(self.graphics_settings.inputs.clutter);if let Err(error)=stream.sync_ground_spacing(target){self.graphics_settings.refuse(Row::GroundFine,&error);}}
@@ -564,7 +575,7 @@ impl App {
             || renderer.is_some_and(|r| r.source_river_mirror_installed());
         Graphics {
             population:sop_app::settings::Population{crowd_bits:Some(self.population_quality.crowd.factor().to_bits()),traffic_bits:Some(self.population_quality.traffic.to_bits()),room:self.population_quality.crowd.room() as u8,crowd_fixed:self.population_quality.crowd_override},
-            ground_preparing:self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
+            ground_preparing:self.manual_quality_pending()||self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
             street_distance:sop_app::persistence::graphics::view_distance_chip(self.graphics_settings.inputs.view),street_distance_ready:self.street_distance_available(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
             probe:if self.probe_request.pending(){Some(true)}else{prefs.effective().ok().map(|e|e.probe)},
@@ -628,8 +639,10 @@ impl App {
             "shadow_live_map_swap_ready":self.shadow_edit_available(),
             "shadow_live_filter_swap_ready":self.shadow_edit_available()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_filter_swap_ready()),
             "shadow_gpu_credit":self.streaming.as_ref().map(|s|serde_json::json!({"current":s.shadow_gpu.bytes(),"unacknowledged":s.shadow_failed_gpu.as_ref().map_or(0,|p|p.bytes()),"world_capacity":s.cache.gpu_capacity(),"world_pages":s.cache.counts().gpu_bytes,"external":s.cache.counts().external_gpu_bytes})),
-            "whole_preset_ready": false,
-            "connected_tier_consumers": ["near car reach", "cycle and rider reach", "river mirror extent and cadence"],
+            "whole_preset_ready": self.manual_quality_available()&&!self.manual_quality_pending(),
+            "manual_preset":self.manual_quality_status(),
+            "auto_policy_ready":false,
+            "connected_tier_consumers": ["paused atomic manual transaction", "current/candidate targets and all installed samples/filter pipelines", "sun/lamps/posed maps", "complete main/probe render interests", "ground and roof replacement", "post/AO", "street detail and visual selection", "Source crowd/traffic factors", "next-start image quality"],
             "input_cpu_bytes": INPUT_CPU_BYTES,
             "texture_resolution":self.texture_resolution_status(),
             "antialiasing":self.antialiasing_status(),

@@ -1,6 +1,7 @@
 use super::*;
 
 const NATIVE: Supports = Supports {
+    manual_quality:false,
     tunnels:true,
     crowd_density:true,traffic_density:true,
     people_shadows:false,probe:false,
@@ -15,6 +16,7 @@ const NATIVE: Supports = Supports {
 };
 /// The current browser host: camera views only (no F11 panel, post or minimap).
 const BROWSER: Supports = Supports {
+    manual_quality:false,
     tunnels:false,
     crowd_density:false,traffic_density:false,
     people_shadows:false,probe:false,
@@ -27,6 +29,29 @@ const BROWSER: Supports = Supports {
     reflections: false,
     water:false,shadows:false,materials:false,street_detail:false,
 };
+
+#[test]
+fn manual_quality_uses_all_source_choices_preserves_custom_and_keeps_auto_gated(){
+    let mut s=snap();s.supports.manual_quality=true;
+    for lang in [Lang::En,Lang::Cs]{
+        let mut p=Panel::default();p.set_language(lang);graphics_page(&mut p);
+        assert_eq!(p.input(Key::Left,s),Action::Consumed);assert_eq!((p.page(),p.selected()),(Page::Quality,Row::ManualQuality));
+        assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::ManualQuality(Choice::High)),"Auto's currently drawn High can become manual without requesting Ultra first");
+        s.graphics.choice=Choice::Custom;
+        for choice in MANUAL_CHOICES{
+            let action=p.input(Key::Activate,s);
+            assert_eq!(action,Action::Edit(Edit::ManualQuality(choice)));
+            s.graphics.choice=choice;
+            assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));
+        }
+        s.graphics.ground_preparing=true;
+        assert_eq!(p.input(Key::Activate,s),Action::Consumed,"no second edit during complete publication/rollback");
+        assert!(p.back());assert_eq!(p.page(),Page::Graphics);
+        s.graphics.ground_preparing=false;s.graphics.choice=Choice::Auto;
+    }
+    let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports=BROWSER;
+    assert_eq!(p.input(Key::Left,s),Action::Consumed);assert_eq!(p.page(),Page::Graphics,"browser whole manual tiers remain unimplemented");
+}
 fn snap() -> Snapshot {
     Snapshot {
         tunnel_view:sop_core::source_cutaway::Mode::Normal,

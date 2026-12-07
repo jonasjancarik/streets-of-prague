@@ -130,6 +130,16 @@ impl App {
     #[allow(dead_code, reason = "UI/settings owner entry point; see .codex-attachments/integration-notes.txt")]
     pub(super) fn set_reflections(&mut self, reflections: Reflections) -> Result<()> {
         let previous = self.reflections;
+        let mut auxiliary=if self.options.source_atmosphere&&let(Some(stream),Some(gpu))=(&self.streaming,&self.gpu){
+            let current=gpu.auxiliary_credit.as_ref().context("current Source post/river retained credit")?;
+            anyhow::ensure!(current.owns(&stream.cache)&&current.bytes()==gpu.renderer.retained_manual_auxiliary_gpu_bytes()?,"actual Source post/river owner invoice changed");
+            let samples=gpu.renderer.source_scene().context("Source reflections scene")?.sample_count();
+            let wanted=reflections!=Reflections::None;
+            let retained=sop_render::manual_quality::auxiliary_quote(samples,gpu.renderer.source_post_ready(),gpu.renderer.source_post_ambient_ready(),wanted)?;
+            let bytes=if wanted&&!gpu.renderer.source_river_mirror_installed(){sop_render::source_river_mirror::owner_texture_bytes(samples)?+sop_render::source_river_mirror::CAMERA_BYTES}else{0};
+            let credit=crate::native_graphics_settings::AuxiliaryCredit::reserve(&stream.cache,usize::try_from(bytes)?,0)?;
+            Some((retained,credit))
+        }else{None};
         let old_river = match self.set_river_owner(reflections) {
             Ok(old) => old,
             Err(error) => {
@@ -138,12 +148,18 @@ impl App {
             }
         };
         let result = self.set_mirror_owner(reflections, previous);
-        if result.is_err()
-            && let (Some(old), Some(gpu)) = (old_river, self.gpu.as_mut())
-        {
-            gpu.renderer.restore_source_river_mirror(old);
+        if let Err(error)=result{
+            if let(Some(old),Some(gpu))=(old_river,self.gpu.as_mut()){gpu.renderer.restore_source_river_mirror(old);}
+            return Err(error);
         }
-        result
+        // The returned old owner is the final strong reference to its camera
+        // and attachments. Drop it BEFORE shrinking/transferring its real bill.
+        drop(old_river);
+        if let(Some((retained,credit)),Some(gpu))=(&mut auxiliary,&mut self.gpu){
+            gpu.auxiliary_credit.as_mut().unwrap().transfer(&mut credit.gpu,*retained)
+                .expect("same-cache exact retained delta prepaid before Source reflection mutation").publish();
+        }
+        Ok(())
     }
     /// The river owner for `reflections`: Some(previous owner) when changed.
     #[allow(dead_code, reason = "reached through the UI/settings entry point set_reflections")]

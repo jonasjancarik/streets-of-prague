@@ -3,7 +3,7 @@
 use super::Filtering;
 use crate::Renderer;
 use anyhow::{Context, Result, ensure};
-use std::{mem::size_of, time::Duration};
+use std::{mem::size_of, sync::Arc, time::Duration};
 pub const RETAINED_CPU_BYTES: usize = size_of::<Filtering>() + size_of::<u64>();
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Invoice {
@@ -51,6 +51,27 @@ struct PreparedFiltering {
     ambulance: Option<wgpu::BindGroup>,
     landmarks: Option<crate::native_landmarks::filtering::Candidate>,
     signs: Option<crate::road_signs::filtering::Candidate>,
+}
+/// Same installed family owners, staged without changing any accepted binding.
+/// The aggregate Native preset can hold this until its other owners are ready.
+pub struct Candidate {
+    owner:Arc<()>,
+    generation:u64,
+    revision:u64,
+    previous:Filtering,
+    wanted:Filtering,
+    bindings:PreparedFiltering,
+}
+impl Candidate {
+    pub(crate) fn check(&self,r:&Renderer)->Result<()>{
+        r.device_loss.poll_and_check(&r.device,&r.lighting_owner)?;
+        ensure!(Arc::ptr_eq(&self.owner,&r.lighting_owner)&&self.generation==r.source_generation
+            &&self.revision==r.texture_filtering_revision&&self.previous==r.texture_filtering,"stale Source image filtering candidate; current kept");
+        Ok(())
+    }
+    pub(crate) fn publish(self,r:&mut Renderer){
+        r.publish_texture_filtering(self.bindings);r.texture_filtering=self.wanted;r.texture_filtering_revision+=1;
+    }
 }
 // Largest local image-material stage: shared plaster/stock/noise + atlas/mask.
 // Vec/Arc allocations are quoted separately from their typed headers here.
@@ -120,7 +141,7 @@ impl Renderer {
             self.texture_filtering_revision < u64::MAX,
             "Source filtering revision exhausted"
         );
-        let mut bytes = size_of::<PreparedFiltering>()
+        let mut bytes = size_of::<Candidate>()
             .checked_add(SCRATCH)
             .context("filtering fixed CPU invoice")?;
         for count in [
@@ -163,12 +184,24 @@ impl Renderer {
         credit: &sop_world::streaming::TemporaryCpu,
     ) -> Result<Invoice> {
         let invoice = self.texture_filtering_invoice(q)?;
+        if let Some(ready)=self.prepare_texture_filtering(q,cache,credit).await?{ready.check(self)?;ready.publish(self);}
+        Ok(invoice)
+    }
+    /// Preparation/ACK only: no current binding or preference changes. Pixel
+    /// owners and the caller's exact same-Cache candidate invoice stay live.
+    pub async fn prepare_texture_filtering(
+        &self,
+        q:Filtering,
+        cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+        credit:&sop_world::streaming::TemporaryCpu,
+    )->Result<Option<Candidate>>{
+        let invoice = self.texture_filtering_invoice(q)?;
         ensure!(
             cache.owns_temporary_cpu(credit) && credit.bytes() >= invoice.cpu_bytes,
             "same-cache complete filtering candidate CPU credit"
         );
         if q == self.texture_filtering {
-            return Ok(invoice);
+            return Ok(None);
         }
         let generation = self.source_generation;
         let owner = self.lighting_owner.clone();
@@ -201,10 +234,7 @@ impl Renderer {
                 && std::sync::Arc::ptr_eq(&owner, &self.lighting_owner),
             "Source filtering renderer owner changed"
         );
-        self.publish_texture_filtering(ready);
-        self.texture_filtering = q;
-        self.texture_filtering_revision += 1;
-        Ok(invoice)
+        Ok(Some(Candidate{owner,generation,revision:self.texture_filtering_revision,previous:self.texture_filtering,wanted:q,bindings:ready}))
     }
     fn stage_texture_filtering(&self, q: Filtering) -> Result<PreparedFiltering> {
         let d = &self.device;

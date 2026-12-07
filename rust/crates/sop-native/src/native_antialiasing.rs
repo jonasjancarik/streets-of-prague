@@ -34,6 +34,7 @@ impl Gpu {
             self.target_credit.as_ref().is_some_and(|p| p.owns(cache)),
             "current Source target is not funded by this Cache"
         );
+        ensure!(self.auxiliary_credit.as_ref().is_some_and(|p|p.owns(cache)),"current post/river owners are not funded by this Cache");
         if self.renderer.antialiasing_samples() == Some(choice.physical_samples()) {
             return Ok(());
         }
@@ -42,7 +43,7 @@ impl Gpu {
         let cpu = cache
             .reserve_temporary_cpu(invoice.cpu_bytes + std::mem::size_of::<Credit>())
             .context("same-cache complete AA pipeline/depth candidate CPU credit")?;
-        let gpu = cache
+        let mut gpu = cache
             .reserve_temporary_gpu(invoice.auxiliary_gpu_bytes + invoice.queue_bytes)
             .context("same-cache AA post/river/current-candidate Queue credit")?;
         let mut target = crate::native_render_targets::Credit::reserve(cache, invoice.target)?;
@@ -71,10 +72,13 @@ impl Gpu {
             });
             return Err(error);
         }
+        let retained=candidate.retained_auxiliary_gpu_bytes()?;
+        let transfer=self.auxiliary_credit.as_mut().unwrap().transfer(&mut gpu,retained)?;
         let candidate = self.renderer.publish_antialiasing(candidate)?;
         let old = self.source_target.replace(candidate);
         drop(old);
         self.target_credit = Some(target);
+        transfer.publish();
         // Old post/river attachments, target bindings, all submitted uploads
         // and old handle rows have dropped before temporary overlap refunds.
         drop(gpu);

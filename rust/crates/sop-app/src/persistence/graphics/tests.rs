@@ -44,6 +44,48 @@ fn member(custom: &str, key: &str) -> String {
     object(custom).unwrap().get(key).unwrap().get().to_owned()
 }
 
+#[test]
+fn manual_source_presets_keep_custom_opaque_and_defer_all_writes_until_acceptance(){
+    let raw=r#"{"future":{"keep":7},"post":false,"crowd":0.6}"#;
+    let mut store=store(&[("graphics","high"),("graphicsCustom",raw)]);
+    let mut prefs=GraphicsPrefs::load(&store);let custom=prefs.custom().unwrap().to_owned();
+    for (choice,tier)in [(Choice::Ultra,Tier::Ultra),(Choice::High,Tier::High),(Choice::Medium,Tier::Medium),(Choice::Low,Tier::Low),(Choice::Lowest,Tier::Lowest)]{
+        let before=prefs.clone();let writes=store.log.len();let wanted=prefs.with_manual_choice(choice).unwrap();
+        assert_eq!(wanted.effective().unwrap(),tier.settings());assert_eq!(prefs,before);assert_eq!(store.log.len(),writes,"candidate/refusal writes nothing");
+        assert_eq!(prefs.edit_manual_choice(choice,&mut store),PersistenceOutcome::Stored);assert_eq!(store.log.len(),writes+1);
+        assert_eq!(store.map["graphicsCustom"],raw);assert_eq!(prefs.custom(),Some(custom.as_str()));
+    }
+    let wanted=prefs.with_manual_choice(Choice::Custom).unwrap();assert_eq!(wanted.custom(),Some(custom.as_str()));assert_eq!(member(wanted.custom().unwrap(),"future"),r#"{"keep":7}"#);
+    let before=prefs.clone();let writes=store.log.len();assert!(prefs.with_manual_choice(Choice::Auto).is_err());assert_eq!(prefs.edit_manual_choice(Choice::Auto,&mut store),PersistenceOutcome::Failed);assert_eq!(prefs,before);assert_eq!(store.log.len(),writes);
+    let mut fresh=GraphicsPrefs::default().with_manual_choice(Choice::Medium).unwrap();
+    let custom=fresh.with_manual_choice(Choice::Custom).unwrap();let e=custom.effective().unwrap();let mut expected=Tier::Medium.settings();expected.tier=Tier::Ultra;assert_eq!(e,expected,"first Custom starts from what was really drawn");
+    assert_eq!(fresh.edit_manual_choice(Choice::Custom,&mut Store::default()),PersistenceOutcome::Stored);
+}
+
+#[test]
+fn manual_quality_publication_rejects_cancel_resize_map_device_or_resume_before_saving(){
+    let mut store=store(&[("graphics","high"),("graphicsCustom",r#"{"future":{"keep":7},"post":false}"#)]);
+    let mut prefs=GraphicsPrefs::load(&store);let accepted=prefs.clone();
+    let wanted=prefs.with_manual_choice(Choice::Ultra).unwrap();
+    let stamp=ManualBoundary{epoch:3,device:7,viewport:[960,640]};
+    for (current,paused,cancelled) in [(stamp,true,true),(stamp,false,false),
+        (ManualBoundary{epoch:4,..stamp},true,false),(ManualBoundary{device:8,..stamp},true,false),
+        (ManualBoundary{viewport:[1280,720],..stamp},true,false)]{
+        assert!(stamp.check(current,paused,cancelled).is_err());
+        assert_eq!(prefs,accepted);assert!(store.log.is_empty());
+        assert_eq!(GraphicsPrefs::load(&store),accepted,"save/recovery still reads the accepted complete choice");
+    }
+    stamp.check(stamp,true,false).unwrap();
+    assert_eq!(prefs.accept_manual_choice(wanted,&mut store),PersistenceOutcome::Stored);
+    assert_eq!(prefs.choice,Choice::Ultra);assert_eq!(GraphicsPrefs::load(&store).choice,Choice::Ultra);
+    assert_eq!(store.log,["graphics=ultra"]);
+    let wanted=prefs.with_manual_choice(Choice::Custom).unwrap();store.fail=true;
+    assert_eq!(prefs.accept_manual_choice(wanted,&mut store),PersistenceOutcome::Failed);
+    assert_eq!(prefs.choice,Choice::Custom,"Source memory-first caught write; GPU choice remains accepted");
+    assert_eq!(GraphicsPrefs::load(&store).choice,Choice::Ultra,"disk failure is truthful, not a fictional saved value");
+    assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+}
+
 /// JSON.stringify(customFrom(t)) in graphics.ts, written out by hand from
 /// TIERS/extras/STREET_TIERS.groundFine.
 #[test]

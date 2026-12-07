@@ -34,7 +34,7 @@ import{auditPavedGround,checkPavedGround,checkPavedGroundCapture,waitForPavedGro
 import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-check.mjs';
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
 import {checkRadio} from './rust-smoke-radio.mjs';
-import {checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance} from './rust-first-person-check.mjs';
+import {checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance,checkManualQuality} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
@@ -108,6 +108,7 @@ const roadPaintCheck=process.argv.includes('--road-paint-check');assert(!roadPai
 const zebraCheck=process.argv.includes('--zebra-check');assert(!zebraCheck||option('seed-profile'),'--zebra-check requires genuine Home Foot seed');const zebraSource=zebraCheck?auditZebras(root):null;let zebraReceipt=null;const zebraEvidence=()=>zebraCheck?{source:zebraSource,receipt:zebraReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-zebra-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const sportsGroundCheck=process.argv.includes('--sports-ground-check');assert(!sportsGroundCheck||option('seed-profile'),'--sports-ground-check requires genuine Home Foot seed');const sportsSource=sportsGroundCheck?auditSportsGround(root):null;let sportsReceipt=null;const sportsEvidence=()=>sportsGroundCheck?{source:sportsSource,receipt:sportsReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-sports-ground-check.mjs',import.meta.url))).digest('hex')}:undefined;
 const utilityCoversCheck=process.argv.includes('--utility-covers-check');assert(!utilityCoversCheck||option('seed-profile'),'--utility-covers-check requires genuine noon --seed-profile');const utilitySource=utilityCoversCheck?auditUtilityCovers(root):null;let utilityReceipt=null;const utilityEvidence=()=>utilityCoversCheck?{source:utilitySource,receipt:utilityReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-utility-covers-check.mjs',import.meta.url))).digest('hex')}:undefined;
+const manualQualityCheck=process.argv.includes('--manual-quality-check');let manualQualityReceipt=null;
 const groundSpacingCheck=process.argv.includes('--ground-spacing-check');
 assert(!groundSpacingCheck||option('seed-profile'),'--ground-spacing-check uses the genuine saved Home Foot');
 let groundSpacingReceipt=null;
@@ -162,10 +163,10 @@ const seedProfile = option('seed-profile');
 // Reuse accepted route evidence when only modal controls/start-screen wiring changed.
 const uiOnly = process.argv.includes('--ui-only');
 const seedGraphics = process.argv.includes('--seed-graphics');
-assert(!seedGraphics || (uiOnly && firstPersonCheck && seedProfile),
+assert(!seedGraphics || (uiOnly && (firstPersonCheck || manualQualityCheck) && seedProfile),
   '--seed-graphics is an opt-in canonical preference input for the existing saved-foot settings route');
 const graphicsInputs = {};
-assert(!uiOnly || (fast && seedProfile && (firstPersonCheck || pointerCheck || groundSpacingCheck || streetDistanceCheck)
+assert(!uiOnly || (fast && seedProfile && (firstPersonCheck || pointerCheck || groundSpacingCheck || streetDistanceCheck || manualQualityCheck)
   && !rapierCheck && !radioCheck && !occupiedRestoreCheck && !gamepadCheck
   && !asphaltCheck && !pavementCheck && !pavedGroundCheck && !standingCheck
   && !fencesCheck && !staticTramCheck && !footShadeCheck && !binsCheck && !weatherCheck),
@@ -786,6 +787,7 @@ try {
     }
     if(groundSpacingCheck){groundSpacingReceipt=await checkGroundSpacing({call,shot:capture,profile,expectTin:false});s=await call({op:'status'});}
     if(streetDistanceCheck){streetDistanceReceipt=await checkStreetDistance({call,shot:capture,profile});s=await call({op:'status'});}
+    if(manualQualityCheck){manualQualityReceipt=await checkManualQuality({call,shot:capture,profile,mark:record,sourceGraphics:readFileSync(join(root,'src/graphics.ts'),'utf8')});s=await call({op:'status'});}
     s = await saved('hand:1');
     if (pointerCheck) {
       pointerReceipt = await checkPointerSettings({call,shot:capture,feedbackPath:join(out,'native-feedback.json')});
@@ -799,7 +801,7 @@ try {
       scope:'Focused real saved-foot controls and Source start screen; accepted driving evidence reused separately',
       performance_qualified:false,audio_output_checked:false,binary,binary_sha256:binaryHash,
       source_seed_sha256:seedHash,source_graphics:graphicsInputs,first_person_check:firstPersonReceipt,
-      pointer_ui_check:pointerReceipt,start_screen_check:startScreenReceipt,ground_spacing:groundSpacingEvidence(),street_distance:streetDistanceEvidence(),
+      pointer_ui_check:pointerReceipt,start_screen_check:startScreenReceipt,ground_spacing:groundSpacingEvidence(),street_distance:streetDistanceEvidence(),manual_quality:manualQualityReceipt,
       fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed focused native controls/start screen: ${out}`);
   } else {
@@ -928,7 +930,7 @@ try {
     await capture('quick-restored-pedestrian-eye','eye');
     await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
-      performance_qualified:false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),standing_signs_check:roadSignsEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
+      performance_qualified:false,manual_quality:manualQualityReceipt,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),standing_signs_check:roadSignsEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),audio_output_checked:!fast,fast_correctness:fast,
       scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
       binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
@@ -1042,6 +1044,7 @@ try {
 
   if(groundSpacingCheck){groundSpacingReceipt=await checkGroundSpacing({call,shot:capture,profile,expectTin:false});s=await call({op:'status'});}
     if(streetDistanceCheck){streetDistanceReceipt=await checkStreetDistance({call,shot:capture,profile});s=await call({op:'status'});}
+  if(manualQualityCheck){manualQualityReceipt=await checkManualQuality({call,shot:capture,profile,mark:record,sourceGraphics:readFileSync(join(root,'src/graphics.ts'),'utf8')});s=await call({op:'status'});}
   if(firstPersonCheck) {
     const checked=await checkFirstPerson({call,step:steps,shot:capture,mark:record,profile,deviceLoss});
     s=checked.state;firstPersonReceipt=checked.receipt;
@@ -1149,7 +1152,7 @@ try {
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
     binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
     photo_check:photoCheck?{...photoReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-photo-check.mjs',import.meta.url))).digest('hex')}:undefined,
-    first_person_check:firstPersonReceipt,ground_spacing:groundSpacingEvidence(),street_distance:streetDistanceEvidence(),
+    first_person_check:firstPersonReceipt,ground_spacing:groundSpacingEvidence(),street_distance:streetDistanceEvidence(),manual_quality:manualQualityReceipt,
     start_screen_check:startScreenReceipt,
     pointer_ui_check:pointerCheck?{...pointerReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-ui-pointer-check.mjs',import.meta.url))).digest('hex'),sources:Object.fromEntries(['sop-native/src/native_pointer.rs','sop-native/src/main.rs','sop-native/src/native_pause_menu.rs','sop-native/src/native_audio_settings.rs','sop-native/src/native_first_person_settings.rs','sop-native/src/native_saved_games.rs','sop-native/src/native_save_transfer.rs','sop-native/src/native_controls_help.rs','sop-native/src/native_character_portraits.rs','sop-render/src/hud.rs','sop-render/src/lib.rs','sop-app/src/character.rs','sop-app/src/start.rs','sop-app/src/settings.rs'].map(p=>[p,createHash('sha256').update(readFileSync(join(root,'rust/crates',p))).digest('hex')]))}:undefined,
     gamepad_check:gamepadCheck?{...gamepadReceipt,fixed_steps:padFixed.stats,zoom_observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-overhead-zoom-check.mjs',import.meta.url))).digest('hex'),observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-gamepad-check.mjs',import.meta.url))).digest('hex')}:undefined,

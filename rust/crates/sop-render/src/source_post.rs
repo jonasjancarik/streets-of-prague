@@ -565,10 +565,11 @@ impl Renderer {
         self.prepare_post_samples(samples,ambient,motion_blur,false).await
     }
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) async fn prepare_post_aa(&self,samples:u32)->Result<Option<ReadyPost>>{
-        let Some(old)=&self.source_post else{return Ok(None)};
-        let ready=self.prepare_post_samples(samples,old.ambient.is_some(),old.motion_blur,true).await?;
-        *ready.settings.lock().map_err(|_|anyhow::anyhow!("AA post settings poisoned"))?= *old.settings.lock().map_err(|_|anyhow::anyhow!("AA current post settings poisoned"))?;
+    pub(crate) async fn prepare_post_quality(&self,samples:u32,post:bool,ambient:bool)->Result<Option<ReadyPost>>{
+        let old=self.source_post.as_ref();
+        if old.is_none()&&!post&&!ambient{return Ok(None);}
+        let ready=self.prepare_post_samples(samples,ambient||old.is_some_and(|p|p.ambient.is_some()),old.is_none_or(|p|p.motion_blur),true).await?;
+        if let Some(old)=old{*ready.settings.lock().map_err(|_|anyhow::anyhow!("AA post settings poisoned"))?= *old.settings.lock().map_err(|_|anyhow::anyhow!("AA current post settings poisoned"))?;}
         Ok(Some(ready))
     }
     async fn prepare_post_samples(&self,samples:u32,ambient:bool,motion_blur:bool,aa:bool)->Result<ReadyPost>{

@@ -2,7 +2,7 @@
 //! No texture pixels, preference state, clock or effect registry.
 mod transaction;
 use anyhow::{Result, ensure};
-pub use transaction::{Invoice, RETAINED_CPU_BYTES, Status};
+pub use transaction::{Candidate, Invoice, RETAINED_CPU_BYTES, Status};
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Filtering {
     scale: f64,

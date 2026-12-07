@@ -817,6 +817,7 @@ struct Gpu {
     target_credit:Option<native_render_targets::Credit>,
     target_failed_credit:Option<native_render_targets::Credit>,
     aa_failed_credit:Option<native_antialiasing::Credit>,
+    auxiliary_credit:Option<native_graphics_settings::AuxiliaryCredit>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
     foreground_credit:Option<native_service_gpu::Credit>,
     foreground_candidate_credit:Option<native_service_gpu::Credit>,
@@ -3068,9 +3069,10 @@ impl App {
         };
         let snapshot = self.settings_snapshot();
         match self.settings_panel.input(key, snapshot) {
+            Action::Edit(_) if self.manual_quality_pending()=>{},
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::ManualQuality(_) | Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -3121,6 +3123,7 @@ impl App {
             crash_slow_mo: prefs.crash_slow_mo(),
             graphics: self.graphics_view(),
             supports: Supports {
+                manual_quality:self.manual_quality_available(),
                 tunnels:self.tunnels_available(),
                 crowd_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),
                 traffic_density:self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),
@@ -5463,6 +5466,8 @@ impl App {
         // ambient shading (GTAO) is prepared with it when asked for; recovery
         // re-reads the current settings through this same path.
         let (prepare_post,prepare_ambient)=self.post_preparation(source_atmosphere);
+        let strict_manual_quality=self.audio_preferences.graphics().choice!=sop_app::persistence::graphics::Choice::Auto;
+        let strict_manual_post=strict_manual_quality&&self.post.settings().on();
         // Source Full mirror (wet streets): its owner is prepared with the scene
         // when chosen; every target then carries its mirror (same order on recovery).
         let prepare_mirror=self.mirror_preparation(source_atmosphere);
@@ -5535,9 +5540,10 @@ impl App {
             let resolution=sop_render::render_resolution::Resolution::new(self.graphics_settings.inputs().max_ratio,self.options.dpr)?;
             let extent=resolution.extent(SourceExtent::new(size.width.max(1),size.height.max(1))?,device_ratio)?;
             let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,render_samples,prepare_post,prepare_ambient,prepare_mirror)?)).transpose()?}else{None};
-            Ok((resolution,extent,credit,render_samples))
+            let auxiliary=if source_lighting{self.streaming.as_ref().map(|stream|native_graphics_settings::AuxiliaryCredit::reserve(&stream.cache,sop_render::manual_quality::auxiliary_quote(render_samples,prepare_post,prepare_ambient,prepare_river)?,if prepare_ambient{sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES as usize}else{0})).transpose()?}else{None};
+            Ok((resolution,extent,credit,render_samples,auxiliary))
         })();
-        let (resolution,target_extent,target_credit,render_samples)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
+        let (resolution,target_extent,target_credit,render_samples,auxiliary_credit)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
         // Immutable accepted request captured BEFORE spawn: no non-Send App
         // borrow enters the constructor future. Both complete loans precede GPU.
         let probe_credit=if self.graphics_settings.inputs().probe&&source_atmosphere{
@@ -5562,6 +5568,7 @@ impl App {
             let result: Result<Gpu> = async {
                 // Declared before Renderer: failed candidates drop resources first.
                 let mut target_credit=target_credit;
+                let mut auxiliary_credit=auxiliary_credit;
                 let mut ironwork_credit=ironwork_credit;
                 let mut castle_credit=castle_credit;
                 let mut city_people_credit = city_people_credit;
@@ -5865,13 +5872,14 @@ impl App {
                     // Recovery reuses this order; failure keeps the plain grade.
                     if prepare_post {
                         let mut post = renderer.prepare_source_post(ready.sample_count(), prepare_ambient).await;
-                        if prepare_ambient && let Err(error) = &post {
+                        if !strict_manual_post&&prepare_ambient && let Err(error) = &post {
                             tracing::warn!(%error, "Source ambient shading unavailable; retaining post without it");
                             post = renderer.prepare_source_post(ready.sample_count(), false).await;
                         }
                         match post {
                             Ok(post) => renderer.install_source_post(post)?,
-                            Err(error) => tracing::warn!(%error, "Source post unavailable; retaining plain grade output"),
+                            Err(error) if !strict_manual_post=>tracing::warn!(%error, "Source post unavailable; retaining plain grade output"),
+                            Err(error)=>return Err(error.context("saved manual Quality requires its actual Source post owner")),
                         }
                     }
                     // Before the target too: its half-size mirror follows. Failure
@@ -5879,7 +5887,8 @@ impl App {
                     if prepare_mirror {
                         match renderer.prepare_source_mirror(ready.sample_count()).await {
                             Ok(mirror) => renderer.install_source_mirror(mirror)?,
-                            Err(error) => tracing::warn!(%error, "Source wet-street mirror unavailable; retaining the sky reflection"),
+                            Err(error) if !strict_manual_quality=>tracing::warn!(%error, "Source wet-street mirror unavailable; retaining the sky reflection"),
+                            Err(error)=>return Err(error.context("saved manual Quality requires its actual wet-street mirror owner")),
                         }
                     }
                     // The river mirror owner (its camera and attachments; the water
@@ -5887,7 +5896,8 @@ impl App {
                     if prepare_river {
                         match renderer.prepare_source_river_mirror(ready.sample_count()).await {
                             Ok(river) => renderer.install_source_river_mirror(river)?,
-                            Err(error) => tracing::warn!(%error, "Source river mirror unavailable; retaining the water's sky and banks"),
+                            Err(error) if !strict_manual_quality=>tracing::warn!(%error, "Source river mirror unavailable; retaining the water's sky and banks"),
+                            Err(error)=>return Err(error.context("saved manual Quality requires its actual river mirror owner")),
                         }
                     }
                     let target = renderer
@@ -5898,6 +5908,7 @@ impl App {
                         .await?;
                     renderer.wait_source_preparation().await?;
                     if let Some(credit)=&mut target_credit{credit.prepared(&target)?;}
+                    if let Some(credit)=&mut auxiliary_credit{credit.prepared_bytes(renderer.retained_manual_auxiliary_gpu_bytes()?)?;}
                     renderer.install_source_scene(ready)?;
                     if prepare_asphalt{let ironwork_assets=assets::Assets::new(&material_assets)?;native_street_ironwork::prepare(&mut renderer,&mut ironwork_source,&ironwork_assets,ironwork_cold).await.context("actual Source close ironwork")?;ironwork_credit.as_mut().context("ironwork candidate kit credit")?.prepared(&renderer)?;}
                     if prepare_asphalt{let castle_assets=assets::Assets::new(&material_assets)?;native_castle_horizon::prepare(&mut renderer,&mut castle_source,&castle_assets,castle_cold,castle_binding.context("castle accepted map binding")?).await.context("actual Source CastleHorizon")?;castle_credit.as_mut().context("castle candidate kit credit")?.prepared(&renderer)?;}
@@ -6092,7 +6103,7 @@ impl App {
                     surface,
                     config,
                     depth,
-                    source_target,resolution,device_ratio,target_credit,target_failed_credit:None,aa_failed_credit:None,
+                    source_target,resolution,device_ratio,target_credit,target_failed_credit:None,aa_failed_credit:None,auxiliary_credit,
                     sky_source,
                     display_source,
                     facade_atlas_source,
@@ -6325,6 +6336,7 @@ impl App {
     fn capture_photo(&mut self, path: &Path) -> Result<()> { self.capture_frame(path,true) }
     fn capture_frame(&mut self,path:&Path,clean:bool)->Result<()>{self.capture_frame_sink(path,clean,None)}
     fn capture_frame_sink(&mut self, path: &Path, clean: bool, feedback:Option<&mut Vec<u8>>) -> Result<()> {
+        anyhow::ensure!(!self.manual_quality_pending(),"manual Quality transaction retains accepted canvas; capture after publication or rollback");
         anyhow::ensure!(self.presentation_frame_ready,"native presentation is preparing; retained packets do not yet share the current camera");
         if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;}
         let render_detail=self.render_detail();
@@ -7813,6 +7825,11 @@ impl App {
         if self.scene_stop.pending_reset&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading&&let Err(error)=self.reset_game_when_ready(){self.scene_stop.pending_reset=false;tracing::warn!(%error,"deferred native reset refused");}
         if let Some(opened)=self.source_links.poll()&&self.controls_help.accepts_link(self.source_links.last_destination()){self.controls_help.report_link(opened);}
         self.poll_live_weather();
+        if self.manual_quality_pending(){
+            self.presentation_frame_ready=false;
+            self.refresh_manual_quality_hud();
+            return;
+        }
         // A normal support hold may return after computing a new camera but
         // before refreshing all retained draw packets. Keep the last presented
         // surface until this complete extraction reaches its publication point.
@@ -10485,6 +10502,7 @@ impl ApplicationHandler<Event> for App {
                 self.window.as_ref().unwrap().request_redraw();
             }
             WindowEvent::ScaleFactorChanged{..}=>{
+                if self.cancel_manual_quality_for_resize(){return;}
                 if let(Some(gpu),Some(window))=(&mut self.gpu,&self.window){
                     if let Err(error)=gpu.resize(window.inner_size(),&self.runtime,self.streaming.as_ref().map(|s|&s.cache),window.scale_factor()){
                         self.graphics_settings.refuse(sop_app::settings::Row::Sharpness,&error);
@@ -10494,6 +10512,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::Resized(size) => {
+                if self.cancel_manual_quality_for_resize(){return;}
                 let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
                     if let Err(error) = gpu.resize(size, &self.runtime,self.streaming.as_ref().map(|s|&s.cache),self.window.as_ref().map_or(1.,|w|w.scale_factor())) {
@@ -10632,6 +10651,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                self.hold_manual_quality_pause();
                 // Poll delivers the actual callback even when an idle lost
                 // device reports QueueEmpty. Retire before streaming uploads.
                 if self.recover_observed_device_loss() {
@@ -10862,6 +10882,7 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.graphics_settings.inputs().street,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
+                self.poll_manual_quality();
                 self.poll_ground_spacing();
                 self.poll_view_distance();
                 self.poll_car_probe();
@@ -10920,7 +10941,7 @@ impl ApplicationHandler<Event> for App {
                 }
                 // Early redraws can precede asynchronous map/model/light input
                 // preparation. No source packet is required before GPU readiness.
-                if self.gpu.is_none() || self.camera.is_none() || !self.presentation_frame_ready {
+                if self.gpu.is_none() || self.camera.is_none() || (!self.presentation_frame_ready&&!self.manual_quality_canvas_current()) {
                     return;
                 }
                 // Poll BEFORE this pending gate. A skipped draw submits no old
@@ -10928,12 +10949,14 @@ impl ApplicationHandler<Event> for App {
                 match self.gpu.as_ref().unwrap().renderer.poll_source_simple_people(){
                     Ok(true)=>{},Ok(false)=>{window.request_redraw();return;},Err(error)=>{self.fail(event_loop,format!("Source simple Queue: {error:#}"));return;}
                 }
+                let photo_life_size=self.render_life_size();
+                if !self.manual_quality_pending(){
                 let dimensions = self
                     .gpu
                     .as_ref()
                     .map(|g| (g.config.width, g.config.height))
                     .expect("checked GPU");
-                let photo_detail=self.render_detail();let photo_life_size=self.render_life_size();
+                let photo_detail=self.render_detail();
                 let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
                 let city_held=match self.population_picture_held(){Ok(held)=>held,Err(error)=>{self.fail(event_loop,format!("city accepted picture: {error:#}"));return;}};
                 if let Err(error) = Self::update_city_view(
@@ -10990,7 +11013,9 @@ impl ApplicationHandler<Event> for App {
                 if let Err(error)=self.refresh_street_vegetation(){self.fail(event_loop,format!("street vegetation picture: {error:#}"));return;}
                 // Source car environment frame (strips on, street view, wet, snow).
                 self.refresh_car_environment();
-                let source_packet = if self.options.source_lighting {
+                }
+                if self.manual_quality_pending()&&!self.manual_quality_canvas_current(){return;}
+                let source_packet = if self.options.source_lighting&&!self.manual_quality_pending() {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
                         gpu.render_extent().and_then(|extent| {
@@ -11019,6 +11044,7 @@ impl ApplicationHandler<Event> for App {
                 } else {
                     None
                 };
+                let retained_display=self.graphics_settings.manual_display();
                 let (Some(gpu), Some(camera)) = (&mut self.gpu, self.camera) else {
                     return;
                 };
@@ -11037,6 +11063,7 @@ impl ApplicationHandler<Event> for App {
                                     extent: SourceExtent::new(gpu.config.width, gpu.config.height)?,
                                     format: gpu.output_format()?,
                                 };
+                                if let Some(held)=retained_display{return gpu.renderer.draw_retained_source_display(target,held,output);}
                                 let packet =
                                     source_packet.as_ref().context("source packet absent")?;
                                 if profile {
