@@ -56,7 +56,20 @@ function parkingBodyRows(s,target){
  for(const row of s.traffic.poses??[])add(row.id,row,s.traffic.state.profiles.find(p=>same(p.id,row.id))?.entry_geometry);
  add(s.player_vehicle.id,s.game.car);add(null,s.player_vehicle.parked?.car);
  for(const row of [...(s.police?.runtime?.cars??[]),...(s.police?.runtime?.patrols??[])])add(row.id,row,row.entry_geometry);
- for(const row of [...(s.traffic.cycle_poses??[]),...(s.motion?.cycle_poses??[])])add(row.id,row,null);
+ for(const row of [...(s.traffic.cycle_poses??[]),...(s.motion?.cycle_poses??[])]){
+  // The actual two-wheel owner already publishes its Source dimensions. Keep
+  // unknown/refusal for any missing, stale or mismatched physical witness.
+  const body=s.physics.r2.ridden_bikes?.find(b=>same(b.id,row.id)),spec=body?.state?.spec;
+  let geometry=null;
+  if(body&&body.state.kind===row.kind&&['bike','moto'].includes(row.kind)&&spec){
+   const matrix=body.readback?.model,p=matrix?.[3],heading=matrix&&Math.atan2(-matrix[0][2],matrix[0][0]);
+   if(body.readback?.owner===s.physics.epoch&&body.readback.sequence===s.physics.scene.steps
+     &&p?.every(Number.isFinite)&&p[0]===row.x&&-p[2]===row.y
+     &&Number.isFinite(heading)&&Math.abs(Math.atan2(Math.sin(heading-row.h),Math.cos(heading-row.h)))<1e-8
+     &&[spec.length,spec.width].every(v=>Number.isFinite(v)&&v>0))geometry={length:spec.length,width:spec.width};
+  }
+  add(row.id,row,geometry);
+ }
  return rows;
 }
 export function parkedEgress(s,target,street=null){
@@ -268,6 +281,13 @@ export async function selfTest(){
  const parking={...s,game:{...s.game,car:ego,driving:true,paused:false,boarding:{play:null}},player_vehicle:{id,loose_cabins:[],parked:{car:{x:-6,y:0,h:0,interaction_geometry:profile.geometry}}},parking:{live:{nearby:[front]}},crowd:{state:{poses:[]}}};
  assert.equal(parkedEgress(parking,ego).ready,false,'the genuine Original must block an unavailable reverse');
  const rearClear=structuredClone(parking);rearClear.player_vehicle.parked.car.x=-20;assert.equal(parkedEgress(rearClear,ego).reverse,4);
+ const cycle=structuredClone(rearClear),bikeId={slot:0,generation:1};
+ cycle.motion={cycle_poses:[{id:bikeId,kind:'bike',x:-6,y:0,h:0}]};
+ cycle.physics.r2.ridden_bikes=[{id:{...bikeId},state:{kind:'bike',spec:{length:2.3,width:.8}},readback:{owner:7,sequence:9,model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[-6,0,0,1]]}}];
+ const cycleBlocked=parkedEgress(cycle,ego,{forward:-1});assert.equal(cycleBlocked.ready,false);assert.equal(cycleBlocked.unknown.length,0);assert.deepEqual(cycleBlocked.rearId,bikeId);
+ for(const change of [s=>s.physics.r2.ridden_bikes[0].id.generation++,s=>s.physics.r2.ridden_bikes[0].state.kind='moto',s=>s.physics.r2.ridden_bikes[0].readback.sequence--,s=>s.physics.r2.ridden_bikes[0].readback.owner++,s=>s.motion.cycle_poses[0].x--,s=>s.motion.cycle_poses[0].h=1,s=>s.physics.r2.ridden_bikes[0].state.spec.width=0]){
+  const bad=structuredClone(cycle);change(bad);assert.deepEqual(parkedEgress(bad,ego).unknown,[bikeId],'unverified cycle must remain an unknown corridor body');
+ }
  const unknownBody=structuredClone(rearClear);unknownBody.physics.r2.nearby_four_wheel.push({id:{slot:9,generation:1},readback:{owner:7,sequence:9,model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[-4,0,0,1]]}});assert.equal(parkedEgress(unknownBody,ego).ready,false);
  const shortCensus=structuredClone(rearClear);shortCensus.parking.live.nearby=Array.from({length:16},(_,n)=>({...front,id:{slot:5+n,generation:1},distance:.1}));assert.equal(parkedEgress(shortCensus,ego).logical_complete,false);
  assert.equal(parkedCruiseSteps(parking,id,[50,0],{throttle:.5,steer:0}),6);assert.equal(parkedCruiseSteps(parking,id,[50,0],{throttle:.5,steer:.3}),1);assert.equal(parkedCruiseSteps(parking,id,[2,0],{throttle:.5,steer:0}),1);
