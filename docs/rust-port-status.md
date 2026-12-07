@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## R168 readiness candidate, 7 December
+
+R167 source `c057ebf3` passes all six selected strict/build stages and all five
+affected Native cases. Frozen Native `03663132` genuinely prepares all fourteen
+donors, selects three actors and has no actor funding wait. Its ordinary route
+fails at zero steps on parking-wire readiness. The exact cycle is a joined private
+optional `54_59` replacement occupying Cache's wire lane while mandatory `54_61`
+needs retained donor `54_62`; sufficient byte headroom hid that lane exclusion.
+R168 quotes the real exclusion and reuses the existing protected cancellation
+path. Accepted Worlds, Scene/Queue ownership, limits and actor counts are unchanged.
+Its updated real candidate/permit case remains the combined pre-GPU gate.
+
+Frozen browser `560e88f2` passes walking, ordinary Original Hatch entry and a
+Source-format save with correct paint/variant. Navigation then times out on an
+observer waiting for GPU frames after scripted stepping stopped animation, while
+the paused map already has 756 ready segments. The observer repair waits actual
+map publication, verifies held clocks and explicitly resumes only its separate
+under-map presentation check. Its two CPU cases pass; controlled replay uses the
+same frozen package with the declared observer-only overlay, not a game-code change.
+
+The checked R168 batch also contains complete close-label input admission for
+all 49 oversized genuine Prague originals, preserving every road field/order,
+strict header authentication and the same 24/8/64 MiB job envelopes. Real `55_41`
+neighborhood peak is 697,628 bytes within its 1,760,966-byte bound. Native/World/
+Wasm checks pass. Separate immutable scenario receipts and explicit attempts fix
+the runner's retry/concurrent-writer defects; all failed R167 receipts remain.
+
+Timing: World return23:37:45Z / integration23:47:03Z; observer return23:56:24Z /
+integration23:57:54Z on6 December UTC; wire integration00:05:11Z on7 December.
+The assisted Native check took9m04s refreshing changed dev-profile dependencies;
+its passed source blobs are identical. R167's complete build/queue/classification
+and disk receipts are in `qualification-summary.json`; R168 is the second timed
+batch in the shared state. Neither full route nor current performance is qualified.
+
 ## R167 combined candidate, 7 December
 
 The candidate following `d730782e` integrates the complete fourteen-donor bank,
