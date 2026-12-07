@@ -38,12 +38,16 @@ preserving their opt-in checks and receipts rather than silently deleting tests.
    Preserve failed receipts, reuse bounded positives, and finish the ordinary
    playable route without per-helper rebuilds or known-unfixed browser repeats.
 2. lighting_recovery owns the existing parking-home claim through worker/retry/
-   publication and measured silent-test batch fragmentation. No new pin manager,
+   publication and measured silent-test batch fragmentation. Full-cohort CPU
+   claims are integrated at `ed4dce0b`; the explicit silent wall-budget policy
+   follows in the same candidate. No new pin manager,
    actor cuts or fixed-step changes. The exact browser Metro invoice correction
    is integrated and awaits the same combined acceptance.
 3. bus_recovery owns full Default-city inventory after actual24_65/27_68 fixes,
    separating replayed prefixes, authentic art gaps, geometry failures and
-   unqualified two-pass quality. Use the already frozen tool; no new worktree.
+   unqualified two-pass quality. The continued3601-row inventory now reaches
+  38_25 raw append/partition bounds; prove the complete tile before wider replay.
+   Use the existing tool and persistent slot; no new worktree.
 4. sedan_recovery owns authored Mission portraits, actual decoding/CPU/GPU/Queue
    admission, scoped cancellation/handoff/recovery, panel placement, Main wiring
    and asset packaging. Metro fare feedback is integrated; qualify it alongside

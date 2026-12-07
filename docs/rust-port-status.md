@@ -1,5 +1,33 @@
 # Rust engine port: remaining-stage ledger
 
+## R174 parking ownership integrated; combined candidate next, 7 December
+
+`ed4dce0b` retains the complete authenticated parking constructor cohort as
+CPU-only Source demand through asynchronous reads, MoreCredit retries and actual
+registry publication. Its prepaid49-ticket bank is1176B on x64; cancellation,
+required-World yield, map replacement and successful publication release claims.
+It adds no main/GPU requirement and changes no actor counts or byte limits.
+Native production Clippy passes20.45s after reconciliation; the real two-home
+identity/loan check passes0.37s. The full Work/Cohort retry/cancel case is queued
+once in the combined Native unit target. Ordinary route acceptance stays open.
+
+The physics owner next returns an explicit silent-script batch wall budget,
+with fixed steps, readiness and default25ms behavior unchanged. The presentation
+owner finishes the complete authored Mission illustration bank, dialog placement,
+funding/cancellation/recovery and packaging. Main reviews complete returns into
+one runnable candidate rather than rebuilding each helper separately.
+
+The continued full-city inventory reaches3601 real tiles:3060 exact replays and
+541 new. Actual38_25 fails the old raw-vertex bound; its current cold partition
+quote also exceeds the worker allowance. The world owner is proving the whole
+tile's allocation and lossless output before another inventory replay. Neither
+this result nor the integrated27_68 fix qualifies the full city or quality tiers.
+
+The serialized device queue is idle;53.23GiB was free at04:07:50Z. R173's failed
+600s receipt remains unchanged. R174 will include the already checked browser
+Metro invoice correction and reuse unchanged walking/navigation/lifecycle proof.
+No throughput improvement, completed stage or platform release is claimed.
+
 ## R173 post consumers ready; practical-run wall bound, 7 December
 
 Both targets and all three strict gates pass. Frozen Native `f79409a7`, source
