@@ -125,6 +125,9 @@ fn r2_full_bank_repartition_preserves_the_accepted_r1_budget(){
     assert_eq!(scene_limits(false).chunks,9);
     assert_eq!(scene_limits(true).chunks,49);
     assert_eq!(source_chunk_record_delta(false),0);
+    assert_eq!(post_source_record_delta(),2*40*std::mem::size_of::<Option<TileId>>());
+    assert_eq!(std::mem::size_of_val(&State::new(false).lamp_required),49*std::mem::size_of::<Option<TileId>>());
+    assert_eq!(crate::native_wire_poles::State::default().source_wait().len(),49);
     let delta=source_chunk_record_delta(true);
     assert_eq!(delta,Scene::source_chunk_record_capacity_bytes(49).unwrap()-Scene::source_chunk_record_capacity_bytes(9).unwrap()+40*std::mem::size_of::<Option<Ticket>>());
     assert!(delta>0&&delta<16*1024,"exact typed extra records, inside the unchanged19MiB mode credit");

@@ -247,3 +247,34 @@ are wire-size facts only. Status-assembly CPU improvement, practical throughput
 and actual compact-device acceptance remain unmeasured. Module eligibility/full
 reply and fixed-step default/opt-in/old-full/progress/count/clock tests are CPU-only;
 receipts are in the owned Physics target's `receipts/r171-compact-wait/`.
+
+## R172 complete post-Source support plan
+
+The frozen Native49 run048c4996/source db4c1141 reaches1539steps/25.65s and
+installs all ten required Source IR tiles, including50_60. Actual shapes178870244B
+remain below192MiB, and aggregate Scene records19509124B remain below19MiB.
+It then fails the unchanged90s readiness wait: both lamp and sign transactions
+report `actual lamp Source tile plan capacity`. The shared planner still had a
+nine-tile union, despite the accepted ten-tile Scene. The joined optional54_59
+replacement is present, but that is not evidence that it caused these errors.
+
+Only the actual NativeFullCityCache49 Scene selects49 post support homes;
+Shared and historical NativeFullCity retain nine. The existing per-body nine-cell
+limit, Source2m deck search, body/tile order, support geometry,32-prop union and
+publication/retirement/Queue guards stay unchanged. A private candidate must fit
+both its complete bank and the existing64-demand union before replacing the
+accepted plan. The exact extra persistent and candidate Option<TileId> storage
+is charged in the same host record quote before Scene allocation, under the same
+19MiB limit. Wire-post pending homes likewise follow the existing49-home Source
+owner; its enlarged inline storage is included by the existing Streaming and
+family sizeof(State) invoices before construction. No GPU/worker cap or optional
+candidate cancellation policy changes.
+
+The focused CPU case uses the ten genuine R172 home IDs on authentic Praha
+coverage to check bookkeeping/order/duplicates, historical refusal, complete
+49-item overflow and the per-body safety rule. Tile centres do not reconstruct
+the live collider bounds. Native production Clippy and shared Physics/Wasm checks
+are local gates; a new ordinary parked/pavement device run must qualify the fix.
+The failed R172 receipt remains1796611288752-12504. Its1672 compact wait replies
+prove transport consumption, not faster gameplay: progress and the later90s hold
+differ from R171, so whole-run command times are not comparable performance data.

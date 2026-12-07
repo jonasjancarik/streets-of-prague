@@ -12,7 +12,6 @@ struct Kept {
     source: Arc<Pole>,
     charge: TemporaryCpu,
 }
-#[derive(Default)]
 pub struct State {
     epoch: u64,
     kept: Vec<Kept>,
@@ -20,11 +19,14 @@ pub struct State {
     pub error: Option<String>,
     preparation_cpu: Option<usize>,
     transactions: u64,
-    source_wait: [Option<sop_world::streaming::Ticket>; 9],
+    source_wait: [Option<sop_world::streaming::Ticket>; crate::native_stream_wires::MAX_HOMES],
+}
+impl Default for State {
+    fn default()->Self{Self{epoch:0,kept:Vec::new(),metadata:None,error:None,preparation_cpu:None,transactions:0,source_wait:[None;crate::native_stream_wires::MAX_HOMES]}}
 }
 impl State {
     pub(crate) fn lamp_shadow_down(&self,epoch:u64,physics:&crate::native_physics_main::State,live:LiveSource<'_>,ordinal:u32)->Result<bool>{if self.epoch!=epoch{return Ok(false);}for kept in &self.kept{if kept.source.key().ordinal==ordinal&&kept.source.matches_receipt(live.ticket,live.world,live.receipt){return Ok(physics.wire_pole_state(epoch,&kept.source)?.is_some_and(|s|s.0));}}Ok(false)}
-    pub fn source_wait(&self) -> &[Option<sop_world::streaming::Ticket>; 9] {
+    pub fn source_wait(&self) -> &[Option<sop_world::streaming::Ticket>] {
         &self.source_wait
     }
     pub fn waiting_source(&self) -> bool {
@@ -43,7 +45,7 @@ impl State {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"error":self.error,"actors":self.kept.iter().map(|k|k.source.key()).collect::<Vec<_>>(),"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actor_cpu_bytes":self.kept.iter().map(|k|k.charge.bytes()).sum::<usize>(),"preparation_cpu_bytes":self.preparation_cpu,"transactions":self.transactions,"source_wait":self.source_wait,"independent_actor_gpu_allowance":sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES})
+        serde_json::json!({"error":self.error,"actors":self.kept.iter().map(|k|k.source.key()).collect::<Vec<_>>(),"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actor_cpu_bytes":self.kept.iter().map(|k|k.charge.bytes()).sum::<usize>(),"preparation_cpu_bytes":self.preparation_cpu,"transactions":self.transactions,"source_wait":self.source_wait.as_slice(),"independent_actor_gpu_allowance":sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES})
     }
     fn static_ticket(
         pole: &Pole,
