@@ -44,10 +44,43 @@ impl App {
     }
     pub(crate) fn manual_quality_status(&self)->serde_json::Value{
         let r=self.graphics_settings.manual.request.as_ref();
-        serde_json::json!({"pending":r.is_some(),"requested":r.map(|r|r.prefs.choice),"rollback":r.is_some_and(|r|r.rollback),
+        serde_json::json!({"pending":r.is_some(),"accepted_ready":self.manual_quality_accepted_ready(),"next_edit_ready":self.manual_quality_available()&&!self.manual_quality_pending(),
+            "next_edit_wait":self.manual_quality_next_edit_wait(),"requested":r.map(|r|r.prefs.choice),"rollback":r.is_some_and(|r|r.rollback),
             "accepted_canvas_current":self.manual_quality_canvas_current(),"request_cpu_bytes":REQUEST_BYTES,
             "retained_auxiliary_credit":self.gpu.as_ref().and_then(|g|g.auxiliary_credit.as_ref()).map(AuxiliaryCredit::bytes),
             "held_request_cpu_bytes":r.map(|r|r._cpu.bytes()),"auto_policy_ready":false})
+    }
+    /// Accepted recipe readiness is distinct from permission to start ANOTHER
+    /// transaction. An off-cone CPU replacement can legitimately keep the latter
+    /// closed after every current required owner has published and acknowledged.
+    fn manual_quality_accepted_ready(&self)->bool{
+        if self.manual_quality_pending()||self.graphics_settings.input_error.is_some()||!self.presentation_frame_ready{return false;}
+        let inputs=*self.graphics_settings.inputs();
+        let (Some(gpu),Some(stream))=(&self.gpu,&self.streaming)else{return false;};
+        let Ok(q)=self.manual_quality_gpu_request(inputs)else{return false;};
+        let Some(target)=&gpu.source_target else{return false;};
+        gpu.aa_failed_credit.is_none()&&gpu.target_failed_credit.is_none()&&stream.shadow_failed_gpu.is_none()
+            &&gpu.target_credit.as_ref().is_some_and(|c|c.owns(&stream.cache)&&c.bytes().1==target.resource_bytes() as usize)
+            &&gpu.auxiliary_credit.as_ref().is_some_and(|c|c.owns(&stream.cache)&&gpu.renderer.retained_manual_auxiliary_gpu_bytes().is_ok_and(|bytes|bytes==c.bytes()))
+            &&target.extent()==q.extent&&target.sample_count()==q.samples.physical_samples()
+            &&gpu.renderer.antialiasing_samples()==Some(q.samples.physical_samples())
+            &&gpu.renderer.shadow_quality()==q.shadows&&gpu.renderer.texture_filtering()==q.filtering
+            &&(!q.post||gpu.renderer.source_post_ready()&&target.post_ready())
+            &&(!q.ambient||gpu.renderer.source_post_ambient_ready()&&target.post_ambient_ready())
+            &&self.look_consumers_ready()&&self.graphics_view_reflections_ready()
+            &&stream.manual_quality_pages_ready(&gpu.renderer)&&stream.view_distance_ready(&gpu.renderer).unwrap_or(false)
+            &&(!inputs.probe||self.car_probe_content_ready())
+            &&gpu.renderer.standing_tree_canopy_ready(inputs.canopy,self.render_detail(),|visit|{
+                for r in stream.cache.residents(){if matches!(r.readiness,sop_world::streaming::Readiness::Coarse|sop_world::streaming::Readiness::Fine)&&let Some(p)=&r.payload{visit(&p.world);}}
+            }).unwrap_or(false)
+            &&(!self.options.crowd||self.population_quality.crowd_override||self.population_quality.crowd.factor()==inputs.crowd)
+            &&self.population_quality.traffic==inputs.traffic
+    }
+    fn manual_quality_next_edit_wait(&self)->Option<&'static str>{
+        if self.manual_quality_pending(){Some("quality_transaction")}
+        else if self.streaming.as_ref().is_some_and(|s|!s.filtering_quiescent()){Some("source_page_preparation")}
+        else if !self.manual_quality_available(){Some("required_owner")}
+        else{None}
     }
     pub(crate) fn manual_quality_pending(&self)->bool{self.graphics_settings.manual.request.is_some()}
     pub(crate) fn manual_quality_target(&self)->Option<Effective>{self.graphics_settings.manual.request.as_ref().filter(|r|!r.rollback&&!r.cancel).map(|r|r.inputs)}
