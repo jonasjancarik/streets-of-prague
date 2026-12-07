@@ -1,5 +1,47 @@
 # Rust engine port: remaining-stage ledger
 
+## R172 real walking guidance and streamed driving, 7 December
+
+Browser `a311bbfc`, source `db4c1141`, shows a 42-point / 476m Eye walking route
+from the real car exit with a live turn card. Driving navigation, exit/re-entry,
+address search and GPU recovery pass. The same car then drives 402.70 metres
+without damage across `2_1` into `2_2`, with the crossed tile playable and its
+minimap settled. The later leg stops at `actual_source_population`: City is held,
+Scene/traffic both reach step6821, all three required pages are ready, and no
+worker/upload/GPU wait is active. Credit is funded with zero borrowed bytes and
+the Physics wait label is clear. Claude has a bounded read-only population
+diagnosis; this is not labelled a credit deadlock. Later weather/audio/save
+branches remain unexecuted in this failed run; bounded unchanged R171 evidence
+is retained separately.
+
+Native `048c4996` genuinely installs all ten required IR tiles, including
+`50_60`, with the new prepaid49-item profile. Shapes178,870,244B remain below
+201,326,592B; records19,350,276B and the declared aggregate19,509,124B remain
+inside19MiB. It reaches1,539steps /25.65s, then times out on lamp/sign readiness.
+Exact post-source errors reveal another nine-tile array shared by both planners;
+the optional joined candidate is not proved causal. The checked coherent fix
+also aligns wire-home storage and prepays the changed headers/scratch; it is
+integrated at `60eff238`. Historical profiles and all byte limits remain intact.
+
+The compact protocol produces1,672 replies while preserving full errors,
+progress/captures and the existing validators. This run has4,115requests,
+1,539completed steps and2,674readiness yields, with279,887ms command wall time.
+R171 had different progress and no equivalent90s hold, so these numbers do not
+establish a throughput improvement. Practical runs already use fixed-step bursts;
+readiness and real simulation work remain acceptance constraints.
+
+All five combined gates pass (strict54.33/28.18/41.22s; production285.12/177.28s).
+Native337.97s and browser235.37s runs are serialized and closed; frozen artifacts
+and failed receipts remain unchanged. Actual device acceptance of the post/wire
+fix and both complete routes stays open. The next batch also contains complete
+Metro fare-affordability/refusal UI wiring (`016f3f61`/`c6cef68a`), with unchanged
+prices/transactions/saves; its ordinary low-funds device check remains pending.
+
+Evidence: `.codex-attachments/r172-playable-batch/`; Native
+`docs/evidence/rust-rapier-r2-smoke/1796611288752-12504`; fixed QA browser
+`docs/evidence/rust-browser-smoke/1796611738619-21356`. Native is opt1 correctness
+only. No full stage, complete B1 or current performance qualification is claimed.
+
 ## R171 actual navigation and support union, 7 December
 
 Browser `99fc5b50`, game source `785eb151`, completes real route publication,
