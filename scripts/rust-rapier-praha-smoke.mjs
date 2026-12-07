@@ -19,7 +19,7 @@ import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {westernPlan,observeWestern,westernWalkingAllowance} from './rust-rapier-underpass-check.mjs';
 import {selfTest as treeWalkTest} from './rust-rapier-underpass-tree-walk.mjs';
 import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
-import {checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality} from './rust-first-person-check.mjs';
+import {checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false){
@@ -154,14 +154,16 @@ export async function main(argv,scenario=null){
   const observerProfile=scenario?.profile??'r1',checkPhysics=scenario?.check??checkR1;
   const helpCheck=argv.includes('--controls-help-check');
   const groundSpacingCheck=argv.includes('--ground-spacing-check'),lookCheck=argv.includes('--look-check'),roofCheck=argv.includes('--roof-quality-check'),canopyCheck=argv.includes('--canopy-check');
-  const resumeCheck=argv.includes('--resume-check')||groundSpacingCheck||lookCheck||roofCheck;
+  const manualQualityCheck=argv.includes('--manual-quality-check');
+  assert(!manualQualityCheck||scenario?.sourceDefaultR2&&scenario.initialFoot&&!scenario.ownedSeed,'manual F11 check requires the existing full Source saved-Foot R2 route');
+  const resumeCheck=argv.includes('--resume-check')||groundSpacingCheck||lookCheck||roofCheck||manualQualityCheck;
   const briefWhenWaiting=argv.includes('--brief-when-waiting');
   const briefOwnedDrive=argv.includes('--brief-owned-drive');assert(!briefOwnedDrive||scenario?.ownedDriveProjection===true,'compact owned drive requires the ordinary parked observer');
   const fixedGraphics=graphicsInput(argv);
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||/^--(binary|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||/^--(binary|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
@@ -172,6 +174,7 @@ export async function main(argv,scenario=null){
   const seedRaw=read(slotPath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),initial=scenario?.ownedSeed?proj4('EPSG:4326',projection(index),[seed.lon,seed.lat]):checkSeed(seed,index),seedHash=hash(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed));
   if(scenario?.ownedSeed)assert.equal(seed.car?.type,scenario.ownedSeed,'genuine owned Source type');
   const originalGeo=proj4('EPSG:4326',projection(reference),[seed.lon,seed.lat]);if(!scenario?.ownedSeed&&!resumeCheck)assert(Math.hypot(originalGeo[0]-2.7,originalGeo[1]+184)<.003,'genuine same-geography foot seed required');
+  const manualProbeStation=manualQualityCheck?manualQualityProbeStation(index,initial):null;
   const facade=option('facade-cache')?resolve(root,option('facade-cache')):null;
   const facadeProof=facade?authenticateInitialFacadeCache({directory:facade,data,indexRaw,point:initial}):null;
   const binary=resolve(root,option('binary')??'rust/target/release/sop-native.exe'),binaryHash=hash(read(binary,512*1024*1024));
@@ -184,6 +187,7 @@ export async function main(argv,scenario=null){
   if(roofCheck)for(const p of ['src/shading.ts','src/map/roofClutter.ts','rust/crates/sop-world/src/building_shell/roof_surface.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/shaders/native_roof_clutter.wgsl','rust/shaders/native_landmarks.wgsl'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(groundSpacingCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/streaming/ground_spacing.rs','rust/crates/sop-native/src/streaming/r1_upgrade/enabled.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-world/src/bounded/physics/ground_render.rs','src/graphics.ts','src/tileWorker.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(lookCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-native/src/native_vehicle_lights.rs','rust/crates/sop-native/src/native_car_shade.rs','rust/crates/sop-core/src/presentation.rs','rust/crates/sop-render/src/source_wear.rs','rust/crates/sop-render/src/source_wear.wgsl','rust/crates/sop-render/src/car_shade.rs','rust/crates/sop-render/src/car_shade.wgsl','rust/crates/sop-render/src/standing_trees/fine_leaves.wgsl','src/graphics.ts','src/car.ts','src/webgpu/wear.ts','src/webgpu/trees.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
+  if(manualQualityCheck)for(const p of ['src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings/automatic.rs','rust/crates/sop-native/src/native_car_probe.rs','rust/crates/sop-native/src/streaming/probe_interest.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   const trace=[],runs=[],walkDirections=[],preparingCaptures=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));let interrupted=false;
@@ -314,6 +318,9 @@ export async function main(argv,scenario=null){
     // and paused recovery without replaying the unrelated full driving route.
     if(!scenario?.ownedSeed&&(!resumeCheck||helpCheck)){await call({op:'pause',value:true});s=await call({op:'status'});const held={game:s.game,progress:s.progress,poses:s.physics.poses,epoch:s.physics.epoch},generation=s.graphics.generation,cityRoom=s.near_traffic.logical_capacity;await call({op:'gpu_destroy'});s=await ready('initial-device-recovery');assert(s.near_traffic.logical_capacity>=cityRoom,'GPU recovery lost paid complete logical car picture room');if(cityRoom>1024){assert(s.near_traffic.logical_cpu_reserved>0);assert(s.near_traffic.logical_gpu_buffer_and_upload_reserved>=cityRoom*80*2,'replacement complete car buffer/Queue loan absent');}assert.equal(s.graphics.generation,generation+1);assert.equal(s.graphics.last_fault.callback?.reason,'Destroyed');assert.deepEqual({game:s.game,progress:s.progress,poses:s.physics.poses,epoch:s.physics.epoch},held);await call({op:'pause',value:false});}
     if(resumeCheck){
+      // Same cold saved-Foot F11 boundary: do not create an unrelated held
+      // gameplay contact prefix before the ordinary paused settings actions.
+      const manualQualityReceipt=manualQualityCheck?await checkManualQuality({call,shot,profile,mark,sourceGraphics:read(join(root,'src/graphics.ts'),128*1024).toString('utf8'),sourceIndex:index}):null;
       s=await step({handbrake:true},60);checkPhysics(s);
       result={resume_check_only:true,seed_slot:seedSlot,position:initial,scope:'Genuine unchanged Source saved-Foot startup, constructor/readiness, two views and60 ordinary fixed steps; prior route/menu/save evidence reused, no full lifecycle claim'};
       if(helpCheck){result.controls_help=helpPictures;result.initial_device_recovery=true;}
@@ -321,6 +328,7 @@ export async function main(argv,scenario=null){
       if(lookCheck){result.global_look=await checkGlobalLook({call,shot,profile});s=await call({op:'status'});}
       if(roofCheck){result.roof_quality=await checkRoofQuality({call,shot,profile});s=await call({op:'status'});}
       if(canopyCheck){result.canopy_quality=await checkCanopyQuality({call,shot,profile});s=await call({op:'status'});}
+      if(manualQualityReceipt){result.manual_quality=manualQualityReceipt;result.manual_probe_station=manualProbeStation;}
       mark('saved-foot-resume-checked',s);await stop();passed=true;
     }else{
     if(!scenario?.ownedSeed&&!scenario?.initialFoot){s=await walkTo(nearestFrontDoor(s),'walk-to-real-hatch');s=await board();}

@@ -68,6 +68,10 @@ pub(super) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 4 * std::mem::size_of::<Tiles>()
     + 49 * std::mem::size_of::<Option<TileId>>();
 impl Streaming {
+    /// Prospective admission only; never claims donor preparation or pixels.
+    pub fn validate_probe_extent(&self,point:[f64;2],working:Option<[f64;2]>)->Result<()>{
+        collect(&self.coverage,&self.index,point,working).map(|_|())
+    }
     pub fn configure_probe_interest(
         &mut self,
         epoch: u32,

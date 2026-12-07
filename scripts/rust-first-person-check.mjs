@@ -932,11 +932,12 @@ export async function checkStreetDistance({call,shot,profile}) {
 
 // Same real saved-Foot F11 observer, explicitly selected by the route harness.
 // This changes only ordinary Settings actions; it never edits a game/save actor.
-export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}) {
+export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,sourceIndex}) {
  const ui=pointer(call),sleep=ms=>new Promise(r=>setTimeout(r,ms));
  let s=await call({op:'status'});assert(!s.game.paused&&!s.game.driving&&!s.game.boarding.play);
  const held=freeze(s),epoch=s.physics.epoch,draws=s.settings.graphics.population.random_draws;
  const custom=readSettings(profile,'graphicsCustom'),original=s.settings.graphics.stored.choice;
+ const probeStation=sourceIndex?manualQualityProbeStation(sourceIndex,s.street_lamps?.view?.point):null;
  const order=['ultra','high','medium','low','lowest','custom'],checked=[];
  const rows=manualQualitySourceRows(sourceGraphics);
  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
@@ -1029,7 +1030,7 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics}
  await shot('manual-quality-restored-eye','eye');
  if(mark)mark('manual-quality-complete',s);
  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
- return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,cold_auto_selection:coldAutoSelection,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
+ return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,source_probe_station:probeStation,cold_auto_selection:coldAutoSelection,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
 }
 
 // Existing ordinary chip protocol. Enter on Auto keeps its actually drawn
@@ -1067,4 +1068,19 @@ export function manualQualityDrawnChoice(graphics){
  assert(['ultra','high','medium','low','lowest'].includes(choice),'actual drawn Auto tier');
  assert.equal(choice,graphics.view.auto_tier,'Enter on Auto did not select its actual drawn tier');
  return choice;
+}
+
+// Qualification setup only: the Native consumer independently validates this
+// same full150m cube and prepared/current/Queue owners before any acceptance.
+export function manualQualityProbeStation(index,point){
+ assert(!index.countryside,'observer-setup: use an authenticated city station for this existing F11 check');
+ assert(Array.isArray(point)&&point.length===2&&point.every(Number.isFinite),'observer-setup: actual Source probe anchor unavailable');
+ assert(index.origin?.length===2&&index.size?.length===2&&index.tile>0&&Number.isInteger(index.cols)&&Number.isInteger(index.rows),'observer-setup: actual Source map extent unavailable');
+ const bounds=[-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]],lo=point.map(v=>v-150),hi=point.map(v=>v+150);
+ assert([0,1].every(a=>lo[a]>=bounds[a]&&hi[a]<=bounds[a+2]),'observer-setup: full150m probe cube crosses authenticated Source extent; use a genuine interior saved-Foot station');
+ const a=lo.map((v,k)=>Math.floor((v+index.origin[k])/index.tile)),b=hi.map((v,k)=>Math.floor((v+index.origin[k])/index.tile));
+ assert((b[0]-a[0]+1)*(b[1]-a[1]+1)<=9,'observer-setup: actual Source probe grid bound');
+ const declared=new Set(index.tiles.map(t=>t[0]+'_'+t[1])),tiles=[];
+ for(let i=Math.max(0,a[0]);i<=Math.min(index.cols-1,b[0]);i++)for(let j=Math.max(0,a[1]);j<=Math.min(index.rows-1,b[1]);j++){assert(declared.has(i+'_'+j),'observer-setup: actual Source probe donor is undeclared');tiles.push([i,j]);}
+ return{point:[...point],bounds,lo,hi,tiles,horizontal_half_extent:150,scope:'authenticated declared city donors only; actual preparation/fit remains Native admission'};
 }

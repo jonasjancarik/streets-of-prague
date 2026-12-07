@@ -23,6 +23,13 @@ impl State {
     }
 }
 impl App {
+    pub(super) fn preflight_probe_extent(&self,requested:bool)->Result<()>{
+        if !requested{return Ok(());}
+        let point=self.street_lamps.view.context("actual Source probe anchor unavailable")?.point;
+        let stream=self.streaming.as_ref().context("actual Source probe Cache unavailable")?;
+        let gpu=self.gpu.as_ref().context("actual Source probe device unavailable")?;
+        stream.validate_probe_extent(point,gpu.renderer.car_probe_capture_anchor())
+    }
     pub(super) fn car_probe_edit_available(&self) -> bool {
         self.probe_request.pending()
             || self.presentation_frame_ready&&self.antialiasing_edit_available()
@@ -70,6 +77,7 @@ impl App {
                 .with_probe(on)
                 .effective()
                 .map_err(anyhow::Error::msg)?;
+            self.preflight_probe_extent(next.probe)?;
             let old = *self.graphics_settings.inputs();
             let mut compared = next;
             compared.tier = old.tier;

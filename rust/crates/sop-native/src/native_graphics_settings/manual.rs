@@ -120,6 +120,7 @@ impl App {
             let prefs=self.audio_preferences.graphics().with_manual_choice(choice).map_err(anyhow::Error::msg)?;
             let inputs=prefs.effective().map_err(anyhow::Error::msg)?;
             sop_app::ground_controls::from_effective(&inputs)?;
+            self.preflight_probe_extent(inputs.probe)?;
             let gpu=self.gpu.as_ref().context("manual Quality device absent")?;
             let target=gpu.source_target.as_ref().context("manual Quality accepted canvas absent")?;
             let post=self.post.settings();
