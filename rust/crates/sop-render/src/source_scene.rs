@@ -2966,6 +2966,58 @@ mod ground_base_sidedness_tests {
     use super::*;
     use sop_world::render_roles::Role;
     #[test]
+    fn source_look_transitions_keep_all_facade_camera_lighting_snapshots_coherent() {
+        let camera = sop_core::Camera {
+            eye: [2., 1.75, 12.], target: [2., 1.75, 0.],
+            up: [0., 1., 0.], fov: 55., near: 0.1,
+        };
+        let extent = SourceExtent::new(960, 640).unwrap();
+        let host = crate::source_host::Input {
+            clock: 43200., season: 172., phase: 12.,
+            weather: Default::default(), street: true, show_sky: true,
+        };
+        let sky = host.sky(camera).unwrap();
+        let original = crate::source_host::facade_frame(&sky, camera, extent, 0.3).unwrap();
+        let check = |packet: &SourceFramePacket, camera: &CameraUniform,
+                     lighting: &LightingUniform| {
+            packet.native_stone.unwrap().check(camera, lighting).unwrap();
+            packet.native_display.unwrap().check(camera, lighting).unwrap();
+            packet.native_windows.unwrap().check(camera, lighting).unwrap();
+            packet.native_display.unwrap().check_stone(&packet.native_stone.unwrap()).unwrap();
+            packet.native_windows.unwrap().check_display(&packet.native_display.unwrap()).unwrap();
+        };
+        let uniform = CameraUniform::new(camera, extent.aspect());
+        for look in [false, true, false, true] {
+            let packet = original.with_ground_materials(sop_world::ground_quality::Controls {
+                look, ..Default::default()
+            });
+            check(&packet, &uniform, &packet.lighting);
+            assert_eq!(packet.lighting.look(), look);
+            assert_eq!(&packet.lighting.bytes()[..12], &original.lighting.bytes()[..12]);
+            assert_eq!(&packet.lighting.bytes()[16..], &original.lighting.bytes()[16..]);
+            assert_eq!(packet.native_stone.unwrap().transforms().bytes(),
+                       original.native_stone.unwrap().transforms().bytes());
+            let restored = packet.with_ground_materials(Default::default());
+            check(&restored, &uniform, &original.lighting);
+            assert_eq!(bytemuck::bytes_of(restored.native_stone.unwrap().material()),
+                       bytemuck::bytes_of(original.native_stone.unwrap().material()));
+            let foreign_camera = CameraUniform::new(camera, 1.);
+            let foreign_lighting = crate::source_host::Input { clock: 0., ..host }
+                .sample_with_look(look).unwrap().1;
+            assert!(packet.native_stone.unwrap().check(&foreign_camera, &packet.lighting).is_err());
+            assert!(packet.native_stone.unwrap().check(&uniform, &foreign_lighting).is_err());
+            assert!(packet.native_display.unwrap().check(&uniform, &foreign_lighting).is_err());
+            assert!(packet.native_windows.unwrap().check(&uniform, &foreign_lighting).is_err());
+        }
+        // Cold saved Lowest uses the same accepted Look-off snapshot before any edit.
+        let cold_sky = host.sky_with_look(camera, false).unwrap();
+        let cold = crate::source_host::facade_frame_with_look(&cold_sky, camera, extent, 0.3, false)
+            .unwrap().with_ground_materials(sop_world::ground_quality::Controls {
+                look: false, ..Default::default()
+            });
+        check(&cold, &uniform, &cold.lighting);
+    }
+    #[test]
     fn underground_base_picture_preserves_explicit_wall_and_bore_policies() {
         assert!(ground_base_double(Role::GroundBase, false, (true, true)));
         for view in [(false, false), (true, false), (false, true)] {
