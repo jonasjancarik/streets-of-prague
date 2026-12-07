@@ -928,7 +928,10 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     // The existing Scene record reservation sees the complete new size before
     // Trunks::prepare allocates; no vertices, shapes or per-frame Vec added.
     assert_eq!(std::mem::size_of::<UpperNode>(), 64);
-    assert_eq!(Trunks::records_bytes(), 10_984 + 2*(UPPER_NODES*64+std::mem::size_of::<usize>()));
+    let historical=10_984 + 2*(UPPER_NODES*64+std::mem::size_of::<usize>());
+    let room_delta=(STORAGE_CAPACITY-CAPACITY)*(std::mem::size_of::<Option<Installed>>()+std::mem::size_of::<Option<Contact>>()+std::mem::size_of::<Option<TreeKnock>>());
+    let metadata=(std::mem::size_of::<usize>()+std::mem::size_of::<[usize;5]>()+std::mem::size_of::<bool>()).next_multiple_of(std::mem::align_of::<Trunks>());
+    assert_eq!(Trunks::records_bytes(),historical+room_delta+metadata);
 }
 #[test]
 fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){
@@ -1259,4 +1262,12 @@ fn native_tree_item_room_uses_existing_collider_domain_and_paid_records(){
     eprintln!("Native trunk storage={}B scratch={}B r2records={}B cap={}B",Trunks::records_bytes(),Trunks::scratch_bytes(),billed,super::super::R2_OWNER_RECORD_BYTES);
     assert!(billed+Trunks::records_bytes()<=super::super::R2_OWNER_RECORD_BYTES);
     assert!(native.slots.iter().all(Option::is_none));
+    let source=super::super::tests::primitive_source();
+    let assets=Arc::new(super::super::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=super::super::Scene::new(1,source.index().clone(),assets,super::super::Limits::default()).unwrap();
+    let before=scene.status().owned_bytes;
+    assert!(before+Trunks::records_bytes()+Trunks::scratch_bytes()<=super::super::OWNER_RECORD_BYTES);
+    scene.trunks=Some(shared);
+    assert_eq!(scene.trunks.as_ref().unwrap().capacity,16);
+    assert_eq!(scene.status().owned_bytes-before,Trunks::records_bytes());
 }

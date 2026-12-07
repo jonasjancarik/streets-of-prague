@@ -242,7 +242,7 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     eprintln!("actual R2 Source Home owner={} shape={} primitiveCapacity={} records={}",scene.status().owned_bytes,scene.status().shape_reservation_bytes,r2::SHAPE_CAPACITY_BYTES,r2::records_capacity_bytes(scene.limits));
 }
 // Explicit primitive World fixture; no Prague producer completeness claim.
-fn primitive_source() -> sop_world::physics_source::Prepared {
+pub(super) fn primitive_source() -> sop_world::physics_source::Prepared {
     use sop_world::{
         HeightGrid, Mesh, TileMetadata,
         bounded::Tile,
