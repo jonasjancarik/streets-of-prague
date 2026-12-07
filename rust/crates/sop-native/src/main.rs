@@ -36,6 +36,7 @@ mod native_first_person_settings;
 mod native_reduced_motion;
 mod native_settings_post;
 mod native_graphics_settings;
+mod native_auto_metrics;
 mod native_population_quality;
 mod native_simple_people_gpu;
 mod native_view_distance;
@@ -818,6 +819,7 @@ struct Gpu {
     target_failed_credit:Option<native_render_targets::Credit>,
     aa_failed_credit:Option<native_antialiasing::Credit>,
     auxiliary_credit:Option<native_graphics_settings::AuxiliaryCredit>,
+    auto_metrics:Option<native_auto_metrics::Metrics>,
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
     foreground_credit:Option<native_service_gpu::Credit>,
     foreground_candidate_credit:Option<native_service_gpu::Credit>,
@@ -5541,9 +5543,10 @@ impl App {
             let extent=resolution.extent(SourceExtent::new(size.width.max(1),size.height.max(1))?,device_ratio)?;
             let credit=if source_lighting{self.streaming.as_ref().map(|stream|native_render_targets::Credit::reserve(&stream.cache,sop_render::source_scene::TargetQuote::new(extent,render_samples,prepare_post,prepare_ambient,prepare_mirror)?)).transpose()?}else{None};
             let auxiliary=if source_lighting{self.streaming.as_ref().map(|stream|native_graphics_settings::AuxiliaryCredit::reserve(&stream.cache,sop_render::manual_quality::auxiliary_quote(render_samples,prepare_post,prepare_ambient,prepare_river)?,if prepare_ambient{sop_render::source_post::AMBIENT_COLD_QUEUE_BYTES as usize}else{0})).transpose()?}else{None};
-            Ok((resolution,extent,credit,render_samples,auxiliary))
+            let metrics=if source_lighting{self.streaming.as_ref().map(|stream|native_auto_metrics::Metrics::new(&stream.cache)).transpose()?}else{None};
+            Ok((resolution,extent,credit,render_samples,auxiliary,metrics))
         })();
-        let (resolution,target_extent,target_credit,render_samples,auxiliary_credit)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
+        let (resolution,target_extent,target_credit,render_samples,auxiliary_credit,auto_metrics)=match target_inputs{Ok(v)=>v,Err(error)=>{let _=proxy.send_event(Event::Failed(Some(generation),format!("Source target admission: {error:#}")));return;}};
         // Immutable accepted request captured BEFORE spawn: no non-Send App
         // borrow enters the constructor future. Both complete loans precede GPU.
         let probe_credit=if self.graphics_settings.inputs().probe&&source_atmosphere{
@@ -6103,7 +6106,7 @@ impl App {
                     surface,
                     config,
                     depth,
-                    source_target,resolution,device_ratio,target_credit,target_failed_credit:None,aa_failed_credit:None,auxiliary_credit,
+                    source_target,resolution,device_ratio,target_credit,target_failed_credit:None,aa_failed_credit:None,auxiliary_credit,auto_metrics,
                     sky_source,
                     display_source,
                     facade_atlas_source,
@@ -10502,6 +10505,7 @@ impl ApplicationHandler<Event> for App {
                 self.window.as_ref().unwrap().request_redraw();
             }
             WindowEvent::ScaleFactorChanged{..}=>{
+                if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(native_auto_metrics::Blocked::Loading);}
                 if self.cancel_manual_quality_for_resize(){return;}
                 if let(Some(gpu),Some(window))=(&mut self.gpu,&self.window){
                     if let Err(error)=gpu.resize(window.inner_size(),&self.runtime,self.streaming.as_ref().map(|s|&s.cache),window.scale_factor()){
@@ -10512,6 +10516,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::Resized(size) => {
+                if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if size.width==0||size.height==0{native_auto_metrics::Blocked::Minimized}else{native_auto_metrics::Blocked::Loading});}
                 if self.cancel_manual_quality_for_resize(){return;}
                 let begin = Instant::now();
                 if let Some(gpu) = &mut self.gpu {
@@ -10531,6 +10536,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::Occluded(value) => {
+                if let Some(metrics)=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref()){metrics.block(if value{native_auto_metrics::Blocked::Hidden}else{native_auto_metrics::Blocked::Loading});}
                 self.occluded = value;
                 if value {self.pad.focus_lost();}
                 self.sync_audio_state();
@@ -10660,6 +10666,12 @@ impl ApplicationHandler<Event> for App {
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f64();
                 self.last_frame = now;
+                let timing_block=if self.suspended||self.occluded{native_auto_metrics::Blocked::Hidden}
+                    else if self.manual_quality_pending(){native_auto_metrics::Blocked::ManualQuality}
+                    else if self.started.is_none()||!self.presentation_frame_ready{native_auto_metrics::Blocked::Loading}
+                    else{native_auto_metrics::Blocked::Ready};
+                let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin(
+                    native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.)));
                 self.poll_gamepad(event_loop, dt);
                 if self.started.is_some()
                     && self.gpu.is_some()
@@ -11096,6 +11108,11 @@ impl ApplicationHandler<Event> for App {
                                 return;
                             }
                         };
+                        if source_packet.is_some()&&retained_display.is_none()
+                            &&let Some(timing)=timing_frame.take()
+                            &&let Some(completion)=timing.submitted(Instant::now()){
+                            gpu.renderer.queue.on_submitted_work_done(move||completion.complete(Instant::now()));
+                        }
                         let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);
                         sample.present_ms = elapsed(present_clock);

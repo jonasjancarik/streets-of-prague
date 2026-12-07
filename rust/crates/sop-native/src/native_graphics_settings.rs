@@ -642,6 +642,9 @@ impl App {
             "whole_preset_ready": self.manual_quality_available()&&!self.manual_quality_pending(),
             "manual_preset":self.manual_quality_status(),
             "auto_policy_ready":false,
+            "auto_frame_timing":self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.status(
+                crate::native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},
+                !self.manual_quality_pending()&&!self.occluded&&!self.suspended&&self.window.as_ref().is_some_and(|w|{let s=w.inner_size();s.width==g.config.width&&s.height==g.config.height})))),
             "connected_tier_consumers": ["paused atomic manual transaction", "current/candidate targets and all installed samples/filter pipelines", "sun/lamps/posed maps", "complete main/probe render interests", "ground and roof replacement", "post/AO", "street detail and visual selection", "Source crowd/traffic factors", "next-start image quality"],
             "input_cpu_bytes": INPUT_CPU_BYTES,
             "texture_resolution":self.texture_resolution_status(),

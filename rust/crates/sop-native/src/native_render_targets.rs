@@ -6,7 +6,7 @@ use sop_render::source_scene::{ReadySourceTarget, SourceExtent};
 use sop_world::streaming::Cache;
 // The seventh graphics row fits the existing32-row HUD bank. Pay its extra
 // String header plus bounded current/growth character storage (CS/EN labels).
-pub(super) const CPU_BYTES: usize = std::mem::size_of::<String>()
+pub(super) const CPU_BYTES: usize = crate::native_auto_metrics::HEADER_BYTES + std::mem::size_of::<String>()
     + 3 * sop_app::settings::WIDTH
     + 2 * std::mem::size_of::<wgpu::RenderPipeline>()
     + std::mem::size_of::<sop_render::render_resolution::Resolution>()
@@ -15,21 +15,23 @@ pub(super) const CPU_BYTES: usize = std::mem::size_of::<String>()
 pub(super) use sop_render::render_resolution::TargetCredit as Credit;
 /// Same publication boundary as the existing material-kit handoffs. The old
 /// target stays alive and paid until the incoming Cache has its own receipt.
-pub(super) struct CacheHandoff{target:Option<Credit>,auxiliary:Option<crate::native_graphics_settings::AuxiliaryCredit>}
+pub(super) struct CacheHandoff{target:Option<Credit>,auxiliary:Option<crate::native_graphics_settings::AuxiliaryCredit>,metrics:Option<sop_world::streaming::TemporaryCpu>}
 impl CacheHandoff{
     pub(super) fn prepare<T>(cache:&Cache<T>,gpu:Option<&Gpu>)->Result<Self>{
-        let Some(gpu)=gpu else{return Ok(Self{target:None,auxiliary:None})};
+        let Some(gpu)=gpu else{return Ok(Self{target:None,auxiliary:None,metrics:None})};
         ensure!(gpu.target_failed_credit.is_none()&&gpu.aa_failed_credit.is_none(),"pending graphics acknowledgement requires recovery before Cache publication");
         let credit=gpu.source_target.as_ref().filter(|_|!gpu.target_credit.as_ref().is_some_and(|p|p.owns(cache))).map(|target|Credit::reused(cache,target)).transpose()?;
         let auxiliary=if !gpu.auxiliary_credit.as_ref().is_some_and(|c|c.owns(cache)){
             Some(crate::native_graphics_settings::AuxiliaryCredit::reserve(cache,gpu.renderer.retained_manual_auxiliary_gpu_bytes()?,0)?)
         }else{None};
-        Ok(Self{target:credit,auxiliary})
+        let metrics=gpu.auto_metrics.as_ref().map(|m|m.handoff(cache)).transpose()?.flatten();
+        Ok(Self{target:credit,auxiliary,metrics})
     }
     pub(super) fn publish(self,gpu:Option<&mut Gpu>){
         if let Some(gpu)=gpu{
             if let Some(credit)=self.target{gpu.target_credit=Some(credit);}
             if let Some(credit)=self.auxiliary{gpu.auxiliary_credit=Some(credit);}
+            if let Some(credit)=self.metrics{gpu.auto_metrics.as_ref().expect("same retained timing owner").rebind(credit);}
         }
     }
 }
