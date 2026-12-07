@@ -1,5 +1,40 @@
 # Rust engine port: remaining-stage ledger
 
+## R186 Native required-sign admission leads the next device batch
+
+R185 source36af108e4 passes Release Native27.829s/no-Physics26.147s/Wasm17.547s
+and production174.309s Native/81.252s Wasm, freezing7ea282f8/raw69d8b853/
+hostedF1753525. Existing production ViewOrigin tests execute3PASS using pinned
+Rust and existing dependencies without Native code generation. The actual Native
+World/Env regression remains unrun; metadata compilation is separate evidence.
+
+Native1796662755345-28288 runs297.188s and stops before relocation: Scene2/2087
+steps, pending reset, all required pages ready and actor/physics faults clear.
+Required signs ask154176B against95600B GPU headroom. The real producer uses one
+mapped buffer, while current buffers/atlas are already funded. Whole90bc8b652 is
+integrated as9f959b40a: exact Post/atlas/device-compatible buffers are retained,
+only genuinely new aligned buffers are quoted, and the complete current bill is
+retained/transferred after Queue acknowledgement. The conservative all-new bound
+is77088B; actual reuse/quote still needs device evidence. Optional fine-bank uploads
+now wait behind required actor admission. Ordered reset predicates retain their
+short-circuit behavior and report actual wait reasons/actor IDs.
+
+The captured Cache case executes1PASS, covering cancellation, current retention,
+replacement, growth to40219608B and complete external refund with coarse geometry
+intact. Two existing production helper cases pass directly with pinned Rust;
+source/tool/dependency identities are preserved. Native48.942s/Wasm38.476s strict
+pass. Main builds one Native-only correctness candidate now and serializes its
+ordinary reset/menu/fresh lifecycle; it does not wait on secondary browser work.
+
+Browser1796663142332-3708 runs23.611s: cold frame and genuine176 platform pass,
+clearing the old driver-cohort failure. Waiting then exposes the host API's count
+contract: Source handbrake wait acceleration produces7 world ticks for6 nominal
+control frames, followed by a genuine Population hold. The owner preserves the
+12x behavior, real1/60 world ticks and existing accumulator through explicit
+nominal/world/held-frame receipts and once-only frame bookkeeping. That whole
+Rust/JS return and complete manual Quality transaction remain independent WIP;
+neither is claimed qualified. Further browser replay waits for the shared API fix.
+
 ## R185 relocation readiness and real driver cohorts integrated
 
 R184 source37a69bc63 passes Release Native25.093s/no-Physics20.829s/Wasm13.779s

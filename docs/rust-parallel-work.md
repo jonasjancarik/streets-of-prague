@@ -31,7 +31,28 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R185
+## Current critical path and owners, R186
+
+1. Main reviews/integrates whole90bc retained-sign admission and builds a single
+   Native-only candidate. Qualify actual reset/menu/fresh first; Native progress
+   does not wait on the secondary browser host. All failed receipts stay failed.
+2. ground_cold's exact Post/atlas/device reuse, mapped-buffer quote, complete
+   current-credit transfer and optional-bank admission guard are integrated. CPU
+   current/candidate/cancel/growth/refund and strict gates pass; owner remains on
+   call for the next real lifecycle with named stop-wait diagnostics.
+3. bus_recovery owns complete nominal/control-frame versus scaled world-step
+   receipt and retained-frame continuation in the existing browser host. Preserve
+   actual12x waiting,1/60 world steps, accumulator and once-only PID/Board events.
+   Focused CPU cases precede final Wasm checks and one later combined build.
+4. lighting_recovery owns whole manual Quality, exact auxiliary post/river loans
+   and weak target identity through cold/recovery/cancel/resize/publication. No
+   partial UI unlock; reconcile integration and return all wiring with checks.
+
+Both WIP features continue in their existing slots while Native qualifies. Main
+holds no new browser device replay against the known-bad shared frame API. Full
+browser tram/AA and all platform/visual/gameplay/release scope remain required.
+
+## Previous critical path and owners, R185
 
 1. Main integrates whole relocation/driver/control returns and builds one combined
    Native/Wasm candidate. Serialize actual Native reset/menu/fresh, normal Source
