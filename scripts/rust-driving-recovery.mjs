@@ -12,7 +12,7 @@ export class DrivingRecoveryRefusal extends Error{
 }
 const refuse=(kind,message)=>{throw new DrivingRecoveryRefusal(kind,message);};
 function bodies(s){
- const rows=new Map(),add=(id,x,y,kind)=>{if(Number.isFinite(x)&&Number.isFinite(y))rows.set(JSON.stringify(id),{x,y,kind});};
+ const rows=new Map(),add=(id,x,y,kind)=>{if(Number.isFinite(x)&&Number.isFinite(y))rows.set(JSON.stringify(id),{id,x,y,kind});};
  for(const a of s.streaming.traffic?.actors??[])add(a.id,a.x,a.y,a.class??a.type);
  // Includes the genuine Source loose cars absent from ordinary Traffic.agents.
  for(const a of [...(s.streaming.physics?.r2?.nearby_four_wheel??[]),...(s.streaming.physics?.r2?.ridden_bikes??[])])add(a.id,a.readback.model[3][0],-a.readback.model[3][2],a.class??'bike');
@@ -35,22 +35,25 @@ export function retreatTarget(s,trail,playable){
  for(const target of candidates)if(clearRetreat(s,target))return target;
  refuse('observer-setup','no recent traversed rear pose has current vehicle/person clearance and a playable page');
 }
-function clearRetreat(s,target){
+export function retreatObstruction(s,target){
  const c=s.game.car,dx=target[0]-c.x,dy=target[1]-c.y,d=Math.hypot(dx,dy),ux=dx/d,uy=dy/d;
- // Conservative observer clearance, not a replacement collision model. Long
- // vehicles need more room. Front contacts do not forbid backing away.
- return d>0&&bodies(s).every(o=>{
+ // Same conservative observer clearance, not a replacement collision model.
+ if(!(d>0))return {kind:'invalid-target'};
+ for(const o of bodies(s)){
   const x=o.x-c.x,y=o.y-c.y,along=x*ux+y*uy;
-  if(along<0)return true;
+  if(along<0)continue;
   const pad=o.kind==='person'?2.5:/bus|truck|fire|tram/.test(o.kind??'')?12:4;
-  return Math.hypot(x-ux*Math.min(d,along),y-uy*Math.min(d,along))>pad;
- });
+  const gap=Math.hypot(x-ux*Math.min(d,along),y-uy*Math.min(d,along));
+  if(gap<=pad)return {...o,gap,pad};
+ }
+ return null;
 }
+const clearRetreat=(s,target)=>retreatObstruction(s,target)===null;
 export async function recoverDriving({state,trail,playable,waiting,step,audit,geometry,withinBudget=()=>true}){
  const target=retreatTarget(state,trail,playable),start=[state.game.car.x,state.game.car.y],first=state.fixed_steps;
  const receipt={start,target,first,phases:[],ordinary_controls:true,actors_preserved:true};
  try{
- const advance=async input=>{if(!state.game.driving||state.game.paused||state.game.boarding?.play)refuse('observer-setup','driver transitioned during recovery');if(!withinBudget(state))refuse('observer-recovery-blocked','existing outer route deadline exhausted');state=await step(input);audit(state);if(state.fixed_steps-first>480)refuse('observer-recovery-blocked','retreat fixed-step budget exhausted');return state;};
+ const advance=async input=>{if(!state.game.driving||state.game.paused||state.game.boarding?.play)refuse('observer-setup','driver transitioned during recovery');if(state.fixed_steps-first>=480)refuse('observer-recovery-blocked','retreat fixed-step budget exhausted');if(!withinBudget(state))refuse('observer-recovery-blocked','existing outer route deadline exhausted');state=await step(input);audit(state);if(state.fixed_steps-first>480)refuse('observer-recovery-blocked','retreat fixed-step budget exhausted');return state;};
  const brake=async phase=>{receipt.phases.push(phase);for(let n=0;n<9;n++){await advance({throttle:0,brake:true});if(waiting(state))return false;if(speed(state)<.12)return true;}refuse('observer-recovery-blocked','ordinary brake did not settle the vehicle');};
  if(!await brake('brake'))return {state,receipt:{...receipt,outcome:'source-wait'}};
  receipt.phases.push('reverse');let reached=false;
@@ -60,7 +63,23 @@ export async function recoverDriving({state,trail,playable,waiting,step,audit,ge
   const c=state.game.car;
   if(Math.hypot(c.x-target[0],c.y-target[1])<.7){reached=true;break;}
   // Recheck actual moving traffic before each short ordinary reverse input.
-  if(!playable(target)||!clearRetreat(state,target)){await brake('clearance-stop');refuse('observer-setup','rear clearance or playable page changed during the short retreat');}
+  if(!playable(target)||!clearRetreat(state,target)){
+   const event={step:state.fixed_steps,blocker:retreatObstruction(state,target),wait_calls:0};
+   (receipt.yields??=[]).push(event);
+   if(!await brake('clearance-stop'))return {state,receipt:{...receipt,outcome:'source-wait'}};
+   // A real walker may enter a previously clear rear corridor. Yield under
+   // ordinary brake, keeping the SAME target and all existing step/deadline
+   // bounds. Never reverse through it or retry a changed vehicle obstruction.
+   let blocker=retreatObstruction(state,target);
+   while(playable(target)&&blocker?.kind==='person'&&event.wait_calls<9){
+    await advance({throttle:0,brake:true});event.wait_calls++;
+    if(waiting(state))return {state,receipt:{...receipt,outcome:'source-wait'}};
+    blocker=retreatObstruction(state,target);
+   }
+   event.last=state.fixed_steps;event.remaining=blocker;
+   if(!playable(target)||blocker)refuse('observer-recovery-blocked','rear clearance or playable page remained unavailable after ordinary brake/yield');
+   receipt.phases.push('reverse');
+  }
   const ctl=pursuit(state,0,start,[target],{...geometry,reverse:true,cruise:1.2,turnSpeed:1,arrival:.5,lookahead:3});
   if(ctl.reached){reached=true;break;}
   receipt.last_input=ctl.input;await advance(ctl.input);receipt.reverse_calls=n+1;
