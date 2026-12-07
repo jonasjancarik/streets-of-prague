@@ -1,5 +1,53 @@
 # Rust engine port: remaining-stage ledger
 
+## R175 combined candidate and actual next blockers, 7 December
+
+Cold TPV/overhead captures show the real Prague street, parked vehicles, avatar
+and readable HUD. Source e254484ff combines Native35_48 staging, proven duplicate
+ground-donor reclamation, actual pavement preconditions and all-body clear-egress
+selection. Three strict gates pass48.42/27.57/37.86s; one Native correctness
+build280.17s and Wasm production159.79s pass. Native bf56883f is immutable opt1
+correctness evidence, not FPS evidence; hosted Wasm6112be5a is frozen separately.
+Two exact production-module HDR/loan cases pass from the actual produced rlibs
+after a906ms direct compilation, avoiding another full Native test build.
+
+The parked observer stops at its120s walking wall bound, not a physical stall:
+the actual Source61.219m U-route is still moving2.90m/s after550 approach steps.
+Its final-goal proximity forced single-step transport despite the long real
+detour. The physics owner selects the shortest eligible actual route and batches
+only clear straight waypoint segments. No physics,120s bound or actor change is
+justified by this setup failure. Receipt1796626673657-1104 stays failed.
+
+The short Original Hatch control captures a real black Eye output and normal
+TPV on the same renderer generation22/4x. All four raw Eye HDR samples are
+positive finite RGB with alpha1; final same-point PNG pixels are black. Camera
+and submitted geometry exist; downstream output remains a real open defect.
+Its child exits0 and is absent. The observer's final expected-run count wrongly
+expected two children for this one-child diagnostic; this is separate from the
+visual failure. An earlier review's early-return explanation is corrected in a
+separate appended classification. Receipt1796626890338-23936 remains failed.
+
+The matching browser stops earlier than the former ground boundary: actual Source
+city life raises retained-graph budget at1.05sim seconds/3.358m walking. Its
+overall CPU headroom327548300B does not prove space in the separate traffic graph
+reservation33554448B. The gameplay owner traces the actual reservation and
+lifetime; Claude Opus high supplies read-only browser-source diagnosis. The
+resident/donor fix has not yet reached affected route acceptance. QA receipt
+1796627021111-28460 remains failed; no GPU/context/observer timeout is inferred.
+
+CPU city continuation adds940 rows to the reused3768, reaching4708 through47_59.
+Actual47_60 refuses262144 triangles. Native collector/conversion/cooker admission
+is assigned to the physics owner under existing byte/work/Scene limits. This is
+not full-city, residency, visual, quality-tier or performance acceptance.
+
+Timing: worker returns integrate06:38–06:45Z; combined gates06:47:53–06:57:08Z;
+GPU queue Native06:57:53–07:01:03Z, Eye07:01:30–07:02:06Z and browser
+07:03:40–07:04:01Z. Reviews07:03–07:09Z separate setup/observer, CPU logic and the
+actual visual defect. Free space51.77GiB at build start,50.47GiB after browser;
+the25GiB hard guard remains active. Detailed immutable commands/timestamps and
+classifications are in `.codex-attachments/r175-playable-batch/`. All old failed
+receipts, frozen artifacts and unchanged accepted lifecycle evidence are reused.
+
 ## R174b actual artwork and ownership; remaining playable blockers, 7 December
 
 Native now displays the authored Courier speaker and readable briefing text in

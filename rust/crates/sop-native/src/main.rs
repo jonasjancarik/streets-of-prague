@@ -6477,12 +6477,14 @@ impl App {
         let pixel_bytes = u64::from(stride) * u64::from(height);
         // QA capture only. Normal Photo/feedback and legacy non-Cache captures
         // keep their existing path; no invented credit for a missing owner.
-        let hdr_charge = if !clean && source_capture_target.is_some_and(ReadySourceTarget::primary_hdr_readback_supported) {
-            self.streaming.as_ref().and_then(|s| native_capture_hdr::Charge::reserve(&s.cache).ok())
-        } else { None };
-        let readback_bytes = pixel_bytes.checked_add(if hdr_charge.is_some() {
-            native_capture_hdr::GPU_BYTES as u64
-        } else { 0 }).context("capture readback byte overflow")?;
+        let hdr_preflight=if !clean&&source_capture_target.is_some_and(ReadySourceTarget::primary_hdr_readback_supported){
+            Some(r.primary_hdr_capture_plan(source_capture_target.expect("checked Source target"),capture_draw.as_ref().is_some_and(|d|d.post_passes>0)))
+        }else{None};
+        let hdr_plan_failed=hdr_preflight.as_ref().is_some_and(Result::is_err);
+        let hdr_plan=hdr_preflight.and_then(Result::ok);
+        let hdr_charge=hdr_plan.as_ref().and_then(|p|self.streaming.as_ref().and_then(|s|native_capture_hdr::Charge::reserve(&s.cache,p.readback_bytes()).ok()));
+        let hdr_plan=if hdr_charge.is_some(){hdr_plan}else{None};
+        let readback_bytes=pixel_bytes.checked_add(hdr_plan.as_ref().map_or(0,|p|p.readback_bytes() as u64)).context("capture readback byte overflow")?;
         let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("capture readback"),
             size: readback_bytes,
@@ -6511,9 +6513,7 @@ impl App {
                 depth_or_array_layers: 1,
             },
         );
-        let hdr_plan = hdr_charge.as_ref().map(|_| {
-            r.copy_primary_hdr_samples(source_capture_target.expect("funded Source capture target"), &mut encoder, &buffer, pixel_bytes)
-        }).transpose()?;
+        if let Some(plan)=&hdr_plan{r.copy_primary_hdr_samples(source_capture_target.expect("funded Source capture target"),plan,&mut encoder,&buffer,pixel_bytes)?;}
         let hdr_hold = hdr_charge.as_ref().map(|c| c.hold(&r.queue));
         r.queue.submit([encoder.finish()]);
         let (send, recv) = std::sync::mpsc::channel();
@@ -6691,7 +6691,7 @@ impl App {
             .map_or(0, ReadySourceTarget::post_texture_bytes)
             .into();
         record["capture_primary_hdr_omission"] = if source_capture_target.is_some() && hdr_charge.is_none() {
-            serde_json::json!(if !source_capture_target.is_some_and(ReadySourceTarget::primary_hdr_readback_supported) {"diagnostic format COPY_SRC unsupported; PNG unchanged"}else if self.streaming.is_some() {"diagnostic temporary CPU/GPU credit unavailable; PNG unchanged"}else{"diagnostic has no same-Cache owner; PNG unchanged"})
+            serde_json::json!(if !source_capture_target.is_some_and(ReadySourceTarget::primary_hdr_readback_supported) {"diagnostic format COPY_SRC unsupported; PNG unchanged"}else if hdr_plan_failed {"diagnostic checked HDR/bloom layout unsupported; PNG unchanged"}else if self.streaming.is_some() {"diagnostic temporary CPU/GPU credit unavailable; PNG unchanged"}else{"diagnostic has no same-Cache owner; PNG unchanged"})
         } else { serde_json::Value::Null };
         record["window_hdr_texture_bytes"] = gpu
             .source_target

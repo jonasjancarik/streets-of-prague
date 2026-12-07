@@ -1,5 +1,6 @@
 //! Exact Source SELF/car push, climb, carrier and knock branch. No car movement.
 use crate::native_motion::Key;
+use sop_core::city_identity::CityActorId;
 use sop_core::{
     network::NetworkError,
     person_contact::Capsule,
@@ -20,6 +21,79 @@ pub enum Event {
         mass: f64,
     },
 }
+/// Full actor generation and real owner; effect delivery must match both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum SourceExternalOwner {
+    Dustman,
+    Medic,
+    Fighter,
+    #[allow(
+        dead_code,
+        reason = "Actual police owner is wired with the complete arrest feature"
+    )]
+    Officer,
+    #[allow(
+        dead_code,
+        reason = "Inspector admission awaits its actual arrest consumer"
+    )]
+    Inspector,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SourceExternalKey {
+    pub id: CityActorId,
+    pub owner: SourceExternalOwner,
+}
+/// Diagnostic source mutations, not invented global gameplay/audio events.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub enum SourceMutation {
+    FunicularCivilianPush{person:CityActorId,epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
+    FunicularExternalPush{person:SourceExternalKey,epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
+    FunicularPlayerPush{epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
+    FunicularPlayerKnock{epoch:u32,car:usize,velocity:[f64;2]},
+    TramCivilianPush{person:CityActorId,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
+    TramExternalPush{person:SourceExternalKey,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
+    TramPlayerPush{tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
+    TramPlayerKnock{tram:sop_core::trams::TramId,velocity:[f64;2]},
+    ExternalKnock {
+        person: SourceExternalKey,
+        car: Key,
+        velocity: [f64; 2],
+    },
+    ExternalPush {
+        person: SourceExternalKey,
+        car: Key,
+        from: [f64; 2],
+        to: [f64; 2],
+    },
+    CivilianLeap {
+        person: CityActorId,
+        car: Key,
+        normal: [f64; 2],
+    },
+    CivilianPush {
+        person: CityActorId,
+        car: Key,
+        from: [f64; 2],
+        to: [f64; 2],
+    },
+    PlayerKnock {
+        car: Key,
+        velocity: [f64; 2],
+        carried: bool,
+    },
+    PlayerPush {
+        car: Key,
+        from: [f64; 2],
+        to: [f64; 2],
+    },
+    PlayerCarry {
+        car: Key,
+        from: [f64; 2],
+        to: [f64; 2],
+    },
+}
+#[path="road_people/records.rs"]
+pub mod records;
 #[derive(Clone, Copy)]
 pub struct Body {
     pub key: Key,

@@ -15,77 +15,8 @@ use sop_core::{
 };
 pub use sop_core::funicular::contact as funicular;
 pub use player_cars::Event;
-/// Diagnostic source mutations, not invented global gameplay/audio events.
-#[derive(Clone, Copy, Debug, serde::Serialize)]
-pub enum Mutation {
-    FunicularCivilianPush{person:CityActorId,epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
-    FunicularExternalPush{person:ExternalKey,epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
-    FunicularPlayerPush{epoch:u32,car:usize,from:[f64;2],to:[f64;2]},
-    FunicularPlayerKnock{epoch:u32,car:usize,velocity:[f64;2]},
-    TramCivilianPush{person:CityActorId,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
-    TramExternalPush{person:ExternalKey,tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
-    TramPlayerPush{tram:sop_core::trams::TramId,from:[f64;2],to:[f64;2]},
-    TramPlayerKnock{tram:sop_core::trams::TramId,velocity:[f64;2]},
-    ExternalKnock {
-        person: ExternalKey,
-        car: Key,
-        velocity: [f64; 2],
-    },
-    ExternalPush {
-        person: ExternalKey,
-        car: Key,
-        from: [f64; 2],
-        to: [f64; 2],
-    },
-    CivilianLeap {
-        person: CityActorId,
-        car: Key,
-        normal: [f64; 2],
-    },
-    CivilianPush {
-        person: CityActorId,
-        car: Key,
-        from: [f64; 2],
-        to: [f64; 2],
-    },
-    PlayerKnock {
-        car: Key,
-        velocity: [f64; 2],
-        carried: bool,
-    },
-    PlayerPush {
-        car: Key,
-        from: [f64; 2],
-        to: [f64; 2],
-    },
-    PlayerCarry {
-        car: Key,
-        from: [f64; 2],
-        to: [f64; 2],
-    },
-}
-/// Full actor generation and real owner; effect delivery must match both.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub enum ExternalOwner {
-    Dustman,
-    Medic,
-    Fighter,
-    #[allow(
-        dead_code,
-        reason = "Actual police owner is wired with the complete arrest feature"
-    )]
-    Officer,
-    #[allow(
-        dead_code,
-        reason = "Inspector admission awaits its actual arrest consumer"
-    )]
-    Inspector,
-}
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-pub struct ExternalKey {
-    pub id: CityActorId,
-    pub owner: ExternalOwner,
-}
+pub use player_cars::SourceMutation as Mutation;
+pub use player_cars::{SourceExternalOwner as ExternalOwner,SourceExternalKey as ExternalKey};
 #[derive(Clone, Copy, Debug)]
 pub struct ExternalPerson {
     pub point: [f64; 2],
@@ -266,8 +197,7 @@ pub struct NativePersonContacts {
     bodies: std::collections::HashMap<Key,Body>,
     marks: std::collections::HashMap<Key,u64>,
     candidates: Vec<Key>,
-    events: Vec<Event>,
-    mutations: Vec<Mutation>,
+    records: player_cars::records::Bank,
     carrier: Option<Carrier>,
     limits: Limits,
     fault: Option<NetworkError>,
@@ -298,7 +228,7 @@ impl NativePersonContacts {
             + 2048 * (std::mem::size_of::<(Key,Body)>() + std::mem::size_of::<(Key,u64)>() + 2) + 64
             + 1024 * std::mem::size_of::<ExternalKey>()
             + limits.cars * std::mem::size_of::<Key>()
-            + limits.records * (std::mem::size_of::<Event>() + std::mem::size_of::<Mutation>());
+            + player_cars::records::Bank::payload_bytes(limits.records)?;
         let memory = budget.reserve_memory(bytes)?;
         let out = Self::new_configured(limits, people, Some(memory))?;
         if out.retained_bytes() > bytes { return Err(NetworkError::Limit("actual person contact owner invoice")); }
@@ -330,8 +260,7 @@ impl NativePersonContacts {
             external_keys: reserve(1024)?,
             marks,
             candidates: reserve(limits.cars)?,
-            events: reserve(limits.records)?,
-            mutations: reserve(limits.records)?,
+            records: player_cars::records::Bank::new(limits.records)?,
             carrier: None,
             limits,
             fault: None,
@@ -352,19 +281,18 @@ impl NativePersonContacts {
         self.external_keys.clear();
         self.marks.clear();
         self.candidates.clear();
-        self.events.clear();
-        self.mutations.clear();
+        self.records.clear();
         self.carrier = None;
         self.fault = None;
         self.last_sequence = None;
         self.query_stamp = 0;
         self.last = Receipt::default();
     }
-    pub fn events(&self) -> &[Event] {
-        &self.events
+    pub fn events(&self) -> player_cars::records::Events<'_> {
+        self.records.events()
     }
-    pub fn mutations(&self) -> &[Mutation] {
-        &self.mutations
+    pub fn mutations(&self) -> player_cars::records::Mutations<'_> {
+        self.records.mutations()
     }
     pub fn fault(&self) -> Option<NetworkError> {
         self.fault
@@ -376,8 +304,7 @@ impl NativePersonContacts {
             + (self.bodies.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<(Key,Body)>()+1)+32
             + (self.marks.capacity()*8).div_ceil(7).next_power_of_two() * (std::mem::size_of::<(Key,u64)>()+1)+32
             + self.candidates.capacity() * std::mem::size_of::<Key>()
-            + self.events.capacity() * std::mem::size_of::<Event>()
-            + self.mutations.capacity() * std::mem::size_of::<Mutation>()
+            + self.records.allocated_payload_bytes()
     }
     fn charge(&mut self) -> Result<(), NetworkError> {
         if self.last.work == self.limits.work {
@@ -392,7 +319,7 @@ impl NativePersonContacts {
         if !hit.velocity.into_iter().chain(hit.normal).chain([hit.speed,hit.capsule.mass]).all(f64::is_finite)||hit.speed<0.{return Err(NetworkError::Invalid("R2 external person values"));}
         let p=owner.person(hit.person).ok_or(NetworkError::Invalid("R2 live external person disappeared"))?;
         if p.held{return Err(NetworkError::Invalid("R2 external person held after preflight"));}
-        if self.events.len()+self.mutations.len()+3>self.limits.records{return Err(NetworkError::Limit("R2 external person records"));}
+        if self.records.len()+3>self.limits.records{return Err(NetworkError::Limit("R2 external person records"));}
         self.last.hits+=1;
         if hit.speed>3.&&p.down<=0.{
             let velocity=[hit.velocity[0]*0.9+hit.normal[0]*2.,hit.velocity[1]*0.9+hit.normal[1]*2.];
@@ -410,7 +337,7 @@ impl NativePersonContacts {
         Ok(())
     }
     fn record(&self) -> Result<(), NetworkError> {
-        if self.events.len() + self.mutations.len() >= self.limits.records {
+        if self.records.len() >= self.limits.records {
             Err(NetworkError::Limit("native person contact records"))
         } else {
             Ok(())
@@ -418,12 +345,12 @@ impl NativePersonContacts {
     }
     fn mutation(&mut self, m: Mutation) -> Result<(), NetworkError> {
         self.record()?;
-        self.mutations.push(m);
+        self.records.mutation(m)?;
         Ok(())
     }
     fn event(&mut self, e: Event) -> Result<(), NetworkError> {
         self.record()?;
-        self.events.push(e);
+        self.records.event(e)?;
         Ok(())
     }
     fn insert(
@@ -635,8 +562,7 @@ impl NativePersonContacts {
         if let Some(e) = self.fault {
             return Err(e);
         }
-        self.events.clear();
-        self.mutations.clear();
+        self.records.clear();
         self.last = Receipt::default();
         if !updated || owner.host().game().paused || dt == 0. {
             return Ok(self.last);
@@ -873,7 +799,7 @@ impl NativePersonContacts {
                     };
                     self.last.hits += 1;
                     // Reserve the entire bounded hit receipt before the first effect.
-                    if self.events.len() + self.mutations.len() + 3 > self.limits.records {
+                    if self.records.len() + 3 > self.limits.records {
                         return Err(NetworkError::Limit("external person contact records"));
                     }
                     if body.capsule.speed > 3. && p.down <= 0. {
@@ -925,7 +851,7 @@ impl NativePersonContacts {
                     self.charge()?;if(t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
                     if(game.walker.x-t.point[0]).abs()>=18.||(game.walker.y-t.point[1]).abs()>=18.{continue}
                     if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,[game.walker.x,game.walker.y],game.walker_support.height,0.35)?{
-                        if self.events.len()+self.mutations.len()+4>self.limits.records{return Err(NetworkError::Limit("tram SELF contact records"))}
+                        if self.records.len()+4>self.limits.records{return Err(NetworkError::Limit("tram SELF contact records"))}
                         if self.walker_free(ground,game,hit.target)?{let from=[game.walker.x,game.walker.y];[game.walker.x,game.walker.y]=hit.target;self.mutation(Mutation::TramPlayerPush{tram:t.key.id(),from,to:hit.target})?;}
                         if game.walker.down<=0.&&t.velocity[0]*hit.normal[0]+t.velocity[1]*hit.normal[1]>2.{let velocity=[t.velocity[0]+hit.normal[0]*2.,t.velocity[1]+hit.normal[1]*2.];game.walker.knock(velocity[0],velocity[1]);self.mutation(Mutation::TramPlayerKnock{tram:t.key.id(),velocity})?;self.event(Event::PlayerHurt{points:velocity[0].hypot(velocity[1])*2.5})?;self.event(Event::Shake{amount:0.8})?;}
                     }
@@ -933,7 +859,7 @@ impl NativePersonContacts {
                 if let Some(frame)=funicular{for f in frame.bodies.into_iter().flatten(){
                     self.charge()?;
                     if let Some(hit)=f.hit([game.walker.x,game.walker.y],game.walker_support.height,0.35)?{
-                        if self.events.len()+self.mutations.len()+4>self.limits.records{return Err(NetworkError::Limit("funicular SELF contact records"));}
+                        if self.records.len()+4>self.limits.records{return Err(NetworkError::Limit("funicular SELF contact records"));}
                         if self.walker_free(ground,game,hit.target)?{let from=[game.walker.x,game.walker.y];[game.walker.x,game.walker.y]=hit.target;self.mutation(Mutation::FunicularPlayerPush{epoch:frame.epoch,car:f.car,from,to:hit.target})?;}
                         // Actual Source funicular threshold is1m/s, and only SELF
                         // is knocked here. Civilians and officers are pushed.
@@ -973,7 +899,7 @@ impl NativePersonContacts {
         let old_candidates=std::mem::replace(&mut self.candidates,candidates);let old_marks=std::mem::replace(&mut self.marks,marks);drop(old_candidates);drop(old_marks);self.logical_memory=Some(credit);Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_person_contacts","fault":self.fault.map(|e|format!("{e:?}")),"sequence":self.last_sequence,"receipt":self.last,"events":self.events.iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"mutations":self.mutations.len(),"mutation_records":self.mutations.iter().take(64).collect::<Vec<_>>(),"mutation_records_truncated":self.mutations.len()>64,"carrier":self.carrier.map(|c|key(c.key)),"logical_cpu_bytes":self.retained_bytes(),"missing":["trams_funicular","crews_officers","complete_source_fences"]})
+        serde_json::json!({"profile":"native_known_person_contacts","fault":self.fault.map(|e|format!("{e:?}")),"sequence":self.last_sequence,"receipt":self.last,"events":self.events().iter().map(|e|format!("{e:?}")).collect::<Vec<_>>(),"mutations":self.mutations().len(),"mutation_records":self.mutations().iter().take(64).collect::<Vec<_>>(),"mutation_records_truncated":self.mutations().len()>64,"carrier":self.carrier.map(|c|key(c.key)),"logical_cpu_bytes":self.retained_bytes(),"missing":["trams_funicular","crews_officers","complete_source_fences"]})
     }
 }
 fn key(key: Key) -> u64 {
@@ -1115,7 +1041,7 @@ mod officer_projection_tests {
         }
         assert!(rejected > 0);
         assert!((actual[0] - initial[0]).hypot(actual[1] - initial[1]) > 6.);
-        assert!(contacts.mutations.is_empty() && contacts.events.is_empty());
+        assert!(contacts.mutations().is_empty() && contacts.events().is_empty());
         assert!(ids.is_live(lease.id()));
         eprintln!(
             "R19 actual police corner: historical push={bad:?}; real radius-safe continuation={actual:?}, rejected={rejected}, bounded work={}",

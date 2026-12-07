@@ -1368,7 +1368,7 @@ impl Renderer {
             Some(p) => {
                 ensure!(p.sample_count() == samples, "post/target sample count mismatch");
                 p.check(&self.lighting_owner)?;
-                Some(p.prepare_targets(&self.device, [extent.width, extent.height], &color_view, &depth_view, &scene.grade)?)
+                Some(p.prepare_targets(&self.device, [extent.width, extent.height], &color_view, &depth_view, &scene.grade, color.usage().contains(wgpu::TextureUsages::COPY_SRC))?)
             }
             None => None,
         };
@@ -1408,65 +1408,24 @@ impl Renderer {
     }
     /// Optional NativeTimed instrumentation. Does not qualify a benchmark or
     /// change render resources, pass ordering or the unprofiled entry point.
-    /// Capture diagnostic only: copy four texels of the same resolved primary
-    /// image that post reads. The caller owns the paid readback buffer and its
-    /// existing map callback. No new target, render pass or Queue submission.
+    /// Capture-only full-image scans; no render pass or ordinary per-frame work.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn copy_primary_hdr_samples(
-        &self,
-        target: &ReadySourceTarget,
-        encoder: &mut wgpu::CommandEncoder,
-        buffer: &wgpu::Buffer,
-        offset: u64,
-    ) -> Result<crate::source_capture::Plan> {
-        use crate::source_capture::{READBACK_BYTES, ROW_BYTES, points};
-        let source = self.source_scene.as_ref().context("HDR capture Source scene")?;
-        self.check_source_owner(source)?;
-        ensure!(
-            Arc::ptr_eq(&self.lighting_owner, &target.renderer)
-                && Arc::ptr_eq(&source.token, &target.scene)
-                && source.generation == target.generation
-                && source.samples == target.samples,
-            "HDR capture target owner/generation/sample mismatch"
-        );
-        ensure!(
-            target._color.format() == SCENE_FORMAT
-                && target._color.sample_count() == 1
-                && target._color.usage().contains(wgpu::TextureUsages::COPY_SRC)
-                && buffer.usage().contains(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST)
-                && offset.is_multiple_of(ROW_BYTES as u64)
-                && offset.checked_add(READBACK_BYTES as u64).is_some_and(|n| n <= buffer.size()),
-            "HDR capture resolved texture/readback bounds"
-        );
-        let world_extent = [target.extent.width, target.extent.height];
-        let output_extent = target.extent.viewport;
-        let pixels = points(world_extent)?;
-        for (i, [x, y]) in pixels.into_iter().enumerate() {
-            encoder.copy_texture_to_buffer(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &target._color,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d { x, y, z: 0 },
-                    aspect: wgpu::TextureAspect::All,
-                },
-                wgpu::TexelCopyBufferInfo {
-                    buffer,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: offset + (i * ROW_BYTES) as u64,
-                        bytes_per_row: Some(ROW_BYTES as u32),
-                        rows_per_image: Some(1),
-                    },
-                },
-                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
-            );
-        }
-        Ok(crate::source_capture::Plan {
-            source_generation: target.generation,
-            samples_per_pixel: target.samples,
-            world_extent,
-            output_extent,
-            pixels,
-        })
+    pub fn primary_hdr_capture_plan(&self,target:&ReadySourceTarget,glow_drawn:bool)->Result<crate::source_capture::Plan>{
+        let source=self.source_scene.as_ref().context("HDR capture Source scene")?;self.check_source_owner(source)?;
+        ensure!(Arc::ptr_eq(&self.lighting_owner,&target.renderer)&&Arc::ptr_eq(&source.token,&target.scene)&&source.generation==target.generation&&source.samples==target.samples,"HDR capture target owner/generation/sample mismatch");
+        ensure!(target.primary_hdr_readback_supported(),"HDR capture resolved texture usage");
+        let bloom=if glow_drawn{let p=target.post.as_ref().context("HDR capture current bloom absent")?;Some(p.capture_textures()?.0)}else{None};
+        crate::source_capture::Plan::new(target.generation,target.samples,[target.extent.width,target.extent.height],target.extent.viewport,bloom)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn copy_primary_hdr_samples(&self,target:&ReadySourceTarget,plan:&crate::source_capture::Plan,encoder:&mut wgpu::CommandEncoder,buffer:&wgpu::Buffer,offset:u64)->Result<()>{
+        let actual=self.primary_hdr_capture_plan(target,plan.bloom.is_some())?;
+        ensure!(actual.source_generation==plan.source_generation&&actual.samples_per_pixel==plan.samples_per_pixel&&actual.output_extent==plan.output_extent&&actual.primary==plan.primary&&actual.bloom==plan.bloom,"HDR capture planned resource changed");
+        ensure!(buffer.usage().contains(wgpu::BufferUsages::MAP_READ|wgpu::BufferUsages::COPY_DST)&&offset.is_multiple_of(crate::source_capture::ROW_BYTES as u64)&&offset.checked_add(plan.readback_bytes() as u64).is_some_and(|n|n<=buffer.size()),"HDR capture actual readback bounds");
+        let copy=|encoder:&mut wgpu::CommandEncoder,texture:&wgpu::Texture,layout:crate::source_capture::Layout|{encoder.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo{texture,mip_level:0,origin:wgpu::Origin3d::ZERO,aspect:wgpu::TextureAspect::All},wgpu::TexelCopyBufferInfo{buffer,layout:wgpu::TexelCopyBufferLayout{offset:offset+layout.offset as u64,bytes_per_row:Some(layout.stride),rows_per_image:Some(layout.extent[1])}},wgpu::Extent3d{width:layout.extent[0],height:layout.extent[1],depth_or_array_layers:1});};
+        copy(encoder,&target._color,plan.primary);
+        if let Some([a,b])=plan.bloom{let(_,textures)=target.post.as_ref().context("HDR capture bloom absent")?.capture_textures()?;copy(encoder,textures[0],a);copy(encoder,textures[1],b);}
+        Ok(())
     }
     pub fn draw_source_frame_profiled(
         &self,

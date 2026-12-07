@@ -61,9 +61,18 @@ export function assertBriefingUnchanged(before,after){
 }
 // Capture diagnostics only: black/nonfinite HDR is evidence, never normalized
 // into a successful visible-world claim. The PNG is the separate final output.
+function checkHdrSummary(s){
+ assert(s.extent.length===2&&s.extent.every(n=>Number.isSafeInteger(n)&&n>0));assert.equal(s.pixels,s.extent[0]*s.extent[1]);
+ for(const [key,max]of [['nonfinite_pixels',s.pixels],['nonfinite_channels',4*s.pixels],['negative_pixels',s.pixels]])assert(Number.isSafeInteger(s[key])&&s[key]>=0&&s[key]<=max);
+ assert.equal(s.finite_min_max.length,4);for(const r of s.finite_min_max)if(r!==null)assert(r.length===2&&r.every(Number.isFinite)&&r[0]<=r[1]);
+ assert.equal(s.first_nonfinite!==null,s.nonfinite_pixels>0);
+ if(s.first_nonfinite){const b=s.first_nonfinite;assert(b.pixel.length===2&&b.pixel.every((n,i)=>Number.isSafeInteger(n)&&n>=0&&n<s.extent[i]));assert(b.half_bits.length===4&&b.half_bits.some(n=>(n&0x7c00)===0x7c00));for(let i=0;i<4;i++){const n=b.half_bits[i];assert(Number.isInteger(n)&&n>=0&&n<=65535);const finite=(n&0x7c00)!==0x7c00;assert.equal(b.finite[i],finite);if(finite)assert(Number.isFinite(b.rgba[i]));else assert.equal(b.rgba[i],null);}}
+}
 export function checkPrimaryHdrCapture(s){
  const h=s.capture_primary_hdr;assert(h,s.capture_primary_hdr_omission??'actual primary HDR capture absent');
  assert.equal(h.format,'Rgba16Float');assert(Number.isSafeInteger(h.source_generation)&&h.source_generation>=0);
+ checkHdrSummary(h.primary);assert.deepEqual(h.primary.extent,h.world_extent);assert(Number.isSafeInteger(h.readback_bytes)&&h.readback_bytes>=h.primary.pixels*8);
+ if(h.bloom){checkHdrSummary(h.bloom.bright);checkHdrSummary(h.bloom.completed_glow);assert(s.capture_draw.post_passes>0,'stale previous-frame bloom summary');}else assert.equal(s.capture_draw.post_passes,0,'actual current bloom scan missing');
  assert.equal(h.samples_per_pixel,s.capture_samples);assert.deepEqual(h.output_extent,s.size);
  assert(h.world_extent.length===2&&h.world_extent.every(n=>Number.isSafeInteger(n)&&n>0));assert.equal(h.samples.length,4);
  for(const row of h.samples){
@@ -73,10 +82,40 @@ export function checkPrimaryHdrCapture(s){
  }
  return h;
 }
-export async function observeOriginalHdr({call,shot}){
+function assertGlowSelection(s,on,readSetting){
+ assert.equal(s.settings.graphics.view.glow,on,'accepted Graphics Glow');
+ assert.equal(s.shared_lighting.post.state.tier_glow,on,'Glow did not reach actual post owner');
+ assert.equal(s.shared_lighting.post.settings.glow,on);
+ assert.equal(readSetting('graphics'),'custom','Source graphics selection not persisted');
+ assert.equal(JSON.parse(readSetting('graphicsCustom')).post,on,'Source graphicsCustom.post not persisted');
+}
+export async function observeOriginalHdr({call,shot,readSetting}){
  let s=await call({op:'status'});const body=originalHatch(s),before={money:s.progress.money,progress:structuredClone(mission(s).progress)};
- const views=[];for(const view of ['eye','third']){s=await shot('primary-original-hatch-'+view,view);assert.equal(originalHatch(s),body);assert.equal(mission(s).state,'idle');assert.deepEqual({money:s.progress.money,progress:mission(s).progress},before);views.push({view,camera:s.camera,hdr:checkPrimaryHdrCapture(s)});}
- return{completed:false,capture_completed:true,body,before,views,scope:'ordinary Original Hatch entry plus Eye/TPV primary-HDR/final-PNG diagnosis only; no job, route, recovery or visual acceptance claim'};
+ assert.equal(s.shared_lighting.post.settings.glow,true,'comparison starts with actual Source Glow on');
+ const views=[];
+ async function capture(label,view,glow){
+  const clock=s.progress.clock;s=await shot(label,view);assert.equal(originalHatch(s),body);assert.equal(mission(s).state,'idle');assert.deepEqual({money:s.progress.money,progress:mission(s).progress},before);
+  assert(s.progress.clock>=clock,'ordinary capture steps reversed the clock');assert.equal(s.shared_lighting.post.settings.glow,glow);
+  views.push({view,label,glow,clock_before:clock,clock:s.progress.clock,camera:s.camera,hdr:checkPrimaryHdrCapture(s)});
+ }
+ async function glow(on){
+  s=await call({op:'status'});assert(!s.game.paused&&!s.settings.open);
+  const held={clock:s.progress.clock,elapsed:s.game.elapsed,car:structuredClone(s.game.car)};
+  async function command(op,action){s=await call({op,action});assert.deepEqual({clock:s.progress.clock,elapsed:s.game.elapsed,car:s.game.car},held,'ordinary paused Glow edit changed body/clock');assert.equal(originalHatch(s),body);return s;}
+  await command('pause_menu','toggle');assert(s.game.paused&&s.pause_menu.state.open);
+  for(let n=0;n<7&&s.pause_menu.state.selected!==5;n++)await command('pause_menu','down');assert.equal(s.pause_menu.state.selected,5);
+  await command('pause_menu','activate');assert(s.settings.open&&s.game.paused&&s.settings.page==='Main');
+  for(let n=0;n<7&&s.settings.selected!=='Graphics';n++)await command('settings','down');assert.equal(s.settings.selected,'Graphics');
+  await command('settings','activate');assert.equal(s.settings.page,'Graphics');
+  for(let n=0;n<6&&s.settings.selected!=='Glow';n++)await command('settings','down');assert.equal(s.settings.selected,'Glow');assert.equal(s.settings.graphics.view.glow,!on);assert.equal(s.settings.graphics.view.glow_fixed,false);
+  const refusals=s.settings.graphics.refusals;await command('settings','activate');assert.equal(s.settings.graphics.refusals,refusals,s.settings.graphics.last_error??'Glow refused');assertGlowSelection(s,on,readSetting);
+  await command('settings','back');assert.equal(s.settings.page,'Main');await command('settings','back');assert(!s.settings.open);await command('pause_menu','close');assert(!s.game.paused);
+ }
+ await capture('primary-original-hatch-eye','eye',true);
+ await glow(false);await capture('primary-original-hatch-eye-glow-off','eye',false);
+ await glow(true);await capture('primary-original-hatch-eye-glow-restored','eye',true);
+ await capture('primary-original-hatch-third','third',true);
+ return{completed:false,capture_completed:true,body,before,views,settings:{graphics:readSetting('graphics'),graphicsCustom:readSetting('graphicsCustom')},scope:'ordinary Original Hatch entry plus Eye Glow on/off/restored and TPV primary-HDR/final-PNG diagnosis only; no job, route, recovery or visual acceptance claim'};
 }
 export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival,portraitReview,portraitOnly=false}){
   let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
@@ -140,7 +179,11 @@ export async function selfTest(){await routeTest();const plan={from:{x:0,y:0},to
     const invalid=structuredClone(advanced);change(invalid);assert.throws(()=>assertBriefingUnchanged(briefing,invalid));
   }
   const hdr={format:'Rgba16Float',source_generation:1,samples_per_pixel:4,world_extent:[960,640],output_extent:[960,640],samples:Array.from({length:4},()=>({world_pixel:[480,80],output_pixel:[480,80],half_bits:[0x3c00,0,0x7c00,0x7e01],finite:[true,true,false,false],rgba:[1,0,null,null]}))};
-  const capture={capture_primary_hdr:hdr,capture_samples:4,size:[960,640]};checkPrimaryHdrCapture(capture);
+  hdr.primary={extent:[960,640],pixels:960*640,nonfinite_pixels:0,nonfinite_channels:0,negative_pixels:0,finite_min_max:[[0,1],[0,1],[0,1],[1,1]],first_nonfinite:null};hdr.bloom=null;hdr.readback_bytes=960*640*8;
+  const capture={capture_primary_hdr:hdr,capture_samples:4,size:[960,640],capture_draw:{post_passes:0}};checkPrimaryHdrCapture(capture);
+  for(const change of [h=>h.primary.pixels--,h=>h.primary.nonfinite_pixels=1,h=>h.primary.finite_min_max[0]=[1,0],h=>h.readback_bytes=0]){const bad=structuredClone(capture);change(bad.capture_primary_hdr);assert.throws(()=>checkPrimaryHdrCapture(bad));}
+  for(const on of [false,true]){const status={settings:{graphics:{view:{glow:on}}},shared_lighting:{post:{state:{tier_glow:on},settings:{glow:on}}}},read=name=>name==='graphics'?'custom':JSON.stringify({post:on});assertGlowSelection(status,on,read);assert.throws(()=>assertGlowSelection(status,!on,read));assert.throws(()=>assertGlowSelection(status,on,name=>name==='graphics'?'high':read(name)));assert.throws(()=>assertGlowSelection(status,on,name=>name==='graphicsCustom'?JSON.stringify({post:!on}):read(name)));}
+
   for(const change of [s=>s.capture_primary_hdr=null,s=>s.capture_primary_hdr.samples[0].rgba[2]=0,s=>s.capture_primary_hdr.samples[0].finite[2]=true,s=>s.capture_primary_hdr.samples[0].world_pixel[0]=960,s=>s.capture_primary_hdr.source_generation=-1]){const changed=structuredClone(capture);change(changed);assert.throws(()=>checkPrimaryHdrCapture(changed));}
   // Execute the unmodified Source classic step, including exact radius/speed
   // boundaries and its separate carry/end calls. No browser or game is started.
