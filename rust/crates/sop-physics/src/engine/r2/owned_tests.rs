@@ -1218,3 +1218,37 @@ fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::Prepare
     let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&vehicle,matrix,intent});assert!(next.prepare_r2_ridden(2,&prepared,&[]).is_err());drop(prepared);assert_eq!(next.backend.world.bodies.len(),before);
     vehicle.car=fresh;drop(vehicle);assert!(!ids.is_live(id));
 }
+
+#[test]
+fn actual_parked_source_retirement_refresh_keeps_survivor_support(){
+    use sop_core::traffic::ParkedCar;
+    let root=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(root.join("data/ujezd_now"));
+    let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let old_id=TileId(2,1);let new_id=TileId(3,1);
+    let mut worlds=Vec::new();for id in [old_id,new_id]{worlds.push(ready(TileBytes::fetch(&files,&map,id)).unwrap().build_r1(map.clone(),Some(context.clone()),None,||false).unwrap());}
+    let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=Scene::new(3,map.clone(),assets,Limits{shape_bytes:super::super::R2_SHAPE_BYTES,..Default::default()}).unwrap();scene.configure_r2_budget().unwrap();
+    for (id,tile) in [old_id,new_id].into_iter().zip(&worlds){let ticket=Ticket{tile:id,generation:1};scene.expect(3,ticket).unwrap();scene.install(3,ticket,Cooked::prepare(tile.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();}
+    let budget=GraphBudget::new(Default::default());let ids=CityIds::new_with_parked_pool(&budget,4,1,2).unwrap();let pool=ids.parked_pool().unwrap();let mut room=pool.reserve_capacity(2).unwrap();let mut cars=Vec::new();
+    for (at,w) in [([1.,-179.],&worlds[0].world),([200.,-179.],&worlds[1].world)]{
+        let car=Car::new(at[0],at[1],std::f64::consts::FRAC_PI_2);let mut support=Support::default();support.track(&**w,car.x,car.y);
+        let mut parked=ParkedCar::from_prepared(&pool,&mut room,car,support,"#123456").unwrap();parked.publish_source_loose().unwrap();let proof=parked.prepare_activation(&budget).unwrap();cars.push(parked.activate(proof).ok().unwrap());
+    }
+    let input=Inputs::default();let matrices=[pose(&cars[0].car,&cars[0].support,&worlds[0].world),pose(&cars[1].car,&cars[1].support,&worlds[1].world)];
+    let mut prepared=super::super::ridden::empty_prepared();for i in 0..2{prepared[i]=Some(super::super::ridden::Prepared{vehicle:&cars[i],matrix:matrices[i],intent:Some(driver::Intent::Parked)});}
+    scene.set_r2_ridden_footprints(&prepared).unwrap();scene.prepare_r2_support_original(None,None).unwrap();scene.prepare_r2_original(3,None,&input).unwrap();scene.prepare_r2_ridden(3,&prepared,&[]).unwrap();drop(prepared);
+    let mut moving=super::super::ridden::empty_inputs();let (a,b)=cars.split_at_mut(1);moving[0]=Some(super::super::ridden::Input{vehicle:&mut a[0],matrix:matrices[0],intent:Some(driver::Intent::Parked)});moving[1]=Some(super::super::ridden::Input{vehicle:&mut b[0],matrix:matrices[1],intent:Some(driver::Intent::Parked)});
+    scene.run_r2_without_original(3,None,&input,Default::default(),&mut moving).unwrap();drop(moving);
+    assert!(scene.refresh_source_retirement_support(3).is_err(),"unacknowledged solve cannot retire support");
+    scene.take_r2_prop_impacts(3).unwrap();scene.take_r2_npc_prop_impacts(3).unwrap();scene.acknowledge_r2(3).unwrap();
+    let survivor=cars[1].id();let body=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==survivor).unwrap().bike.body();scene.backend.world.bodies[body].sleep();
+    assert!(scene.support_demands().any(|d|d.tile==old_id));assert!(scene.support_demands().any(|d|d.tile==new_id));
+    assert!(scene.retire(3,Ticket{tile:old_id,generation:1}).is_err());
+    let wrong=CityIds::new_with_parked_pool(&budget,4,1,2).unwrap();assert!(scene.source_parked_retirement_ready(3,&map,&wrong,&cars[0]).is_err());assert!(scene.source_parked_retirement_ready(4,&map,&ids,&cars[0]).is_err());
+    let old=cars[0].id();scene.retire_source_parked_car(3,&map,&ids,&cars[0]).unwrap();scene.refresh_source_retirement_support(3).unwrap();
+    assert!(!scene.r2_ridden_ids().any(|id|id==old));assert!(scene.r2_ridden_ids().any(|id|id==survivor));assert!(scene.backend.world.bodies[body].is_sleeping());
+    assert!(!scene.support_demands().any(|d|d.tile==old_id));assert!(scene.support_demands().any(|d|d.tile==new_id));
+    scene.retire(3,Ticket{tile:old_id,generation:1}).unwrap();assert_eq!(scene.retire(3,Ticket{tile:new_id,generation:1}),Err(Error::Pinned(new_id)));assert_eq!(scene.steps(),1);
+}

@@ -441,6 +441,16 @@ impl State {
         ensure!(self.r2_requested&&epoch==self.epoch,"parked Source retirement actual epoch");
         self.scene.as_deref_mut().context("parked Source retirement Scene absent")?.retire_source_parked_car(epoch,map,ids,vehicle).map_err(|e|anyhow::anyhow!("parked Source exact retirement id={:?},epoch={epoch}: {e:?}",vehicle.id()))
     }
+    pub(crate) fn refresh_source_retirement_support(&mut self,epoch:u64,point:[f64;2])->Result<()> {
+        ensure!(epoch==self.epoch&&self.r2_requested,"Source retirement support epoch");
+        self.scene.as_deref_mut().context("Source retirement support Scene absent")?.refresh_source_retirement_support(epoch).map_err(|e|anyhow::anyhow!("Source surviving support refresh: {e:?}"))?;
+        self.plan_lamp_post_sources(epoch)?;
+        let anchor=[[1.,0.,0.,0.],[0.,1.,0.,0.],[0.,0.,1.,0.],[point[0],0.,-point[1],1.]];
+        self.refresh_demands(anchor)?;
+        self.retire_unused()?;
+        self.ready=false;
+        Ok(())
+    }
     pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<()>{
         ensure!(self.r2_requested&&epoch==self.epoch,"R2 actual retirement epoch");
         self.scene.as_deref_mut().context("R2 retirement Scene absent")?.retire_r2_car(epoch,id).map_err(|e|anyhow::anyhow!("R2 exact body retirement: {e:?}"))

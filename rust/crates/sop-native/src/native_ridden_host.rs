@@ -54,7 +54,23 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     let i=out.len();if i==CAPACITY{return Err("actual_ridden_physics_capacity");}
     out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent}});Ok(())
 }
+fn retired_source(id:CityActorId,traffic:Option<&NativeTraffic>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool {
+    fire.is_some_and(|p|p.retired_before_contacts(id))||traffic.is_some_and(|t|t.retired_before_contacts(id))||police.is_some_and(|p|p.retired_before_contacts(id))||medical.is_some_and(|p|p.retired_before_contacts(id))
+}
 impl Plan {
+    /// Existing Source retirement witnesses may precede the next collider cook.
+    /// No missing-ID, liveness-only or distance shortcut grants retirement.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn source_retirements(traffic:Option<&NativeTraffic>,motion:Option<&NativeMotion>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>,retained:impl Iterator<Item=CityActorId>,owned:Option<CityActorId>)->Result<[Option<CityActorId>;CAPACITY],&'static str>{
+        let mut retired=[None;CAPACITY];let mut len=0;
+        for id in retained {
+            if Some(id)==owned||sources(traffic,motion,police,medical,fire).any(|c|c.vehicle.id()==id){continue;}
+            if !retired_source(id,traffic,police,medical,fire){return Err("actual_ridden_owner_disappeared");}
+            if len==CAPACITY{return Err("actual_ridden_physics_capacity");}
+            retired[len]=Some(id);len+=1;
+        }
+        Ok(retired)
+    }
     #[allow(clippy::too_many_arguments)] // The existing bounded owners remain separately borrowed.
     pub fn prepare(
         traffic: Option<&NativeTraffic>,
@@ -96,7 +112,7 @@ impl Plan {
             if Some(id) == owned || out.contains(id) {
                 continue;
             }
-            if !fire.is_some_and(|p|p.retired_before_contacts(id))&&!traffic.is_some_and(|t| t.retired_before_contacts(id))&&!police.is_some_and(|p|p.retired_before_contacts(id))&&!medical.is_some_and(|p|p.retired_before_contacts(id)) {
+            if !retired_source(id,traffic,police,medical,fire) {
                 return Err("actual_ridden_owner_disappeared");
             }
             out.retired[n] = Some(id);
