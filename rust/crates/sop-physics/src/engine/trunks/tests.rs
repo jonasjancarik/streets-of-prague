@@ -53,9 +53,29 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     let raw=std::fs::read(path).unwrap();assert!(raw.len()<=16*1024*1024);
     let record:serde_json::Value=serde_json::from_slice(&raw).unwrap();let last=record.get("last").unwrap_or(&record);
     let steps=last["physics"]["scene"]["steps"].as_u64().unwrap();
-    let old=steps==16890;let parking=steps==730;let standing=steps==1333;let cook_hold=steps==1680;assert!(old||parking||standing||cook_hold||steps==5034);
+    let exact=std::env::var_os("SOP_FUNI_STANDING_QUERY").map(|path|{
+        assert!(std::fs::metadata(&path).unwrap().len()<=16*1024*1024);
+        let log=std::fs::read_to_string(path).unwrap();
+        let event=log.lines().filter_map(|line|serde_json::from_str::<serde_json::Value>(line).ok())
+            .rfind(|e|e["target"]=="sop_physics::standing"&&e["fields"]["query"].is_string()).expect("actual exact query refusal record");
+        let query:serde_json::Value=serde_json::from_str(event["fields"]["query"].as_str().unwrap()).unwrap();
+        assert_eq!(query["epoch"],last["physics"]["epoch"]);assert_eq!(query["step"],steps);
+        assert_eq!(event["fields"]["error"],"Limit");assert_eq!(event["fields"]["work"],65537);
+        assert_eq!(query["bounds"].as_array().unwrap().len() as u64,event["fields"]["body_count"].as_u64().unwrap());
+        assert!(query["bounds"].as_array().unwrap().len()<=BODY_CAPACITY);
+        for field in ["index_work","prefix_work","sort_work"]{assert!(query[field].as_u64().is_some_and(|n|n<=65536));}
+        assert_eq!(query["homes"].as_array().unwrap().len(),last["physics"]["installed"].as_array().unwrap().len());
+        for(home,captured)in query["homes"].as_array().unwrap().iter().zip(last["physics"]["installed"].as_array().unwrap()){
+            assert_eq!(home[0],captured["tile"][0]);assert_eq!(home[1],captured["tile"][1]);assert_eq!(home[2],captured["generation"],"capture changed actual Scene ticket after refusal");
+        }
+        query
+    });
+    let old=steps==16890;let parking=steps==730;let standing=steps==1333;let cook_hold=steps==1680;assert!(exact.is_some()||old||parking||standing||cook_hold||steps==5034,"new captures require exact logged bounds, never a guessed incomplete roster");
     let r2=&last["physics"]["r2"];
     let mut bodies=Vec::new();
+    if let Some(q)=&exact{
+        for raw in q["bounds"].as_array().unwrap(){let [min,max]:[[f64;3];2]=serde_json::from_value(raw.clone()).unwrap();bodies.push(Some(Bounds{min:DVec3::from_array(min),max:DVec3::from_array(max)}));}
+    }else{
     let mut add=|value:&serde_json::Value,d:sop_core::vehicle::Dimensions|{
         let matrix:[[f64;4];4]=serde_json::from_value(value["model"].clone()).unwrap();let m=DMat4::from_cols_array_2d(&matrix);
         // Conservative captured-body replay: 24m/s bounds every retained input;
@@ -73,7 +93,8 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         add(&row["readback"],dims);
     }
     for row in r2["ridden_bikes"].as_array().unwrap(){let kind=match row["readback"]["kind"].as_str().unwrap(){"bike"=>sop_core::two_wheel::Kind::Bike,"moto"=>sop_core::two_wheel::Kind::Moto,_=>panic!("actual source two-wheel")};add(&row["readback"],sop_core::driving::Car::from_two_wheel(kind,0.,0.,0.).unwrap().dimensions());}
-    let roots=bodies.len();assert_eq!(roots,if old{8}else if parking{206}else if standing{266}else if cook_hold{306}else{5});
+    }
+    let roots=bodies.len();if exact.is_none(){assert_eq!(roots,if old{8}else if parking{206}else if standing{266}else if cook_hold{306}else{5});}
     if standing||cook_hold{eprintln!("R163/R165 captured PARTIAL Inputs: {roots} Original/road/ridden bodies; detached non-home prop/complete actor input state absent. This is query evidence, not exact live preflight replay or cook-fit proof.");}
     // Same complete fixed1058-slot dense storage as production; only actual
     // captured bodies populate its checked prefix. Every installed Source tree
@@ -85,21 +106,42 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let source=PreparedTrees::prepare().unwrap();let templates=[Template::prepare(&source,4).unwrap(),Template::prepare(&source,5).unwrap()];
     let(mut work,mut total,mut needed,mut unsupported)=(0,0,0,0);let query=body_query(&mut bodies,&mut work).unwrap();
+    if let Some(q)=&exact{
+        for(b,raw)in query.bodies.iter().zip(q["bounds"].as_array().unwrap()){
+            let logged:[[f64;3];2]=serde_json::from_value(raw.clone()).unwrap();
+            assert_eq!([b.min.to_array(),b.max.to_array()].map(|v|v.map(f64::to_bits)),logged.map(|v|v.map(f64::to_bits)),"same complete sorted bounds, including ties/signed zero");
+        }
+        // Re-sorting already ordered logged bounds has a different comparison
+        // count. Substitute ONLY its actual recorded native comparisons plus
+        // the recorded cold prefix; all current index/query work is still billed.
+        work=work.checked_sub(query.sort_work).unwrap()+usize::try_from(q["sort_work"].as_u64().unwrap()).unwrap()+usize::try_from(q["prefix_work"].as_u64().unwrap()).unwrap();
+        assert_eq!(work as u64,q["index_work"].as_u64().unwrap(),"exact current index invoice before any algorithm experiment");
+        assert_eq!(last["physics"]["trunks"]["snapped"],0,"reader does not invent uncaptured fallen-tree state");
+        eprintln!("EXACT recorded swept Bounds: {roots}; epoch={}, step={steps}, actual native index={work}; source query only, not a solver/cook replay",q["epoch"]);
+    }
     eprintln!("captured standing index: work={work}, roots={roots}, scratch=1058");
     for row in last["physics"]["installed"].as_array().unwrap(){
         let pair:[i32;2]=serde_json::from_value(row["tile"].clone()).unwrap();
-        let tile=ready(TileBytes::fetch(&files,&index,TileId(pair[0],pair[1]))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested).build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();
+        let builder=ready(TileBytes::fetch(&files,&index,TileId(pair[0],pair[1]))).unwrap().with_standing_request(sop_world::standing_trees::Request::Requested);
+        let builder=if exact.is_some(){builder.with_source_ground()}else{builder};
+        let tile=builder.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();
         let standing=tile.world.standing.as_ref().unwrap();total+=standing.instances.count();let before=work;let mut bins=[0;4];
+        if let Some(q)=&exact{
+            let home=q["homes"].as_array().unwrap().iter().find(|h|h[0]==pair[0]&&h[1]==pair[1]).unwrap();
+            assert_eq!(home[3].as_u64().unwrap(),standing.instances.count() as u64,"actual Source row membership");
+            assert_eq!(home[4],true,"reader refuses unrequested Source membership rather than guessing");
+        }
         for i in 0..standing.instances.count(){
             let start=work;
-            let result=required_tree(&source,&templates,&standing.instances,i,&query,&mut work,None);
+            let policy=if exact.is_some()&&i>=standing.instances.count()-standing.instances.shrubs-standing.instances.conifers{standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
+            let result=required_tree(&source,&templates,&standing.instances,i,&query,&mut work,policy);
             let delta=work-start;bins[if delta<=32{0}else if delta<=64{1}else if delta<=256{2}else{3}]+=1;
             let need=result.unwrap_or_else(|e|panic!("tile{pair:?} row{i} work{work}: {e:?}; tile_work={}, row_cost_bins={bins:?}",work-before));
             match need {TreeNeed::Unused=>{},TreeNeed::Required(_)=>needed+=1,TreeNeed::Unsupported=>unsupported+=1}
         }
         eprintln!("captured standing tile{pair:?}: rows={}, work={}, cumulative={work}, row_cost_bins(<=32,<=64,<=256,>256)={bins:?}",standing.instances.count(),work-before);
     }
-    assert_eq!(total,if old{2726}else if parking{1595}else if standing{1991}else if cook_hold{1595}else{974});assert!(work<=65536);
+    if exact.is_none(){assert_eq!(total,if old{2726}else if parking{1595}else if standing{1991}else if cook_hold{1595}else{974});}assert!(work<=65536);
     eprintln!("actual captured standing reader: {total} source rows,{roots} actual body roots with conservative Source-class dimensions/1.3m sweeps, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",Trunks::records_bytes());
 }
 #[test]
@@ -124,6 +166,14 @@ fn standing_body_rows_cover_brute_force_bounds_without_far_axis_work() {
     for key in [f64::from(i16::MIN),f64::from(i16::MIN)-128.,f64::from(i16::MAX)+128.]{let centre=DVec3::new(0.,0.,(key+0.5)*BODY_ROW);bodies.push(Some(Bounds{min:centre-DVec3::splat(1.),max:centre+DVec3::splat(1.)}));}
     let original=bodies.clone();let mut bodies=body_scratch(bodies);let mut work=0;
     let query=body_query(&mut bodies,&mut work).unwrap();
+    let diagnostic=format!("{:?}",QueryRefusal{bodies:query.bodies,chunks:&[],index_work:work,prefix_work:0,sort_work:query.sort_work,epoch:2,step:597});
+    let exact:serde_json::Value=serde_json::from_str(&diagnostic).unwrap();
+    assert_eq!(exact["epoch"],2);assert_eq!(exact["step"],597);assert_eq!(exact["index_work"],work);assert_eq!(exact["sort_work"],query.sort_work);
+    assert_eq!(exact["bounds"].as_array().unwrap().len(),query.bodies.len());
+    for (recorded,b) in exact["bounds"].as_array().unwrap().iter().zip(query.bodies){
+        let pair:[[f64;3];2]=serde_json::from_value(recorded.clone()).unwrap();
+        assert_eq!(pair.map(|v|v.map(f64::to_bits)),[b.min.to_array(),b.max.to_array()].map(|v|v.map(f64::to_bits)),"every exact body bound round-trips, not a sampled subset");
+    }
     assert!(query.rows.iter().any(|r|r.key==i16::MIN));
     let mut key_work=0;for row in query.rows{assert_eq!(row_key(*row,query.bodies,&mut key_work),body_row(&query.bodies[usize::from(row.first)]));}
     let far_low=(f64::from(i16::MIN)-128.+0.5)*BODY_ROW;let far_high=(f64::from(i16::MAX)+128.+0.5)*BODY_ROW;

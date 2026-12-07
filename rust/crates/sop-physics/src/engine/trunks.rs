@@ -240,6 +240,31 @@ struct Refusal { stage:&'static str, tile:Option<TileId>, ordinal:Option<usize>,
 impl Refusal {
     fn sweep(&mut self, value:f64){if !value.is_finite()||value>self.max_sweep{self.max_sweep=value;}}
 }
+// Failure-only borrowed exact inputs. Formatting streams one bounded JSON value
+// into the existing tracing writer, without a Vec, body requery or normal-step
+// copy. The sorted bounds and actual charged index prefix make a reader replay
+// independent of uncaptured proposed vehicles and original sort comparisons.
+struct QueryRefusal<'a> {
+    bodies: &'a [Bounds], chunks: &'a [Chunk], index_work: usize,
+    prefix_work: usize, sort_work: usize, epoch: u64, step: u64,
+}
+impl std::fmt::Debug for QueryRefusal<'_> {
+    fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work)?;
+        for (i,c) in self.chunks.iter().enumerate(){
+            if i!=0{f.write_str(",")?;}
+            write!(f,"[{},{},{},{},{}]",c.ticket.tile.0,c.ticket.tile.1,c.ticket.generation,
+                c.world.standing.as_ref().map_or(0,|s|s.instances.count()),
+                c.world.standing_request==sop_world::standing_trees::Request::Requested)?;
+        }
+        f.write_str("],\"bounds\":[")?;
+        for (i,b) in self.bodies.iter().enumerate(){
+            if i!=0{f.write_str(",")?;}
+            write!(f,"[{:?},{:?}]",b.min.to_array(),b.max.to_array())?;
+        }
+        f.write_str("]}")
+    }
+}
 #[derive(Clone, Copy, Default)]
 struct BodyRow { first: u16, end: u16, key:i16 }
 // A cached key is the EXACT integral f64 body_row value, never a quantized
@@ -267,6 +292,7 @@ struct BodyQuery<'a> {
     rows: &'a [BodyRow],
     half_x: f64,
     half_z: f64,
+    sort_work: usize,
 }
 // All scratch, slice/cursor headers and four simultaneously live iterator
 // copies fit inside the previous paid Option<Bounds>[1058] array alone.
@@ -274,6 +300,8 @@ const _: () = assert!(BODY_CAPACITY<=u16::MAX as usize
     && std::mem::size_of::<BodyScratch>()+std::mem::size_of::<BodyQuery<'static>>()
         +4*std::mem::size_of::<BodyCandidates<'static>>()
         +std::mem::size_of::<Refusal>()+std::mem::size_of::<usize>()
+        +std::mem::size_of::<QueryRefusal<'static>>()+3*std::mem::size_of::<usize>()
+        +std::mem::size_of::<[[f64;3];2]>()
         <=std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>());
 // Internal partition only: no Source/grid/collider geometry is quantized.
 // Both query axes retain actual f64 bounds and conservative roundoff padding.
@@ -289,10 +317,12 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
         half_x = half_x.max((b.max.x - b.min.x) * 0.5);
         half_z = half_z.max((b.max.z - b.min.z) * 0.5);
     }
+    let sort_start=*work;
     bodies.sort_unstable_by(|a,b| {
         *work += 1;
         body_row(a).total_cmp(&body_row(b)).then_with(|| centre_x(a).total_cmp(&centre_x(b)))
     });
+    let sort_work=*work-sort_start;
     let mut count=0;let mut previous=f64::NEG_INFINITY;
     for (i,b) in bodies.iter().enumerate() {
         *work += 2; // Actual bounds read plus row-key comparison.
@@ -307,7 +337,7 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
     }
     if !half_x.is_finite() || !half_z.is_finite() { return Err(Error::Invalid); }
     if *work > 65536 {return Err(Error::Limit);}
-    Ok(BodyQuery {bodies, rows:&scratch.rows[..count], half_x, half_z})
+    Ok(BodyQuery {bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work})
 }
 #[derive(Clone, Copy)]
 struct BodyCandidates<'a> {
@@ -1433,9 +1463,11 @@ impl Scene {
         // ordinary query work. An existing bank never repeats construction.
         let mut count=0;work=cold.as_ref().map_or(0, |t|t.templates.iter().map(|t|t.construction_work).sum());
         refusal.bodies=bodies.len;refusal.stage="body index";
+        let body_index_prefix=work;
         let body_query=body_query(&mut bodies,&mut work).inspect_err(|error|{
             tracing::error!(target:"sop_physics::standing",?error,work,"standing body index refused");
         })?;
+        let body_index_work=work;
         for s in bank.slots.iter().flatten().filter(|s|s.fall_s.is_some_and(|t|t<1.2)) {
             let ci=self.chunks.iter().position(|c|c.ticket==s.ticket&&Arc::ptr_eq(&c.world,&s.world)).ok_or(Error::ForeignSource)?;
             selected[count]=Some(Candidate{chunk:ci,ticket:s.ticket,ordinal:s.ordinal,matrix:s.matrix,year:s.year,kind:s.kind});count+=1;
@@ -1456,7 +1488,11 @@ impl Scene {
                 refusal.tile=Some(chunk.ticket.tile);refusal.ordinal=Some(i);
                 if standing.down(i){continue;}
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
-                let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),"standing Source query refused");})?;
+                let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{
+                    tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),
+                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,epoch:self.epoch,step:self.steps},
+                        "standing Source query refused");
+                })?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
                 let year=*trees.yearly.get(i).ok_or(Error::Invalid)?;
                 if count == CAPACITY {

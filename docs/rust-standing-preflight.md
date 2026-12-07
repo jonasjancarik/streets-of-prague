@@ -114,3 +114,29 @@ The existing parking-home requeue guard prevents immediately reacquiring it.
 Accepted CPU/GPU/Scene owners, all Source content and every budget stay unchanged.
 The existing real candidate/permit case covers a pending replacement with ample
 actual headroom; live workers/capture/Scene/charged/Queue owners remain protected.
+
+## R168 exact query-input seam
+
+Receipt1796603006469-26000 advances597 steps/9.95s after parking admission clears.
+The real Source-query refusal is65537work at50_60 row1185, with228 proposed swept
+bodies and maximum sweep0.29060826581634885. The216 retained vehicle readbacks
+cannot reproduce all proposed inputs. No missing bounds are guessed.
+
+One failure-only `query` tracing field now streams borrowed final sorted Bounds,
+Scene epoch/step, actual ordered home tickets/requested membership/tree counts,
+and the actual index prefix/sort charges. It adds no Vec, owner/query, normal-step
+allocation, physics math or work-cap change. Its header, scalar copies and finite
+formatting arrays fit inside the same59248B paid scratch assertion (57864B on x64).
+The ordinary runner already captures `sop_physics=error`; no new scenario is needed.
+
+The SAME ignored reader accepts `SOP_FUNI_STANDING_QUERY` pointing at the genuine
+native log, alongside the existing receipt/data variables. It checks matching
+Scene epoch/step/full tickets, all recorded finite bounds, exact sorted order,
+Source row membership and unchanged pristine-tree state. Re-sorting a sorted log
+costs fewer comparisons, so only that setup component is replaced by the actual
+recorded native sort charge; current index/query work remains metered. The old
+partial-input reader paths retain their explicit scope and expectations.
+
+This is exact query-input evidence, not a solver/cook/vehicle-owner replay.
+Runtime capture of all228 inputs remains pending the batched R169 route. No new
+query-envelope/index optimization or fit claim is included before measurement.
