@@ -1,4 +1,5 @@
 use super::*;
+use super::auto::{Session,AutoTier};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -6,6 +7,49 @@ struct Store {
     map: BTreeMap<String, String>,
     fail: bool,
     log: Vec<String>,
+}
+
+#[test]
+fn source_auto_session_keeps_installed_filter_lamp_and_startup_images_without_saving_tiers(){
+ let saved=store(&[("graphics","auto")]);let prefs=GraphicsPrefs::load(&saved);
+ let high=Session::new(&prefs,Tier::High).unwrap();
+ let lowest=high.at_auto_tier(Tier::Lowest).unwrap();
+ let mut expected=Tier::Lowest.settings();expected.aniso=1.;expected.lamp_map=2048;
+ assert_eq!(lowest.effective(),expected);assert!(!lowest.active_half_textures());
+ assert!(saved.log.is_empty());assert_eq!(prefs.choice,Choice::Auto);
+ // Auto started Low keeps Low's actual map/filter even after reaching Ultra.
+ let low=Session::new(&prefs,Tier::Low).unwrap();let ultra=low.at_auto_tier(Tier::Ultra).unwrap();
+ assert_eq!((ultra.effective().aniso,ultra.effective().lamp_map),(0.5,1024));
+ assert!(!ultra.active_half_textures());assert_eq!(prefs.effective().unwrap(),Tier::High.settings()); // Existing hosts remain gated.
+ let mut start=store(&[("graphics","lowest")]);let mut fixed=GraphicsPrefs::load(&start);let mut session=Session::new(&fixed,Tier::High).unwrap();
+ assert!(session.active_half_textures());assert!(session.at_auto_tier(Tier::High).is_err());
+ let auto=session.select(&fixed,Choice::Auto,Tier::Ultra).unwrap();
+ assert!(start.log.is_empty());assert_eq!(auto.session().effective(),Tier::Lowest.settings());
+ assert_eq!(auto.accept(&mut fixed,&mut session,&mut start),PersistenceOutcome::Stored);
+ assert_eq!(start.log,["graphics=auto"]);assert!(session.at_auto_tier(Tier::High).unwrap().active_half_textures());
+ assert!(fixed.with_manual_choice(Choice::Auto).is_err()); // No live/UI Auto unlock.
+}
+
+#[test]
+fn source_auto_selection_starts_custom_from_drawn_tier_preserves_opaque_and_writes_only_choice(){
+ let mut saved=store(&[("graphics","auto")]);let mut prefs=GraphicsPrefs::load(&saved);
+ let session=Session::new(&prefs,Tier::Low).unwrap();
+ let custom=session.select(&prefs,Choice::Custom,Tier::Ultra).unwrap();
+ assert_eq!(custom.session().effective().street,Street::from_source("low").unwrap());
+ assert_eq!(custom.preferences().custom(),Some(custom_from(Tier::Low).as_str()));assert!(saved.log.is_empty());
+ let mut current=session;assert_eq!(custom.accept(&mut prefs,&mut current,&mut saved),PersistenceOutcome::Stored);
+ assert_eq!(saved.log,["graphics=custom"]);assert!(!saved.map.contains_key("graphicsCustom"));
+ let mut opaque=store(&[("graphics","custom"),("graphicsCustom",r#"{"maxRatio":1.5,"future":{"keep":7}}"#)]);
+ let mut prefs=GraphicsPrefs::load(&opaque);let original=prefs.custom().unwrap().to_owned();
+ let mut current=Session::new(&prefs,Tier::High).unwrap();let mut policy=AutoTier::new(Tier::High,Tier::High);
+ let auto=current.select(&prefs,Choice::Auto,policy.top()).unwrap();assert_eq!(auto.session().effective().tier,Tier::High);
+ policy.enter(current.effective().tier,1000.);assert_eq!(policy.tier(),Tier::High);assert_eq!(policy.hold_until(),4000.);
+ opaque.fail=true;assert_eq!(auto.accept(&mut prefs,&mut current,&mut opaque),PersistenceOutcome::Failed);
+ assert_eq!(prefs.choice,Choice::Auto);assert_eq!(current.choice(),Choice::Auto);assert_eq!(prefs.custom(),Some(original.as_str()));assert!(opaque.log.is_empty());
+ assert_eq!(member(prefs.custom().unwrap(),"future"),r#"{"keep":7}"#);
+ let manual=current.select(&prefs,Choice::Medium,Tier::High).unwrap();assert_eq!(manual.session().effective(),Tier::Medium.settings());
+ assert_eq!(manual.preferences().custom(),Some(original.as_str()));
+ let mut mismatch=prefs.clone();mismatch.choice=Choice::Low;assert!(current.select(&mismatch,Choice::High,Tier::High).is_err());
 }
 impl Storage for Store {
     type Error = ();

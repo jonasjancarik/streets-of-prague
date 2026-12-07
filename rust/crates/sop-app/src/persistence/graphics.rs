@@ -5,6 +5,7 @@
 //! ReflectionState through their owners). Nothing here touches a game save.
 use super::preferences::PersistenceOutcome;
 use super::{DecodeLimits, Storage, json};
+pub mod auto;
 
 macro_rules! source_key {
     ($name:ident { $($variant:ident => $key:literal),+ $(,)? }) => {
@@ -49,8 +50,8 @@ pub fn filtering_chip(scale:f64)->Option<u8>{FILTERING_CHIPS.iter().position(|v|
 pub const REFLECTIONS: [Reflections; 3] =
     [Reflections::None, Reflections::Lights, Reflections::Mirror];
 /// Where Source Auto starts on a screen without touch whose graphics chip is
-/// not in AUTO_START (autoStart: 'high'). A Rust host has no AutoTier frame
-/// stepping yet, so Auto stays here.
+/// not in AUTO_START (autoStart: 'high'). Until a host connects the paid live
+/// frame owner in `auto`, its canonical-only Auto fallback stays here.
 pub const AUTO_TIER: Tier = Tier::High;
 
 /// Identity of the accepted paused canvas for one manual preset request.
