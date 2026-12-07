@@ -18,6 +18,9 @@ struct Key {
     serial: u64,
     slot: usize,
     route: usize,
+    // Inner holds only Weak keys, so this is not a cycle. The final live
+    // Lease/Work/Completed keeps the actual pool/key Graph charge paid.
+    _pool:Pool,
 }
 pub struct Lease {
     key: Arc<Key>,
@@ -34,20 +37,26 @@ impl Lease {
         self.raw_route
     }
 }
+struct ReadyCaption{set:CaptionSet,cpu:TemporaryCpu}
+impl std::ops::Deref for ReadyCaption{type Target=CaptionSet;fn deref(&self)->&CaptionSet{&self.set}}
+type UploadTurn=[Option<(usize,Arc<ReadyCaption>)>;2];
 struct Slot {
     key: Weak<Key>,
-    ready: Option<Arc<CaptionSet>>,
+    ready: Option<Arc<ReadyCaption>>,
     pending: bool,
 }
-pub struct Pool {
+struct Inner {
+    budget:Option<sop_core::network::GraphBudget>,
     scope: Arc<()>,
     asset: ModelIdentity,
     serial: u64,
     slots: [Slot; RESIDENT_SETS],
+    _memory:Option<sop_core::network::GraphMemory>,
 }
 pub struct Work {
     key: Arc<Key>,
     models: Arc<PreparedBuses>,
+    _owner:Option<Arc<crate::native_bus_assets::Prepared>>,
     cancel: Arc<AtomicBool>,
     cpu: TemporaryCpu,
 }
@@ -57,6 +66,7 @@ pub struct Completed {
     _cpu: TemporaryCpu,
 }
 impl Work {
+    pub fn keep_owner(mut self,owner:Arc<crate::native_bus_assets::Prepared>)->Result<Self>{ensure!(Arc::ptr_eq(&self.models,&owner.models)&&owner.has_credit(),"caption actual model/retained credit owner");self._owner=Some(owner);Ok(self)}
     pub fn cancel_flag(&self) -> Arc<AtomicBool> {
         self.cancel.clone()
     }
@@ -74,9 +84,10 @@ impl Work {
         }
     }
 }
-impl Pool {
+impl Inner {
     pub fn new(models: &PreparedBuses) -> Self {
         Self {
+            _memory:None,budget:None,
             scope: Arc::new(()),
             asset: models.identity(),
             serial: 0,
@@ -107,7 +118,7 @@ impl Pool {
             .filter(|s| s.key.strong_count() == 0)
             .count()
     }
-    pub fn reserve(&mut self, models: &PreparedBuses, raw_route: usize) -> Result<Lease> {
+    pub fn reserve(&mut self, models: &PreparedBuses, raw_route: usize, pool:Pool) -> Result<Lease> {
         self.check(models)?;
         let r = models
             .metadata
@@ -143,6 +154,7 @@ impl Pool {
             serial: self.serial,
             slot,
             route: canonical,
+            _pool:pool,
         });
         self.slots[slot] = Slot {
             key: Arc::downgrade(&key),
@@ -169,7 +181,7 @@ impl Pool {
         s.pending = true;
         Ok(Work {
             key: l.key.clone(),
-            models,
+            models,_owner:None,
             cancel: Arc::new(AtomicBool::new(false)),
             cpu,
         })
@@ -189,12 +201,15 @@ impl Pool {
         if Arc::strong_count(&c.key) == 1 {
             return Ok(false);
         }
+        let mut cpu=c._cpu;
         let set = c.result.map_err(anyhow::Error::msg)?;
         ensure!(
             set.route == c.key.route,
             "bus caption completion actual route"
         );
-        s.ready = Some(Arc::new(set));
+        let bytes=std::mem::size_of::<ReadyCaption>()+2*std::mem::size_of::<usize>()+set.images.iter().map(|i|i.pixels.capacity()).sum::<usize>();
+        cpu.shrink_to(bytes)?;
+        s.ready = Some(Arc::new(ReadyCaption{set,cpu}));
         Ok(true)
     }
     pub fn cpu_ready(&self, l: &Lease) -> bool {
@@ -205,29 +220,46 @@ impl Pool {
     }
     /// At most two actual sets/oneMiB per publication turn; reuse all geometry and
     /// bindings. The current cohort must already omit genuinely retired owners.
-    pub fn upload_turn(&self, r: &mut Renderer, models: &PreparedBuses) -> Result<usize> {
-        self.check(models)?;
-        let mut uploaded = 0;
-        for (slot, s) in self.slots.iter().enumerate() {
-            if s.key.strong_count() > 0
-                && let Some(set) = &s.ready
-                && !r.bus_caption_ready(models, slot, set.route)
-            {
-                r.upload_bus_caption(models, slot, set)?;
-                uploaded += 1;
-                if uploaded == 2 {
-                    break;
-                }
-            }
-        }
-        Ok(uploaded)
+    fn uploads(&self,r:&Renderer,models:&PreparedBuses)->Result<UploadTurn>{
+        self.check(models)?;let mut uploads=[None,None];let mut n=0;
+        for (slot,s) in self.slots.iter().enumerate(){if s.key.strong_count()>0&&let Some(set)=&s.ready&&!r.bus_caption_ready(models,slot,set.route){uploads[n]=Some((slot,set.clone()));n+=1;if n==2{break;}}}
+        Ok(uploads)
     }
     pub fn needs_work(&self, l: &Lease) -> bool {
         self.valid(l) && self.slots[l.slot()].ready.is_none() && !self.slots[l.slot()].pending
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"capacity":RESIDENT_SETS,"spare":self.spare(),"reserved":self.slots.iter().filter_map(|s|s.key.upgrade()).map(|k|serde_json::json!({"slot":k.slot,"route":k.route,"serial":k.serial})).collect::<Vec<_>>(),"preparing":self.slots.iter().filter(|s|s.pending).count(),"decoded":self.slots.iter().filter(|s|s.ready.is_some()&&s.key.strong_count()>0).count(),"decoded_bytes":self.slots.iter().filter(|s|s.key.strong_count()>0).filter_map(|s|s.ready.as_ref()).map(|s|s.images.iter().map(|i|i.pixels.capacity()).sum::<usize>()).sum::<usize>()})
+        serde_json::json!({"capacity":RESIDENT_SETS,"spare":self.spare(),"reserved":self.slots.iter().filter_map(|s|s.key.upgrade()).map(|k|serde_json::json!({"slot":k.slot,"route":k.route,"serial":k.serial})).collect::<Vec<_>>(),"preparing":self.slots.iter().filter(|s|s.pending).count(),"decoded":self.slots.iter().filter(|s|s.ready.is_some()&&s.key.strong_count()>0).count(),"retained_credit":self.slots.iter().filter_map(|s|s.ready.as_ref()).map(|r|r.cpu.bytes()).sum::<usize>(),"decoded_bytes":self.slots.iter().filter(|s|s.key.strong_count()>0).filter_map(|s|s.ready.as_ref()).map(|s|s.images.iter().map(|i|i.pixels.capacity()).sum::<usize>()).sum::<usize>()})
     }
+}
+
+/// One model-qualified slot owner shared across current/candidate City owners.
+/// Each lease/work still pins its actual slot until its real completion.
+#[derive(Clone)]
+pub struct Pool{inner:Arc<std::sync::Mutex<Inner>>}
+impl Pool{
+    #[cfg(target_arch="wasm32")]
+    pub fn same_owner(&self,other:&Self)->bool{Arc::ptr_eq(&self.inner,&other.inner)}
+    #[cfg(target_arch="wasm32")]
+    pub fn cpu_bytes(&self)->usize{self.inner.lock().expect("bus pool").slots.iter().filter_map(|s|s.ready.as_ref()).map(|r|r.cpu.bytes()).sum()}
+    pub fn ownership_bytes()->usize{std::mem::size_of::<std::sync::Mutex<Inner>>()+2*std::mem::size_of::<usize>()+RESIDENT_SETS*(std::mem::size_of::<Key>()+2*std::mem::size_of::<usize>())+2*std::mem::size_of::<usize>()}
+    pub fn with_budget(models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->Result<Self>{
+        let memory=budget.reserve_memory(Self::ownership_bytes())?;
+        let mut inner=Inner::new(models);inner._memory=Some(memory);inner.budget=Some(budget.clone());Ok(Self{inner:Arc::new(std::sync::Mutex::new(inner))})
+    }
+    #[cfg(test)]pub fn new(models:&PreparedBuses)->Self{Self{inner:Arc::new(std::sync::Mutex::new(Inner::new(models)))}}
+    #[cfg(target_arch="wasm32")]
+    pub fn owns(&self,models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->bool{let inner=self.inner.lock().expect("bus pool");inner.check(models).is_ok()&&inner.budget.as_ref().is_some_and(|b|b.same_owner(budget))}
+    pub fn spare(&self)->usize{self.inner.lock().expect("bus pool").spare()}
+    pub fn reserve(&mut self,models:&PreparedBuses,route:usize)->Result<Lease>{self.inner.lock().expect("bus pool").reserve(models,route,self.clone())}
+    pub fn work(&mut self,l:&Lease,models:Arc<PreparedBuses>,cpu:TemporaryCpu)->Result<Work>{self.inner.lock().expect("bus pool").work(l,models,cpu)}
+    pub fn complete(&mut self,c:Completed)->Result<bool>{self.inner.lock().expect("bus pool").complete(c)}
+    #[cfg(test)]
+    pub fn cpu_ready(&self,l:&Lease)->bool{self.inner.lock().expect("bus pool").cpu_ready(l)}
+    pub fn ready(&self,l:&Lease,r:&Renderer,m:&PreparedBuses)->bool{self.inner.lock().expect("bus pool").ready(l,r,m)}
+    pub fn upload_turn(&self,r:&mut Renderer,m:&PreparedBuses)->Result<usize>{let uploads=self.inner.lock().expect("bus pool").uploads(r,m)?;let mut count=0;for(slot,set)in uploads.into_iter().flatten(){r.upload_bus_caption(m,slot,&set)?;count+=1;}Ok(count)}
+    pub fn needs_work(&self,l:&Lease)->bool{self.inner.lock().expect("bus pool").needs_work(l)}
+    pub fn status(&self)->serde_json::Value{self.inner.lock().expect("bus pool").status()}
 }
 
 #[cfg(test)]
@@ -269,7 +301,7 @@ mod tests {
         let work = pool
             .work(
                 &next,
-                models,
+                models.clone(),
                 cache
                     .reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES)
                     .unwrap(),
@@ -278,7 +310,25 @@ mod tests {
         assert!(pool.complete(work.run()).unwrap());
         assert!(pool.cpu_ready(&next));
         assert_eq!(pool.status()["decoded_bytes"], 393216);
+        let escaped=pool.inner.lock().unwrap().slots[next.slot()].ready.as_ref().unwrap().clone();
+        let paid=cache.counts().cpu_bytes;
+        assert_eq!(paid,escaped.cpu.bytes());
         drop(next);
         assert_eq!(pool.spare(), 64);
+        drop(pool);assert_eq!(cache.counts().cpu_bytes,paid,"escaped upload pixels keep actual credit after pool drop");
+        drop(escaped);assert_eq!(cache.counts().cpu_bytes,0);
+        // Candidate/current share one canonical slot. Cancellation ACK through
+        // the surviving pool clears pending before that actual lease retries.
+        let mut current=Pool::new(&models);let mut candidate=current.clone();
+        let retained=current.reserve(&models,152).unwrap();
+        let temporary=candidate.reserve(&models,152).unwrap();
+        let work=candidate.work(&temporary,models.clone(),cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES).unwrap()).unwrap();
+        work.cancel_flag().store(true,Ordering::Release);drop(temporary);drop(candidate);
+        assert!(current.complete(work.run()).is_err());assert!(current.needs_work(&retained));assert_eq!(cache.counts().cpu_bytes,0);
+        let graph=sop_core::network::GraphBudget::new(Default::default());
+        let mut pool=Pool::with_budget(&models,&graph).unwrap();let key=pool.reserve(&models,152).unwrap();
+        let work=pool.work(&key,models,cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES).unwrap()).unwrap();
+        drop(key);drop(pool);assert_eq!(graph.usage().bytes,Pool::ownership_bytes(),"escaped Work retains real pool/key headers");
+        let completed=work.run();assert_eq!(graph.usage().bytes,Pool::ownership_bytes());drop(completed);assert_eq!(graph.usage().bytes,0);assert_eq!(cache.counts().cpu_bytes,0);
     }
 }

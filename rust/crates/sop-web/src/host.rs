@@ -13,6 +13,7 @@ use wasm_bindgen::prelude::*;
 mod xr;
 mod arrival;
 mod metro;
+mod bus;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool}, Van, Ordinary, Formed(crate::van::Request), Bus(crate::van::Request), Traffic }
@@ -206,10 +207,12 @@ impl WebGame {
         if let Some(s)=self.source.as_ref().filter(|s|s.ground_reclaim_pending())&&let Some(volume)=self.volume.as_mut(){
             volume.release_resident_proofs(crate::mist_volume::Sources{cache:&s.cache,index:&s.index,coverage:&s.coverage,inputs:&s.sources,traffic:s.grounds.as_ref(),weather:s.weather_grounds.as_ref()});
         }
+        if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}
         self.source.as_mut().map_or(Ok(None),|s|s.job(hold,self.gpu.as_ref().map(|g|&g.renderer))).map_err(js_error)
     }
     pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
-        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).map_err(js_error)
+        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).map_err(js_error)?;
+        if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}Ok(())
     }
 
     pub fn source_restore_request(&mut self,raw:&str)->Result<(),JsValue>{
@@ -367,6 +370,7 @@ impl WebGame {
 
     pub fn jump(&mut self) {
         if self.metro_active(){return;}
+        if self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.buses.as_ref()).is_some_and(|b|b.active()||b.owner.board.selected.is_some()){return;}
         if !self.game.paused && !self.game.driving {
             self.jump_pending = true;
         }
@@ -545,6 +549,7 @@ impl WebGame {
         if self.source.as_ref().is_some_and(|s|s.recovery.state.frozen>0.||s.recovery.state.wasted_t>0.||s.traffic.as_ref().and_then(|c|c.wanted.police()).is_some_and(|p|p.arrest.active())){return false;}
         if self.source.as_ref().and_then(|s|s.physics.as_ref()).is_some_and(|p|!p.credit_ready()){return false;}
         if self.metro_active(){return self.metro_input("confirm",false).unwrap_or(false); }
+        match self.try_bus_interact(){Ok(Some(changed))=>return changed,Ok(None)=>{},Err(error)=>{web_sys::console::error_1(&js_error(error));return false;}}
         match self.try_metro_entry(){Ok(true)=>return true,Ok(false)=>{},Err(error)=>{web_sys::console::error_1(&js_error(error));return false;}}
         if self.game.paused {
             return false;
@@ -1399,7 +1404,7 @@ impl WebGame {
         }
         let car_areas=if materials&&mvp.detailed_avatar.is_some()&&profile!=Profile::Traffic{let state=source.as_ref().context("foreground car areas Source owner")?;Some(crate::car_environment::Owner::prepare(&state.cache,&state.index,state.asset_base()).await?)}else{None};
         let road_request=match profile{Profile::Van=>Some(crate::van::Request::Van),Profile::Ordinary=>Some(crate::van::Request::Ordinary),Profile::Traffic=>Some(crate::van::Request::Traffic),Profile::Formed(request)|Profile::Bus(request)=>Some(request),_=>None};
-        let mut van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;Some(data)}else{None};
+        let mut van=if let Some(request)=road_request{let state=source.as_mut().context("saved road Source scope")?;let data=crate::van::Assets::prepare(&state.cache,&mvp,&assets,request).await?;state.add_actor_gpu(data.gpu_bytes(),data.queue_free_gpu_bytes(),"saved road actual")?;state.install_bus_family(data.bus_family())?;Some(data)}else{None};
         let traffic_assets=if profile==Profile::Traffic{
             // Canonical Source graphics preferences are read ONCE here, before
             // any traffic bank or City exists; later Cities copy their old one.
@@ -1852,9 +1857,11 @@ impl WebGame {
             if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;return Ok(());}
         }
         let metro_active=self.metro_tick(dt)?;
+        let bus_scale=self.bus_begin_frame(dt,throttle,brake||self.pad.key_down(sop_app::gamepad::KeyCode::Space),run||self.pad.key_down(sop_app::gamepad::KeyCode::ShiftLeft))?;
+        if bus_scale==Some(0.){self.accumulator=0.;return Ok(());}
         let steps_before=self.steps;
         if !self.game.paused&&!metro_active {
-            self.accumulator += dt;
+            self.accumulator += dt*bus_scale.unwrap_or(1.);
             while self.accumulator + 1e-12 >= 1. / 60. {
                 let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
                 let options=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(Default::default(),|o|o.player.play_options(Default::default()));
@@ -1865,7 +1872,7 @@ impl WebGame {
                 }
                 // Source walking gait: from distance actually walked this step.
                 let retained_foot=self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.foot_before());
-                if retained_foot.is_none(){self.eye.before_step(&self.game);}
+                if retained_foot.is_none(){let riding=self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.buses.as_ref()).is_some_and(|b|b.active());self.eye.before_step(&self.game,riding);}
                 let foot_before=retained_foot.unwrap_or([self.game.walker.x,self.game.walker.y]);
                 use sop_app::gamepad::KeyCode;
                 let raw_controls = Controls {
@@ -2004,6 +2011,7 @@ impl WebGame {
             }
         }
         if self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){return Ok(());}
+        if !self.game.paused{self.finish_bus_frame()?;}
         let presentation_dt=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
             (self.steps-steps_before)as f64/60.
         }else{dt};
@@ -2161,18 +2169,26 @@ impl WebGame {
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
         // Source main.ts first-person lens on foot: the stored Field of view and
         // Walking camera through the shared eye; a headset keeps its own eyes.
+        let bus_riding=city.as_deref().and_then(|c|c.buses.as_ref()).is_some_and(|b|b.active());
         let camera = if immersive {
             camera
         } else {
             let (fov, motion) = self.settings.as_ref().map_or((sop_app::persistence::preferences::FirstPersonPrefs::default().fov, true), |s| (s.first_person().fov, s.walking_motion()));
             let aspect = f64::from(gpu.config.width) / f64::from(gpu.config.height.max(1));
-            match self.eye.frame(&self.game, &ground, presentation_dt, aspect, fov, motion) {
+            match self.eye.frame(&self.game, &ground, presentation_dt, aspect, fov, motion,bus_riding) {
                 Ok(Some(eye)) => eye,
                 Ok(None) => camera,
                 // Native keeps the previous frame's camera while a probe tile loads.
                 Err(_) => self.last_camera.unwrap_or(camera),
             }
         };
+        let camera=if bus_riding&&self.game.view==View::Third&&!immersive{
+            let city=city.as_deref_mut().expect("actual Bus passenger City");let bus=city.buses.as_mut().expect("actual Bus owner");
+            let id=bus.owner.ride.vehicle.context("same Bus camera lease")?;
+            let v=city.runtime.traffic.vehicle(id).or_else(||owner.as_ref().and_then(|o|o.motion.vehicle(id))).context("same Bus camera body")?;
+            let part=sop_core::trams::Part{x:v.car.x,y:v.car.y,angle:v.car.h};
+            match bus.follow.tram_frame(&mut self.game,&ground,part,v.car.speed(),self.last_camera,presentation_dt){Ok(camera)=>camera,Err(_)=>self.last_camera.unwrap_or(camera)}
+        }else{camera};
         // Seated first person (native NativeCockpit): the shared in-cab eye at
         // the actual seat of the body drawn this frame, on that same body
         // transform. The chase camera above keeps its own existing clock, so
@@ -2239,6 +2255,7 @@ impl WebGame {
             police.fade.target(police.arrest.fade,now);police_fade=police.fade.value(now);
             if !police.arrest.visible{gpu.renderer.avatar_visible(false);if self.detailed.is_some(){gpu.renderer.detailed_avatar_visible(false)?;}}
         }
+        if bus_riding{gpu.renderer.avatar_visible(false);if self.detailed.is_some(){gpu.renderer.detailed_avatar_visible(false)?;}}
         // After the owned body's own cockpit publication (cleared unless that
         // body is the cab): the Original's glass/SELF only with its cab eye.
         gpu.renderer.set_original_hatch_cockpit(self.cockpit.original())?;

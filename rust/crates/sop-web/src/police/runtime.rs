@@ -50,13 +50,13 @@ impl Police{
         self.owner.crime(kind,at,cop,&environment,traffic,motion,crowd,nav,coverage,scope.dim,&mut||random.draw())?;Ok(())
     }
     #[allow(clippy::too_many_arguments,reason="One borrowed post-solve Source phase, genuine existing owners and synchronous effects")]
-    pub(crate) fn update(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,bridge:&crate::native_motion_bridge::NativeMotionBridge,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,renderer:&sop_render::Renderer,world:&impl Ground,scope:crate::traffic::Scope,road:sop_core::vehicle::RoadConditions,progress:&mut Progress,random:&mut SessionRandom,audio:&mut crate::audio::Audio,recovery:&mut crate::recovery::Recovery)->Result<bool>{
+    pub(crate) fn update(&mut self,scene:&mut sop_physics::Scene,owner:&mut crate::van::Owner,game:&mut Game,traffic:&mut crate::native_traffic::NativeTraffic,crowd:&mut crate::native_crowd::NativeCrowd,contacts:&mut crate::native_person_contacts::NativePersonContacts,bridge:&crate::native_motion_bridge::NativeMotionBridge,nav:&crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,index:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,tracks:&sop_world::police_tracks::PreparedTracks,model:&sop_world::models::Model,figures:&sop_world::models::figure_parts::PreparedFigureParts,renderer:&sop_render::Renderer,world:&impl Ground,scope:crate::traffic::Scope,road:sop_core::vehicle::RoadConditions,progress:&mut Progress,random:&mut SessionRandom,audio:&mut crate::audio::Audio,recovery:&mut crate::recovery::Recovery,mut bus:Option<&mut crate::scheduled_bus::State>)->Result<bool>{
         use native_police::arrest::Transitions as _;
         let stamp=owner.motion.source_frame_stamp().context("same Police Source motion prefix")?;
         self.scope=Some(scope);
         let physical=scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("same Police sealed Scene: {e:?}"))?;
         ensure!(physical==(scope.epoch,stamp),"Police actual Source/sole solve sequence agreement");
-        let target=if let Some(target)=self.owner.air_frame_target(){target}else{crate::traffic::City::police_target(owner,game,world)?};
+        let mut target=if let Some(target)=self.owner.air_frame_target(){target}else{crate::traffic::City::police_target(owner,game,world)?};target.riding|=bus.as_ref().is_some_and(|b|b.active());
         let protected=crowd.primary_actor_protection(ids,traffic.mounted_riders()+owner.motion.mounted_riders())?;
         let count=crate::native_police_view::View::body_count(&self.owner,traffic,&owner.motion)
             +usize::from(owner.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_police_body(&game.car));
@@ -81,16 +81,33 @@ impl Police{
             match effect{
                 Effect::Busted{person,tackled}=>{
                     if transitions.frozen()>0.{return Ok(());}
-                    self.arrest.begin(police,host,traffic,motion,&environment,progress,scope.epoch,permit(motion,host.controlled_key())?,person,tackled,&mut transitions,&mut||random())
+                    let result=self.arrest.begin(police,host,traffic,motion,&environment,progress,scope.epoch,permit(motion,host.controlled_key())?,person,tackled,&mut transitions,&mut||random());
+                    if result.is_ok()&&self.arrest.active()&&let Some(bus)=bus.as_deref_mut(){bus.owner.interrupted(traffic)?;bus.pid.leave();bus.permit=None;bus.ride_at=None;}
+                    result
                 },
                 Effect::Shot{person,shot}|Effect::CarShot{car:person,shot}=>{
                     let actual=match effect{Effect::Shot{..}=>police.officers_mut().iter().any(|o|o.id()==person),Effect::CarShot{..}=>police.full_source()&&police.vehicle(person).is_some_and(|v|v.police_body_key().is_some()),_=>false};
                     if !actual{return Err(NetworkError::Invalid("Police actual shot full-ID source"));}
                     let points=if host.game().driving&&host.game().car.two_wheel().is_none(){3.}else{10.};
                     let fatal=shot.hit&&progress.health.value>0.&&progress.health.value<=points&&transitions.recovery.state.wasted_t<=0.;
+                    let run=transitions.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide);
+                    let mut landing=None;
                     police.shot_readiness(None);
                     if fatal&&host.game().driving&&let Some(point)=player::exit_readiness(host.game(),world).map_err(|_|NetworkError::Invalid("Police fatal ordinary exit support"))?{
                         police.shot_readiness(Some(point));return Err(NetworkError::Invalid("police shot recovery source pending"));
+                    }
+                    if fatal&&let Some(bus)=bus.as_deref_mut().filter(|b|b.active()){
+                        let Some(prepared)=bus.prepare_landing(traffic,motion,world,run).map_err(|_|NetworkError::Invalid("Police actual fatal Bus landing"))?else{
+                            police.shot_readiness(bus.landing_wait);return Err(NetworkError::Invalid("police shot recovery source pending"));
+                        };
+                        if run{
+                            use crate::native_police::Environment as _;
+                            match environment.foot_scope(prepared.point(),prepared.point()){
+                                Err(NetworkError::Invalid("police foot collision coverage unavailable"))=>{bus.landing_wait=Some(prepared.point());police.shot_readiness(bus.landing_wait);return Err(NetworkError::Invalid("police shot recovery source pending"));},
+                                result=>result?,
+                            }
+                        }
+                        landing=Some(prepared);
                     }
                     let mut returned=if fatal{permit(motion,host.controlled_key())?}else{None};
                     audio.police_shot(shot.from,host.game(),scope.camera);
@@ -98,10 +115,16 @@ impl Police{
                     if shot.hit{
                         if host.game().driving{let key=host.controlled_key();host.car_mut(key).ok_or(NetworkError::Invalid("Police actual shot controlled body"))?.damage+=6.;}
                         use sop_app::recovery::{Action,Capabilities,Context};
-                        let context=Context{mission:false,funicular:false,ferry:false,bus:false,boat:false,helicopter:None,car:host.game().driving,inspector:transitions.inspector.as_ref().is_some_and(|i|i.core.phase!=sop_core::inspector::Phase::Off),police:true,arrest:false};
-                        let caps=Capabilities{car_exit:true,police:true,inspector:true,..Default::default()};
-                        transitions.recovery.hurt_live(&mut progress.health,points,context,caps,random,&mut|action,_,_|{
+                        let context=Context{mission:false,funicular:false,ferry:false,bus:bus.as_ref().is_some_and(|b|b.active()),boat:false,helicopter:None,car:host.game().driving,inspector:transitions.inspector.as_ref().is_some_and(|i|i.core.phase!=sop_core::inspector::Phase::Off),police:true,arrest:false};
+                        let caps=Capabilities{car_exit:true,bus:bus.is_some(),police:true,inspector:true,..Default::default()};
+                        transitions.recovery.hurt_live(&mut progress.health,points,context,caps,random,&mut|action,_,random|{
                             match action{
+                                Action::LeaveBus=>{
+                                    let bus=bus.as_deref_mut().ok_or(NetworkError::Invalid("Police lost actual Bus passenger owner"))?;
+                                    bus.publish_landing(landing.take().ok_or(NetworkError::Invalid("Police actual Bus landing token"))?,traffic,host.game_mut(),world).map_err(|_|NetworkError::Invalid("Police actual Bus fatal leave"))?;
+                                    if run&&let Some(inspector)=transitions.inspector.as_deref_mut(){inspector.update_with_context(scope.epoch,0.,&*host,police,traffic,crowd,nav,coverage,&environment,scope.dim,scope.wardrobe,model,figures,random,&mut progress.wallet,false,crate::native_police::inspector::PlayerContext{riding:false,suppress_foot:false,in_vehicle:false,air:None},true)?;}
+                                    if let Some(inspector)=transitions.inspector.as_deref_mut(){inspector.cancel_trip();}
+                                },
                                 Action::ExitCar=>{
                                     host.arrest_cancel(motion,returned.as_mut()).map_err(|_|NetworkError::Invalid("Police fatal boarding cancel"))?;
                                     if host.game().driving{

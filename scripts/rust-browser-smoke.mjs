@@ -1,10 +1,11 @@
+import {observeBus} from './rust-browser-bus-check.mjs';
 import {observeMetro} from './rust-browser-metro-check.mjs';
 import {observeHelp} from './rust-browser-help-check.mjs';
 // Actual browser correctness, not a frame-time benchmark or an XR receipt.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,writeFileSync,statSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
@@ -20,7 +21,7 @@ import {observeNavigation} from './rust-browser-navigation-check.mjs';
 import {radioFailureBaseline,radioFailureObserved} from './rust-browser-radio-receipt.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
 const helpLanguage=args.find(a=>a.startsWith('--lang='))?.slice(7);assert(!helpLanguage||['en','cs'].includes(helpLanguage),'--lang=en or cs');
-assert(args.every(a=>a==='--fatal-check'||a==='--metro'||a==='--metro-inspector'||a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||a==='--population'||/^--(?:assets|port|owned|mist|area|start)=.+$/.test(a)));
+assert(args.every(a=>a==='--fatal-check'||a==='--bus'||a==='--metro'||a==='--metro-inspector'||a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||a==='--population'||/^--(?:assets|port|owned|mist|area|start|stop-bank-cache)=.+$/.test(a)));
 
 assert(!args.includes('--textures')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'next-start textures use actual Source image/Settings owners');
 assert(!args.includes('--sharpness')||['--settings','--materials','--source-world'].every(a=>args.includes(a)),'Sharpness uses actual Source target/Settings owners');
@@ -42,10 +43,17 @@ assert(!args.includes('--context-loss')||args.includes('--webgl2'),'real context
 assert(!args.includes('--radio')||['--audio','--source-world'].every(a=>args.includes(a)),'car radio needs the started Source sound graph');
 const opt=k=>args.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
 assert(!args.includes('--fatal-check')||args.includes('--traffic')&&args.includes('--recovery')&&!args.includes('--police')&&!args.includes('--metro'),'fatal extends the existing real occupied-cycle route');
-const metroCheck=args.includes('--metro');
+const metroCheck=args.includes('--metro'),busCheck=args.includes('--bus');
 assert(!args.includes('--metro-inspector')||metroCheck,'inspector extends the actual Metro trip');
 assert(!metroCheck||['--traffic','--source-saves','--recovery'].every(a=>args.includes(a)),'Metro uses actual Source Crowd/Police/save/recovery owners');
-const area=opt('area')||(metroCheck?'praha':'ujezd'),linkedStart=opt('start')||(metroCheck?'14.40939590476323,50.090805001610875':undefined);
+assert(!busCheck||!metroCheck&&['--traffic','--source-saves','--recovery'].every(a=>args.includes(a)),'scheduled Bus uses actual Source passenger/save/recovery owners');
+if(busCheck){
+ assert(opt('stop-bank-cache'),'scheduled Bus requires the existing versioned --stop-bank-cache qualification mount');
+ const bank=resolve(opt('stop-bank-cache'));
+ assert.equal(statSync(join(bank,'stop-bank-v2.json')).size,1_603_150,'actual complete Source stop manifest');
+ assert.equal(statSync(join(bank,'stop-images-v2.bin')).size,168_768_496,'actual range-only image bank; no eager read');
+}
+const area=opt('area')||(metroCheck||busCheck?'praha':'ujezd'),linkedStart=opt('start')||(busCheck?'14.40455,50.08105':metroCheck?'14.40939590476323,50.090805001610875':undefined);
 assert(!metroCheck||area==='praha','actual Ujezd catalogue has no Metro entrances');assert(['ujezd','praha'].includes(area),'actual Source browser area');assert(area==='ujezd'||args.includes('--traffic'),'Praha prerequisite uses actual complete Source traffic');
 const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');
 const ordinary=opt('owned');assert(!ordinary||['hatch','suv','estate','pickup','taxi','sedan','coupe','bus','minibus'].includes(ordinary),'class requires actual additional prepared model/lifecycle');
@@ -58,6 +66,7 @@ const backend=args.includes('--webgl2')?'webgl2':'webgpu';
 const out=join(root,'docs/evidence/rust-browser-smoke',Date.now()+'-'+process.pid);mkdirSync(out,{recursive:true});
 const result={passed:false,backend,correctness_only:true,performance_qualified:false,audio_qualified:false,source_saves_connected:false,visual_review_required:true,errors:[],trace:[]};
 const pinned=['rust/browser/pkg/sop_web_bg.wasm','rust/browser/pkg/sop_web.js','rust/browser/host.mjs','rust/browser/keyboard-help.mjs','scripts/rust-browser-help-check.mjs','rust/browser/audio.mjs','rust/browser/radio.mjs','rust/browser/touch.mjs','rust/browser/xr.mjs','rust/browser/haptics.mjs','rust/browser/haptic-feedback.mjs','rust/browser/index.html','scripts/rust-browser-smoke.mjs','scripts/rust-browser-source-save-check.mjs'];
+if(busCheck)pinned.push('scripts/rust-browser-bus-check.mjs','rust/browser/bus.mjs','rust/crates/sop-web/src/host/bus.rs','rust/crates/sop-web/src/scheduled_bus.rs','rust/crates/sop-web/src/source/buses.rs');
 if(metroCheck)pinned.push('scripts/rust-browser-metro-check.mjs','rust/browser/metro.mjs','rust/crates/sop-web/src/metro.rs','rust/crates/sop-web/src/metro/network.rs','rust/crates/sop-web/src/source/metro.rs','rust/crates/sop-web/src/host/metro.rs','rust/crates/sop-world/src/metro_network.rs','rust/crates/sop-native/src/native_metro_trip.rs','rust/crates/sop-native/src/native_inspector.rs','rust/crates/sop-render/src/metro_markers.rs','rust/crates/sop-render/src/metro_ride.rs');
 if(args.includes('--fatal-check'))pinned.push('rust/crates/sop-web/src/recovery.rs','rust/crates/sop-web/src/source/recovery.rs','rust/crates/sop-native/src/recovery.rs','rust/crates/sop-native/src/native_onfoot_arrival.rs');
 if(args.includes('--loose-life-check'))pinned.push('rust/crates/sop-web/src/traffic/life.rs','rust/crates/sop-web/src/detailed.rs','rust/crates/sop-app/src/road/native_motion_loose_life.rs','rust/crates/sop-app/src/road/native_player_retirement.rs');
@@ -461,7 +470,7 @@ async function observeRain(page,record){
 }
 try{
  slot=await checkIn('bench','Rust browser '+backend+' ordinary walking/driving');await slot.take();
- server=spawn(process.execPath,[join(root,'scripts/rust-browser-host.mjs'),'--assets='+assets,'--port='+port],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
+ server=spawn(process.execPath,[join(root,'scripts/rust-browser-host.mjs'),'--assets='+assets,'--port='+port,...(opt('stop-bank-cache')?['--stop-bank-cache='+resolve(opt('stop-bank-cache'))]:[])],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});
  let log='';server.stdout.on('data',x=>log+=x);server.stderr.on('data',x=>log+=x);
  const owned='http://127.0.0.1:'+port+'/rust-host/index.html';
  for(let n=0;n<100&&!log.includes(owned)&&server.exitCode===null;n++)await sleep(30);
@@ -512,7 +521,7 @@ try{
   assert(first.streaming.footfall.ready&&first.audio.world.density.ready,'Crowd and ambience share the admitted Source raster before audio starts');
   result.pedestrian_cold={constructed:p.constructed,wanted:p.wanted,source_footfall:first.streaming.footfall,no_audio_gesture:true};
  }
- if(metroCheck){result.metro=await observeMetro(page,out,record,{backend,inspector:args.includes('--metro-inspector')});}else{
+ if(busCheck){result.bus=await observeBus(page,out,record,{backend});}else if(metroCheck){result.metro=await observeMetro(page,out,record,{backend,inspector:args.includes('--metro-inspector')});}else{
  const pad=async(buttons=0,triggers=[0,0])=>page.evaluate(({buttons,triggers})=>{globalThis.__padProbe={connected:true,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},(_,i)=>({pressed:!!(buttons&(1<<i)),value:i===6?triggers[0]:i===7?triggers[1]:Number(!!(buttons&(1<<i)))}))};},{buttons,triggers});
  if(args.includes('--gamepad')){
   // Substitute only the device's ordinary input readings, never Game/world state.

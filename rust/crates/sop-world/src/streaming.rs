@@ -1,7 +1,7 @@
 //! Host-independent tile lifetime. Jobs return owned data and generation tickets;
 //! the application installs at a frame boundary, never from a worker callback.
 use crate::{MAX_ASSET_BYTES, MapIndex};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -125,47 +125,23 @@ pub struct Cache<T> {
 }
 /// A bounded worker pin/staging reservation. It remains charged even when the
 /// originating tile retires, and releases on worker/event cancellation as well.
-pub struct TemporaryCpu {
-    used: Arc<AtomicUsize>,
-    bytes: usize,
-}
-impl TemporaryCpu {
+#[repr(transparent)]
+pub struct TemporaryCpu{sop:sop_core::cpu_lease::CpuLease}
+impl TemporaryCpu{
     /// Reserved replacement only: debit the authentic ledger under exclusive
     /// Cache ownership, against limit minus OTHER residents. The candidate is
     /// still charged here; its later resident transfer cancels its own debit.
-    fn reserve_on_ledger(used:&Arc<AtomicUsize>,available:usize,bytes:usize)->Option<Self>{
-        used.try_update(Ordering::AcqRel,Ordering::Acquire,|n|n.checked_add(bytes).filter(|n|*n<=available)).ok()?;
-        Some(Self{used:used.clone(),bytes})
-    }
-    pub fn bytes(&self)->usize { self.bytes }
-    /// Move already paid credit between two exclusive SAME-cache owners.
-    /// Their aggregate charge never changes; neither owner can clone a loan.
-    /// The caller must preflight the complete live payload before reducing it.
-    pub fn move_bytes_to(&mut self, target: &mut Self, bytes: usize) -> Result<()> {
-        ensure!(Arc::ptr_eq(&self.used,&target.used),"foreign CPU reservation transfer");
-        ensure!(bytes<=self.bytes,"CPU transfer exceeds current owner");
-        let next=target.bytes.checked_add(bytes).context("CPU transfer overflow")?;
-        self.bytes-=bytes;target.bytes=next;
-        Ok(())
-    }
-    /// Return a completed phase's unused credit while retaining the SAME
-    /// cache owner. This cannot grow/relabel a loan and requires exclusive
-    /// ownership, before a retained receipt is shared with workers/readers.
-    pub fn shrink_to(&mut self,bytes:usize)->Result<()> {
-        ensure!(bytes<=self.bytes,"temporary CPU credit cannot grow during phase transfer");
-        let released=self.bytes-bytes;
-        let previous=self.used.fetch_sub(released,Ordering::AcqRel);
-        debug_assert!(previous>=released);
-        self.bytes=bytes;
-        Ok(())
-    }
+    fn reserve_on_ledger(used:&Arc<AtomicUsize>,available:usize,bytes:usize)->Option<Self>{Some(Self{sop:sop_core::cpu_lease::CpuLease::try_reserve(used,available,bytes)?})}
+    pub fn bytes(&self)->usize{self.sop.bytes()}
+    pub fn same_cache_as(&self,other:&Self)->bool{self.sop.same_ledger(&other.sop)}
+    pub(crate) fn core_lease(&self)->&sop_core::cpu_lease::CpuLease{&self.sop}
+    pub fn move_bytes_to(&mut self,target:&mut Self,bytes:usize)->Result<()>{Ok(self.sop.move_bytes_to(&mut target.sop,bytes)?)}
+    pub fn shrink_to(&mut self,bytes:usize)->Result<()>{Ok(self.sop.shrink_to(bytes)?)}
+    pub(crate) fn split_owned(&mut self,bytes:usize)->Result<Self>{Ok(Self{sop:self.sop.split_owned(bytes)?})}
+    pub(crate) fn into_core(self)->sop_core::cpu_lease::CpuLease{self.sop}
+
 }
-impl Drop for TemporaryCpu {
-    fn drop(&mut self) {
-        let previous = self.used.fetch_sub(self.bytes, Ordering::AcqRel);
-        debug_assert!(previous >= self.bytes);
-    }
-}
+const _:()=assert!(std::mem::size_of::<TemporaryCpu>()==2*std::mem::size_of::<usize>());
 /// Same-cache external resource reservation, including actual old/new overlap.
 /// Dropping cancelled preparation refunds only its own still-owned credit.
 pub struct TemporaryGpu {used:Arc<AtomicUsize>,bytes:usize}
@@ -196,7 +172,7 @@ impl GpuTransfer<'_>{pub fn publish(self){
 }}
 impl<T> Cache<T> {
     pub fn owns_temporary_cpu(&self,permit:&TemporaryCpu)->bool {
-        Arc::ptr_eq(&self.temporary_cpu,&permit.used)
+        permit.sop.belongs_to(&self.temporary_cpu)
     }
     pub fn new(budget: Budget) -> Result<Self> {
         ensure!(
@@ -220,15 +196,7 @@ impl<T> Cache<T> {
     pub fn reserve_temporary_cpu(&self, bytes: usize) -> Option<TemporaryCpu> {
         let resident: usize = self.entries.values().map(|e| e.cpu_bytes).sum();
         let available = self.budget.cpu_bytes.saturating_sub(resident);
-        self.temporary_cpu
-            .try_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(bytes).filter(|total| *total <= available)
-            })
-            .ok()?;
-        Some(TemporaryCpu {
-            used: self.temporary_cpu.clone(),
-            bytes,
-        })
+        TemporaryCpu::reserve_on_ledger(&self.temporary_cpu,available,bytes)
     }
     /// Immutable declared admission limit, independent of concurrent loans.
     pub fn job_limit(&self)->usize { self.budget.jobs }

@@ -16,7 +16,7 @@ impl RetainedPermit {
         self.ticket
     }
     pub fn bytes(&self) -> usize {
-        self.permit.bytes
+        self.permit.bytes()
     }
 }
 impl<T> Cache<T> {
@@ -111,8 +111,8 @@ impl<T> Cache<T> {
         let admitted=match result {
             Ok((payload, bytes))
                 if e.payload.is_none()
-                    && bytes <= permit.bytes
-                    && bytes <= self.budget.cpu_bytes.saturating_sub(used - permit.bytes) =>
+                    && bytes <= permit.bytes()
+                    && bytes <= self.budget.cpu_bytes.saturating_sub(used - permit.bytes()) =>
             {
                 e.payload = Some(payload);
                 e.cpu_bytes = bytes;
@@ -120,9 +120,7 @@ impl<T> Cache<T> {
                 e.error = None;
                 // Exclusive synchronous publication: establish the resident
                 // charge first, then remove that same amount from the permit.
-                permit.bytes -= bytes;
-                let prior = permit.used.fetch_sub(bytes, Ordering::AcqRel);
-                debug_assert!(prior >= bytes);
+                permit.shrink_to(permit.bytes()-bytes).expect("preflighted resident CPU transfer");
                 true
             }
             Ok((payload, needed_bytes)) => {
@@ -209,12 +207,12 @@ mod tests {
         let mut c=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:128,gpu_bytes:128}).unwrap();
         c.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:TileId(2,1),required:true,priority:0}]).unwrap();
         let t=c.requests()[0];let dropped=Arc::new(AtomicUsize::new(0));
-        let loan=c.reserve_temporary_cpu(96).unwrap();let used=loan.used.clone();let mut calls=0;
+        let loan=c.reserve_temporary_cpu(96).unwrap();let used=c.temporary_cpu.clone();let mut calls=0;
         assert!(c.finish_prepared_then(t,Ok((payload(&dropped),64)),loan,|admitted|{calls+=1;assert!(admitted);assert_eq!(used.load(Ordering::Acquire),32);}));
         assert_eq!(calls,1);assert_eq!(c.counts().cpu_bytes,64);
         c.reconcile([]).unwrap();assert_eq!(dropped.load(Ordering::Acquire),1);
         c.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:t.tile,required:true,priority:0}]).unwrap();let next=c.requests()[0];
-        let loan=c.reserve_temporary_cpu(96).unwrap();let used=loan.used.clone();
+        let loan=c.reserve_temporary_cpu(96).unwrap();let used=c.temporary_cpu.clone();
         c.reconcile([]).unwrap();
         assert!(!c.finish_prepared_then(next,Ok((Probe{used:Some(used.clone()),minimum:96,dropped:dropped.clone()},64)),loan,|admitted|{calls+=1;assert!(!admitted);assert_eq!(used.load(Ordering::Acquire),96);}));
         assert_eq!(calls,2);assert_eq!(dropped.load(Ordering::Acquire),2);assert_eq!(c.counts().cpu_bytes,0);
@@ -247,7 +245,7 @@ mod tests {
         drop(block);
         c.requeue_cpu_capacity();
         let permit = c.reserve_retained_retry(t).unwrap();
-        let used = permit.permit.used.clone();
+        let used = c.temporary_cpu.clone();
         c.requests();
         c.reconcile([]).unwrap();
         assert!(!c.finish_reserved(
@@ -267,7 +265,7 @@ mod tests {
         drop(block);
         c.requeue_cpu_capacity();
         let permit = c.reserve_retained_retry(t).unwrap();
-        let used = permit.permit.used.clone();
+        let used = c.temporary_cpu.clone();
         c.requests();
         let mut foreign = Cache::<Probe>::new(Budget {
             tiles: 2,
@@ -304,7 +302,7 @@ mod tests {
         drop(block);
         c.requeue_cpu_capacity();
         let permit = c.reserve_retained_retry(t).unwrap();
-        let used = permit.permit.used.clone();
+        let used = c.temporary_cpu.clone();
         c.requests();
         assert!(c.finish_reserved(
             t,

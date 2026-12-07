@@ -25,6 +25,7 @@ impl City {
         wardrobe: sop_core::crowd::Wardrobe,
         random: &mut SessionRandom,
         field:&sop_world::ambience_spatial::FootfallMap,
+        renderer:&sop_render::Renderer,
     ) -> Result<bool> {
         if self.arrival.ready {
             return Ok(true);
@@ -62,6 +63,7 @@ impl City {
             self.wait = Some("actual_source_streets");
             return Ok(false);
         }
+        if mvp.world.index.area=="praha"&&self.buses.is_none(){self.wait=Some("actual_source_scheduled_bus_catalogue");return Ok(false);}
         self.crowd
             .sync_graph(&self.roads.walk, self.roads.revision())?;
         self.arrival.begin(random)?;
@@ -107,6 +109,7 @@ impl City {
             &mut |b| world.ready_region(b),
         )?;
         if !done{self.wait=Some("actual_source_initial_cursor");return Ok(false);}
+        if let Some(bus)=self.buses.as_mut()&&!bus.initial(&mut self.runtime.traffic,&mut self.roads,&self.coverage,world,renderer,self.at,camera,radius,&mut||self.arrival.random().draw())?{self.wait=Some("actual_source_scheduled_bus_initial");return Ok(false);}
         if !people::scatter(&mut self.crowd,&self.roads,&self.coverage,field,self.at,world,camera,radius,wardrobe,false,&mut||self.arrival.random().draw(),&mut|p|assets.person(mvp,p))?{
             self.wait=Some("actual_source_people_initial_scatter");return Ok(false);
         }
@@ -137,6 +140,7 @@ impl City {
                         ])
                     }),
             )
+            .chain(self.buses.as_ref().into_iter().flat_map(|b|b.regions()))
             .chain(self.runtime.support_region().map(Ok))
             .chain(self.crowd.source_support_region().map(Ok))
             // Retained constructor World cohort until every constructor exists.

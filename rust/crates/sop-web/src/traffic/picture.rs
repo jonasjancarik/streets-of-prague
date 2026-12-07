@@ -127,8 +127,14 @@ impl City {
         let dt=view.consume_gameplay_elapsed(game.elapsed)?;
         pictures.near.clear();
         pictures.drivers.clear();
+        if let Some(bus)=self.buses.as_mut(){
+            let owned=owner.player.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&game.car))
+                .and_then(|id|owner.player.retained_transform(sop_app::road_motion::Key::City(id)).map(|pose|(id,&game.car,pose,false)));
+            bus.owner.update_pictures(r,&self.runtime.traffic,&owner.motion,world,camera,game.view!=View::Overhead,40.,night,owned,None,&mut|id,at,lamps|pictures.areas.pack(id.encoded(),at,lamps,world))?;
+            if r.stop_signs_ready()&&let Some(signs)=bus.signs.as_mut(){signs.refresh(&bus.stops,bus.owner.assets.service.source_sha256,world,r,camera,aspect,game.view!=View::Overhead,dt)?;}
+        }
         for p in self.bridge.merged_poses(&self.runtime.traffic) {
-            if p.class==sop_core::vehicle::FourWheelClass::Police{continue;}
+            if matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus){continue;}
             if Some(p.id) == owner.id {
                 continue;
             }

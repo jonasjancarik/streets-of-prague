@@ -93,7 +93,7 @@ impl WebGame{
         let scope=crate::traffic::Scope{epoch:city.epoch,clock:self.session.progress.clock.t,camera,radius,wardrobe:sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},foot_before:[self.game.walker.x,self.game.walker.y],dim:Self::source_input(&self.session,&self.game).sky(camera)?.lighting.dark,guns:self.settings.as_ref().map_or(Default::default(),|s|s.gun_difficulty())};
         let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
         let assets=self.traffic_assets.as_ref().context("Inspector actual FigureKit assets")?;
-        police.inspector_step(owner,&mut self.game,&city.runtime.traffic,&city.crowd,&city.roads,&source.coverage,&source.index,&city.ids,&assets.police.tracks,&self.mvp.avatar,&assets.cycles.figures,&ground,scope,&mut self.session.progress,&mut self.session.random,0.,true)?;Ok(true)
+        police.inspector_step(owner,&mut self.game,&city.runtime.traffic,&city.crowd,&city.roads,&source.coverage,&source.index,&city.ids,&assets.police.tracks,&self.mvp.avatar,&assets.cycles.figures,&ground,scope,&mut self.session.progress,&mut self.session.random,0.,true,city.buses.as_ref().is_some_and(|b|b.active()),false)?;Ok(true)
     }
     fn metro_action(&mut self,key:&str,repeat:bool)->Result<bool>{
         if !self.metro_active(){return Ok(false);}

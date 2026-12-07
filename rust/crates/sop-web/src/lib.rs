@@ -79,6 +79,36 @@ mod native_lane_assist;
 #[cfg(target_arch="wasm32")]
 mod directions;
 #[cfg(target_arch="wasm32")]
+mod scheduled_bus;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_bus_hud.rs"]mod native_bus_hud;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_bus_passenger.rs"]mod native_bus_passenger;
+#[cfg(target_arch="wasm32")]
+mod native_bus_assets{pub(crate) use crate::scheduled_bus::Prepared;}
+#[cfg(target_arch="wasm32")]
+mod native_departures{pub struct Prepared{pub stops:sop_world::timetables::buses::Stops}}
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_buses.rs"]
+#[allow(dead_code,reason="Canonical scheduled owner retains Native service/driver wrappers beside browser passenger ports")]
+mod native_buses;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_bus_board.rs"]
+mod native_bus_board;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_bus_captions.rs"]
+mod native_bus_captions;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_stop_placement.rs"]
+mod native_stop_placement;
+#[allow(dead_code,reason="Same Native camera adapter; browser scheduled passengers use tram_frame, Native retains its other view APIs")]
+#[path="../../sop-native/src/native_follow.rs"]
+mod native_follow;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_stop_bank.rs"]
+#[allow(dead_code,reason="Same progressive pool retains its Native filesystem transport; browser uses authenticated206 completion")]
+mod native_stop_bank;
+#[cfg(target_arch="wasm32")]
 mod metro;
 #[cfg(target_arch="wasm32")]
 mod recovery;
@@ -243,7 +273,7 @@ mod mist;
 mod mist_volume;
 #[cfg(target_arch = "wasm32")]
 mod browser {
-    use anyhow::{Result, anyhow, ensure};
+    use anyhow::{Context, Result, anyhow, ensure};
     use sop_world::{AssetSource, MAX_ASSET_BYTES, validate_path};
     use wasm_bindgen::{JsCast, prelude::*};
     use wasm_bindgen_futures::JsFuture;
@@ -257,6 +287,24 @@ mod browser {
     impl FetchAssets {
         pub(crate) async fn read_bounded(&self,path:&str,limit:usize)->Result<Vec<u8>>{
             self.read_limited(path,None,limit,false).await?.ok_or_else(||anyhow!("required asset absent: {path}"))
+        }
+        /// One authenticated compressed stop image, never an eager bank GET.
+        pub(crate) async fn read_range(&self,path:&str,offset:u64,bytes:usize,total:u64,signal:Option<&JsValue>)->Result<Vec<u8>>{
+            ensure!(bytes>0&&bytes<=sop_world::models::stop_bank::IMAGE_LIMIT,"stop image range length");
+            let end=offset.checked_add(bytes as u64).filter(|n|*n<=total).context("stop image range bounds")?;
+            validate_path(path)?;
+            let url=format!("{}/{path}",self.0.trim_end_matches('/'));
+            let init=js_sys::Object::new();let headers=js_sys::Object::new();
+            js_sys::Reflect::set(&headers,&JsValue::from_str("Range"),&JsValue::from_str(&format!("bytes={offset}-{}",end-1))).map_err(|e|anyhow!("range header: {e:?}"))?;
+            js_sys::Reflect::set(&init,&JsValue::from_str("headers"),&headers).map_err(|e|anyhow!("range request: {e:?}"))?;
+            if let Some(signal)=signal{js_sys::Reflect::set(&init,&JsValue::from_str("signal"),signal).map_err(|e|anyhow!("range cancel: {e:?}"))?;}
+            let response=fetch(&url,&init).await?;
+            ensure!(response.status()==206,"GET {url}: exact bounded range requires HTTP206, got {}",response.status());
+            let content=response.headers().get("Content-Range").map_err(|e|anyhow!("range response: {e:?}"))?;
+            let expected=format!("bytes {offset}-{}/{total}",end-1);
+            ensure!(content.as_deref()==Some(expected.as_str()),"stop image range identity/extent");
+            let out=read_body(&response,&url,bytes).await?;
+            ensure!(out.len()==bytes,"stop image truncated range");Ok(out)
         }
         pub(crate) async fn read_limited(&self,path:&str,signal:Option<&JsValue>,limit:usize,optional:bool)->Result<Option<Vec<u8>>> {
             ensure!(limit>0&&limit<=MAX_ASSET_BYTES,"asset reader limit");

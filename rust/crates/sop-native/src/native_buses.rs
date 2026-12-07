@@ -67,25 +67,41 @@ pub struct State {
     nearby: NearbyTiles,
     metadata_tiles: Vec<TileId>,
     missing: Vec<[f64; 2]>,
+    _rows: Option<sop_world::streaming::TemporaryCpu>,
     _memory: GraphMemory,
 }
 impl State {
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn picture_cache_cpu_bytes(&self)->usize{self._rows.as_ref().map_or(0,sop_world::streaming::TemporaryCpu::bytes)}
     pub fn new(assets: Arc<Prepared>, epoch: u32, graph: &DriveGraph) -> Result<Self> {
+        Self::with_rows(assets,epoch,graph,None,None)
+    }
+    pub fn picture_bytes()->usize{sop_render::bus_service::MAX_INSTANCES*size_of::<Instance>()}
+    /// Only actual escaping render rows use this same-Cache owner; semantic
+    /// State/Board/claims and every Source Line remain in the SAME Graph.
+    #[cfg(target_arch="wasm32")]
+    pub fn new_with_shared_pool<T>(assets:Arc<Prepared>,epoch:u32,graph:&DriveGraph,cache:&Cache<T>,rows:sop_world::streaming::TemporaryCpu,pool:Pool)->Result<Self>{
+        ensure!(cache.owns_temporary_cpu(&rows)&&rows.bytes()>=Self::picture_bytes(),"bus render rows actual Cache credit");
+        ensure!(pool.owns(&assets.models,graph.budget()),"bus shared caption model/Graph owner");
+        Self::with_rows(assets,epoch,graph,Some(rows),Some(pool))
+    }
+    fn with_rows(assets:Arc<Prepared>,epoch:u32,graph:&DriveGraph,rows:Option<sop_world::streaming::TemporaryCpu>,pool:Option<Pool>)->Result<Self>{
         ensure!(
             assets.service.owns(&assets.service.index, graph),
             "bus actual prepared map/graph"
         );
         let bytes = size_of::<Self>()
             + 1024 * size_of::<Record>()
-            + sop_render::bus_service::MAX_INSTANCES * size_of::<Instance>()
+            + if rows.is_none(){Self::picture_bytes()}else{0}
             + 1024 * size_of::<crate::native_bus_board::Due>()
             + 8192 * (size_of::<usize>() + size_of::<sop_world::timetables::buses::StopLine>())
             + 1024 * size_of::<[f64; 2]>()
             + 128 * size_of::<TileId>()
             + 64 * 1024;
         let memory = graph.budget().reserve_memory(bytes)?;
+        let pool=match pool{Some(pool)=>pool,None=>Pool::with_budget(&assets.models,graph.budget())?};
         Ok(Self {
-            pool: Pool::new(&assets.models),
+            pool,
             assets,
             ride: Ride::new(graph),
             board: Board::new(),
@@ -102,6 +118,7 @@ impl State {
             nearby: NearbyTiles::new(128)?,
             metadata_tiles: Vec::with_capacity(128),
             missing: Vec::with_capacity(1024),
+            _rows:rows,
             _memory: memory,
         })
     }
@@ -279,7 +296,7 @@ impl State {
             &p.caption,
             self.assets.models.clone(),
             cpu,
-        )?))
+        )?.keep_owner(self.assets.clone())?))
     }
     pub fn caption_complete(&mut self, c: native_bus_captions::Completed) -> Result<bool> {
         self.pool.complete(c)
@@ -293,6 +310,13 @@ impl State {
     pub fn reap(&mut self, t: &NativeTraffic, m: &NativeMotion, owned:Option<CityActorId>) {
         self.records
             .retain(|r| t.vehicle(r.id).is_some() || m.vehicle(r.id).is_some() || owned==Some(r.id));
+    }
+    #[cfg(target_arch="wasm32")]
+    pub fn pending_region(&self)->Option<[[f64;2];2]>{
+        let p=self.pending.as_ref()?;let at=p.start.edge.path().at(p.start.station);
+        let spec=&self.assets.models.metadata.bodies[usize::from(p.start.line.small())].spec;
+        let radius=(spec.length/2.+spec.width/2.+2.5).max(8.);
+        Some([[at.x-radius,at.y-radius],[at.x+radius,at.y+radius]])
     }
     fn source_support(&self, world: &impl Ground) -> bool {
         let Some(p) = &self.pending else {
@@ -341,6 +365,22 @@ impl State {
             return Err(NetworkError::Invalid("bus road receipts preparing"));
         }
         Ok(())
+    }
+    /// Validate every actual selection endpoint before drawing a Source start.
+    /// Accepted rows remain immutable; this only borrows existing receipts and
+    /// records genuine missing tiles in the already paid navigation room.
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn selection_ready(&mut self,nav:&Navigation,coverage:&Coverage,edges:&[Arc<DriveEdge>])->Result<bool>{
+        let mut ready=true;
+        for edge in edges{
+            match Self::node_ready(nav,coverage,&mut self.nearby,&mut self.missing,&mut self.metadata_tiles,edge){
+                Ok(())=>{},
+                Err(NetworkError::Invalid("bus road receipts preparing"))=>ready=false,
+                Err(error)=>return Err(error.into()),
+            }
+        }
+        self.hold=(!ready).then_some("road_metadata_preparing");
+        Ok(ready)
     }
     pub fn prepare_navigation(
         &mut self,

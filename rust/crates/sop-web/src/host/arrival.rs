@@ -51,7 +51,7 @@ impl WebGame{
         let roads=self.van.as_ref().context("Source arrival road bank")?;
         ensure!(a.physics.is_none(),"cold stock precedes candidate Scene adoption");
         let owner=a.owner.as_mut().context("same candidate cold body owner")?;
-        if !a.city.boot(&mut a.game,owner,None,&ground,&self.mvp,traffic,roads,camera,radius,a.session.progress.clock.t,wardrobe,&mut a.session.random,field)?{return Ok(());}
+        if !a.city.boot(&mut a.game,owner,None,&ground,&self.mvp,traffic,roads,camera,radius,a.session.progress.clock.t,wardrobe,&mut a.session.random,field,&gpu.renderer)?{return Ok(());}
         if a.city.roads.missing_police_domain()?.is_some(){a.city.wait=Some("actual_source_police_navigation_cohort");return Ok(());}
         // All genuine CPU support is present BEFORE reserving the second
         // rigid Scene. Its allocation and final cooks remain prepaid together
@@ -85,7 +85,7 @@ impl WebGame{
         if let Some(gpu)=&self.gpu{gpu.renderer.clear_umbrellas();gpu.renderer.clear_spray();}
         a.session.constructor_choice=a.city.stock.take_choice();
         a.session.base_car=a.physics.as_ref().and_then(|p|p.owner.as_ref()).map(|o|(o.epoch,o.player.city_id()));
-        source.cancel();source.physics=a.physics.take();source.traffic=Some(a.city);source.grounds=Some(a.grounds);
+        source.cancel();source.physics=a.physics.take();source.traffic=Some(a.city);source.grounds=Some(a.grounds);source.bus_scene_published();
         if let Some(metro)=source.metro.as_mut(){metro.reset_scene(source.physics.as_ref().context("published Metro scene epoch")?.epoch)?;}
         source.reset_recovery_after_scene();
         self.session=a.session;self.game=a.game;self.detailed=a.detailed;self.post_picture.clear();

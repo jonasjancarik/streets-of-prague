@@ -1,6 +1,7 @@
 //! Bounded source pavement placement from complete tile graph receipts. Missing
 //! road/support data stays pending; no invented flat ground or carriageway.
-use crate::{native_departures::Prepared, streaming::Streaming};
+use crate::{native_departures::Prepared, navigation::Navigation};
+#[cfg(not(target_arch="wasm32"))] use crate::streaming::Streaming;
 use anyhow::{Result, ensure};
 use sop_core::{network::DriveEdge, play::Ground};
 use sop_world::{streaming::NearbyTiles, timetables::buses};
@@ -43,6 +44,10 @@ impl buses::Ground for World<'_> {
     }
 }
 impl Placement {
+    #[cfg(target_arch="wasm32")]
+    pub fn preparation_bytes()->usize{std::mem::size_of::<Self>()+4096*(std::mem::size_of::<(f64,sop_world::streaming::TileId)>()+std::mem::size_of::<Arc<DriveEdge>>())}
+
+    #[cfg(not(target_arch="wasm32"))]
     pub fn update(
         &mut self,
         dt: f64,
@@ -51,6 +56,9 @@ impl Placement {
         stream: &Streaming,
         world: &impl Ground,
     ) -> Result<()> {
+        self.update_with(dt,at,prepared,&stream.navigation,&stream.coverage,world)
+    }
+    pub fn update_with(&mut self,dt:f64,at:[f64;2],prepared:&mut Prepared,nav:&Navigation,coverage:&sop_world::streaming::Coverage,world:&impl Ground)->Result<()>{
         ensure!(
             dt.is_finite() && dt >= 0. && at.into_iter().all(f64::is_finite),
             "invalid stop placement frame"
@@ -72,10 +80,9 @@ impl Placement {
             attempted += 1;
             self.attempts += 1;
             self.edges.clear();
-            stream
-                .coverage
+            coverage
                 .around([stop.x, stop.y], 30., &mut self.nearby)?;
-            if let Ok(near) = stream.navigation.near(&self.nearby) {
+            if let Ok(near) = nav.near(&self.nearby) {
                 // Validate the full bounded candidate set before cloning owners.
                 ensure!(near.drive_shared().count() <= 4096, "stop graph edge bound");
                 self.edges.extend(near.drive_shared().cloned());

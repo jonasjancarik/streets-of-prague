@@ -1,5 +1,45 @@
 # Rust engine port: remaining-stage ledger
 
+## R177 visible Eye correction accepted; R178 complete passenger batch
+
+The matching R177 Native775dd7bc and hostedWasma0b81a16 pass all five build
+gates. Native correctness uses opt1, not a clean performance result. Actual
+Eye/Glow-on, off, restored and TPV captures have zero nonfinite primary,
+bright and completed-Glow pixels. The73.298221s run1796637572417-26032 shows
+the real cabin and Prague through the windshield with Glow enabled. This
+accepts the bounded Source roof-wear correction, not the full effects family.
+
+The authentic parked estate3488 completes ordinary entry, cancel/remount,
+4m reverse egress and11.178661m driving. Run1796637695853-30092 then fails
+`Source semantic retirement owner absent` for Police69:g2, whose crew obligation
+remains live. The physics owner found that startup publishes the candidate
+Sources and then resets that owner through the effects reset. The next complete
+fix preserves the paid same-epoch semantic owner without enabling Fire visuals
+or discarding referenced cars. Full driving/save/return remains open.
+
+Browser1796637893449-8336 walks6.358427m and drives360.816713m, then pushes
+forward into actual cars13:g1 and30:g1. There is no Ground/GPU/physics wait or
+console error. Car30 retains the legitimate Source shunt/Motion loose-body path;
+its absence from ordinary traffic is not an orphan proof. The observer owner
+adds bounded ordinary brake/reverse/clearance recovery, retaining every actor.
+The earlier546m failure remains failed; this shorter run does not qualify it.
+
+Whole5f17e934 is integrated for R178: the complete scheduled-bus passenger
+runtime, full602-direction catalogue, E boarding/ride/alighting, fare/Inspector,
+seat/camera/HUD, Source saves, cancellation and recovery adapters. Native/Wasm
+strict, actual feed/escaped Line+Run/CPU ownership, stop shader and observer
+checks pass. Immutable route storage keeps exclusive same-Cache leases; mutable
+Run/Board state retains Graph ownership. Ordinary176 device/visual/global-fit
+and versioned206 hosting remain gates. Browser F takeover and driven X doors/
+stop queues are separate required follow-ons owned by the same feature worker.
+
+Native55_41 upper-footprint correctione893deed passes its actual full producer,
+boundary/cancellation and Native/Wasm checks. City inventory remains5417 tiles;
+this individual CPU result is not a completed inventory continuation. R178
+collects these compatible slices, the semantic-owner correction and ordinary
+browser driving recovery for one build and serialized affected scenarios.
+Existing failed receipts, immutable binaries and all remaining scope are kept.
+
 ## R177 compatible playable admissions integrated, 7 December
 
 Whole9c2c86434 combines the eight-family roof-wear producer fix, support-only

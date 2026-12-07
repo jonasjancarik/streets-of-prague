@@ -24,8 +24,9 @@ pub struct Line {
     pub path: Polyline,
     pub stops: Vec<Halt>,
     budget: GraphBudget,
-    _memory: GraphMemory,
+    storage: LineStorage,
 }
+enum LineStorage{Graph(GraphMemory),Source{credit:crate::cpu_lease::CpuLease,sha:[u8;32]}}
 #[derive(Debug)]
 pub struct Run {
     pub line: Arc<Line>,
@@ -353,6 +354,21 @@ impl Line {
         stops: Vec<Halt>,
         budget: &GraphBudget,
     ) -> Result<Arc<Self>, NetworkError> {
+        let bytes=Self::storage_bytes(&reference,&destination,&path,&stops)?;
+        let memory=budget.reserve_memory(bytes)?;
+        Ok(Arc::new(Self{reference,destination,path,stops,budget:budget.clone(),storage:LineStorage::Graph(memory)}))
+    }
+    /// World authenticates its map/feed and splits an exclusive SAME-Cache
+    /// lease before calling. Every Arc/Run retains this actual non-Clone debit;
+    /// a unit Arc or uncharged claimed byte count cannot fund a Source Line.
+    pub fn prepare_source(reference:String,destination:String,path:Polyline,stops:Vec<Halt>,budget:&GraphBudget,credit:crate::cpu_lease::CpuLease,sha:[u8;32])->Result<Arc<Self>,NetworkError>{
+        let bytes=Self::storage_bytes(&reference,&destination,&path,&stops)?;
+        if credit.bytes()!=bytes{return Err(NetworkError::Limit("Source Line exact owned CPU credit"));}
+        Ok(Arc::new(Self{reference,destination,path,stops,budget:budget.clone(),storage:LineStorage::Source{credit,sha}}))
+    }
+    /// Actual capacities are needed: these inputs are already constructed under
+    /// the authenticated cold phase and must remain paid before Arc escape.
+    pub fn storage_bytes(reference:&String,destination:&String,path:&Polyline,stops:&Vec<Halt>)->Result<usize,NetworkError>{
         if reference.len() > 4096
             || destination.len() > 4096
             || stops.len() > 8192
@@ -364,26 +380,17 @@ impl Line {
         {
             return Err(NetworkError::Invalid("actual bus line metadata"));
         }
-        let bytes = size_of::<Self>()
-            + 2 * size_of::<usize>()
-            + reference.capacity()
-            + destination.capacity()
-            + path.retained_bytes()
-            - size_of::<Polyline>()
-            + stops.capacity() * size_of::<Halt>()
-            + stops
-                .iter()
-                .map(|h| h.name.capacity() + h.platform.as_ref().map_or(0, String::capacity))
-                .sum::<usize>();
-        let memory = budget.reserve_memory(bytes)?;
-        Ok(Arc::new(Self {
-            reference,
-            destination,
-            path,
-            stops,
-            budget: budget.clone(),
-            _memory: memory,
-        }))
+        let overflow=NetworkError::Limit("bus line storage bytes");
+        let path_bytes=path.retained_bytes().checked_sub(size_of::<Polyline>()).ok_or(overflow)?;
+        let stop_bytes=stops.capacity().checked_mul(size_of::<Halt>()).ok_or(overflow)?;
+        let base=[size_of::<Self>(),2*size_of::<usize>(),reference.capacity(),destination.capacity(),path_bytes,stop_bytes]
+            .into_iter().try_fold(0usize,|n,bytes|n.checked_add(bytes).ok_or(overflow))?;
+        stops.iter().try_fold(base,|n,h|n.checked_add(h.name.capacity()).and_then(|n|n.checked_add(h.platform.as_ref().map_or(0,String::capacity))).ok_or(overflow))
+    }
+    pub fn storage_charge(&self)->usize{match &self.storage{LineStorage::Graph(m)=>m.bytes(),LineStorage::Source{credit,..}=>credit.bytes()}}
+    pub fn source_sha(&self)->Option<[u8;32]>{match self.storage{LineStorage::Graph(_)=>None,LineStorage::Source{sha,..}=>Some(sha)}}
+    pub fn source_credit_matches(&self,owner:&crate::cpu_lease::CpuLease,source:[u8;32])->bool{
+        matches!(&self.storage,LineStorage::Source{credit,sha}if *sha==source&&credit.same_ledger(owner))
     }
     pub fn small(&self) -> bool {
         matches!(self.reference.as_str(), "194" | "207")
