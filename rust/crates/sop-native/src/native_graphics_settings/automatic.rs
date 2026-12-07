@@ -26,7 +26,7 @@ struct Request {
 }
 // Finite task/control/frame bookkeeping; recipe/shader/target scratch remains
 // separately in the actual Renderer/Target invoices, before snapshot creation.
-const REQUEST_BYTES:usize=size_of::<Request>()+size_of::<Slot>()+2*size_of::<usize>()+size_of::<crate::Event>()
+const REQUEST_BYTES:usize=size_of::<Request>()+size_of::<Slot>()+2*size_of::<usize>()+size_of::<crate::Event>()+size_of::<Retired>()+2*size_of::<super::auxiliary::RetirementTransfer<'static>>()
     +2*64*1024+4*1024;
 impl State {
     pub(super) fn pending(&self)->bool{self.request.is_some()}
@@ -135,7 +135,7 @@ impl App {
         if let Some(mut request)=self.graphics_settings.automatic.request.take(){
             if request.boundary.check(auto::Boundary{epoch:self.scene_epoch,device:self.generation,viewport:self.gpu.as_ref().map_or([0,0],|g|[g.config.width,g.config.height])},request.cancel).is_err(){request.cancel=true;}
             let ack=request.slot.value.lock().unwrap().as_ref().is_some_and(|r|matches!(r,Ok(Finished::Acknowledged(..))));
-            let probe_ready=if request.inputs.probe{match self.car_probe_content_ready_for_auto(){Ok(ready)=>ready,Err(error)=>{request.cancel=true;self.graphics_settings.refuse(Row::Quality,&error);false}}}else{true};
+            let probe_ready=if request.inputs.probe&&!request.published{match self.car_probe_content_ready_for_auto(){Ok(ready)=>ready,Err(error)=>{request.cancel=true;self.graphics_settings.refuse(Row::Quality,&error);false}}}else{true};
             if !request.cancel&&ack&&(self.preflight_manual_population(request.inputs).is_err()||!probe_ready){
                 self.graphics_settings.automatic.request=Some(request);return;
             }
@@ -174,18 +174,13 @@ impl App {
                             let retained=usize::try_from(q.shadows.gpu_allowance_bytes())?;
                             let old_shadow_bytes=request.bill.retired_shadow_gpu_bytes;
                             let old_auxiliary_bytes=request.bill.retired_auxiliary_gpu_bytes;
-                            let old_shadow_current=stream.shadow_gpu.bytes();let old_auxiliary_current=gpu.auxiliary_credit.as_ref().unwrap().bytes();
-                            ensure!(stream.cache.owns_temporary_gpu(&stream.shadow_gpu)&&gpu.auxiliary_credit.as_ref().unwrap().owns(&stream.cache)&&old_shadow_bytes<=old_shadow_current&&old_auxiliary_bytes<=old_auxiliary_current
-                                &&old_shadow_current-old_shadow_bytes+loans.shadow.bytes()>=retained
-                                &&old_auxiliary_current-old_auxiliary_bytes+loans.auxiliary.bytes()>=request.bill.quality.retained_auxiliary_gpu_bytes,"exact Auto retained/retired transfer preflight");
+                            ensure!(stream.cache.owns_temporary_gpu(&stream.shadow_gpu)&&gpu.auxiliary_credit.as_ref().unwrap().owns(&stream.cache),"Auto current retirement ledger");
                             let publication=gpu.renderer.owned_quality_publication(*ready)?;
-                            let old_shadow=stream.shadow_gpu.split_owned(old_shadow_bytes).expect("preflight exact old maps");
-                            let old_auxiliary=gpu.auxiliary_credit.as_mut().unwrap().gpu.split_owned(old_auxiliary_bytes).expect("preflight exact old auxiliary owners");
-                            let shadow=stream.shadow_gpu.prepare_transfer(&mut loans.shadow,retained).expect("preflight exact same-Cache maps");
-                            let auxiliary=gpu.auxiliary_credit.as_mut().unwrap().transfer(&mut loans.auxiliary,request.bill.quality.retained_auxiliary_gpu_bytes).expect("preflight exact same-Cache auxiliary owners");
+                            let shadow=super::auxiliary::prepare_retirement_transfer(&mut stream.shadow_gpu,&mut loans.shadow,old_shadow_bytes,retained)?;
+                            let auxiliary=super::auxiliary::prepare_retirement_transfer(&mut gpu.auxiliary_credit.as_mut().unwrap().gpu,&mut loans.auxiliary,old_auxiliary_bytes,request.bill.quality.retained_auxiliary_gpu_bytes)?;
                             let(next,retirement)=publication.publish();
                             let old_target=gpu.source_target.replace(next);let old_target_credit=gpu.target_credit.replace(loans.target);
-                            gpu.resolution=resolution;shadow.publish();auxiliary.publish();
+                            gpu.resolution=resolution;let old_shadow=shadow.publish();let old_auxiliary=auxiliary.publish();
                             let retired=Retired{_target:old_target,_target_credit:old_target_credit,_shadow:old_shadow,_auxiliary:old_auxiliary,_candidate_shadow:loans.shadow,_candidate_auxiliary:loans.auxiliary,_borrowed:loans.borrowed};
                             let slot=request.slot.clone();let runtime=self.runtime.handle().clone();let device=gpu.renderer.device.clone();
                             self.runtime.spawn_blocking(move||{
