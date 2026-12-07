@@ -1123,7 +1123,7 @@ mod tests {
             Some(SourceProfile::BaseLightingNoPost),
             Some(SourceProfile::BaseLightingAtmosphereNoPost),
         ] {
-            let code = shader(profile)
+            let code = shader_for_pose(profile,true)
                 .unwrap()
                 .replace("array<Pose,8>", "array<Pose,32>");
             let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
@@ -1133,6 +1133,8 @@ mod tests {
             )
             .validate(&module)
             .unwrap();
+            let data=module.global_variables.iter().find(|(_,v)|v.name.as_deref()==Some("draw_data")).unwrap().1;
+            assert_eq!(data.space,wgpu::naga::AddressSpace::Uniform);
             let draw = module
                 .types
                 .iter()
@@ -1143,6 +1145,9 @@ mod tests {
                 draw.inner,
                 wgpu::naga::TypeInner::Struct { span: 1600, .. }
             ));
+            let wgpu::naga::TypeInner::Struct{ref members,..}=draw.inner else{unreachable!()};
+            assert_eq!(members[1].offset,64);
+            assert!(matches!(module.types[members[1].ty].inner,wgpu::naga::TypeInner::Array{stride:48,..}));
         }
         for p in [
             None,

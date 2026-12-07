@@ -5,7 +5,7 @@ import {observeHelp} from './rust-browser-help-check.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,writeFileSync,statSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {resolve,join} from 'node:path';
 import {checkIn} from './game-lock.mjs';
@@ -47,6 +47,12 @@ const metroCheck=args.includes('--metro'),busCheck=args.includes('--bus');
 assert(!args.includes('--metro-inspector')||metroCheck,'inspector extends the actual Metro trip');
 assert(!metroCheck||['--traffic','--source-saves','--recovery'].every(a=>args.includes(a)),'Metro uses actual Source Crowd/Police/save/recovery owners');
 assert(!busCheck||!metroCheck&&['--traffic','--source-saves','--recovery'].every(a=>args.includes(a)),'scheduled Bus uses actual Source passenger/save/recovery owners');
+if(busCheck){
+ assert(opt('stop-bank-cache'),'scheduled Bus requires the existing versioned --stop-bank-cache qualification mount');
+ const bank=resolve(opt('stop-bank-cache'));
+ assert.equal(statSync(join(bank,'stop-bank-v2.json')).size,1_603_150,'actual complete Source stop manifest');
+ assert.equal(statSync(join(bank,'stop-images-v2.bin')).size,168_768_496,'actual range-only image bank; no eager read');
+}
 const area=opt('area')||(metroCheck||busCheck?'praha':'ujezd'),linkedStart=opt('start')||(busCheck?'14.40455,50.08105':metroCheck?'14.40939590476323,50.090805001610875':undefined);
 assert(!metroCheck||area==='praha','actual Ujezd catalogue has no Metro entrances');assert(['ujezd','praha'].includes(area),'actual Source browser area');assert(area==='ujezd'||args.includes('--traffic'),'Praha prerequisite uses actual complete Source traffic');
 const mistMode=opt('mist');assert(!mistMode||mistMode==='volume','actual Source mist mode');assert(!mistMode||args.includes('--precipitation'),'volume mist uses the existing real weather route');

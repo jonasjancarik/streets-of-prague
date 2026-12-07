@@ -24,7 +24,7 @@ impl Police{
         let bodies=owner.player.bodies(game);
         let environment=super::Environment{world,index,coverage,ids,scene:None,scope:None,signals:&self.signals,tracks,camera:scope.camera,radius:scope.radius,clock:scope.clock};
         inspector.update_with_context(scope.epoch,dt,&bodies,&mut self.owner,traffic,crowd,nav,coverage,&environment,scope.dim,scope.wardrobe,model,figures,&mut||random.draw(),&mut progress.wallet,pay,
-            crate::native_police::inspector::PlayerContext{riding,suppress_foot:riding,in_vehicle:bodies.game().driving,air:None},run_now)?;
+            crate::native_police::inspector::PlayerContext{riding,suppress_foot:riding,in_vehicle:bodies.game().driving||riding,air:None},run_now)?;
         inspector.forgive_debt_if_clear(self.owner.wanted.stars());Ok(())
     }
 }

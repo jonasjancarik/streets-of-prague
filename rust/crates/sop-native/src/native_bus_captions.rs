@@ -18,6 +18,9 @@ struct Key {
     serial: u64,
     slot: usize,
     route: usize,
+    // Inner holds only Weak keys, so this is not a cycle. The final live
+    // Lease/Work/Completed keeps the actual pool/key Graph charge paid.
+    _pool:Pool,
 }
 pub struct Lease {
     key: Arc<Key>,
@@ -115,7 +118,7 @@ impl Inner {
             .filter(|s| s.key.strong_count() == 0)
             .count()
     }
-    pub fn reserve(&mut self, models: &PreparedBuses, raw_route: usize) -> Result<Lease> {
+    pub fn reserve(&mut self, models: &PreparedBuses, raw_route: usize, pool:Pool) -> Result<Lease> {
         self.check(models)?;
         let r = models
             .metadata
@@ -151,6 +154,7 @@ impl Inner {
             serial: self.serial,
             slot,
             route: canonical,
+            _pool:pool,
         });
         self.slots[slot] = Slot {
             key: Arc::downgrade(&key),
@@ -238,7 +242,7 @@ impl Pool{
     pub fn same_owner(&self,other:&Self)->bool{Arc::ptr_eq(&self.inner,&other.inner)}
     #[cfg(target_arch="wasm32")]
     pub fn cpu_bytes(&self)->usize{self.inner.lock().expect("bus pool").slots.iter().filter_map(|s|s.ready.as_ref()).map(|r|r.cpu.bytes()).sum()}
-    pub fn ownership_bytes()->usize{std::mem::size_of::<std::sync::Mutex<Inner>>()+2*std::mem::size_of::<usize>()}
+    pub fn ownership_bytes()->usize{std::mem::size_of::<std::sync::Mutex<Inner>>()+2*std::mem::size_of::<usize>()+RESIDENT_SETS*(std::mem::size_of::<Key>()+2*std::mem::size_of::<usize>())+2*std::mem::size_of::<usize>()}
     pub fn with_budget(models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->Result<Self>{
         let memory=budget.reserve_memory(Self::ownership_bytes())?;
         let mut inner=Inner::new(models);inner._memory=Some(memory);inner.budget=Some(budget.clone());Ok(Self{inner:Arc::new(std::sync::Mutex::new(inner))})
@@ -247,7 +251,7 @@ impl Pool{
     #[cfg(target_arch="wasm32")]
     pub fn owns(&self,models:&PreparedBuses,budget:&sop_core::network::GraphBudget)->bool{let inner=self.inner.lock().expect("bus pool");inner.check(models).is_ok()&&inner.budget.as_ref().is_some_and(|b|b.same_owner(budget))}
     pub fn spare(&self)->usize{self.inner.lock().expect("bus pool").spare()}
-    pub fn reserve(&mut self,models:&PreparedBuses,route:usize)->Result<Lease>{self.inner.lock().expect("bus pool").reserve(models,route)}
+    pub fn reserve(&mut self,models:&PreparedBuses,route:usize)->Result<Lease>{self.inner.lock().expect("bus pool").reserve(models,route,self.clone())}
     pub fn work(&mut self,l:&Lease,models:Arc<PreparedBuses>,cpu:TemporaryCpu)->Result<Work>{self.inner.lock().expect("bus pool").work(l,models,cpu)}
     pub fn complete(&mut self,c:Completed)->Result<bool>{self.inner.lock().expect("bus pool").complete(c)}
     #[cfg(test)]
@@ -321,5 +325,10 @@ mod tests {
         let work=candidate.work(&temporary,models.clone(),cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES).unwrap()).unwrap();
         work.cancel_flag().store(true,Ordering::Release);drop(temporary);drop(candidate);
         assert!(current.complete(work.run()).is_err());assert!(current.needs_work(&retained));assert_eq!(cache.counts().cpu_bytes,0);
+        let graph=sop_core::network::GraphBudget::new(Default::default());
+        let mut pool=Pool::with_budget(&models,&graph).unwrap();let key=pool.reserve(&models,152).unwrap();
+        let work=pool.work(&key,models,cache.reserve_temporary_cpu(sop_world::models::bus_service::CAPTION_PEAK_BYTES).unwrap()).unwrap();
+        drop(key);drop(pool);assert_eq!(graph.usage().bytes,Pool::ownership_bytes(),"escaped Work retains real pool/key headers");
+        let completed=work.run();assert_eq!(graph.usage().bytes,Pool::ownership_bytes());drop(completed);assert_eq!(graph.usage().bytes,0);assert_eq!(cache.counts().cpu_bytes,0);
     }
 }

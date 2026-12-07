@@ -11,6 +11,7 @@ impl State{
  }
  pub(crate) fn publish_landing(&mut self,prepared:crate::native_bus_passenger::PreparedRecoveryLanding,traffic:&mut crate::native_traffic::NativeTraffic,game:&mut Game,world:&impl Ground)->Result<()>{
   crate::native_bus_passenger::publish_recovery_landing(&mut self.owner,prepared,traffic,game,world)?;
+  self.follow.reset().map_err(|e|anyhow::anyhow!("same Bus landing camera reset: {e:?}"))?;
   self.landing_wait=None;self.permit=None;self.ride_at=None;self.pid.leave();Ok(())
  }
 }
@@ -35,6 +36,7 @@ impl crate::traffic::City{
   };
   let bus=self.buses.as_mut().unwrap();
   if let Err(error)=bus.owner.board(game,&mut self.runtime.traffic,r,id){if let Some(i)=police.inspector.as_deref_mut(){i.cancel_trip();}return Err(error);}
+  bus.follow.reset().map_err(|e|anyhow::anyhow!("same Bus boarding camera reset: {e:?}"))?;
   crate::native_bus_passenger::board_ticket(&mut bus.pid,progress);
   bus.ticket_was=progress.wallet.has_ticket(progress.clock.t);bus.permit=Some(permit);bus.ride_at=None;
   game.walker.vx=0.;game.walker.vy=0.;self.runtime.traffic.set_bus_passenger(Some(&bus.owner.ride))?;self.people.set_bus_passenger(Some(id));

@@ -38,8 +38,8 @@ impl Eye {
     }
     /// Before a fixed step: leaving the foot view stops the gait (native
     /// before_walk).
-    pub fn before_step(&mut self, game: &Game) {
-        let active = foot_view(game);
+    pub fn before_step(&mut self, game: &Game, riding:bool) {
+        let active = !riding&&foot_view(game);
         if !active && self.gait_active {
             self.gait.reset();
         }
@@ -65,6 +65,7 @@ impl Eye {
     /// The on-foot first-person camera for this frame: Ok(None) for any other
     /// view (the host keeps its own camera); Err when the lens cannot be placed
     /// (probe tile not ready), where native keeps the previous frame's camera.
+    #[allow(clippy::too_many_arguments,reason="Existing camera/prefs ports and the actual passenger role use the same Source eye")]
     pub fn frame(
         &mut self,
         game: &Game,
@@ -73,6 +74,7 @@ impl Eye {
         aspect: f64,
         fov: f64,
         motion: bool,
+        riding: bool,
     ) -> Result<Option<Camera>, &'static str> {
         let g = game;
         let w = &g.walker;
@@ -92,7 +94,7 @@ impl Eye {
             self.motion = None;
             return Ok(None);
         }
-        let eye_motion = self.gait_active && motion;
+        let eye_motion = !riding&&self.gait_active && motion;
         self.motion = Some(motion);
         let support = &g.walker_support;
         let result = self.camera.frame_with_clearance(
@@ -104,7 +106,7 @@ impl Eye {
                 pitch: g.orbit_pitch,
                 dt,
                 aspect,
-                wall_probe: w.flight.is_none()
+                wall_probe: !riding&&w.flight.is_none()
                     && support.level != Some(sop_core::support::ROOFTOP)
                     && w.perch < 0.4,
                 gait_active: self.gait_active,

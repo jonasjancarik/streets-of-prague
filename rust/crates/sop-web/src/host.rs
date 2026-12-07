@@ -1872,7 +1872,7 @@ impl WebGame {
                 }
                 // Source walking gait: from distance actually walked this step.
                 let retained_foot=self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.foot_before());
-                if retained_foot.is_none(){self.eye.before_step(&self.game);}
+                if retained_foot.is_none(){let riding=self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.buses.as_ref()).is_some_and(|b|b.active());self.eye.before_step(&self.game,riding);}
                 let foot_before=retained_foot.unwrap_or([self.game.walker.x,self.game.walker.y]);
                 use sop_app::gamepad::KeyCode;
                 let raw_controls = Controls {
@@ -2169,18 +2169,26 @@ impl WebGame {
         let camera=if self.game.view==View::Overhead {self.overhead_zoom.frame(camera)?} else {camera};
         // Source main.ts first-person lens on foot: the stored Field of view and
         // Walking camera through the shared eye; a headset keeps its own eyes.
+        let bus_riding=city.as_deref().and_then(|c|c.buses.as_ref()).is_some_and(|b|b.active());
         let camera = if immersive {
             camera
         } else {
             let (fov, motion) = self.settings.as_ref().map_or((sop_app::persistence::preferences::FirstPersonPrefs::default().fov, true), |s| (s.first_person().fov, s.walking_motion()));
             let aspect = f64::from(gpu.config.width) / f64::from(gpu.config.height.max(1));
-            match self.eye.frame(&self.game, &ground, presentation_dt, aspect, fov, motion) {
+            match self.eye.frame(&self.game, &ground, presentation_dt, aspect, fov, motion,bus_riding) {
                 Ok(Some(eye)) => eye,
                 Ok(None) => camera,
                 // Native keeps the previous frame's camera while a probe tile loads.
                 Err(_) => self.last_camera.unwrap_or(camera),
             }
         };
+        let camera=if bus_riding&&self.game.view==View::Third&&!immersive{
+            let city=city.as_deref_mut().expect("actual Bus passenger City");let bus=city.buses.as_mut().expect("actual Bus owner");
+            let id=bus.owner.ride.vehicle.context("same Bus camera lease")?;
+            let v=city.runtime.traffic.vehicle(id).or_else(||owner.as_ref().and_then(|o|o.motion.vehicle(id))).context("same Bus camera body")?;
+            let part=sop_core::trams::Part{x:v.car.x,y:v.car.y,angle:v.car.h};
+            match bus.follow.tram_frame(&mut self.game,&ground,part,v.car.speed(),self.last_camera,presentation_dt){Ok(camera)=>camera,Err(_)=>self.last_camera.unwrap_or(camera)}
+        }else{camera};
         // Seated first person (native NativeCockpit): the shared in-cab eye at
         // the actual seat of the body drawn this frame, on that same body
         // transform. The chase camera above keeps its own existing clock, so
@@ -2247,6 +2255,7 @@ impl WebGame {
             police.fade.target(police.arrest.fade,now);police_fade=police.fade.value(now);
             if !police.arrest.visible{gpu.renderer.avatar_visible(false);if self.detailed.is_some(){gpu.renderer.detailed_avatar_visible(false)?;}}
         }
+        if bus_riding{gpu.renderer.avatar_visible(false);if self.detailed.is_some(){gpu.renderer.detailed_avatar_visible(false)?;}}
         // After the owned body's own cockpit publication (cleared unless that
         // body is the cab): the Original's glass/SELF only with its cab eye.
         gpu.renderer.set_original_hatch_cockpit(self.cockpit.original())?;

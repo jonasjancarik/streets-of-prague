@@ -101,6 +101,9 @@ mod native_bus_captions;
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_stop_placement.rs"]
 mod native_stop_placement;
+#[allow(dead_code,reason="Same Native camera adapter; browser scheduled passengers use tram_frame, Native retains its other view APIs")]
+#[path="../../sop-native/src/native_follow.rs"]
+mod native_follow;
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_stop_bank.rs"]
 #[allow(dead_code,reason="Same progressive pool retains its Native filesystem transport; browser uses authenticated206 completion")]

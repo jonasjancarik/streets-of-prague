@@ -44,10 +44,10 @@ const haptics=new BrowserHaptics(document.querySelector('#haptics'),{getXRInputS
 document.querySelector('#haptics').addEventListener('click',()=>haptics.setEnabled(!haptics.on));
 const touch=new BrowserTouch(document.querySelector('#touch'),{force:query.has('touch'),allowed:()=>!!game&&!paused&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing&&!stopped&&!xr.active,activate:e=>void audio.activate(e),interact:()=>game.interact(),jump:()=>game.jump(),horn:on=>horn(on),beacon:()=>game.beacon(),view:()=>{viewIndex=(viewIndex+1)%views.length;setView(views[viewIndex]);},pause:()=>{if(game&&!mapShown&&!recovering&&!sourceDraining&&!contextLost&&!xrPreparing)pause(!paused);}});
 const xr=new BrowserXR(document.querySelector('#vr'),{game:()=>game,controls,pollPad,notify,
- hold:()=>{if(settingsShown){game.settings_close();renderSettings(game.settings_state());}xrPreparing=true;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();},
+ hold:()=>{if(settingsShown){game.settings_close();renderSettings(game.settings_state());}xrPreparing=true;cancelAnimationFrame(raf);keys.clear();touch.clear();bus.clear();clearCamera();previous=undefined;audioGate();},
  prepared:()=>{xrPreparing=false;audioGate();},
- visibility:()=>{keys.clear();touch.clear();game.gamepad_suspend();game.pause(paused||xr.session?.visibilityState!=='visible');audioGate();},
- resume:()=>{haptics.stop();xrPreparing=false;keys.clear();touch.clear();previous=undefined;if(!game)return;game.pause(paused);audioGate();if(!stopped&&!contextLost){if(game.graphics_lost())void recover();else raf=requestAnimationFrame(frame);}},advance});
+ visibility:()=>{keys.clear();touch.clear();bus.clear();game.gamepad_suspend();game.pause(paused||xr.session?.visibilityState!=='visible');audioGate();},
+ resume:()=>{haptics.stop();xrPreparing=false;keys.clear();touch.clear();bus.clear();previous=undefined;if(!game)return;game.pause(paused);audioGate();if(!stopped&&!contextLost){if(game.graphics_lost())void recover();else raf=requestAnimationFrame(frame);}},advance});
 if(sourceMaterials){document.querySelector('#vr').disabled=true;document.querySelector('#vr').title='VR is not available in this material preview.';}
 function audioGate(){const visible=xr.active?xr.session?.visibilityState==='visible':!document.hidden;const running=!paused&&!recovering&&!sourceDraining&&!contextLost&&!stopped&&!xrPreparing&&!sourceRestoring&&!sizing&&visible;audio.gate(running);haptics.gate(running);if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing){const s=audio.state();game.audio_state(s.running,s.on,s.door,s.feet,s.output);}}
 // Platform readings Rust applies: the minimap's pixel ratio and the live
@@ -240,7 +240,7 @@ async function importSource(raw){if(help?.shown())help.close();
  if(!sourceWorld){game.import_source(raw);return;}
  if(recovering||sourceDraining||xrPreparing||contextLost||sourceRestoring||sizing)throw Error('A browser restore is already active');
  game.source_restore_request(raw);arrivalCanceled=false;
- const wasPaused=game.paused(),pausedIntent=paused;sourceRestoring=true;game.pause(true);keys.clear();touch.clear();haptics.stop();audioGate();
+ const wasPaused=game.paused(),pausedIntent=paused;sourceRestoring=true;game.pause(true);keys.clear();touch.clear();bus.clear();haptics.stop();audioGate();
  try{
   const until=performance.now()+90000;
   while(!game.source_restore_ready()){
@@ -262,7 +262,7 @@ async function importSource(raw){if(help?.shown())help.close();
  }
 }
 
-function contextLoss(event){message.classList.remove('toast');event.preventDefault();if(contextLost)return;contextLost=true;contextLosses++;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing)game.pause(true);message.hidden=false;message.textContent='Graphics interrupted. Waiting for the browser to restore them…';document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;}
+function contextLoss(event){message.classList.remove('toast');event.preventDefault();if(contextLost)return;contextLost=true;contextLosses++;cancelAnimationFrame(raf);keys.clear();touch.clear();bus.clear();clearCamera();previous=undefined;audioGate();if(game&&!recovering&&!sourceDraining&&!xrPreparing&&!sizing)game.pause(true);message.hidden=false;message.textContent='Graphics interrupted. Waiting for the browser to restore them…';document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;}
 function contextRestore(){if(!contextLost)return;contextLost=false;contextRestores++;if(game){pendingRecovery=true;if(!recovering&&!sourceDraining&&!sizing){pendingRecovery=false;void recover();}}}
 canvas.addEventListener('webglcontextlost',contextLoss);
 canvas.addEventListener('webglcontextrestored',contextRestore);
@@ -273,7 +273,7 @@ function resize(){const [w,h]=extent();if(sourceMaterials&&game){pendingSize=[w,
 async function resizeMaterials(){
  if(!pendingSize||sizing||recovering||sourceDraining||xrPreparing||contextLost||stopped)return;
  const [w,h]=pendingSize;pendingSize=null;sizingSnapshot=JSON.parse(game.status());
- cancelAnimationFrame(raf);game.pause(true);sizing=true;keys.clear();touch.clear();clearCamera();audioGate();
+ cancelAnimationFrame(raf);game.pause(true);sizing=true;keys.clear();touch.clear();bus.clear();clearCamera();audioGate();
  try{await game.resize_materials(w,h);}
  catch(e){notify(czech()?"Velikost obrazu se nepodařilo změnit. Původní obraz zůstal.":"Could not resize the world. Kept the previous picture.");}
  finally{sizing=false;sizingSnapshot=null;previous=undefined;}
@@ -290,7 +290,7 @@ async function prepareGraphics(kind){
  sizingSnapshot=JSON.parse(game.status());sizingSnapshot.settings=JSON.parse(game.settings_state());
  const cancel=new AbortController(),abort=e=>{if(e.type==='pagehide'||e.key==='Escape'){if(e.type==='keydown'){e.preventDefault();e.stopImmediatePropagation();}cancel.abort();}};
  addEventListener('keydown',abort,true);addEventListener('pagehide',abort);
- sourceDraining=true;cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();
+ sourceDraining=true;cancelAnimationFrame(raf);keys.clear();touch.clear();bus.clear();clearCamera();previous=undefined;audioGate();
  try{
   await acknowledgeSourceJob();
   if(contextLost||stopped||cancel.signal.aborted)throw Error('Graphics changed before shading preparation');
@@ -315,7 +315,7 @@ function save(){if(recovering||sourceDraining||contextLost||xrPreparing||sizing)
 function load(){if(help.shown())help.close();haptics.stop();touch.clear();clearCamera();if(recovering||sourceDraining||contextLost||xrPreparing||sizing)throw Error('Graphics are restoring');if(mapShown)mapAction('close');const slot=localStorage.getItem('rust-browser:last-slot')||'auto';if(sourceWorld)return importSource(game.source_slot_raw(slot)).then(()=>{previous=undefined;notify('Loaded');return slot;});game.load_slot(slot);previous=undefined;notify('Loaded');return slot;}
 document.querySelector('#save').addEventListener('click',()=>{try{save();}catch(e){notify(String(e));}});
 document.querySelector('#load').addEventListener('click',async()=>{try{await load();}catch(e){notify(String(e));}});
-function pause(value){if(xrPreparing||help?.shown()&&!value)return;paused=value;xr.clearInput();touch.paused(value);keys.clear();touch.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing){game.pause(value);if(settingsShown)renderSettings(game.settings_state());}}
+function pause(value){if(xrPreparing||help?.shown()&&!value)return;paused=value;xr.clearInput();touch.paused(value);keys.clear();touch.clear();bus.clear();clearCamera();previous=undefined;audioGate();if(!recovering&&!sourceDraining&&!contextLost&&!xrPreparing&&!sizing){game.pause(value);if(settingsShown)renderSettings(game.settings_state());}}
 // Shared Rust Settings rows: the page only presents them and routes keys.
 let settingsShown=false;
 // The People/Moving cars Other number field is focused (Rust state).
@@ -490,12 +490,12 @@ function pollPad(dt){
  const label=state.using?'Controller: left stick move · RT/LT pedals · X enter/exit · A jump/brake · Y horn · Menu settings · D-pad/A choose · LB/RB settings tabs · B back':'';
  if(label!==padLabel){padLabel=label;document.documentElement.classList.toggle('controller-input',!!label);const hint=document.querySelector('#controller');hint.textContent=label;hint.hidden=!label;}
 }
-function fail(error){message.classList.remove('toast');stopped=true;haptics.gate(false);audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){try{game.pause(true);}catch{/* A fatal Wasm trap can retain its borrow; report the original fault. */}document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
+function fail(error){message.classList.remove('toast');stopped=true;haptics.gate(false);audio.gate(false);cancelAnimationFrame(raf);keys.clear();touch.clear();bus.clear();clearCamera();if(xr.session)void xr.session.end();if(game&&!xrPreparing){try{game.pause(true);}catch{/* A fatal Wasm trap can retain its borrow; report the original fault. */}document.querySelector('#graphics').hidden=false;}message.hidden=false;message.textContent=String(error);console.error(error);}
 async function recover(){
  if(sizing){pendingRecovery=true;return;}
  if(recovering||sourceDraining||contextLost||xrPreparing)return;
  if(xr.active){xr.stop(Error('Graphics restoration requested'));return;}
- cancelAnimationFrame(raf);keys.clear();touch.clear();clearCamera();game.pause(true);sourceDraining=true;audioGate();document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;notify('Restoring graphics…');
+ cancelAnimationFrame(raf);keys.clear();touch.clear();bus.clear();clearCamera();game.pause(true);sourceDraining=true;audioGate();document.querySelector('#save').disabled=true;document.querySelector('#load').disabled=true;notify('Restoring graphics…');
  // A Source result owns its real cold loan through cancellation acknowledgement.
  // Do not hold a mutable WebGame GPU await while waiting for that publisher.
  try{

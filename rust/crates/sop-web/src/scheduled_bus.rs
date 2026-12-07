@@ -6,7 +6,7 @@ use anyhow::{Context,Result,ensure};
 use sop_world::{MapIndex,streaming::{Cache,TemporaryCpu,TemporaryGpu},tile_job::PreparedTile};
 use std::{mem::size_of,sync::Arc};
 pub(crate) struct Prepared{pub models:Arc<sop_world::models::bus_service::PreparedBuses>,pub service:Arc<sop_world::bus_service::Prepared>,_models:Arc<crate::van::BusFamily>}
-impl Prepared{pub fn has_credit(&self)->bool{Arc::ptr_eq(&self.models,&self._models.shared_models())&&self._models.retained_bytes()>=self.models.retained_bytes()+size_of::<Self>()}pub fn retained_bytes(&self)->Result<usize>{Ok(size_of::<Self>()+self.service.retained_bytes()?)}}
+impl Prepared{pub fn has_credit(&self)->bool{Arc::ptr_eq(&self.models,&self._models.shared_models())&&self._models.retained_bytes()>=self.models.retained_bytes()+sop_render::bus_service::PICTURE_CPU_BYTES+size_of::<crate::van::BusFamily>()+size_of::<Self>()+4*size_of::<usize>()}pub fn retained_bytes(&self)->Result<usize>{Ok(size_of::<Self>()+self.service.retained_bytes()? )}}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]pub(crate) enum Purpose{Service,Bank,Caption,Image,Picture}
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]pub(crate) struct Key{pub epoch:u64,pub serial:u64,pub purpose:Purpose}
 pub(crate) struct PictureCredit{pub cpu:TemporaryCpu,pub gpu:TemporaryGpu}
@@ -26,7 +26,7 @@ impl Work{
    Self::Service(work)=>Ok(Finished::Service(work.run(data,signal,index,cancel).await?)),
    Self::Bank{service}=>Ok(Finished::Bank(assets::BankPayload::prepare(&service,signal,available,cancel).await?)),
    Self::Caption(work)=>{if cancel(){work.cancel_flag().store(true,std::sync::atomic::Ordering::Release);}Ok(Finished::Caption(work.run()))},
-   Self::Image(work)=>{let response=match work.range(){Ok((_,offset,bytes,total))=>crate::browser::FetchAssets("/rust-stop-bank".into()).read_range("stop-images-v2.bin",offset,bytes,total,signal).await,Err(error)=>Err(error)};Ok(Finished::Image(work.complete_range(response)))},
+   Self::Image(work)=>{let response=if cancel(){Err(anyhow::anyhow!("Source stop image cancelled"))}else{match work.range(){Ok((_,offset,bytes,total))=>crate::browser::FetchAssets("/rust-stop-bank".into()).read_range("stop-images-v2.bin",offset,bytes,total,signal).await,Err(error)=>Err(error)}};Ok(Finished::Image(work.complete_range(response)))},
    Self::Picture{request,upload,retained}=>{let ready=(*request).run().await?;let upload=upload.retained_stops(&ready)?;Ok(Finished::Picture{ready:Box::new(ready),upload,retained})},
   }
  }
@@ -43,6 +43,7 @@ pub(crate) struct State{
  pub pid:sop_core::money::PidRide,pub permit:Option<crate::native_police::inspector::NoTicketPermit>,
  pub ride_at:Option<bool>,pub ticket_was:bool,pub wait_scale:f64,
  pub rows:[String;12],pub landing_wait:Option<[f64;2]>,pub waiting_send:bool,
+ pub follow:crate::native_follow::NativeFollow,
  _memory:sop_core::network::GraphMemory,_stops:TemporaryCpu,
 }
 impl State{
@@ -55,7 +56,8 @@ impl State{
   let pool=match pool{Some(pool)=>pool,None=>crate::native_bus_captions::Pool::with_budget(&prepared.models,graph.budget())?};
 
   let owner=crate::native_buses::State::new_with_shared_pool(prepared,epoch.try_into()?,graph,cache,row_credit,pool)?;
-  Ok(Box::new(Self{owner,stops:crate::native_departures::Prepared{stops},placement:Default::default(),signs:None,pid:Default::default(),permit:None,ride_at:None,ticket_was:false,wait_scale:1.,rows:std::array::from_fn(|_|String::with_capacity(256)),landing_wait:None,waiting_send:false,_memory:headers,_stops:memory}))
+  let follow=crate::native_follow::NativeFollow::new(epoch).map_err(|e|anyhow::anyhow!("same scheduled Bus camera scope: {e:?}"))?;
+  Ok(Box::new(Self{owner,stops:crate::native_departures::Prepared{stops},placement:Default::default(),signs:None,pid:Default::default(),permit:None,ride_at:None,ticket_was:false,wait_scale:1.,rows:std::array::from_fn(|_|String::with_capacity(256)),landing_wait:None,waiting_send:false,follow,_memory:headers,_stops:memory}))
  }
  #[allow(clippy::too_many_arguments,reason="Exact initial Source frame, same borrowed graph/support/renderer and retained RNG" )]
  pub fn initial(&mut self,traffic:&mut crate::native_traffic::NativeTraffic,nav:&mut crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,world:&impl sop_core::play::Ground,r:&sop_render::Renderer,at:[f64;2],camera:sop_core::Camera,radius:f64,random:&mut dyn FnMut()->f64)->Result<bool>{

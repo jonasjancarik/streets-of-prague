@@ -105,7 +105,11 @@ impl SourceJob {
         let held = permit.bytes();
         let result = async {
             let actual_print=matches!(&work,Work::Metro(w) if matches!(&**w,crate::metro::Work::Print(_)));
-            ensure!(actual_print||!cancelled(), "Source job cancelled");
+            // These existing linear slot workers must return their typed ACK
+            // even when cancelled before the first poll. No IO/allocation is
+            // started by their cancelled arms; the surviving pool can retry.
+            let bus_ack=matches!(&work,Work::Bus(w) if matches!(&**w,crate::scheduled_bus::Work::Caption(_)|crate::scheduled_bus::Work::Image(_)));
+            ensure!(actual_print||bus_ack||!cancelled(), "Source job cancelled");
             match work {
                 Work::Bus(work)=>Ok(Finished::Bus((*work).run(&data.base,data.signal.as_ref(),&index,held,&cancelled).await?)),
                 Work::Metro(work)=>Ok(Finished::Metro((*work).run(&data.base,data.signal.as_ref(),&index,held,&cancelled).await?)),

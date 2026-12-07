@@ -125,7 +125,6 @@ pub struct Cache<T> {
 }
 /// A bounded worker pin/staging reservation. It remains charged even when the
 /// originating tile retires, and releases on worker/event cancellation as well.
-
 #[repr(transparent)]
 pub struct TemporaryCpu{sop:sop_core::cpu_lease::CpuLease}
 impl TemporaryCpu{

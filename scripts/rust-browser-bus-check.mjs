@@ -9,6 +9,7 @@ export function passenger(x,id){
  const r=x.b.runtime,a=r.actors.find(a=>same(a.id,id));
  assert(x.b.active&&same(r.vehicle,id)&&a?.hired,'same actual scheduled passenger/Traffic lease');
  assert(!x.s.game.driving&&!x.s.game.boarding.play);
+ if(x.s.first_person)assert(!x.s.first_person.gait_active,'a seated passenger cannot emit walking gait contacts');
  assert(Math.hypot(x.s.game.walker.x-a.x,x.s.game.walker.y-a.y)<1e-6,'seat follows actual sole-step readback');
  const physics=x.s.streaming.physics;
  scheduledBusR2({...x.s,physics:{...physics,r2_requested:true},pause_menu:{scene_epoch:physics.epoch},buses:{requested:true,ready:true,active:true,profile:'native_known_actual_complete_bus_feed',runtime:r}},id);
@@ -35,7 +36,11 @@ export async function observeBus(page,out,record,{backend}){
   else{await step(6,{brake:true});wait+=6;}
  }
  assert(actor?.route===SOURCE_STOP.route,'real176 never became boardable');const id=actor.id,money=x.s.progress.money,epoch=x.s.streaming.physics.epoch;
- await page.keyboard.press('KeyE');await step(1);passenger(x,id);
+ for(let n=0;n<240&&!x.b.active;n++){
+  if(same(x.b.boardable,id))await page.keyboard.press('KeyE');
+  await step(1);await page.waitForTimeout(30);
+ }
+ passenger(x,id);
  await page.keyboard.press('Digit2');x=await read(page);assert.equal(x.s.progress.money,money-46,'actual shared PID fare');
  const raw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000600',1700000000600));assert.equal(JSON.parse(raw).car,null,'Source passenger save is ordinary on-foot, no invented transit schema');
  await page.evaluate(()=>__rust.pause(true));const held=await read(page),draws=await page.evaluate(()=>__rust.randomDraws());
