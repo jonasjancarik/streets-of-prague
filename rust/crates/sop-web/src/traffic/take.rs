@@ -42,6 +42,12 @@ impl City {
             }
             return owner.interact(game, world, roads, r);
         }
+        // The on-foot selector deliberately returns None while seated or in
+        // GetIn. Original has no City lease, so its exit/cancel must reach the
+        // same Core cabin authority before that selector (as Native does).
+        if owner.player.original_present() && (game.driving || game.boarding.active()) {
+            return Ok(game.interact(world));
+        }
         let bags=if self.carried.carried().is_some(){&[][..]}else{self.contacts.bags()};
         let police=self.wanted.police().context("same ready Police E provider")?;
         let choice=owner.player.interaction_choice_with_external(game,&owner.motion,&self.runtime.traffic,world,bags,&self.carried,police.owner.cars().iter().map(|c|&c.vehicle)).map_err(|e|anyhow::anyhow!("actual Source E selection: {e:?}"))?;

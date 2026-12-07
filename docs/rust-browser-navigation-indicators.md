@@ -425,3 +425,27 @@ automated check.
   observer (Source-save arrival is slow; the existing `--source-saves` check
   remains separate).
 - The pedestrian-Eye view of a signalling car still needs human review.
+
+## Original-cabin E dispatch
+
+The R170 ordinary navigation run reached a real driving route, map pause and
+GPU recovery, then E failed to leave the Original. Its full Source player had
+no City lease, so browser City::interact fell through to the on-foot selector.
+That selector deliberately returns no selection while driving or boarding;
+Core's cabin action was never reached. This is separate from the genuine
+speed/door/ground admission rules.
+
+The browser now dispatches a present Original's seated/boarding E command to
+that same CoreGame.interact after the existing Scene-credit, unconsumed-prefix
+and City-controlled dispatch guards. Owned cars/cycles retain their existing
+branch; on-foot selection and Original ingress remain unchanged. No new body,
+clock, boarding path, resource or save field is introduced. The existing Core
+play case checks ordinary entry cancellation, complete timed entry/exit and
+rejection above the genuine Source exit speed. The existing navigation observer
+retains its real E exit/re-entry assertion; device acceptance is still required.
+The observer's recovery checkpoint intentionally applies throttle. Before its
+safe-door E check it now brakes normally below0.25m/s and waits for actual
+Scene credit, unheld Source and consumed contact readiness, with a bounded
+wall deadline. It records that real state immediately before E. No velocity,
+pose, actor, clock or door proof is injected; the original exit/re-entry
+assertions and Source's2.5m/s admission remain unchanged.

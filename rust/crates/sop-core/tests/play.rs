@@ -12,6 +12,20 @@ impl Ground for Street {
     }
 }
 #[test]
+fn original_cabin_ordinary_entry_cancel_and_exit_keep_core_admission(){
+    let mut game=Game::default();game.car=Car::new(0.,0.,0.);
+    game.walker.x = -2.;game.walker.y = -2.;
+    assert!(game.interact(&Street));assert!(game.boarding.walking());
+    assert!(game.interact(&Street));assert!(!game.boarding.active()&&!game.driving);
+    assert!(game.interact(&Street));
+    for _ in 0..300{game.tick(&Street,Controls::default(),1./60.);if game.driving&&!game.boarding.active(){break;}}
+    assert!(game.driving&&!game.boarding.active());
+    game.car.vx=3.;assert!(!game.interact(&Street),"dispatch cannot bypass genuine Source exit speed");
+    game.car.vx=0.;assert!(game.interact(&Street));assert!(game.boarding.active());
+    for _ in 0..300{game.tick(&Street,Controls::default(),1./60.);if !game.driving&&!game.boarding.active(){break;}}
+    assert!(!game.driving&&!game.boarding.active());
+}
+#[test]
 fn wall_collision_braking_and_safe_exit() {
     let mut g = Game::default();
     g.car = Car::new(0., 0., 0.);

@@ -382,6 +382,15 @@ export async function observeNavigation(page,out,record){
  report.recovery={generation:s.graphics.generation,uploads:s.directions.uploads};
 
  // Exit and re-enter with E: no car, no indicator; the card asks for a car.
+ // The recovery checkpoint deliberately drove. Stop through ordinary controls
+ // and await the real Source mutation boundary before asking for a safe door.
+ const exitReady=s=>Math.hypot(s.game.car.vx,s.game.car.vy)<.25&&s.streaming.physics?.worker_credit_ready!==false&&!s.streaming.physics?.r2?.pending_contacts&&!s.streaming.traffic?.held&&!s.streaming.traffic?.runtime?.pending;
+ const exitUntil=Date.now()+90000;
+ while(!exitReady(s)){
+  assert(Date.now()<exitUntil,'ordinary brake/Source admission before E: '+JSON.stringify({speed:Math.hypot(s.game.car.vx,s.game.car.vy),credit:s.streaming.physics?.worker_credit_ready,held:s.streaming.traffic?.held,pending:s.streaming.physics?.r2?.pending_contacts}));
+  s=await step(12,{throttle:0,run:false,handbrake:true});
+ }
+ record('navigation-before-Original-exit',s);
  await page.keyboard.press('KeyE');s=await step(180);
  assert(!s.game.driving);assert.equal(s.directions.indicators.owner,null,'exit resets the phase owner');
  assert(!s.directions.indicators.frame?.published,'no glow on foot');
