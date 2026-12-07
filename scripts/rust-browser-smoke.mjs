@@ -17,6 +17,7 @@ import {observeTraffic,observePolice,observeFatalRecovery,preflightPeople,approa
 import {mist,spray,observeWetSpray,umbrellas,observeSourceWorld,preparePrecipitation,observePrecipitation} from './rust-browser-source-world-check.mjs';
 import {installXRProbe,observeXR} from './rust-browser-xr-check.mjs';
 import {observeNavigation} from './rust-browser-navigation-check.mjs';
+import {radioFailureBaseline,radioFailureObserved} from './rust-browser-radio-receipt.mjs';
 const root=resolve(import.meta.dirname,'..'),args=process.argv.slice(2);
 const helpLanguage=args.find(a=>a.startsWith('--lang='))?.slice(7);assert(!helpLanguage||['en','cs'].includes(helpLanguage),'--lang=en or cs');
 assert(args.every(a=>a==='--fatal-check'||a==='--metro'||a==='--metro-inspector'||a==='--help-check'||a.startsWith('--lang=')||a==='--loose-life-check'||a==='--traffic'||a==='--navigation'||a==='--police'||a==='--spray'||a==='--precipitation'||a==='--owned-van'||a==='--rapier'||a==='--detailed'||a==='--materials'||a==='--source-world'||a==='--xr'||a==='--webgl2'||a==='--source-saves'||a==='--recovery'||a==='--audio'||a==='--radio'||a==='--context-loss'||a==='--gamepad'||a==='--touch'||a==='--zoom'||a==='--haptics'||a==='--settings'||a==='--sharpness'||a==='--textures'||a==='--population'||/^--(?:assets|port|owned|mist|area|start)=.+$/.test(a)));
@@ -391,8 +392,10 @@ async function observeRadio(page,record){
  v=await until(v=>v.r.station_index===1&&v.r.stats.playing>1,'R tuned the next station');assert.equal(v.m,STATIONS[1].name);
  const closed=v.p.stats.closed;
  // A failing endpoint: the Source banner, once, and no resurrection.
- await page.evaluate(()=>__rust.radio.command('pick',2));
- v=await until(v=>v.r.stats.fails>0&&v.p.stats.fails>0,'404 station failure');assert(v.m.includes(STATIONS[2].name));
+ const failureBefore=await rs();
+ const failedPick=await page.evaluate(()=>__rust.radio.command('pick',2));assert(failedPick.applied&&failedPick.index===2);
+ const failureReceipt=radioFailureBaseline(failureBefore,await rs(),2);
+ v=await until(v=>radioFailureObserved(v,failureReceipt),'current owned 404 station failure');assert(v.m.includes(STATIONS[2].name));
  const stale=v.r.stats.stale_media;
  // Settings > Sound > Car radio is the owner's: off, then on (Source writes `radio`).
  await page.evaluate(()=>__rust.settings.open());await page.evaluate(()=>__rust.settings.page('sound'));
