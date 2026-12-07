@@ -132,12 +132,34 @@ pub fn find_way(
     goal: Point,
     limits: SearchLimits,
 ) -> Result<Option<DriveWay>, NetworkError> {
+    find_way_owned(g, near, from, goal, limits, false)
+}
+/// Same Source UI search with incremental owned-byte admission. The provider
+/// prepays its returned reference Vec before cloning. Search/layout/output
+/// storage is funded here before growth; choices and semantic limits are shared.
+pub fn find_way_actual(
+    g: &DriveGraph,
+    near: &mut impl FnMut(Point, f64) -> Vec<Arc<DriveEdge>>,
+    from: Driver,
+    goal: Point,
+    limits: SearchLimits,
+) -> Result<Option<DriveWay>, NetworkError> {
+    find_way_owned(g, near, from, goal, limits, true)
+}
+fn find_way_owned(
+    g: &DriveGraph,
+    near: &mut impl FnMut(Point, f64) -> Vec<Arc<DriveEdge>>,
+    from: Driver,
+    goal: Point,
+    limits: SearchLimits,
+    actual: bool,
+) -> Result<Option<DriveWay>, NetworkError> {
     finite_point([from.x, from.y])?;
     finite_point(goal)?;
     if !from.h.is_finite() {
         return Err(NetworkError::Invalid("driving heading"));
     }
-    let mut scratch = Scratch::new(g.budget(), limits)?;
+    let mut scratch = if actual { Scratch::new_actual(g.budget(), limits)? } else { Scratch::new(g.budget(), limits)? };
     let starts = near([from.x, from.y], 30.);
     if starts.len() > g.budget().limits().candidates {
         return Err(NetworkError::Limit("route start candidates"));
@@ -267,7 +289,7 @@ pub fn find_way(
                 }
             }
         }
-        let chain = |n: &Arc<str>| -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
+        let mut chain = |n: &Arc<str>| -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
             let mut out = vec![];
             let mut k = n.clone();
             while k.as_ref() != start.raw().v {
@@ -280,21 +302,26 @@ pub fn find_way(
                 if out.len() + 1 >= limits.route_plan {
                     return Err(NetworkError::Limit("route chain"));
                 }
-                k = nodes
-                    .get_key_value(e.raw().u.as_str())
-                    .map_or_else(|| Arc::from(e.raw().u.as_str()), |(k, _)| k.clone());
+                k = if let Some((k, _)) = nodes.get_key_value(e.raw().u.as_str()) { k.clone() } else {
+                    if actual { scratch.stage(e.raw().u.len()+2*std::mem::size_of::<usize>())?; }
+                    Arc::from(e.raw().u.as_str())
+                };
+                if actual { scratch.stage(4*std::mem::size_of::<Arc<DriveEdge>>())?; }
                 out.push(e);
             }
             out.reverse();
+            if actual { scratch.stage(4*std::mem::size_of::<Arc<DriveEdge>>())?; }
             out.insert(0, start.clone());
             Ok(out)
         };
         if let Some(best) = best {
             let edges = if let Some(n) = best.node {
                 let mut edges = chain(&n)?;
+                if actual { scratch.stage(4*std::mem::size_of::<Arc<DriveEdge>>())?; }
                 edges.push(best.edge);
                 edges
             } else {
+                if actual { scratch.stage(4*std::mem::size_of::<Arc<DriveEdge>>())?; }
                 vec![start.clone()]
             };
             (edges, start_hit.s, best.s, true)
@@ -304,7 +331,15 @@ pub fn find_way(
             (edges, start_hit.s, end, false)
         }
     };
-    let (line, levels, turns) = lay(g, &edges, s0, s1, limits)?;
+    let (line, levels, turns) = lay(g, &edges, s0, s1, limits, &mut scratch)?;
+    if actual {
+        let bytes = std::mem::size_of::<DriveWay>() + line.retained_bytes()
+            + levels.capacity()*std::mem::size_of::<i32>()
+            + edges.capacity()*std::mem::size_of::<Arc<DriveEdge>>()
+            + turns.capacity()*std::mem::size_of::<Turn>()
+            + turns.iter().map(|t|t.onto.as_ref().map_or(0,String::capacity)).sum::<usize>();
+        scratch.validate_output(&line, &turns, edges.len(), bytes)?;
+    }
     let allocation = scratch.finish(&line, &turns, edges.len())?;
     Ok(Some(DriveWay {
         edges,
@@ -321,6 +356,7 @@ fn put(
     p: Point,
     level: i32,
     max: usize,
+    scratch: &mut Scratch,
 ) -> Result<(), NetworkError> {
     if pts
         .last()
@@ -328,6 +364,7 @@ fn put(
     {
         return Ok(());
     }
+    if scratch.actual.is_some() { scratch.output(pts.len()+1)?; }
     push_point(pts, p, max)?;
     levels.push(level);
     Ok(())
@@ -338,6 +375,7 @@ fn lay(
     s0: f64,
     s1: f64,
     limits: SearchLimits,
+    scratch: &mut Scratch,
 ) -> Result<(Polyline, Vec<i32>, Vec<Turn>), NetworkError> {
     let mut pts = vec![];
     let mut levels = vec![];
@@ -359,6 +397,7 @@ fn lay(
             [a.x, a.y],
             level_on_lane(e, from).unwrap_or(0),
             limits.line_points,
+            scratch,
         )?;
         for (k, point) in p.pts().iter().enumerate() {
             if p.cum()[k] > from && p.cum()[k] < to {
@@ -368,6 +407,7 @@ fn lay(
                     *point,
                     level_on_lane(e, p.cum()[k]).unwrap_or(0),
                     limits.line_points,
+                    scratch,
                 )?;
             }
         }
@@ -378,8 +418,14 @@ fn lay(
             [b.x, b.y],
             level_on_lane(e, to).unwrap_or(0),
             limits.line_points,
+            scratch,
         )?;
         if let Some(f) = next {
+            if scratch.actual.is_some() {
+                scratch.stage(4*std::mem::size_of::<usize>())?;
+                // junction_curve always constructs exactly nine actual samples.
+                scratch.slice(9)?;
+            }
             joins.push(pts.len() - 1);
             for point in junction_curve(b, f.path().at(trim))?.pts() {
                 put(
@@ -388,6 +434,7 @@ fn lay(
                     *point,
                     level_on_lane(e, to).unwrap_or(0),
                     limits.line_points,
+                    scratch,
                 )?;
             }
             from = trim;
@@ -402,6 +449,7 @@ fn lay(
             [q[0] + 0.01, q[1]],
             level,
             limits.line_points,
+            scratch,
         )?;
     }
     let line = Polyline::new(pts)?;
@@ -427,6 +475,9 @@ fn lay(
             .checked_add(onto.map_or(0, |s| s.len()))
             .filter(|n| *n <= limits.bytes)
             .ok_or(NetworkError::Limit("driving turn text"))?;
+        if scratch.actual.is_some() {
+            scratch.stage(4*std::mem::size_of::<Turn>()+2*onto.map_or(0,String::len))?;
+        }
         turns.push(Turn {
             at,
             kind,

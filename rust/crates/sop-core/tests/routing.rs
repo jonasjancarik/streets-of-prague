@@ -144,6 +144,12 @@ fn actual_source_directions_route_cursors_and_resumable_walks() {
                 &format!("{} drive{i}", d.name),
             );
             assert_eq!(n.get(), c["near"].as_array().unwrap().len());
+            n.set(0);
+            let actual_way=find_way_actual(&g,&mut|p,r|driving(&g,&c["near"],&n,p,r),from,
+                [c["goal"]["x"].as_f64().unwrap(),c["goal"]["y"].as_f64().unwrap()],SearchLimits::default()).unwrap();
+            let actual_owned=actual_way.as_ref().map(|w|json!({"edges":w.edges().iter().map(|e|e.serial()).collect::<Vec<_>>(),"line":w.line(),"levels":w.levels(),"turns":w.turns(),"reached":w.reached()}));
+            compare(&json!(actual_owned),&json!(actual),&format!("{} actual-owned drive{i}",d.name));
+            assert_eq!(n.get(), c["near"].as_array().unwrap().len());
         }
         for (i, c) in d.walking.iter().enumerate() {
             let mut g = WalkGraph::default();
@@ -642,4 +648,74 @@ fn route_plans_retained_twins_and_zero_length_cycles_have_explicit_lifecycle_gat
         Err(NetworkError::Limit("route transitions"))
     ));
     assert!(route.legs().len() <= 9);
+}
+// Real R167 Drive here request; optional local data, no network or new corpus.
+#[test]
+#[ignore="requires actual Ujezd map via SOP_POLICE_ROUTE_DATA"]
+fn actual_ujezd_source_directions_fit_captured_browser_headroom(){
+    let path=std::env::var("SOP_POLICE_ROUTE_DATA").expect("actual Ujezd data path");
+    let path=std::path::Path::new(&path);
+    let index:Value=serde_json::from_slice(&std::fs::read(path.join("index.json")).unwrap()).unwrap();
+    let budget=GraphBudget::new(GraphLimits{bytes:32*1024*1024,..Default::default()});
+    let mut drive=DriveGraph::with_budget(budget.clone());let mut walk=WalkGraph::with_budget(budget.clone());
+    let mut rows=Vec::new();
+    for t in index["tiles"].as_array().unwrap(){
+        let ij=[t[0].as_i64().unwrap() as i32,t[1].as_i64().unwrap() as i32];
+        let json:Value=serde_json::from_slice(&std::fs::read(path.join(format!("tiles/{}_{}.json",ij[0],ij[1]))).unwrap()).unwrap();
+        rows.push((ij,drive.add_batch(serde_json::from_value(json["drive"].clone()).unwrap()).unwrap(),walk.add_batch(serde_json::from_value(json["walk"].clone()).unwrap()).unwrap()));
+    }
+    assert_eq!((drive.edges().len(),walk.edges().len()),(352,1873));
+    // Original map edge polylines retain14330 points. The captured14950
+    // is the shared total including other live routing owners; their bytes
+    // remain represented by the exact remaining-credit pressure below.
+    assert_eq!(budget.usage().points,14330);assert_eq!(budget.usage().references,2468);
+    let origin=[index["origin"][0].as_f64().unwrap(),index["origin"][1].as_f64().unwrap()];
+    let size=index["tile"].as_f64().unwrap();
+    let from=Driver{x:-4.364189100183233,y:-185.33939892836185,h:-1.5346903829135798};
+    let goal=[-67.22220343600755,130.31715132327764];
+    let limits=SearchLimits{nodes:8192,heap_entries:16384,bytes:4*1024*1024,line_points:8192,route_plan:1024,route_transitions:4096};
+    let baseline=budget.usage().bytes;
+    // Same typed caller allowance as NearbyTiles(4096), plus the two callback
+    // loan headers. Actual reference payload is separately paid before clone.
+    let workspace=4096*std::mem::size_of::<(f64,[i32;2])>()+std::mem::size_of::<Vec<(f64,[i32;2])>>()+std::mem::size_of::<usize>()+std::mem::size_of::<[Option<GraphMemory>;2]>();
+    let query=|room:usize,actual:bool|{
+        let pressure=budget.reserve_memory(budget.limits().bytes-baseline-room).unwrap();
+        let workspace=budget.reserve_memory(workspace)?;
+        let mut loans:[Option<GraphMemory>;2]=[None,None];let mut call=0;
+        let mut provider_error=None;
+        let mut near=|p:Point,r:f64|{
+            let lo=[((p[0]-r+origin[0])/size).floor() as i32,((p[1]-r+origin[1])/size).floor() as i32];
+            let hi=[((p[0]+r+origin[0])/size).floor() as i32,((p[1]+r+origin[1])/size).floor() as i32];
+            let mut selected=rows.iter().filter_map(|(ij,d,_)|{
+                let dist=(((f64::from(ij[0])+0.5)*size-origin[0]-p[0]).hypot((f64::from(ij[1])+0.5)*size-origin[1]-p[1])-size*0.71).max(0.);
+                (ij[0]>=lo[0]&&ij[0]<=hi[0]&&ij[1]>=lo[1]&&ij[1]<=hi[1]&&dist<=r).then_some((dist,*ij,d))
+            }).collect::<Vec<_>>();
+            selected.sort_unstable_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let n=selected.iter().map(|(_,_,d)|d.edges().len()).sum::<usize>();
+            let memory=match budget.reserve_memory(n*std::mem::size_of::<Arc<DriveEdge>>()+std::mem::size_of::<Vec<Arc<DriveEdge>>>()) {Ok(p)=>p,Err(e)=>{provider_error=Some(e);return Vec::new();}};
+            loans[call]=Some(memory);call+=1;
+            { let mut out=Vec::with_capacity(n);out.extend(selected.into_iter().flat_map(|(_,_,d)|d.edges().iter().cloned()));assert_eq!(out.capacity(),n);out }
+        };
+        let result=if actual{find_way_actual(&drive,&mut near,from,goal,limits)}else{find_way(&drive,&mut near,from,goal,limits)};
+        drop(loans);drop(workspace);drop(pressure);
+        if let Some(e)=provider_error{return Err(e);}
+        result
+    };
+    assert!(matches!(query(408_131,false),Err(NetworkError::Limit("retained graph budget"))));
+    assert_eq!(budget.usage().bytes,baseline);
+    let signature=|way:&DriveWay|json!({"edges":way.edges().iter().map(|e|e.serial()).collect::<Vec<_>>(),"line":way.line(),"levels":way.levels(),"turns":way.turns(),"reached":way.reached()});
+    let historical=query(16*1024*1024,false).unwrap().unwrap();let expected=signature(&historical);drop(historical);
+    let way=query(408_131,true).unwrap().unwrap();assert!(way.reached());assert_eq!(signature(&way),expected);
+    let retained=budget.usage().bytes-baseline;
+    // Replanning keeps the real accepted output alive while the candidate is
+    // built; a refused candidate must not change or refund the accepted Way.
+    let candidate=query(408_131,true).unwrap().unwrap();assert_eq!(signature(&candidate),expected);
+    drop(candidate);assert_eq!(budget.usage().bytes,baseline+retained);
+    assert!(matches!(query(retained+workspace+4096+128,true),Err(NetworkError::Limit(_))));
+    assert_eq!(signature(&way),expected);assert_eq!(budget.usage().bytes,baseline+retained);
+    drop(way);assert_eq!(budget.usage().bytes,baseline);
+    let mut lo=workspace;let mut hi=408_131;
+    while lo<hi{let mid=lo+(hi-lo)/2;match query(mid,true){Ok(Some(way))=>{assert_eq!(signature(&way),expected);drop(way);hi=mid;},Err(NetworkError::Limit(_))=>lo=mid+1,other=>panic!("unexpected actual query {other:?}")};assert_eq!(budget.usage().bytes,baseline);}
+    println!("actual R167 Ujezd Source UI: complete minimum peak={lo} B, escaping output={retained} B, captured room=408131 B, workspace={workspace} B");
+    assert!(query(lo-1,true).is_err());assert_eq!(budget.usage().bytes,baseline);
 }

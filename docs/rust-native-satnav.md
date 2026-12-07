@@ -106,3 +106,45 @@ evidence, **not neutral Satnav junction acceptance**. The first corrected attemp
 `1796173026707-41328` remains failed because its observer rejected an unrelated
 metadata revision. Script-only corrections retain explicit edge identity and
 actual consumer checks; the executable was not rebuilt for these repeats.
+
+## Shared Source UI driving credit
+
+The ordinary Native and browser Drive here request now uses the same Core
+`find_way_actual` implementation. It preserves `find_way`'s search order,
+nearest/tie decisions, semantic limits and final geometry; historical callers
+keep their original maximum constructor. The Source UI's 4MiB work ceiling had
+reserved10,490,368B before its first nearby callback, even for a short route.
+That cannot start with the captured browser's408,131B free Graph credit.
+
+The shared adapter prepays the existing4096-entry NearbyTiles workspace and
+both exact callback reference Vecs before allocation/clone on the SAME graph.
+Core's existing actual Scratch owns node/name/heap growth, target staging,
+chain capacity, the genuine nine-point junction temporary, points/levels,
+joins and named turns before growth. It validates real surviving capacities
+before transferring its allocation into the same DriveWay. Refusal drops the
+candidate and its buffers before their credits; an accepted old Way stays
+alive during replan. No graph, route, goal, actor, save or RNG rule is replaced.
+
+The existing Core routing case uses the actual25-tile Ujezd data, captured
+car[-4.364189100183233,-185.33939892836185,-1.5346903829135798] and Všehrdova
+pin[-67.22220343600755,130.31715132327764]. On64-bit Native it measures168,688B
+minimum complete peak (including65,648B caller workspace),18,223B escaping
+output (186,911B accepted-current plus complete candidate peak), exact
+historical route parity, old+candidate coexistence and complete
+refusal/drop refunds under408,131B remaining credit. The map itself supplies
+2225edges/14330polyline points/2468references; the captured14950point shared
+total also contains other retained routing owners, whose complete byte cost
+is preserved by the pressure loan. This CPU input qualification is not an
+actual browser, device, memory-footprint or performance claim. The earlier
+fixture-count failure remains recorded. Walking search retains its existing
+separate path and is not qualified by this driving correction.
+
+Focused local commands (existing toolchain/locked offline presentation slot):
+
+    cargo test -p sop-core --test routing actual_ujezd_source_directions_fit_captured_browser_headroom -- --ignored --exact --nocapture
+    cargo test -p sop-core --test routing actual_source_directions_route_cursors_and_resumable_walks -- --exact
+
+The first command requires `SOP_POLICE_ROUTE_DATA` pointing at the genuine
+`public/data/ujezd_now`. Root's existing browser navigation full-profile route
+must next get beyond Drive here planning into a real ribbon/turn/line; ordinary
+Native Satnav uses the same adapter. No new observer or replay corpus is added.

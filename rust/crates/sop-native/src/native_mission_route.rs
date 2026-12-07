@@ -5,8 +5,8 @@ use serde::{
     ser::{SerializeSeq, SerializeStruct},
 };
 use sop_core::{
-    network::{DriveEdge, NetworkError, Point},
-    routing::{DriveWay, Driver, SearchLimits, find_way},
+    network::{DriveEdge, GraphMemory, NetworkError, Point},
+    routing::{DriveWay, Driver, SearchLimits, find_way_actual},
 };
 use sop_world::streaming::{Coverage, NearbyTiles, TileId};
 use std::{io, sync::Arc};
@@ -138,6 +138,7 @@ fn candidates(
     radius: f64,
     tiles: &mut NearbyTiles,
     revision: u64,
+    loan: &mut Option<GraphMemory>,
 ) -> Result<Vec<Arc<DriveEdge>>, Reply> {
     if radius != 30. && radius != 200. {
         return Err(error(
@@ -160,6 +161,10 @@ fn candidates(
             NetworkError::Limit("directions candidate references"),
         ));
     }
+    let bytes = count.checked_mul(std::mem::size_of::<Arc<DriveEdge>>())
+        .and_then(|b|b.checked_add(std::mem::size_of::<Vec<Arc<DriveEdge>>>()))
+        .ok_or_else(||error(revision,NetworkError::Limit("directions candidate invoice")))?;
+    let allocation = navigation.drive.budget().reserve_memory(bytes).map_err(|e|error(revision,e))?;
     let mut edges = Vec::new();
     edges.try_reserve_exact(count).map_err(|_| {
         error(
@@ -167,7 +172,9 @@ fn candidates(
             NetworkError::Limit("directions candidate allocation"),
         )
     })?;
+    if edges.capacity()!=count { return Err(error(revision,NetworkError::Limit("directions candidate capacity"))); }
     edges.extend(near.drive_shared().cloned());
+    *loan=Some(allocation);
     Ok(edges)
 }
 #[expect(
@@ -252,15 +259,27 @@ pub fn query(navigation: &Navigation, coverage: &Coverage, from: Driver, goal: P
             return Reply::Outside { revision, point };
         }
     }
+    let workspace = NearbyTiles::retained_bytes_bound(4096).expect("fixed directions tile cap")
+        + std::mem::size_of::<[Option<GraphMemory>;2]>();
+    let _workspace = match navigation.drive.budget().reserve_memory(workspace) {
+        Ok(loan)=>loan,Err(e)=>return error(revision,e),
+    };
+    let mut loans:[Option<GraphMemory>;2]=[None,None];
     let mut tiles = NearbyTiles::new(4096).expect("fixed directions tile cap");
+    let mut call=0;
     let mut provider_error = None;
-    let result = find_way(
+    let result = find_way_actual(
         &navigation.drive,
         &mut |point, radius| {
             if provider_error.is_some() {
                 return Vec::new();
             }
-            match candidates(navigation, coverage, point, radius, &mut tiles, revision) {
+            let Some(loan)=loans.get_mut(call) else {
+                provider_error=Some(error(revision,NetworkError::Invalid("directions provider call order")));
+                return Vec::new();
+            };
+            call+=1;
+            match candidates(navigation, coverage, point, radius, &mut tiles, revision, loan) {
                 Ok(edges) => edges,
                 Err(error) => {
                     provider_error = Some(error);
@@ -322,6 +341,7 @@ pub fn query(navigation: &Navigation, coverage: &Coverage, from: Driver, goal: P
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sop_core::routing::find_way;
     #[test]
     fn actual_police_metadata_worker_leaves_room_for_real_directions_under_same_global_cap() {
         crate::navigation::tests::police_metadata_worker_directions_check(
