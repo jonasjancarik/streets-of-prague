@@ -152,6 +152,8 @@ impl App {
         serde_json::json!({"source_samples":self.graphics_settings.inputs().samples,
             "physical_samples":gpu.and_then(|g|g.renderer.antialiasing_samples()),"live_ready":self.antialiasing_edit_available(),
             "cold_recipe_cpu_bytes":sop_render::antialiasing::COLD_RECIPE_CPU_BYTES,
+            "installed_heap_recipe_slots":gpu.map(|g|g.renderer.antialiasing_heap_recipe_slots()),
+            "funded_heap_recipe_slots":sop_render::antialiasing::HEAP_PIPELINE_SLOTS,
             "unacknowledged_auxiliary_credit":gpu.and_then(|g|g.aa_failed_credit.as_ref()).map(Credit::bytes),
             "unacknowledged_candidate":gpu.is_some_and(|g|g.aa_failed_credit.is_some()),"browser_live_supported":false})
     }

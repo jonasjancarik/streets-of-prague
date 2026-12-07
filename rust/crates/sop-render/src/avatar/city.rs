@@ -31,6 +31,11 @@ mod civilian_donors;
 pub use civilian_donors::{DonorInstance,donor_cpu_bytes,DONORS,CIVILIAN_ROOM,DONOR_UPDATE_CPU_BYTES};
 #[cfg(not(target_arch="wasm32"))]
 pub const DONOR_HEADER_BYTES:usize=13*size_of::<ReadyCityAvatars>();
+/// The immutable sibling Vec reserves exactly DONORS-1 real owner headers.
+/// Its inline optional legacy/Source/coarse fields participate in the SAME AA
+/// visitor as the primary bank; nested sibling Vecs remain empty by construction.
+#[cfg(not(target_arch="wasm32"))]
+pub const DONOR_HEAP_PIPELINE_SLOTS:usize=(DONORS-1)*<ReadyCityAvatars as crate::antialiasing::visit::Visit>::STATIC_SLOTS;
 pub const MAX_INSTANCES: usize = 8;
 /// Internal dedicated Source role banks share the real City population ceiling.
 /// The public ordinary/civilian constructor remains explicitly1..8.
