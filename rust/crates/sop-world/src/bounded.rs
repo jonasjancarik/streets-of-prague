@@ -421,6 +421,7 @@ impl World {
             None
         };
         let pavement_budget=surfaces.pavement_budget;
+        let render_profile=pavement_budget.as_ref().and_then(|b|b.as_ref().ok()).map_or(crate::ground_work::Profile::Shared,|b|b.ground_work);
         let mut built_up=Vec::new();built_up.try_reserve_exact(tiles.len())?;
         for tile in &tiles{if let Some(receipt)=crate::built_up::Receipt::prepare(&index,&tile.metadata)?{built_up.push(receipt);}}
         let source_landmarks_expected=marking_sources.as_ref().and_then(|s|s.landmark_entries(crate::streaming::TileId(tiles[0].metadata.i,tiles[0].metadata.j)).ok().map(Iterator::count));
@@ -496,7 +497,7 @@ impl World {
             ensure!(prepared.retained_bytes().checked_add(picture).and_then(|n|n.checked_add(target)).is_some_and(|b|b<=available),"OSM actual old/new source/render overlap before allocation");
             let mut mesh=Mesh::default();mesh.vertices.try_reserve_exact(n)?;mesh.vertices.extend_from_slice(&prepared.vertices);
             crate::render_roles::mark(&mut mesh,crate::render_roles::Role::OsmBuilding)?;
-            physics::append(&mut world.mesh,mesh,captured)?;
+            physics::append(&mut world.mesh,mesh,captured,render_profile)?;
             world.building_triangles+=prepared.stats.triangles;
             world.osm_buildings=Some(Arc::new(prepared));
             let held=crate::streaming::checked_bytes([external,world.retained_bytes()?,capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)])?;
@@ -635,7 +636,7 @@ impl World {
             if let Some(parts) = render_parts.as_deref_mut() {
                 let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(terrain,captured_bores.as_ref(),scope)?;
             } else {
-                physics::append(&mut world.mesh, terrain, captured)?;
+                physics::append(&mut world.mesh, terrain, captured,render_profile)?;
             }
         }
         let mut polys = Vec::new();
@@ -788,9 +789,9 @@ impl World {
             }
         }
         if let Some(props) = &mut buildings {
-            physics::append(props, barriers, captured)?;
+            physics::append(props, barriers, captured,render_profile)?;
         } else {
-            physics::append(&mut world.mesh, barriers, captured)?;
+            physics::append(&mut world.mesh, barriers, captured,render_profile)?;
         }
         if !perimeter {
             for tile in &world.tiles {
@@ -817,7 +818,7 @@ impl World {
                         Ok(())
                     },
                 )?;
-                physics::append(buildings.as_mut().unwrap(), walls, captured)?;
+                physics::append(buildings.as_mut().unwrap(), walls, captured,render_profile)?;
             }
         }
         if let Some(c) = capture.as_deref_mut() {
@@ -831,7 +832,7 @@ impl World {
         if !perimeter&&pavement_budget.is_some(){
             let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb)),render_parts.as_ref().map_or(0,|p|p.retained_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed actual remaining worker")?;
             let (sheds,mut stats)=crate::sheds::prepare(&world,available,capture.as_deref_mut(),&||source_cancel.is_some_and(|f|f()))?;stats.phase_bytes=stats.phase_bytes.checked_add(held).context("shed full phase")?;world.structure_triangles+=stats.triangles;stats.mask_cells=world.sheds.mask_cells;stats.mask_phase=world.sheds.mask_phase;stats.work+=world.sheds.work;world.sheds=stats;
-            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(sheds,captured_bores.as_ref(),scope)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured)?;}else{physics::append(&mut world.mesh,sheds,captured)?;}}
+            if !sheds.vertices.is_empty(){if let Some(parts)=render_parts.as_deref_mut(){let scope=stage_scope!([captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+crate::pavement_laying::mesh_bytes(&g.kerb))]);parts.stage_visible(sheds,captured_bores.as_ref(),scope)?;}else if let Some(props)=buildings.as_mut(){physics::append(props,sheds,captured,render_profile)?;}else{physics::append(&mut world.mesh,sheds,captured,render_profile)?;}}
         }else if let Some(c)=capture.as_deref_mut(){ensure!(world.tiles.iter().all(|t|t.metadata.sheds.is_empty()),"perimeter cannot certify source sheds");c.absent(crate::physics_source::Kind::Shed)?;}
         // Source road/pavement polygons retain their holes, then intersect the terrain grid.
         let mut surfaces = Vec::new();
@@ -933,7 +934,7 @@ impl World {
             if let Some(parts) = render_parts.as_deref_mut() {
                 let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);parts.stage(g.kerb,scope)?;
             } else {
-                physics::append(&mut world.mesh, g.kerb, captured)?;
+                physics::append(&mut world.mesh, g.kerb, captured,render_profile)?;
             }
         }
         // Sports lines share Source ground/step finish; their visible paint
@@ -984,7 +985,7 @@ impl World {
         }
         ensure!(utility_physics_before==capture.as_deref().map(|c|{let s=c.observed_stats();(s.layers,s.vertices,s.triangles,s.processed_corners)}),"utility decoration changed physical source receipt");
         if !perimeter {
-            world.add_steps(capture.as_deref_mut())?;
+            world.add_steps(capture.as_deref_mut(),render_profile)?;
             let bores = if let Some(index)=captured_bores.take(){index}else{world.tunnel_index()?};
             world.mesh = if captured {
                 let available=(128usize*1024*1024).checked_sub(render_parts.as_ref().map_or(0,|p|p.retained_bytes())).context("R1 structural bore phase budget")?;
@@ -1011,7 +1012,7 @@ impl World {
                 world.structure_triangles = mesh.vertices.len() / 3;
                 // The faces above are already captured; the role is render-only.
                 crate::render_roles::mark(&mut mesh, crate::render_roles::Role::BridgeSlab)?;
-                physics::append(&mut world.mesh, mesh, true)?;
+                physics::append(&mut world.mesh, mesh, true,render_profile)?;
                 for kind in [
                     crate::physics_source::Kind::BridgeDeck,
                     crate::physics_source::Kind::BridgeWall,
@@ -1025,11 +1026,11 @@ impl World {
             } else {
                 world.add_bridges()?;
             }
-            world.add_tunnels(capture)?;
+            world.add_tunnels(capture,render_profile)?;
             if let Some(span) = ipr_span {
                 *span = Some(world.mesh.vertices.len());
             }
-            physics::append(&mut world.mesh, buildings.unwrap(), captured)?;
+            physics::append(&mut world.mesh, buildings.unwrap(), captured,render_profile)?;
             // The source draws the surveyed treads over the underlying ground
             // sampler. Keep the same real native sampler used by gameplay; the
             // appearance of stairs does not flatten or replace collision height.
@@ -1040,7 +1041,7 @@ impl World {
                 let mut mesh = arrays.mesh(color)?;
                 crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundTread)?;
                 world.surface_triangles += mesh.vertices.len() / 3;
-                physics::append(&mut world.mesh, mesh, captured)?;
+                physics::append(&mut world.mesh, mesh, captured,render_profile)?;
             }
         }
         // Visible bounded-play perimeter, so the collision boundary isn't invisible.
@@ -1414,6 +1415,7 @@ impl World {
     fn add_steps(
         &mut self,
         mut capture: Option<&mut crate::physics_source::Collector<'_>>,
+        render_profile:crate::ground_work::Profile,
     ) -> Result<()> {
         let doors = self.door_lines();
         for tile in &self.tiles {
@@ -1454,8 +1456,8 @@ impl World {
             crate::steps::stamp(&edges, &mut self.cells, self.width, self.height, |x, y| {
                 [(x - self.bounds[0]) * 2., (y - self.bounds[1]) * 2.]
             })?;
-            physics::append(&mut self.mesh, walls.faces, capture.is_some())?;
-            physics::append(&mut self.mesh, parapets, capture.is_some())?;
+            physics::append(&mut self.mesh, walls.faces, capture.is_some(),render_profile)?;
+            physics::append(&mut self.mesh, parapets, capture.is_some(),render_profile)?;
             if !walls.door_fills.vertices.is_empty() {
                 walls.door_fills.visibility.push(crate::VisibilityRange {
                     vertices: 0..walls.door_fills.vertices.len(),
@@ -1464,7 +1466,7 @@ impl World {
                         ..Default::default()
                     },
                 });
-                physics::append(&mut self.mesh, walls.door_fills, capture.is_some())?;
+                physics::append(&mut self.mesh, walls.door_fills, capture.is_some(),render_profile)?;
             }
         }
         if let Some(c) = capture {

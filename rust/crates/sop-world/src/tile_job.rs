@@ -1017,7 +1017,7 @@ impl TileBytes {
             let budget = worker_bytes
                 .checked_sub(live)
                 .context("R1 final partition persistent budget")?;
-            parts.finish(std::mem::take(&mut world.mesh), budget, facades.is_some())?
+            parts.finish(std::mem::take(&mut world.mesh), budget, facades.is_some(),self.ground_work,Some(&cancelled))?
         } else {
             crate::chunks::partition(&world.mesh, 64.)?
         };

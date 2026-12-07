@@ -54,7 +54,12 @@ pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
 pub(crate) fn partition_exact(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
     partition_inner(mesh, cell, false)
 }
-fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<Chunk>> {
+type GroupKey=(crate::Visibility,bool,crate::MaterialFamily,i32,i32);
+#[cfg(not(target_arch="wasm32"))]
+mod preparation;
+#[cfg(not(target_arch="wasm32"))]
+pub(crate) use preparation::preparation_bound;
+fn visit_groups(mesh:&Mesh,cell:f32,mut visit:impl FnMut(GroupKey,usize)->Result<()>)->Result<()>{
     mesh.validate_materials()?;
     crate::render_roles::validate(&mesh.render_roles, mesh.vertices.len())?;
     ensure!(
@@ -93,8 +98,6 @@ fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<C
     }
     let mut policies = mesh.visibility.iter().peekable();
     let mut materials = mesh.materials.iter().peekable();
-    let mut groups =
-        BTreeMap::<(crate::Visibility, bool, crate::MaterialFamily, i32, i32), Vec<usize>>::new();
     for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
         let first = i * 3;
         while sided.peek().is_some_and(|r| r.end <= first) {
@@ -129,17 +132,13 @@ fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<C
             + glam::Vec3::from(tri[1].position)
             + glam::Vec3::from(tri[2].position))
             / 3.;
-        groups
-            .entry((
-                visibility,
-                double_sided,
-                material,
-                (c.x / cell).floor() as i32,
-                (c.z / cell).floor() as i32,
-            ))
-            .or_default()
-            .push(first);
+        visit((visibility,double_sided,material,(c.x/cell).floor()as i32,(c.z/cell).floor()as i32),first)?;
     }
+    Ok(())
+}
+fn partition_inner(mesh: &Mesh, cell: f32, normalize_zero: bool) -> Result<Vec<Chunk>> {
+    let mut groups=BTreeMap::<GroupKey,Vec<usize>>::new();
+    visit_groups(mesh,cell,|key,first|{groups.entry(key).or_default().push(first);Ok(())})?;
     crate::streaming::checked_bytes([
         mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>()
     ])?;

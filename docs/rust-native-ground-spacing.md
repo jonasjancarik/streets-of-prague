@@ -355,3 +355,60 @@ missing/invalid declared TIN/tunnel input case also passes. World lib/example
 Native-target and World wasm32 strict clippy pass. An optional all-tests clippy
 attempt stops on the unrelated sparse hatch-street.glb integration fixture;
 that setup failure is preserved and is not a Source geometry diagnostic.
+
+## Native Cache49 structural render admission
+
+The next full Default inventory repeats the exact3,060-row prefix and adds541
+close-input rows,27_68 through38_24. Actual38_25 then refuses in structural tunnel
+assembly:740,658 raw vertices exceed524,288, although the fully invoiced old
+input+source+replacement overlap66,232,384B fits the existing64MiB with876,480B
+slack. Its small TIN has718 points. There is one authored level-1 tunnel with two
+polygons, no IPR/terraces/water and one small OSM building. The whole inventory
+and its buffered art totals remain incomplete; this is not another TIN refusal.
+
+Only Native Cache49 derives the raw append/allocation/final-count ceiling from
+64MiB/(2*sizeof(Vertex)),762,600 at the unchanged44B ABI. Both complete inputs,
+all replacement arrays and actual capacities are still prepaid and checked.
+Shared/browser/historical524,288 and the total786,432-corner limit remain.
+No triangle, surface, constraint, vertex attribute or display policy is removed.
+
+The existing exact Chunk partition already indexes all eleven float words with
+u32 indices, preserving signed zeros. Each chunk retains at most8,192 triangles
+and24,576 unique vertices. The algorithm, centroid math, group ordering, triangle
+order within groups, role splits and first-occurrence indices are unchanged.
+The shared classifier is merely reused by an allocation-free Native preflight.
+Key runs bound actual possible groups; joint key/role runs plus full8,192-triangle
+batches bound chunk headers. There is no material-by-cell crossproduct or new
+index/representation. Shared retains its previous640B-per-corner invoice.
+
+The Native invoice separately pays every live input/retained chunk, group offset
+Vec capacity and growth, output vertex/index/header capacity and growth, group
+BTree nodes and one active HashMap. The generous existing640B allowance remains
+for every possible active lookup entry, at most24,576; a three-corner allowance
+covers each possible BTree node plus split/root room. Pinned Rust1.100.1 has
+11key/value slots and12edges per internal node; typed sizes plus alignment are
+checked against this allowance. See the [pinned allocator source](https://github.com/rust-lang/rust/blob/1.100.1/library/alloc/src/collections/btree/node.rs).
+All arithmetic and actual remaining worker admission fail closed before partition.
+The existing64MiB retained partition,96MiB packet and384MiB worker remain.
+
+Whole actual38_25 now completes with743,994 final raw vertices,6,103 observed
+key/joint runs,6,133 chunk upper bound and105,678,376B partition scratch invoice.
+The existing CPU-tool allocation counter measures fetch+World construction,
+excluding preexisting borrowed index/source owners:81,394,990B requested peak,
+23,268,445B retained, valid=true. Reallocations conservatively count real old/new
+requested overlap; this is not RSS or allocator-backend metadata measurement.
+Finished tile CPU quote is23,370,443B. The physical receipt keeps255,436 triangles,
+132,590 vertices and766,308 processed corners, with11,686,352B Collector peak.
+Ground work is2,066,169. Genuine close preparation has zero authored walls and
+no geometry/art refusal. Tool SHA isda38770ccf9321b08b670dc441bd3ac1bf01e1186d020888f80b9fec45377376;
+source/index/data hashes are unchanged. The BelowNormal child ran0.5128046s,
+only a correctness timing, not a clean performance/device claim.
+
+Qualification: the focused large-raw case keeps historical Shared refusal and
+compares Native output against the existing direct exact partition, chunk by
+chunk: identical chunk sequence, indices, all44B vertex words, bounds and every
+visibility/sidedness/material/role value. It preserves200,000 triangles in26
+chunks. Insufficient credit and cancellation refuse before output construction
+without changing input words. Both cases pass. Native World lib/example and
+shared wasm32 World strict clippy pass. Full-city continuation, two-pass quality
+and real GPU/global residency acceptance remain separately required.

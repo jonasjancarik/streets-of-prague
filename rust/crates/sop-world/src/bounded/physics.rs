@@ -276,7 +276,13 @@ mod span_tests {
 }
 /// Bound the simultaneous source Mesh and its reallocation/partition copies.
 /// Default builds still use their original append path and capacities.
-pub(super) fn append(target: &mut Mesh, source: Mesh, captured: bool) -> Result<()> {
+pub(super) const RENDER_APPEND_BYTES:usize=64*1024*1024;
+pub(super) fn raw_vertex_limit(profile:crate::ground_work::Profile)->usize{match profile{
+    crate::ground_work::Profile::Shared=>524_288,
+    #[cfg(not(target_arch="wasm32"))]
+    crate::ground_work::Profile::NativeFullCityCache49=>RENDER_APPEND_BYTES/(2*std::mem::size_of::<crate::Vertex>()),
+}}
+pub(super) fn append(target: &mut Mesh, source: Mesh, captured: bool,profile:crate::ground_work::Profile) -> Result<()> {
     if captured {
         let n = target
             .vertices
@@ -303,12 +309,12 @@ pub(super) fn append(target: &mut Mesh, source: Mesh, captured: bool) -> Result<
             next(target.render_roles.len(),source.render_roles.len(),std::mem::size_of::<crate::render_roles::Range>())]
             .into_iter().try_fold(0usize,|sum,n|sum.checked_add(n?)).context("R1 render growth overflow")?;
         let peak=owned(target).and_then(|a|owned(&source).and_then(|b|a.checked_add(b))).and_then(|n|n.checked_add(growth)).context("R1 render overlap overflow")?;
-        ensure!(n<=524_288&&peak<=64*1024*1024,"R1 aggregate render append budget: vertices={n} overlap={peak}");
+        ensure!(n<=raw_vertex_limit(profile)&&peak<=RENDER_APPEND_BYTES,"R1 aggregate render append budget: vertices={n} overlap={peak}");
         target
             .vertices
             .try_reserve_exact(n.saturating_sub(target.vertices.len()))?;
         ensure!(
-            target.vertices.capacity() <= 524_288,
+            target.vertices.capacity() <= raw_vertex_limit(profile),
             "R1 render allocation limit"
         );
         target.double_sided.try_reserve_exact(source.double_sided.len())?;

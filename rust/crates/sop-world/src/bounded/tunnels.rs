@@ -1,10 +1,11 @@
 //! One authored tunnel producer for normal rendering and opt-in f64 capture.
 //! Upper terrain is never deleted or filtered by the camera's bore prism here.
 use super::*;
+use anyhow::Context;
 use crate::physics_source::{Collector, Kind, Provenance, Role};
 
 impl World {
-    pub(super) fn add_tunnels(&mut self, mut capture: Option<&mut Collector<'_>>) -> Result<()> {
+    pub(super) fn add_tunnels(&mut self, mut capture: Option<&mut Collector<'_>>,profile:crate::ground_work::Profile) -> Result<()> {
         let captured = capture.is_some();
         let m = &self.tiles[0].metadata;
         let lines = crate::roads::level_lines(m, &self.levels)?;
@@ -133,13 +134,13 @@ impl World {
                     p.double_sided.push(0..p.vertices.len());
                 }
             }
-            physics::append(&mut mesh, floor, captured)?;
-            physics::append(&mut mesh, sides, captured)?;
-            physics::append(&mut mesh, shell.roof, captured)?;
-            physics::append(&mut mesh, shell.walls, captured)?;
+            physics::append(&mut mesh, floor, captured,profile).context("R1 tunnel floor append")?;
+            physics::append(&mut mesh, sides, captured,profile).context("R1 tunnel sides append")?;
+            physics::append(&mut mesh, shell.roof, captured,profile).context("R1 tunnel soffit append")?;
+            physics::append(&mut mesh, shell.walls, captured,profile).context("R1 tunnel lining append")?;
         }
         self.structure_triangles += mesh.vertices.len() / 3;
-        physics::append(&mut self.mesh, mesh, captured)?;
+        physics::append(&mut self.mesh, mesh, captured,profile).context("R1 complete tunnel append")?;
         if let Some(c) = capture {
             let present = m
                 .structures
