@@ -20,6 +20,14 @@ node scripts/rust-candidate.mjs prepare-qa --batch R167 --root . --slot integrat
 
 The default stages are Native feature/default and no-physics strict checks, Wasm strict, the five library test executables and Native binary tests, **one** Native production build, and one Wasm production build. R167 needs both outputs. `--native-only` explicitly omits Wasm gates/production for a future Native-only change; nothing is skipped by guessing affected contracts. With `--cases`, exact CPU cases run immediately after the test executable builds and before production. Every unsuccessful stage stops the run. `--stages native-strict,native-production` explicitly selects a smaller check; its receipt is not a full candidate qualification. `--practical` explicitly uses the previous `rustc -C opt-level=1` correctness build instead of the default unchanged opt3 production; freezing records the distinction. Do not rebuild an already successful production just to freeze it.
 
+For a justified Native binary CPU regression, `--native-test-unoptimized` applies
+`profile.release.package.sop-native.opt-level=0` only to `native-test-build`.
+Dependencies retain their existing profiles; production and strict-check commands
+are unchanged. The exact override and executed positive case remain in receipts.
+Use it with an explicit case list; it does not request the whole test suite or
+qualify performance. This avoids requiring an optimized Native unit executable
+just to exercise a CPU ownership/readiness transition.
+
 Case files have the existing suffix-list shape:
 
 ```json

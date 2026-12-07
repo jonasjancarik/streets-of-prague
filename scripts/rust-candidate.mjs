@@ -66,7 +66,7 @@ export function sourceFixtures(source) {
   return {checked: checked.size, warnings: missing, scope: 'literal include candidates; cfg/comment context not resolved'};
 }
 function equalSource(a, b) {return JSON.stringify(a) === JSON.stringify(b);}
-export function buildStages(manifest, practical = false, jobs = 1) {
+export function buildStages(manifest, practical = false, jobs = 1, nativeTestUnoptimized = false) {
   if (![1, 2].includes(jobs)) throw Error('bounded jobs must be 1 or 2');
   const common = ['--manifest-path', manifest, '--release', '-j', String(jobs), '--locked', '--offline'];
   const features = ['--features', 'sop-native/rapier-physics,sop-world/landmark-assets'];
@@ -76,7 +76,7 @@ export function buildStages(manifest, practical = false, jobs = 1) {
     stage('native-no-physics-strict', ['clippy', '-p', 'sop-native', '--bin', 'sop-native', ...common, '--no-default-features', '--', '-D', 'warnings'], 'declarations'),
     stage('wasm-strict', ['clippy', '-p', 'sop-web', '--target', 'wasm32-unknown-unknown', ...common, '--', '-D', 'warnings'], 'declarations'),
     stage('library-test-build', ['test', '-p', 'sop-core', '-p', 'sop-app', '-p', 'sop-world', '-p', 'sop-render', '-p', 'sop-physics', '--lib', ...common, '--features', 'sop-world/landmark-assets', '--no-run', '--message-format=json'], 'test-build'),
-    stage('native-test-build', ['test', '-p', 'sop-native', '--bin', 'sop-native', ...common, ...features, '--no-run', '--message-format=json'], 'test-build'),
+    stage('native-test-build', ['test', '-p', 'sop-native', '--bin', 'sop-native', ...common, ...features, ...(nativeTestUnoptimized ? ['--config', 'profile.release.package.sop-native.opt-level=0'] : []), '--no-run', '--message-format=json'], 'test-build'),
     stage('native-production', [practical ? 'rustc' : 'build', '-p', 'sop-native', '--bin', 'sop-native', ...common, ...features, '--message-format=json', ...(practical ? ['--', '-C', 'opt-level=1'] : [])], 'production-build'),
     stage('wasm-production', ['build', '-p', 'sop-web', '--target', 'wasm32-unknown-unknown', ...common, '--message-format=json'], 'production-build'),
   ];
@@ -126,7 +126,7 @@ function options(args) {
   while (args.length) {
     const key = args.shift();
     if (!/^--[a-z-]+$/.test(key)) throw Error('expected option, got ' + key);
-    if (['--practical', '--dry-run', '--native-only'].includes(key)) out[key.slice(2)] = true;
+    if (['--practical', '--dry-run', '--native-only', '--native-test-unoptimized'].includes(key)) out[key.slice(2)] = true;
     else {if (!args.length || args[0].startsWith('--')) throw Error('value required: ' + key); out[key.slice(2)] = args.shift();}
   }
   return out;
@@ -209,7 +209,7 @@ async function build(c) {
   r.completedAt = utc(); save(c, r);
 }
 function selectedStages(c) {
-  let stages = buildStages(path.join(c.source, 'rust/Cargo.toml'), c.o.practical, c.jobs);
+  let stages = buildStages(path.join(c.source, 'rust/Cargo.toml'), c.o.practical, c.jobs, !!c.o['native-test-unoptimized']);
   if (c.o['native-only']) stages = stages.filter(x => !x.name.startsWith('wasm-'));
   if (c.o.stages) {const wanted = c.o.stages.split(','); stages = stages.filter(x => wanted.includes(x.name)); if (stages.length !== wanted.length) throw Error('unknown/duplicate stage');}
   return stages;
