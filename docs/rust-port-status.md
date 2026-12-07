@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## R173 post consumers ready; practical-run wall bound, 7 December
+
+Both targets and all three strict gates pass. Frozen Native `f79409a7`, source
+`75d08678`, clears the old post hold: Lamp, Sign and Wire waits/errors are clear.
+It reaches3,124steps /52.07s, then the unchanged600s whole-scenario guard expires
+inside the long natural-pavement witness. The run is failed/incomplete, not a
+90s readiness timeout or a proven parking funding deadlock. The final parking
+worker is active; its earlier credit text is stale. Cleanup is verified.
+
+Actual5882requests contain2837readiness yields and3124completed steps, with
+538525ms command wall time. At least2966of3045non-readiness replies complete
+only one step (97.4%). The owner is checking the25ms batch yield and the existing
+parking-home claim being cleared at worker launch rather than publication.
+Keep fixed1/60s, actor/rule/readiness guards and default interactive behavior;
+no throughput gain or completed lifecycle is inferred from these numbers.
+
+The known-unfixed browser ground-credit failure was not replayed for R173.
+Its checked correction is now integrated (`a32fb0bf`): immutable Ujezd Metro
+owners with no applicable entrances stop reserving10,747,904B of impossible
+print pixels. Catalogue/slot headers and applicable Praha's full eight prints
+remain paid. The actual held-ground reservation now fits with565630B slack;
+runtime acceptance is next. Bounded R172 Eye/402.7m positives remain unchanged.
+
+The byte-derived Native TIN admission is integrated at `0b7a0448`: all16565real
+`27_68` points and185constraints are retained, with exact ordinary topology,
+labels/heights/cells/render words, refusal and cancellation checks. Shared/
+browser/historical16384 limits remain unchanged; Native23552 derives from the
+same32MiB phase, with the same8MiB retained and100M work bounds. A full inventory
+reuses the3060-row prefix and continues; full-city/quality/art gates stay open.
+
+R173 receipts: `.codex-attachments/r173-playable-batch/qualification-summary.json`;
+Native `docs/evidence/rust-rapier-r2-smoke/1796613836268-19288`. No performance,
+full-route, complete stage or browser/platform release claim is made.
+
 ## R172 real walking guidance and streamed driving, 7 December
 
 Browser `a311bbfc`, source `db4c1141`, shows a 42-point / 476m Eye walking route
