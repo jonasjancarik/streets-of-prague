@@ -153,12 +153,18 @@ impl App {
         }
         if !self.gpu.as_ref().is_some_and(|g|stream.manual_quality_pages_ready(&g.renderer)){self.graphics_settings.manual.request=Some(r);return;}
         if r.rollback{
+            let resume=r.resume;
+            self.graphics_settings.manual.request=Some(r);
+            match self.prepare_manual_standing_picture(*self.graphics_settings.inputs()){
+                Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.graphics_settings.refuse(Row::Quality,&error);self.recover_failed_graphics_candidate();return;}
+            }
+            self.graphics_settings.manual.request=None;
             self.sync_view_distance();self.sync_car_probe_interest();
             if let(Some(window),Some(gpu),Some(stream))=(&self.window,&mut self.gpu,&self.streaming)
                 &&let Err(e)=gpu.resize(window.inner_size(),&self.runtime,Some(&stream.cache),window.scale_factor()){
                 self.graphics_settings.refuse(Row::Quality,&e);
             }
-            if r.resume&&!self.settings_panel.is_open(){self.game.paused=false;}
+            if resume&&!self.settings_panel.is_open(){self.game.paused=false;}
             return;
         }
         // Keep desired interests visible to the existing complete-union owner.
@@ -181,14 +187,13 @@ impl App {
             let point=self.street_lamps.view.context("manual Quality actual probe camera absent")?.point;
             if !stream.probe_interest_ready(self.scene_epoch,point,gpu.renderer.car_probe_capture_anchor(),&gpu.renderer)?{return Ok(false);}
         }
+        if !self.prepare_manual_standing_picture(inputs)?{return Ok(false);}
+        let gpu=self.gpu.as_ref().context("manual Quality GPU lost")?;
         let crowd=self.preflight_manual_population(inputs)?;
         let q=self.manual_quality_gpu_request(inputs)?;
         let r=self.graphics_settings.manual.request.as_ref().unwrap();
         r.boundary.check(ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:self.window.as_ref().map(|w|{let s=w.inner_size();[s.width,s.height]}).unwrap_or([gpu.config.width,gpu.config.height])},self.game.paused,r.cancel).map_err(anyhow::Error::msg)?;
         gpu.renderer.check_retained_source_display(gpu.source_target.as_ref().context("accepted target lost")?,&r.display)?;
-        gpu.renderer.check_standing_tree_canopy(inputs.canopy,self.render_detail(),|visit|{
-            for r in stream.cache.residents(){if matches!(r.readiness,sop_world::streaming::Readiness::Coarse|sop_world::streaming::Readiness::Fine)&&let Some(p)=&r.payload{visit(&p.world);}}
-        })?;
         self.stage_light_fx_request(inputs.lights)?;
         self.publish_manual_quality_gpu(q,Resolution::new(inputs.max_ratio,self.options.dpr)?)?;
         // All fallible preparation has completed; no await/RNG/roster changes
@@ -215,6 +220,12 @@ impl App {
             if let Some(stream)=&mut self.streaming{stream.device_reset();}
             self.initialize();
         }
+    }
+    /// An uncertain standing-picture upload cannot be retried into the SAME
+    /// one-prefix Queue allowance. Actual device retirement precedes refunds.
+    pub(crate) fn mark_manual_picture_unacknowledged(&mut self){
+        if let Some(gpu)=&self.gpu{gpu.renderer.device.destroy();}
+        self.graphics_settings.manual.device_failed=true;
     }
     pub(crate) fn publish_manual_quality_gpu(&mut self,q:manual_quality::Request,resolution:Resolution)->Result<()> {
         let gpu=self.gpu.as_mut().context("manual Quality GPU absent")?;

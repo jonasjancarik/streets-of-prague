@@ -63,8 +63,26 @@ impl App {
         self.update_standing_tree_canopy(cut,self.graphics_settings.inputs().canopy,false)
     }
     pub(super) fn update_standing_tree_canopy(&mut self,cut:Option<[f32;4]>,canopy:bool,live_edit:bool)->Result<()> {
-        let detail = self.render_detail();
         let wood_detail = self.graphics_settings.inputs().street.tree_wood as f32;
+        self.update_standing_tree_picture(cut,canopy,wood_detail,live_edit)
+    }
+    /// Same existing producer and paid bank while the manual transaction keeps
+    /// the accepted canvas. Do not compare its old Weak<World> picture to newly
+    /// replaced pages before rebuilding it; rollback uses accepted inputs too.
+    pub(super) fn prepare_manual_standing_picture(&mut self,inputs:sop_app::persistence::graphics::Effective)->Result<bool>{
+        self.update_standing_tree_picture(self.standing_tree_cut()?,inputs.canopy,inputs.street.tree_wood as f32,false)?;
+        let(Some(gpu),Some(stream))=(&self.gpu,&self.streaming)else{return Ok(false);};
+        let ready=gpu.renderer.standing_tree_canopy_ready(inputs.canopy,self.render_detail(),|visit|{
+            for r in stream.cache.residents(){if matches!(r.readiness,sop_world::streaming::Readiness::Coarse|sop_world::streaming::Readiness::Fine)&&let Some(p)=&r.payload{visit(&p.world);}}
+        })?;
+        if ready&&let Err(error)=self.runtime.block_on(gpu.renderer.acknowledge_standing_tree_picture()){
+            self.mark_manual_picture_unacknowledged();
+            return Err(error);
+        }
+        Ok(ready)
+    }
+    fn update_standing_tree_picture(&mut self,cut:Option<[f32;4]>,canopy:bool,wood_detail:f32,live_edit:bool)->Result<()> {
+        let detail = self.render_detail();
         let season = sop_core::season::Season::at(self.progress.season_day)
             .context("standing actual season unavailable")?;
         let weather = self.progress.weather.conditions();
