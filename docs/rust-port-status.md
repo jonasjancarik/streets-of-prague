@@ -1,5 +1,30 @@
 # Rust engine port: remaining-stage ledger
 
+## R182 complete corrections integrated; one Release/device batch
+
+Whole01e8d25e7 carries authenticated cold parked retirement, actual Source bridge
+contact/wheel semantics, first-caption upload and the isolated Unix archive leaf.
+The bridge retains/cooks all93428 actual2_2 physical triangles. Only223 proven
+ground-parapet triangles carry a tag;5399 ordinary lower StepWall faces remain
+normal. Contacts/rays require actual current generational collider membership,
+finite Source reference height and complete Source opening proof. Underdeck,
+unknown owner/height and real boundaries remain solid. Existing source_reference
+offsets and full wheel-ray envelopes are respected; no geometry or budget is cut.
+
+Five focused Physics cases pass: the exact R181 car crosses9.5488765m in139
+ordinary R2 ticks without wall impulses/damage, plus normal four-wheel, Bike, Moto
+and actual root-proxy support. Native30.66s/Wasm24.56s strict dev checks pass.
+Main checks Release declarations and builds Native/Wasm once; no Native unit
+graph is repeated. Matching Native reset/menu/fresh load, Source bridge route
+and full176 F/X/save/recovery remain serialized device gates.
+
+Unix archive/extract CLIaeac2f955 passes12 platform fixtures and42 Windows
+compatibility checks with13 explicit skips. Streamed canonical tar.gz preserves
+executable modes and verifies bounded fresh extraction; no Unix host/device claim.
+Claude's private packaging transfer was blocked before launch; the local Codex
+safe alternative completed without egress. The user's available M5 Mac has no
+SSH setup yet; local Docker/WSL is being prepared separately for Linux checks.
+
 ## R181 whole bridge startup works; R182 owns reset, crossing and Bus bootstrap
 
 Wholea1d0dba1b combines complete52_66 geometry, exact parked-stop publication,
@@ -42,6 +67,12 @@ budget increase or population/route cut is accepted.
 The same immutable city producer completes9500 Source tiles through88_35,
 next88_36. Continuations stop on Native ownership priority with no producer refusal;
 interrupted final rows are excluded and input/tool/order identities are retained.
+Subsequent independent continuations complete all14595 authored rows, ending at
+138_104 with no next tile or new producer refusal. The final2593 rows finish
+exit0 in212.635s. Frozenf47/e4c21d12 tool and input/index/order checks remain
+unchanged; historical709 postrun-only input caveats are retained. This accounts
+for accepted prefixes plus real suffix runs, not a single replay or runtime,
+collision-semantic, visual, streaming, platform or performance qualification.
 Main collects complete reset, real bridge-contact and Bus bootstrap corrections
 for R182, reusing unchanged proof and batching production/device work. Practical
 reply projection is checkpointed behind the actual bridge blocker. All failed
