@@ -31,7 +31,26 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R189
+## Current critical path and owners, R190
+
+1. Main integrates wholefaa7 reset construction,8e444 accepted/next-edit status
+   and observer, and010e real Web bus progress. Build one compatible Native/Wasm
+   pair; reuse unaffected exact CPU/shared declarations and source-data evidence.
+   Serialize actual reset/menu/fresh, all-tier manual UI and post-boarding176
+   continuation. Preserve original failures and distinguish the settings observer
+   mismatch from a failed Medium publication.
+2. ground_cold's additive constructor fix is integrated; remain on call for actual
+   Native lifecycle incidents. The optional faster Satnav test preflight cannot
+   authenticate the full same route through existing status, so no new observer
+   mechanism is introduced and the existing exact fast controls remain.
+3. lighting_recovery's readiness/observer correction is integrated. It owns live
+   manual UI incidents and the separate private complete Auto follow-on, including
+   final old-resource/old-loan acknowledgement. Auto stays outside this candidate.
+4. bus_recovery's real Core Run.along status fix is integrated. It owns genuine176
+   ticket/ride/save/recovery continuation after actual boarding, returned/on call
+   rather than a dedicated broad Wasm implementation slot.
+
+## Previous critical path and owners, R189
 
 1. Main integrates whole canopy3c188, support recipe7e2fa and Native lifetime470714.
    Exact combined Native/Wasm strict and focused actual-data/ownership cases pass.

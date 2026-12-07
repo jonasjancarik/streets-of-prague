@@ -1,5 +1,45 @@
 # Rust engine port: remaining-stage ledger
 
+## R190 reset construction, accepted settings and actual bus boarding
+
+R189 source83f819073 passes no-Physics45.428s and production278.684s Native/
+176.596s Wasm, freezingfa99a68f/hostedbbae97ed. All three affected device runs
+are closed with original failed receipts retained; unchanged CPU proof is reused.
+
+Native1796674000966-22476 runs294.262s: Scene3/R2null/0steps holds2174 old parking
+rows; required pages are ready and no physics/motion/upgrade error occurs.
+Retirement readiness is true. Additive construction incorrectly inherits the
+destructive semantic-keep hold, so the first genuine R2 readback needed to release
+that picture cannot start. Wholefaa7b6005 is integrated asa6e4cca8b: authenticate
+the held picture's actual namespace/map/epoch, allow construction at its real
+target and preserve the destructive hold until acknowledgement. Native23.268s
+strict passes; shared/Wasm code and its prior proof are unchanged. Full actual
+reset/menu/fresh acceptance remains open, not inferred from this small patch.
+
+Manual1796674399577-32232 runs8.164s and commits Medium successfully. Targets,
+samples1, maps2048/1024, filtering1, canopy and protected pages are ready. An
+optional off-cone2_0 roof worker still owns402653184B, so next-edit availability
+is correctly false. The observer conflates that with accepted recipe readiness.
+Whole8e444d5e7 is integrated asc19261be2: expose both truthful statuses and wait
+for the real next edit boundary after all accepted recipe/body/clock/RNG/save/
+resource checks. Filtering/admission/deadline guards stay unchanged. Native
+Clippy42.810s and five actual captured-state CPU branches pass. Auto remains
+private/unqualified with its old-resource/old-loan acknowledgement tail unfinished.
+
+Browser1796674524433-28860 runs74.166s and genuinely boards176: boardings1,
+same31:g1, real12000kg R2 controller/readback and matching seat at world3865.
+The next shared passenger assertion catches a missing Web status field: Core
+Run.along is real and finite but omitted from serialization. Whole010e16202 is
+integrated as5224e5cb6, publishing it as Native already does. The validator remains
+strict; existing missing/nonfinite/all-actor negatives and Wasm44.840s strict pass.
+Ticket46, the complete ride and Source-save/recovery continuation remain open.
+
+Main batches these compatible returns into one new candidate. Current Satnav
+status cannot authenticate the full original forward route, so the bounded
+larger-step experiment makes no observer/runtime change or10x speed claim.
+Existing exact1/60 fast controls, previous accepted evidence and every remaining
+Native/browser/platform feature remain required.
+
 ## R189 current blockers after the combined R188 device checks
 
 R188 sourceb50657802 reuses the worker's exact combined strict gates and passes
