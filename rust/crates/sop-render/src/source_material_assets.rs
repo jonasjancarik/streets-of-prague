@@ -43,6 +43,7 @@ impl Prepared {
     /// Sequential decode keeps the full144-layer atlas and preceding actual
     /// retained inputs inside the caller's single prepaid cold envelope.
     pub async fn fetch(assets: &impl AssetSource, max_dimension: u32) -> Result<Self> {
+        crate::facade_atlas::CanonicalFacadeAtlas::validate_source_preparation()?;
         let sky = crate::sky_admission::CanonicalSkyTextures::decode(
             &assets.read("cloud-bank.webp").await?,
             max_dimension,
