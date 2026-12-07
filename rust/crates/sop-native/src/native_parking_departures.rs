@@ -12,6 +12,34 @@ struct Choice {
     heading: f64,
     run: PavementRun,
 }
+/// Last actual Source search only. Fixed inline fields are prepaid by the
+/// Registry's size_of::<Self>() invoice; no per-step log or actor copy.
+#[derive(Default, serde::Serialize)]
+struct Search {
+    scanned: usize,
+    pavement: usize,
+    eligible: usize,
+    distance: usize,
+    unavailable: usize,
+    moving_or_damaged: usize,
+    unseen: usize,
+    route: usize,
+    clearance: usize,
+    other_car: usize,
+    changed: usize,
+    last: Option<Rejection>,
+}
+#[derive(serde::Serialize)]
+struct Rejection {
+    id: CityActorId,
+    reason: &'static str,
+    point: Option<[f64; 2]>,
+}
+impl Search {
+    fn reject(&mut self, id: CityActorId, reason: &'static str, point: Option<[f64; 2]>) {
+        self.last = Some(Rejection { id, reason, point });
+    }
+}
 pub(super) struct State {
     wait: Option<f64>,
     initial: Option<(u64, f64)>,
@@ -21,6 +49,7 @@ pub(super) struct State {
     chosen: Option<Choice>,
     departed: u64,
     last: Option<CityActorId>,
+    search: Search,
     memory: TemporaryCpu,
 }
 impl State {
@@ -39,6 +68,7 @@ impl State {
             chosen: None,
             departed: 0,
             last: None,
+            search: Search::default(),
             memory,
         })
     }
@@ -77,7 +107,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"wait":self.wait,"pending":self.chosen.as_ref().map(|c|c.id),"departed":self.departed,"last":self.last,"order_credit":self.memory.bytes()})
+        serde_json::json!({"wait":self.wait,"pending":self.chosen.as_ref().map(|c|c.id),"departed":self.departed,"last":self.last,"order_credit":self.memory.bytes(),"search":self.search})
     }
 }
 fn sample(random: &mut dyn FnMut() -> f64) -> Result<f64> {
@@ -116,7 +146,7 @@ impl Registry {
         original: Option<&sop_core::driving::Car>,
         random: &mut dyn FnMut() -> f64,
         seen: &mut impl FnMut(f64, f64) -> bool,
-        clear: &mut impl FnMut([f64; 2], [f64; 2], f64) -> Result<Option<bool>>,
+        clear: &mut impl FnMut([f64; 2], [f64; 2], f64) -> Result<crate::native_parking_context::Clearance>,
     ) -> Result<bool> {
         let mut state = self
             .departures
@@ -146,7 +176,7 @@ impl Registry {
         original: Option<&sop_core::driving::Car>,
         random: &mut dyn FnMut() -> f64,
         seen: &mut impl FnMut(f64, f64) -> bool,
-        clear: &mut impl FnMut([f64; 2], [f64; 2], f64) -> Result<Option<bool>>,
+        clear: &mut impl FnMut([f64; 2], [f64; 2], f64) -> Result<crate::native_parking_context::Clearance>,
     ) -> Result<bool> {
         if state.sequence == Some(sequence) && state.order.is_empty() {
             return Ok(true);
@@ -163,25 +193,26 @@ impl Registry {
             }
             *wait = 3.;
             state.cursor = 0;
+            state.search = Search::default();
             for (h, home) in self.homes.iter().enumerate() {
                 for (r, e) in home.cars.iter().enumerate() {
+                    state.search.scanned += 1;
                     if e.pavement.is_none() {
                         continue;
                     }
-                    let car = e
-                        .owner
-                        .as_ref()
-                        .map(|p| p.car())
+                    state.search.pavement += 1;
+                    let car = e.owner.as_ref().map(|p| p.car())
                         .or_else(|| e.active.and_then(|id| motion.vehicle(id).map(|v| &v.car)));
-                    if car.is_some_and(|c| {
-                        let d = (c.x - point[0]).hypot(c.y - point[1]);
-                        d > 15.
-                            && d < 80.
-                            && c.two_wheel().is_none()
-                            && c.speed() < 0.1
-                            && c.damage == 0.
-                            && seen(c.x, c.y)
-                    }) {
+                    let Some(c) = car else { state.search.unavailable += 1; continue; };
+                    let d = (c.x - point[0]).hypot(c.y - point[1]);
+                    if !(d > 15. && d < 80.) { state.search.distance += 1; continue; }
+                    let stopped = c.speed() < 0.1;
+                    if c.two_wheel().is_some() || !stopped || c.damage != 0. {
+                        state.search.moving_or_damaged += 1; continue;
+                    }
+                    if !seen(c.x, c.y) { state.search.unseen += 1; continue; }
+                    state.search.eligible += 1;
+                    {
                         ensure!(
                             state.order.len() < state.order.capacity(),
                             "pavement paid accepted census order"
@@ -270,6 +301,8 @@ impl Registry {
             }
             if state.chosen.is_none() {
                 let Some(run) = PavementRun::choose(car, edge.clone(), *station, random)? else {
+                    state.search.route += 1;
+                    state.search.reject(id, "Source run shorter than6m or heading cosine below0.9", Some([car.x,car.y]));
                     state.cursor += 1;
                     continue;
                 };
@@ -284,6 +317,8 @@ impl Registry {
             }
             let chosen = state.chosen.as_mut().unwrap();
             if chosen.id != id || chosen.point != [car.x, car.y] || chosen.heading != car.h {
+                state.search.changed += 1;
+                state.search.reject(id, "accepted Source pose changed", Some([car.x,car.y]));
                 state.cursor += 1;
                 state.chosen = None;
                 continue;
@@ -310,16 +345,18 @@ impl Registry {
                 let (p, n) = chosen.run.point(d);
                 let half = chosen.run.half_width();
                 match clear(p, n, half)? {
-                    None => {
+                    crate::native_parking_context::Clearance::Pending => {
                         self.demand = Some((id, [[p[0] - 8., p[1] - 8.], [p[0] + 8., p[1] + 8.]]));
                         self.wait = Some("actual_pavement_clearance_support");
                         return Ok(false);
                     }
-                    Some(false) => {
+                    crate::native_parking_context::Clearance::Blocked(reason) => {
+                        state.search.clearance += 1;
+                        state.search.reject(id, reason, Some(p));
                         ok = false;
                         break;
                     }
-                    Some(true) => {}
+                    crate::native_parking_context::Clearance::Clear => {}
                 }
                 if d <= chosen.run.check_others_until() {
                     let radius = half + 0.3;
@@ -338,6 +375,8 @@ impl Registry {
                             .iter()
                             .any(|v| v.vehicle().id() != id && overlaps(&v.vehicle().car))
                     {
+                        state.search.other_car += 1;
+                        state.search.reject(id, "Source loose car envelope", Some(p));
                         ok = false;
                         break;
                     }

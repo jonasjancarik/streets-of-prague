@@ -296,3 +296,48 @@ raised. Batch receipts separate existing work/status wall costs and aggregate a
 fixed six reason rows in the existing observer statistics, without per-frame
 logging or a new profiler. Actual practical throughput/whole-route acceptance
 must be measured on the next frozen candidate; no gain is promised.
+
+
+## R174b natural-departure preconditions
+
+Frozen Native `692c52dc` / Source `ce73b480` clears the former private parking
+home/readiness cycle and completes the full unchanged 90-second natural wait.
+It reaches 5,682 steps / 94.7 simulation seconds, but records no departure. The
+failed receipt `1796619428958-29516` remains failed. The scheduler has no pending
+choice or support hold at the final capture; its ordinary retry wait is 1.5s.
+This does not prove a local eligible car had a clear Source route: the old
+observer waited at the saved Hatch without establishing that precondition.
+The final nearest sixteen parking rows are all non-pavement. The capture does
+not expose every logical pavement row, so it cannot establish the complete
+candidate or obstacle rejection census. Source eligibility requires `seen=true`.
+
+The existing parking status now includes at most four nearest stationary,
+undamaged actual `e.pavement` four-wheel rows which pass the Source edge-end
+and heading precondition. Each row carries the full ID, current home ticket,
+pose, selected level, actual edge/station, and Source random-run interval.
+`station_ready` means only those preconditions; it promises neither visibility
+nor support/obstacle clearance. The existing accepted-registry scan visits every
+row once, with at most four comparisons per pavement row and fixed-size scratch
+prepaid by `Registry::header_bytes`. Last-search counters and one bounded
+full-ID/point/reason record distinguish distance, missing owner, motion/damage,
+visibility, short/misaligned route, solid ground, fence, post, other car and
+changed-pose rejection. Their inline storage is included in the existing
+`size_of::<Registry>()` prepayment. There is no per-step log, body copy, query
+manager, new world pin, timer/RNG draw or modified adoption/clearance rule.
+
+Before waiting, the same observer uses genuine public `WalkingWay` directions
+to reach a point behind an actual candidate. Missing membership or walking
+access is a fixture/precondition failure before the cadence wait, distinct from
+an actual Source search rejection. A real departure during metadata yields or
+walking is recorded immediately and interrupts the existing walking helper;
+the baseline precedes the approach and the observer never requires that already
+departed target to remain in the parked registry. The 90-second wait, 600-step
+same-body movement proof, all ordinary views and subsequent parked interaction
+remain unchanged. No actor, position, timer or game clock is injected.
+
+Local proof covers Native production declarations, the exact helper against the
+unchanged real Core `PavementRun::choose` fixture (including the 6m/end/heading
+boundaries), and existing-script CPU precondition/negative/first-step-departure
+callback checks. These establish policy/observation contracts, not actual
+route clearance or successful natural movement. The qualified ordinary Native
+candidate must still supply those runtime proofs; no performance gain is claimed.
