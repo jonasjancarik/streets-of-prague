@@ -525,3 +525,51 @@ fn actual_required_2_0_remaining_worker_preserves_complete_source_and_old_owner(
     println!("actual required2_0: completeCPU={expected_cpu}, paidWorker={}, fullWorker={}, oldOwner={}, cancelCallbacks={}",recipe.bytes(),WorkerBudget::Generated.bytes(),old_credit.bytes(),calls.get());
     drop(old);drop(old_credit);drop(baseline);assert!(old_world.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+#[ignore = "requires SOP_NATIVE_DATA pointing at genuine full Prague data"]
+fn actual_native_48_59_stages_complete_tunnel_families_under_same_worker() -> Result<()> {
+    use sop_world::{ground_work::Profile,physics_source::Kind,MaterialFamily};
+    let files=Files(PathBuf::from(std::env::var("SOP_NATIVE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);let id=TileId(48,59);
+    let bytes=|profile|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?.with_ground_work(profile);ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
+    assert!(bytes(Profile::Shared)?.build_r1(index.clone(),Some(sources.clone()),None,||false).is_err(),"Shared admission is unchanged");
+    let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
+    let mut loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("same384MiB worker")?;
+    let calls=std::cell::Cell::new(0usize);
+    let a=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||{calls.set(calls.get()+1);false})?;
+    let total_calls=calls.get();loan.shrink_to(a.cpu_budget_bytes)?;
+    let mut second=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("paid second actual producer")?;
+    let b=bytes(Profile::NativeFullCityCache49)?.build_r1(index.clone(),Some(sources.clone()),None,||false)?;second.shrink_to(b.cpu_budget_bytes)?;
+    let pa=a.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual full Source physics")?;
+    let pb=b.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual repeated Source physics")?;
+    assert!(pa.same_geometry(pb),"same ordered f64 families, vertices, winding and indices");
+    // The failed immutable tool had captured ALL two-level physical faces
+    // before its redundant soffit append failed. Their source receipt stays exact.
+    let stats=pa.stats();assert_eq!((stats.layers,stats.vertices,stats.triangles,stats.processed_corners),(15,223646,377033,1131099));
+    assert_eq!(a.source_digest,b.source_digest);assert_eq!(a.chunks.len(),b.chunks.len());
+    for(a,b)in a.chunks.iter().zip(b.chunks.iter()){assert_eq!(a.indices,b.indices);assert_eq!(bytemuck::cast_slice::<_,u8>(&a.vertices),bytemuck::cast_slice::<_,u8>(&b.vertices));assert_eq!((a.bounds,a.double_sided,a.visibility,a.material,a.role),(b.bounds,b.double_sided,b.visibility,b.material,b.role));}
+    let source_count=|kind|pa.layers().iter().filter(|l|l.kind()==kind).map(|l|l.triangles().len()).sum::<usize>();
+    let render_count=|family|a.chunks.iter().filter(|c|c.material==family).map(|c|c.indices.len()/3).sum::<usize>();
+    assert_eq!(source_count(Kind::TunnelFloor),render_count(MaterialFamily::ShelteredAsphalt));
+    assert_eq!(source_count(Kind::TunnelRoof),render_count(MaterialFamily::TunnelSoffit));
+    assert!(render_count(MaterialFamily::TunnelWall)>0&&source_count(Kind::TunnelWall)>=render_count(MaterialFamily::TunnelWall));
+    drop(b);drop(second);
+    let support_loan=cache.reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes()).context("same176MiB CPU World worker")?;
+    let support=bytes(Profile::NativeFullCityCache49)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+    assert_eq!(a.source_digest,support.source_digest);assert_eq!(a.world.structure_triangles,support.world.structure_triangles);
+    assert_eq!(a.world.landmark_base_grid_digest(),support.world.landmark_base_grid_digest());
+    let bounds=index.tile_bounds(id).context("actual48_59 bounds")?;
+    for row in 0..=16{for col in 0..=16{let x=bounds[0]+(bounds[2]-bounds[0])*col as f64/16.;let y=bounds[1]+(bounds[3]-bounds[1])*row as f64/16.;
+        assert_eq!(a.world.ground(x,y).to_bits(),support.world.ground(x,y).to_bits());assert_eq!(a.world.rooftop_owned(x,y).to_bits(),support.world.rooftop_owned(x,y).to_bits());assert_eq!(a.world.water_at(x,y),support.world.water_at(x,y));
+        for level in [0,-2,-1]{assert_eq!(a.world.level_height(x,y,level).to_bits(),support.world.level_height(x,y,level).to_bits());assert_eq!(a.world.cell_at(x,y,level,0.),support.world.cell_at(x,y,level,0.));}
+    }}
+    drop(support);drop(support_loan);
+    assert!(total_calls>32);let cancelled_loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("paid late cancelled candidate")?;calls.set(0);
+    assert!(bytes(Profile::NativeFullCityCache49)?.build_r1(index,Some(sources),None,||{calls.set(calls.get()+1);calls.get()>total_calls-16}).is_err());
+    assert!(calls.get()>total_calls-16,"late cancel after the actual retained tunnel stages exist");assert_eq!(cache.counts().cpu_bytes,loan.bytes()+cancelled_loan.bytes());drop(cancelled_loan);
+    println!("actual48_59: Source={stats:?},chunks={},retained={}B,worker={}B,cancel_calls={}/{}",a.chunks.len(),a.cpu_budget_bytes,WorkerBudget::Maximum.bytes(),calls.get(),total_calls);
+    drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+}
