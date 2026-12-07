@@ -90,10 +90,12 @@ struct Picture {
 #[derive(Clone)]
 pub struct Print(Arc<Picture>);
 impl Print {
+    /// Two canonical RGBA8 Canvas pixel payloads, excluding all slot/Arc headers.
+    pub const fn pixel_bytes_bound()->usize{2*256*656*4}
     /// Two canonical RGBA8 Canvas images and their actual Arc payload/header.
     /// The caller also pays the existing zlib decoder's bounded cold scratch.
     pub const fn retained_bytes_bound()->usize{
-        size_of::<Picture>()+2*size_of::<usize>()+2*256*656*4
+        size_of::<Picture>()+2*size_of::<usize>()+Self::pixel_bytes_bound()
     }
     pub fn station(&self) -> Option<usize> {
         self.0.station

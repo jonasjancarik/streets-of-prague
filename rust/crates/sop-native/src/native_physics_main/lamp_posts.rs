@@ -16,45 +16,13 @@ impl State {
     /// not resident yet. The2m rings are the unchanged Source deck search.
     pub fn plan_lamp_post_sources(&mut self, epoch: u64) -> Result<()> {
         ensure!(epoch == self.epoch, "lamp Source plan epoch");
-        let mut needed = [None; 9];
-        let mut failure = None;
+        let mut needed = [None; POST_SOURCE_TILES];
         if let (Some(scene), Some(coverage)) = (&self.scene, &self.coverage) {
-            scene.visit_post_bounds(&mut |b, _| {
-                if failure.is_some() {
-                    return;
-                }
-                let result = (|| -> Result<()> {
-                    let lo = coverage
-                        .at([b[0] - 2., b[1] - 2.])
-                        .context("lamp actual lower support outside map")?;
-                    let hi = coverage
-                        .at([b[2] + 2., b[3] + 2.])
-                        .context("lamp actual upper support outside map")?;
-                    ensure!(
-                        lo.cells_through(hi).unwrap_or(u64::MAX) <= 9,
-                        "lamp actual support envelope"
-                    );
-                    for x in lo.0..=hi.0 {
-                        for y in lo.1..=hi.1 {
-                            let tile = TileId(x, y);
-                            if !needed.contains(&Some(tile)) {
-                                *needed
-                                    .iter_mut()
-                                    .find(|t| t.is_none())
-                                    .context("actual lamp Source tile plan capacity")? = Some(tile);
-                            }
-                        }
-                    }
-                    Ok(())
-                })();
-                if let Err(e) = result {
-                    failure = Some(e);
-                }
-            });
+            let capacity=post_source_capacity(scene.memory_profile());
+            post_source_plan(coverage,&mut needed[..capacity],|visit|scene.visit_post_bounds(visit))?;
         }
-        if let Some(e) = failure {
-            return Err(e);
-        }
+        let added=needed.iter().flatten().filter(|&&tile|!self.required.iter().any(|d|d.tile==tile)).count();
+        ensure!(self.required.len()+added<=64,"complete post/actor Source demand union");
         self.lamp_required = needed;
         for tile in needed.into_iter().flatten() {
             self.add_demand(tile)?;
@@ -164,5 +132,64 @@ impl State {
             }
         }
         Ok(())
+    }
+}
+
+// Same Source2m deck search and first-seen tile order. A whole-bank capacity
+// refusal never publishes a partial plan or withdraws the accepted demands.
+fn post_source_capacity(profile:crate::native_physics::SceneMemoryProfile)->usize{
+    if profile==crate::native_physics::SceneMemoryProfile::NativeFullCityCache49{POST_SOURCE_TILES}else{9}
+}
+fn post_source_plan(coverage:&Coverage,needed:&mut [Option<TileId>],visit:impl FnOnce(&mut dyn FnMut([f64;4],f64)))->Result<()>{
+    let mut failure=None;
+    visit(&mut |b,_|{
+        if failure.is_some(){return;}
+        let result=(||->Result<()>{
+            let lo=coverage.at([b[0]-2.,b[1]-2.]).context("lamp actual lower support outside map")?;
+            let hi=coverage.at([b[2]+2.,b[3]+2.]).context("lamp actual upper support outside map")?;
+            ensure!(lo.cells_through(hi).unwrap_or(u64::MAX)<=9,"lamp actual support envelope");
+            for x in lo.0..=hi.0{for y in lo.1..=hi.1{
+                let tile=TileId(x,y);
+                if !needed.contains(&Some(tile)){
+                    *needed.iter_mut().find(|t|t.is_none()).context("actual lamp Source tile plan capacity")?=Some(tile);
+                }
+            }}
+            Ok(())
+        })();
+        if let Err(e)=result{failure=Some(e);}
+    });
+    if let Some(e)=failure{return Err(e);}
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_post_source_plan_keeps_full_native_union_and_historical_room(){
+        use crate::native_physics::SceneMemoryProfile;
+        assert_eq!(post_source_capacity(SceneMemoryProfile::Shared),9);
+        assert_eq!(post_source_capacity(SceneMemoryProfile::NativeFullCity),9);
+        assert_eq!(post_source_capacity(SceneMemoryProfile::NativeFullCityCache49),49);
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let map=MapIndex::decode(&std::fs::read(public.join("data/praha_now/index.json")).unwrap()).unwrap();
+        let coverage=Coverage::new(&map);
+        // These are the ten genuine installed R172 Source homes. Centres test
+        // union bookkeeping, not a reconstruction of its live collider bounds.
+        let actual=[TileId(52,61),TileId(52,60),TileId(51,61),TileId(52,62),TileId(51,60),TileId(51,62),TileId(52,59),TileId(51,59),TileId(53,61),TileId(50,60)];
+        let at=|tile:TileId|[(f64::from(tile.0)+0.5)*map.tile-map.origin[0],(f64::from(tile.1)+0.5)*map.tile-map.origin[1]];
+        let visit=|f:&mut dyn FnMut([f64;4],f64)|{for tile in actual.into_iter().chain(actual){let p=at(tile);f([p[0],p[1],p[0],p[1]],0.);}};
+        let mut current=[None;49];
+        post_source_plan(&coverage,&mut current,visit).unwrap();
+        assert_eq!(current.iter().flatten().copied().collect::<Vec<_>>(),actual);
+        let mut historical=[None;9];
+        assert_eq!(post_source_plan(&coverage,&mut historical,visit).unwrap_err().to_string(),"actual lamp Source tile plan capacity");
+        let before=current;
+        let mut candidate=[None;49];
+        assert!(post_source_plan(&coverage,&mut candidate,|f|{for x in 0..50{let p=at(TileId(x,30));f([p[0],p[1],p[0],p[1]],0.);}}).is_err());
+        assert_eq!(current,before,"refused private candidate cannot alter the accepted plan");
+        assert!(post_source_plan(&coverage,&mut candidate,|f|{let a=at(TileId(10,10));let b=at(TileId(13,13));f([a[0],a[1],b[0],b[1]],0.);}).is_err(),"per-body Source nine-cell safety stays exact");
+        assert_eq!(post_source_record_delta(),2*40*std::mem::size_of::<Option<TileId>>());
+        eprintln!("post Source persistent/candidate extra={}B, Option<TileId>={}B; wire-home extra={}B, prepaid by existing sizeof(State) invoices",post_source_record_delta(),std::mem::size_of::<Option<TileId>>(),40*std::mem::size_of::<Option<Ticket>>());
     }
 }

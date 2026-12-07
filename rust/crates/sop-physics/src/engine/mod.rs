@@ -382,6 +382,7 @@ impl Scene {
     ) -> Result<Self, Error> {
         Self::new_with_memory_profile(epoch,map,assets,limits,SceneMemoryProfile::Shared)
     }
+    pub fn memory_profile(&self)->SceneMemoryProfile{self.memory_profile}
     /// The caller reserves this profile's complete Scene share before entering.
     /// Counts, input ownership, shape receipts and all replacement guards stay
     /// under the same Scene. NativeCache49 also changes the finite item room;

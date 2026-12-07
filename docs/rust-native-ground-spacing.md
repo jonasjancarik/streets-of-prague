@@ -6,7 +6,7 @@
 
 Actual Source tileWorker ignores the fine option without a real TIN (lattice uses8m); only TIN reads fine. This is retained rather than pretending the Ujezd fine chip changes Source geometry. flat follows the real Source finish policy. Boundary conformity remains2m at every render spacing. Bridge/tunnel/slab/stair structural geometry and all cells/support samplers stay authoritative and independent of spacing.
 
-The render child uses the existing128MiB shared subdivision ceiling capped by the actual remaining prepaid worker. Existing StageScope counts World, old raw IPR/buildings/models, stairs/coverage, kerb recipe and current Collector. The physical clipping index is dropped before new render scratch. Each subphase additionally subtracts real earlier output, the existing8MiB mask and bounded two-buffer131072-triangle input growth before allocating shared subdivision scratch or mesh growth. Existing250M combined work,16MiB per ground mesh,384MiB worker and96MiB finished packet remain enforced. The physical and render passes' work is charged together before paved layers. Unknown, failed, cancelled or over-budget candidates refuse; they cannot replace a live page.
+The render child uses the existing128MiB shared subdivision ceiling capped by the actual remaining prepaid worker. Existing StageScope counts World, old raw IPR/buildings/models, stairs/coverage, kerb recipe and current Collector. The physical clipping index is dropped before new render scratch. Each subphase additionally subtracts real earlier output, the existing8MiB mask and bounded two-buffer131072-triangle input growth before allocating shared subdivision scratch or mesh growth. The render subdivision child keeps its existing work ceiling; the combined Source physical/render work uses the explicit ground-work profile below. The16MiB per ground mesh,384MiB worker and96MiB finished packet remain enforced. The physical and render passes' work is charged together before paved layers. Unknown, failed, cancelled or over-budget candidates refuse; they cannot replace a live page.
 
 ## Native request, publication and persistence
 
@@ -227,3 +227,131 @@ art clusters, with no geometry refusal. Tool/map inputs are SHA-pinned before
 and after, and original failures remain separate. This proves CPU admission
 and bounded work removal, not device visuals, frame-rate improvement, full-city
 inventory completion or missing fine artwork acceptance.
+
+## Praha24_65 Source query order restoration
+
+The next inventory failure was24_65, pavement subtraction96:131,099,757
+prior work and18,885,748/18,885,747 mask work. The failing mask peak was
+1,573,344B, distinct from the6,812,624B Collector peak. Existing opt-in counters
+reproduced the exact limit and showed76,476,250 query work across97 completed
+surfaces, including54,815,914 spent restoring private footprint IDs by heapsort.
+Consecutive equal bounds accounted for only793,940 work; no query cache was
+introduced. The existing diagnostic now also reports source-order work and
+the partially processed failed surface without retaining new fields.
+
+Source f64 clipping keeps the same BVH traversal, bounds acceptance, footprint
+geometry and candidate order. Lists of at most4 IDs and non-Source callers
+retain the existing heapsort. Longer Source lists restore the identical
+ascending IDs with8192 bits, matching the existing footprint ceiling. Every
+accepted ID is unique because BVH leaf ranges partition one ID permutation;
+duplicate geometry still has distinct IDs and remains in order. Range,
+duplicate-ID and complete output-count checks refuse any invalid union.
+
+One temporary Vec/header is paid before allocation inside the same8MiB mask
+budget: sizeof(SourceOrder)+128*sizeof(u64),1080B on64-bit, including two
+summary words that skip empty bit words. Its actual capacity
+is checked. Initialization, bit setting, word scanning, output and short-list
+validation are metered. The existing output Vec already has the complete
+query capacity; restoring order cannot allocate or clip it. All bits are cleared
+as they are emitted, and storage is dropped before its arena charge is refunded,
+including failure/cancellation. Constructor refusals refund only their own
+unused storage charge. No Scene, manager, cache, index build, arrangement,
+global cap, actor count, material or Source data format changes.
+
+## Explicit Native Cache49 work profile
+
+The summary implementation still reaches the shared150M work refusal after
+terrain and108 ordered surfaces on actual Praha24_65. Through the last completed
+surface it charges149,991,140 work, including71,125,236 query work and60,012,866
+other clipping work. Three tram beds and the kerb phase remain. The attempted
+already-increasing-ID bypass regressed the charged work and was reverted;
+its failed receipt remains separate.
+
+Only the new NativeFullCityCache49 Scene mode selects the finite200M Source
+cold-work profile. Shared/public Mask, browser and historical Native9/R1 retain
+150M. Public Mask construction cannot request the Native allowance. The same
+private Source f64 producer, mask/index/arrangement, contributor and triangle
+order run under either profile. All byte, vertex, footprint, output, worker and
+current/candidate admission limits remain unchanged. The render refinement child
+keeps its existing work sublimit; this is not a claim that every two-pass quality
+request or the complete city fits.
+
+The immutable Copy descriptor travels in the existing TileBytes and preparation
+budget; it adds no allocation or retained geometry. The seed captures the same
+validated Native R1/R2 constructor choice before the runtime spawn, since State
+is created later. Regular/capture and R1 replacement jobs borrow the current
+State selector, which requires requested R2 and either the fixed cold Cache49
+choice or the actual existing Scene::memory_profile()==NativeFullCityCache49.
+Shared loaders retain their API and delegate to Shared. Existing sizeof-based
+input/worker ownership and unchanged fixed cold headers cover the descriptor;
+no borrowed storage credit is released or shifted.
+
+The existing frontage tool accepts --native-full-city and uses this same typed
+TileBytes descriptor, not a second builder. The focused real24_65 run completes
+at155,827,333 final ground work. Its largest measured mask is2,679,840B below8MiB.
+The final Collector has139,569 vertices/141,654 triangles,7,569,616B retained
+and11,797,712B construction peak; World retained3,514,590B and the finished tile
+CPU quote25,396,672B. These are different owners, not one combined mask peak.
+The whole R1/Shell/close job returns107 supported clusters;26 Source-modeled-wall
+absences and one missing house-art cluster remain, with no geometry refusal.
+
+The frozen tool SHA is4fc81ac10f6287adaef78944fb4391abe8531c21d9ecd7c4fb1c3e940a2ae04b.
+Its BelowNormal child ran1.0269512s; concurrent CPU correctness timing is not a
+clean performance or device claim. Source/index/asset/tool hashes are unchanged
+before/after. The original150M failures and the regressing bypass remain in
+separate ignored receipts. Profile refusal/bit-equivalence tests, all7 existing
+mask/order cases and actual Ujezd2_2's same6,133 face bits/order pass. Native
+feature and no-default foundation strict clippy and complete shared Web/Wasm
+strict clippy pass. Optional all-test declarations remain blocked by old
+include-source carriers; forwarding rustc --test through clippy also reproduces
+the known dependency/dev-extern setup failure and is not a source diagnostic.
+Serialized Native eye/TPV/overhead acceptance remains a separate Root gate.
+
+## Native Cache49 TIN input room
+
+The next full Native200M inventory reproduces the exact3,033-row old prefix,
+then adds27 close-input rows from24_65 through27_67. It stops at27_68 before
+TIN topology allocation:16,565 points exceed the historical16,384 count guard.
+The real133,006B decoded TIN has no extra heights,12 lines and197 indices,
+expanding to185 segments. Its existing conservative transient expression is
+26,399,744B, below the unchanged32MiB phase. No mask/Collector peak was
+observable at that failed preflight, and no final city/art aggregate was emitted.
+
+Native Cache49 now derives its finite point ceiling directly from that same
+phase: (32MiB-9MiB fixed transient)/1024 =23,552. The caller quote and derivation
+share one constant. Shared/browser/historical capture still admits16,384.
+The same existing Native descriptor reaches early byte preflight, decoded TIN
+preflight and construction; no additional Native/Scene selector or state exists.
+Delaunay/constraint buffers are sized Vecs with usize indices, and retained
+indices areu32; even the derived count remains belowu16::MAX. Existing1MiB
+encoded-input,65,536 height,8,192 segment,32,768 input-index,262,144 reference,
+8MiB retained and100M TIN work bounds, finite/box/constraint validation and
+cancellation stay unchanged. No point is removed or quantized differently.
+
+The focused whole27_68 job now completes at6,542,288 ground work. Its measured
+mask peak is2,444,712B; the separate Collector retains2,185,936B and peaks at
+6,473,936B, with32,109 vertices/46,276 triangles. World retained3,255,304B and
+finished tile CPU quote7,880,977B. Shell/close preparation is genuinely ready
+with zero authored walls, hence zero close clusters, without geometry/art
+refusals. The checked tool SHA isdf5abaeb8729433962141dd44922559ccdaa8f960f61c1eccac44001336d1bb6.
+Its BelowNormal child ran0.34614s; this is concurrent correctness timing only.
+Source/index/tool inputs remain SHA-identical before/after.
+
+The inventory still qualifies the one-pass Default Source producer. Native
+stored default2/8 can select None, while Custom preserves an explicit Some2/8
+and other canonical spacing selects Some. Some performs the existing physical
+None pass with Collector, then a separate Quality picture without Collector;
+their actual work sum must fit200M. Quality seed/finish/grade children still
+keep150M and actual output/phase bounds. Their triangulated input counts differ,
+so neither doubling the Default work nor inferring quality fit is justified.
+Actual two-pass qualification and the remaining full-city inventory stay open.
+
+Qualification: existing TIN topology/render-word parity runs52_61,51_61 and27_68,
+including exact labels, point/height/constraint tables, lookup cells, sampled
+height and mid-algorithm cancellation.27_68 keeps all185 constraints/lost0,
+32,844 triangles,2,440,640B retained and1,107,933 metered TIN work. Shared refusal
+and derived Native upper-bound/work/cancellation cases pass. The existing
+missing/invalid declared TIN/tunnel input case also passes. World lib/example
+Native-target and World wasm32 strict clippy pass. An optional all-tests clippy
+attempt stops on the unrelated sparse hatch-street.glb integration fixture;
+that setup failure is preserved and is not a Source geometry diagnostic.

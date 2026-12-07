@@ -32,7 +32,13 @@ impl Mask {
         triangles:impl IntoIterator<Item=[ [f64;3];3]>,limits:Limits,
         cancel:Option<&dyn Fn()->bool>,input_bounds:Option<[f64;4]>,
     )->Result<Self>{
-        let mut out = Self::controlled(&Prepared::default(), limits, None)?;
+        Self::source_triangles_profile(triangles,limits,cancel,input_bounds,crate::ground_work::Profile::Shared)
+    }
+    pub(crate) fn source_triangles_profile(
+        triangles:impl IntoIterator<Item=[[f64;3];3]>,limits:Limits,cancel:Option<&dyn Fn()->bool>,
+        input_bounds:Option<[f64;4]>,profile:crate::ground_work::Profile,
+    )->Result<Self>{
+        let mut out = Self::controlled_source(&Prepared::default(), limits, None,profile)?;
         let prepared:Result<()>=(||{
         for tri in triangles {
             ensure!(!cancel.is_some_and(|f| f()), "source footprint cancelled");
@@ -154,10 +160,12 @@ impl Mask {
         let mut nearby = Vec::new();
         let mut candidates = Vec::<&Footprint>::new();
         let mut planes = Vec::<&Edge>::new();
-        #[cfg(test)]
-        let mut measured=(0u64,0usize,0usize,0usize,0u64,None::<[u64;4]>);
+        let mut source_order=index::SourceOrder::new(&mut self.budget,measure_queries||cfg!(test))?;
+        let mut measured=(0u64,0usize,0usize,0usize,0u64,None::<[u64;4]>,0u64,0usize);
         let mut output_vertices = 0usize;
+        let selected:Result<()>=(||{
         for (ordinal,&tri) in input.iter().enumerate() {
+            if measure_queries||cfg!(test){measured.7=ordinal+1;}
             ensure!(!cancel.is_some_and(|f| f()), "source clip cancelled");
             checked(self.budget.take(32))?;
             ensure!(
@@ -180,28 +188,29 @@ impl Mask {
             let mut wholly_covered = false;
             if signed.abs() > 1e-14 {
                 let query_start=if measure_queries||cfg!(test){self.budget.work}else{0};
-                let queried=self.index.query(
+                let queried=self.index.query_source(
                     &self.footprints,
                     bounds,
                     &mut nearby,
                     self.limits.footprints,
                     &mut self.budget,
+                    &mut source_order,
                 );
                 if measure_queries{self.query_work+=self.budget.work-query_start;}
-                queried?;
-                #[cfg(test)]{
+                if measure_queries||cfg!(test){
                     let cost=self.budget.work-query_start;measured.0+=cost;measured.1+=nearby.len();
                     let key=bounds.map(f64::to_bits);
                     if measured.5==Some(key){measured.3+=1;measured.4+=cost;}
                     measured.5=Some(key);
                 }
+                queried?;
                 for &id in &nearby {
                     checked(self.budget.take(19))?;
                     let m = &self.footprints[id];
                     if !m.overlaps(p, signed.signum()) {
                         continue;
                     }
-                    #[cfg(test)] {measured.2+=1;}
+                    if measure_queries||cfg!(test){measured.2+=1;}
                     // A convex coverage triangle containing all three input
                     // corners contains their whole face. Its internal Earcut
                     // edges cannot change the union's inside/outside result;
@@ -309,11 +318,14 @@ impl Mask {
         drop(nearby);
         drop(candidates);
         drop(planes);
-        #[cfg(test)]
-        eprintln!("Source mask actual input={} footprints={} work={} query={} nearby={} overlap={} consecutive_equal_bounds={} repeated_query_work={}",input.len(),self.footprints.len(),self.budget.work,measured.0,measured.1,measured.2,measured.3,measured.4);
         self.budget.release(scratch + input_bytes);
         checked(self.budget.check_cancel())?;
         Ok(())
+        })();
+        measured.6=source_order.work;
+        source_order.retire(&mut self.budget);
+        if measure_queries||cfg!(test){eprintln!("Source mask actual input={} processed={} footprints={} work={} query={} sort={} nearby={} overlap={} consecutive_equal_bounds={} repeated_query_work={} completed={}",input.len(),measured.7,self.footprints.len(),self.budget.work,measured.0,measured.6,measured.1,measured.2,measured.3,measured.4,selected.is_ok());}
+        selected
     }
 }
 

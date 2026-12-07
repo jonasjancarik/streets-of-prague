@@ -368,10 +368,10 @@ pub(crate) fn coverage<'a>(
     work: u64,
     bounds: Option<[f64; 4]>,
 ) -> Result<(Mask, u64)> {
-    coverage_prepared(polys.map(|p|(p,None)),extra,None,cancel,work,bounds)
+    coverage_prepared(polys.map(|p|(p,None)),extra,None,cancel,work,bounds,crate::ground_work::Profile::Shared)
 }
 fn coverage_prepared<'a>(
-    polys:impl Iterator<Item=(&'a Polygon,Option<[f64;4]>)>,extra:&[[[f64;3];3]],extra_bounds:Option<&[[f64;4]]>,cancel:Option<&dyn Fn()->bool>,work:u64,bounds:Option<[f64;4]>,
+    polys:impl Iterator<Item=(&'a Polygon,Option<[f64;4]>)>,extra:&[[[f64;3];3]],extra_bounds:Option<&[[f64;4]]>,cancel:Option<&dyn Fn()->bool>,work:u64,bounds:Option<[f64;4]>,profile:crate::ground_work::Profile,
 )->Result<(Mask,u64)>{
     ensure!(extra_bounds.is_none_or(|b|b.len()==extra.len()),"Source cached footprint bounds identity");
     let mut scans = 0u64;
@@ -425,10 +425,10 @@ fn coverage_prepared<'a>(
             work: work - scans,
             ..Limits::default()
         };
-    let mask=match bounds{
+    let mask=if profile==crate::ground_work::Profile::Shared{match bounds{
         Some(bounds)=>Mask::source_triangles_bounded(triangles,limits,cancel,Some(bounds))?,
         None=>Mask::source_triangles(triangles,limits,cancel)?,
-    };
+    }}else{Mask::source_triangles_profile(triangles,limits,cancel,bounds,profile)?};
     Ok((mask, scans))
 }
 pub(super) fn render(mesh: &mut Mesh, t: [[f64; 3]; 3], color: [f32; 3], up: bool) -> Result<()> {
@@ -497,7 +497,8 @@ impl World {
                 .map_or(0., |k| k.drop_at(x, y).unwrap_or(f64::NAN))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture)->Result<Ground>{
+    pub(super) fn source_ground_mode(&self,mut c:Option<&mut Collector<'_>>,k:&kerbs::Prepared,stairs:&[[[f64;3];3]],cut:&mut Option<crate::terrain_cut::Index>,cancel:Option<&dyn Fn()->bool>,picture:GroundPicture,profile:crate::ground_work::Profile)->Result<Ground>{
+        let work_limit=profile.limit();
         let cancelled = || cancel.is_some_and(|f| f());
         let quality=matches!(picture,GroundPicture::Quality{..});
         // Opt-in cold producer diagnostics: existing metered work only, no
@@ -581,12 +582,12 @@ impl World {
         // uses the same conservative cache as physical-only/quality traversal.
         let cached_bounds={
             let bytes=ground_render::Bounds::bytes(ordered.len(),upper.len())?;let _=picture.remaining(bytes)?;
-            let cache=ground_render::Bounds::prepare(ordered.iter().map(|(_,p)|*p),&upper,SOURCE_GROUND_WORK-work,cancel)?;
+            let cache=ground_render::Bounds::prepare(ordered.iter().map(|(_,p)|*p),&upper,work_limit-work,cancel)?;
             work=work.checked_add(cache.work).context("ground immutable bounds preparation work")?;Some(cache)
         };
         let (mut terrain_mask, scans) = coverage_prepared(
             ordered.iter().enumerate().map(|(i,(_,p))|(*p,cached_bounds.as_ref().map(|b|b.polys[i]))),
-            &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,SOURCE_GROUND_WORK-work,None,
+            &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,work_limit-work,None,profile,
         )
         .context("R1 terrain coverage")?;
         let terrain_prepare_work=terrain_mask.work();
@@ -658,7 +659,7 @@ impl World {
             ];
             for p in input.iter().flatten() {
                 work += 8;
-                ensure!(work <= SOURCE_GROUND_WORK, "R1 road input bounds work");
+                ensure!(work <= work_limit, "R1 road input bounds work");
                 bounds = [
                     bounds[0].min(p[0]),
                     bounds[1].min(p[1]),
@@ -668,7 +669,7 @@ impl World {
             }
             let (mut mask, scans) = coverage_prepared(
                 ordered[i+1..].iter().enumerate().map(|(offset,(_,p))|(*p,cached_bounds.as_ref().map(|b|b.polys[i+1+offset]))),
-                &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,SOURCE_GROUND_WORK-work,Some(bounds),
+                &upper,cached_bounds.as_ref().map(|b|b.extra.as_slice()),cancel,work_limit-work,Some(bounds),profile,
             )
             .with_context(|| format!("R1 {name} coverage {i}; prior work={work}"))?;
             let prepare_work=mask.work();
@@ -702,7 +703,7 @@ impl World {
         }
         if let Some(c)=c.as_deref_mut(){c.complete(Kind::Road)?;}
         let (mut stair_mask, scans) =
-            coverage(std::iter::empty(), stairs, cancel, SOURCE_GROUND_WORK - work, None)?;
+            coverage_prepared(std::iter::empty(),stairs,None,cancel,work_limit-work,None,profile)?;
         let kerb_picture=picture.remaining(crate::streaming::checked_bytes([fixed,crate::pavement_laying::mesh_bytes(&out.terrain),crate::pavement_laying::mesh_bytes(&out.road)])?)?;
         let surface_picture=kerb_picture.remaining(crate::pavement_laying::mesh_bytes(&out.kerb))?;
         let mut input = Vec::new();let mut origins=Vec::new();
@@ -726,7 +727,7 @@ impl World {
         })?;
         work += scans + stair_mask.work();drop(stair_mask);drop(input);
         kerb_picture.finish_with_extra(self,&seeds,&mut grade_cache,&|ordinal,p|{let origin=usize::from(seed_origins[ordinal]);kerb_render::along(tops[origin],top_coordinates[origin],p)},cancel,&mut render_work,&mut|t,uv|{kerb_picture.render(&mut out.kerb,t,granite,true)?;for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){ensure!((u as f32).is_finite(),"kerb final Source coordinate");v.uv=[u as f32,0.];}Ok(())})?;drop(seeds);drop(seed_origins);
-        ensure!(work <= SOURCE_GROUND_WORK, "R1 aggregate ground work");
+        ensure!(work <= work_limit, "R1 aggregate ground work");
         // Authored two-sided vertical faces are retained, not welded or moved.
         k.faces_with_coordinates(
             |x, y| {
@@ -751,7 +752,7 @@ impl World {
         out.mask_work=work;out.refine_work=render_work;
         if !out.kerb.vertices.is_empty(){out.kerb.materials.try_reserve_exact(1)?;out.kerb.materials.push(crate::MaterialRange{vertices:0..out.kerb.vertices.len(),family:crate::MaterialFamily::KerbStone});}
         out.work=work.checked_add(render_work).context("ground combined render work overflow")?;
-        ensure!(out.work<=SOURCE_GROUND_WORK,"ground combined render work limit");
+        ensure!(out.work<=work_limit,"ground combined render work limit");
         Ok(out)
     }
 }
@@ -822,7 +823,7 @@ mod coverage_tests {
             );
             let polys=contributors().collect::<Vec<_>>();
             let cache=ground_render::Bounds::prepare(polys.iter().copied(),&[],100_000_000,None).unwrap();
-            let(mut cached,_)=coverage_prepared(polys.iter().enumerate().map(|(i,p)|(*p,Some(cache.polys[i]))),&[],Some(&cache.extra),None,100_000_000-cache.work,Some(bounds)).unwrap();
+            let(mut cached,_)=coverage_prepared(polys.iter().enumerate().map(|(i,p)|(*p,Some(cache.polys[i]))),&[],Some(&cache.extra),None,100_000_000-cache.work,Some(bounds),crate::ground_work::Profile::Shared).unwrap();
             let mut cached_faces=Vec::new();cached.clip_source(&input,|t|push(&mut cached_faces,t)).unwrap();
             assert_eq!(b,cached_faces,"immutable bounds cache keeps exact Source mask output/order");
             assert!(b.iter().flatten().flatten().zip(cached_faces.iter().flatten().flatten())

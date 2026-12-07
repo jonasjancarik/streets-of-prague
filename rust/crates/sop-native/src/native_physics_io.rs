@@ -10,6 +10,7 @@ use std::{sync::Arc, time::Instant};
 use winit::event_loop::EventLoopProxy;
 
 pub struct Capped<'a>(pub &'a TrackedAssets);
+#[allow(clippy::too_many_arguments,reason="same Native seed with an owned validated work descriptor")]
 pub async fn load_seed(
     data: &TrackedAssets,
     assets: &TrackedAssets,
@@ -18,6 +19,7 @@ pub async fn load_seed(
     requested: bool,
     standing:sop_world::standing_trees::Request,
     shell:sop_world::building_shell::Request,
+    ground_work:sop_world::ground_work::Profile,
 ) -> Result<(sop_app::mvp::Mvp, PreparedTile)> {
     if data.inner.dynamic_country().is_some(){
         let index=Arc::new(sop_world::MapIndex::fetch(data).await?);
@@ -26,21 +28,21 @@ pub async fn load_seed(
         // Streaming/actors exist; its32MiB generation phase is not a new pool.
         let scope=data.inner.scoped_country(index,home,Arc::new(std::sync::atomic::AtomicBool::new(false)),crate::assets::dynamic_country::Credit::Initial(sop_world::tile_job::physics_budget::WorkerBudget::Maximum))?;
         let bounded=CountryCapped{scope:&scope,trace:&data.trace};
-        return sop_app::mvp::load_streamed_with_native_shell(&bounded,assets,at,facades,true,requested,standing,shell).await;
+        return sop_app::mvp::load_streamed_with_native_shell_work(&bounded,assets,at,facades,true,requested,standing,shell,ground_work).await;
     }
     if requested {
-        sop_app::mvp::load_streamed_with_native_shell(
+        sop_app::mvp::load_streamed_with_native_shell_work(
             &Capped(data),
             assets,
             at,
             facades,
             true,
             true,
-            standing,shell,
+            standing,shell,ground_work,
         )
         .await
     } else {
-        sop_app::mvp::load_streamed_with_native_shell(data, assets, at, facades, true,false,standing,shell).await
+        sop_app::mvp::load_streamed_with_native_shell_work(data, assets, at, facades, true,false,standing,shell,ground_work).await
     }
 }
 impl AssetSource for Capped<'_> {
