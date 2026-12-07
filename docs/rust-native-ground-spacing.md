@@ -240,8 +240,11 @@ introduced. The existing diagnostic now also reports source-order work and
 the partially processed failed surface without retaining new fields.
 
 Source f64 clipping keeps the same BVH traversal, bounds acceptance, footprint
-geometry and candidate order. Lists of at most4 IDs and non-Source callers
-retain the existing heapsort. Longer Source lists restore the identical
+geometry and candidate order. Strict increasing-order checks during collection
+stop at the first inversion; an already increasing Source vector keeps its
+original contents after its highest ID passes the range check. Unordered
+Source lists of at most4 IDs and non-Source callers retain the existing
+heapsort. Longer unordered Source lists restore the identical
 ascending IDs with8192 bits, matching the existing footprint ceiling. Every
 accepted ID is unique because BVH leaf ranges partition one ID permutation;
 duplicate geometry still has distinct IDs and remains in order. Range,

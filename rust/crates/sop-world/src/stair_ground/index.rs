@@ -24,6 +24,11 @@ impl SourceOrder{
         result
     }
     pub fn retire(self,b:&mut Budget){let bytes=std::mem::size_of::<Self>()+self.words.capacity()*8;drop(self);b.release(bytes);}
+    fn accept_increasing(&mut self,ids:&[usize],max:usize,b:&mut Budget)->Result<()>{
+        let start=if self.measure{b.work}else{0};
+        let result=(||{checked(b.take(1))?;ensure!(ids.last().is_none_or(|id|*id<max),"Source ordered private ID range");Ok(())})();
+        if self.measure{self.work+=b.work-start;}result
+    }
     fn restore(&mut self,ids:&mut Vec<usize>,max:usize,b:&mut Budget)->Result<()>{
         checked(b.check_cancel())?;
         let start=if self.measure{b.work}else{0};
@@ -191,6 +196,7 @@ impl Index {
         max:usize,b:&mut Budget,source_order:Option<&mut SourceOrder>,
     )->Result<()>{
         out.clear();
+        let mut increasing=source_order.is_some();
         if self.nodes.is_empty() {
             return Ok(());
         }
@@ -212,6 +218,7 @@ impl Index {
                 for &id in &self.ids[node.range.clone()] {
                     checked(b.take(4))?;
                     if overlaps(bounds, footprints[id].bounds) {
+                        if increasing&&let Some(previous)=out.last(){checked(b.take(2))?;increasing=*previous<id;}
                         reserve(out, out.len() + 1, max, b)?;
                         out.push(id);
                     }
@@ -220,7 +227,7 @@ impl Index {
         }
         // Plane arrangement is order-sensitive at floating-point boundaries.
         // Restore source tread/nose order, never BVH traversal/centroid order.
-        match source_order{Some(order)=>order.restore(out,footprints.len(),b),None=>sort(out,|a,c|a.cmp(&c),b)}
+        match source_order{Some(order)if increasing=>order.accept_increasing(out,footprints.len(),b),Some(order)=>order.restore(out,footprints.len(),b),None=>sort(out,|a,c|a.cmp(&c),b)}
     }
 }
 
@@ -244,6 +251,18 @@ mod source_order_tests{
             assert_eq!(actual,expected,"exact same ascending private IDs as legacy heapsort");
             assert!(order.words.iter().all(|w|*w==0));
             assert_eq!(order.active,[0;2]);
+        }
+        // The real BVH collection may already emit a strict source-order
+        // subsequence, especially inside one leaf. Keep exactly those IDs.
+        let triangles=(0..40).map(|i|{let x=(i/2)as f64;[[x,0.,0.],[x+0.5,0.,0.],[x,1.,0.]]}).collect::<Vec<_>>();
+        let mask=super::super::Mask::source_triangles(triangles,super::super::Limits::default(),None)?;
+        for bounds in [[-1.,-1.,50.,2.],[0.,0.,0.5,1.],[18.,0.,20.,1.]]{
+            let mut reference=Vec::new();let mut actual=Vec::new();
+            let mut reference_budget=budget(8*1024*1024,10_000_000);
+            mask.index.query(&mask.footprints,bounds,&mut reference,8192,&mut reference_budget)?;
+            mask.index.query_source(&mask.footprints,bounds,&mut actual,8192,&mut b,&mut order)?;
+            assert_eq!(actual,reference,"same accepted BVH IDs, including distinct duplicate geometry");
+            let bytes=actual.capacity()*std::mem::size_of::<usize>();drop(actual);b.release(bytes);
         }
         order.retire(&mut b);assert_eq!(b.bytes,0);Ok(())
     }
