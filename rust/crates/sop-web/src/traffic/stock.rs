@@ -51,7 +51,7 @@ impl State{
             if !p.ready{self.placement=Some(p);return Ok(false);}
             let b=p.bike.context("actual startup Bike pose")?;
             let car=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,b[0],b[1],b[2]).context("actual startup Bike profile")?;
-            let mut support=sop_core::support::Support::default();support.place(world,b[0],b[1],0);
+            let mut support=sop_core::support::Support::default();support.track(world,b[0],b[1]);
             if p.bike_omitted.is_none(){owner.motion.stock_room().map_err(|e|anyhow::anyhow!("Source startup Motion credit: {e:?}"))?;}
             let factory=StartupBike::prepare(roads.drive.budget(),ids,car,support,p.bike_omitted.is_none())?;
             self.pending=Some(Pending{hatch:None,factory:Some(factory),bike:None,before:random.draws(),hatch_end:0,original:false});self.placement=Some(p);

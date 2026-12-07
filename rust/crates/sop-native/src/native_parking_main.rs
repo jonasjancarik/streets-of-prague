@@ -187,6 +187,7 @@ impl App {
                 let Some(v)=motion.vehicle(id)else{return Ok(false);};
                 match motion.parked_handback_ready(id){Ok(())=>{},Err(native_motion::Error::Sequence)=>return Ok(false),Err(e)=>anyhow::bail!("parking tile retirement phase: {e:?}")}
                 bridge.parked_handback_picture_ready(motion,id).map_err(|e|anyhow::anyhow!("parking retired picture preflight: {e:?}"))?;
+                self.physics.parked_source_retirement_ready(u64::from(self.scene_epoch),stream.index(),traffic.police_ids(),v).with_context(||format!("parking tile retirement home={home},row={row},id={id:?},epoch={}",self.scene_epoch))?;
                 traffic.source_loose_retirement_ready(v)?;
                 let key=sop_core::fire::Key::City(id);let referenced=reference(key)||self.fire.fires.as_ref().is_some_and(|f|f.contains(key));
                 if referenced{let source=self.fire.sources.as_ref().context("parking retained actual Fire source")?;source.preflight_retire_actual(id)?;retained+=1;}
@@ -194,7 +195,7 @@ impl App {
             if let Some(source)=&self.fire.sources{source.preflight_retire_count(retained)?;}
             for row in 0..registry.home_count(home){if let Some(id)=registry.home_active_at(home,row){
                 let v=motion.vehicle(id).unwrap();traffic.mark_source_loose_retired(v)?;
-                self.physics.retire_r2_car(u64::from(self.scene_epoch),Some(id))?;
+                self.physics.retire_source_parked_car(u64::from(self.scene_epoch),stream.index(),traffic.police_ids(),v).with_context(||format!("parking tile retirement home={home},row={row},id={id:?},epoch={}",self.scene_epoch))?;
                 bridge.handback_parked_picture(motion,id).map_err(|e|anyhow::anyhow!("parking retired accepted picture: {e:?}"))?;
                 let v=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parking same-lease tile drop: {e:?}"))?;
                 let key=sop_core::fire::Key::City(id);let referenced=reference(key);

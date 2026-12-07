@@ -21,7 +21,7 @@ impl StartupBike {
         CityVehicle::validate_restored_cycle(&car, &support, BIKE_PAINT[0])?;
         if car.kind() != VehicleKind::TwoWheel(crate::two_wheel::Kind::Bike)
             || car.share.is_some()
-            || support.level != Some(0)
+            || support.level.is_none_or(|level|level<0||level==crate::support::ROOFTOP)
             || support.height.is_none_or(|h| !h.is_finite())
         {
             return Err(NetworkError::Invalid("startup Bike kind"));
@@ -119,5 +119,14 @@ mod tests {
         assert_eq!(random.draws(), 0);
         assert_eq!(ids.available(), 1);
         assert_eq!(foreign.available(), 1);
+    }
+    #[test]
+    fn cold_starter_negative_roof_and_unknown_support_refuse_before_id_reservation(){
+        let budget=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&budget,4).unwrap();
+        for level in [None,Some(-1),Some(crate::support::ROOFTOP)]{
+            let car=Car::from_two_wheel(crate::two_wheel::Kind::Bike,0.,0.,0.).unwrap();
+            let mut support=Support::default();if let Some(l)=level{assert!(support.restore_surface(0.,0.,l,16.));}
+            assert!(StartupBike::prepare(&budget,&ids,car,support,true).is_err());assert_eq!(ids.available(),4);
+        }
     }
 }

@@ -1,0 +1,56 @@
+//! One real bridge-start regression: production World and cold Source owners.
+use super::*;
+use sop_world::{AssetSource,MapIndex,streaming::{Budget,Cache,TileId},tile_job::TileBytes,tile_sources::TileSources};
+use std::{future::Future,path::PathBuf,task::{Context as TaskContext,Poll,Waker}};
+struct Files(PathBuf);
+impl AssetSource for Files{
+ async fn read(&self,p:&str)->Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+ async fn read_optional(&self,p:&str)->Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+}
+fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())){Poll::Ready(v)=>v,_=>panic!("immediate real file fixture")}}
+struct Worlds(Vec<Arc<sop_world::bounded::World>>);
+impl Worlds{fn at(&self,x:f64,y:f64)->Option<&sop_world::bounded::World>{self.0.iter().find(|w|{let b=w.tiles[0].metadata.r#box;x>=b[0]&&y>=b[1]&&x<b[2]&&y<b[3]}).map(AsRef::as_ref)}}
+impl Ground for Worlds{
+ fn ready(&self,x:f64,y:f64)->bool{self.at(x,y).is_some()}
+ fn height(&self,x:f64,y:f64)->f64{self.at(x,y).map_or(f64::NAN,|w|w.height(x,y))}
+ fn solid(&self,x:f64,y:f64)->bool{self.at(x,y).is_none_or(|w|w.solid(x,y))}
+ fn base_cell(&self,x:f64,y:f64)->u8{self.at(x,y).map_or(255,|w|w.base_cell(x,y))}
+ fn each_level(&self,x:f64,y:f64,v:&mut dyn FnMut(i32,f64)){if let Some(w)=self.at(x,y){w.each_level(x,y,v);}}
+ fn has_levels(&self,x:f64,y:f64)->bool{self.at(x,y).is_some_and(|w|w.has_levels(x,y))}
+ fn level_height(&self,x:f64,y:f64,l:i32)->f64{self.at(x,y).map_or(f64::NAN,|w|w.level_height(x,y,l))}
+ fn raw_level_height(&self,x:f64,y:f64,l:i32)->f64{self.at(x,y).map_or(f64::NAN,|w|w.raw_level_height(x,y,l))}
+}
+#[test]
+#[ignore="requires SOP_SOURCE_DATA=actual public/data/ujezd_now; no device"]
+fn actual_legii_bridge_start_keeps_source_foot_original_and_starter_on_prepared_deck()->Result<()>{
+ let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+ let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+ let sources=Arc::new(ready(TileSources::fetch(&files))?);
+ let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
+ let loan=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::SourceSupport.bytes()).context("actual same-Cache cold worker")?;
+ let mut worlds=Worlds(Vec::with_capacity(2));
+ for id in [TileId(3,2),TileId(2,2)]{let mut input=ready(TileBytes::fetch(&files,&index,id))?;ready(input.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));worlds.0.push(input.build_source_support_world(index.clone(),sources.clone(),||false)?.world);}
+ let retained=worlds.0.iter().map(|w|w.retained_bytes()).collect::<Result<Vec<_>>>()?.into_iter().sum::<usize>();assert!(retained<loan.bytes());
+ let mut graph=DriveGraph::default();let batch=graph.add_batch(worlds.0[0].tiles[0].metadata.drive.iter().map(sop_world::roads::Street::graph_edge).collect::<Result<Vec<_>>>()?)?;
+ let edges=graph.edges().iter().collect::<Vec<_>>();let selection=select(&graph,&edges,0,[145.,-20.])?;
+ assert_eq!(selection.edge.raw().id,"299059749>1225419809>0");assert!((selection.station-276.).abs()<1e-12);
+ let plan=resolve(&selection,&worlds,None)?;assert!(plan.ready);assert_eq!(plan.omitted,None);assert_eq!(plan.bike_omitted,None);
+ let foot=plan.foot.context("actual Source foot")?;assert!((foot[0]-145.00766519302016).hypot(foot[1]+16.78143284649765)<1e-8,"must replay nearestWalkable, not just selected point");
+ for p in [foot,[selection.pose[0],selection.pose[1]]]{assert_ne!(worlds.base_cell(p[0],p[1]),0);assert_eq!(sop_core::support::untracked_cell(&worlds,p[0],p[1]),Some(0));let mut support=sop_core::support::Support::default();assert_eq!(support.track(&worlds,p[0],p[1]),1);assert!((support.height.unwrap()-worlds.raw_level_height(p[0],p[1],1)).abs()<1e-12);}
+ let mut draws=0;let mut random=||{draws+=1;0.5};
+ let(profile,paint)=sop_core::traffic::source_constructor_profile(sop_core::vehicle::FourWheelClass::Hatch,&mut random)?;
+ let car=Car::from_profile(profile,selection.pose[0],selection.pose[1],selection.pose[2]).context("real Source Hatch")?;
+ let mut game=sop_core::play::Game::default();let mut player=crate::road_player::NativePlayerVehicle::default();
+ player.replace_cold_source_original(&mut game,car,paint,None,&worlds).unwrap_or_else(|e|panic!("actual Original publication: {:?}",e.error));
+ assert!(player.original_present());assert_eq!(game.car_support.level,Some(1));assert!((game.car_support.height.unwrap()-16.20635247473857).abs()<1e-5);
+ let ids=sop_core::city_identity::CityIds::new(graph.budget(),8)?;player.publish_source_original(&mut game,&ids).map_err(|e|anyhow::anyhow!("same Original membership: {e:?}"))?;
+ let p=plan.bike.context("actual Source starter pose")?;let mut support=sop_core::support::Support::default();support.track(&worlds,p[0],p[1]);
+ let bike=Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,p[0],p[1],p[2]).context("real Source Bike")?;
+ let starter=sop_core::traffic::StartupBike::prepare(graph.budget(),&ids,bike,support,true)?.construct(&ids,&mut random)?.context("Source Bike retained")?;
+ assert!(starter.is_source_startup_bike());assert_eq!(starter.support.level,Some(1));assert!(starter.support.height.unwrap()>15.);assert_eq!(draws,3);
+ let g=&game.car.interaction_geometry;let door=g.doors.iter().find(|d|d.n==2).context("actual nearest front door")?;
+ let along=(door.front+door.back)/2.-0.25;let left=door.side*(g.width/2.+0.55);let q=[game.car.x+game.car.h.cos()*along-game.car.h.sin()*left,game.car.y+game.car.h.sin()*along+game.car.h.cos()*left];
+ assert!((q[0]-foot[0]).hypot(q[1]-foot[1])<1.);assert_eq!(sop_core::support::untracked_cell(&worlds,q[0],q[1]),Some(0));
+ println!("actual Source bridge: selected={:?},foot={foot:?},Original level={:?}/height={:?},Bike={p:?}/level={:?},door2={q:?},worldBytes={retained},coldLoan={}",selection.pose,game.car_support.level,game.car_support.height,starter.support.level,loan.bytes());
+ drop(starter);drop(player);drop(game);drop(edges);drop(selection);drop(batch);drop(graph);drop(worlds);drop(sources);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+}
