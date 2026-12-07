@@ -218,3 +218,32 @@ buffers funded. It replays retained support only, not unrecorded proposed births
 Scene cooking or the solver. Existing profile/refusal tests keep historical tags
 strict, and require the new exact tag/chunk_limit49. Actual gameplay/device closure
 uses the unchanged ordinary parked/pavement route; it remains pending a new batch.
+## Opt-in compact readiness-wait transport
+
+The scripted Step command accepts `brief_when_waiting` (default false). The
+existing Praha/R2 runner passes it only with explicit `--brief-when-waiting`.
+Only a clean zero-completed `ground`/`preparing` reply with valid1..120 count,
+exact1/60dt, zero simulation seconds and a real paused boolean can be projected.
+Errors, semantic consumer/trunk refusals, positive progress and ordinary/default
+requests keep the complete reply. Unknown members are ignored by the old frozen
+Step enum's actual serde definition (no deny_unknown_fields); the client also
+accepts an old server's full reply when opted in. This is a source/protocol
+compatibility proof, not another old-binary device run.
+
+Projection runs AFTER unchanged full status assembly. It moves/retains existing
+Values, preserving missing versus null, all exact inputs to current Praha/R2 and
+parked-car validators, all selected donor full IDs/revisions and complete role
+counts/keysets. It creates no actor/roster/query owner and changes no step/control,
+readiness retry, IO/physics/collision, clock or gameplay condition. The last full
+snapshot remains available; failures request a fresh full status and use the
+existing full failure capture. No compact receipt replaces failure evidence.
+
+CPU checks compare both unchanged scenario validators against seven genuine full
+last-status snapshots and their Rust projections, plus the SAME naturalM013
+consumer on two genuine unheld cold captures (3selected/0selected). Thirteen
+negative profile/fault/budget/selected-ID/donor/revision/role guard messages match.
+The R170 last-status serialized validation payload changes1695948→19665B; these
+are wire-size facts only. Status-assembly CPU improvement, practical throughput
+and actual compact-device acceptance remain unmeasured. Module eligibility/full
+reply and fixed-step default/opt-in/old-full/progress/count/clock tests are CPU-only;
+receipts are in the owned Physics target's `receipts/r171-compact-wait/`.

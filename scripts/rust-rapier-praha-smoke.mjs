@@ -9,7 +9,7 @@ import {pathToFileURL} from 'node:url';
 import proj4 from 'proj4';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
-import {fixedStepper} from './rust-fixed-steps.mjs';
+import {fixedStepper,validateBriefWait,selfTest as fixedStepTest} from './rust-fixed-steps.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
 import {projection,checkSeed,nearestFrontDoor} from './rust-courier-smoke.mjs';
@@ -22,6 +22,10 @@ import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
 import {checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false){
+  if(s.brief_wait){assert(briefWhenWaiting,'compact wait was not requested');validateBriefWait(s);validatePrahaReply(s.validation,scenarioValidate);return s;}
+  assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);scenarioValidate?.(s);return s;
+}
 const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 // Observer-only ordinary foot controls around the ACTUAL parked Hatch. These
 // corners are not a WalkingWay, placement change or a world/body collision fix.
@@ -52,6 +56,14 @@ function readinessSelfTest(){
   assert(!initializingStatus({ready:false,game:{elapsed:0}}));
   for(const s of [{},{ready:true},{ready:false,error:'real IO error'},{ready:false,failure:'real initialization failure'},
     {ready:false,physics:{error:'actual source refusal'}}])assert.throws(()=>initializingStatus(s));
+  const validation={handling:'physical',presentation_error:null,tile_errors:[],physics:{scene:{fault:false}}};
+  const batch={requested:1,completed:0,reason:'ground',dt:1/60,simulation_seconds:0};
+  const brief={brief_wait:true,validation_scope:'praha_r1_r2_v1',batch,game:{paused:false},validation};
+  let observed=0;assert.equal(validatePrahaReply(brief,s=>{assert.equal(s,validation);observed++;},true),brief);assert.equal(observed,1);
+  assert.throws(()=>validatePrahaReply(brief,null),/compact wait was not requested/);
+  for(const bad of [{...validation,presentation_error:'actual renderer refusal'},{...validation,tile_errors:['actual tile refusal']},{...validation,physics:{error:'actual physics refusal'}}]){
+    assert.throws(()=>validatePrahaReply(bad));assert.throws(()=>validatePrahaReply({...brief,validation:bad},null,true));
+  }
 }
 function read(p,limit){assert(statSync(p).size<=limit,'bounded input: '+p);return readFileSync(p);}
 // The authenticated Source vehicle trajectory fixture is 5.6MiB. Its evidence
@@ -94,7 +106,7 @@ export function sourcePlan(index,reference,mapped,tile){
     walking_point:project([78,-211]),
     route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
 }
-export async function selfTest(){oldTest();readinessSelfTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+export async function selfTest(){oldTest();readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point,p.contact_reverse_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert.throws(()=>sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),{drive:[]}));
@@ -125,7 +137,8 @@ export async function main(argv,scenario=null){
   const helpCheck=argv.includes('--controls-help-check');
   const groundSpacingCheck=argv.includes('--ground-spacing-check'),lookCheck=argv.includes('--look-check'),roofCheck=argv.includes('--roof-quality-check'),canopyCheck=argv.includes('--canopy-check');
   const resumeCheck=argv.includes('--resume-check')||groundSpacingCheck||lookCheck||roofCheck;
-  assert(argv.every(a=>a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
+  const briefWhenWaiting=argv.includes('--brief-when-waiting');
+  assert(argv.every(a=>a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||/^--(binary|seed-profile|seed-slot|facade-cache)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
@@ -154,11 +167,11 @@ export async function main(argv,scenario=null){
   const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
-  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(command.op==='status'||s.game)last=s;return s;}
-  function valid(s){assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);scenario?.validate?.(s);return s;}
+  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(!s.brief_wait&&(command.op==='status'||s.game))last=s;return s;}
+  function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting);}
   // Semantic refusals are not pending IO: surface them on a held step too.
   // Keep the generic fixed stepper's real ground/preparation retry policy.
-  const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true}),step=fixed.step;
+  const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true,briefWhenWaiting}),step=fixed.step;
   function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics:s.physics,bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
@@ -288,6 +301,9 @@ export async function main(argv,scenario=null){
     const savedSnapshot=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,savedSnapshot.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
     }
   }catch(e){error=e;
+    // Compact waits never replace last's complete owner picture. Obtain the
+    // actual FULL status even if the existing failure capture cannot publish.
+    if(briefWhenWaiting&&active?.confirmed&&!active.exited)try{await call({op:'status'});}catch{/* Preserve the original gameplay failure. */}
     // The existing capture records parking/upgrade owners that ordinary status
     // omits. Preserve the real held picture before shutting down a readiness failure.
     if(active?.confirmed&&!active.exited)try{await call({op:'capture',path:join(out,'failure-current.png')});}catch{/* Preserve the original gameplay failure. */}
