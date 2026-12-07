@@ -59,6 +59,25 @@ export function assertBriefingUnchanged(before,after){
  delete a.projection.sequence;delete b.projection.sequence;
  assert.deepEqual(b,a,'briefing artwork changed Source money/job counters or scene');
 }
+// Capture diagnostics only: black/nonfinite HDR is evidence, never normalized
+// into a successful visible-world claim. The PNG is the separate final output.
+export function checkPrimaryHdrCapture(s){
+ const h=s.capture_primary_hdr;assert(h,s.capture_primary_hdr_omission??'actual primary HDR capture absent');
+ assert.equal(h.format,'Rgba16Float');assert(Number.isSafeInteger(h.source_generation)&&h.source_generation>=0);
+ assert.equal(h.samples_per_pixel,s.capture_samples);assert.deepEqual(h.output_extent,s.size);
+ assert(h.world_extent.length===2&&h.world_extent.every(n=>Number.isSafeInteger(n)&&n>0));assert.equal(h.samples.length,4);
+ for(const row of h.samples){
+  for(const[pixel,extent]of[[row.world_pixel,h.world_extent],[row.output_pixel,h.output_extent]])assert(pixel.length===2&&pixel.every((n,i)=>Number.isSafeInteger(n)&&n>=0&&n<extent[i]));
+  assert.equal(row.half_bits.length,4);assert.equal(row.finite.length,4);assert.equal(row.rgba.length,4);
+  for(let i=0;i<4;i++){const bits=row.half_bits[i];assert(Number.isSafeInteger(bits)&&bits>=0&&bits<=65535);const finite=(bits&0x7c00)!==0x7c00;assert.equal(row.finite[i],finite);if(finite)assert(Number.isFinite(row.rgba[i]));else assert.equal(row.rgba[i],null);}
+ }
+ return h;
+}
+export async function observeOriginalHdr({call,shot}){
+ let s=await call({op:'status'});const body=originalHatch(s),before={money:s.progress.money,progress:structuredClone(mission(s).progress)};
+ const views=[];for(const view of ['eye','third']){s=await shot('primary-original-hatch-'+view,view);assert.equal(originalHatch(s),body);assert.equal(mission(s).state,'idle');assert.deepEqual({money:s.progress.money,progress:mission(s).progress},before);views.push({view,camera:s.camera,hdr:checkPrimaryHdrCapture(s)});}
+ return{completed:false,capture_completed:true,body,before,views,scope:'ordinary Original Hatch entry plus Eye/TPV primary-HDR/final-PNG diagnosis only; no job, route, recovery or visual acceptance claim'};
+}
 export async function observeCourier({call,step,shot,mark,recordRoute,bagReview,walkingArrival,portraitReview,portraitOnly=false}){
   let s=await call({op:'status'}),m=mission(s);originalHatch(s);assert.equal(m.state,'idle');
   assert.equal(m.progress.courier_done,0,'first-time briefing requires genuine unmodified zero Courier progress');carry(s,null);
@@ -120,6 +139,9 @@ export async function selfTest(){await routeTest();const plan={from:{x:0,y:0},to
   for(const change of [s=>s.epoch++,s=>s.money--,s=>s.progress.courier_done++,s=>s.projection.earned++,s=>s.projection.couriers++,s=>s.projection.dirty=true,s=>s.projection.sequence=222,s=>s.projection.sequence=221,s=>s.projection.sequence=NaN]){
     const invalid=structuredClone(advanced);change(invalid);assert.throws(()=>assertBriefingUnchanged(briefing,invalid));
   }
+  const hdr={format:'Rgba16Float',source_generation:1,samples_per_pixel:4,world_extent:[960,640],output_extent:[960,640],samples:Array.from({length:4},()=>({world_pixel:[480,80],output_pixel:[480,80],half_bits:[0x3c00,0,0x7c00,0x7e01],finite:[true,true,false,false],rgba:[1,0,null,null]}))};
+  const capture={capture_primary_hdr:hdr,capture_samples:4,size:[960,640]};checkPrimaryHdrCapture(capture);
+  for(const change of [s=>s.capture_primary_hdr=null,s=>s.capture_primary_hdr.samples[0].rgba[2]=0,s=>s.capture_primary_hdr.samples[0].finite[2]=true,s=>s.capture_primary_hdr.samples[0].world_pixel[0]=960,s=>s.capture_primary_hdr.source_generation=-1]){const changed=structuredClone(capture);change(changed);assert.throws(()=>checkPrimaryHdrCapture(changed));}
   // Execute the unmodified Source classic step, including exact radius/speed
   // boundaries and its separate carry/end calls. No browser or game is started.
   const raw=readFileSync(new URL('../src/missions.ts',import.meta.url),'utf8'),ast=ts.createSourceFile('missions.ts',raw,ts.ScriptTarget.Latest,true);

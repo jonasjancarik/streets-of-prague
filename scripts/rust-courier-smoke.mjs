@@ -12,7 +12,7 @@ import {checkIn} from './game-lock.mjs';
 import {fixedStepper} from './rust-fixed-steps.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
-import {observeCourier,mission as courierMission,carry,assertSaved as courierSaved,assertPersisted as courierPersisted,selfTest as contractTest} from './rust-courier-check.mjs';
+import {observeCourier,observeOriginalHdr,mission as courierMission,carry,assertSaved as courierSaved,assertPersisted as courierPersisted,selfTest as contractTest} from './rust-courier-check.mjs';
 import {observeTour,mission as tourMission,assertSaved as tourSaved,assertPersisted as tourPersisted,selfTest as tourTest} from './rust-tour-check.mjs';
 import {observeFetch,mission as fetchMission,assertSaved as fetchSaved,assertPersisted as fetchPersisted,selfTest as fetchTest} from './rust-fetch-check.mjs';
 import {originalHatch,routeSummary} from './rust-courier-route.mjs';
@@ -59,7 +59,7 @@ export function originalCarGap(s,car=null){
   return Math.hypot(dx-co*along,dy-si*along)-half;
 }
 function checkedArgs(argv){
-  assert(argv.every(a=>a==='--mission-portraits'||a==='--bag-check'||a==='--pedestrian-check'||a==='--tour-check'||a==='--fetch-check'||a==='--parked-union-check'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported mission observer option');
+  assert(argv.every(a=>a==='--eye-capture-check'||a==='--mission-portraits'||a==='--bag-check'||a==='--pedestrian-check'||a==='--tour-check'||a==='--fetch-check'||a==='--parked-union-check'||/^--(?:binary|data|near-traffic-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported mission observer option');
 }
 // Recovery of this UI bank does not require an unrelated optional roof upgrade
 // to finish. The actual current pages, sole body and image ACK still must be ready.
@@ -80,6 +80,7 @@ export function portraitRecoveryReady(s,e){
 }
 export async function selfTest(){
   checkedArgs(['--mission-portraits','--near-traffic-cache=actual-bank','--binary=actual-executable']);
+  checkedArgs(['--eye-capture-check','--near-traffic-cache=actual-bank','--binary=actual-executable']);
   assert.throws(()=>checkedArgs(['--invented-portrait-mode']),/unsupported/);await contractTest();await walkTest();await footTest();await tourTest();await fetchTest();
   const i={area:'praha',bbox_wgs84:[14,50,15,51]},s={v:2,area:'praha',car:null,clock:126837,heat:0,lat:50.5,lon:14.5,heading:0,weather:{fixed:true,kind:'clear'},jobs:{done:{}}};
   assert(Math.hypot(...checkSeed(s,i))<1e-8);assert.throws(()=>checkSeed({...s,area:'ujezd'},i));assert.throws(()=>checkSeed({...s,car:{type:'hatch'}},i));
@@ -101,6 +102,7 @@ export async function main(argv){
   const mission=fetch?fetchMission:tour?tourMission:courierMission,assertSaved=fetch?fetchSaved:tour?tourSaved:courierSaved,assertPersisted=fetch?fetchPersisted:tour?tourPersisted:courierPersisted;
   assert(!fetch||!tour&&!argv.includes('--pedestrian-check')&&!argv.includes('--bag-check'),'Fetch is a distinct ordinary activity');
   assert(!tour||!argv.includes('--pedestrian-check')&&!argv.includes('--bag-check'),'Tour is a distinct ordinary activity');
+  const eyeCapture=argv.includes('--eye-capture-check');assert(!eyeCapture||!['--mission-portraits','--bag-check','--pedestrian-check','--tour-check','--fetch-check','--parked-union-check'].some(a=>argv.includes(a)),'Eye capture diagnosis is a separate bounded control path');
   const portraitOnly=argv.includes('--mission-portraits');assert(!portraitOnly||!fetch&&!tour&&!argv.includes('--pedestrian-check')&&!argv.includes('--bag-check'),'portrait review uses only the existing classic Courier briefing');
   const pedestrian=argv.includes('--pedestrian-check');assert(!pedestrian||!argv.includes('--bag-check'),'pedestrian handParcel and classic carried-box putdown are distinct scenarios');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
@@ -114,7 +116,7 @@ export async function main(argv){
   const binary=resolve(root,option('binary')??`rust/target/release/sop-native${process.platform==='win32'?'.exe':''}`),binaryHash=hash(read(binary,512*1024*1024));
   const near=resolve(root,option('near-traffic-cache')),nearHash=hash(read(near,32*1024*1024));
   const inputs=Object.fromEntries(['index.json','lines.json','signals.json'].map(n=>{const b=n==='index.json'?indexRaw:read(join(data,n),4*1024*1024);return[n,{bytes:b.length,sha256:hash(b)}];}));
-  const sourceHashes=Object.fromEntries(['src/portraits.ts','index.html',...(portraitOnly?['courier','driver','paramedic-f','conductor','foreman','mechanic','barmaid','bouncer'].map(id=>'public/portraits/'+id+'.webp').concat(['public/skylines/hradcany.webp','public/portraits/cast.json']):[]),'src/jobs.ts','src/missions.ts','src/footCourier.ts','src/figures.ts','src/people.ts','scripts/rust-courier-smoke.mjs','scripts/rust-courier-check.mjs','scripts/rust-tour-check.mjs','scripts/rust-tour-smoke.mjs','scripts/rust-fetch-check.mjs','scripts/rust-fetch-parked-walk.mjs','scripts/rust-fetch-smoke.mjs','scripts/rust-courier-route.mjs','scripts/rust-courier-walk.mjs','scripts/rust-foot-courier-check.mjs','scripts/rust-driving-controls.mjs','scripts/rust-taxi-route-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs','scripts/rust-portable-smoke.mjs','scripts/rust-cycle-mount-smoke.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
+  const sourceHashes=Object.fromEntries(['src/portraits.ts','index.html',...(portraitOnly?['courier','driver','paramedic-f','conductor','foreman','mechanic','barmaid','bouncer'].map(id=>'public/portraits/'+id+'.webp').concat(['public/skylines/hradcany.webp','public/portraits/cast.json']):[]),'src/jobs.ts','src/missions.ts','src/footCourier.ts','src/figures.ts','src/people.ts','scripts/rust-courier-smoke.mjs','scripts/rust-courier-check.mjs',...(eyeCapture?['rust/crates/sop-render/src/source_capture.rs','rust/crates/sop-native/src/native_capture_hdr.rs']:[]),'scripts/rust-tour-check.mjs','scripts/rust-tour-smoke.mjs','scripts/rust-fetch-check.mjs','scripts/rust-fetch-parked-walk.mjs','scripts/rust-fetch-smoke.mjs','scripts/rust-courier-route.mjs','scripts/rust-courier-walk.mjs','scripts/rust-foot-courier-check.mjs','scripts/rust-driving-controls.mjs','scripts/rust-taxi-route-check.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs','scripts/rust-portable-smoke.mjs','scripts/rust-cycle-mount-smoke.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
   const out=join(root,`docs/evidence/${fetch?'rust-fetch-smoke':tour?'rust-tour-smoke':pedestrian?'rust-foot-courier-smoke':'rust-courier-smoke'}`,`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});
   const profile=join(out,'profile');mkdirSync(profile);writeFileSync(path(profile,seedSlot),seedRaw,{flag:'wx'});
   const runs=[],trace=[],captures=[],directions=[],walkDirections=[];let active,last,error,passed=false,deadline,interrupted=false,evidence,saved,footCar;
@@ -155,7 +157,7 @@ export async function main(argv){
     const status=await call({op:'capture',path:join(out,`${label}.png`)}),draw=JSON.parse(read(join(out,`${label}.json`),4*1024*1024));valid(status);assert.deepEqual(draw.game,status.game,'capture is not bound to current actual actors');
     const s={...status,...draw};assert(s.capture_draw&&s.capture_samples===4);assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);
     if(pedestrian&&evidence?.completed){idleFootState(s);assert.equal(s.capture_draw.carried_bag_instances,0,'completed parcel picture survived lifecycle');}
-    captures.push({label,view,clock:s.progress.clock,game:s.game,mission:s.taxi_mission,draw:s.capture_draw});mark(label,s);return s;
+    captures.push({label,view,clock:s.progress.clock,game:s.game,mission:s.taxi_mission,draw:s.capture_draw,primary_hdr:s.capture_primary_hdr??null});mark(label,s);return s;
   }
   async function walk(point,tolerance=.25){let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);await call({op:'view',view:'eye'});
     assert(Math.hypot(s.game.walker.x-point[0],s.game.walker.y-point[1])<25,'actual Hatch/review point not within bounded ordinary walking reach');
@@ -289,8 +291,8 @@ export async function main(argv){
     assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003,'genuine seed geography changed');
     if(pedestrian){await shot('pedestrian-courier-cold-eye','eye');evidence=await observeFootCourier({call,step,shot,mark,recordWalkRoute});}
     else{const door=nearestFrontDoor(s);mark('actual-original-hatch-door',s);await walk(door);await board();await step({handbrake:true},6);
-      evidence=fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined,portraitReview:portraitOnly?portraitReview:undefined,portraitOnly});}
-    if(portraitOnly){
+      evidence=eyeCapture?await observeOriginalHdr({call,shot}):fetch?await observeFetch({call,step,shot,mark,recordRoute,recordWalkRoute,nearestFrontDoor,originalCarGap,parkedUnion:argv.includes('--parked-union-check')}):tour?await observeTour({call,step,shot,mark,recordRoute,reviewTourist,index}):await observeCourier({call,step,shot,mark,recordRoute,walkingArrival,bagReview:argv.includes('--bag-check')?bagReview:undefined,portraitReview:portraitOnly?portraitReview:undefined,portraitOnly});}
+    if(eyeCapture){assert(evidence.capture_completed&&!evidence.completed);await retire();passed=true;}else if(portraitOnly){
       assert(evidence.briefing_completed&&!evidence.completed);await retire();
       const raw=read(path(profile,'auto'),1024*1024),data=validator.upgrade(JSON.parse(raw));assert(data,'ordinary quit Source save rejected');
       assert.equal(data.money,evidence.before.money);assert.equal(data.jobs.done.courier??0,evidence.before.progress.courier_done);
@@ -322,11 +324,11 @@ export async function main(argv){
       }catch(e){error??=e;passed=false;}
       passed=passed&&!error&&!interrupted&&runs.length===(portraitOnly?1:2)&&runs.every(a=>a.exited);
       for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-      json(join(out,'result.json'),{passed,classic_courier:!portraitOnly&&!pedestrian&&!tour&&!fetch,mission_portrait_briefing:portraitOnly,existing_car_fetch:fetch,sightseeing_tour:tour,pedestrian_courier:pedestrian,pedestrian_recipe_qualified:pedestrian&&evidence?.recipe==='pedestrian'&&!!evidence.completed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,index_sha256:hash(indexRaw),projection:projection(index),initial_local:initial,near_cache:near,near_sha256:nearHash,
+      json(join(out,'result.json'),{passed,classic_courier:!eyeCapture&&!portraitOnly&&!pedestrian&&!tour&&!fetch,original_hatch_hdr_capture:eyeCapture,mission_portrait_briefing:portraitOnly,existing_car_fetch:fetch,sightseeing_tour:tour,pedestrian_courier:pedestrian,pedestrian_recipe_qualified:pedestrian&&evidence?.recipe==='pedestrian'&&!!evidence.completed,completed:!!evidence?.completed,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,patched_seed_fields:[],binary,binary_sha256:binaryHash,data,data_inputs:inputs,index_sha256:hash(indexRaw),projection:projection(index),initial_local:initial,near_cache:near,near_sha256:nearHash,
         source_hashes:sourceHashes,save_source_sha256:validator.sha256,
         courier:tour||fetch?undefined:evidence,tour:tour?evidence:undefined,fetch:fetch?evidence:undefined,directions,walk_directions:walkDirections,saved,fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup:a.cleanup??null,timeout:!!a.timeout})),error:error?.stack??null});
     }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
   }
-  if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed actual ${fetch?'existing-car Fetch':tour?'sightseeing Tour':pedestrian?'pedestrian Courier':'classic Courier'} observer: ${out}`);
+  if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed actual ${eyeCapture?'Original Hatch HDR capture diagnosis':fetch?'existing-car Fetch':tour?'sightseeing Tour':pedestrian?'pedestrian Courier':'classic Courier'} observer: ${out}`);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test')){assert.equal(process.argv.length,3);await selfTest();console.log('Courier source/status/route CPU self-check passed (no game/device).');}else await main(process.argv.slice(2));}

@@ -12,6 +12,8 @@ pub(crate) fn camera_layout_entries()->[wgpu::BindGroupLayoutEntry;1]{
             }]
 }
 pub mod render_resolution;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod source_capture;
 use anyhow::{Context, Result};
 use sop_core::Camera;
 use sop_world::{Mesh, Vertex};

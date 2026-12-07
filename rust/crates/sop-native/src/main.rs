@@ -177,6 +177,7 @@ mod native_fire_jobs;
 mod native_mission_dialog;
 mod native_mission_portraits;
 mod native_mission_portraits_main;
+mod native_capture_hdr;
 #[allow(dead_code, reason = "Source mission UI retains narrow host APIs")]
 mod native_mission_hud;
 #[allow(dead_code, reason = "Source mission progress retains explicit receipts")]
@@ -6471,9 +6472,18 @@ impl App {
             (texture, r.format, None, None)
         };
         let stride = (width * 4).div_ceil(256) * 256;
+        let pixel_bytes = u64::from(stride) * u64::from(height);
+        // QA capture only. Normal Photo/feedback and legacy non-Cache captures
+        // keep their existing path; no invented credit for a missing owner.
+        let hdr_charge = if !clean && source_capture_target.is_some_and(ReadySourceTarget::primary_hdr_readback_supported) {
+            self.streaming.as_ref().and_then(|s| native_capture_hdr::Charge::reserve(&s.cache).ok())
+        } else { None };
+        let readback_bytes = pixel_bytes.checked_add(if hdr_charge.is_some() {
+            native_capture_hdr::GPU_BYTES as u64
+        } else { 0 }).context("capture readback byte overflow")?;
         let buffer = r.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("capture readback"),
-            size: stride as u64 * height as u64,
+            size: readback_bytes,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -6499,11 +6509,18 @@ impl App {
                 depth_or_array_layers: 1,
             },
         );
+        let hdr_plan = hdr_charge.as_ref().map(|_| {
+            r.copy_primary_hdr_samples(source_capture_target.expect("funded Source capture target"), &mut encoder, &buffer, pixel_bytes)
+        }).transpose()?;
+        let hdr_hold = hdr_charge.as_ref().map(|c| c.hold(&r.queue));
         r.queue.submit([encoder.finish()]);
         let (send, recv) = std::sync::mpsc::channel();
         buffer
             .slice(..)
             .map_async(wgpu::MapMode::Read, move |result| {
+                // Timeout/cancel cannot refund the raw readback's real loan
+                // before this same map completion/device cancellation.
+                if let Some(hold) = hdr_hold { hold.mapped(result.is_ok()); }
                 let _ = send.send(result);
             });
         r.device
@@ -6514,8 +6531,9 @@ impl App {
             .context("capture GPU wait")?;
         recv.recv().context("capture callback")??;
         let mapped = buffer.slice(..).get_mapped_range()?;
+        let hdr_snapshot = hdr_plan.as_ref().map(|p| p.decode(&mapped[pixel_bytes as usize..])).transpose()?;
         let mut pixels = Vec::with_capacity((width * height * 4) as usize);
-        for row in mapped.chunks(stride as usize) {
+        for row in mapped[..pixel_bytes as usize].chunks_exact(stride as usize) {
             pixels.extend_from_slice(&row[..width as usize * 4]);
         }
         if matches!(
@@ -6670,6 +6688,9 @@ impl App {
         record["capture_post_texture_bytes"] = source_capture_target
             .map_or(0, ReadySourceTarget::post_texture_bytes)
             .into();
+        record["capture_primary_hdr_omission"] = if source_capture_target.is_some() && hdr_charge.is_none() {
+            serde_json::json!(if !source_capture_target.is_some_and(ReadySourceTarget::primary_hdr_readback_supported) {"diagnostic format COPY_SRC unsupported; PNG unchanged"}else if self.streaming.is_some() {"diagnostic temporary CPU/GPU credit unavailable; PNG unchanged"}else{"diagnostic has no same-Cache owner; PNG unchanged"})
+        } else { serde_json::Value::Null };
         record["window_hdr_texture_bytes"] = gpu
             .source_target
             .as_ref()
@@ -6708,10 +6729,11 @@ impl App {
             record["tiles"] = stream.cache.counts().coarse_ready.into();
             record["world_triangles"] = r.world_triangles().into();
         }
-        std::fs::write(
-            path.with_extension("json"),
-            serde_json::to_vec_pretty(&record)?,
-        )?;
+        if let (Some(charge), Some(hdr)) = (&hdr_charge, &hdr_snapshot) {
+            charge.write(&path.with_extension("json"), &record, hdr)?;
+        } else {
+            std::fs::write(path.with_extension("json"), serde_json::to_vec_pretty(&record)?)?;
+        }
         tracing::info!(path=%path.display(),width,height,"capture saved");
         Ok(())
     }

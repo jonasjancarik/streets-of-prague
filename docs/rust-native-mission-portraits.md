@@ -66,3 +66,52 @@ node scripts/rust-courier-smoke.mjs --binary=EXE --near-traffic-cache=BANK --see
 Actual device fit, crop/readability at top/eye height and paused recovery remain
 qualification gates until that existing scenario is executed on the combined
 candidate. CPU checks do not establish GPU fit or frame-time improvement.
+
+## Open Eye output diagnosis
+
+The R174b two-line Courier run produced readable authored art/text and a real
+paused GPU recreation, but its recovered Eye PNG has a black World. Top/TPV
+show Prague. Money/job/reputation counters stay exact; the mission receipt
+sequence advances with ordinary live updates and dialog commands. The original
+failed receipt remains failed. This is bounded art/counter evidence, not complete
+Eye/recovery appearance acceptance.
+
+Native test captures can now append `capture_primary_hdr` to the same sidecar
+JSON: four texels of the actual resolved `Rgba16Float` primary image that post
+reads. They are copied after that capture's scene submission, before another
+camera/frame can be accepted; post never modifies this input. The existing
+camera, frame, Scene/physics and body records identify the same capture. Renderer,
+Source-scene generation, target and sample-count checks precede every copy.
+Each sample keeps exact half bits, explicit finite flags and optional decoded
+values; infinity/NaN is not clamped or silently serialized as an ordinary value.
+
+At 960×640 the World sample pixels are [240,160], [480,160], [720,160] and
+[480,213], below the normal top-left HUD and away from the top-right minimap
+and bottom dialog. World and output coordinates are both recorded if resolution
+differs. This adds no rendering or recurring gameplay work. Native alone requests
+COPY_SRC when the adapter supports it; browser/WebGL2 target usage is unchanged.
+Photo/feedback stays on its existing clean path. A missing Cache, format support
+or tiny diagnostic loan produces `capture_primary_hdr_omission` and keeps the PNG.
+
+The extra readback is exactly 4×256=1,024 GPU bytes appended to the existing
+PNG buffer; its one map callback is reused. SAME Cache CPU prepayment includes
+the mapped extension, actual typed Plan/Snapshot/loan/Arc/callback headers and
+an 8,192-byte bounded streaming JSON writer (see `native_capture_hdr::CPU_BYTES`).
+No second JSON tree or whole-record serialization Vec is introduced. Caller
+and callback retain the real loans through mapping and file serialization. Map
+success proves copy completion; aborted/error/drop paths keep the loan behind
+one actual Queue-completion fence. No future ACK is used as admission credit.
+
+The existing Courier runner has a smaller diagnostic mode: genuine Foot seed,
+ordinary walking/entry into its real Original Hatch, Eye and TPV captures, quit.
+It accepts no job and does not replay a drive/save/recovery lifecycle:
+
+```powershell
+node scripts/rust-courier-smoke.mjs --binary=EXE --near-traffic-cache=BANK --seed-profile=GENUINE_FOOT_PROFILE --eye-capture-check
+```
+
+This mode checks capture ownership/schema, not visible-world success. Compare
+the raw samples to the actual PNG before choosing a camera, scene-input or post
+correction. The existing `--mission-portraits` mode also records the samples on
+its already required captures. Root serializes device runs; no new run is implied
+by the source/CPU checks.

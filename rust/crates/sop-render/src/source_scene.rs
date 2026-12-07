@@ -659,6 +659,10 @@ pub struct ReadySourceTarget {
     mirror: Option<crate::source_mirror::MirrorTarget>,
 }
 impl ReadySourceTarget {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn primary_hdr_readback_supported(&self) -> bool {
+        self._color.usage().contains(wgpu::TextureUsages::COPY_SRC)
+    }
     pub fn resource_bytes(&self)->u64{self.bytes+self.post_texture_bytes()+self.mirror_texture_bytes()+if self.encoded.is_some(){u64::from(self.extent.width)*u64::from(self.extent.height)*4}else{0}+if self.post.is_some(){crate::source_post::BLUR_BUFFER_BYTES}else{0}}
     pub const fn sample_count(&self) -> u32 {
         self.samples
@@ -1315,7 +1319,8 @@ impl Renderer {
         let color = make(
             "source retained HDR scene",
             SCENE_FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+                | if !cfg!(target_arch = "wasm32") && self.adapter.get_texture_format_features(SCENE_FORMAT).allowed_usages.contains(wgpu::TextureUsages::COPY_SRC) { wgpu::TextureUsages::COPY_SRC } else { wgpu::TextureUsages::empty() },
             1,
         );
         let depth = make(
@@ -1403,6 +1408,66 @@ impl Renderer {
     }
     /// Optional NativeTimed instrumentation. Does not qualify a benchmark or
     /// change render resources, pass ordering or the unprofiled entry point.
+    /// Capture diagnostic only: copy four texels of the same resolved primary
+    /// image that post reads. The caller owns the paid readback buffer and its
+    /// existing map callback. No new target, render pass or Queue submission.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn copy_primary_hdr_samples(
+        &self,
+        target: &ReadySourceTarget,
+        encoder: &mut wgpu::CommandEncoder,
+        buffer: &wgpu::Buffer,
+        offset: u64,
+    ) -> Result<crate::source_capture::Plan> {
+        use crate::source_capture::{READBACK_BYTES, ROW_BYTES, points};
+        let source = self.source_scene.as_ref().context("HDR capture Source scene")?;
+        self.check_source_owner(source)?;
+        ensure!(
+            Arc::ptr_eq(&self.lighting_owner, &target.renderer)
+                && Arc::ptr_eq(&source.token, &target.scene)
+                && source.generation == target.generation
+                && source.samples == target.samples,
+            "HDR capture target owner/generation/sample mismatch"
+        );
+        ensure!(
+            target._color.format() == SCENE_FORMAT
+                && target._color.sample_count() == 1
+                && target._color.usage().contains(wgpu::TextureUsages::COPY_SRC)
+                && buffer.usage().contains(wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST)
+                && offset.is_multiple_of(ROW_BYTES as u64)
+                && offset.checked_add(READBACK_BYTES as u64).is_some_and(|n| n <= buffer.size()),
+            "HDR capture resolved texture/readback bounds"
+        );
+        let world_extent = [target.extent.width, target.extent.height];
+        let output_extent = target.extent.viewport;
+        let pixels = points(world_extent)?;
+        for (i, [x, y]) in pixels.into_iter().enumerate() {
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &target._color,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x, y, z: 0 },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: offset + (i * ROW_BYTES) as u64,
+                        bytes_per_row: Some(ROW_BYTES as u32),
+                        rows_per_image: Some(1),
+                    },
+                },
+                wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            );
+        }
+        Ok(crate::source_capture::Plan {
+            source_generation: target.generation,
+            samples_per_pixel: target.samples,
+            world_extent,
+            output_extent,
+            pixels,
+        })
+    }
     pub fn draw_source_frame_profiled(
         &self,
         target: &ReadySourceTarget,
