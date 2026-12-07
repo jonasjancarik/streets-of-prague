@@ -9,7 +9,7 @@ impl WebGame{
   if source.arrival.is_some()||source.arrival_request.is_some(){return Ok(false);}
   let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
   let changed=source.traffic.as_mut().unwrap().bus_takeover(source.physics.as_mut().context("F same Scene")?,&self.mvp,self.traffic_assets.as_ref().context("F actual figures")?,self.van.as_ref().context("F actual road bank")?,&mut self.game,&ground,&self.gpu.as_ref().context("F actual Renderer")?.renderer,&mut self.session.progress,&mut self.session.random,scope)?;
-  if changed{self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.accumulator=0.;}
+  if changed{self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.accumulator=0.;self.frame_control.discard();}
   Ok(changed)
  }
  fn bus_scope(&mut self)->Result<crate::traffic::Scope>{
@@ -30,7 +30,7 @@ impl WebGame{
   let city=source.traffic.as_mut().unwrap();
   let physics=source.physics.as_mut().context("Bus same Scene")?;
   let changed=city.bus_interact(physics,&self.mvp,self.traffic_assets.as_ref().context("Bus actual figures")?,&mut self.game,&ground,&self.gpu.as_ref().context("Bus actual renderer")?.renderer,&mut self.session.progress,&mut self.session.random,scope)?;
-  if changed==Some(true){self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.accumulator=0.;}
+  if changed==Some(true){self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.accumulator=0.;self.frame_control.discard();}
   Ok(changed)
  }
  /// Board/watch/scale happen once per real frame, not once per accelerated step.
@@ -45,21 +45,29 @@ impl WebGame{
   let city=source.traffic.as_mut().unwrap();
   let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
   let dt=if self.game.paused{0.}else{real_dt};
+  // Same real-frame prelude, resumed at its actual hold: watch once, alight
+  // until supported, placement/Board once, then metadata/selection retry.
+  // No extra real dt or PID update is consumed while the Source job works.
   let was_active=city.buses.as_ref().unwrap().active();
   let bus=city.buses.as_mut().unwrap();
   let leave=if was_active{
    let lost=bus.owner.ride.lost(city.runtime.traffic.core_traffic())?;
-   if !lost{bus.owner.ride.watch(city.runtime.traffic.core_traffic(),dt)?;}
+   if !lost&&self.frame_control.bus_stage()==0{bus.owner.ride.watch(city.runtime.traffic.core_traffic(),dt)?;}
    lost||(!city.wanted.police().and_then(|p|p.inspector.as_deref()).is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide)&&bus.owner.ride.arrived(city.runtime.traffic.core_traffic())?)||bus.landing_wait.is_some()
   }else{false};
-  if !self.game.paused&&leave{
+  self.frame_control.bus_stage_done(self.frame_control.bus_stage().max(1));
+  if self.frame_control.bus_stage()==1&&!self.game.paused&&leave{
    if !city.bus_alight(physics,&self.mvp,self.traffic_assets.as_ref().context("Bus actual figures")?,&mut self.game,&ground,&mut self.session.progress,&mut self.session.random,scope)?{return Ok(Some(0.));}
    self.eye.reset();self.cockpit.reset();self.last_camera=None;
   }
+  self.frame_control.bus_stage_done(self.frame_control.bus_stage().max(2));
   let bus=city.buses.as_mut().unwrap();
+  if self.frame_control.bus_stage()==2{
   bus.placement.update_with(dt,[self.game.walker.x,self.game.walker.y],&mut bus.stops,&city.roads,&source.coverage,&ground)?;
   let eligible=!was_active&&!self.game.driving&&!self.game.boarding.active()&&!bus.active()&&self.game.walker.flight.is_none()&&self.game.walker_support.level!=Some(sop_core::support::ROOFTOP);
   bus.waiting_send|=bus.owner.update_board(dt,[self.game.walker.x,self.game.walker.y],eligible,&bus.stops.stops,&city.runtime.traffic)?;
+  self.frame_control.bus_stage_done(3);
+  }
   if bus.waiting_send&&bus.owner.can_select(&self.gpu.as_ref().unwrap().renderer){
    let edges=city.roads.candidates(&source.coverage,[self.game.walker.x,self.game.walker.y])?;
    if !bus.owner.selection_ready(&city.roads,&source.coverage,&edges.values)?{return Ok(Some(0.));}

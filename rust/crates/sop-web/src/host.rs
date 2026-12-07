@@ -14,6 +14,7 @@ mod xr;
 mod arrival;
 mod metro;
 mod bus;
+pub(crate) mod frame;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Profile { Base, Source, Materials, Detailed, Rapier{materials:bool,detailed:bool}, Van, Ordinary, Formed(crate::van::Request), Bus(crate::van::Request), Traffic }
@@ -59,6 +60,7 @@ pub struct WebGame {
     avatar: PoseEvaluator,
     car: PoseEvaluator,
     accumulator: f64,
+    frame_control:frame::State,
     frames: u64,
     steps: u64,
     backend: String,
@@ -263,7 +265,7 @@ impl WebGame {
             let _ = d.map.action(crate::directions::Action::Close);
         }
         self.game.paused = paused;
-        self.accumulator = 0.;
+        self.accumulator = 0.;self.frame_control.discard();
         self.audio.clear();
         self.haptic_impact = 0.;
         self.horn_gameplay.release();
@@ -994,7 +996,8 @@ impl WebGame {
     }
 
     /// Same fixed 1/60s Core steps under RAF or accelerated correctness control.
-    /// At most eight steps per call; hidden/paused time never becomes catch-up.
+    /// At most eight nominal frames /96 Source-scaled world ticks per call.
+    /// A held frame retains its original input/debt; explicit pause discards it.
     pub fn frame(
         &mut self,
         dt: f64,
@@ -1004,24 +1007,13 @@ impl WebGame {
         run: bool,
         strafe: bool,
     ) -> Result<(), JsValue> {
-        // GLES dispatches completion callbacks while polling. This read-only
-        // poll must precede the gate; held frames cannot rely on advance().
-        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){
-            gpu.renderer.poll_device_loss().map_err(js_error)?;
-        }
-        if let Some(source)=self.source.as_mut(){
-            // Caption creation is a cold constructor dependency. Upload only
-            // after the real poll above and before this frame mints a fresh
-            // Flight; its genuine Queue ACK holds the ordinary frame below.
-            if let Some(gpu)=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()){
-                source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;
-            }
-            if !source.actor_frame_ready(){self.accumulator=0.;return Ok(());}
-            source.begin_actor_frame().map_err(js_error)?;
-        }
-        let result=self.advance(dt, throttle, steer, brake, run, strafe);
-        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
-        result.map_err(js_error)
+        self.frame_batch(dt,throttle,steer,brake,run,strafe,1)
+    }
+    /// Existing practical batching: at most eight nominal/control frames, one
+    /// picture/ActorFlight window; every accepted Source world tick stays1/60s.
+    pub fn control_frames(&mut self,count:u32,throttle:f64,steer:f64,brake:bool,run:bool,strafe:bool)->Result<(),JsValue>{
+        if !(1..=8).contains(&count){return Err(js_error("bounded nominal frame batch"));}
+        self.frame_batch(frame::DT,throttle,steer,brake,run,strafe,count)
     }
 
     pub fn status(&self) -> Result<String, JsValue> {
@@ -1034,6 +1026,9 @@ impl WebGame {
     pub fn completed_steps(&self) -> u64 {
         self.steps
     }
+    pub fn completed_control_frames(&self)->u64{self.frame_control.completed()}
+    pub fn control_frame_pending(&self)->bool{self.frame_control.pending()}
+    pub fn frame_receipt(&self)->Result<String,JsValue>{serde_json::to_string(&self.frame_control.receipt()).map_err(js_error)}
 
     /// Read-only completion polling for the accelerated ordinary-control host.
     /// JS yields between calls; no mutable Rust host borrow crosses that await.
@@ -1075,7 +1070,7 @@ impl WebGame {
         // The ribbon/indicator kits died with that renderer; the CPU Satnav,
         // route values, map and blink phase stay (recovery is not a scene).
         if let Some(d)=self.directions.as_deref_mut(){d.graphics_lost();}
-        self.accumulator = 0.;
+        self.accumulator = 0.;self.frame_control.discard();
         if let Some(source)=self.source.as_mut(){source.reset_render();source.begin_actor_recovery().map_err(js_error)?;}
         let actor_cold=if self.detailed.is_some()||self.source.is_some()&&!self.materials{Some(self.source.as_ref().ok_or_else(||js_error("Source preparation owner absent"))?.actor_preparation_credit().map_err(js_error)?)}else{None};
         let cold=crate::gpu::Cold::new(self.source.is_some(),self.image_quality,self.source.as_ref().map(|s|&s.cache),self.shadow_quality,self.backend=="webgl2").map_err(js_error)?;
@@ -1212,7 +1207,7 @@ impl WebGame {
             x.foot_heading=self.game.walker.h-x.head_heading;
             x.anchor_heading=if x.driving{self.game.car.h-x.head_heading}else{x.foot_heading};
         }
-        self.accumulator = 0.;
+        self.accumulator = 0.;self.frame_control.discard();
         self.pad.focus_lost();
         self.haptic_impact = 0.;
         self.horn_gameplay.release();
@@ -1530,7 +1525,7 @@ impl WebGame {
             game,
             avatar,
             car,
-            accumulator: 0.,
+            accumulator: 0.,frame_control:Default::default(),
             frames: 0,
             steps: 0,
             backend,
@@ -1799,6 +1794,37 @@ impl WebGame {
             .resize(width, height)
     }
 
+    #[allow(clippy::too_many_arguments,reason="Existing ordinary frame controls plus bounded nominal batching")]
+    fn frame_batch(&mut self,dt:f64,throttle:f64,steer:f64,brake:bool,run:bool,strafe:bool,count:u32)->Result<(),JsValue>{
+        self.frame_control.begin_call(self.steps,self.accumulator);
+        // GLES dispatches completion callbacks while polling. This read-only
+        // poll must precede the gate; held frames cannot rely on advance().
+        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){
+            gpu.renderer.poll_device_loss().map_err(js_error)?;
+        }
+        if let Some(source)=self.source.as_mut(){
+            // Caption creation is a cold constructor dependency. Upload only
+            // after the real poll above and before this frame mints a fresh
+            // Flight; its genuine Queue ACK holds the ordinary frame below.
+            if let Some(gpu)=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()){
+                source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;
+            }
+            if !source.actor_frame_ready(){if !self.frame_control.pending(){self.accumulator=0.;}self.frame_control.end_call(self.steps,self.accumulator);return Ok(());}
+            source.begin_actor_frame().map_err(js_error)?;
+        }
+        let mut result=Ok(());
+        for ordinal in 0..count{
+            self.frame_control.begin_call(self.steps,self.accumulator);
+            let before=self.frame_control.completed();
+            result=self.advance(dt,throttle,steer,brake,run,strafe,ordinal+1==count,ordinal==0);
+            self.frame_control.end_call(self.steps,self.accumulator);
+            if result.is_err()||self.frame_control.pending()||self.frame_control.completed()==before{break;}
+        }
+        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
+        result.map_err(js_error)
+    }
+
+    #[allow(clippy::too_many_arguments,reason="Existing ordinary frame controls and picture batch boundary")]
     fn advance(
         &mut self,
         dt: f64,
@@ -1807,6 +1833,8 @@ impl WebGame {
         brake: bool,
         run: bool,
         strafe: bool,
+        present: bool,
+        prepare: bool,
     ) -> Result<()> {
         ensure!(
             dt.is_finite() && (0. ..=8. / 60.).contains(&dt),
@@ -1821,7 +1849,7 @@ impl WebGame {
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
-        if let Some(source)=self.source.as_mut(){
+        if prepare&&let Some(source)=self.source.as_mut(){
             let gpu=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()).context("Source renderer unavailable")?;
             // Retarget the convenience Mvp owner before its birth page retires.
             let p=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
@@ -1835,7 +1863,7 @@ impl WebGame {
         }
         if self.source.as_ref().is_some_and(|s|s.arrival.is_some()){
             if let Err(error)=self.poll_traffic_arrival()&&let Some(source)=self.source.as_mut(){source.arrival_error=Some(format!("{error:#}"));}
-            self.accumulator=0.;return Ok(());
+            if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());
         }
         if let Some(traffic_assets)=self.traffic_assets.as_ref(){
             let source=self.source.as_mut().context("actual traffic Source owner")?;
@@ -1844,7 +1872,7 @@ impl WebGame {
             let size=self.gpu.as_ref().context("actual traffic renderer")?;
             let radius=self.overhead_zoom.offscreen_radius(camera.fov,size.config.width.max(1)as f64/size.config.height.max(1)as f64)?;
             let season=sop_core::season::Season::at(self.session.progress.season_day).context("actual traffic season")?;
-            if !source.traffic_boot(&self.mvp,&mut self.game,traffic_assets,self.van.as_ref().context("actual traffic road bank")?,&size.renderer,camera,radius,self.session.progress.clock.t,sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},&mut self.session.random)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+            if !source.traffic_boot(&self.mvp,&mut self.game,traffic_assets,self.van.as_ref().context("actual traffic road bank")?,&size.renderer,camera,radius,self.session.progress.clock.t,sop_core::crowd::Wardrobe{cold:season.cold,warm:season.shares()[1]},&mut self.session.random)?{source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());}
             if source.traffic.as_mut().is_some_and(|c|c.stock.take_picture_reset().is_some()){
                 let original=source.physics.as_ref().and_then(|p|p.owner.as_ref()).context("actual cold Original owner")?.player.original_storage(&self.game).0;
                 if let Some(d)=self.detailed.as_mut(){d.reset_original(&self.mvp,original)?;}
@@ -1856,48 +1884,57 @@ impl WebGame {
             let walker=owner.is_none()||!self.game.driving;
             let car=owner.is_none_or(|o|o.player.current_present());
             let ground=crate::source::View::new(Some(source),&self.mvp);
-            if walker&&!sop_core::play::Ground::ready(&ground,self.game.walker.x,self.game.walker.y)||car&&!sop_core::play::Ground::ready(&ground,self.game.car.x,self.game.car.y){source.holds+=1;self.accumulator=0.;return Ok(());}
+            if walker&&!sop_core::play::Ground::ready(&ground,self.game.walker.x,self.game.walker.y)||car&&!sop_core::play::Ground::ready(&ground,self.game.car.x,self.game.car.y){source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());}
         }
         if self.traffic_assets.is_none() && !self.game.paused && let Some(source)=self.source.as_mut() && let Some(physics)=source.physics.as_mut(){
             let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
-            if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+            if !physics.ready(&self.game,&ground)?{source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());}
         }
-        let metro_active=self.metro_tick(dt)?;
-        let bus_scale=self.bus_begin_frame(dt,throttle,brake||self.pad.key_down(sop_app::gamepad::KeyCode::Space),run||self.pad.key_down(sop_app::gamepad::KeyCode::ShiftLeft))?;
-        if bus_scale==Some(0.){self.accumulator=0.;return Ok(());}
-        let steps_before=self.steps;
+        let resuming=self.frame_control.pending();
+        let metro_active=if resuming{false}else{self.metro_tick(dt)?};
         if !self.game.paused&&!metro_active {
-            self.accumulator += dt*bus_scale.unwrap_or(1.);
+            if !resuming {
+            let will_step=self.accumulator+dt+1e-12>=frame::DT;
+            use sop_app::gamepad::KeyCode;
+            let raw_controls = Controls {
+                throttle: throttle + f64::from(self.pad.key_down(KeyCode::ArrowUp))
+                    - f64::from(self.pad.key_down(KeyCode::ArrowDown)),
+                steer: steer + f64::from(self.pad.key_down(KeyCode::ArrowLeft)),
+                handbrake: self.game.driving && (brake || self.pad.key_down(KeyCode::Space)),
+                run: run || self.pad.key_down(KeyCode::ShiftLeft),
+                strafe,
+                jump: if !will_step||self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){false}else{std::mem::take(&mut self.jump_pending)},
+                ..Default::default()
+            };
+            let mut controls=if self.xr_graphics.is_some(){raw_controls}else{self.pad.merge(raw_controls)};
+            let car=&self.game.car;
+            controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
+            controls.throttle = controls.throttle.clamp(-1., 1.);
+            controls.steer = controls.steer.clamp(-1., 1.);
+            let bus=Controls{throttle,handbrake:brake||self.pad.key_down(KeyCode::Space),run:run||self.pad.key_down(KeyCode::ShiftLeft),..Default::default()};
+            self.frame_control.prepare(controls,bus,dt,self.steps)?;
+            }
+            if !self.frame_control.planned(){
+                let bus=self.frame_control.bus_controls()?;let real_dt=self.frame_control.real_dt()?;
+                let scale=self.bus_begin_frame(real_dt,bus.throttle,bus.handbrake,bus.run)?.unwrap_or(1.);
+                if scale==0.{return Ok(());}
+                self.accumulator+=real_dt*scale;self.frame_control.plan(scale,self.accumulator)?;
+            }
             while self.accumulator + 1e-12 >= 1. / 60. {
                 let ground=crate::source::View::new(self.source.as_ref(),&self.mvp);
                 let options=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).map_or(Default::default(),|o|o.player.play_options(Default::default()));
                 if !self.game.step_ready_with_options(&ground, 1. / 60.,options) {
                     ensure!(self.source.is_some(),"movement awaits collision support");
                     if let Some(source)=self.source.as_mut(){source.holds+=1;if let Some(p)=source.physics.as_mut(){p.wait=Some("source_ground");}}
-                    self.accumulator=0.;break;
+                    if !self.frame_control.pending(){self.accumulator=0.;}break;
                 }
                 // Source walking gait: from distance actually walked this step.
                 let retained_foot=self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.foot_before());
                 if retained_foot.is_none(){let riding=self.source.as_ref().and_then(|s|s.traffic.as_ref()).and_then(|c|c.buses.as_ref()).is_some_and(|b|b.active());self.eye.before_step(&self.game,riding);}
                 let foot_before=retained_foot.unwrap_or([self.game.walker.x,self.game.walker.y]);
-                use sop_app::gamepad::KeyCode;
-                let raw_controls = Controls {
-                    throttle: throttle + f64::from(self.pad.key_down(KeyCode::ArrowUp))
-                        - f64::from(self.pad.key_down(KeyCode::ArrowDown)),
-                    steer: steer + f64::from(self.pad.key_down(KeyCode::ArrowLeft)),
-                    handbrake: self.game.driving && (brake || self.pad.key_down(KeyCode::Space)),
-                    run: run || self.pad.key_down(KeyCode::ShiftLeft),
-                    strafe,
-                    jump: if self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){false}else{std::mem::take(&mut self.jump_pending)},
-                    ..Default::default()
-                };
-                let mut controls=if self.xr_graphics.is_some(){raw_controls}else{self.pad.merge(raw_controls)};
-                let car=&self.game.car;
-                controls=self.touch.merge(controls,self.game.driving,car.h,car.vx*car.h.cos()+car.vy*car.h.sin());
-                controls.throttle = controls.throttle.clamp(-1., 1.);
-                controls.steer = controls.steer.clamp(-1., 1.);
+                let mut controls=self.frame_control.controls(self.steps)?;
                 if let Some(source)=self.source.as_mut(){
-                    let Some(next)=source.foreground_prefix(&mut self.game,&mut self.session.progress,&mut self.session.random,self.steps,controls)?else{source.holds+=1;self.accumulator=0.;return Ok(());};controls=next;
+                    let Some(next)=source.foreground_prefix(&mut self.game,&mut self.session.progress,&mut self.session.random,self.steps,controls)?else{source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());};controls=next;
                 }
                 if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
                     let source=self.source.as_mut().context("Source Rapier host owner")?;
@@ -1923,7 +1960,7 @@ impl WebGame {
                             }
                             _=>controls,
                         };
-                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress,&gpu.renderer,&mut self.audio)?{source.holds+=1;self.accumulator=0.;return Ok(());}
+                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress,&gpu.renderer,&mut self.audio)?{source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());}
                         // AUDIO ONLY (Source Traffic.onHonk -> Sound.toot): this
                         // accepted step's own ordered events and pre-controller
                         // origins, borrowed before the next step replaces them,
@@ -1945,7 +1982,7 @@ impl WebGame {
                     }else{
                     let physics=source.physics.as_mut().context("Source Rapier Scene owner")?;
                     let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
-                    if !physics.ready(&self.game,&ground)?{source.holds+=1;self.accumulator=0.;break;}
+                    if !physics.ready(&self.game,&ground)?{source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}break;}
                     ensure!(physics.step(&mut self.game,&ground,controls,road)?,"Source Rapier preflight/step disagreement");
                     }
                     let physics=source.physics.as_mut().context("actual completed Scene")?;
@@ -2015,12 +2052,17 @@ impl WebGame {
                 self.accumulator = (self.accumulator - 1. / 60.).max(0.);
                 self.steps += 1;
             }
+            if self.accumulator+1e-12<frame::DT{self.frame_control.finish(self.steps,self.accumulator)?;}
+        }else{
+            self.frame_control.idle(if self.game.paused{"paused"}else{"metro"},if self.game.paused{0.}else{dt},self.steps,self.accumulator)?;
         }
-        if self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){return Ok(());}
+        if self.frame_control.pending()||self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){return Ok(());}
         if !self.game.paused{self.finish_bus_frame()?;}
-        let presentation_dt=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
-            (self.steps-steps_before)as f64/60.
+        let elapsed=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
+            self.frame_control.receipt().world_accepted as f64/60.
         }else{dt};
+        self.frame_control.defer_presentation(elapsed);
+        if !present{return Ok(());}
         // The one-submission window recurring ribbon/indicator writes are paid for.
         let directions_window=self.source.as_ref().is_some_and(|s|s.actor_frame_open());
         let post=self.post_settings();
@@ -2029,8 +2071,11 @@ impl WebGame {
         let (ground,mut owner,mut weather,mut city,volume_sources,mut metro,recovery_hud)=if let Some(source)=self.source.as_mut(){
             (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref(),source.metro.as_deref_mut(),Some((&mut source.recovery_rows,&source.recovery)))
         }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None,None,None)};
+        if let Some(owner)=owner.as_deref_mut()
+            &&let Some(city)=city.as_deref_mut()
+            &&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
+        let presentation_dt=self.frame_control.take_presentation();
         if let Some(owner)=owner.as_deref_mut(){
-            if let Some(city)=city.as_deref_mut()&&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
             owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
         }
         let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation_dt)}else{self.game.advance_presentation(presentation_dt)};
@@ -2371,7 +2416,7 @@ impl WebGame {
 
     fn snapshot(&self) -> Result<String> {
         let mut status=serde_json::json!({"game":self.game,"handling":"physical",
-            "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,
+            "backend":self.backend,"overhead_zoom":self.overhead_zoom.factor(),"camera":self.last_camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"up":c.up,"fov":c.fov,"near":c.near})),"frames":self.frames,"fixed_steps":self.steps,"control_frame":self.frame_control.receipt(),
             "width":self.canvas.width(),"height":self.canvas.height(),"graphics":{"generation":self.graphics_generation,"ready":self.gpu.is_some()&&!self.graphics_lost(),"lost":self.graphics_lost(),"destroyed_by_host":self.destroyed_by_host,"callback_observed":self.gpu.as_ref().is_some_and(|g|g.renderer.device_loss().is_lost()),"previous_callback_observed":self.previous_loss_callback},
             "saved_road":self.van.as_ref().map(|a|a.status()),"saved_road_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"saved_van":self.van.as_ref().filter(|a|a.request()==crate::van::Request::Van).map(|a|a.status()),"saved_van_gpu_ready":self.van.as_ref().zip(self.gpu.as_ref()).is_some_and(|(v,g)|v.ready(&g.renderer)),"texture_resolution":self.texture_resolution_status(),"resolution":self.resolution_status(),"source_materials":{"requested":self.materials,"ready":self.gpu.as_ref().is_some_and(|g|g.target.is_some()),"draws":self.material_draws,"xr_ready":!self.materials,"road_transport":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.road_pose_transport()),"road_pose_texture_bytes":self.van.as_ref().zip(self.gpu.as_ref()).map(|(_,g)|g.renderer.retained_road_pose_texture_bytes()),"bus":self.gpu.as_ref().and_then(|g|g.renderer.buses_status()),"formed":self.gpu.as_ref().map(|g|serde_json::json!({"sedan":{"ready":g.renderer.formed_sedan_ready(),"instances":g.renderer.formed_sedan_instance_count(),"gpu":g.renderer.retained_formed_sedan_bytes()},"coupe":{"ready":g.renderer.formed_coupe_ready(),"instances":g.renderer.formed_coupe_instance_count(),"gpu":g.renderer.retained_formed_coupe_bytes(),"status":g.renderer.formed_coupe_status()}})),"actor_contract":if self.detailed.is_some(){"detailed"}else{"portable_canonical"},"detailed":self.detailed.as_ref().map(|d|d.status()),"detailed_gpu_ready":self.detailed.as_ref().zip(self.gpu.as_ref()).is_some_and(|(d,g)|d.ready(&g.renderer)),"full_native_parity":false},"streaming":self.source.as_ref().map(|s|s.status()),"cpu_ledger":self.cpu_ledger(),"area":self.mvp.world.index.area,"source_saves_connected":true,"progress":self.session.progress.snapshot(),"weather":self.weather_status(),"audio":self.audio.snapshot(),"horn_gameplay":self.horn_gameplay.status(),"gamepad":{"connected":self.pad.connected(),"using":self.pad.using_pad()},"settings":self.settings.as_ref().map(|s|s.status(self.minimap_supported())),"first_person":self.eye.status(),"cockpit":self.cockpit.status(self.gpu.as_ref().map(|g|g.renderer.cockpit_visibility())),"minimap":{"supported":self.minimap_supported(),"enabled":self.minimap_on(),"capable":self.minimap_capable,"pixel_ratio":self.pixel_ratio,"picture":self.minimap.as_ref().map(|m|m.status(self.gpu.as_ref().map(|g|&g.renderer)))},"xr":self.xr_graphics.as_ref().map(|x|serde_json::json!({"active":true,"eye_frames":x.eye_frames,"width":x.gpu.config.width,"height":x.gpu.config.height}))});
         status["shadows"]=serde_json::json!({"ready":self.shadows_ready(),"current":self.shadow_quality,"raw_depth_alias":self.backend=="webgl2","recipe_cpu_bytes":self.gpu.as_ref().map_or(0,|g|g.shadow_recipe_cpu_bytes()),"maps":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),"close_texture_bytes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_close_texture_bytes())});

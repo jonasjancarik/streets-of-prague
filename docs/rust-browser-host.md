@@ -7,6 +7,26 @@ MVP. JavaScript owns browser inputs, canvas sizing and presentation scheduling.
 It does not implement a second game simulation. Native feature completion
 continues independently.
 
+## Ordinary fixed-step receipts
+
+`await __rust.step(N, input)` requests N nominal control frames of exactly1/60s.
+Ready work keeps the existing batches of up to eight nominal frames with one
+picture/ActorFlight/IO window, not a draw or full status per world tick. Each
+nominal prelude (bus watch/Board/PID) still advances once. Presentation time from
+completed frames stays retained if a later frame in the batch holds.
+Source bus waiting retains its genuine acceleration up to12×: accepted world
+ticks remain fixed1/60s and are reported separately in `step_batch` and
+`control_frame`. `fixed_steps` / `completed_steps()` always count accepted world
+ticks; they need not increase by N. A partially accepted frame keeps its input,
+scale, remaining accumulator and once-only bus Board/watch/PID phase until
+Source support and Queue readiness resume it. Polls acknowledge no new frame.
+A retained RAF frame is drained first and reported as `warm_frames` /
+`warm_world_steps`, separately from the requested frames. Paused and Metro UI
+frames explicitly report their mode and may accept no street world ticks.
+Explicit pause, load, arrival and recovery boundaries discard unaccepted
+scheduling debt under the existing owner/cancellation policy. The inline retained
+state is prepaid by its actual target `size_of` in the Source CPU invoice.
+
 Build with the locked Rust dependencies, installed wasm32 target and
 `wasm-bindgen-cli0.2.130`:
 

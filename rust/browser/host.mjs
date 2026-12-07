@@ -1,3 +1,4 @@
+import {stepControlFrames} from './fixed-steps.mjs';
 import {MetroUI} from './metro.mjs';
 import {BusUI} from './bus.mjs';
 import {keyboardHelp} from './keyboard-help.mjs';
@@ -70,7 +71,7 @@ function showArrival(){
  message.classList.remove('toast');message.hidden=false;
  message.textContent=s.error?'Arrival could not finish: '+s.error:!s.footfall?'Arriving · Reading the neighbourhood…':p?.constructed<p?.constructor_room*1200?`Arriving · Preparing people ${p.constructed}/${p.constructor_room*1200}…`:p?.scatter_pending?'Arriving · Placing people in the neighbourhood…':'Arriving · Preparing the streets…';
 }
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());const busInput=bus.input();input[2]=!!input[2]||busInput[0];input[3]=!!input[3]||busInput[1];game.frame(dt,...input);showArrival();metro.render();bus.render();touch.transit(bus.state.active,bus.state.can_leave);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());const busInput=bus.input();input[2]=!!input[2]||busInput[0];input[3]=!!input[3]||busInput[1];const count=input[5];input.length=5;if(count===undefined)game.frame(dt,...input);else game.control_frames(count,...input);showArrival();metro.render();bus.render();touch.transit(bus.state.active,bus.state.can_leave);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
 // Source map and directions (satnav.ts, startmap.ts). Rust owns the choice,
 // the Satnav and every rule; the page draws the street picture in CSS pixels
 // (hit testing uses the same CSS pixels, never the world's Sharpness scale)
@@ -602,26 +603,10 @@ try{
    if(stepping)throw Error('ordinary fixed-step call already active');
    stepping=true;cancelAnimationFrame(raf);previous=undefined;
    const ready=async()=>{const started=performance.now();for(;;){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');if(game.actor_queue_ready())return;if(performance.now()-started>30000)throw Error('actor Queue acknowledgement deadline');await new Promise(resolve=>setTimeout(resolve,4));}};
-   // Match the native fixed-step observer: IO/readiness holds never consume
-   // a requested step. Source may have already solved while its retained tail
-   // waits, so use the accepted counter, not elapsed time or render frames.
-   const deadline=performance.now()+90000;
-   try{for(let completed=0;completed<count;){
-    const requested=Math.min(8,count-completed);
-    await ready();const before=game.completed_steps();pollPad(requested/60);
-    // Rust's existing frame allowance runs up to eight identical 1/60s
-    // simulation steps and publishes one picture. A loading hold can accept
-    // fewer; count only that receipt, then yield for the actual Source job.
-    advance(requested/60,input.throttle||0,input.steer||0,!!input.brake,!!input.run,!!input.strafe);
-    const accepted=Number(game.completed_steps()-before);
-    if(!Number.isInteger(accepted)||accepted<0||accepted>requested)throw Error('invalid accepted fixed-step count');
-    completed+=paused?requested:accepted;
-    if(!paused&&!accepted){
-     if(stopped)throw Error(message.textContent||'Source host stopped');
-     if(performance.now()>deadline)throw Error('fixed steps await actual Source readiness');
-     await new Promise(resolve=>setTimeout(resolve,2));
-    }
-   }await ready();return JSON.parse(game.status());}
+   try{
+    const batch=await stepControlFrames(game,count,input,{ready,advance,advanceBatch:(count,...controls)=>advance(count/60,...controls,count),pollPad,stopped:()=>stopped,message:()=>message.textContent});
+    const state=JSON.parse(game.status());state.step_batch=batch;return state;
+   }
    finally{stepping=false;cancelAnimationFrame(raf);previous=undefined;}
   },
   resume:()=>{cancelAnimationFrame(raf);previous=undefined;raf=requestAnimationFrame(frame);}};
