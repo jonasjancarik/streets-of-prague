@@ -39,17 +39,31 @@ export function namedRoadCollector(){return roadCollector(Object.keys(namedIds))
 export function ordinaryCollector(){return roadCollector(['hatch','sedan','van',...Object.keys(namedIds)]);}
 function roadCollector(kind){
  const kinds=Array.isArray(kind)?kind:[kind];
- let epoch=null,admissions=0,frames=0,contacts=0,intrinsic=0;const retained=new Map(),samples=[];
+ let epoch=null,capacity=null,admissions=0,frames=0,contacts=0,intrinsic=0;const retained=new Map(),samples=[];
  return {inspect(s){
   if(!s.physics?.r2)return;
   const p=s.physics,r=p.r2;
   if(epoch===null)epoch=p.epoch;assert.equal(p.epoch,epoch,'collector cannot span Scene lifetimes');
+  const envelope=r.local_envelope,limit=envelope?.road_peers;
+  assert(envelope?.global_city_union==='required_open'&&(
+   envelope.scope==='city_car_union_sparse_contacts_full_scheduled_rail_reserved_services'&&envelope.sparse_contacts===true&&limit===1024
+   ||['local_road_police_inspector','local_road_police_inspector_full_scheduled_rail_reserved_services'].includes(envelope.scope)&&limit===32
+  ),'unrecognized actual R2 peer capacity');
+  if(capacity===null)capacity=limit;assert.equal(limit,capacity,'same Scene changed its prepaid peer capacity');
+  const cohort=[...(r.nearby_four_wheel??r.nearby_sedans??[]),...(r.ridden_bikes??[])];
+  assert(cohort.length<=limit,'actual physical peer cohort exceeds its prepaid capacity');
+  const ids=new Set();for(const n of cohort){assert(Number.isSafeInteger(n.id?.slot)&&n.id.slot>=0&&Number.isSafeInteger(n.id?.generation)&&n.id.generation>0,'actual peer full ID unavailable');const k=key(n.id);assert(!ids.has(k),'duplicate actual physical peer full ID');ids.add(k);}
   const nodes=kind==='sedan'?(r.nearby_sedans??[]):(r.nearby_four_wheel??[]).filter(n=>kinds.includes(n.readback?.kind));
-  assert(nodes.length<=32);
+  assert(nodes.length<=limit);
   const live=new Set();
   for(const node of nodes){
    const id=key(node.id);live.add(id);const old=retained.get(id);
-   const descriptor=s.traffic?.state?.profiles?.find(v=>same(v.id,node.id));
+   // Cold Source parked bodies can enter Motion without ever being Traffic.
+   // Their actual full-ID cabin supplies the same canonical class/variant.
+   const loose=s.player_vehicle?.loose_cabins?.find(v=>same(v.id,node.id))?.car;
+   const descriptor=s.traffic?.state?.profiles?.find(v=>same(v.id,node.id))
+    // ChassisWire omits variant:None, unlike Traffic's explicit null field.
+    ??(loose?{...loose,variant:loose.variant??null}:undefined);
    const profile=descriptor?(kind==='sedan'?sourceSedanProfile(descriptor):sourceRoadProfile(descriptor)):old?.profile;
    assert(profile,'authentic actual road-car profile was not observed before transfer');
    const value=roadState(s,node,profile,old?.node);
@@ -59,17 +73,18 @@ function roadCollector(kind){
    intrinsic+=r.npc_prop_impacts.intrinsic?.filter(e=>same(e.body,node.id)).length??0;
   }
   for(const id of retained.keys())if(!live.has(id))retained.delete(id);
-  assert(retained.size<=32);
- },summary(){return {admissions,sampled_frames:frames,sampled_solved_contacts:contacts,sampled_intrinsic_notices:intrinsic,samples,
+  assert(retained.size<=limit);
+ },summary(){return {admissions,body_capacity:capacity,retained_bodies:retained.size,sampled_frames:frames,sampled_solved_contacts:contacts,sampled_intrinsic_notices:intrinsic,samples,
    scope:`read-only genuine nearby ${kinds.join('/')} bodies on the selected ordinary route; sampled contacts are not unique event totals`,
    finite_body_observed:frames>0,contact_observed:contacts>0,ordinary_takeover_qualified:false,audio_output_measured:false,performance_qualified:false};}};
 }
 export function selfTest(){
  const id={slot:4,generation:1},profile=profiles.find(p=>p.variant?.id==='diesel');
  const m={kind:'sedan',owner:7,sequence:9,wheel_count:4,mass:profile.spec.mass,linear_velocity:[1,0,0],angular_velocity:[0,0,0],wheel_rotation:[1,2,3,4],wheel_steering:[0,0,0,0],suspension_length:[.2,.2,.2,.2],wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,2,-3,1]]};
- const node={id,body_handle:[4,1],readback:m},s={physics:{epoch:7,scene:{steps:9},r2:{nearby_sedans:[node],proxies:[],contacts:[],npc_prop_impacts:{intrinsic:[]}}},traffic:{state:{profiles:[{id,variant:profile.variant}]},poses:[{id,class:'sedan',x:1,y:3,wheel_picture:{physical:false,external:m}}]}};
+ const node={id,body_handle:[4,1],readback:m},s={physics:{epoch:7,scene:{steps:9},r2:{local_envelope:{scope:'local_road_police_inspector',road_peers:32,global_city_union:'required_open'},nearby_sedans:[node],proxies:[],contacts:[],npc_prop_impacts:{intrinsic:[]}}},traffic:{state:{profiles:[{id,variant:profile.variant}]},poses:[{id,class:'sedan',x:1,y:3,wheel_picture:{physical:false,external:m}}]}};
  const previous=sedanState(s,node,profile);sedanState(s,node,profile,previous);
  const collector=sedanCollector();collector.inspect(s);collector.inspect(s);assert.equal(collector.summary().admissions,1);
+ for(const change of [s=>s.physics.r2.local_envelope.road_peers++,s=>s.physics.r2.local_envelope.global_city_union='truncated',s=>s.physics.r2.nearby_sedans.push(s.physics.r2.nearby_sedans[0])]){const bad=structuredClone(s);change(bad);assert.throws(()=>sedanCollector().inspect(bad));}
  for(const change of [s=>s.physics.r2.proxies.push({key:{Car:id}}),s=>s.physics.r2.nearby_sedans[0].readback.mass=90,s=>s.traffic.poses[0].x++,s=>s.traffic.poses[0].wheel_picture.physical=true]){
   const bad=structuredClone(s);change(bad);assert.throws(()=>sedanState(bad,bad.physics.r2.nearby_sedans[0],profile));
  }
@@ -79,6 +94,9 @@ export function selfTest(){
  v.traffic.poses[0].class='van';v.traffic.poses[0].wheel_picture.external=vn.readback;
  v.traffic.state.profiles[0]={id,class:'van',variant:null};
  roadState(v,vn,van);const vans=vanCollector();vans.inspect(v);vans.inspect(v);assert.equal(vans.summary().admissions,1);
+ const cold=structuredClone(v);cold.traffic.state.profiles=[];cold.player_vehicle={loose_cabins:[{id:{...id},car:{class:'van',body_style:'default'}}]};
+ const parked=vanCollector();parked.inspect(cold);assert.equal(parked.summary().admissions,1,'real base Van Car omits variant:None');
+ for(const change of [s=>s.player_vehicle.loose_cabins[0].id.generation++,s=>s.player_vehicle.loose_cabins[0].car.variant={id:'invented',name:'invented'},s=>s.player_vehicle.loose_cabins=[]]){const bad=structuredClone(cold);change(bad);assert.throws(()=>vanCollector().inspect(bad),/authentic actual road-car profile/);}
  const sedans=sedanCollector();sedans.inspect(v);assert.equal(sedans.summary().admissions,0);assert.throws(()=>sedanState(v,vn,van));
  assert.equal(sourceRoadProfile({class:'van',variant:{id:'van',name:'invented'}}),undefined);
  for(const kind of Object.keys(namedIds)){
