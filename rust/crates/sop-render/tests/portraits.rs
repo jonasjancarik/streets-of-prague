@@ -167,7 +167,7 @@ fn actual_mission_eight_speakers_and_opaque_skyline_decode_peak(){
         assert_eq!(decoded.level().pixels.capacity(),image.rgba_bytes());
         assert_eq!(stats.live,image.rgba_bytes());
         assert!(stats.peak+bytes.capacity()+std::mem::size_of_val(&decoded)<=m::DECODE_PREPARATION_BYTES,"{} actual decode peak {}",d.id,stats.peak);
-        if matches!(image,Image::Skyline){assert!(decoded.level.pixels.as_chunks::<4>().0.iter().all(|p|p[3]==255));}
+        if matches!(image,Image::Skyline){assert!(decoded.level().pixels.as_chunks::<4>().0.iter().all(|p|p[3]==255));}
         max_peak=max_peak.max(stats.peak+bytes.capacity());total+=bytes.len();
         eprintln!("mission picture {}: encoded={} retained={} decode_peak={} upload={}",d.id,bytes.len(),stats.live,stats.peak,image.upload_bytes());
     }
