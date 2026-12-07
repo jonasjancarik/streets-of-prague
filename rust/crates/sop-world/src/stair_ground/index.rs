@@ -7,15 +7,15 @@ use std::cmp::Ordering;
 const LEAF: usize = 8;
 const ORDER_WORDS:usize=8192/64;
 /// One paid cold Source batch temporary, not an index or retained cache.
-pub(super) struct SourceOrder{words:Vec<u64>,pub work:u64,measure:bool}
+pub(super) struct SourceOrder{words:Vec<u64>,active:[u64;2],pub work:u64,measure:bool}
 impl SourceOrder{
     pub const BYTES:usize=std::mem::size_of::<Self>()+ORDER_WORDS*8;
     pub fn new(b:&mut Budget,measure:bool)->Result<Self>{
         let before=b.bytes;
         let result=(||{
             checked(b.add(Self::BYTES))?;
-            checked(b.take(ORDER_WORDS))?;
-            let mut out=Self{words:Vec::new(),work:0,measure};
+            checked(b.take(ORDER_WORDS+2))?;
+            let mut out=Self{words:Vec::new(),active:[0;2],work:0,measure};
             out.words.try_reserve_exact(ORDER_WORDS)?;
             ensure!(out.words.capacity()==ORDER_WORDS,"Source order actual scratch capacity");
             out.words.resize(ORDER_WORDS,0);Ok(out)
@@ -28,25 +28,30 @@ impl SourceOrder{
         checked(b.check_cancel())?;
         let start=if self.measure{b.work}else{0};
         let result=(||{
-            if ids.len()<=16{
+            if ids.len()<=4{
                 sort(ids,|a,c|a.cmp(&c),b)?;
                 for(i,&id)in ids.iter().enumerate(){checked(b.take(2))?;ensure!(id<max&&(i==0||ids[i-1]<id),"Source order unique private ID range");}
                 return Ok(());
             }
-            let count=ids.len();let mut first=ORDER_WORDS;let mut last=0;
+            checked(b.take(1))?;ensure!(max<=ORDER_WORDS*64,"Source order admitted ID domain");
+            let count=ids.len();
             for &id in ids.iter(){
-                checked(b.take(8))?;
-                ensure!(id<max&&id<ORDER_WORDS*64,"Source order private ID range");
+                checked(b.take(7))?;
+                ensure!(id<max,"Source order private ID range");
                 let word=id/64;let bit=1u64<<(id%64);
-                ensure!(self.words[word]&bit==0,"Source order duplicate private ID");
-                self.words[word]|=bit;first=first.min(word);last=last.max(word);
+                self.words[word]|=bit;self.active[word/64]|=1u64<<(word%64);
             }
             ids.clear();
-            for(offset,slot)in self.words[first..=last].iter_mut().enumerate(){
-                checked(b.take(3))?;let word_id=first+offset;let mut word=std::mem::take(slot);
-                while word!=0{checked(b.take(5))?;ids.push(word_id*64+word.trailing_zeros() as usize);word&=word-1;}
+            for(group,slot)in self.active.iter_mut().enumerate(){
+                checked(b.take(2))?;let mut active=std::mem::take(slot);
+                while active!=0{
+                    checked(b.take(5))?;let word_id=group*64+active.trailing_zeros() as usize;
+                    let mut word=std::mem::take(&mut self.words[word_id]);
+                    while word!=0{checked(b.take(5))?;ids.push(word_id*64+word.trailing_zeros() as usize);word&=word-1;}
+                    active&=active-1;
+                }
             }
-            ensure!(ids.len()==count,"Source order complete unique ID union");Ok(())
+            ensure!(ids.len()==count,"Source order complete unique ID union; duplicate private ID");Ok(())
         })();
         if self.measure{self.work+=b.work-start;}result
     }
@@ -238,12 +243,13 @@ mod source_order_tests{
             order.restore(&mut actual,8192,&mut b)?;
             assert_eq!(actual,expected,"exact same ascending private IDs as legacy heapsort");
             assert!(order.words.iter().all(|w|*w==0));
+            assert_eq!(order.active,[0;2]);
         }
         order.retire(&mut b);assert_eq!(b.bytes,0);Ok(())
     }
     #[test]
     fn source_order_refusals_and_cancellation_keep_scratch_paid_until_drop()->Result<()>{
-        for(mut b,expected_work)in[(budget(SourceOrder::BYTES-1,10_000),0),(budget(SourceOrder::BYTES,127),128)]{
+        for(mut b,expected_work)in[(budget(SourceOrder::BYTES-1,10_000),0),(budget(SourceOrder::BYTES,127),130)]{
             assert!(SourceOrder::new(&mut b,true).is_err());assert_eq!(b.bytes,0);assert_eq!(b.work,expected_work);
         }
         for bad in [vec![8192;17],vec![3;17]]{

@@ -240,7 +240,7 @@ introduced. The existing diagnostic now also reports source-order work and
 the partially processed failed surface without retaining new fields.
 
 Source f64 clipping keeps the same BVH traversal, bounds acceptance, footprint
-geometry and candidate order. Lists of at most16 IDs and non-Source callers
+geometry and candidate order. Lists of at most4 IDs and non-Source callers
 retain the existing heapsort. Longer Source lists restore the identical
 ascending IDs with8192 bits, matching the existing footprint ceiling. Every
 accepted ID is unique because BVH leaf ranges partition one ID permutation;
@@ -248,7 +248,8 @@ duplicate geometry still has distinct IDs and remains in order. Range,
 duplicate-ID and complete output-count checks refuse any invalid union.
 
 One temporary Vec/header is paid before allocation inside the same8MiB mask
-budget: sizeof(SourceOrder)+128*sizeof(u64),1064B on64-bit. Its actual capacity
+budget: sizeof(SourceOrder)+128*sizeof(u64),1080B on64-bit, including two
+summary words that skip empty bit words. Its actual capacity
 is checked. Initialization, bit setting, word scanning, output and short-list
 validation are metered. The existing output Vec already has the complete
 query capacity; restoring order cannot allocate or clip it. All bits are cleared
