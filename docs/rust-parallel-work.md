@@ -31,7 +31,29 @@ it with the MSVC `lld-link` interface. Keep incremental/sccache settings unchang
 without an actual local win. Quarantine only proven obsolete carriers explicitly,
 preserving their opt-in checks and receipts rather than silently deleting tests.
 
-## Current critical path and owners, R181
+## Current critical path and owners, R182
+
+1. Main reviews complete corrections and contracts, then builds one compatible
+   candidate and serializes device checks. Authenticated reset retirement and the
+   actual VAT fixture correction are integrated; do not rebuild them separately.
+2. lighting_recovery owns actual Legii bridge-end contact: genuine2_2 geometry,
+   captured body/pose and Source crossing rules. A real quay parapet reaches the
+   level1 deck; classify/fix actual consumers before changing observer controls.
+   The bounded positive-drive reply draft is preserved behind this blocker.
+3. bus_recovery owns full176 cold preparation through constructor/upload/adoption.
+   The actual Graph now fits; fix the vacuous adopted-picture early return while
+   retaining nonempty pending Pool, model credit and real Queue acknowledgement.
+4. ground_cold's whole authenticated cold retirement has returned and integrated,
+   including real lease lifecycle and all three strict configurations. Remain on
+   call for the next ordinary reset/menu/fresh-load run. City prefix9500 is retained;
+   no producer restart while a Native lifecycle defect needs this owner.
+
+No parallel game/performance runs, throwaway trees, per-helper release builds or
+new reference corpus. Reuse unchanged checks. Main's corrected Native case was
+qualified in the worker's isolated graph; the expensive cold799s receipt is explicit
+and no second Main unit graph was repeated for its test-only fixture correction.
+
+## Previous critical path and owners, R181
 
 1. Main reviews complete returns and shared contracts, merges explicitly, then
    builds one compatible candidate and owns the serialized device queue. Whole

@@ -66,6 +66,7 @@ Only the following stale include-source assemblies are gated behind the nondefau
 | Package / targets | Concrete preserved failure and current source proof |
 | --- | --- |
 | Native: `native_cycles`, `native_mission_passenger`, `native_foot_courier`, `native_signals`, `native_person_contacts`, `native_cycle_view` | R144b `native-test-types.log`: included `native_traffic.rs` now requires `crate::native_player_vehicle::OriginalRetired`; these old carrier roots omit that module. |
+| Native: `native_cycle_scene` | R181 worker `graph-bus-native-compiler-test-declarations-retry.log`: obsolete source embedding cannot resolve `native_cycle_view`'s `mod natural` (E0583). The canonical Native binary/unit target compiles and executes the current module; this carrier remains selectable with the existing opt-in feature. |
 | Native: `native_traffic` | Same log: old two-argument life callbacks versus the actual three-argument callback, plus missing player owner module. |
 | Native: `native_police` | Same log: incomplete host has no `native_physics` / `native_physics_main` despite included full Source Police Scene contracts. |
 | Native: `native_physics_main` | Same log: included real enabled tests require `crate::native_police`; this tiny former R1 carrier does not declare it. |
