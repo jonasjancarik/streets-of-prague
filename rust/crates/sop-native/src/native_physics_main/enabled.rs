@@ -433,6 +433,14 @@ impl State {
         ensure!(self.r2_requested&&epoch==self.epoch,"parked handback actual Scene epoch");
         self.scene.as_deref_mut().context("parked handback Scene absent")?.handback_r2_parked(epoch,v).map_err(|e|anyhow::anyhow!("parked acknowledged body handback: {e:?}"))
     }
+    pub fn parked_source_retirement_ready(&self,epoch:u64,map:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,vehicle:&sop_core::traffic::CityVehicle)->Result<()>{
+        ensure!(self.r2_requested&&epoch==self.epoch,"parked Source retirement actual epoch");
+        self.scene.as_deref().context("parked Source retirement Scene absent")?.source_parked_retirement_ready(epoch,map,ids,vehicle).map_err(|e|anyhow::anyhow!("parked Source retirement preflight id={:?},epoch={epoch}: {e:?}",vehicle.id()))
+    }
+    pub fn retire_source_parked_car(&mut self,epoch:u64,map:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,vehicle:&sop_core::traffic::CityVehicle)->Result<()>{
+        ensure!(self.r2_requested&&epoch==self.epoch,"parked Source retirement actual epoch");
+        self.scene.as_deref_mut().context("parked Source retirement Scene absent")?.retire_source_parked_car(epoch,map,ids,vehicle).map_err(|e|anyhow::anyhow!("parked Source exact retirement id={:?},epoch={epoch}: {e:?}",vehicle.id()))
+    }
     pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<()>{
         ensure!(self.r2_requested&&epoch==self.epoch,"R2 actual retirement epoch");
         self.scene.as_deref_mut().context("R2 retirement Scene absent")?.retire_r2_car(epoch,id).map_err(|e|anyhow::anyhow!("R2 exact body retirement: {e:?}"))

@@ -248,6 +248,29 @@ impl Scene {
     }
     /// Called only by the actual consumed Source vehicle-retirement transition.
     /// Backend removal retires the real body/collider, not merely its rendering.
+    /// A Source tile may retire its genuine parked lease after World replacement
+    /// but before the new epoch has imported ANY road actor. This typed path
+    /// proves absence; the generic exact-body retirement remains strict.
+    fn cold_parked_retirement_ready(&self,epoch:u64,car:&Car,id:sop_core::city_identity::CityActorId)->Result<(),Error>{
+        self.check_epoch(epoch)?;
+        if self.fault||self.r2.is_some()||!self.cold_road_bodies_absent(epoch)?
+            ||car.physical.is_some()||!(car.external_motion.is_none()&&!car.requires_external_import()||car.stopped_external_matches(Some(id),epoch)){return Err(Error::ForeignSource);}
+        Ok(())
+    }
+    pub fn source_parked_retirement_ready(&self,epoch:u64,map:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,vehicle:&sop_core::traffic::CityVehicle)->Result<(),Error>{
+        self.check_epoch(epoch)?;let id=vehicle.id();
+        if !Arc::ptr_eq(map,&self.map)||!vehicle.source_parked_origin()||!ids.is_live(id)
+            ||ids.parked_pool().is_none_or(|pool|!vehicle.has_city_owner(&pool))
+            ||!ids.source_loose_scope().and_then(|scope|scope.position(vehicle.car.source_loose())).is_ok_and(|p|p.is_some())||vehicle.car.physical.is_some(){return Err(Error::ForeignSource);}
+        let Some(r)=&self.r2 else{return self.cold_parked_retirement_ready(epoch,&vehicle.car,id);};
+        let count=r.proxies.snapshots().filter(|s|s.key==actors::Key::Car(Some(id))).count()+usize::from(r.owned.as_ref().is_some_and(|v|v.id==id))+usize::from(r.riders.contains(id));
+        if self.fault||r.pending||count>1{return Err(Error::ForeignSource);}Ok(())
+    }
+    pub fn retire_source_parked_car(&mut self,epoch:u64,map:&Arc<MapIndex>,ids:&sop_core::city_identity::CityIds,vehicle:&sop_core::traffic::CityVehicle)->Result<(),Error>{
+        self.source_parked_retirement_ready(epoch,map,ids,vehicle)?;
+        if self.r2.is_none(){return Ok(());}
+        self.retire_r2_car(epoch,Some(vehicle.id()))
+    }
     pub fn retire_r2_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>)->Result<(),Error>{
         self.check_epoch(epoch)?;let r=self.r2.as_mut().ok_or(Error::ForeignSource)?;
         let mut removed=r.proxies.retire_car(&mut self.backend,id);
@@ -1340,4 +1363,40 @@ impl Scene{
         let rv=b.velocity_at_point(reference);
         Ok([car.x,car.y,car.vx,car.vy,car.w]==[reference.x,-reference.z,rv.x,-rv.z,w.y]&&car.origin==map(model.w_axis)&&car.axes==[map(model.x_axis),map(-model.z_axis),map(model.y_axis)]&&m.linear_velocity==[v.x,-v.z,v.y]&&m.angular_velocity==[w.x,-w.z,w.y])
     }
+}
+
+#[cfg(test)]
+mod cold_parked_retirement_tests{
+ use super::*;
+ use sop_core::{city_identity::CityIds,network::GraphBudget,support::Support,traffic::ParkedCar,vehicle::{self,FourWheelClass}};
+ fn fixture()->Scene{
+  let map=Arc::new(MapIndex::decode(br#"{"format":2,"area":"physics-owner-fixture","built":"primitive","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+  let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+  Scene::new(3,map,assets,Limits::default()).unwrap()
+ }
+ fn vehicle(ids:&CityIds,budget:&GraphBudget)->sop_core::traffic::CityVehicle{
+  let pool=ids.parked_pool().unwrap();let mut room=pool.reserve_capacity(1).unwrap();let car=Car::from_profile(vehicle::profile(FourWheelClass::Estate,Some("Schade|Regia Kombi|2.0 D")).unwrap(),10.,20.,0.).unwrap();
+  let mut parked=ParkedCar::from_prepared(&pool,&mut room,car,Support::default(),"#123456").unwrap();parked.publish_source_loose().unwrap();let activation=parked.prepare_activation(budget).unwrap();parked.activate(activation).ok().unwrap()
+ }
+ #[test]
+ fn reset_stale_parked_tile_retires_genuine_unimported_lease_before_first_r2(){
+  use sop_core::driving::ExternalMotion;
+  for stopped in [false,true]{
+   let mut scene=fixture();let map=scene.map.clone();let budget=GraphBudget::new(Default::default());let ids=CityIds::new_with_parked_pool(&budget,4,1,1).unwrap();let mut vehicle=vehicle(&ids,&budget);let id=vehicle.id();
+   if stopped{vehicle.car.vx=2.;vehicle.car.external_motion=Some(ExternalMotion{wheel_count:4,owner:2,sequence:7,linear_velocity:[2.,0.,0.],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});let stop=vehicle.car.prepare_external_stop(&budget,Some(id),2,3,Some(0.5)).unwrap();vehicle.car.apply_external_stop(stop,Some(id),2,3).unwrap();}
+   let before=serde_json::to_value(&vehicle.car).unwrap();let order=ids.source_loose_scope().unwrap().position(vehicle.car.source_loose()).unwrap();assert!(order.is_some());
+   assert!(scene.r2.is_none()&&scene.steps==0&&scene.r2_acknowledged(3).unwrap());
+   assert_eq!(scene.retire_r2_car(3,Some(id)),Err(Error::ForeignSource),"generic retirement remains strict");
+   let foreign_ids=CityIds::new_with_parked_pool(&budget,4,1,1).unwrap();let foreign_vehicle=self::vehicle(&foreign_ids,&budget);assert_eq!(foreign_vehicle.id(),id);
+   assert_eq!(scene.source_parked_retirement_ready(3,&map,&foreign_ids,&vehicle),Err(Error::ForeignSource));
+   let other_map=fixture().map.clone();assert_eq!(scene.source_parked_retirement_ready(3,&other_map,&ids,&vehicle),Err(Error::ForeignSource));
+   assert_eq!(scene.source_parked_retirement_ready(2,&map,&ids,&vehicle),Err(Error::Epoch));
+   if stopped{vehicle.car.x+=1.;assert_eq!(scene.source_parked_retirement_ready(3,&map,&ids,&vehicle),Err(Error::ForeignSource));vehicle.car.x-=1.;}
+   scene.source_parked_retirement_ready(3,&map,&ids,&vehicle).unwrap();scene.retire_source_parked_car(3,&map,&ids,&vehicle).unwrap();
+   assert!(scene.r2.is_none()&&scene.backend.world.bodies.is_empty());assert_eq!(serde_json::to_value(&vehicle.car).unwrap(),before);assert_eq!(ids.source_loose_scope().unwrap().position(vehicle.car.source_loose()).unwrap(),order);assert!(ids.is_live(id));
+   let mut configured=Scene::new(3,map.clone(),scene.assets.clone(),Limits::default()).unwrap();configured.configure_r2_budget().unwrap();configured.prepare_r2_original(3,None,&Inputs::default()).unwrap();assert!(configured.r2.is_some());assert_eq!(configured.cold_parked_retirement_ready(3,&vehicle.car,id),Err(Error::ForeignSource),"a configuredR2 cannot use the cold no-body proof");
+   if stopped{vehicle.car.claim_external_stop(Some(id),3).unwrap();assert_eq!(scene.source_parked_retirement_ready(3,&map,&ids,&vehicle),Err(Error::ForeignSource),"claimed/imported history is never absent-body credit");}
+   drop(vehicle);assert!(!ids.is_live(id));assert!(scene.backend.world.bodies.is_empty());drop(foreign_vehicle);
+  }
+ }
 }
