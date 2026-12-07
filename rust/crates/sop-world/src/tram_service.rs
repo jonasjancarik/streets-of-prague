@@ -42,7 +42,7 @@ impl PreparedService {
         let dom=Self::preparation_bound(bytes)?;ensure!(staging.bytes()>=dom,"tram actual Cache DOM staging credit");
         let document=crate::timetables::parse_trams(bytes,Default::default())?;
         let count=document.lines().len();ensure!(count>0&&count<=64,"complete tram route count");
-        let base=index.retained_bytes()?.checked_add(size_of::<Self>()).and_then(|n|n.checked_add(count*size_of::<Arc<Line>>()+2*size_of::<usize>())).context("tram Source catalogue header invoice")?;
+        let base=index.retained_bytes()?.checked_add(size_of::<Self>()).and_then(|n|n.checked_add(count*size_of::<Arc<Line>>()+4*size_of::<usize>())).context("tram Source catalogue header invoice")?;
         let mut whole=dom.checked_add(base).context("tram Source joint invoice")?;
         for route in 0..count{whole=whole.checked_add(route_bound(&document,route)?).context("tram Source joint route invoice")?;}
         ensure!(whole<=staging.bytes(),"tram actual DOM/current-candidate/immutable construction credit: {whole} B required, {} B paid",staging.bytes());
@@ -255,7 +255,7 @@ mod tests {
             for(a,b)in a.halts.iter().zip(&b.halts){assert_eq!((a.station.to_bits(),&a.name,&a.platform,a.dwell.to_bits(),a.to.map(f64::to_bits)),(b.station.to_bits(),&b.name,&b.platform,b.dwell.to_bits(),b.to.map(f64::to_bits)));}
             assert_eq!(a.maximum_population()?,b.maximum_population()?);
         }
-        let retained=source.cache_owned_bytes();drop(staging);
+        let retained=source.cache_owned_bytes();assert_eq!(retained,source.retained_bytes()?,"the outer and retained MapIndex Arc headers are both paid");drop(staging);
         assert_eq!(cache.counts().cpu_bytes,old.bytes()+retained);
         let graph_room=GraphLimits{bytes:32*1024*1024,..Default::default()};let current=GraphBudget::new(graph_room);let candidate=GraphBudget::new(graph_room);
         let candidate_credit=cache.reserve_temporary_cpu(33_554_448).context("second genuine City Graph")?;

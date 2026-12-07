@@ -599,7 +599,7 @@ try{
   recoverGraphics:recover,destroyDevice:()=>game.destroy_device(),save,load,saveSlot:(slot,at)=>game.save_slot(slot,at),loadSlot:slot=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(game.source_slot_raw(slot)):game.load_slot(slot);},exportSource:at=>game.export_source(at),importSource:raw=>{haptics.stop();touch.clear();clearCamera();return sourceWorld?importSource(raw):game.import_source(raw);},
   // Explicit preparation port only; the ordinary SourceJob pump owns IO and
   // cancellation. This does not enable a Tram/Board/ride or claim model-ready.
-  tramCatalogue:{prepare:()=>{if(sizing||recovering||sourceDraining||contextLost)return false;const accepted=game.source_tram_catalogue_prepare();if(accepted)void serviceWorld();return accepted;},state:()=>JSON.parse(game.status()).streaming.tram_catalogue_preparation},
+  tramCatalogue:{prepare:()=>{if(!sourceWorld||sizing||recovering||sourceDraining||contextLost)return false;const accepted=game.source_tram_catalogue_prepare();if(accepted)void serviceWorld();return accepted;},state:()=>sourceWorld?JSON.parse(game.status()).streaming?.tram_catalogue_preparation??null:null},
 
   step:async(count,input={})=>{
    if(!Number.isInteger(count)||count<1||count>600)throw Error('bounded fixed-step count');
