@@ -63,6 +63,8 @@ impl Renderer {
     pub fn antialiasing_samples(&self) -> Option<u32> {
         self.source_scene().map(|s| s.sample_count())
     }
+    /// Actual typed reserved vector slots, not the current visible actor count.
+    pub fn antialiasing_heap_recipe_slots(&self)->usize{self.heap_slots()}
     pub fn antialiasing_invoice(&self, choice: Choice, extent: SourceExtent) -> Result<Invoice> {
         self.quality_antialiasing_invoice(Configuration{choice,extent,soft:self.shadow_quality().soft,post:self.source_post_ready(),ambient:self.source_post_ambient_ready()})
     }
@@ -89,7 +91,7 @@ impl Renderer {
         );
         ensure!(
             self.heap_slots() <= super::HEAP_PIPELINE_SLOTS,
-            "installed AA recipe capacity exceeds cold funding"
+            "installed AA recipe capacity {} exceeds cold funding {} ({}B)",self.heap_slots(),super::HEAP_PIPELINE_SLOTS,super::COLD_RECIPE_CPU_BYTES
         );
         let mut slots = 0usize;
         let mut valid = true;

@@ -16,10 +16,15 @@ pub(crate) use pipeline::RECIPE_ALLOCATION_BYTES;
 pub use transaction::{Candidate, Invoice};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use transaction::Configuration;
-/// Existing complete Source vectors: eight mapped-fence designs and eight
-/// tram-surface kinds with their normal/top-only variants. Their constructors
-/// reserve/check exactly these capacities before creating any pipeline.
-pub const HEAP_PIPELINE_SLOTS: usize = 8 + 16;
+/// Existing complete Source vectors: eight fence designs, sixteen tram-surface
+/// variants and (Native only) thirteen authenticated civilian sibling owners.
+/// Constructors reserve/check these exact capacities; the typed donor count
+/// includes its optional inline slots just like the primary Renderer census.
+#[cfg(not(target_arch="wasm32"))]
+const DONOR_HEAP_PIPELINE_SLOTS:usize=crate::city_avatars::DONOR_HEAP_PIPELINE_SLOTS;
+#[cfg(target_arch="wasm32")]
+const DONOR_HEAP_PIPELINE_SLOTS:usize=0;
+pub const HEAP_PIPELINE_SLOTS: usize = 8 + 16 + DONOR_HEAP_PIPELINE_SLOTS;
 pub const PIPELINE_CPU_DELTA: usize =
     std::mem::size_of::<Pipeline>() - std::mem::size_of::<wgpu::RenderPipeline>()
     +std::mem::align_of::<u64>().saturating_sub(std::mem::align_of::<Pipeline>());
@@ -81,6 +86,18 @@ mod tests {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            use super::visit::Visit;
+            // Same actual typed capacity as prepare_source_civilian_donor_headers,
+            // without a GPU or fabricated Ready owner. Reserved Option slots
+            // have exactly the real owner's STATIC_SLOTS even before insertion.
+            fn reserved<T:Visit>(count:usize)->usize{
+                let mut slots:Vec<Option<T>>=Vec::new();slots.try_reserve_exact(count).unwrap();
+                assert_eq!(slots.capacity(),count);slots.heap_slots()
+            }
+            let donors=reserved::<crate::city_avatars::ReadyCityAvatars>(crate::city_avatars::DONORS-1);
+            assert_eq!(donors,crate::city_avatars::DONOR_HEAP_PIPELINE_SLOTS);
+            assert_eq!(HEAP_PIPELINE_SLOTS,reserved::<crate::sun_shadows::Pipeline>(8)+reserved::<Pipeline>(16)+donors);
+            assert_eq!(HEAP_PIPELINE_SLOTS,115,"24 surface +13*7 real donor owner slots");
             // The complete installed Renderer no longer embeds every recipe's
             // descriptor arrays in its constructor or async-return value.
             assert!(std::mem::size_of::<Pipeline>() <= 4 * std::mem::size_of::<usize>());
@@ -93,6 +110,7 @@ mod tests {
                     + crate::shadow_quality::portable::OWNER_CPU_BYTES
                     + std::mem::size_of::<wgpu::RenderPipeline>()
             );
+            println!("complete AA cold CPU={}B; heap slots={HEAP_PIPELINE_SLOTS}, donor slots={donors}, per-slot={}B",COLD_RECIPE_CPU_BYTES,PIPELINE_RECIPE_CPU_BYTES);
         }
     }
 }
