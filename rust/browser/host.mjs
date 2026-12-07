@@ -71,7 +71,7 @@ function showArrival(){
  message.classList.remove('toast');message.hidden=false;
  message.textContent=s.error?'Arrival could not finish: '+s.error:!s.footfall?'Arriving · Reading the neighbourhood…':p?.constructed<p?.constructor_room*1200?`Arriving · Preparing people ${p.constructed}/${p.constructor_room*1200}…`:p?.scatter_pending?'Arriving · Placing people in the neighbourhood…':'Arriving · Preparing the streets…';
 }
-function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());const busInput=bus.input();input[2]=!!input[2]||busInput[0];input[3]=!!input[3]||busInput[1];game.frame(dt,...input);showArrival();metro.render();bus.render();touch.transit(bus.state.active,bus.state.can_leave);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
+function advance(dt,...input){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');audioGate();syncDevice();touch.driving(game.driving());touch.beacon_available(game.beacon_available());game.touch_state(...touch.sample());const busInput=bus.input();input[2]=!!input[2]||busInput[0];input[3]=!!input[3]||busInput[1];const count=input[5];input.length=5;if(count===undefined)game.frame(dt,...input);else game.control_frames(count,...input);showArrival();metro.render();bus.render();touch.transit(bus.state.active,bus.state.can_leave);haptics.crash(game.take_haptic_impact());touch.driving(game.driving());touch.beacon_available(game.beacon_available());audio.consume(JSON.parse(game.take_audio()));audio.service(game,dt);serviceNav(false);void serviceWorld();}
 // Source map and directions (satnav.ts, startmap.ts). Rust owns the choice,
 // the Satnav and every rule; the page draws the street picture in CSS pixels
 // (hit testing uses the same CSS pixels, never the world's Sharpness scale)
@@ -604,7 +604,7 @@ try{
    stepping=true;cancelAnimationFrame(raf);previous=undefined;
    const ready=async()=>{const started=performance.now();for(;;){if(contextLost||recovering||sourceDraining||xrPreparing||sizing)throw Error('Graphics are unavailable');if(game.actor_queue_ready())return;if(performance.now()-started>30000)throw Error('actor Queue acknowledgement deadline');await new Promise(resolve=>setTimeout(resolve,4));}};
    try{
-    const batch=await stepControlFrames(game,count,input,{ready,advance,pollPad,stopped:()=>stopped,message:()=>message.textContent});
+    const batch=await stepControlFrames(game,count,input,{ready,advance,advanceBatch:(count,...controls)=>advance(count/60,...controls,count),pollPad,stopped:()=>stopped,message:()=>message.textContent});
     const state=JSON.parse(game.status());state.step_batch=batch;return state;
    }
    finally{stepping=false;cancelAnimationFrame(raf);previous=undefined;}

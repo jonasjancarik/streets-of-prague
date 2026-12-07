@@ -10,6 +10,10 @@ continues independently.
 ## Ordinary fixed-step receipts
 
 `await __rust.step(N, input)` requests N nominal control frames of exactly1/60s.
+Ready work keeps the existing batches of up to eight nominal frames with one
+picture/ActorFlight/IO window, not a draw or full status per world tick. Each
+nominal prelude (bus watch/Board/PID) still advances once. Presentation time from
+completed frames stays retained if a later frame in the batch holds.
 Source bus waiting retains its genuine acceleration up to12×: accepted world
 ticks remain fixed1/60s and are reported separately in `step_batch` and
 `control_frame`. `fixed_steps` / `completed_steps()` always count accepted world

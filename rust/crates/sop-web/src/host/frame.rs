@@ -12,9 +12,11 @@ pub(crate) struct Receipt{
     pub world_accepted:u64,pub world_remaining:u64,pub remainder:f64,
 }
 #[derive(Default)]
-pub(crate) struct State{pending:Option<Pending>,serial:u64,completed:u64,last:Receipt}
+pub(crate) struct State{pending:Option<Pending>,serial:u64,completed:u64,last:Receipt,presentation:f64}
 pub(crate) const CPU_BYTES:usize=std::mem::size_of::<State>();
 impl State{
+    pub fn defer_presentation(&mut self,dt:f64){self.presentation+=dt;}
+    pub fn take_presentation(&mut self)->f64{std::mem::take(&mut self.presentation)}
     pub fn pending(&self)->bool{self.pending.is_some()}
     pub fn completed(&self)->u64{self.completed}
     pub fn receipt(&self)->Receipt{self.last}
@@ -77,7 +79,7 @@ impl State{
     /// Existing explicit pause/load/transition/recovery boundaries discard only
     /// unaccepted scheduling debt. A Source owner's own continuation survives
     /// under its existing epoch/event rules; no old time catches up on resume.
-    pub fn discard(&mut self){self.pending=None;self.last.complete=false;self.last.mode="discarded";self.last.world_remaining=0;self.last.remainder=0.;}
+    pub fn discard(&mut self){self.pending=None;self.presentation=0.;self.last.complete=false;self.last.mode="discarded";self.last.world_remaining=0;self.last.remainder=0.;}
 }
 
 #[cfg(test)]
@@ -118,12 +120,20 @@ mod tests{
             assert_eq!(s.receipt().serial,serial);assert_eq!(s.controls(24)?.throttle,0.65);assert_eq!(s.real_dt()?,DT);
             assert_eq!(s.completed(),0);assert_eq!(s.receipt().world_accepted,0);
         }
+        // Completed nominal frames can share one paid picture/Flight window.
+        // If a later frame holds, their visual time is retained until publication.
+        s.defer_presentation(DT*6.);s.defer_presentation(DT*12.);
         assert_eq!((watch,board),(1,1));let mut accumulator=DT*12.37;s.plan(12.,accumulator)?;
         assert!(s.planned());let mut world=24;while accumulator+1e-12>=DT{world+=1;accumulator=(accumulator-DT).max(0.);}
-        s.finish(world,accumulator)?;assert_eq!(s.completed(),1);assert_eq!(s.receipt().world_accepted,12);Ok(())
+        s.finish(world,accumulator)?;assert_eq!(s.completed(),1);assert_eq!(s.receipt().world_accepted,12);
+        s.defer_presentation(DT*12.);assert!((s.take_presentation()-DT*30.).abs()<1e-12);assert_eq!(s.take_presentation(),0.);
+        s.defer_presentation(DT);s.discard();assert_eq!(s.take_presentation(),0.);Ok(())
     }
     #[test]
     fn actual_r185_partial_wait_and_pause_load_cancel_do_not_replay_or_ack_debt()->Result<()>{
+        // R185 recorded seven accepted ticks for six requested frames. The old
+        // API exposed neither scale nor residual;2.65 models a bounded scaled
+        // frame with eight further owed ticks, not invented failure telemetry.
         let mut s=State::default();let mut world=24;let mut accumulator=0.1*2.65;
         s.begin(Controls{handbrake:true,..Default::default()},0.1,2.65,world,accumulator)?;
         assert_eq!(s.receipt().world_due,15);

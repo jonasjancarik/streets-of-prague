@@ -1007,26 +1007,13 @@ impl WebGame {
         run: bool,
         strafe: bool,
     ) -> Result<(), JsValue> {
-        self.frame_control.begin_call(self.steps,self.accumulator);
-        // GLES dispatches completion callbacks while polling. This read-only
-        // poll must precede the gate; held frames cannot rely on advance().
-        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){
-            gpu.renderer.poll_device_loss().map_err(js_error)?;
-        }
-        if let Some(source)=self.source.as_mut(){
-            // Caption creation is a cold constructor dependency. Upload only
-            // after the real poll above and before this frame mints a fresh
-            // Flight; its genuine Queue ACK holds the ordinary frame below.
-            if let Some(gpu)=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()){
-                source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;
-            }
-            if !source.actor_frame_ready(){if !self.frame_control.pending(){self.accumulator=0.;}self.frame_control.end_call(self.steps,self.accumulator);return Ok(());}
-            source.begin_actor_frame().map_err(js_error)?;
-        }
-        let result=self.advance(dt, throttle, steer, brake, run, strafe);
-        self.frame_control.end_call(self.steps,self.accumulator);
-        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
-        result.map_err(js_error)
+        self.frame_batch(dt,throttle,steer,brake,run,strafe,1)
+    }
+    /// Existing practical batching: at most eight nominal/control frames, one
+    /// picture/ActorFlight window; every accepted Source world tick stays1/60s.
+    pub fn control_frames(&mut self,count:u32,throttle:f64,steer:f64,brake:bool,run:bool,strafe:bool)->Result<(),JsValue>{
+        if !(1..=8).contains(&count){return Err(js_error("bounded nominal frame batch"));}
+        self.frame_batch(frame::DT,throttle,steer,brake,run,strafe,count)
     }
 
     pub fn status(&self) -> Result<String, JsValue> {
@@ -1807,6 +1794,37 @@ impl WebGame {
             .resize(width, height)
     }
 
+    #[allow(clippy::too_many_arguments,reason="Existing ordinary frame controls plus bounded nominal batching")]
+    fn frame_batch(&mut self,dt:f64,throttle:f64,steer:f64,brake:bool,run:bool,strafe:bool,count:u32)->Result<(),JsValue>{
+        self.frame_control.begin_call(self.steps,self.accumulator);
+        // GLES dispatches completion callbacks while polling. This read-only
+        // poll must precede the gate; held frames cannot rely on advance().
+        if let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){
+            gpu.renderer.poll_device_loss().map_err(js_error)?;
+        }
+        if let Some(source)=self.source.as_mut(){
+            // Caption creation is a cold constructor dependency. Upload only
+            // after the real poll above and before this frame mints a fresh
+            // Flight; its genuine Queue ACK holds the ordinary frame below.
+            if let Some(gpu)=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()){
+                source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;
+            }
+            if !source.actor_frame_ready(){if !self.frame_control.pending(){self.accumulator=0.;}self.frame_control.end_call(self.steps,self.accumulator);return Ok(());}
+            source.begin_actor_frame().map_err(js_error)?;
+        }
+        let mut result=Ok(());
+        for ordinal in 0..count{
+            self.frame_control.begin_call(self.steps,self.accumulator);
+            let before=self.frame_control.completed();
+            result=self.advance(dt,throttle,steer,brake,run,strafe,ordinal+1==count,ordinal==0);
+            self.frame_control.end_call(self.steps,self.accumulator);
+            if result.is_err()||self.frame_control.pending()||self.frame_control.completed()==before{break;}
+        }
+        if let Some(source)=self.source.as_ref()&&let Some(gpu)=self.xr_graphics.as_ref().map(|x|x.gpu.as_ref()).or(self.gpu.as_deref()){source.submit_actor_frame(&gpu.renderer.queue);}
+        result.map_err(js_error)
+    }
+
+    #[allow(clippy::too_many_arguments,reason="Existing ordinary frame controls and picture batch boundary")]
     fn advance(
         &mut self,
         dt: f64,
@@ -1815,6 +1833,8 @@ impl WebGame {
         brake: bool,
         run: bool,
         strafe: bool,
+        present: bool,
+        prepare: bool,
     ) -> Result<()> {
         ensure!(
             dt.is_finite() && (0. ..=8. / 60.).contains(&dt),
@@ -1829,7 +1849,7 @@ impl WebGame {
             .context("graphics recovery in progress")?
             .renderer
             .poll_device_loss()?;
-        if let Some(source)=self.source.as_mut(){
+        if prepare&&let Some(source)=self.source.as_mut(){
             let gpu=self.xr_graphics.as_mut().map(|x|x.gpu.as_mut()).or(self.gpu.as_deref_mut()).context("Source renderer unavailable")?;
             // Retarget the convenience Mvp owner before its birth page retires.
             let p=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
@@ -2038,9 +2058,11 @@ impl WebGame {
         }
         if self.frame_control.pending()||self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.held){return Ok(());}
         if !self.game.paused{self.finish_bus_frame()?;}
-        let presentation_dt=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
+        let elapsed=if self.game.paused{0.}else if metro_active{dt}else if self.source.as_ref().is_some_and(|s|s.physics.is_some()){
             self.frame_control.receipt().world_accepted as f64/60.
         }else{dt};
+        self.frame_control.defer_presentation(elapsed);
+        if !present{return Ok(());}
         // The one-submission window recurring ribbon/indicator writes are paid for.
         let directions_window=self.source.as_ref().is_some_and(|s|s.actor_frame_open());
         let post=self.post_settings();
@@ -2049,8 +2071,11 @@ impl WebGame {
         let (ground,mut owner,mut weather,mut city,volume_sources,mut metro,recovery_hud)=if let Some(source)=self.source.as_mut(){
             (crate::source::View::Source(crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()}),source.physics.as_mut().and_then(|p|p.owner.as_deref_mut()),Some(&mut *source.weather),source.traffic.as_deref_mut(),source.weather_grounds.as_ref(),source.metro.as_deref_mut(),Some((&mut source.recovery_rows,&source.recovery)))
         }else{(crate::source::View::Legacy(&self.mvp.world),None,None,None,None,None,None)};
+        if let Some(owner)=owner.as_deref_mut()
+            &&let Some(city)=city.as_deref_mut()
+            &&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
+        let presentation_dt=self.frame_control.take_presentation();
         if let Some(owner)=owner.as_deref_mut(){
-            if let Some(city)=city.as_deref_mut()&&city.bridge.presentation_readiness_owned(&owner.motion,&mut city.runtime.traffic,&owner.player.bodies(&mut self.game),&ground)?==crate::native_motion_bridge::PresentationReadiness::SupportUnavailable{return Ok(());}
             owner.player.advance_presentation(&mut self.game,presentation_dt).map_err(|e|anyhow::anyhow!("same controlled cycle visual clock: {e:?}"))?;
         }
         let door_events=if let Some(owner)=owner.as_mut(){owner.player.advance_car_presentation(&mut self.game,presentation_dt)}else{self.game.advance_presentation(presentation_dt)};

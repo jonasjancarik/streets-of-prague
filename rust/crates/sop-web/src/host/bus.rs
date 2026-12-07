@@ -45,6 +45,9 @@ impl WebGame{
   let city=source.traffic.as_mut().unwrap();
   let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
   let dt=if self.game.paused{0.}else{real_dt};
+  // Same real-frame prelude, resumed at its actual hold: watch once, alight
+  // until supported, placement/Board once, then metadata/selection retry.
+  // No extra real dt or PID update is consumed while the Source job works.
   let was_active=city.buses.as_ref().unwrap().active();
   let bus=city.buses.as_mut().unwrap();
   let leave=if was_active{

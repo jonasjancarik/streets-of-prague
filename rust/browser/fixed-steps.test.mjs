@@ -16,7 +16,7 @@ function fixture(){
   s.receipt={serial:p.serial,completed:Number(s.nominal),complete:false,mode:s.paused?'paused':'world',real_dt:p.real_dt,scale:s.scale,world_before:p.before,world_due:p.due,world_accepted:p.due-p.left,world_remaining:p.left,remainder:s.fraction/60};
   if(!p.left){s.pending=null;s.receipt.complete=true;s.receipt.completed=Number(++s.nominal);}
  };
- const ports={ready:async()=>{},advance,pollPad:()=>{},stopped:()=>false,message:()=>'',now:()=>s.now,sleep:async()=>{s.now++;}};
+ const ports={ready:async()=>{s.readyCalls=(s.readyCalls||0)+1;},advance,advanceBatch:(count,...controls)=>{s.batchCalls=(s.batchCalls||0)+1;for(let i=0;i<count;i++){const before=s.nominal;ports.advance(1/60,...controls);if(s.pending||s.nominal===before)break;}},pollPad:()=>{},stopped:()=>false,message:()=>'',now:()=>s.now,sleep:async()=>{s.now++;}};
  return {s,game,ports};
 }
 for(const scale of [1,1.275,12]){
@@ -49,5 +49,9 @@ for(const scale of [1,1.275,12]){
  const {s,game,ports}=fixture();s.scale=12;s.holdTail=true;const original=ports.advance;
  ports.advance=(...args)=>{if(s.pending){s.pending=null;s.receipt.serial++;}original(...args);};
  await assert.rejects(stepControlFrames(game,1,{},ports),/cancelled or replaced/);
+}
+{
+ const {s,game,ports}=fixture();s.scale=12;const r=await stepControlFrames(game,600,{brake:true},ports);
+ assert.equal(r.completed_frames,600);assert.equal(r.commanded_world_steps,7200);assert.equal(s.batchCalls,75);assert.equal(s.readyCalls,76);assert.equal(s.begins,600);
 }
 console.log('PASS nominal1/5/6/8, Source1/1.275/12x, warm RAF input/fraction, partial holds, paused frames, prelude readiness, cancellation and strict receipt/event ordering; CPU adapter model only.');
