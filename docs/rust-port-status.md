@@ -2,6 +2,30 @@
 
 ## R191 combined live Auto, Source controls and recovery
 
+R191 source6833aa7be production builds pass: Native297.999s (opt1 correctness),
+Wasm181.945s, bindgen1.978s. Frozen Native5d6ff640 (91571200B), hostedWasm2fda3022
+(49521347B) remain immutable; free44.83GiB after packaging. No device overlap.
+
+Native1796679455726-5420 fails60.745s on ordinary approach walk, epoch2/step223:
+required roof upgrade rejects another unprepared exact-parent owner. Actual51_62
+passages cut56parents including12 upward roof parents; blanket parent exclusion
+loses typed roof ownership of genuine cuts. ground_cold owns complete cut-surface
+adaptation/current-candidate publication; Source geometry and guards stay intact.
+Manual1796679596223-30664 fails coldHigh/Custom-to-Auto because150m probe extent
+crosses the authenticated Ujezd boundary. The refusal is correct; lighting_recovery
+owns early prospective admission and a genuine interior UI qualification setup.
+Browser1796679653619-18620 runs80.424s, reaches recovered176 third/eye passenger
+views with wallet9954/validticket, then atmosphere rejects positive height/eyeReach
+inputs. bus_recovery owns complete recovery/camera path. Bounded screenshots show
+actual seats/cabin/bus/pedestrians and readable passenger UI; complete ride, save
+and visual-family acceptance remain open. All three are classified CPU logic or
+admission paths; original receipts are preserved, not promoted to passes.
+
+Observer-only wholeb84587dd6 integrateda7ab9838f retains two bounded movingAuto
+samples from existing drive replies (>=60actualScene steps apart), with no extra
+RPCs, controls or waits. Its positive selfcheck is reused; same frozen binary
+remains valid for subsequent observer-only runs with explicit provenance.
+
 Integrated complete native live Auto (56f1a35dc), shared facade Look lighting
 (d1d464008), browser recovery material credit (0857b6322), and exact diagnostic
 relocation ownership with Source keyboard semantics (bfaa7312e/4a2e1519c).
