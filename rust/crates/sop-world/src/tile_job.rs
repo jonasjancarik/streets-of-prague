@@ -514,6 +514,7 @@ impl TileBytes {
         ensure!(!cancelled(), "tile preparation cancelled");
         let worker_bytes=self.worker_budget.bytes().min(allowance);
         self.check_worker_profile()?;
+        if let physics_budget::WorkerBudget::GeneratedWithin{bytes}=self.worker_budget{physics_budget::WorkerBudget::generated_within(bytes)?;}
         ensure!(!matches!(self.worker_budget,physics_budget::WorkerBudget::SourceGround|physics_budget::WorkerBudget::SourceSupport)
             || self.source_ground_requested && !capture_physics && self.ground_spacing.is_none(),
             "support worker requires ordinary Source ground without an IR Collector");
@@ -802,7 +803,7 @@ impl TileBytes {
             facade_chunks.capacity()*std::mem::size_of::<crate::facade_route::FacadeChunk>(),
             facade_chunks.iter().map(|f|f.retained_bytes()).sum(),64*1024,
         ]);
-        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{external_bytes,phase_base,phase_limit:worker_bytes,ground_work:self.ground_work})});
+        let pavement_budget=pavement_external.and_then(|external_bytes|{let phase_base=if source_render{crate::pavement_laying::sum_bytes([self.worker_budget.source_phase_bytes(),self.facade_staging_bytes,coverage_bytes])?}else{external_bytes};Ok(crate::pavement_laying::PreparationBudget{actual_phases:self.worker_budget.actual_phases(),external_bytes,phase_base,phase_limit:worker_bytes,ground_work:self.ground_work})});
         let has_passages=self.passages.prepared.is_some();
         let surfaces = crate::bounded::TileSurfaces {
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,
@@ -892,6 +893,10 @@ impl TileBytes {
             self.facades = Ok(None);
             self.facade_index = None;
             self.facade_staging_bytes = 0;
+        }
+        if self.worker_budget.actual_phases(){
+            ensure!(world.paved.as_ref().is_none_or(|p|p.error.is_none()&&p.road_laying.is_none_or(|r|r.error.is_none())&&p.square_laying.is_none_or(|r|r.error.is_none())),"bounded Generated worker cannot publish incomplete paved content");
+            ensure!(world.pavement.is_none_or(|p|p.error.is_none()),"bounded Generated worker cannot publish incomplete pavement content");
         }
         // Source ground relief + sky view, in this same paid worker, after the
         // World's TIN/lattice and before the shell, whose walls then reuse the
