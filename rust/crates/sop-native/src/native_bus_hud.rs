@@ -42,9 +42,9 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                 rows[3 + i].extend(run.line.stops[h].name.chars().take(58));
             }
             rows[9].push_str(if cs {
-                "W/S CIL  SHIFT ZRYCHLIT"
+                "W/S CIL  SHIFT ZRYCHLIT  F ZA VOLANT"
             } else {
-                "W/S DESTINATION  SHIFT SPEED UP"
+                "W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT"
             });
             rows[10].push_str(if pid.on() {
                 "1 30MIN 36KC  2/B 90MIN 46KC  3 24H 140KC"

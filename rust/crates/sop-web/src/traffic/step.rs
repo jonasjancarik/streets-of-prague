@@ -158,8 +158,8 @@ impl City {
         let admission = shared::VehicleAdmission {
             wardrobe: scope.wardrobe,
             spare_ejections: self.crowd.shared_rider_admission(
-                false,
-                false,
+                self.buses.is_some(),
+                self.buses.is_some(),
                 self.runtime.traffic.mounted_riders()
                     + physics
                         .owner
@@ -170,6 +170,10 @@ impl City {
         let mut ready = |need| assets.supports(mvp, need, roads);
         if self.pending.is_none() {
             self.held = true;
+            if game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&game.car)
+                &&(physics.owner.as_ref().and_then(|o|o.player.city_id()).is_some_and(|id|self.buses.as_ref().is_some_and(|b|b.waiting.driven_doors_open(id)))||game.car.door.is_some_and(|d|d[2]+d[3]>0.02)){
+                controls=Controls{throttle:0.,handbrake:true,..controls};
+            }
             if let Some(police)=self.wanted.police_mut(){
                 let owner=physics.owner.as_mut().context("same Police player prefix owner")?;
                 if !police.player_prefix(physics.scene.checked_mut()?,owner,game,&mut self.runtime.traffic,&mut self.crowd,&mut self.people,&self.roads,&self.coverage,&mvp.world.index,&self.ids,&assets.police.tracks,world,scope,progress,random,&mut self.police_prefix,&mut self.police_frozen,recovery)?{
@@ -195,18 +199,15 @@ impl City {
                     .context("same driver cancellation owner")?;
                 let mut published = None;
                 game.cancel_boarding_with_driver(|_| {
-                    let driver = self
-                        .take
-                        .driver()
-                        .expect("actual prepared cancelling driver");
                     match self
-                        .crowd
-                        .publish_ordinary_driver(driver, world, &mut || random.draw())
+                        .take
+                        .publish(&mut self.crowd, world, &mut || random.draw())
                     {
-                        Ok((id, shared)) => {
+                        Ok(Some((id, shared))) => {
                             published = Some(Ok(id));
                             shared
                         }
+                        Ok(None)=>false,
                         Err(e) => {
                             published = Some(Err(e));
                             false
@@ -258,15 +259,15 @@ impl City {
                         if !self.take.active() {
                             return false;
                         }
-                        let driver = self.take.driver().expect("actual prepared ordinary driver");
                         match self
-                            .crowd
-                            .publish_ordinary_driver(driver, world, &mut || random.draw())
+                            .take
+                            .publish(&mut self.crowd, world, &mut || random.draw())
                         {
-                            Ok((id, shared)) => {
+                            Ok(Some((id, shared))) => {
                                 published = Some(Ok(id));
                                 shared
                             }
+                            Ok(None)=>false,
                             Err(e) => {
                                 published = Some(Err(e));
                                 false
@@ -394,6 +395,7 @@ impl City {
             let mut offscreen = |x: f64, y: f64| {
                 (x - scope.camera.eye[0]).hypot(y + scope.camera.eye[2]) > scope.radius
             };
+            let controlled_id=owner.player.city_id();
             let mut base=owner.player.bodies(game);
             let mut bodies=crate::native_police::Bodies::optional(&mut base,self.wanted.police_mut().map(|p|&mut *p.owner))?;
             let mut frame = shared::Frame {
@@ -405,6 +407,7 @@ impl City {
                 offscreen: &mut offscreen,
                 profile: shared::Profile::NativeKnownActors,
             };
+            if self.buses.is_some(){self.crowd.waiting_traffic_snapshot(world,&self.runtime.traffic);}
             let mut deferred = self.bridge.step_traffic_owned_deferred(
                 &self.roads.drive,
                 world,
@@ -422,6 +425,20 @@ impl City {
             if let Some(bus)=self.buses.as_mut(){
                 bus.owner.remember_runs(&self.runtime.traffic);
                 crate::native_bus_passenger::follow_seat(&bus.owner,&self.runtime.traffic,bodies.game_mut(),world)?;
+                if receipt.updated{
+                    bus.waiting.discover_bus_only(self.epoch.try_into()?,[scope.camera.eye[0],-scope.camera.eye[2]],&bus.stops.stops,&bus.owner.assets.service.routes)?;
+                    bus.waiting.observe_buses(&self.runtime.traffic);
+                    let id=controlled_id;
+                    let line=id.and_then(|id|bus.owner.route_of(id)).map(|i|&bus.owner.assets.service.lines[i]);
+                    let protected=self.crowd.waiting_protected(self.runtime.traffic.mounted_riders()+owner.motion.mounted_riders(),true);
+                    let game=bodies.game_mut();
+                    let driven=id.filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&game.car)).map(|id|(id,&mut game.car,game.driving,line.map_or("",|l|l.reference.as_str()),line.map_or("",|l|l.destination.as_str())));
+                    bus.waiting.update_prepared(1./60.,scope.clock,world,&self.roads.walk,&mut self.crowd,&mut self.runtime.traffic,driven,&mut|x,y|Ok(field.at(x,y,|_,_|sop_world::ambience_spatial::Beyond::CheckedSourceAbsent)?),scope.wardrobe,protected,&mut||random.draw(),&mut offscreen,&mut|p|assets.person(mvp,p),&mut|_|{})?;
+                    if let Some(id)=bus.waiting.take_closed_bus(){
+                        if let Some(v)=owner.motion.vehicle_mut(id){v.car.passenger_doors(false);}
+                        if let Some(v)=self.runtime.traffic.vehicle_mut(id){v.car.passenger_doors(false);}
+                    }
+                }
             }
             self.crowd.update_owned_before_contacts(
                 &self.roads.walk,

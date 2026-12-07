@@ -1,6 +1,17 @@
 //! Browser input/real-frame ports; shared Native owners keep every Bus rule.
 use super::*;
 impl WebGame{
+ fn bus_takeover_action(&mut self)->Result<bool>{
+  if self.game.paused||self.metro_active()||self.graphics_lost(){return Ok(false);}
+  if !self.source.as_ref().and_then(|s|s.traffic.as_ref()).is_some_and(|c|c.ready()&&!c.held&&c.buses.as_ref().is_some_and(|b|b.active())){return Ok(false);}
+  let scope=self.bus_scope()?;
+  let source=self.source.as_mut().unwrap();
+  if source.arrival.is_some()||source.arrival_request.is_some(){return Ok(false);}
+  let ground=crate::source::SourceGround{ground:sop_world::cache_ground::CacheGround{cache:&source.cache,index:&source.index,coverage:&source.coverage},roofs:&source.roofs,sources:&source.sources,grounds:source.grounds.as_ref()};
+  let changed=source.traffic.as_mut().unwrap().bus_takeover(source.physics.as_mut().context("F same Scene")?,&self.mvp,self.traffic_assets.as_ref().context("F actual figures")?,self.van.as_ref().context("F actual road bank")?,&mut self.game,&ground,&self.gpu.as_ref().context("F actual Renderer")?.renderer,&mut self.session.progress,&mut self.session.random,scope)?;
+  if changed{self.eye.reset();self.cockpit.reset();self.last_camera=None;self.jump_pending=false;self.accumulator=0.;}
+  Ok(changed)
+ }
  fn bus_scope(&mut self)->Result<crate::traffic::Scope>{
   let source=self.source.as_ref().context("Bus actual Source")?;
   let city=source.traffic.as_ref().context("Bus actual City")?;
@@ -75,6 +86,7 @@ impl WebGame{
 }
 impl WebGame{
  fn bus_json(&mut self,detailed:bool)->Result<String>{
+  let driven=self.source.as_ref().and_then(|s|s.physics.as_ref()).and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).filter(|_|self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car));
   let lang=self.settings.as_ref().map_or(sop_app::persistence::preferences::Lang::En,|s|s.language());
   let Some(city)=self.source.as_mut().and_then(|s|s.traffic.as_mut())else{return Ok("{\"active\":false,\"rows\":[]}".into())};
   let Some(bus)=city.buses.as_mut()else{return Ok("{\"active\":false,\"rows\":[]}".into())};
@@ -82,18 +94,24 @@ impl WebGame{
   let state=detailed.then(||bus.status(&city.runtime.traffic));
   let active=bus.active();let can_leave=active&&bus.owner.ride.can_leave(city.runtime.traffic.core_traffic())?;
   let boardable=self.gpu.as_ref().map(|g|bus.owner.boardable(&self.game,&city.runtime.traffic,&g.renderer)).transpose()?.flatten();
-  let rows=crate::native_bus_hud::rows(&bus.owner,&city.runtime.traffic,lang,self.session.progress.wallet.balance,None,&bus.pid,&mut bus.rows);
-  Ok(serde_json::to_string(&serde_json::json!({"active":active,"can_leave":can_leave,"boardable":boardable,"rows":rows,"runtime":state}))?)
+  let rows=crate::native_bus_hud::rows(&bus.owner,&city.runtime.traffic,lang,self.session.progress.wallet.balance,driven.map(|id|(id,self.game.car.speed(),bus.waiting.driven_doors_open(id))),&bus.pid,&mut bus.rows);
+  Ok(serde_json::to_string(&serde_json::json!({"active":active,"driven":driven,"can_leave":can_leave,"boardable":boardable,"rows":rows,"runtime":state}))?)
  }
 }
 impl WebGame{
  fn bus_action(&mut self,key:&str,repeat:bool)->Result<bool>{
   if key=="confirm"{return if repeat{Ok(true)}else{Ok(self.interact())};}
+  if key=="takeover"{return if repeat{Ok(true)}else{self.bus_takeover_action()};}
   if self.game.paused||self.metro_active()||self.graphics_lost(){return Ok(false);}
   let Some(source)=self.source.as_mut()else{return Ok(false);};
   if source.arrival.is_some()||source.arrival_request.is_some(){return Ok(false);}
   let Some(city)=source.traffic.as_mut().filter(|c|c.ready()&&!c.held)else{return Ok(false);};
   if !source.physics.as_ref().is_some_and(|p|p.credit_ready()&&!p.scene.r2_pending_contacts()){return Ok(false);}
+  if key=="doors"{
+   let Some(bus)=city.buses.as_mut()else{return Ok(false);};
+   let Some(id)=source.physics.as_ref().and_then(|p|p.owner.as_ref()).and_then(|o|o.player.city_id()).filter(|_|self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car))else{return Ok(false);};
+   if !repeat{bus.waiting.toggle_driven_doors(id,&mut self.game.car);}return Ok(true);
+  }
   let Some(bus)=city.buses.as_mut().filter(|b|b.active())else{return Ok(false);};
   if repeat&&key!="up"&&key!="down"{return Ok(true);}
   match key{

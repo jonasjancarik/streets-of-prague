@@ -52,7 +52,7 @@ impl Request {
         match self {
             Self::None=>false,
             Self::Van=>p.class==FourWheelClass::Van&&p.variant.is_none(),
-            Self::Traffic=>p.class.ordinary()||p.class==FourWheelClass::Police,
+            Self::Traffic=>p.class.ordinary()||matches!(p.class,FourWheelClass::Police|FourWheelClass::Bus|FourWheelClass::Minibus),
             Self::Ordinary=>matches!(p.class,FourWheelClass::Hatch|FourWheelClass::Van|FourWheelClass::Suv|FourWheelClass::Estate|FourWheelClass::Pickup|FourWheelClass::Taxi),
             Self::Sedan=>p.class==FourWheelClass::Sedan&&p.variant.is_some(),
             Self::Coupe=>p.class==FourWheelClass::Coupe&&p.variant.is_some(),
@@ -984,6 +984,13 @@ impl Owner {
         ensure!(paint.len()+variant.map_or(0,str::len)<=256,"prepaid actual owned appearance text");
         let picture=match picture{Some(p)=>p,None=>ControlledMotion::new(near,id,profile.class)?};
         self.paint=paint.to_owned();self.variant=variant.map(str::to_owned);self.kind=game.car.kind();self.appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&self.player)?);self.id=Some(id);self.picture=Some(picture);self.bus_draw=None;self.draw=None;Ok(())
+    }
+    pub(crate) fn adopt_bus_picture(&mut self,game:&Game)->Result<()>{
+        let id=self.player.city_id().context("same actual Bus controlled identity")?;
+        let paint=self.player.city_paint().context("same Bus Source paint")?;
+        ensure!(paint.len()<=256&&game.car.four_wheel().is_some_and(|p|matches!(p.class,FourWheelClass::Bus|FourWheelClass::Minibus)),"actual Source Bus body/paint");
+        self.paint=paint.to_owned();self.kind=game.car.kind();self.variant=None;self.id=Some(id);self.picture=None;self.bus_draw=None;self.draw=None;self.police_pose=None;
+        self.appearance=Some(crate::body_picture::ControlledAppearance::from_owner(game,&self.player)?);Ok(())
     }
     pub fn descriptor(&self) -> sop_app::persistence::live::QualifiedCarDescriptor<'_> {
         sop_app::persistence::live::QualifiedCarDescriptor {

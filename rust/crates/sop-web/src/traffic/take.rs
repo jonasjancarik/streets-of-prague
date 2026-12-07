@@ -271,7 +271,7 @@ impl City {
         self.take.pending = Some(Box::new(crate::native_traffic_take::Pending {
             epoch: u32::try_from(self.epoch)?,
             id,
-            authority: Some(authority),
+            authority: Some(crate::native_traffic_take::Authority::Ordinary(authority)),
             driver,
             cursor: None,
             region: None,

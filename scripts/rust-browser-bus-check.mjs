@@ -15,6 +15,15 @@ export function passenger(x,id){
  scheduledBusR2({...x.s,physics:{...physics,r2_requested:true},pause_menu:{scene_epoch:physics.epoch},buses:{requested:true,ready:true,active:true,profile:'native_known_actual_complete_bus_feed',runtime:r}},id);
  return a;
 }
+export function driver(x,id){
+ const p=x.s.streaming.physics,o=p.owned,r=p.r2.owned_four_wheel;
+ assert(!x.b.active&&same(o?.controlled,id)&&same(o.id,id),'same linear Bus player owner');
+ assert(!x.b.runtime.actors.some(a=>same(a.id,id)),'BusRun retained a second body/mover');
+ assert(o.live&&o.return_reserved&&same(r?.id,id)&&['bus','minibus'].includes(r.class));
+ assert.equal(r.readback.motion.owner,p.epoch);assert.equal(r.readback.motion.sequence,p.scene.steps);assert.equal(r.readback.motion.wheel_count,4);
+ assert(!p.r2.proxies.some(a=>same(a.key?.Car,id)),'owned Bus is also a proxy');
+ return r;
+}
 export async function observeBus(page,out,record,{backend}){
  const deadline=Date.now()+240000;let x=await read(page);
  const check=()=>{assert(Date.now()<deadline,'bounded actual scheduled Bus journey');assert(!x.s.streaming.scheduled_buses?.error,'actual bus preparation failed');};
@@ -54,6 +63,40 @@ export async function observeBus(page,out,record,{backend}){
  let ticks=0;while(x.b.active&&ticks<10800){passenger(x,id);await step(6,{run:true});ticks+=6;}
  assert(!x.b.active,'actual selected stop not reached');const landing=x.b.runtime.last_landing;
  assert(landing&&same(landing.id,id)&&landing.route===SOURCE_STOP.route&&landing.halt===destination);assert.equal(x.s.streaming.physics.epoch,epoch);assert.equal(x.s.progress.money,money-46);record('Bus176-supported-alighting',x.s);
+ // The SAME real stop/Run, not a second spawned fixture. F leaves the ride,
+ // the existing GetIn hook releases its driver, and E cancels that same phase.
+ for(let n=0;n<180&&!x.b.active;n++){
+  if(same(x.b.boardable,id))await page.keyboard.press('KeyE');
+  else{const a=x.b.runtime.actors.find(a=>same(a.id,id));assert(a&&a.dwell>0,'actual bus left before ordinary reboarding');await toward([a.x+Math.cos(a.h)*4.8+Math.sin(a.h)*3.2,a.y+Math.sin(a.h)*4.8-Math.cos(a.h)*3.2]);}
+  await step(1);await page.waitForTimeout(20);
+ }
+ const body=passenger(x,id),before=x.s.streaming.traffic.take;
+ const handle=x.s.streaming.physics.r2.nearby_four_wheel.find(r=>same(r.id,id)).body_handle;
+ await page.keyboard.press('KeyF');x=await read(page);assert(!x.b.active&&same(x.s.streaming.physics.owned.controlled,id));assert(x.s.streaming.traffic.take.pending);
+ await page.keyboard.press('KeyE');
+ for(let n=0;x.s.streaming.traffic.take.pending||x.s.game.boarding.play;n++){
+  assert(n<240,'bounded actual bus driver cancellation');await step(1,{brake:true});
+ }
+ x=await read(page);assert.equal(x.s.streaming.traffic.take.cancellations,before.cancellations+1);assert(!x.s.streaming.physics.owned.controlled);assert(same(x.s.streaming.physics.owned.parked_pose?.id,id));
+ await page.keyboard.press('KeyE');
+ for(let n=0;!x.s.game.driving||x.s.game.boarding.play;n++){
+  assert(n<420,'bounded ordinary same-bus reentry');await step(1,{brake:true});
+ }
+ const actual=driver(x,id);assert.deepEqual(actual.body_handle,handle,'F/return replaced the actual R2 body');assert.equal(x.s.streaming.physics.epoch,epoch);
+ assert(x.s.streaming.traffic.take.last_driver&&!same(x.s.streaming.traffic.take.last_driver,id));record('Bus176-F-cancel-same-lease-driver',x.s);
+ for(const view of ['third','eye','overhead']){await page.evaluate(async view=>{__rust.view(view);await __rust.step(1,{brake:true});},view);await page.screenshot({path:join(out,'bus176-driven-'+view+'.png')});}
+ await page.keyboard.press('KeyX');x=await read(page);assert(same(x.b.runtime.stop_waiting.player_bus?.[0],id),'X must use the actual nearby stop queue');
+ const parked=[x.s.game.car.x,x.s.game.car.y];await step(24,{throttle:1});driver(x,id);assert(Math.hypot(x.s.game.car.x-parked[0],x.s.game.car.y-parked[1])<.25,'open passenger doors failed to hold the driven body');
+ if(x.b.runtime.stop_waiting.player_bus)await page.keyboard.press('KeyX');
+ for(let n=0;x.s.game.car.door&&x.s.game.car.door[2]+x.s.game.car.door[3]>.02;n++){
+  assert(n<180,'bounded actual passenger door closure');await step(1,{brake:true});
+ }
+ const drivenRaw=await page.evaluate(()=>__rust.saveSlot('hand:1700000000601',1700000000601));assert.equal(JSON.parse(drivenRaw).car.type,body.kind);
+ await page.keyboard.press('KeyE');
+ for(let n=0;x.s.game.driving||x.s.game.boarding.play;n++){assert(n<240,'actual driven bus return');await step(1,{brake:true});}
+ assert(!x.s.streaming.physics.owned.controlled&&same(x.s.streaming.physics.owned.parked_pose?.id,id));record('Bus176-X-and-same-body-return',x.s);
+ await page.evaluate(()=>__rust.loadSlot('hand:1700000000601'));await step(1,{brake:true});
+ const restored=x.s.streaming.physics.owned.id;driver(x,restored);assert.equal(x.s.streaming.physics.epoch,epoch+1);assert.equal(x.s.streaming.physics.owned.kind,body.kind);assert(x.s.streaming.physics.owned.source_bus_picture);record('Bus176-Source-driver-fresh-restore',x.s);
  await page.evaluate(()=>__rust.loadSlot('hand:1700000000600'));await step(1);assert(!x.b.active&&!x.s.game.driving);assert.equal(x.s.progress.money,money-46);assert.deepEqual(x.s.progress.ticket,JSON.parse(raw).ticket);record('Bus-Source-fresh-on-foot',x.s);
- return{route:SOURCE_STOP.route,reference:'176',id,wait_frames:wait,ride_frames:ticks,destination,same_scene:true,source_on_foot_save:true,failed_load_preserved:true,recovery_kept_passenger:true};
+ return{route:SOURCE_STOP.route,reference:'176',id,wait_frames:wait,ride_frames:ticks,destination,same_scene:true,source_on_foot_save:true,failed_load_preserved:true,recovery_kept_passenger:true,takeover_cancel:true,passenger_doors:true,same_body_return:true,source_bus_restore:true};
 }

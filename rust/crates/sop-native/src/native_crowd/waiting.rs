@@ -40,7 +40,11 @@ impl NativeCrowd {
     }
 
     pub(crate) fn waiting_people(&self) -> impl Iterator<Item = Person> + '_ {
-        self.core.people().iter().enumerate().map(|(i, a)| {
+        (0..self.waiting_len()).map(|i|self.waiting_at(i).expect("actual Crowd ordinal"))
+    }
+    pub(crate) fn waiting_len(&self)->usize{self.core.people().len()}
+    pub(crate) fn waiting_at(&self,i:usize)->Option<Person>{
+        self.core.people().get(i).map(|a| {
             let p = a.person();
             Person {
                 id: a.id(),

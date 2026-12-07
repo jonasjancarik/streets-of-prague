@@ -1,19 +1,21 @@
 //! Source StopWaiting queues over the SAME bounded NativeCrowd. No person mover.
-use crate::{
-    native_crowd::NativeCrowd, native_funicular, native_traffic::NativeTraffic, native_tram_service,
-};
+use crate::{native_crowd::NativeCrowd, native_traffic::NativeTraffic};
+#[cfg(not(target_arch="wasm32"))]
+use crate::{native_funicular,native_tram_service};
 use anyhow::{Result, ensure};
 use sop_core::{
     city_identity::CityActorId,
     crowd::{self, Hold, Wardrobe},
-    footfall::Footfall,
+
     network::{GraphMemory, WalkGraph},
     play::Ground,
 };
 use std::{collections::VecDeque, mem::size_of};
+#[cfg(not(target_arch="wasm32"))] use sop_core::footfall::Footfall;
 const MAX_QUEUES: usize = 32;
 const MAX_SPOTS: usize = 24;
-const MAX_PEOPLE: usize = 8;
+// Source WAITING.most, independent of Native's historical eight-person roster.
+const MAX_PEOPLE: usize = 10;
 const MAX_EVENTS: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -124,6 +126,7 @@ struct Pending {
     vehicle: Vehicle,
     stop: Key,
 }
+pub(crate) enum TramEvent { Boarded(sop_core::trams::TramId), Hold(sop_core::trams::TramId) }
 pub struct State {
     epoch: u32,
     mine:Option<(CityActorId,bool)>,
@@ -190,6 +193,46 @@ fn clear(world: &impl Ground, a: [f64; 2], b: [f64; 2]) -> bool {
     })
 }
 impl State {
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn bus_bytes(stops:&sop_world::timetables::buses::Stops,routes:&sop_world::timetables::buses::Routes)->Result<usize>{
+        let error=||anyhow::anyhow!("waiting checked actual catalogue bytes");
+        let add=|a:usize,b:usize|a.checked_add(b).ok_or_else(error);
+        let mul=|a:usize,b:usize|a.checked_mul(b).ok_or_else(error);
+        let mut stop_bytes=0;
+        for s in &stops.stops{
+            ensure!(!s.lines.is_empty(),"waiting actual served Stop");
+            let refs=s.lines.iter().try_fold(0,|n,l|{
+                let line=routes.lines.get(l.line).ok_or_else(||anyhow::anyhow!("waiting actual line index"))?;
+                add(n,line.reference.len())
+            })?;
+            // Pay all simultaneous discovery/Queue clones, growing ref Vecs,
+            // and the one under-construction stop, preserving Source order.
+            let strings=add(add(s.name.len(),s.platform.as_ref().map_or(0,String::len))?,refs)?;
+            stop_bytes=stop_bytes.max(add(strings,mul(mul(2,s.lines.len().max(4))?,size_of::<String>())?)?);
+        }
+        let reference=routes.lines.iter().map(|l|l.reference.len()).max().unwrap_or(0);
+        [size_of::<Self>(),
+            mul(2*MAX_QUEUES+1,add(size_of::<Stop>(),stop_bytes)?)?,
+            mul(MAX_QUEUES,add(add(size_of::<Queue>(),MAX_SPOTS*size_of::<Spot>())?,MAX_PEOPLE*size_of::<Waiter>())?)?,
+            // The 65th observation can be constructed before admit refuses it;
+            // sorting/shrinking the real bus spots also retains its input Vec.
+            mul(65,add(size_of::<Standing>()+3*size_of::<Door>(),reference)?)?,
+            MAX_EVENTS*size_of::<Event>(),1024*size_of::<Spot>(),3*size_of::<f64>()]
+            .into_iter().try_fold(0,add)
+    }
+    #[cfg(any(target_arch="wasm32",test))]
+    pub(crate) fn new_buses(epoch:u32,budget:&sop_core::network::GraphBudget,stops:&sop_world::timetables::buses::Stops,routes:&sop_world::timetables::buses::Routes)->Result<Self>{
+        let memory=budget.reserve_memory(Self::bus_bytes(stops,routes)?)?;
+        Ok(Self{epoch,_memory:Some(memory),..Self::default()})
+    }
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn discover_bus_only(&mut self,epoch:u32,at:[f64;2],stops:&sop_world::timetables::buses::Stops,routes:&sop_world::timetables::buses::Routes)->Result<()>{
+        ensure!(self.epoch==epoch&&self._memory.is_some(),"waiting paid actual epoch");
+        if self.begin_discovery(epoch,at){self.discover_buses(stops,routes);}
+        Ok(())
+    }
+    #[cfg(target_arch="wasm32")]
+    pub(crate) fn observe_buses(&mut self,traffic:&NativeTraffic){self.bus_standing(traffic);}
     pub(crate) fn waiting_for_tram(&self,id:sop_core::trams::TramId)->bool{self.queues.iter().any(|q|q.waiters.iter().any(|w|w.on==Some(Vehicle::Tram(id))))}
     fn event(
         &mut self,
@@ -230,6 +273,7 @@ impl State {
             self.overflow += 1
         }
     }
+    #[cfg(not(target_arch="wasm32"))]
     #[allow(clippy::too_many_arguments)]
     pub fn discover(
         &mut self,
@@ -241,9 +285,7 @@ impl State {
         trams: Option<&native_tram_service::State>,
         funicular: &native_funicular::State,
     ) -> Result<()> {
-        if self.epoch != epoch {
-            self.reset_scene(epoch)
-        }
+        if self.epoch!=epoch {self.reset_scene(epoch);}
         if self._memory.is_none() {
             self._memory = Some(
                 graph
@@ -251,24 +293,37 @@ impl State {
                     .reserve_memory(size_of::<Self>() + 2 * 1024 * 1024)?,
             );
         }
+        if !self.begin_discovery(epoch,at){return Ok(());}
+        if let Some(b)=bus{self.discover_buses(&b.stops,&b.routes);}
+        if let Some(t) = trams {
+            self.discover_trams(t, world, at)?;
+        }
+        self.discover_funicular(funicular,at);
+        Ok(())
+    }
+    fn begin_discovery(&mut self,epoch:u32,at:[f64;2])->bool{
+        if self.epoch!=epoch {self.reset_scene(epoch);}
         if self.clock < self.next_discovery
             && (at[0] - self.discovery_at[0]).hypot(at[1] - self.discovery_at[1]) < 5.
         {
-            return Ok(());
+            return false;
         }
         self.next_discovery = self.clock + 0.25;
         self.discovery_at = at;
         self.stops.clear();
         self.overflow = 0;
-        if let Some(b) = bus {
-            b.stops.near(at[0], at[1], 150., |id, s| {
+        true
+    }
+    fn discover_buses(&mut self,stops:&sop_world::timetables::buses::Stops,routes:&sop_world::timetables::buses::Routes){
+            let at=self.discovery_at;
+            stops.near(at[0], at[1], 150., |id, s| {
                 if !s.placed {
                     return;
                 }
                 let refs = s
                     .lines
                     .iter()
-                    .map(|l| b.routes.lines[l.line].reference.clone())
+                    .map(|l| routes.lines[l.line].reference.clone())
                     .fold(Vec::new(), |mut v, r| {
                         if !v.contains(&r) {
                             v.push(r)
@@ -292,10 +347,9 @@ impl State {
                     open: true,
                 });
             });
-        }
-        if let Some(t) = trams {
-            self.discover_trams(t, world, at)?;
-        }
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn discover_funicular(&mut self,funicular:&native_funicular::State,at:[f64;2]){
         if let Some(f) = &funicular.prepared {
             for (li, line) in f.metadata.lines.iter().enumerate() {
                 let car = f.cars.iter().find(|c| c.line == li).unwrap();
@@ -323,9 +377,9 @@ impl State {
                 }
             }
         }
-        Ok(())
     }
 
+    #[cfg(not(target_arch="wasm32"))]
     fn discover_trams(
         &mut self,
         t: &native_tram_service::State,
@@ -472,12 +526,17 @@ impl State {
         let doors=ds.iter().map(|d|Door{point:[c.x+c.h.cos()*d+c.h.sin()*out,c.y+c.h.sin()*d-c.h.cos()*out],normal:[c.h.sin(),-c.h.cos()]}).collect();
         self.admit_standing(Standing{off:true,key:Vehicle::Bus(id),kind:Kind::Bus,reference:reference.trim().into(),end,doors,point:[c.x,c.y],angle:c.h,length:size.length,station:None});
     }
+    #[cfg(not(target_arch="wasm32"))]
     fn standing(
         &mut self,
         traffic: &NativeTraffic,
         trams: Option<&native_tram_service::State>,
         funicular: &native_funicular::State,
     ) {
+        self.bus_standing(traffic);
+        self.other_standing(trams,funicular);
+    }
+    fn bus_standing(&mut self,traffic:&NativeTraffic){
         self.standing.clear();
         for a in traffic.agents() {
             let Some(run) = a.bus().filter(|r| !r.lost && r.dwell > 0.) else {
@@ -518,6 +577,9 @@ impl State {
                 station: None,
             });
         }
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn other_standing(&mut self,trams:Option<&native_tram_service::State>,funicular:&native_funicular::State){
         if let Some(t) = trams {
             for v in t.service.actors() {
                 if v.manual.as_ref().map_or(v.dwell<=0.,|d|!d.doors) {
@@ -652,19 +714,14 @@ impl State {
         let si = q.spots.iter().position(|p| !p.taken);
         if let Some(si) = si {
             let spot = q.spots[si];
-            let mut people = [None; MAX_PEOPLE];
-            let mut len = 0;
-            for p in crowd.waiting_people() {
-                people[len] = Some(p);
-                len += 1;
-            }
+            let len = crowd.waiting_len();
             let p = if hidden {
                 let mut found = None;
                 for _ in 0..40 {
                     if len == 0 {
                         break;
                     }
-                    let p = people[(r() * len as f64) as usize].unwrap();
+                    let p = crowd.waiting_at((r() * len as f64) as usize).unwrap();
                     if p.free && offscreen(p.point[0], p.point[1]) {
                         found = Some(p);
                         break;
@@ -672,9 +729,7 @@ impl State {
                 }
                 found
             } else {
-                people
-                    .into_iter()
-                    .flatten()
+                crowd.waiting_people()
                     .filter(|p| {
                         p.free
                             && (p.point[0] - spot.point[0]).hypot(p.point[1] - spot.point[1]) < 30.
@@ -716,14 +771,14 @@ impl State {
     }
     fn wanted(
         q: &Queue,
-        field: &Footfall,
+        field: &mut impl FnMut(f64,f64)->Result<f64>,
         world_clock: f64,
         r: &mut dyn FnMut() -> f64,
     ) -> Result<usize> {
         if !q.stop.open {
             return Ok(0);
         }
-        let busy = field.at(q.stop.point[0], q.stop.point[1])?;
+        let busy = field(q.stop.point[0], q.stop.point[1])?;
         let demand = 0.15
             + 0.85
                 * sop_core::traffic::road_load(world_clock)
@@ -737,6 +792,7 @@ impl State {
         Ok((n.round() as usize).min(10).min(q.spots.len()))
     }
     #[allow(clippy::too_many_arguments)]
+    #[cfg(not(target_arch="wasm32"))]
     pub fn update(
         &mut self,
         dt: f64,
@@ -747,7 +803,7 @@ impl State {
         traffic: &mut NativeTraffic,
         mut trams: Option<&mut native_tram_service::State>,
         funicular: &native_funicular::State,
-        mut driven:Option<(CityActorId,&mut sop_core::driving::Car,bool,&str,&str)>,
+        driven:Option<(CityActorId,&mut sop_core::driving::Car,bool,&str,&str)>,
         field: &Footfall,
         wardrobe: Wardrobe,
         protected: usize,
@@ -755,6 +811,18 @@ impl State {
         offscreen: &mut dyn FnMut(f64, f64) -> bool,
         ready: &mut dyn FnMut(&crowd::Person) -> bool,
     ) -> Result<()> {
+        ensure!(dt.is_finite()&&(0. ..=0.05).contains(&dt),"stop waiting frame");
+        if dt==0.{return Ok(());}
+        self.standing(traffic,trams.as_deref(),funicular);
+        self.update_prepared(dt,clock,world,graph,crowd,traffic,driven,&mut|x,y|Ok(field.at(x,y)?),wardrobe,protected,r,offscreen,ready,&mut|event|{
+            match event{
+                TramEvent::Boarded(id)=>{if let Some(t)=trams.as_deref_mut()&&t.passengers.vehicle==Some(id){t.passengers.on+=1;}},
+                TramEvent::Hold(id)=>{if let Some(v)=trams.as_deref_mut().and_then(|t|t.service.actor_mut(id)).filter(|v|v.manual.is_none()){v.dwell=v.dwell.max(2.);}},
+            }
+        })
+    }
+    #[allow(clippy::too_many_arguments,reason="Same Source queues borrow actual transit observations; Native owns optional rail adapters")]
+    pub(crate) fn update_prepared(&mut self,dt:f64,clock:f64,world:&impl Ground,graph:&WalkGraph,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,mut driven:Option<(CityActorId,&mut sop_core::driving::Car,bool,&str,&str)>,field:&mut impl FnMut(f64,f64)->Result<f64>,wardrobe:Wardrobe,protected:usize,r:&mut dyn FnMut()->f64,offscreen:&mut dyn FnMut(f64,f64)->bool,ready:&mut dyn FnMut(&crowd::Person)->bool,tram:&mut impl FnMut(TramEvent))->Result<()>{
         ensure!(
             dt.is_finite() && (0. ..=0.05).contains(&dt),
             "stop waiting frame"
@@ -764,7 +832,6 @@ impl State {
         }
         self.clock += dt;
         self.frame += 1;
-        self.standing(traffic, trams.as_deref(), funicular);
         if let Some((id,c,driving,reference,destination))=driven.as_mut(){
             if self.mine.is_some_and(|m|m.0!=*id){self.closing=self.mine.take().map(|m|m.0);}
             if self.mine.is_some_and(|m|m.0==*id){
@@ -899,7 +966,7 @@ impl State {
                             3. + r() * 6.
                         } else {
                             (0.4 + r() * 1.8)
-                                * (1. + 8. * field.at(q.stop.point[0], q.stop.point[1])?)
+                                * (1. + 8. * field(q.stop.point[0], q.stop.point[1])?)
                                 * (0.4
                                     + 0.15
                                     + 0.85
@@ -1006,7 +1073,7 @@ impl State {
                         q.spots[x.spot].taken = false;
                         ensure!(crowd.retire(x.id), "boarded real crowd identity");
                         self.boarded[a.kind.index()] += 1;
-                        if let Vehicle::Tram(id)=a.key&&let Some(t)=trams.as_deref_mut()&&t.passengers.vehicle==Some(id){t.passengers.on+=1;}
+                        if let Vehicle::Tram(id)=a.key{tram(TramEvent::Boarded(id));}
                         let event = Event {
                             sequence: self.sequence + 1,
                             action: "boarded",
@@ -1041,11 +1108,7 @@ impl State {
                         Vehicle::Bus(id) if self.mine.is_none_or(|m|m.0!=id)=>traffic.hold_waiting_bus(id)?,
                         Vehicle::Bus(_)=>{},
                         Vehicle::Tram(id) => {
-                            if let Some(v) =
-                                trams.as_deref_mut().and_then(|t| t.service.actor_mut(id)).filter(|v|v.manual.is_none())
-                            {
-                                v.dwell = v.dwell.max(2.);
-                            }
+                            tram(TramEvent::Hold(id));
                         }
                         Vehicle::Funicular(_) => {}
                     }
@@ -1096,6 +1159,38 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"graph_bytes":self._memory.as_ref().map_or(0,GraphMemory::bytes),"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
+    }
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    #[ignore="requires actual Praha buses.json; SOP_NATIVE_DATA"]
+    fn actual_bus_waiting_catalogue_prepays_current_candidate_and_refusal(){
+        let data=std::env::var_os("SOP_NATIVE_DATA").expect("actual Praha Source root");
+        let raw=std::fs::read(std::path::Path::new(&data).join("buses.json")).unwrap();
+        let routes=sop_world::timetables::buses::Routes::decode(&raw).unwrap();
+        let stops=sop_world::timetables::buses::Stops::prepare(&routes);
+        assert_eq!((routes.lines.len(),stops.stops.len()),(602,3102));
+        let bytes=State::bus_bytes(&stops,&routes).unwrap();
+        assert!(bytes>size_of::<State>()&&bytes<size_of::<State>()+2*1024*1024);
+        let budget=sop_core::network::GraphBudget::new(sop_core::network::GraphLimits{bytes:bytes-1,..Default::default()});
+        let before=budget.usage().bytes;
+        assert!(State::new_buses(7,&budget,&stops,&routes).is_err());
+        assert_eq!(budget.usage().bytes,before);
+        let budget=sop_core::network::GraphBudget::new(sop_core::network::GraphLimits{bytes,..Default::default()});
+        let state=State::new_buses(7,&budget,&stops,&routes).unwrap();
+        assert_eq!(budget.usage().bytes,bytes);
+        assert!(State::new_buses(8,&budget,&stops,&routes).is_err());
+        assert_eq!((state.epoch,state.queues.len(),budget.usage().bytes),(7,0,bytes));
+        drop(state);assert_eq!(budget.usage().bytes,0);
+        let budget=sop_core::network::GraphBudget::new(sop_core::network::GraphLimits{bytes:2*bytes,..Default::default()});
+        let current=State::new_buses(7,&budget,&stops,&routes).unwrap();
+        let candidate=State::new_buses(8,&budget,&stops,&routes).unwrap();
+        drop(candidate);assert_eq!((current.epoch,budget.usage().bytes),(7,bytes));
+        drop(current);assert_eq!(budget.usage().bytes,0);
+        eprintln!("actual bus queue Native quote={bytes}; Source602/3102; queues32/spots24/waiters10/events64; current+candidate={}",2*bytes);
     }
 }

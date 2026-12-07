@@ -166,7 +166,7 @@ impl App {
         self.traffic_take.pending = Some(Box::new(Pending {
             epoch: self.scene_epoch,
             id,
-            authority: Some(authority),
+            authority: Some(crate::native_traffic_take::Authority::Ordinary(authority)),
             driver,
             cursor: None,
             region: None,

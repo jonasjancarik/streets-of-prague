@@ -6,10 +6,15 @@ use sop_core::{
     city_identity::CityActorId,
     network::{GraphBudget, GraphMemory},
 };
+pub(crate) enum Authority {
+    Ordinary(sop_core::traffic::OrdinaryDriver),
+    #[cfg(target_arch="wasm32")]
+    Bus(sop_core::traffic::BusDriver),
+}
 pub(crate) struct Pending {
     pub(crate) epoch: u32,
     pub(crate) id: CityActorId,
-    pub(crate) authority: Option<sop_core::traffic::OrdinaryDriver>,
+    pub(crate) authority: Option<Authority>,
     pub(crate) driver: native_crowd::Driver,
     pub(crate) cursor: Option<sop_core::crowd::SpawnAtCursor>,
     pub(crate) region: Option<[[f64; 2]; 2]>,
@@ -45,6 +50,7 @@ impl State {
     pub(crate) fn support_region(&self) -> Option<[[f64; 2]; 2]> {
         self.pending.as_ref().and_then(|p| p.region)
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn driver(&mut self) -> Option<&mut native_crowd::Driver> {
         self.pending.as_mut().map(|p| &mut p.driver)
     }
@@ -122,6 +128,10 @@ impl State {
                 }
             }
         }
+        #[cfg(target_arch="wasm32")]
+        if matches!(p.authority,Some(Authority::Bus(_))){
+            return crowd.prepare_bus_driver(&mut p.driver,p.exit.unwrap(),graph,world,wardrobe,random,ready).map_err(Into::into);
+        }
         crowd
             .prepare_ordinary_driver(
                 &mut p.driver,
@@ -153,9 +163,13 @@ impl State {
             .authority
             .take()
             .context("ordinary driver already released")?;
-        if let Err(refused) = player.ordinary_driver_released(authority) {
-            p.authority = Some(refused.driver);
-            return Err(refused.error.into());
+        match authority{
+            Authority::Ordinary(authority)=>if let Err(refused) = player.ordinary_driver_released(authority) {
+                p.authority = Some(Authority::Ordinary(refused.driver));
+                return Err(refused.error.into());
+            },
+            #[cfg(target_arch="wasm32")]
+            Authority::Bus(authority)=>player.bus_driver_released(authority).map_err(|e|anyhow::anyhow!("same Bus driver release: {e:?}"))?,
         }
         self.evictions += 1;
         if p.cancel {
@@ -163,5 +177,13 @@ impl State {
         }
         self.pending.take();
         Ok(())
+    }
+}
+#[cfg(target_arch="wasm32")]
+impl State{
+    pub(crate) fn bus_driver_id(&self)->Option<CityActorId>{self.pending.as_ref().filter(|p|matches!(p.authority,Some(Authority::Bus(_)))).map(|p|p.id)}
+    pub(crate) fn publish(&mut self,crowd:&mut native_crowd::NativeCrowd,world:&impl sop_core::play::Ground,random:&mut impl FnMut()->f64)->anyhow::Result<Option<(CityActorId,bool)>>{
+        let Some(p)=self.pending.as_mut()else{return Ok(None)};
+        Ok(Some(if matches!(p.authority,Some(Authority::Bus(_))){crowd.publish_bus_driver(&mut p.driver,world,random)?}else{crowd.publish_ordinary_driver(&mut p.driver,world,random)?}))
     }
 }

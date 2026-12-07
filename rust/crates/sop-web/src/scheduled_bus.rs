@@ -2,6 +2,7 @@
 //! sole R2 Scene; these adapters own readiness, tickets and shared presentation.
 pub(crate) mod assets;
 mod passenger;
+mod driving;
 use anyhow::{Context,Result,ensure};
 use sop_world::{MapIndex,streaming::{Cache,TemporaryCpu,TemporaryGpu},tile_job::PreparedTile};
 use std::{mem::size_of,sync::Arc};
@@ -44,6 +45,7 @@ pub(crate) struct State{
  pub ride_at:Option<bool>,pub ticket_was:bool,pub wait_scale:f64,
  pub rows:[String;12],pub landing_wait:Option<[f64;2]>,pub waiting_send:bool,
  pub follow:crate::native_follow::NativeFollow,
+ pub waiting:crate::native_stop_waiting::State,
  _memory:sop_core::network::GraphMemory,_stops:TemporaryCpu,
 }
 impl State{
@@ -55,9 +57,10 @@ impl State{
   let headers=graph.budget().reserve_memory(size_of::<Self>()+12*256+crate::native_stop_placement::Placement::preparation_bytes())?;
   let pool=match pool{Some(pool)=>pool,None=>crate::native_bus_captions::Pool::with_budget(&prepared.models,graph.budget())?};
 
+  let waiting=crate::native_stop_waiting::State::new_buses(epoch.try_into()?,graph.budget(),&stops,&prepared.service.routes)?;
   let owner=crate::native_buses::State::new_with_shared_pool(prepared,epoch.try_into()?,graph,cache,row_credit,pool)?;
   let follow=crate::native_follow::NativeFollow::new(epoch).map_err(|e|anyhow::anyhow!("same scheduled Bus camera scope: {e:?}"))?;
-  Ok(Box::new(Self{owner,stops:crate::native_departures::Prepared{stops},placement:Default::default(),signs:None,pid:Default::default(),permit:None,ride_at:None,ticket_was:false,wait_scale:1.,rows:std::array::from_fn(|_|String::with_capacity(256)),landing_wait:None,waiting_send:false,follow,_memory:headers,_stops:memory}))
+  Ok(Box::new(Self{owner,stops:crate::native_departures::Prepared{stops},placement:Default::default(),signs:None,pid:Default::default(),permit:None,ride_at:None,ticket_was:false,wait_scale:1.,rows:std::array::from_fn(|_|String::with_capacity(256)),landing_wait:None,waiting_send:false,follow,waiting,_memory:headers,_stops:memory}))
  }
  #[allow(clippy::too_many_arguments,reason="Exact initial Source frame, same borrowed graph/support/renderer and retained RNG" )]
  pub fn initial(&mut self,traffic:&mut crate::native_traffic::NativeTraffic,nav:&mut crate::navigation::Navigation,coverage:&sop_world::streaming::Coverage,world:&impl sop_core::play::Ground,r:&sop_render::Renderer,at:[f64;2],camera:sop_core::Camera,radius:f64,random:&mut dyn FnMut()->f64)->Result<bool>{
@@ -81,6 +84,6 @@ impl State{
  pub fn attach_bank(&mut self,bank:&Bank){self.signs=Some(crate::native_stop_bank::Runtime::new(bank.payload.bank.clone(),"/rust-stop-bank/stop-images-v2.bin".into(),bank.cpu.clone(),Default::default()));}
  pub fn status(&self,traffic:&crate::native_traffic::NativeTraffic)->serde_json::Value{
   let o=&self.owner;
-  serde_json::json!({"epoch":o.epoch,"catalogue_retained_bound":o.assets.retained_bytes().ok(),"placement":self.placement.status(),"initial_left":o.initial_left,"hold":o.hold,"active":o.active(),"vehicle":o.ride.vehicle,"destination":o.ride.destination,"scale":o.ride.scale,"waiting":o.ride.waiting,"held":o.ride.held,"off":o.ride.off,"boardings":o.boardings,"alightings":o.alightings,"last_landing":o.last_landing,"captions":o.pool.status(),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"landing_wait":self.landing_wait,"stop":o.board.selected.and_then(|i|self.stops.stops.stops.get(i).map(|s|serde_json::json!({"index":i,"name":s.name,"point":[s.x,s.y],"placed":s.placed}))),"due":o.board.due.iter().map(|d|serde_json::json!({"id":d.id,"route":d.route,"eta":d.eta,"here":d.here,"mine":d.mine})).collect::<Vec<_>>(),"actors":traffic.core_traffic().agents().iter().filter_map(|a|a.bus().map(|r|serde_json::json!({"id":a.vehicle().id(),"route":o.route_of(a.vehicle().id()),"stop":r.stop,"dwell":r.dwell,"lost":r.lost,"reference":r.line.reference,"kind":a.vehicle().car.body_key(),"x":a.vehicle().car.x,"y":a.vehicle().car.y,"h":a.vehicle().car.h,"hired":a.hired(),"external_motion":a.vehicle().car.external_motion,"point":[a.vehicle().car.x,a.vehicle().car.y],"speed":a.vehicle().car.speed()}))).collect::<Vec<_>>(),"stops":self.signs.as_ref().map(|s|s.status())})
+  serde_json::json!({"stop_waiting":self.waiting.status(),"epoch":o.epoch,"catalogue_retained_bound":o.assets.retained_bytes().ok(),"placement":self.placement.status(),"initial_left":o.initial_left,"hold":o.hold,"active":o.active(),"vehicle":o.ride.vehicle,"destination":o.ride.destination,"scale":o.ride.scale,"waiting":o.ride.waiting,"held":o.ride.held,"off":o.ride.off,"boardings":o.boardings,"alightings":o.alightings,"last_landing":o.last_landing,"captions":o.pool.status(),"pid":self.pid.state.map(|p|format!("{p:?}")),"grace":self.pid.left,"landing_wait":self.landing_wait,"stop":o.board.selected.and_then(|i|self.stops.stops.stops.get(i).map(|s|serde_json::json!({"index":i,"name":s.name,"point":[s.x,s.y],"placed":s.placed}))),"due":o.board.due.iter().map(|d|serde_json::json!({"id":d.id,"route":d.route,"eta":d.eta,"here":d.here,"mine":d.mine})).collect::<Vec<_>>(),"actors":traffic.core_traffic().agents().iter().filter_map(|a|a.bus().map(|r|serde_json::json!({"id":a.vehicle().id(),"route":o.route_of(a.vehicle().id()),"stop":r.stop,"dwell":r.dwell,"lost":r.lost,"reference":r.line.reference,"kind":a.vehicle().car.body_key(),"x":a.vehicle().car.x,"y":a.vehicle().car.y,"h":a.vehicle().car.h,"hired":a.hired(),"external_motion":a.vehicle().car.external_motion,"point":[a.vehicle().car.x,a.vehicle().car.y],"speed":a.vehicle().car.speed()}))).collect::<Vec<_>>(),"stops":self.signs.as_ref().map(|s|s.status())})
  }
 }

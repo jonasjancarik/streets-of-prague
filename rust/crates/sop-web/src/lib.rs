@@ -101,6 +101,10 @@ mod native_bus_captions;
 #[cfg(target_arch="wasm32")]
 #[path="../../sop-native/src/native_stop_placement.rs"]
 mod native_stop_placement;
+#[cfg(target_arch="wasm32")]
+#[path="../../sop-native/src/native_stop_waiting.rs"]
+#[allow(dead_code,reason="Canonical queue owner retains Native rail observation wrappers beside browser bus ports")]
+mod native_stop_waiting;
 #[allow(dead_code,reason="Same Native camera adapter; browser scheduled passengers use tram_frame, Native retains its other view APIs")]
 #[path="../../sop-native/src/native_follow.rs"]
 mod native_follow;

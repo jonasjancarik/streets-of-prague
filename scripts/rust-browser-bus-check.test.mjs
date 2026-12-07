@@ -1,10 +1,28 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {passenger} from './rust-browser-bus-check.mjs';
+import {passenger,driver} from './rust-browser-bus-check.mjs';
+import {BusUI} from '../rust/browser/bus.mjs';
 test('ordinary bus observer requires same passenger/full-ID/sole-step readback',()=>{
  const id={slot:4,generation:2},a={id,reference:'176',kind:'bus',x:1,y:2,h:0,speed:2,along:10,dwell:0,hired:true,external_motion:{owner:3,sequence:40}};
  const x={b:{active:true,runtime:{epoch:3,vehicle:id,captions:{capacity:64,reserved:[]},actors:[a]}},s:{game:{driving:false,boarding:{play:null},walker:{x:1,y:2}},streaming:{physics:{epoch:3,scene:{steps:40},r2:{nearby_four_wheel:[{id,class:'bus',readback:{owner:3,sequence:40,wheel_count:4,mass:12000}}],proxies:[]}}}}};
  assert.equal(passenger(x,id),a);
  assert.throws(()=>passenger(x,{slot:5,generation:2}));
  for(const change of [y=>y.b.runtime.actors[0].hired=false,y=>y.s.game.walker.x++,y=>y.s.streaming.physics.r2.nearby_four_wheel[0].readback.sequence--,y=>y.s.streaming.physics.r2.proxies.push({key:{Car:id}})]){const y=structuredClone(x);change(y);assert.throws(()=>passenger(y,id));}
+});
+test('ordinary F/X keyboard and controller share the same touch action with actual ride/driver guards',()=>{
+ const calls=[],ui=Object.create(BusUI.prototype);
+ Object.assign(ui,{state:{active:true,driven:null},allowed:()=>true,get:()=>({bus_input:(...a)=>{calls.push(a);return true;}}),render(){},failure:error=>{throw error;}});
+ assert(ui.key('KeyF'));assert.deepEqual(calls.pop(),['takeover',false]);
+ assert(ui.key('KeyF',true));assert.deepEqual(calls.pop(),['takeover',true]);
+ assert(!ui.key('KeyX'));assert.equal(calls.length,0);
+ ui.state={active:false,driven:{slot:4,generation:2}};
+ assert(!ui.key('KeyF'));assert(ui.key('KeyX'));assert.deepEqual(calls.pop(),['doors',false]);
+ assert(ui.action('doors'));assert.deepEqual(calls.pop(),['doors',false]);
+ ui.allowed=()=>false;assert(!ui.key('KeyX'));assert(!ui.action('doors'));assert.equal(calls.length,0);
+});
+test('F observer rejects split Run/controller, lost return slot and stale sole-step readback',()=>{
+ const id={slot:4,generation:2};
+ const x={b:{active:false,runtime:{actors:[]}},s:{streaming:{physics:{epoch:3,scene:{steps:40},owned:{id,controlled:id,live:true,return_reserved:true},r2:{owned_four_wheel:{id,class:'bus',body_handle:7,readback:{motion:{owner:3,sequence:40,wheel_count:4}}},proxies:[]}}}}};
+ assert.equal(driver(x,id).body_handle,7);
+ for(const change of [y=>y.b.runtime.actors.push({id}),y=>y.s.streaming.physics.owned.return_reserved=false,y=>y.s.streaming.physics.r2.owned_four_wheel.readback.motion.sequence--,y=>y.s.streaming.physics.r2.proxies.push({key:{Car:id}})]){const y=structuredClone(x);change(y);assert.throws(()=>driver(y,id));}
 });
