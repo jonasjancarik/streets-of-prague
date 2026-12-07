@@ -128,7 +128,7 @@ impl City {
         pictures.near.clear();
         pictures.drivers.clear();
         for p in self.bridge.merged_poses(&self.runtime.traffic) {
-            if p.class==sop_core::vehicle::FourWheelClass::Police{continue;}
+            if matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus){continue;}
             if Some(p.id) == owner.id {
                 continue;
             }

@@ -324,6 +324,8 @@ mod native_bus_board;
 mod native_bus_captions;
 mod native_buses;
 mod native_bus_main;
+mod native_bus_hud;
+mod native_bus_passenger;
 mod native_vehicle_eye;
 mod native_wire_assets;
 #[path = "navigation_app.rs"]

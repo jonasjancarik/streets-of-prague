@@ -536,6 +536,15 @@ pub struct Stops {
     cells: BTreeMap<(i32, i32), Vec<usize>>,
 }
 impl Stops {
+    /// Real capacities plus a conservative typed maximum node per BTree key
+    /// (the pinned std B-tree has11 key/value entries and12 child pointers).
+    /// Allocator/backend RSS is separate from this logical retained owner.
+    pub fn retained_bytes(&self)->usize{
+        std::mem::size_of::<Self>()+self.stops.capacity()*std::mem::size_of::<Stop>()
+            +self.stops.iter().map(|s|s.name.capacity()+s.platform.as_ref().map_or(0,String::capacity)+s.lines.capacity()*std::mem::size_of::<StopLine>()).sum::<usize>()
+            +self.cells.len()*std::mem::size_of::<([((i32,i32),Vec<usize>);11],[usize;12],[usize;4])>()
+            +self.cells.values().map(|v|v.capacity()*std::mem::size_of::<usize>()).sum::<usize>()
+    }
     pub fn prepare(routes: &Routes) -> Self {
         let mut out = Self {
             stops: Vec::new(),

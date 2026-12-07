@@ -61,6 +61,7 @@ impl Drop for Job {
 struct Cell {
     key: Weak<Key>,
     data: Option<Arc<Decoded>>,
+    credit:Option<TemporaryCpu>,
     pending: bool,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -68,7 +69,7 @@ impl Cell {
     fn new() -> Self {
         Self {
             key: Weak::new(),
-            data: None,
+            data: None,credit:None,
             pending: false,
             cancel: None,
         }
@@ -91,6 +92,21 @@ pub struct Completed {
     _job: Job,
 }
 impl Work {
+    /// Same accepted key/bank and cancellation flag as the Native range read.
+    pub fn range(&self)->Result<(usize,u64,usize,u64)>{
+        ensure!(!self.cancel.load(Ordering::Acquire),"stop image cancelled");
+        let row=&self.bank.signs[self.key.key as usize];
+        let id=match self.key.slot{Slot::Label(_)=>row.label,Slot::Print(_)=>row.print};
+        let image=self.bank.images.get(id).context("actual stop range")?;
+        Ok((id,image.offset,image.bytes,self.bank.images_bytes))
+    }
+    /// Called only with the bounded206 bytes for range(); decode_image retains
+    /// the exact existing compressed SHA/RGBA/owner checks. Errors still ACK
+    /// this SAME linear key and keep its loans until completion is dropped.
+    pub fn complete_range(self,bytes:Result<Vec<u8>>)->Completed{
+        let result=bytes.and_then(|bytes|{let(id,_,len,_)=self.range()?;ensure!(bytes.len()==len,"stop exact compressed range");self.bank.decode_image(id,&bytes,&||self.cancel.load(Ordering::Acquire))}).map_err(|e|format!("{e:#}"));
+        Completed{key:self.key,result,_cpu:self._cpu,_resident:self._resident,_job:self._job}
+    }
     pub fn run(self) -> Completed {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             ensure!(!self.cancel.load(Ordering::Acquire), "stop image cancelled");
@@ -265,7 +281,11 @@ impl Pool {
         if Arc::strong_count(&c.key) == 1 {
             return Ok(false);
         }
-        cell.data = Some(Arc::new(c.result.map_err(anyhow::Error::msg)?));
+        let mut cpu=c._cpu;
+        let data=c.result.map_err(anyhow::Error::msg)?;
+        let bytes=std::mem::size_of::<Decoded>()+2*std::mem::size_of::<usize>()+data.texture.rgba.capacity();
+        cpu.shrink_to(bytes)?;
+        cell.data=Some(Arc::new(data));cell.credit=Some(cpu);
         Ok(true)
     }
     fn cpu_bytes(&self) -> usize {
@@ -314,6 +334,10 @@ pub struct Runtime {
     pub status: Status,
 }
 impl Runtime {
+    pub fn retained_bytes_bound(path:&std::path::Path)->usize{
+        std::mem::size_of::<Self>()+LABEL_SLOTS*(std::mem::size_of::<Record>()+std::mem::size_of::<u32>()+std::mem::size_of::<Binding>()+std::mem::size_of::<Instance>()+2*(std::mem::size_of::<Key>()+2*std::mem::size_of::<usize>()))
+            +std::mem::size_of::<PathBuf>()+2*path.as_os_str().len()+64+8*std::mem::size_of::<usize>()
+    }
     pub fn new(
         bank: Arc<Bank>,
         path: PathBuf,

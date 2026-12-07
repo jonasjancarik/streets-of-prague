@@ -21,11 +21,10 @@ struct Prepared {
 }
 impl Prepared {
     fn retained_credit(&self)->Result<usize>{
-        // The entire admitted32-label/16-print decoded cohort is22,544,384B.
-        // The existing24MiB runtime allowance also covers its bounded owner,
-        // lease/slot/frame records. Each in-flight decoder separately retains
-        // its original2MiB credit; GPU textures/mips/upload credit are unchanged.
-        let bytes=self.bank.retained_bytes()+self.template.retained_bytes()+24*1024*1024;
+        // Every ready Decoded now retains its exact original worker loan;
+        // only actual immutable inputs and bounded runtime tables remain here.
+        let bytes=self.bank.retained_bytes()+self.template.retained_bytes()
+            +native_stop_bank::Runtime::retained_bytes_bound(&self.images);
         anyhow::ensure!(bytes<=PREPARE_CREDIT,"stop bank retained CPU residency credit");
         Ok(bytes)
     }
@@ -163,7 +162,7 @@ async fn prepare(
     let icon = native_stop_bank::read_image(&bank, &images, bank.icon, cancel)?;
     let template = Arc::new(bank.template(distant, icon)?);
     anyhow::ensure!(
-        bank.retained_bytes() + template.retained_bytes() + 24 * 1024 * 1024 <= PREPARE_CREDIT,
+        bank.retained_bytes() + template.retained_bytes() + native_stop_bank::Runtime::retained_bytes_bound(&images) <= PREPARE_CREDIT,
         "stop bank fixed CPU residency credit"
     );
     Ok(Prepared {

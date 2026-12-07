@@ -167,7 +167,7 @@ pub(crate) fn late_fire_alight<H:native_motion::HostBodies,E:native_police::Envi
 pub struct Completed {
     scope: Arc<()>,
     epoch: u32,
-    result: Result<(Arc<native_bus_assets::Prepared>, TemporaryCpu), String>,
+    result: Result<(Arc<native_bus_assets::Prepared>, Arc<std::sync::Mutex<TemporaryCpu>>), String>,
 }
 pub struct State {
     pub owner: Option<native_buses::State>,
@@ -179,7 +179,7 @@ pub struct State {
     map: Weak<MapIndex>,
     scope: Arc<()>,
     pending: Option<Arc<AtomicBool>>,
-    cpu: Option<TemporaryCpu>,
+    cpu: Option<Arc<std::sync::Mutex<TemporaryCpu>>>,
     gpu_attempt: Option<sop_render::RendererOwner>,
     pub error: Option<String>,
     pub gpu_error: Option<String>,
@@ -298,86 +298,7 @@ impl State {
         balance: f64,
         driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
     ) -> Option<&[String]> {
-        use std::fmt::Write;
-        let o = self.owner.as_ref()?;
-        if driven.is_none() && !o.active() && o.board.selected.is_none() {
-            return None;
-        }
-        for r in &mut self.rows {
-            r.clear();
-        }
-        let cs = lang == sop_app::persistence::preferences::Lang::Cs;
-        let _ = write!(self.rows[0], "BUS   {balance:.0} KC");
-        if let Some((id,speed,open))=driven{
-            let _=write!(self.rows[0],"   {:.0} KM/H",speed*3.6);
-            self.rows[1].push_str(if cs{"E VYSTOUPIT  X DVERE"}else{"E GET OUT  X PASSENGER DOORS"});
-            if open{self.rows[2].push_str(if cs{"CEKANI NA CESTUJICI"}else{"WAITING FOR PASSENGERS"});}
-            if let Some(i)=o.route_of(id){let l=&o.assets.service.lines[i];let _=write!(self.rows[3],"{} {}",l.reference,l.destination);}
-        }else if o.active() {
-            let a = o.ride.actual(traffic.core_traffic()).ok()?;
-            let run = a.bus()?;
-            let _ = write!(
-                self.rows[0],
-                "   {}   {:.0} KM/H",
-                run.line.reference,
-                a.speed() * 3.6
-            );
-            self.rows[1].extend(run.line.destination.chars().take(58));
-            self.rows[2].push_str(if o.ride.can_leave(traffic.core_traffic()).ok()? {
-                if cs { "E VYSTOUPIT" } else { "E GET OFF" }
-            } else {
-                if cs {
-                    "E PRISTI ZASTAVKA"
-                } else {
-                    "E REQUEST NEXT STOP"
-                }
-            });
-            for (i, h) in o.ride.upcoming(traffic.core_traffic()).ok()?.enumerate() {
-                self.rows[3 + i].push_str(if o.ride.destination == Some(h) {
-                    "> "
-                } else {
-                    "  "
-                });
-                self.rows[3 + i].extend(run.line.stops[h].name.chars().take(58));
-            }
-            self.rows[9].push_str(if cs {
-                "W/S CIL  SHIFT ZRYCHLIT"
-            } else {
-                "W/S DESTINATION  SHIFT SPEED UP"
-            });
-            self.rows[10].push_str(if self.pid.on() {
-                "1 30MIN 36KC  2/B 90MIN 46KC  3 24H 140KC"
-            } else {
-                if cs { "JIZDENKA PLATI" } else { "VALID TICKET" }
-            });
-            if self.pid.on() {
-                let _ = write!(
-                    self.rows[11],
-                    "4 72H 340KC   {:.0} S",
-                    self.pid.left.max(0.).ceil()
-                );
-            }
-        } else {
-            self.rows[1].push_str(if cs {
-                "MEZERNIK CEKAT  E NASTOUPIT"
-            } else {
-                "HOLD SPACE TO WAIT  E BOARD"
-            });
-            for (i, d) in o.board.due.iter().take(6).enumerate() {
-                let l = &o.assets.service.lines[d.route];
-                let _ = write!(
-                    self.rows[3 + i],
-                    "{} {} {} {:.0} MIN ",
-                    if d.mine { ">" } else { " " },
-                    l.reference,
-                    if d.here { "HERE" } else { "DUE" },
-                    (d.eta / 60.).ceil()
-                );
-                self.rows[3 + i].extend(l.destination.chars().take(36));
-            }
-        }
-        Some(&self.rows)
-    }
+        crate::native_bus_hud::rows(self.owner.as_ref()?,traffic,lang,balance,driven,&self.pid,&mut self.rows)    }
 }
 impl Drop for State {
     fn drop(&mut self) {
@@ -443,7 +364,7 @@ impl App {
                             &data, &assets, &cache, index, graph, &budget, &cancel,
                         )
                         .await
-                        .map(|p| (Arc::new(p), cpu))
+                        .map(|mut p|{let cpu=Arc::new(std::sync::Mutex::new(cpu));p.credit=Some(cpu.clone());(Arc::new(p),cpu)})
                     })
                 }))
                 .map_err(|_| "bus preparation worker panicked".to_owned())
@@ -534,16 +455,12 @@ impl App {
         // Cold reservation covers decode and initial publication. Compact only
         // after reserving the retained bank plus the bounded decoded-caption pool.
         let retained = prepared.retained_bytes()?
-            + 64 * sop_world::models::bus_service::CAPTION_PEAK_BYTES
+            // Each decoded set now retains its exact original worker loan
+            // in the shared Pool until the last real slot owner retires.
             + 2 * 1024 * 1024;
-        if self
-            .bus_service
-            .cpu
-            .as_ref()
-            .is_some_and(|c| c.bytes() > retained)
-            && let Some(cpu) = stream.cache.reserve_temporary_cpu(retained)
-        {
-            self.bus_service.cpu = Some(cpu);
+        if let Some(cpu)=&self.bus_service.cpu{
+            let mut loan=cpu.lock().map_err(|_|anyhow::anyhow!("bus retained credit lock"))?;
+            if loan.bytes()>retained{loan.shrink_to(retained)?;}
         }
         Ok(())
     }
@@ -617,60 +534,10 @@ impl App {
                     }),
                 )?;
                 let camera = self.camera.unwrap();
-                for _ in 0..4 {
-                    if owner.board.ways.is_empty() {
-                        break;
-                    }
-                    let call = owner.board.ways
-                        [(self.random.draw() * owner.board.ways.len() as f64).floor() as usize];
-                    let back = 220. + self.random.draw() * 180.;
-                    let along = owner.assets.service.lines[call.line].stops[call.halt].along;
-                    let mut avoid = |x: f64, y: f64| {
-                        (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius
-                            && (!world.ready(x, y) || world.base_cell(x, y) != 255)
-                    };
-                    if owner.select_at(
-                        traffic.core_traffic(),
-                        &stream.navigation.drive,
-                        call.line,
-                        (along - back).max(0.),
-                        &edges,
-                        &mut avoid,
-                    )? {
-                        break;
-                    }
-                }
+                crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,camera,radius,&mut||self.random.draw())?;
             }
         }
-        self.bus_service.pid.update(dt);
-        let wait = !tram_priority
-            && owner.board.selected.is_some()
-            && owner
-                .board
-                .due
-                .iter()
-                .filter(|d| d.mine)
-                .map(|d| d.eta)
-                .fold(f64::INFINITY, f64::min)
-                > 8.
-            && self.input.handbrake
-            && self.input.throttle == 0.;
-        let target = if wait { 12. } else { 1. };
-        self.bus_service.wait_scale +=
-            (target - self.bus_service.wait_scale) * (dt * if wait { 1.5 } else { 4. }).min(1.);
-        if (self.bus_service.wait_scale - target).abs() < 0.02 {
-            self.bus_service.wait_scale = target;
-        }
-        let scale = if owner.active() {
-            owner.ride.speed_up(
-                self.city_traffic.as_ref().unwrap().core_traffic(),
-                dt,
-                self.input.run,
-                &mut |x, y| stream.coverage.at([x, y]).is_some() && world.ready(x, y),
-            )?
-        } else {
-            self.bus_service.wait_scale
-        };
+        let scale=crate::native_bus_passenger::scale(owner,traffic,&stream.coverage,&world,dt,tram_priority,self.input.handbrake,self.input.throttle,self.input.run,&mut self.bus_service.wait_scale,&mut self.bus_service.pid)?;
         Ok(
             (owner.active() || (!tram_priority && owner.board.selected.is_some()))
                 .then(|| sop_core::trams::WorldSteps::new(real_dt, scale, self.game.paused))
@@ -682,49 +549,9 @@ impl App {
             self.bus_service.ride_at = None;
             return Ok(());
         };
-        let ticket = self.progress.wallet.has_ticket(self.progress.clock.t);
-        if self.bus_service.ticket_was && !ticket {
-            self.bus_service
-                .pid
-                .board(&mut self.progress.wallet, self.progress.clock.t);
-            self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
-        }
-        self.bus_service.ticket_was = ticket;
-        let traffic = self.city_traffic.as_mut().context("bus actual traffic")?;
-        if !owner.ride.lost(traffic.core_traffic())? {
-            let at = owner.ride.at_stop(traffic.core_traffic())?;
-            if self.bus_service.ride_at == Some(false) && at {
-                let roll = self.camera_random.draw();
-                if self
-                    .bus_service
-                    .pid
-                    .check(sop_core::money::CHECK_STOP, roll)
-                {
-                    self.police
-                        .inspector
-                        .as_mut()
-                        .context("bus inspector owner")?
-                        .start_tram(
-                            self.bus_service
-                                .permit
-                                .as_ref()
-                                .context("bus inspector permit")?,
-                            u64::from(self.scene_epoch),
-                            [self.game.walker.x, self.game.walker.y],
-                            roll,
-                        )?;
-                }
-            }
-            self.bus_service.ride_at = Some(at);
-            if self.police.inspector.as_ref().is_some_and(|i| {
-                i.core.phase == sop_core::inspector::Phase::Decide
-                    && i.core.place == sop_core::inspector::Where::Tram
-            }) {
-                traffic.hold_bus(owner.ride.vehicle.unwrap())?;
-            }
-        }
-        Ok(())
+        crate::native_bus_passenger::finish(owner,self.city_traffic.as_mut().context("bus actual Traffic")?,&mut self.bus_service.pid,self.bus_service.permit.as_ref(),self.police.inspector.as_mut(),&mut self.bus_service.ticket_was,&mut self.bus_service.ride_at,&mut self.progress,u64::from(self.scene_epoch),[self.game.walker.x,self.game.walker.y],&mut||self.camera_random.draw())
     }
+
     pub(super) fn bus_interact(&mut self) -> Result<bool> {
         if self.funicular.active()||self.ferries.active()||self.boats.active(){return Ok(false);}
         if !self.options.buses
@@ -774,13 +601,7 @@ impl App {
             self.police.inspector.as_mut().unwrap().cancel_trip();
             return Err(e);
         }
-        let held_ticket = self.progress.wallet.held().is_some();
-        self.bus_service
-            .pid
-            .board(&mut self.progress.wallet, self.progress.clock.t);
-        if held_ticket && self.progress.wallet.held().is_none() {
-            self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
-        }
+        crate::native_bus_passenger::board_ticket(&mut self.bus_service.pid,&mut self.progress);
         self.bus_service.ticket_was = self.progress.wallet.has_ticket(self.progress.clock.t);
         self.bus_service.permit = Some(permit);
         self.bus_service.ride_at = None;
