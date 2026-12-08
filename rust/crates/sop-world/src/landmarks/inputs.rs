@@ -74,13 +74,17 @@ impl Outcome {
             .any(|p| p.houses.binary_search(&row).is_ok())
     }
     pub fn gpu_bytes(&self) -> usize {
-        // Keep actual level-zero queue staging and the4B mip uniform charged
+        // Keep actual level-zero queue staging and the actual16B mip uniform charged
         // with each page through submission/recovery, independently of the
         // exact retained renderer byte counters.
         self.replacements
             .iter()
             .map(|p| p.model.upload_bytes())
             .sum()
+    }
+    /// Native uploader waits for each aligned bounded stripe before another.
+    pub fn bounded_upload_gpu_bytes(&self)->Result<usize>{
+        self.replacements.iter().try_fold(0usize,|sum,p|sum.checked_add(p.model.bounded_upload_bytes()?).context("landmark stripe GPU sum"))
     }
     /// Actual completed images/geometry; excludes acknowledged Queue staging
     /// and the temporary mip uniform destroyed when the upload finishes.

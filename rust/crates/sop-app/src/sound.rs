@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 mod context_clock;
 pub mod motion_impact;
 pub mod radio;
+pub mod tram_actor;
 pub use context_clock::{ContextInstallError, ContextRequest, ContextState, SourceContextClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

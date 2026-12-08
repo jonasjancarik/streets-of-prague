@@ -136,7 +136,7 @@ impl State {
             _=>return Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),bytes:None,charged:false,render:true}),
         };
         Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),
-            bytes:p.candidate.as_ref().map(|c|if render{if p.charged{p.gpu_bytes}else{super::super::view_distance::page_gpu_bytes(&c.tile,renderer)}}else{0}),charged:p.charged,render})
+            bytes:p.candidate.as_ref().and_then(|c|if render{if p.charged{Some(p.gpu_bytes)}else{super::super::view_distance::page_gpu_bytes(&c.tile,renderer).ok()}}else{Some(0)}),charged:p.charged,render})
     }
     pub(crate) fn render_pin(&self)->Option<Ticket>{
         self.pending.as_ref().filter(|p|p.charged).map(|p|p.key.replacement.old())
@@ -498,7 +498,7 @@ impl Streaming {
                 return Ok(true);
             }
             if !pending.charged {
-                candidate.gpu_bytes=super::super::view_distance::page_gpu_bytes(&candidate.tile,renderer);
+                candidate.gpu_bytes=super::super::view_distance::page_gpu_bytes(&candidate.tile,renderer)?;
                 if pending.retirement_cpu.is_none(){
                     pending.retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
                     if pending.retirement_cpu.is_none(){self.upgrades.wait=Some("replacement GPU retirement CPU credit");return Ok(true);}

@@ -888,7 +888,7 @@ impl Streaming {
             activity_target,
             support_target,
         } = view;
-        let mut bytes_left = 4 * 1024 * 1024;
+        let mut bytes_left = sop_world::models::landmarks::upload_budget::FRAME_BYTES;
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
         if let Some(p)=physics.as_deref_mut(){self.refresh_landmark_physics(p,landmark_walker)?;}
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
@@ -1217,7 +1217,7 @@ impl Streaming {
                 .payload
                 .as_ref()
                 .unwrap();
-            let total = view_distance::page_gpu_bytes(tile,renderer);
+            let total = view_distance::page_gpu_bytes(tile,renderer)?;
             let admitted=if self.upgrades.fallback_ticket(&self.cache,ticket).is_some(){self.cache.reserve_upload(ticket,total)}else if self.required_gpu.protected(ticket){self.required_gpu.claim.as_mut().is_some_and(|claim|self.cache.reserve_upload_from_claim(ticket,total,claim))}else{self.cache.reserve_upload(ticket,total)};
             if !admitted {continue;}
             let tile = self

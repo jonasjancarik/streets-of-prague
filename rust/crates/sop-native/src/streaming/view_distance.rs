@@ -300,7 +300,7 @@ impl Streaming {
             .filter(|r| r.required() && r.gpu_requested())
             .try_fold(0usize, |sum, r| {
                 let tile = r.payload.as_ref()?;
-                sum.checked_add(r.gpu_bytes.max(if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){page_retained_gpu_bytes(tile,renderer)}else{page_gpu_bytes(tile, renderer)}))
+                sum.checked_add(r.gpu_bytes.max(if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){page_retained_gpu_bytes(tile,renderer)}else{page_gpu_bytes(tile, renderer).ok()?}))
             })
     }
     pub(crate) fn view_distance_failure(&self, renderer: &Renderer) -> Option<&str> {
@@ -334,8 +334,8 @@ impl Streaming {
 pub(super) fn page_gpu_bytes(
     tile: &sop_world::tile_job::PreparedTile,
     renderer: &Renderer,
-) -> usize {
-    page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.gpu_bytes())
+) -> Result<usize> {
+    Ok(page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.bounded_upload_gpu_bytes()?))
 }
 fn page_gpu_bytes_with_landmarks(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,landmarks:usize)->usize{
     tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
