@@ -346,7 +346,13 @@ export function throughputContentCensus(s){
   // Full material descriptors retain their own current layer/geometry details.
   // Conservative extra differences are preferable to an incomplete match.
   content.materials=Object.fromEntries(Object.entries(s).filter(([key])=>key.endsWith('_material')));
-  for(const path of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','player_air','police','near_traffic','heavy_roads','traffic.render','mapped_fences','standing_trees']){assert(at(path)&&typeof at(path)==='object','product family census absent: '+path);content[path]=at(path);}
+  for(const path of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','player_air','police','near_traffic','heavy_roads','traffic.render','mapped_fences','standing_trees']){assert(at(path)&&typeof at(path)==='object','product family census absent: '+path);content[path]=structuredClone(at(path));}
+  // Renderer sequence is an upload/update counter, unlike runtime Source/body
+  // sequences, which remain in the census. Keep every current draw/owner field.
+  const rendererDescriptor=value=>{if(!value||typeof value!=='object')return;delete value.sequence;for(const nested of Object.values(value))rendererDescriptor(nested);};
+  for(const path of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','police','near_traffic','heavy_roads','standing_trees'])rendererDescriptor(content[path].render);
+  rendererDescriptor(content.police.air_render);
+  if(content.standing_trees.render)delete content.standing_trees.render.rebuilds;
   const graphics=at('settings.graphics');assert(graphics,'effective graphics absent');
   assert(graphics.source_inputs&&typeof graphics.source_inputs==='object','effective Source graphics inputs absent');
   content.graphics=Object.fromEntries(Object.entries(graphics).filter(([key])=>!['auto_frame_timing','refusals'].includes(key)));

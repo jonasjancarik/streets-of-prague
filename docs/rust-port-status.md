@@ -1,5 +1,29 @@
 # Rust engine port: remaining-stage ledger
 
+## Water packet repair integrated, R235 preparation — 8 December
+
+Reviewed return `39574ea2c` is integrated as `8261f52d4`. Exact aligned adaptive
+u16/u32 index storage and unused-capacity trimming preserve complete triangles,
+attributes and order. The temporary full Source Base remains unmodified cutter
+input under the original 32MiB preparation bound; the completed retained pair
+still obeys the original 1MiB output cap. Native errors retain the bounded causal
+chain. No cap, geometry, Source step or cancellation check is weakened.
+
+All three affected Prague tiles pass asserting Source-ground and R1 preparation
+checks: `53_61` retains 881,828B, `53_59` 1,044,276B and `50_61` 141,392B.
+Maximum measured work is18,366,843 under20M and preparation peak13,111,292B
+under32MiB. Existing Ujezd pair/surface compatibility and strict renderer Clippy
+pass. Root native feature Clippy with warnings denied also passes in51.477s,
+with unchanged source and protected user documents recorded.
+
+Receipt `.codex-attachments/water-recovery-20261208/review.md` preserves exact
+scope and failed experiments; Root declarations are in
+`.codex-attachments/r235-water-dev-playable-batch/result.json`. The tight
+`53_59` bank leaves4,300B for actual uploader CPU metadata, whose unchanged
+same-SourceAux guard must still pass in the combined runtime candidate. GPU
+upload/draw/recovery, visual health, rail projection and matched full-world
+throughput remain unqualified. No counter-only production build was made.
+
 ## R234 comparability correction: actual prepared content differs — 8 December
 
 The earlier neutral-phase hash check covered game/progress/population but was
@@ -23,9 +47,11 @@ profile uses an ordinary recorded Source Character preference and verifies its
 actual first-Start body. No pose, population, tile, geometry, RNG stream or real
 step is forced.
 
-Twenty-six focused CPU-only checks using preserved R234 snapshots pass,
+Twenty-eight focused CPU-only checks using preserved R234 snapshots pass,
 including actual SELF/content/limit/ownership mutations, missing mandatory
-fields, absent phases and rejection of the old pair. Existing Praha observer
+fields, absent phases and rejection of the old pair. Renderer upload sequence
+and tree rebuild counters are excluded while Source/body sequences remain.
+Existing Praha observer
 self-tests pass. Receipt: `.codex-attachments/throughput-content-r235/result.json`.
 No new game run, matched ratio or full-content health pass is claimed.
 
