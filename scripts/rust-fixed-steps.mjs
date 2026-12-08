@@ -46,10 +46,11 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
   async function step(input={},count=1,{briefOwnedDrive=false,onReply=null}={}){
     assert(onReply===null||typeof onReply==='function','optional fixed-step reply observer');
     assert(Number.isInteger(count)&&count>0&&count<=100000,'bounded fixed-step count');
-    let remaining=count,last,waitStreak=0;const until=Date.now()+90000,stepAt=performance.now();
+    let remaining=count,last,waitStreak=0,lastCompletedAt=Date.now(),lastReadinessWait=null;const until=lastCompletedAt+90000,stepAt=performance.now();
     try{
     while(remaining){
       assert(Date.now()<until,'fixed steps timed out waiting for actual world readiness');
+      assert(Date.now()-lastCompletedAt<15000,'fixed steps idle-readiness/no-completion for 15s: '+JSON.stringify(lastReadinessWait));
       const requested=fast?Math.min(remaining,120):1;
       const at=performance.now();
       last=await call({op:'step',dt:1/60,input,...(fast?{count:requested}:{}),...(briefWhenWaiting?{brief_when_waiting:true}:{}),...(briefOwnedDrive?{brief_owned_drive:true}:{})});
@@ -67,12 +68,14 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
       const phases=['tick_wall_ms','refresh_wall_ms','audio_wall_ms'];
       if(phases.every(k=>Number.isFinite(last.batch?.[k])&&last.batch[k]>=0)){row.phase_timed_replies++;for(const k of phases)row[k]+=last.batch[k];}
       remaining-=completed;stats.completed+=completed;
+      if(completed>0)lastCompletedAt=Date.now();
       stats.simulated_seconds+=last.batch?.simulation_seconds??(last.game.paused?0:1/60);
       const waiting=['ground','preparing'].includes(last.batch?.reason);
       if(waiting){
         stats.readiness_yields++;
         const p=(last.brief_wait?last.validation:last).physics??{},epoch=Number.isSafeInteger(p.epoch)?p.epoch:null;
         const entry=[['r2_consumer_wait',p.r2_consumer_wait],['r2_unsupported_trunk',p.r2_unsupported_trunk],['upgrade.wait',p.io?.upgrade?.wait]].find(([,v])=>typeof v==='string'&&v.length<=96),label=entry?entry.join(':'):last.batch.reason;
+        lastReadinessWait={epoch,label};
         let tally=stats.wait_reasons.find(r=>r.epoch===epoch&&r.label===label);
         if(!tally&&stats.wait_reasons.length<16){tally={epoch,label,requests:0};stats.wait_reasons.push(tally);}
         if(tally)tally.requests++;else stats.wait_reason_overflow++;
