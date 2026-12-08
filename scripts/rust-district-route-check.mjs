@@ -136,9 +136,24 @@ export function admittedDeparture(s,p,plan){
  assert(edge&&s.game.car_support.level===(edge.level??0)&&street.distance<c.interaction_geometry.width/2,'district departure is not on its actual supported Source lane');
  return{direction:'already_departed',...structuredClone(p),street};
 }
-export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure}){
+// Input admission uses the actual native WindowEvent state. The owned runner
+// emits a bounded focus request for Main; Status must prove admission before Map/Open.
+export async function districtMapAdmission(s,{call,guard,focusWindow,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
+ guard(s);if(s.navigation_map?.available===true){assert(s.photo?.window_input?.focused===true,'available map lacks actual input focus');return{state:s,focus:null};}
+ const input=s.photo?.window_input;
+ const refused=reason=>{const error=new Error('ordinary district map setup unavailable: '+reason);error.classification='observer-window-input';error.obstruction={window:s.photo?.window_input,map:s.navigation_map?.available};return error;};
+ if(!input||input.focused!==false||input.occluded||input.suspended||input.exit_requested||typeof focusWindow!=='function')throw refused('not an unfocused live owned window');
+ let focus;try{focus=await focusWindow();}catch(error){throw refused(error.message);}
+ const until=Date.now()+45000;while(Date.now()<until){
+  await sleep(1000);s=await call({op:'status'});guard(s);
+  if(s.navigation_map?.available===true){assert(s.photo?.window_input?.focused===true,'map admission did not observe actual window focus');return{state:s,focus};}
+  if(s.photo?.window_input?.occluded||s.photo?.window_input?.suspended||s.photo?.window_input?.exit_requested)throw refused('owned window became unavailable');
+ }
+ throw refused('real OS focus/map admission did not arrive within bounded setup');
+}
+export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure,focusWindow}){
  let s=await call({op:'status'});valid(s);const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
- const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],egress:null,checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],correctness_only:true,performance_qualified:false};
+ const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],egress:null,checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],map_admissions:[],correctness_only:true,performance_qualified:false};
  const began=Date.now(),visited=new Set(),departed=departure?admittedDeparture(s,departure,plan):null;
  function guard(v){valid(v);assert(v.game.driving&&!v.game.paused&&!v.game.boarding.play&&same(v.player_vehicle.id,id)&&v.physics.epoch===epoch,'district journey lost actual seated Source owner');assert.deepEqual(v.physics.r2.owned_four_wheel.body_handle,body,'controlled same-lease body changed');assert.equal(v.progress.money,money,'unrequested district journey money mutation');const bill=cacheBill(v);receipt.max_cpu=Math.max(receipt.max_cpu,bill.cpu);receipt.max_gpu=Math.max(receipt.max_gpu,bill.gpu+bill.external_gpu);receipt.max_shapes=Math.max(receipt.max_shapes,bill.shapes);assert(Date.now()-began<plan.wall_allowance_ms&&receipt.steps<=plan.max_steps,'finite actual-length district allowance exhausted');return bill;}
  async function advance(input={},count=1){s=await step(input,count);receipt.steps+=count;guard(s);return s;}
@@ -157,7 +172,7 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
   }
   await brake();receipt.egress.point=point(s);
  }
- async function select(goal){s=await call({op:'map',action:'open'});for(let n=0;n<12;n++){assert(!s.error,'ordinary district map unavailable');if(!s.navigation_map?.frame){await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});continue;}const q=mapPixel(s.navigation_map.frame,goal);if(q.inside){s=await call({op:'map_pointer',x:q.pixel[0],y:q.pixel[1]});break;}s=await call({op:'map',action:'zoom_out'});}
+ async function select(goal){const admission=await districtMapAdmission(s,{call,guard,focusWindow});s=admission.state;receipt.map_admissions.push({sequence:s.physics.scene.steps,focus:admission.focus});s=await call({op:'map',action:'open'});for(let n=0;n<12;n++){assert(!s.error,'ordinary district map unavailable');if(!s.navigation_map?.frame){await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});continue;}const q=mapPixel(s.navigation_map.frame,goal);if(q.inside){s=await call({op:'map_pointer',x:q.pixel[0],y:q.pixel[1]});break;}s=await call({op:'map',action:'zoom_out'});}
   assert(s.navigation_map.active,'ordinary map selection unexpectedly closed');let ready=false;for(let n=0;n<400;n++){assert(!s.error,'map refused actual district selection');if(s.navigation_map.selected&&distance(s.navigation_map.selected.point,goal)<.01){ready=true;break;}await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});}assert(ready,'actual map target metadata unavailable');const picked=structuredClone(s.navigation_map.selected.point);s=await call({op:'map',action:'confirm'});assert(!s.navigation_map.active&&distance(s.satnav.target.point,picked)<1e-9&&!s.satnav.target.job,'ordinary map did not commit the actual destination');guard(s);return picked;
  }
  async function leg(goal,label){receipt.phase=label+'-map';const requested=goal;goal=await select(goal);receipt.phase=label+'-route';for(let n=0;n<1200&&routeReadiness(s,goal)==='pending';n++){await advance({handbrake:true},6);s=await call({op:'status'});}assert.notEqual(routeReadiness(s,goal),'pending','actual route metadata did not converge');s=await call({op:'drive_route',x:goal[0],y:goal[1]});guard(s);const way=admittedWay(s,goal,plan,label),record=recordRoute(way),start=point(s),run={label,requested,goal,metres:way.length,edges:way.edges.map(e=>e.id),...record,steps:0,visited:[]};receipt.legs.push(run);let segment=1,best=-Infinity,stalled=0;const progressWindow={steps:0,station:0,best:0,contacts:0},laneStart=edgePosition(start,plan.edges.get(way.edges[0].id)).distance;receipt.phase=label+'-drive';
@@ -179,7 +194,7 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
   }
   assert(run.visited.some(v=>plan.edges.get(v.edge).bridge)&&run.visited.some(v=>plan.edges.get(v.edge).tunnel),'no actual physical bridge/tunnel traversal witness');await settle(label+'-arrival');
  }
- try{guard(s);await settle('start');if(departed)receipt.egress=departed;else await egress();await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
+ try{guard(s);await settle('start');if(departed)receipt.egress=departed;else await egress();await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');{const admission=await districtMapAdmission(s,{call,guard,focusWindow});s=admission.state;receipt.map_admissions.push({sequence:s.physics.scene.steps,focus:admission.focus});}await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
 }
 export function selfTest(){
  assert.equal(sourceGpuProfile({source_gpu_profile_bytes:1073741824}).bytes,1073741824);
