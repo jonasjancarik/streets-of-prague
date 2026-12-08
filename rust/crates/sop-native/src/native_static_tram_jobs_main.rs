@@ -84,8 +84,8 @@ impl Streaming {
         error: String,
     ) -> bool {
         match key.kind() {
-            Kind::Rail => self.tram_rails.worker_failed(key, error).is_ok(),
-            Kind::Trambed => self.tram_bed.worker_failed(key, error).is_ok(),
+            Kind::Rail => self.tram_rails.worker_failed(key, error, &self.cache).is_ok(),
+            Kind::Trambed => self.tram_bed.worker_failed(key, error, &self.cache).is_ok(),
             _ => false,
         }
     }

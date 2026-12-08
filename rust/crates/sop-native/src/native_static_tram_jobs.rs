@@ -54,6 +54,7 @@ struct Seen {
     digest: [u8; 32],
     world: Weak<World>,
     chunks: Weak<Vec<Chunk>>,
+    proof: Option<Weak<sop_world::physics_source::Prepared>>,
     tram: Option<sop_world::static_tram::Identity>,
 }
 impl Seen {
@@ -63,6 +64,12 @@ impl Seen {
             digest: p.source_digest,
             world: Arc::downgrade(&p.world),
             chunks: Arc::downgrade(&p.chunks),
+            proof: p
+                .physics
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map(Arc::downgrade),
             tram: if source {
                 p.static_tram
                     .as_ref()
@@ -75,7 +82,14 @@ impl Seen {
         }
     }
     fn same_base(&self, b: &Self) -> bool {
-        self.ticket == b.ticket && self.world.ptr_eq(&b.world) && self.chunks.ptr_eq(&b.chunks)
+        self.ticket == b.ticket
+            && self.world.ptr_eq(&b.world)
+            && self.chunks.ptr_eq(&b.chunks)
+            && match (&self.proof, &b.proof) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.ptr_eq(b),
+                _ => false,
+            }
     }
     fn base_current(&self, c: &Cache<PreparedTile>) -> bool {
         c.resident(self.ticket.tile)
@@ -84,6 +98,14 @@ impl Seen {
             .is_some_and(|p| {
                 self.world.ptr_eq(&Arc::downgrade(&p.world))
                     && self.chunks.ptr_eq(&Arc::downgrade(&p.chunks))
+                    && match (
+                        &self.proof,
+                        p.physics.as_ref().ok().and_then(Option::as_ref),
+                    ) {
+                        (None, None) => true,
+                        (Some(a), Some(b)) => a.ptr_eq(&Arc::downgrade(b)),
+                        _ => false,
+                    }
             })
     }
     fn current(&self, c: &Cache<PreparedTile>) -> bool {
@@ -278,7 +300,9 @@ impl State {
     pub fn retire_render(&mut self, ticket: Ticket, renderer: &mut Renderer) {
         for row in &mut self.rows {
             if row.home.ticket == ticket {
-                if let Some(upload) = row.gpu.take() { renderer.forget_static_tram(&upload); }
+                if let Some(upload) = row.gpu.take() {
+                    renderer.forget_static_tram(&upload);
+                }
                 row.gpu_error = None;
             }
         }
@@ -313,7 +337,10 @@ impl State {
             row.cpu_bytes = 0;
         }
         row.ready = None;
-        row.signature = None;
+        if row.signature.take().is_some() {
+            row.error = None;
+            row.gpu_error = None;
+        }
         Ok(())
     }
     pub fn before_replace(
@@ -435,6 +462,17 @@ impl State {
                 pin = pin
                     .checked_add(p.ground_world_pin_bytes())
                     .and_then(|b| b.checked_add(p.ground_chunks_pin_bytes()))
+                    .and_then(|b| {
+                        b.checked_add(
+                            p.physics
+                                .as_ref()
+                                .ok()
+                                .and_then(Option::as_ref)
+                                .map_or(0, |p| {
+                                    p.retained_bytes() + 2 * std::mem::size_of::<usize>()
+                                }),
+                        )
+                    })
                     .ok_or(Error::Limit)?;
             }
             if !complete {
@@ -459,7 +497,9 @@ impl State {
             for id in &row.needed {
                 let r = cache.resident(*id).ok_or(Error::Stale)?;
                 let p = r.payload.as_ref().ok_or(Error::Stale)?;
-                grounds.push(Ground::from_tile(r.ticket, p).map_err(|_| Error::Stale)?);
+                grounds.push(
+                    Ground::from_tile_with_source_proof(r.ticket, p).map_err(|_| Error::Stale)?,
+                );
                 seen.push(Seen::new(r.ticket, p, false));
             }
             let plan = Plan {
@@ -540,7 +580,11 @@ impl State {
         }
         let pending = self.pending.take().unwrap();
         drop(finished.permit.take());
-        if pending.cancel.load(Ordering::Acquire) || !finished.signature.current(cache) {
+        if pending.cancel.load(Ordering::Acquire)
+            || !pending.signature.current(cache)
+            || !finished.signature.current(cache)
+        {
+            self.retry_unpublished(finished.key.ticket, cache);
             return Ok(false);
         }
         let Some(row) = self
@@ -550,6 +594,7 @@ impl State {
         else {
             return Ok(false);
         };
+        row.signature = Some(finished.signature);
         match finished.result {
             Ok(geometry) => {
                 let bytes = geometry.retained_bytes() + 2 * std::mem::size_of::<usize>();
@@ -568,22 +613,42 @@ impl State {
                 }
                 row.cpu_bytes = bytes;
                 row.ready = Some(geometry);
-                row.signature = Some(finished.signature);
                 Ok(true)
             }
             Err(e) => {
-                row.signature = Some(finished.signature);
                 row.error = Some(e);
                 Ok(false)
             }
         }
     }
-    pub fn worker_failed(&mut self, key: &Key, error: String) -> Result<(), Error> {
+    fn retry_unpublished(&mut self, ticket: Ticket, cache: &Cache<PreparedTile>) {
+        if let Some(row) = self.rows.iter_mut().find(|r| {
+            r.home.ticket == ticket
+                && r.home.current(cache)
+                && r.signature.is_none()
+                && r.ready.is_none()
+                && r.error.is_none()
+                && r.gpu_error.is_none()
+        }) {
+            row.attempted = false;
+        }
+    }
+    pub fn worker_failed(
+        &mut self,
+        key: &Key,
+        error: String,
+        cache: &Cache<PreparedTile>,
+    ) -> Result<(), Error> {
         if !self.pending.as_ref().is_some_and(|p| p.key.same(key)) {
             return Err(Error::Stale);
         }
-        self.pending = None;
+        let pending = self.pending.take().ok_or(Error::Stale)?;
+        if pending.cancel.load(Ordering::Acquire) || !pending.signature.current(cache) {
+            self.retry_unpublished(key.ticket, cache);
+            return Ok(());
+        }
         if let Some(row) = self.rows.iter_mut().find(|r| r.home.ticket == key.ticket) {
+            row.signature = Some(pending.signature);
             row.error = Some(message(error));
         }
         Ok(())
@@ -598,7 +663,9 @@ impl State {
             return Ok(());
         }
         for row in &mut self.rows {
-            if cache.resident(row.home.ticket.tile).is_none_or(|r| !r.gpu_requested())
+            if cache
+                .resident(row.home.ticket.tile)
+                .is_none_or(|r| !r.gpu_requested())
                 || row.gpu.is_some()
                 || row.gpu_error.is_some()
                 || !row.signature.as_ref().is_some_and(|s| s.current(cache))
@@ -646,7 +713,7 @@ impl State {
     }
     pub fn status(&self) -> serde_json::Value {
         let ready = self.rows.iter().filter_map(|r| r.ready.as_ref());
-        serde_json::json!({"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.source_triangles).sum::<usize>(),"plane_crossings":ready.clone().map(|r|r.plane_crossings).sum::<usize>(),"subfaces":ready.clone().map(|r|r.subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.vertices().len()).sum::<usize>(),"indices":ready.clone().map(|r|r.indices().len()).sum::<usize>(),"preparation_peak":ready.clone().map(|r|r.preparation_bytes).max().unwrap_or(0),"work":ready.clone().map(|r|r.work).sum::<u64>(),"quantized_area":ready.clone().map(|r|r.quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
+        serde_json::json!({"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.source_triangles).sum::<usize>(),"plane_crossings":ready.clone().map(|r|r.plane_crossings).sum::<usize>(),"subfaces":ready.clone().map(|r|r.subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.vertices().len()).sum::<usize>(),"indices":ready.clone().map(|r|r.indices().len()).sum::<usize>(),"preparation_peak":ready.clone().map(|r|r.preparation_bytes).max().unwrap_or(0),"work":ready.clone().map(|r|r.work).sum::<u64>(),"source_seam_cells":ready.clone().map(|r|r.source_seam_cells).sum::<usize>(),"source_seam_area":ready.clone().map(|r|r.source_seam_area).sum::<f64>(),"quantized_area":ready.clone().map(|r|r.quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

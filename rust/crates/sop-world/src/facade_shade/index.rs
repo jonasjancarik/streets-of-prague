@@ -1,6 +1,7 @@
 use super::{Error, Limits, Meter, Result};
 use crate::{bounded::World, chunks::Chunk, streaming::Ticket, tile_job::PreparedTile};
 use std::sync::Arc;
+mod source_bounds;
 /// Strong immutable owners for an admitted worker. Reserve pin_bytes before
 /// moving these owners off-thread; a published result uses weak proof instead.
 pub struct Ground {
@@ -9,6 +10,7 @@ pub struct Ground {
     pub ticket: Ticket,
     pub source_digest: [u8; 32],
     pin_bytes: usize,
+    source: Option<Arc<crate::physics_source::Prepared>>,
 }
 impl Ground {
     pub fn from_tile(ticket: Ticket, p: &PreparedTile) -> Result<Self> {
@@ -19,6 +21,7 @@ impl Ground {
             return Err(Error::Foreign);
         }
         Ok(Self {
+            source: None,
             world: p.world.clone(),
             chunks: p.chunks.clone(),
             ticket,
@@ -29,6 +32,23 @@ impl Ground {
                 .ok_or(Error::Limit)?,
         })
     }
+    /// Native tram seams may use the SAME authenticated f64 capture to prove
+    /// adjacency lost at the final render cast. The caller prepays this pin.
+    pub fn from_tile_with_source_proof(ticket: Ticket, p: &PreparedTile) -> Result<Self> {
+        let mut ground = Self::from_tile(ticket, p)?;
+        if let Some(source) = p.physics.as_ref().map_err(|_| Error::Foreign)? {
+            source
+                .check_world(&p.world.index, &p.world, ticket.tile, p.source_digest)
+                .map_err(|_| Error::Foreign)?;
+            ground.pin_bytes = ground
+                .pin_bytes
+                .checked_add(source.retained_bytes())
+                .and_then(|b| b.checked_add(2 * std::mem::size_of::<usize>()))
+                .ok_or(Error::Limit)?;
+            ground.source = Some(source.clone());
+        }
+        Ok(ground)
+    }
     pub fn pin_bytes(&self) -> usize {
         self.pin_bytes
     }
@@ -36,16 +56,48 @@ impl Ground {
         self.source_digest == p.source_digest
             && Arc::ptr_eq(&self.world, &p.world)
             && Arc::ptr_eq(&self.chunks, &p.chunks)
+            && self.source.as_ref().is_none_or(|a| {
+                p.physics
+                    .as_ref()
+                    .ok()
+                    .and_then(Option::as_ref)
+                    .is_some_and(|b| Arc::ptr_eq(a, b))
+            })
     }
 }
 const LEAF_TRIANGLES: usize = 8;
 #[derive(Clone, Copy)]
 struct Tri {
-    owner: u32,
+    // At most9 owners; remaining28 bits hold the authenticated IR layer and
+    // triangle+1 (the existing capture ceilings are128 layers/1M triangles).
+    owner_source: u32,
     chunk: u32,
     first: u32,
     order: u32,
     bounds: [f32; 4],
+}
+impl Tri {
+    fn owner(&self) -> usize {
+        (self.owner_source >> 28) as usize
+    }
+}
+const SOURCE_MASK: u32 = 0x0fff_ffff;
+const TRIANGLE_BITS: u32 = 21;
+const TRIANGLE_MASK: u32 = (1 << TRIANGLE_BITS) - 1;
+const _: () = assert!(std::mem::size_of::<Tri>() == 32);
+fn admit_source(t: &mut Tri, tag: u32) {
+    let old = t.owner_source & SOURCE_MASK;
+    t.owner_source = (t.owner_source & !SOURCE_MASK)
+        | if old == 0 || old == tag {
+            tag
+        } else {
+            SOURCE_MASK
+        };
+}
+fn reject_ambiguous(t: &mut Tri) {
+    if t.owner_source & SOURCE_MASK == SOURCE_MASK {
+        t.owner_source &= !SOURCE_MASK;
+    }
 }
 #[derive(Clone, Copy)]
 struct Node {
@@ -59,6 +111,42 @@ struct Node {
 pub struct GroundTriangle {
     pub points: [[f64; 3]; 3],
     pub order: u32,
+    pub(crate) source_code: u32,
+}
+impl GroundTriangle {
+    pub(crate) fn has_source(&self) -> bool {
+        self.source_code & SOURCE_MASK != 0
+    }
+}
+const _: () = assert!(std::mem::size_of::<GroundTriangle>() == 80);
+fn key(p: [[f32; 3]; 3]) -> [[u32; 3]; 3] {
+    let mut k = p.map(|p| p.map(f32::to_bits));
+    k.sort_unstable();
+    k
+}
+fn key_hash(key: [[u32; 3]; 3]) -> u64 {
+    key.into_iter().flatten().fold(0xcbf29ce484222325, |h, v| {
+        (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
+    })
+}
+fn captured_points(owners: &[Ground], owner: usize, tag: u32) -> Result<[[f64; 3]; 3]> {
+    let p = owners
+        .get(owner)
+        .and_then(|o| o.source.as_ref())
+        .ok_or(Error::Invalid)?;
+    let l = p
+        .layers()
+        .get((tag >> TRIANGLE_BITS) as usize)
+        .ok_or(Error::Invalid)?;
+    let ids = *l
+        .triangles()
+        .get(((tag & TRIANGLE_MASK).checked_sub(1).ok_or(Error::Invalid)?) as usize)
+        .ok_or(Error::Invalid)?;
+    let o = l.origin();
+    Ok(ids.map(|i| {
+        let p = l.positions()[i as usize];
+        [o[0] + p[0], o[2] + p[2], -(o[1] + p[1])]
+    }))
 }
 pub struct GroundIndex<'a> {
     owners: &'a [Ground],
@@ -66,6 +154,7 @@ pub struct GroundIndex<'a> {
     nodes: Vec<Node>,
     work: u64,
     bytes: usize,
+    peak_bytes: usize,
     limits: Limits,
 }
 fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
@@ -89,7 +178,7 @@ impl<'a> GroundIndex<'a> {
         limits: Limits,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
-        Self::prepare_in_bounds(owners, limits, cancelled, None)
+        Self::prepare_in_bounds(owners, limits, cancelled, None, None)
     }
     /// Optional conservative source XY extent. All ground faces are still
     /// scanned/charged; only faces that cannot intersect any source face are
@@ -99,6 +188,7 @@ impl<'a> GroundIndex<'a> {
         limits: Limits,
         cancelled: &dyn Fn() -> bool,
         source_bounds: Option<[f32; 4]>,
+        source_faces: Option<&[[[f32; 4]; 3]]>,
     ) -> Result<Self> {
         limits.validate()?;
         if owners.is_empty() || owners.len() > 9 {
@@ -110,7 +200,26 @@ impl<'a> GroundIndex<'a> {
             bytes: std::mem::size_of::<Self>(),
             cancelled,
         };
+        let profile = source_faces
+            .filter(|_| owners.iter().any(|o| o.source.is_some()))
+            .map(|s| source_bounds::SourceBounds::prepare(s, &mut meter))
+            .transpose()?;
+        let mut included = Vec::<u8>::new();
+        if profile.is_some() {
+            let total = owners
+                .iter()
+                .flat_map(|o| o.chunks.iter())
+                .filter(|c| c.role.ground_level() == Some(0) && c.visibility.visible(true, false))
+                .try_fold(0usize, |n, c| {
+                    n.checked_add(c.indices.len() / 3).ok_or(Error::Limit)
+                })?;
+            let bytes = total.div_ceil(8);
+            meter.reserve(&mut included, bytes)?;
+            meter.tick(bytes as u64)?;
+            included.resize(bytes, 0);
+        }
         let mut count = 0usize;
+        let mut ordinal = 0usize;
         for (oi, o) in owners.iter().enumerate() {
             if !Arc::ptr_eq(&owners[0].world.index, &o.world.index)
                 || owners[..oi].iter().any(|a| a.ticket.tile == o.ticket.tile)
@@ -128,27 +237,48 @@ impl<'a> GroundIndex<'a> {
                     if p.iter().flatten().any(|v| !v.is_finite()) {
                         return Err(Error::Invalid);
                     }
-                    if nonvertical(p) && source_bounds.is_none_or(|b| overlaps(bounds(p), b)) {
+                    let selected = nonvertical(p)
+                        && source_bounds.is_none_or(|b| overlaps(bounds(p), b))
+                        && match &profile {
+                            Some(profile) => profile.overlaps(bounds(p), &mut meter)?,
+                            None => true,
+                        };
+                    if selected {
                         count = count.checked_add(1).ok_or(Error::Limit)?;
+                        if profile.is_some() {
+                            included[ordinal / 8] |= 1 << (ordinal % 8);
+                        }
                     }
+                    ordinal += 1;
                 }
             }
         }
         let mut triangles = Vec::new();
         meter.reserve(&mut triangles, count)?;
         let mut order = 0u32;
+        ordinal = 0;
         for (oi, o) in owners.iter().enumerate() {
             for (ci, c) in o.chunks.iter().enumerate().filter(|(_, c)| {
                 c.role.ground_level() == Some(0) && c.visibility.visible(true, false)
             }) {
                 for (ti, t) in c.indices.as_chunks::<3>().0.iter().enumerate() {
                     meter.tick(1)?;
+                    let selected = profile
+                        .as_ref()
+                        .map(|_| included[ordinal / 8] & (1 << (ordinal % 8)) != 0);
+                    ordinal += 1;
+                    if selected == Some(false) {
+                        continue;
+                    }
                     let p = t.map(|i| c.vertices[i as usize].position);
-                    if !nonvertical(p) || source_bounds.is_some_and(|b| !overlaps(bounds(p), b)) {
+                    if selected.is_none()
+                        && (!nonvertical(p)
+                            || source_bounds.is_some_and(|b| !overlaps(bounds(p), b)))
+                    {
                         continue;
                     }
                     triangles.push(Tri {
-                        owner: oi.try_into().map_err(|_| Error::Limit)?,
+                        owner_source: u32::try_from(oi).map_err(|_| Error::Limit)? << 28,
                         chunk: ci.try_into().map_err(|_| Error::Limit)?,
                         first: ti.try_into().map_err(|_| Error::Limit)?,
                         order,
@@ -161,10 +291,128 @@ impl<'a> GroundIndex<'a> {
         if count == 0 {
             return Err(Error::MissingGround);
         }
+        // A temporary exact-key table maps the existing rounded receiver
+        // faces to authenticated IR lineage. No source geometry is copied and
+        // no sorting/nearest truncation is needed. The SAME8MiB cap prepays
+        // this table along with the original32-byte BVH rows and all nodes.
+        let mut peak_bytes = meter.bytes;
+        if owners.iter().any(|o| o.source.is_some()) {
+            let capacity = count
+                .checked_mul(2)
+                .and_then(usize::checked_next_power_of_two)
+                .ok_or(Error::Limit)?;
+            let mut slots = Vec::<u32>::new();
+            meter.reserve(&mut slots, capacity)?;
+            meter.tick(capacity as u64)?;
+            slots.resize(capacity, 0);
+            let points = |t: &Tri| -> Result<[[f32; 3]; 3]> {
+                let c = &owners[t.owner()].chunks[t.chunk as usize];
+                c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
+                    .try_into()
+                    .map(|ids: [u32; 3]| ids.map(|i| c.vertices[i as usize].position))
+                    .map_err(|_| Error::Invalid)
+            };
+            let slot = |owner: usize, k: [[u32; 3]; 3]| {
+                ((key_hash(k) ^ (owner as u64).wrapping_mul(0x9e3779b97f4a7c15)) as usize)
+                    & (capacity - 1)
+            };
+            for (ti, t) in triangles.iter().enumerate() {
+                if owners[t.owner()].source.is_none() {
+                    continue;
+                }
+                meter.tick(10)?;
+                let mut at = slot(t.owner(), key(points(t)?));
+                while slots[at] != 0 {
+                    meter.tick(1)?;
+                    at = (at + 1) & (capacity - 1);
+                }
+                slots[at] = u32::try_from(ti + 1).map_err(|_| Error::Limit)?;
+            }
+            for (oi, o) in owners.iter().enumerate() {
+                if let Some(p) = &o.source {
+                    for (li, l) in p.layers().iter().enumerate().filter(|(_, l)| {
+                        l.level() == 0
+                            && matches!(
+                                l.kind(),
+                                crate::physics_source::Kind::Terrain
+                                    | crate::physics_source::Kind::Road
+                                    | crate::physics_source::Kind::Kerb
+                            )
+                    }) {
+                        for (ti, _) in l.triangles().iter().enumerate() {
+                            meter.tick(1)?;
+                            let tag = (u32::try_from(li).map_err(|_| Error::Limit)?
+                                << TRIANGLE_BITS)
+                                | u32::try_from(ti + 1).map_err(|_| Error::Limit)?;
+                            if li >= 128 || ti + 1 > TRIANGLE_MASK as usize || tag == SOURCE_MASK {
+                                return Err(Error::Limit);
+                            }
+                            let source =
+                                captured_points(owners, oi, tag)?.map(|p| p.map(|v| v as f32));
+                            if !nonvertical(source)
+                                || source_bounds.is_some_and(|b| !overlaps(bounds(source), b))
+                            {
+                                continue;
+                            }
+                            meter.tick(9)?;
+                            let exact = key(source);
+                            let mut at = slot(oi, exact);
+                            while slots[at] != 0 {
+                                meter.tick(10)?;
+                                let t = &mut triangles[(slots[at] - 1) as usize];
+                                // Hash collisions never establish proof. Every
+                                // owner and all nine XYZ words must match.
+                                if t.owner() == oi && key(points(t)?) == exact {
+                                    admit_source(t, tag);
+                                }
+                                at = (at + 1) & (capacity - 1);
+                            }
+                        }
+                    }
+                }
+            }
+            // Rounded duplicates with ambiguous IR lineage remain unproven.
+            for t in &mut triangles {
+                reject_ambiguous(t);
+            }
+            #[cfg(test)]
+            if std::env::var_os("SOP_RAIL_INDEX_PROBE").is_some() {
+                eprintln!(
+                    "GROUND_INDEX count={count} slots={capacity} bytes={} cap={} work={}",
+                    meter.bytes, meter.limits.bytes, meter.work
+                );
+            }
+            let scratch_bytes = slots.capacity() * std::mem::size_of::<u32>();
+            peak_bytes = peak_bytes.max(meter.bytes);
+            drop(slots);
+            meter.bytes = meter
+                .bytes
+                .checked_sub(scratch_bytes)
+                .ok_or(Error::Invalid)?;
+        }
+        peak_bytes = peak_bytes.max(meter.bytes);
+        let scratch = profile
+            .as_ref()
+            .map_or(0, source_bounds::SourceBounds::bytes)
+            + included.capacity();
+        drop(profile);
+        drop(included);
+        meter.bytes = meter.bytes.checked_sub(scratch).ok_or(Error::Invalid)?;
         let node_cap = Self::node_capacity(count, &mut meter)?;
         let mut nodes = Vec::new();
         meter.reserve(&mut nodes, node_cap)?;
-        Self::build(&mut triangles, &mut nodes, 0, count, &mut meter)?;
+        Self::build(&mut triangles, &mut nodes, 0, count, &mut meter).map_err(|e| {
+            if e == Error::Limit {
+                Error::ProjectionLimit {
+                    stage: "ground BVH",
+                    work: meter.work,
+                    bytes: meter.bytes,
+                    face: count,
+                }
+            } else {
+                e
+            }
+        })?;
         if nodes.len() != node_cap {
             return Err(Error::Invalid);
         }
@@ -174,6 +422,7 @@ impl<'a> GroundIndex<'a> {
             nodes,
             work: meter.work,
             bytes: meter.bytes,
+            peak_bytes: peak_bytes.max(meter.bytes),
             limits,
         })
     }
@@ -250,8 +499,8 @@ impl<'a> GroundIndex<'a> {
     }
     fn select(
         t: &mut [Tri],
-        mut lo: usize,
-        mut hi: usize,
+        lo: usize,
+        hi: usize,
         nth: usize,
         axis: usize,
         meter: &mut Meter<'_>,
@@ -261,30 +510,24 @@ impl<'a> GroundIndex<'a> {
                 .total_cmp(&(f64::from(b.bounds[axis]) + f64::from(b.bounds[axis + 2])))
                 .then(a.order.cmp(&b.order))
         };
-        while hi - lo > 1 {
-            let pivot = t[lo + (hi - lo) / 2];
-            t.swap(lo + (hi - lo) / 2, hi - 1);
-            let mut cut = lo;
-            for i in lo..hi - 1 {
-                meter.tick(1)?;
-                if cmp(t[i], pivot).is_lt() {
-                    t.swap(i, cut);
-                    cut += 1
-                }
-            }
-            t.swap(cut, hi - 1);
-            if cut == nth {
-                break;
-            } else if nth < cut {
-                hi = cut
-            } else {
-                lo = cut + 1
-            }
-        }
+        // The unique order tie-break selects the SAME median and left/right
+        // face sets as the old repeated Lomuto partition. Queries still sort
+        // by original order. Standard bounded selection avoids adversarial
+        // repeated scans of a large real receiver bank.
+        meter.tick(0)?;
+        let comparisons = std::cell::Cell::new(0_u64);
+        t[lo..hi].select_nth_unstable_by(nth - lo, |a, b| {
+            comparisons.set(comparisons.get() + 1);
+            cmp(*a, *b)
+        });
+        meter.tick(comparisons.get())?;
         Ok(())
     }
     pub fn retained_bytes(&self) -> usize {
         self.bytes
+    }
+    pub fn preparation_bytes(&self) -> usize {
+        self.peak_bytes
     }
     pub fn work(&self) -> u64 {
         self.work
@@ -295,6 +538,23 @@ impl<'a> GroundIndex<'a> {
     }
     pub fn triangles(&self) -> usize {
         self.triangles.len()
+    }
+    pub(crate) fn source(&self, t: &GroundTriangle) -> Result<Option<[[f64; 3]; 3]>> {
+        let tag = t.source_code & SOURCE_MASK;
+        if tag == 0 {
+            return Ok(None);
+        }
+        let proof = captured_points(self.owners, (t.source_code >> 28) as usize, tag)?;
+        let mut mapped = [[0.; 3]; 3];
+        for (i, p) in t.points.iter().enumerate() {
+            mapped[i] = *proof
+                .iter()
+                .find(|q| {
+                    q.map(|v| v as f32).map(f32::to_bits) == p.map(|v| v as f32).map(f32::to_bits)
+                })
+                .ok_or(Error::Invalid)?;
+        }
+        Ok(Some(mapped))
     }
     /// A bounded query returns complete candidates in original owner/chunk/face
     /// order, never a nearest/truncated subset.
@@ -442,7 +702,7 @@ impl<'a> GroundIndex<'a> {
             if after.is_some_and(|order| t.order <= order) || !overlaps(t.bounds, b) {
                 continue;
             }
-            let c = &self.owners[t.owner as usize].chunks[t.chunk as usize];
+            let c = &self.owners[t.owner()].chunks[t.chunk as usize];
             let points = c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
@@ -454,6 +714,7 @@ impl<'a> GroundIndex<'a> {
             let candidate = GroundTriangle {
                 points,
                 order: t.order,
+                source_code: t.owner_source,
             };
             if out.len() < self.limits.local_candidates {
                 out.push(candidate);
@@ -497,7 +758,7 @@ impl<'a> GroundIndex<'a> {
             if !overlaps(t.bounds, b) {
                 continue;
             }
-            let c = &self.owners[t.owner as usize].chunks[t.chunk as usize];
+            let c = &self.owners[t.owner()].chunks[t.chunk as usize];
             let points = c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
@@ -512,8 +773,51 @@ impl<'a> GroundIndex<'a> {
             out.push(GroundTriangle {
                 points,
                 order: t.order,
+                source_code: t.owner_source,
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod source_proof_tests {
+    use super::*;
+    #[test]
+    fn distinct_source_faces_with_identical_final_words_remain_unproven() {
+        let a = [
+            [4096.00005, 5., 4096.],
+            [4097., 5., 4096.],
+            [4096., 5., 4097.],
+        ];
+        let mut b = a;
+        b[0][0] += 0.00001;
+        assert_ne!(a, b);
+        assert_eq!(
+            key(a.map(|p| p.map(|v| v as f32))),
+            key(b.map(|p| p.map(|v| v as f32)))
+        );
+        let mut t = Tri {
+            owner_source: 3 << 28,
+            chunk: 0,
+            first: 0,
+            order: 0,
+            bounds: [4096., 4096., 4097., 4097.],
+        };
+        admit_source(&mut t, 1);
+        admit_source(&mut t, 1);
+        assert_eq!(t.owner_source & SOURCE_MASK, 1);
+        admit_source(&mut t, (1 << TRIANGLE_BITS) | 1);
+        admit_source(&mut t, 1);
+        reject_ambiguous(&mut t);
+        assert_eq!(t.owner(), 3);
+        assert!(
+            !GroundTriangle {
+                points: a.map(|p| p.map(|v| f64::from(v as f32))),
+                order: 0,
+                source_code: t.owner_source
+            }
+            .has_source()
+        );
     }
 }

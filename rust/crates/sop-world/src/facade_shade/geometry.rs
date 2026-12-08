@@ -7,6 +7,8 @@ const STACK_ALLOWANCE: usize = 64 * 1024;
 const MAX_POINTS: usize = 16;
 const AREA_EPS: f64 = 1e-14;
 const HEIGHT_EPS: f64 = 1e-8;
+mod source_seam;
+type SourceProof<'a> = dyn Fn(&GroundTriangle) -> Result<Option<[[f64; 3]; 3]>> + 'a;
 fn capacity_limit(stage: &'static str) -> Error {
     Error::ProjectionLimit {
         stage,
@@ -43,6 +45,8 @@ pub struct Prepared {
     pub streamed_faces: usize,
     pub streamed_candidates: usize,
     pub max_streamed_candidates: usize,
+    pub source_seam_cells: usize,
+    pub source_seam_area: f64,
 }
 impl Prepared {
     /// Lossless final-f32 index compaction for retained surface projections.
@@ -251,6 +255,52 @@ fn push(out: &mut Vec<Cell>, c: Cell) -> Result<()> {
     Ok(())
 }
 #[allow(clippy::too_many_arguments)]
+fn cells_with_source(
+    source: [[f64; 4]; 3],
+    candidates: &[GroundTriangle],
+    current: &mut Vec<Cell>,
+    next: &mut Vec<Cell>,
+    input_ulp: f64,
+    resolve_crossings: bool,
+    close_quantization: bool,
+    source_proof: &SourceProof<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<Slivers> {
+    current.clear();
+    let mut first = Cell::empty(None);
+    for p in source {
+        first.push([p[0], p[2], p[3]])?
+    }
+    push(current, first)?;
+    let mut crossings = 0;
+    meter.tick(candidates.len() as u64)?;
+    let covered_only = candidates.iter().any(GroundTriangle::has_source);
+    for ci in 0..candidates.len() {
+        crossings += overlay_candidate(
+            ci,
+            candidates,
+            current,
+            next,
+            resolve_crossings,
+            covered_only,
+            covered_only,
+            meter,
+        )?;
+    }
+    let seams = source_seam::repair(current, candidates, source_proof, meter)?;
+    let mut result = finish_cells(
+        current,
+        input_ulp,
+        close_quantization,
+        crossings,
+        first.area().abs(),
+    )?;
+    result.seam_cells = seams.0;
+    result.seam_area = seams.1;
+    Ok(result)
+}
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 fn cells(
     source: [[f64; 4]; 3],
     candidates: &[GroundTriangle],
@@ -261,32 +311,19 @@ fn cells(
     close_quantization: bool,
     meter: &mut Meter<'_>,
 ) -> Result<Slivers> {
-    current.clear();
-    let mut first = Cell::empty(None);
-    for p in source {
-        first.push([p[0], p[2], p[3]])?
-    }
-    push(current, first)?;
-    let mut crossings = 0;
-    for ci in 0..candidates.len() {
-        crossings += overlay_candidate(
-            ci,
-            candidates,
-            current,
-            next,
-            resolve_crossings,
-            false,
-            meter,
-        )?;
-    }
-    finish_cells(
+    cells_with_source(
+        source,
+        candidates,
         current,
+        next,
         input_ulp,
+        resolve_crossings,
         close_quantization,
-        crossings,
-        first.area().abs(),
+        &|_| Ok(None),
+        meter,
     )
 }
+#[allow(clippy::too_many_arguments)]
 fn overlay_candidate(
     ci: usize,
     candidates: &[GroundTriangle],
@@ -294,6 +331,7 @@ fn overlay_candidate(
     next: &mut Vec<Cell>,
     resolve_crossings: bool,
     elide_hidden: bool,
+    covered_only: bool,
     meter: &mut Meter<'_>,
 ) -> Result<usize> {
     let t = &candidates[ci];
@@ -302,7 +340,11 @@ fn overlay_candidate(
     let [a, b, c] = t.points;
     let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
     for &cell in current.iter() {
-        if elide_hidden {
+        // The local authenticated path keeps every uncovered/unproven cut.
+        // Only a source-backed current receiver may avoid irrelevant cuts.
+        if elide_hidden
+            && (!covered_only || cell.winner.is_some_and(|old| candidates[old].has_source()))
+        {
             // An empty exact overlap contributes to neither covered nor uncovered
             // cells. Extended edge lines alone must not partition either.
             // For a covered overlap, retain the genuine prior receiver only
@@ -500,6 +542,8 @@ fn finish_cells(
 
 #[derive(Default, Debug, PartialEq)]
 struct Slivers {
+    seam_cells: usize,
+    seam_area: f64,
     crossings: usize,
     cells: usize,
     area: f64,
@@ -663,7 +707,7 @@ fn project_piece(
             input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
         }
     }
-    let skipped = cells(
+    let skipped = cells_with_source(
         t,
         candidates,
         current,
@@ -671,9 +715,12 @@ fn project_piece(
         input_ulp,
         resolve_crossings,
         combined_quantization,
+        &|t| index.source(t),
         meter,
     )?;
     stats.skipped.crossings += skipped.crossings;
+    stats.skipped.seam_cells += skipped.seam_cells;
+    stats.skipped.seam_area += skipped.seam_area;
     stats.skipped.cells += skipped.cells;
     stats.skipped.area += skipped.area;
     stats.skipped.collapsed += skipped.collapsed;
@@ -766,8 +813,16 @@ fn project_streamed(
                 meter.tick(2)?;
                 input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
             }
-            crossings +=
-                overlay_candidate(slot, winners, current, next, resolve_crossings, true, meter)?;
+            crossings += overlay_candidate(
+                slot,
+                winners,
+                current,
+                next,
+                resolve_crossings,
+                true,
+                false,
+                meter,
+            )?;
         }
         after = candidates.last().map(|t| t.order);
         if !more {
@@ -778,6 +833,7 @@ fn project_streamed(
     if stats.subfaces > 32768 {
         return Err(capacity_limit("projected subfaces"));
     }
+    let seams = source_seam::repair(current, winners, &|t| index.source(t), meter)?;
     let skipped = finish_cells(
         current,
         input_ulp,
@@ -785,6 +841,8 @@ fn project_streamed(
         crossings,
         first.area().abs(),
     )?;
+    stats.skipped.seam_cells += seams.0;
+    stats.skipped.seam_area += seams.1;
     stats.streamed_faces += 1;
     stats.streamed_candidates += count;
     stats.max_streamed_candidates = stats.max_streamed_candidates.max(count);
@@ -858,6 +916,8 @@ pub fn prepare(
             streamed_faces: 0,
             streamed_candidates: 0,
             max_streamed_candidates: 0,
+            source_seam_cells: 0,
+            source_seam_area: 0.,
         });
     }
     let mut vertices = Vec::new();
@@ -898,19 +958,26 @@ pub fn prepare(
     } else {
         None
     };
-    let index = GroundIndex::prepare_in_bounds(owners, index_limits, cancelled, source_bounds)
-        .map_err(|e| {
-            if e == Error::Limit {
-                Error::ProjectionLimit {
-                    stage: "ground index",
-                    work: meter.work,
-                    bytes: meter.bytes,
-                    face: 0,
-                }
-            } else {
-                e
+    let index = GroundIndex::prepare_in_bounds(
+        owners,
+        index_limits,
+        cancelled,
+        source_bounds,
+        source.tram.map(|_| source.triangles.as_slice()),
+    )
+    .map_err(|e| {
+        if e == Error::Limit {
+            Error::ProjectionLimit {
+                stage: "ground index",
+                work: meter.work,
+                bytes: meter.bytes,
+                face: 0,
             }
-        })?;
+        } else {
+            e
+        }
+    })?;
+    let preparation_peak = meter.bytes + index.preparation_bytes();
     meter.bytes += index.retained_bytes();
     meter.tick(index.work())?;
     let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
@@ -1018,7 +1085,7 @@ pub fn prepare(
         source_triangles: count,
         ground_triangles: index.triangles(),
         work: meter.work,
-        preparation_bytes: meter.bytes,
+        preparation_bytes: meter.bytes.max(preparation_peak),
         max_candidates: stats.max_candidates,
         subfaces: stats.subfaces,
         source_area,
@@ -1033,6 +1100,8 @@ pub fn prepare(
         streamed_faces: stats.streamed_faces,
         streamed_candidates: stats.streamed_candidates,
         max_streamed_candidates: stats.max_streamed_candidates,
+        source_seam_cells: stats.skipped.seam_cells,
+        source_seam_area: stats.skipped.seam_area,
     })
 }
 #[cfg(test)]
@@ -1040,9 +1109,97 @@ mod tests {
     use super::*;
     fn tri(h: f64) -> GroundTriangle {
         GroundTriangle {
+            source_code: 0,
             points: [[0., h, 0.], [2., h, 0.], [0., h, 2.]],
             order: 0,
         }
+    }
+    #[test]
+    fn authenticated_covered_elision_preserves_xy_alpha_height_and_refuses_holes() {
+        let source = [[0., 5., 0., 0.4], [2., 5., 0., 0.4], [0., 5., 2., 0.]];
+        let base = tri(2.);
+        let hidden = GroundTriangle {
+            points: [[0.2, 0., 0.2], [1.3, 0., 0.2], [0.2, 0., 1.3]],
+            order: 7,
+            source_code: 0,
+        };
+        let mut meter = Meter {
+            limits: Limits::default(),
+            work: 0,
+            bytes: 0,
+            cancelled: &|| false,
+        };
+        let mut reference = Vec::with_capacity(MAX_CELLS);
+        let mut scratch = Vec::with_capacity(MAX_CELLS);
+        cells(
+            source,
+            &[base, hidden],
+            &mut reference,
+            &mut scratch,
+            0.,
+            true,
+            false,
+            &mut meter,
+        )
+        .unwrap();
+        assert!(reference.len() > 1);
+        let mut proven = base;
+        proven.source_code = 1;
+        let mut actual = Vec::with_capacity(MAX_CELLS);
+        cells_with_source(
+            source,
+            &[proven, hidden],
+            &mut actual,
+            &mut scratch,
+            0.,
+            true,
+            false,
+            &|_| Ok(None),
+            &mut meter,
+        )
+        .unwrap();
+        assert_eq!(actual.len(), 1);
+        assert_eq!(
+            actual[0].area().abs(),
+            reference.iter().map(|c| c.area().abs()).sum::<f64>()
+        );
+        for cell in &actual {
+            for &p in &cell.points[..cell.len] {
+                assert!((p[2] - (0.4 - 0.2 * p[1])).abs() < 1e-14);
+                assert_eq!(plane(&proven, p), 2.);
+            }
+        }
+        let mut partial = hidden;
+        partial.source_code = 1;
+        assert!(matches!(
+            cells_with_source(
+                source,
+                &[partial],
+                &mut actual,
+                &mut scratch,
+                0.,
+                true,
+                false,
+                &|_| Ok(None),
+                &mut meter
+            ),
+            Err(Error::Uncovered { .. })
+        ));
+        // A mixed bank does not let proof on an incoming hidden face elide
+        // cuts of an unproven current receiver.
+        cells_with_source(
+            source,
+            &[base, partial],
+            &mut actual,
+            &mut scratch,
+            0.,
+            true,
+            false,
+            &|_| Ok(None),
+            &mut meter,
+        )
+        .unwrap();
+        assert_eq!(actual.len(), reference.len());
     }
     #[test]
     fn actual_highest_plane_preserves_xy_alpha_and_refuses_holes_crossings_and_limits() {
@@ -1141,9 +1298,10 @@ mod tests {
                 serial += 1;
                 let slot = winner_slot(&a, &mut stamps, serial, &mut meter).unwrap();
                 winners[slot] = *candidate;
-                crossings +=
-                    overlay_candidate(slot, &winners, &mut a, &mut b, true, false, &mut meter)
-                        .unwrap();
+                crossings += overlay_candidate(
+                    slot, &winners, &mut a, &mut b, true, false, false, &mut meter,
+                )
+                .unwrap();
             }
         }
         let streamed = finish_cells(&mut a, 0., false, crossings, first.area().abs()).unwrap();
@@ -1161,6 +1319,7 @@ mod tests {
         // A genuine higher contribution must retain the ordinary exact split.
         let base = tri(2.);
         let hidden = GroundTriangle {
+            source_code: 0,
             points: [[0.2, 0., 0.2], [1.3, 0., 0.2], [0.2, 0., 1.3]],
             order: 7,
         };
@@ -1186,7 +1345,8 @@ mod tests {
             let mut crossings = 0;
             for ci in 0..planes.len() {
                 crossings +=
-                    overlay_candidate(ci, &planes, &mut a, &mut b, true, true, &mut meter).unwrap();
+                    overlay_candidate(ci, &planes, &mut a, &mut b, true, true, false, &mut meter)
+                        .unwrap();
             }
             let actual = finish_cells(&mut a, 0., false, crossings, first.area().abs()).unwrap();
             assert_eq!(actual, reference);
@@ -1207,6 +1367,7 @@ mod tests {
         // Disjoint edge lines must not partition an uncovered region, but a
         // genuinely partial receiver retains its exact partition and hole.
         let disjoint = GroundTriangle {
+            source_code: 0,
             points: [[1.5, 0., 1.5], [3., 0., 1.5], [1.5, 0., 3.]],
             order: 8,
         };
@@ -1222,12 +1383,13 @@ mod tests {
                 &mut scratch,
                 true,
                 false,
+                false,
                 &mut meter,
             )
             .unwrap();
             a.clear();
             push(&mut a, first).unwrap();
-            overlay_candidate(0, &planes, &mut a, &mut b, true, true, &mut meter).unwrap();
+            overlay_candidate(0, &planes, &mut a, &mut b, true, true, false, &mut meter).unwrap();
             assert!((a.iter().map(|c| c.area().abs()).sum::<f64>() - 2.).abs() < 1e-12);
             if incoming.order == disjoint.order {
                 assert_eq!(a.len(), 1);
