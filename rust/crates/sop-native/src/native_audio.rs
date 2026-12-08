@@ -1,5 +1,7 @@
 //! Application-owned event/lifetime boundary. No sample or movement inference.
 use crate::audio;
+#[path = "native_audio/radio_warm.rs"]
+pub(crate) mod radio_warm;
 use sop_app::sound::{
     Contact, DoorSpatial, EarRight, EventStamp, FootfallInput, Listener, WalkingGait,
 };

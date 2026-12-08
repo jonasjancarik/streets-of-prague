@@ -188,8 +188,13 @@ action could write a stale occupied owner. The host now applies that source earl
 inactive transition with the actual context/on observation, before another action.
 The controller and test expectations were not changed to conceal the failure.
 
-The single-car MVP also supplies actual source near/linger gap queries. Traffic
-Warm queries remain unavailable pending its complete spatial-query integration.
+The single-car MVP supplies actual source near/linger gap queries. The full
+traffic host now uses the existing Source moving/resting queries at 25m and 30m,
+resolving current player, loose, Traffic and responder cars by their full IDs.
+The unchanged controller applies the 20s warm and 60s lingering-stream lifetimes;
+paused observations supply zero elapsed time. No car/lease or spatial snapshot
+is copied or retained by this adapter. Full-product warm/retirement playback
+remains a device gate; the connected receipt above qualifies the earlier MVP.
 This is a Windows live integration receipt, not qualification of every station,
 all networks, formats, long sessions, other platforms or a performance gain.
 Native transport gates and historical finite-file/PCM failures remain separate.

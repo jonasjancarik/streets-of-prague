@@ -3282,27 +3282,69 @@ impl App {
             }
             self.audio_preferences.observe_radio(live);
         }
-        // The single-car MVP has a complete actual near/linger query. The
-        // traffic profile keeps Warm unavailable until its spatial query is wired.
-        if !self.options.traffic && self.radio.is_some() {
-            let car = &self.game.car;
-            let walker = &self.game.walker;
-            let gap = car.interaction_vehicle().gap([walker.x, walker.y]);
-            let near = !self.game.driving
-                && walker.flight.is_none()
-                && car.two_wheel().is_none()
-                && (car.x - walker.x).hypot(car.y - walker.y) <= 25.
-                && gap < 20.;
-            let near_linger = self
-                .radio
-                .as_ref()
-                .and_then(|r| r.lingering())
-                .is_some_and(|l| l.key == key && gap < 30.);
-            self.radio_frame_command(audio::RadioCommand::Warm {
-                near,
-                dt,
-                near_linger,
-            });
+        if self.radio.is_some() {
+            let foot = [self.game.walker.x, self.game.walker.y];
+            let linger = self.radio.as_ref().and_then(|r| r.lingering()).map(|l| l.key);
+            let mut near = false;
+            let mut near_linger = false;
+            let observed = if let Some(traffic) = &self.city_traffic {
+                // Reuse the Source moving/resting hash membership. Resolve its
+                // full IDs against CURRENT owners after the completed tail;
+                // no car, lease or stale snapshot pose is cloned/retained.
+                let current = |key| {
+                    let body = match key {
+                        native_traffic::BodyKey::Foreground => native_motion::Key::Foreground,
+                        native_traffic::BodyKey::City(id) => native_motion::Key::City(id),
+                    };
+                    self.player_vehicle.body(&self.game, body).map(|(car, _)| car).or_else(|| {
+                        let native_traffic::BodyKey::City(id) = key else { return None; };
+                        self.city_motion.as_ref().and_then(|(m, _)| m.vehicle(id))
+                            .or_else(|| traffic.vehicle(id))
+                            .or_else(|| self.police.owner.as_ref().and_then(|p| p.vehicle(id)))
+                            .or_else(|| self.medical.owner.as_deref().and_then(|p| p.vehicle(id)))
+                            .or_else(|| self.fire.owner.as_deref().and_then(|p| p.vehicle(id)))
+                            .map(|v| &v.car)
+                    })
+                };
+                Some((|| -> std::result::Result<(), sop_core::network::NetworkError> {
+                    if !self.game.driving && !self.player_air.active() && !self.tram_service.active() {
+                        traffic.frozen_cars_near(foot, 25., &mut |key| {
+                            if !near && let Some(car) = current(key) { near = native_audio::radio_warm::near(car, foot); }
+                            Ok(())
+                        })?;
+                    }
+                    if let Some(expected) = linger {
+                        traffic.frozen_cars_near(foot, 30., &mut |key| {
+                            let encoded = match key {
+                                native_traffic::BodyKey::Foreground => self.hatch_key(),
+                                native_traffic::BodyKey::City(id) => id.encoded(),
+                            };
+                            if encoded == expected && let Some(car) = current(key) { near_linger = native_audio::radio_warm::lingering(expected, encoded, car, foot); }
+                            Ok(())
+                        })?;
+                    }
+                    Ok(())
+                })())
+            } else if !self.options.traffic {
+                // Preserve the single-car MVP's existing actual body query.
+                let car = &self.game.car;
+                let gap = car.interaction_vehicle().gap(foot);
+                near = !self.game.driving && self.game.walker.flight.is_none()
+                    && car.two_wheel().is_none()
+                    && (car.x-foot[0]).hypot(car.y-foot[1]) <= 25. && gap < 20.;
+                near_linger = linger.is_some_and(|owner| owner == key && gap < 30.);
+                Some(Ok(()))
+            } else {
+                // Source construction has not published a car query yet.
+                None
+            };
+            match observed {
+                Some(Ok(())) => self.radio_frame_command(audio::RadioCommand::Warm {
+                    near, dt: native_audio::radio_warm::elapsed(dt, self.game.paused), near_linger,
+                }),
+                Some(Err(error)) => self.radio_error = Some(format!("radio actual Source car query: {error:?}")),
+                None => {},
+            }
         }
         if self.streaming.is_some() {
             self.audio_events
