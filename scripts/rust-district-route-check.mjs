@@ -193,6 +193,13 @@ export function admittedDeparture(s,p,plan){
  assert(edge&&s.game.car_support.level===(edge.level??0)&&street.distance<c.interaction_geometry.width/2,'district departure is not on its actual supported Source lane');
  return{direction:'already_departed',...structuredClone(p),street};
 }
+export function takenMergeSteps(s,id,waypoint,input,departed){
+ // Only admittedDeparture's Taken proof enables the existing short feedback
+ // policy. guard() still authenticates the current body/Scene after each call.
+ return id&&departed?.direction==='already_departed'&&same(id,departed.id)
+  &&same(id,s.player_vehicle.id)&&departed.epoch===s.physics.epoch
+  ?parkedCruiseSteps(s,id,waypoint,input,6):1;
+}
 // Input admission uses the actual native WindowEvent state. The owned runner
 // emits a bounded focus request for Main; Status must prove admission before Map/Open.
 export async function districtMapAdmission(s,{call,guard,focusWindow,sleep=ms=>new Promise(r=>setTimeout(r,ms))}){
@@ -285,7 +292,7 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
    // A one-step ordinary Shift request acquires preference; it never becomes a
    // long batch until the reply authenticates the actual lane/body/support.
    if(!merging&&!routeMatch&&Math.abs(control.input?.steer??1)<.25&&!nearGoal){input.run=true;}
-   const count=merging?1:useAssist&&!nearGoal?assistedBatch(s,way,segment,plan,goal,input):parkedCruiseSteps(s,id,way.points[segment],{throttle:input.throttle,steer:input.steer??s.lane_assist?.output?.steer??0},6);
+   const count=merging?takenMergeSteps(s,id,way.points[segment],input,departed):useAssist&&!nearGoal?assistedBatch(s,way,segment,plan,goal,input):parkedCruiseSteps(s,id,way.points[segment],{throttle:input.throttle,steer:input.steer??s.lane_assist?.output?.steer??0},6);
    const before=point(s);await advance(input,count);run.steps+=count;if(count===120)receipt.batches_120++;else receipt.manual_batches++;
    // The genuine surveyed wall is beside the north portal. Review it before
    // entering the vault, without leaving or moving the actual controlled car.
@@ -323,5 +330,13 @@ export function selfTest(){
  assert.equal(assistedBatch(s,way,1,plan,[200,0],input),120);
  for(const change of[s=>s.parking.live.nearby=Array(16).fill({x:1000,y:1000}),s=>s.lane_assist.satnav_preference=false,s=>s.navigation.revision++,s=>s.physics.r2.owned_four_wheel.readback.motion.sequence--,s=>s.physics.ready=false,s=>s.physics.r2.nearby_four_wheel.push({id:{slot:5,generation:1},readback:{...readback,model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[12,2,0,1]]}}),s=>s.crowd={state:{poses:[{x:12,y:0}]}},s=>s.physics.r2_external_people={officers:{ids:[{slot:8,generation:1}]}}]){const bad=structuredClone(s);change(bad);assert.equal(assistedBatch(bad,way,1,plan,[200,0],input),6,'uncertified long hold must reuse ordinary short feedback');}
  const turn=structuredClone(s);turn.lane_assist.output.steer=.7;assert.equal(assistedBatch(turn,way,1,plan,[200,0],input),1);
+ const departed={direction:'already_departed',id,epoch:7},mergeInput={throttle:.4,steer:0};
+ assert.equal(takenMergeSteps(s,id,[20,0],mergeInput,departed),6);
+ assert.equal(takenMergeSteps(s,id,[20,0],mergeInput,null),1,'Original/unproven merge retains per-tick control');
+ for(const change of [p=>p.epoch++,p=>p.id={slot:4,generation:2}]){const bad=structuredClone(departed);change(bad);assert.equal(takenMergeSteps(s,id,[20,0],mergeInput,bad),1);}
+ const touching=structuredClone(s);touching.physics.r2.contacts=[{source:id}];assert.equal(takenMergeSteps(touching,id,[20,0],mergeInput,departed),1);
+ assert.equal(takenMergeSteps(s,id,[20,0],{...mergeInput,steer:.3},departed),1);
+ assert.equal(takenMergeSteps(s,id,[3,0],mergeInput,departed),1);
+ for(const steer of [-1,-.3,0,.3,1])for(const point of [[1,0],[4,0],[20,0]]){const n=takenMergeSteps(s,id,point,{...mergeInput,steer},departed);assert(Number.isInteger(n)&&n>=1&&n<=6);}
  const bore={id:'bore',tunnel:true,level:-1,width:6,pts:[[-20,0],[20,0]]},tunnelWay={...way,levels:[-1,-1],edges:[{id:'bore'}]},borePlan={edges:new Map([['bore',bore]])},inside=structuredClone(s);inside.game.car_support.level=-1;inside.lane_assist.active=false;assert.equal(routeRole(inside,tunnelWay,1,borePlan),bore,'manual control must retain actual physical tunnel witness');assert.throws(()=>routeRole(s,tunnelWay,1,borePlan),/support layer/);inside.physics.r2.owned_four_wheel.readback.motion.sequence--;assert.throws(()=>routeRole(inside,tunnelWay,1,borePlan),/readback/);
 }
