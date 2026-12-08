@@ -1,5 +1,21 @@
 # Rust engine port: remaining-stage ledger
 
+## R204 corrective Native candidate
+
+Integrated5d0199300 fixes both actual Hatch-derived material adapters: wear and
+Coupe now attach their unchanged varyings at world assignment and leave composed
+clip projection intact. The existing actual Render library all-car-family test
+executes18 profile/family assemblies plus NativeProbe variants, validating WGSL
+and GLES310/desktop430 output, wear attributes, dent ordering and Coupe finish.
+It passes0.24s after one14.203s Render-only opt0 build against qualified dependencies.
+Affected Render Native62.263/Wasm69.629s strict metadata checks pass. No Native
+unit graph, new carrier, public test API or GPU proof is claimed.
+
+R204 rebuilds only Native for the known startup blocker and affected F11/district
+acceptance. Portable metadata and actual portable shader generation are already
+checked; the next browser package/runtime is batched with its independent required
+support-upload admission repair. R203's failed first launch remains preserved.
+
 ## R203 first-launch CPU failure
 
 Native193.014s and Wasm89.550s production builds pass. Frozen Nativece6e5031
