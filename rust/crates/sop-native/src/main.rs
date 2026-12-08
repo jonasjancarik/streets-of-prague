@@ -3747,7 +3747,7 @@ impl App {
             let affected=crowd.horn_scare(pulse.point,pulse.radius,&mut||self.random.draw())?;
             self.horn_gameplay.affected(affected);
         }
-        // A resumed Population/Police tail completes the SAME solved frame; it does
+        // A resumed Population/Police/service tail completes the SAME solved frame; it does
         // not run the next prepare_r2_tick that normally clears consumer waits.
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2&&self.city_continuation.is_none()&&self.contact_prefix.is_none()&&self.r2_prefix.is_none()

@@ -242,7 +242,7 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
         "undrained contact effects cannot be acknowledged");
     assert!(state.scene.as_ref().unwrap().r2_pending_contacts(),
         "a refused receipt must remain resumable independently of the pre-solve anchor");
-    for reason in ["actual_source_crowd_place","actual_police_air_source_surface_or_picture"] {
+    for reason in ["actual_source_crowd_place","actual_police_air_source_surface_or_picture","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
         state.r2_consumer_wait(Some(reason));
         assert!(state.finish_source_tail_wait((3,1)).is_err(),"pending contact authority still owns the wait");
         assert_eq!(state.r2_consumer_wait,Some(reason));
@@ -254,8 +254,10 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
     assert!(state.before.is_none());
     assert!(!state.scene.as_ref().unwrap().r2_pending_contacts());
     assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
-    for reason in ["actual_source_crowd_place","actual_police_air_source_surface_or_picture"] {
+    for reason in ["actual_source_crowd_place","actual_police_air_source_surface_or_picture","actual_refuse_source_prefix","actual_medical_source_prefix","actual_fire_source_prefix"] {
         state.r2_consumer_wait(Some(reason));
+        state.before=Some(anchor);assert!(state.finish_source_tail_wait((3,1)).is_err(),"presolve/pending Source anchor cannot complete a wait");state.before=None;
+        assert!(state.finish_source_tail_wait((3,0)).is_err());
         assert!(state.finish_source_tail_wait((4,1)).is_err());
         assert!(state.finish_source_tail_wait((3,2)).is_err());
         assert_eq!(state.r2_consumer_wait,Some(reason));

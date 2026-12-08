@@ -1166,6 +1166,7 @@ fn actual_r225_refuse_birth_region_needs_new_source_during_same_sealed_step(){
  for i in 0..2 {let ticket=Ticket{tile:tiles[i],generation:1};scene.expect(2,ticket).unwrap();scene.install(2,ticket,Cooked::prepare(worlds[i].physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();}
  let mut car=Car::new(-4198.7807628849705,2246.692694554898,-1.5352215425071594);let mut support=Support::default();support.track(&*worlds[0].world,car.x,car.y);let input=Inputs::default();
  scene.prepare_r2(2,&car,pose(&car,&support,&worlds[0].world),&input).unwrap();scene.run_r2(2,&mut car,None,&input,Default::default()).unwrap();let scope=scene.r2_contacts_stamp().unwrap();assert_eq!(scope,(2,1));
+ assert!(!scene.r2_acknowledged(2).unwrap(),"real pending Refuse Source still owns contact completion");assert!(scene.r2_acknowledged(3).is_err());
  let bounds=[[-4253.332641276197,1914.9995220679725],[-4237.332641276197,1930.9995220679725]];
  assert_eq!(scene.sealed_placement(scope).unwrap().region(bounds),Err(Error::Support(tiles[2])),"captured unpublished Refuse34:g2 requires its genuine52_59 collider, not more waiting on ready GPU pages");
  let before=(scene.steps(),scene.r2_status()["body_handle"].clone(),car.origin,car.axes,car.external_motion);
@@ -1176,6 +1177,7 @@ fn actual_r225_refuse_birth_region_needs_new_source_during_same_sealed_step(){
  assert!(scene.sealed_placement(scope).unwrap().region(bounds).is_ok());assert_eq!(scene.r2_contacts_stamp().unwrap(),scope);assert!(scene.r2_pending_contacts());
  assert_eq!((scene.steps(),scene.r2_status()["body_handle"].clone(),car.origin,car.axes,car.external_motion),before,"fresh Source publication preserves the real solve/body/readback");
  scene.take_r2_prop_impacts(2).unwrap();scene.take_r2_npc_prop_impacts(2).unwrap();scene.acknowledge_r2(2).unwrap();assert!(scene.sealed_placement(scope).is_err());
+ assert!(scene.r2_acknowledged(2).unwrap());assert_eq!(scene.r2_contacts_stamp().unwrap(),scope,"completed Source tail keeps actual physical frame, not a next-step clock");assert_ne!(scene.r2_contacts_stamp().unwrap(),(2,2));
  assert!(scene.status().owned_bytes<super::super::R2_OWNER_RECORD_BYTES);assert!(scene.status().shape_reservation_bytes<=scene.status().shape_limit_bytes);
  eprintln!("actual R225 Refuse query52_59+52_60: missing->cancel still missing->real cooked publication ready under same(2,1), oldbody/Source readback/ACK strict");
 }
