@@ -444,8 +444,15 @@ impl App {
         let dynamic=usize::from(original.is_some())+usize::from(owned.is_some())+ridden_plan.len();
         let possible_pairs=usize::from(cars>0||dynamic>1);
 
-        if let Some((_,car,_))=owned{
-            let ready=self.gpu.as_ref().is_some_and(|g|if let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_two_wheel_wheels_ready(&s.assets.bodies,kind))}else if sop_core::traffic::CityVehicle::supported_police_body(car){self.police.assets.as_ref().is_some_and(|a|g.renderer.police_cars_ready(&a.bodies))}else if sop_core::traffic::CityVehicle::supported_ambulance_body(car){self.medical.assets.as_ref().is_some_and(|a|g.renderer.ambulances_ready(&a.body))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
+        if let Some((id,car,_))=owned{
+            // A genuine restored Hatch has its own paid formed-model binding;
+            // it is deliberately excluded from the generic near-car bank.
+            // An incomplete/stale dedicated owner must not fall through to it.
+            let ready=self.gpu.as_ref().is_some_and(|g|if self.source_hatch.as_ref().is_some_and(|s|s.id()==id)||g.renderer.source_hatch_id()==Some(id){
+                self.source_hatch.as_ref().is_some_and(|s|s.owns(self.scene_epoch,id)
+                    &&mvp.formed_hatch.as_ref().is_some_and(|m|s.owns_model(m)&&m.supports_car(car)))
+                    &&g.renderer.source_hatch_ready()&&g.renderer.source_hatch_id()==Some(id)
+            }else if let sop_core::driving::VehicleKind::TwoWheel(kind)=car.kind(){self.cycle_visuals.as_ref().is_some_and(|s|s.assets.owns(&mvp.avatar)&&g.renderer.city_two_wheel_wheels_ready(&s.assets.bodies,kind))}else if sop_core::traffic::CityVehicle::supported_police_body(car){self.police.assets.as_ref().is_some_and(|a|g.renderer.police_cars_ready(&a.bodies))}else if sop_core::traffic::CityVehicle::supported_ambulance_body(car){self.medical.assets.as_ref().is_some_and(|a|g.renderer.ambulances_ready(&a.body))}else{self.near_traffic_source.as_ref().is_some_and(|s|g.renderer.check_near_city_source(s).is_ok())});
             if !ready{hold!("actual_owned_vehicle_picture");}
         }
 

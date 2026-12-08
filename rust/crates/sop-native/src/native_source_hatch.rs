@@ -48,6 +48,9 @@ impl State {
     pub fn owns(&self, epoch: u32, id: CityActorId) -> bool {
         self.epoch == epoch && self.id == id
     }
+    pub fn owns_model(&self, model: &PreparedHatch) -> bool {
+        model.model.owns(&self.model)
+    }
     fn new(
         epoch: u32,
         id: CityActorId,
@@ -78,7 +81,7 @@ impl State {
         (renderer, areas): (&mut Renderer, &mut crate::native_car_environment::CarAreas),
     ) -> Result<()> {
         ensure!(
-            self.epoch == epoch && model.model.owns(&self.model),
+            self.epoch == epoch && self.owns_model(model),
             "Source Hatch picture epoch/model"
         );
         let (car, support, paint, driven) = if player.city_id() == Some(self.id) {
