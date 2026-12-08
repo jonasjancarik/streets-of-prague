@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R203 first-launch CPU failure
+
+Native193.014s and Wasm89.550s production builds pass. Frozen Nativece6e5031
+fails its first launch6.992s before F11: the production car-wear generator still
+matches the old Hatch clip-expression string. Base WGSL/GLES/layout cases missed
+that derived generator. Receipt and Native log are preserved and classified
+cpu-logic; no later GPU checks run on this known failure. Hatch owner repairs the
+actual generated variants, preserving wear displacement and the composed clip
+precision, with production-derived CPU shader checks before the next candidate.
+R203 Wasm is not packaged/executed; QA remains at the R202 snapshot. Prior
+accepted R201 lifecycle and R202 Ultra/passenger-recovery prefixes stay bounded.
+
 ## R203 Native publication, resumed-tail and visible cockpit batch
 
 R202 sourcead6f92743 builds Native299.802/Wasm196.549s, frozen6bb039a2 and hosted
