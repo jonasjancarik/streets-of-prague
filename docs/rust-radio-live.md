@@ -202,7 +202,12 @@ The focused full-traffic adapter check is
 Do not pass `--test-step-budget-ms`: Native requires `--mute` for that option,
 which conflicts with this live constructor check. The observer rejects it
 before binary IO or acquiring the game lock. Its non-fast fixed stepper issues
-one native step per request. It retains the ordinary audio-enabled constructor
+one native step per request. The traffic check supplies the CLI-valid
+`--test-render-hz=60` to select the existing structured single-step receipts,
+including zero-completion ground and Source-continuation holds. The existing
+15s no-completion bound applies; partial Source heads do not count as finished
+steps. This scripted correctness path makes no frame-rate claim.
+It retains the ordinary audio-enabled constructor
 and real output device, sets Radio gain to zero through F10 immediately after
 construction and before the first scripted frame,
 and checks actual controller Warm/away/owner/linger status. Its default focused

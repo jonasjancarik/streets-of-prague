@@ -35,7 +35,7 @@ import {auditPavement,checkPavement,checkPavementCapture,waitForPavement} from '
 import{auditPavedGround,checkPavedGround,checkPavedGroundCapture,waitForPavedGround}from'./rust-paved-ground-check.mjs';
 import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-check.mjs';
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
-import {checkRadio,checkTrafficRadio,radioSourceStart,zeroRadioGain,validateLiveRadioArguments,selfTestTrafficRadio} from './rust-smoke-radio.mjs';
+import {checkRadio,checkTrafficRadio,radioSourceStart,trafficRadioFlags,zeroRadioGain,validateLiveRadioArguments,selfTestTrafficRadio,selfTestRadioReceipts} from './rust-smoke-radio.mjs';
 import {acceptedRenderSamples,checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance,checkManualQuality} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
@@ -48,7 +48,7 @@ import {observe as observeR1,audit as auditR1,selfTest as selfTestR1,checkFacade
 const root = resolve(import.meta.dirname, '..');
 validateLiveRadioArguments(process.argv.slice(2)); // Before binary IO, evidence, lock or child.
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
-if(process.argv.includes('--self-test-radio-traffic')){selfTestTrafficRadio();process.exit(0);}
+if(process.argv.includes('--self-test-radio-traffic')){selfTestTrafficRadio();await selfTestRadioReceipts();process.exit(0);}
 if(process.argv.includes('--self-test-utility-covers')){console.log(JSON.stringify(auditUtilityCovers(root),null,2));process.exit(0);}
 if(process.argv.includes('--self-test-mapped-fences')) {console.log(JSON.stringify(auditMappedFences(root),null,2));process.exit(0);}
 if(process.argv.includes('--self-test-static-tram')) {console.log(JSON.stringify(auditStaticTram(root),null,2));process.exit(0);}
@@ -413,7 +413,7 @@ async function start(extra = []) {
   await new Promise((r, j) => reservation.close(e => e ? j(e) : r()));
   const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
-    ...(radioTrafficCheck?['--traffic','--near-traffic-cache',resolve(root,radioTrafficCache)]:[]),
+    ...(radioTrafficCheck?trafficRadioFlags(resolve(root,radioTrafficCache)):[]),
     ...((utilityCoversCheck||sportsGroundCheck||zebraCheck||roadPaintCheck)?['--rapier-r1','--rapier-r2']:rapierCheck?['--rapier-r1']:[]),
     '--save-dir', profile, '--test-port', String(port), '--width', viewportWidth, '--height', viewportHeight,
     ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []),
@@ -801,6 +801,7 @@ async function inspectMappedBins(s) {
 
 try {
   let s = await start();
+  if(radioTrafficCheck)assert.equal(s.test_render_hz,60,'actual Native structured single-step protocol not selected');
   if (uiOnly) {
     assert(!s.game.driving && !s.game.paused, 'UI check needs the genuine saved foot state');
     if (firstPersonCheck) {

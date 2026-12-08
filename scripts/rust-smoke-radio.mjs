@@ -7,9 +7,40 @@ import {join} from 'node:path';
 import {validateNewFoot} from './rust-startup-stock-check.mjs';
 import {originalHatch} from './rust-courier-route.mjs';
 import {nearestFrontDoor,originalCarGap} from './rust-courier-smoke.mjs';
+import {fixedStepper} from './rust-fixed-steps.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const RADIO_BUS = 7;
+
+export function trafficRadioFlags(cache){
+  assert(typeof cache==='string'&&cache.length>0);
+  // CLI permits unmuted count1. This selects existing structured ground/held
+  // receipts instead of the legacy no-count reply; it changes no physics dt.
+  return ['--traffic','--near-traffic-cache',cache,'--test-render-hz','60'];
+}
+
+export async function selfTestRadioReceipts(captured=null){
+  const base=captured??{game:{elapsed:0,paused:false},progress:{clock:100},physics:{error:null,scene:{fault:false}},presentation_error:null};
+  const input={handbrake:true},calls=[];let sequence=0;
+  const fixed=fixedStepper({fast:false,call:async command=>{
+    calls.push(command);assert.equal(command.op,'step');assert.equal(command.dt,1/60);assert(!('count'in command));assert.deepEqual(command.input,input);
+    const n=sequence++,s=structuredClone(base);
+    // The captured R225 partial Source head advanced its Clock while Scene0
+    // and Game.elapsed0 remained. Only the completed continuation counts.
+    s.progress.clock=base.progress.clock-(n===0?1/60:0);
+    s.game.elapsed=n>=2?base.game.elapsed+1/60:base.game.elapsed;
+    s.game.paused=n===3;s.ground_ready=n!==0;
+    s.batch={requested:1,completed:n<2?0:1,reason:n===0?'ground':n===1?'preparing':'complete',dt:1/60,simulation_seconds:n===2?1/60:0};
+    return s;
+  },validate:s=>{assert(s.ground_ready);return s;}});
+  const complete=await fixed.step(input,1);
+  assert.equal(calls.length,3);assert.equal(fixed.stats.completed,1);assert.equal(fixed.stats.readiness_yields,2);
+  assert.equal(complete.progress.clock,base.progress.clock,'completed continuation repeated the partial Source clock head');assert.equal(fixed.stats.simulated_seconds,1/60);
+  await fixed.step(input,1);assert.equal(fixed.stats.simulated_seconds,1/60,'pause added simulated time');
+  assert.equal(calls.length,4);
+  return{native_count_per_rpc:1,requests:4,readiness_yields:2,completed_requests:2,simulated_seconds:fixed.stats.simulated_seconds,
+    production_fixed_stepper:true,native_execution:false};
+}
 
 export function radioSourceStart(s,plan){
   const constructor=validateNewFoot(s,plan),key=originalHatch(s,{occupied:false});
@@ -136,6 +167,7 @@ export async function checkTrafficRadio({call,step,shot,mark,walkTo,retirement=f
 }
 
 export function selfTestTrafficRadio() {
+  assert.deepEqual(trafficRadioFlags('actual.bin'),['--traffic','--near-traffic-cache','actual.bin','--test-render-hz','60']);
   validateLiveRadioArguments(['--radio-traffic-check','--near-traffic-cache=actual.bin']);
   validateLiveRadioArguments(['--radio-check']);
   for(const flag of ['--test-step-budget-ms=250','--test-step-budget-ms','--fast','--mute'])
