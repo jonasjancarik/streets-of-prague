@@ -1880,7 +1880,14 @@ impl WebGame {
             }
             source.weather_volume_interest(self.volume.as_ref().and_then(|v|v.interest));
             let conditions=self.session.progress.weather.conditions();source.weather_interest(self.materials&&self.game.view!=View::Overhead&&(conditions.rain>0.01||conditions.snow>0.01));
-            source.plan(&self.game,self.last_camera.map(|c|[c.eye[0],-c.eye[2]]),&mut gpu.renderer)?;
+            // Overhead has a pure current Game camera, independent of chase /
+            // cockpit springs or the previous accepted Eye/Third picture.
+            let overhead=if self.game.view==View::Overhead{
+                let camera=self.game.camera(&crate::source::View::new(Some(source),&self.mvp),0.);
+                let aspect=gpu.target.as_ref().map_or(gpu.config.width as f32/gpu.config.height.max(1)as f32,|t|t.extent().aspect());
+                self.overhead_zoom.frame(camera).ok().and_then(|c|source.physics.as_ref().and_then(|p|crate::source::render_demand::View::overhead(c,aspect,p.epoch).ok()))
+            }else{None};
+            source.plan(&self.game,self.last_camera.map(|c|[c.eye[0],-c.eye[2]]),overhead,&mut gpu.renderer)?;
             source.upload(&mut gpu.renderer)?;
         }
         if self.source.as_ref().is_some_and(|s|s.arrival.is_some()){

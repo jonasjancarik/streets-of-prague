@@ -157,7 +157,7 @@ impl RenderParts {
         // render publication counts below do not describe an escaping owner.
         if self.support_only {
             ensure!(self.chunks.is_empty(),"support World retained render output");
-            ensure!(crate::pavement_laying::mesh_bytes(&mesh)<=budget,"support final raw owner overlap");
+            ensure!(crate::pavement_laying::mesh_bytes(&mesh)<=budget,"support final raw owner overlap: raw={} remaining={budget}",crate::pavement_laying::mesh_bytes(&mesh));
             ensure!(!cancel.is_some_and(|f|f()),"support World cancelled");
             drop(mesh);return Ok(Vec::new());
         }

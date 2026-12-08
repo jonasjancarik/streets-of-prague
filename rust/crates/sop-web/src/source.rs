@@ -97,6 +97,7 @@ pub(crate) mod footfall;
 pub(crate) mod arrival;
 pub(crate) mod roofs;
 pub(crate) mod grounds;
+pub(crate) mod render_demand;
 pub(crate) mod weather_grounds;
 mod police_air;
 mod police_people;
@@ -878,12 +879,14 @@ impl State {
         &mut self,
         game: &Game,
         eye: Option<[f64; 2]>,
+        overhead:Option<render_demand::View>,
         renderer: &mut sop_render::Renderer,
     ) -> Result<()> {
         // Keep the accepted topology/support set intact while the missing
         // required page owns unused shape allowance. Camera pictures may read
         // it, but no retirement/reconciliation can mutate the held Scene.
         if self.physics.as_ref().is_some_and(|p|!p.credit_ready()){return Ok(());}
+        let overhead=overhead.and_then(|v|self.physics.as_ref().and_then(|p|v.for_frame(p.epoch,renderer.source_secondary_page_interest())));
         let p=eye.unwrap_or(if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]});
         self.roofs.plan(&self.index,&self.coverage,p,self.weather_requested)?;
         if let Some(weather)=self.weather_grounds.as_mut(){weather.plan(&self.cache,&self.index,&self.coverage,self.physics.as_ref().map(|p|p.epoch),if self.arrival.is_none(){self.volume_interest}else{None})?;}
@@ -931,10 +934,11 @@ impl State {
                 for dx in [-8., 0., 8.] {
                     for dy in [-8., 0., 8.] {
                         if let Some(tile) = self.coverage.at([p[0] + dx, p[1] + dy]) {
-                            demand.push(Demand { cpu_required: false, gpu_requested: true,
+                            let foreground=i==0||game.driving;
+                            demand.push(Demand { cpu_required: overhead.is_some(), gpu_requested: overhead.is_none()||foreground,
                                 tile,
                                 priority: 0,
-                                required: true,
+                                required: overhead.is_none()||foreground,
                             });
                         }
                     }
@@ -971,17 +975,22 @@ impl State {
         if let Some(physics)=self.physics.as_mut(){
             physics.plan(&self.coverage,game)?;
             if let Some(city)=self.traffic.as_ref(){physics.plan_police_sources(&self.coverage,city.police_scene_regions())?;}
-            demand.extend(physics.demands());
+            demand.extend(physics.demands().map(|d|overhead.map_or(d,|v|v.physical(d))));
             // Physics retains only actual body/swept/support Source, independent of
             // optional camera pages that Cache may truncate. Withdraw Scene
             // World Arcs before reconcile can release their resident charge.
             let retiring=self.cache.residents().filter(|r|!physics.demands().any(|d|d.tile==r.ticket.tile)).map(|r|r.ticket).collect::<Vec<_>>();
             for ticket in retiring {physics.retire(ticket)?;}
         }
+        if let Some(view)=overhead{view.require_visible(&self.cache,&self.index,&mut demand)?;}
         // A required job refused CPU (`cold_wait`) or a required page refused
         // GPU: optional view pages yield their room until it is admitted.
         if self.cold_wait||self.gpu_wait.is_some_and(|w|w.required){demand.retain(|d|d.required||d.cpu_required);}
         let retired = self.cache.reconcile(demand)?;
+        // Priority follows the current authenticated demand; the same reserved
+        // buffers/copy window remain paid until their existing real ACK.
+        if let Some(u)=self.upload.as_mut()&&let Some(r)=self.cache.resident(u.ticket.tile).filter(|r|r.ticket==u.ticket){u.required=r.required();}
+        if let Some(w)=self.gpu_wait.as_mut()&&let Some(r)=self.cache.resident(w.ticket.tile).filter(|r|r.ticket==w.ticket){w.required=r.required();}
         for t in retired {
             renderer.retire_tile(t);
             if self.upload.as_ref().is_some_and(|u| u.ticket == t) {
@@ -1727,8 +1736,11 @@ impl State {
 pub(crate) struct SourceGround<'a>{pub ground:sop_world::cache_ground::CacheGround<'a>,pub roofs:&'a roofs::State,pub sources:&'a Arc<TileSources>,pub grounds:Option<&'a grounds::State>}
 impl<'a> std::ops::Deref for SourceGround<'a>{type Target=sop_world::cache_ground::CacheGround<'a>;fn deref(&self)->&Self::Target{&self.ground}}
 impl SourceGround<'_>{
-    fn donor(&self,x:f64,y:f64)->Option<(grounds::Key,&Arc<sop_world::bounded::World>)>{
-        let tile=self.coverage.at([x,y])?;self.grounds?.world(self.index,self.sources,tile)
+    fn donor(&self,x:f64,y:f64)->Option<(u64,&sop_world::bounded::World)>{
+        let tile=self.coverage.at([x,y])?;
+        if let Some(ticket)=self.cache.resident(tile).map(|r|r.ticket)
+            &&let Some(world)=grounds::resident_support(self.cache,self.index,self.sources,ticket){return Some((ticket.generation,world));}
+        self.grounds?.world(self.index,self.sources,tile).map(|(key,w)|(key.serial,w.as_ref()))
     }
 }
 impl Ground for SourceGround<'_>{
@@ -1755,7 +1767,7 @@ impl Ground for SourceGround<'_>{
     fn has_levels(&self,x:f64,y:f64)->bool{if self.ground.ready(x,y){self.ground.has_levels(x,y)}else{self.donor(x,y).is_some_and(|(_,w)|w.has_levels(x,y))}}
     fn base_cell(&self,x:f64,y:f64)->u8{if self.ground.ready(x,y){self.ground.base_cell(x,y)}else{self.donor(x,y).map_or(255,|(_,w)|w.base_cell(x,y))}}
     fn cell_at(&self,x:f64,y:f64,l:i32,z:f64)->u8{if self.ground.ready(x,y){self.ground.cell_at(x,y,l,z)}else{self.donor(x,y).map_or(255,|(_,w)|w.cell_at(x,y,l,z))}}
-    fn revision(&self,x:f64,y:f64)->u64{if self.ground.ready(x,y){self.ground.revision(x,y)}else{self.donor(x,y).map_or(0,|(key,_)|key.serial)}}
+    fn revision(&self,x:f64,y:f64)->u64{if self.ground.ready(x,y){self.ground.revision(x,y)}else{self.donor(x,y).map_or(0,|(revision,_)|revision)}}
 }
 /// Sized borrowed union: Core's ordinary Game APIs remain shared and unchanged.
 pub(crate) enum View<'a> {

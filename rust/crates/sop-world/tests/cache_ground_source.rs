@@ -24,6 +24,8 @@ mod support;
 mod grounds;
 #[path="../../sop-render/src/pages/prefix.rs"]
 mod page_prefix;
+#[path="../../sop-web/src/source/render_demand.rs"]
+mod render_demand;
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
@@ -721,4 +723,99 @@ fn actual_r202_page_prefix_and_donors()->Result<()>{
  cache.reconcile(tiles[1..].iter().enumerate().map(|(i,&tile)|Demand{tile,priority:i as u64,required:true,cpu_required:false,gpu_requested:true}))?;
  assert_eq!(donors.next(&index,&sources,&cache)?.unwrap().tile,TileId(51,59));
  println!("R202 actual52_59 all streams={stream_bytes},largest={largest},window={WINDOW},hash={fnv:x}; exact base={BASE},reclaimed={reclaimed},needed donor retained; no GPU/Scene ACK claim");Ok(())
+}
+
+#[test]
+#[ignore = "requires genuine Praha data; captured R208 six Source owner CPU/admission case, no GPU acknowledgement claim"]
+fn actual_r208_overhead_separates_six_physical_owners_from_page_images()->Result<()>{
+    use sop_world::streaming::{Readiness,Ticket};
+    let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);let coverage=Coverage::new(&index);
+    let mut cache=Cache::<PreparedTile>::new(Budget{tiles:9,jobs:1,cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024})?;
+    // These are ALL six actual physical owners in the immutable failed frame.
+    let tiles=[TileId(50,60),TileId(51,59),TileId(51,60),TileId(51,61),TileId(52,59),TileId(52,60)];
+    let captured_gpu=[4_752_592,5_263_256,5_755_936,5_652_664,7_253_260,6_791_992];
+    let row=|tile|Demand{tile,priority:0,required:true,cpu_required:false,gpu_requested:true};
+    cache.reconcile(tiles.into_iter().map(row))?;
+    let camera=sop_core::Camera{eye:[-4647.645433654215,128.62028155915044,-1969.6769157313524],target:[-4647.645433654215,28.620281559150445,-1969.6779157313524],up:[0.,0.,-1.],fov:55.,near:1.};
+    let view=render_demand::View::overhead(camera,960./640.,1)?;
+    assert!(view.matches(1)&&!view.matches(2));
+    assert!(view.for_frame(1,true).is_none()&&view.for_frame(2,false).is_none());
+    assert!(view.for_frame(1,false).is_some());
+    let conservative=view.for_frame(1,true).map_or(row(tiles[0]),|v|v.physical(row(tiles[0])));
+    assert!(conservative.required&&conservative.gpu_requested&&!conservative.cpu_required);
+    let mut unknown=Vec::with_capacity(32);unknown.extend(tiles.into_iter().map(|t|view.physical(row(t))));
+    view.require_visible(&cache,&index,&mut unknown)?;assert!(unknown.iter().all(|d|d.required&&d.gpu_requested),"missing payload/bounds cannot prove invisible");
+    let mut bad=camera;bad.target[0]+=1.;assert!(render_demand::View::overhead(bad,1.5,1).is_err());
+    assert!(render_demand::View::overhead(camera,1.5,0).is_err());
+    let mut receipt=Vec::new();
+    for _ in 0..tiles.len(){
+        let ticket=cache.requests()[0];let loan=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).context("actual six-page construction paid before allocation")?;
+        let mut b=ready(TileBytes::fetch(&files,&index,ticket.tile))?.with_source_ground().with_worker_budget(WorkerBudget::Generated).with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));ready(b.fetch_ground_relief(&files,&index));
+        let p=b.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+        let bytes=p.chunks.iter().map(|c|c.bytes()).sum::<usize>()+p.facade_chunks.iter().map(|c|c.geometry.bytes()).sum::<usize>();
+        let at=tiles.iter().position(|t|*t==ticket.tile).unwrap();
+        if ticket.tile==TileId(52,59){assert_eq!(bytes,captured_gpu[at],"same complete requested Source page bytes");}
+        // The Native CPU producer's byte lengths can differ slightly from the
+        // frozen Wasm target. Keep the whole captured bill AND any real larger
+        // target allocation paid; never call a smaller target quote a refund.
+        let resident=bytes.max(captured_gpu[at]);
+        let visible=view.visible(&p,&index);receipt.push((ticket.tile,visible,bytes,captured_gpu[at],p.chunks.len()));
+        let cpu=p.cpu_budget_bytes;assert!(cache.finish_prepared(ticket,Ok((p,cpu)),loan));
+        if ticket.tile!=TileId(52,59){assert!(cache.coarse_ready(ticket,resident));}
+    }
+    // Keep ALL other frozen R208 CPU owners paid beside the actual target-sized
+    // six prepared pages; do not turn a render-role change into a CPU refund.
+    let other=cache.reserve_temporary_cpu(547_979_238).context("captured complete other CPU-owner bill")?;
+    assert!(cache.cpu_headroom()+40_768_872>=WorkerBudget::SourceSupport.bytes()+64*1024,"same captured UNUSED shape allowance covers a complete support worker/result; no lending performed by this case");
+    let external=cache.reserve_temporary_gpu(502_674_586).context("ALL actual material/actor/foreground owners stay funded")?;
+    assert_eq!(cache.gpu_limit(),34_196_326);
+    let head_before=cache.gpu_limit()-cache.counts().gpu_bytes;assert!(head_before<=5_979_886);
+    let missing=cache.resident(TileId(52,59)).unwrap().ticket;
+    assert!(!cache.reserve_upload(missing,7_253_260+1024*1024),"the actual full required-page invoice must still refuse");
+    let cpu_before=cache.counts().cpu_bytes;
+    let mut demand=Vec::with_capacity(32);demand.extend(tiles.into_iter().map(|t|view.physical(row(t))));
+    demand.push(row(TileId(50,60))); // SAME actual occupied176/player foreground.
+    view.require_visible(&cache,&index,&mut demand)?;cache.reconcile(demand)?;
+    assert_eq!(cache.counts().cpu_bytes,cpu_before);assert_eq!(cache.residents().count(),6);
+    let r=cache.resident(missing.tile).unwrap();assert!(r.cpu_required()&&!r.required()&&!r.gpu_requested()&&r.readiness==Readiness::Collision);
+    assert!(!cache.playable(missing.tile));
+    let world=grounds::resident_support(&cache,&index,&sources,missing).context("real complete resident CPU World independently of image")?;
+    let at=[-4305.772029160207,1914.9483716423583];assert_eq!(coverage.at(at),Some(missing.tile));
+    assert!(world.height(at[0],at[1]).is_finite());let ground_bits=world.height(at[0],at[1]).to_bits();
+    assert!(!CacheGround{cache:&cache,index:&index,coverage:&coverage}.ready(at[0],at[1]),"generic Coarse/page readiness remains strict");
+    assert!(grounds::resident_support(&cache,&index,&sources,Ticket{generation:missing.generation+1,..missing}).is_none());
+    assert!(grounds::resident_support(&cache,&Arc::new((*index).clone()),&sources,missing).is_none());
+    let foreign_sources=Arc::new(ready(TileSources::fetch(&files))?);assert!(grounds::resident_support(&cache,&index,&foreign_sources,missing).is_none());drop(foreign_sources);
+    // Retire only rows with NO image demand. Tokens stand for actual retained
+    // old Queue owners here; the runtime releases these only at real ACK.
+    let retiring=cache.residents().filter(|r|!r.gpu_requested()&&r.gpu_bytes!=0).map(|r|r.ticket).collect::<Vec<_>>();
+    let mut credits=Vec::new();for t in retiring{credits.push(cache.retire_render(t)?);}
+    assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,head_before,"retired handles/Queue bytes cannot supply future refunds");
+    let held=credits.iter().map(|c|c.bytes()).sum::<usize>();drop(credits);
+    assert_eq!(cache.gpu_limit()-cache.counts().gpu_bytes,head_before+held);
+    assert_eq!(cache.counts().required_missing,0);
+    // A real change of view re-requests the SAME ticket/image. No collision,
+    // actor, input or World is replaced to obtain GPU admission.
+    let mut changed=camera;changed.eye[0]=at[0];changed.target[0]=at[0];changed.eye[2]=-at[1]+0.001;changed.target[2]=-at[1];
+    let changed=render_demand::View::overhead(changed,1.5,1)?;
+    let mut demand=Vec::with_capacity(32);demand.extend(tiles.into_iter().map(|t|changed.physical(row(t))));
+    demand.push(row(missing.tile));changed.require_visible(&cache,&index,&mut demand)?;cache.reconcile(demand)?;
+    assert_eq!(cache.resident(missing.tile).unwrap().ticket,missing);assert!(cache.resident(missing.tile).unwrap().required());
+    let needed=cache.residents().filter(|r|r.required()&&r.readiness==Readiness::Collision).map(|r|{let i=tiles.iter().position(|t|*t==r.ticket.tile).unwrap();(r.ticket,captured_gpu[i])}).collect::<Vec<_>>();
+    assert_eq!(cache.counts().required_missing,needed.len());assert!(needed.iter().any(|(t,_)|*t==missing));assert!(!cache.playable(missing.tile));
+    let retiring=cache.residents().filter(|r|!r.gpu_requested()&&r.gpu_bytes!=0).map(|r|r.ticket).collect::<Vec<_>>();for t in retiring{drop(cache.retire_render(t)?);}
+    let joint=needed.iter().map(|(_,b)|b).sum::<usize>()+1024*1024;
+    assert!(joint<=cache.gpu_limit()-cache.counts().gpu_bytes,"ALL new visible owners plus the real one-page Queue window must fit");
+    for (ticket,bytes) in &needed{
+        assert!(cache.reserve_upload(*ticket,*bytes+1024*1024),"same whole resident+window must fit before first prefix");
+        assert!(!cache.playable(ticket.tile));assert!(cache.coarse_ready(*ticket,*bytes)); // CPU-only publication fixture, not GPU ACK evidence.
+    }
+    assert_eq!(cache.counts().required_missing,0);
+    let g=CacheGround{cache:&cache,index:&index,coverage:&coverage};assert!(g.ready(at[0],at[1]));assert_eq!(g.height(at[0],at[1]).to_bits(),ground_bits);
+    assert_eq!(cache.counts().cpu_bytes,cpu_before);
+    println!("R208 actual six pages={receipt:?}, cpu={cpu_before}, externalGPU={}, pageBudget={}, oldGPUShortfall=2321950, retiredPaid={held}, newVisible={needed:?}, joint={joint}; same-ticket camera upgrade; no GPU/Scene ACK claim",external.bytes(),cache.gpu_limit());
+    cache.reconcile([])?;drop(external);assert_eq!(cache.counts().cpu_bytes,other.bytes());drop(other);assert_eq!(cache.counts().cpu_bytes,0);assert_eq!(cache.counts().gpu_bytes,0);Ok(())
 }

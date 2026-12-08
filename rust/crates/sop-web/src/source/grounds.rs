@@ -144,6 +144,21 @@ impl State{
     pub fn status(&self)->serde_json::Value{serde_json::json!({"epoch":self.epoch,"wanted":self.wanted,"capacity":self.maximum,"cpu_bytes":self.bytes(),"wait":self.wait,"error":self.error,"donors":self.current.iter().map(|d|serde_json::json!({"key":d.key,"input":d.input,"bytes":d.loan.bytes()})).collect::<Vec<_>>()})}
 }
 
+/// A CPU-only Source consumer may borrow its complete resident World before
+/// page upload. This certifies neither Coarse pixels nor installed Scene IR.
+/// The actual IR separately authenticates this exact World/input allocation.
+pub(crate) fn resident_support<'a>(cache:&'a Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,ticket:sop_world::streaming::Ticket)->Option<&'a World>{
+    let r=cache.resident(ticket.tile)?;
+    if r.ticket!=ticket||!r.cpu_required()||r.required()||!matches!(r.readiness,sop_world::streaming::Readiness::Collision|sop_world::streaming::Readiness::Coarse|sop_world::streaming::Readiness::Fine){return None;}
+    let p=r.payload.as_ref()?;
+    let w=&p.world;
+    if !Arc::ptr_eq(&w.index,index)||!p.source_context.as_ref().is_some_and(|s|Arc::ptr_eq(s,sources))
+        ||!w.source_ground||w.tiles.len()!=1||w.tiles[0].metadata.i!=ticket.tile.0||w.tiles[0].metadata.j!=ticket.tile.1
+        ||!p.shell_requested||!matches!(&p.shell,Ok(Some(s)) if s.owns(index))||!w.source_roof_readiness().is_ready(){return None;}
+    let ir=p.physics.as_ref().ok()?.as_ref()?;
+    ir.check_world(index,w,ticket.tile,p.source_digest).ok()?;
+    Some(w)
+}
 fn resident_replaces(cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,coverage:&Coverage,d:&Donor)->bool{
     let ground=sop_world::cache_ground::CacheGround{cache,index,coverage};
     if !d.source.ptr_eq(&Arc::downgrade(sources))||!cache.owns_temporary_cpu(&d.loan){return false;}

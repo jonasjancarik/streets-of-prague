@@ -118,6 +118,17 @@ impl Page {
 /// Field plus worst-case Page alignment for all49 possible retained owners.
 pub const SOURCE_VIEW_PAGE_CPU_BYTES:usize=49*(std::mem::size_of::<Option<bool>>()+std::mem::align_of::<Page>()-1);
 impl Renderer {
+    /// A secondary page consumer keeps the conservative complete render union.
+    /// Merely allocating the inactive atmosphere maps is not an active caster.
+    /// The browser's facade-only packet currently supplies none of these inputs.
+    pub fn source_secondary_page_interest(&self)->bool{
+        let atmosphere=self.shared_atmosphere.as_ref().is_some_and(|s|s.sun_shadows.last.lock().unwrap().is_some()||s.lamps.close.active());
+        #[cfg(not(target_arch="wasm32"))]
+        let probe=self.car_probe.is_some();
+        #[cfg(target_arch="wasm32")]
+        let probe=false;
+        atmosphere||probe||self.source_mirror.is_some()||self.source_river.is_some()
+    }
     /// SAME page owners remain installed. World/source/support readiness is never
     /// changed by this camera-only draw policy, including all secondary consumers.
     pub fn source_page_view(&mut self,view:Option<sop_world::streaming::StreetView>){for (ticket,page) in &mut self.pages{page.render_enabled=view.map(|v|v.drawn(ticket.tile,page.render_enabled.unwrap_or(page.ready)));}}

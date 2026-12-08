@@ -1009,6 +1009,11 @@ impl TileBytes {
             world.building_triangles=world.building_triangles.checked_sub(world.landmarks.parents().len()).and_then(|n|n.checked_add(world.landmarks.replacements.iter().map(|p|p.model.triangles.len()).sum())).context("landmark complete building triangle accounting")?;
         }
         let chunks = if let Some(parts) = render_parts {
+            // This SAME allocation is the final partition/drop input below.
+            // Detach it before invoicing World: retained_bytes includes its
+            // mesh capacities, while finish separately pays the complete raw
+            // input (including its header). Counting both would charge it twice.
+            let mesh=std::mem::take(&mut world.mesh);
             // Actual live owners stay charged through final normal partition.
             // No new blanket allowance: subtract them from the same384MiB.
             let live = checked_bytes([
@@ -1038,7 +1043,9 @@ impl TileBytes {
             let budget = worker_bytes
                 .checked_sub(live)
                 .context("R1 final partition persistent budget")?;
-            parts.finish(std::mem::take(&mut world.mesh), budget, facades.is_some(),self.ground_work,Some(&cancelled))?
+            #[cfg(not(target_arch="wasm32"))]
+            if self.support_world_only&&std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some(){eprintln!("Source support final tile={:?} raw={} raw_heap={} persistent={live} remaining={budget} worker={worker_bytes}",self.id,crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&mesh)-std::mem::size_of::<Mesh>());}
+            parts.finish(mesh, budget, facades.is_some(),self.ground_work,Some(&cancelled))?
         } else {
             crate::chunks::partition(&world.mesh, 64.)?
         };
