@@ -13,7 +13,7 @@ import {fixedStepper} from './rust-fixed-steps.mjs';
 import {confirmsPort} from './rust-portable-smoke.mjs';
 import {nearestFrontDoor,projection} from './rust-courier-smoke.mjs';
 import proj4 from 'proj4';
-import {posedReceiverInputs,checkPosedReceiver,checkFacadeRecovery} from './rust-posed-receiver-check.mjs';
+import {posedReceiverInputs,checkPosedReceiver,checkFacadeRecovery,facadeTransitionHold} from './rust-posed-receiver-check.mjs';
 import {pursuit} from './rust-driving-controls.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {seedNoonSave} from './rust-smoke-noon.mjs';
@@ -94,6 +94,16 @@ export function lampWeatherCaptureReply(reply,draw){
  assert(!reply.weather_fx.pending&&!draw.weather_fx.pending,'Capture weather preparation pending');
  if(draw.progress)assert.deepEqual(draw.progress,reply.progress,'drawn Progress differs from Capture reply');
  return{...draw,progress:draw.progress??reply.progress};
+}
+export function lampFacadeCaptureReply(reply,draw){
+ const joined=lampWeatherCaptureReply(reply,draw),g=reply.graphics;
+ assert(g&&Number.isSafeInteger(g.generation)&&g.ready&&!g.initializing&&!g.last_fault&&!g.observed_lost,'actual Capture device owner required');
+ assert.deepEqual(facadeTransitionHold(joined),facadeTransitionHold(reply),'Capture drawn gameplay/actors/Scene/RNG differ from synchronous reply');
+ for(const field of ['close_facades','window_material'])assert.deepEqual(draw[field],reply[field],'Capture current '+field+' owner differs');
+ for(const field of ['source_inputs','current_shadow_quality','stored'])assert.deepEqual(draw.settings.graphics[field],reply.settings.graphics[field],'Capture accepted '+field+' differs');
+ assert.deepEqual(draw.settings.graphics.resolution.current_credit,reply.settings.graphics.resolution.current_credit,'Capture target credit differs');
+ assert.deepEqual(draw.foot_shade.cpu.tiles,reply.foot_shade.cpu.tiles,'Capture shade tile owners differ');
+ return{...joined,graphics:g};
 }
 export function lampWeatherRunningReady(s){return lampFrameReadyWhenCurrent(s);}
 export async function beginLampWeatherFrame({call,step,waitFor}){
@@ -223,7 +233,7 @@ export async function main(args=process.argv.slice(2)){
   }
   if(receiver){
    assert(Math.abs(s.progress.clock-receiverInputs.seed.clock)<.001,'cold resume changed Source held clock');assert(Math.hypot(s.game.walker.x-receiverInputs.position[0],s.game.walker.y-receiverInputs.position[1])<.01,'cold resume changed genuine Source Foot geography');
-   const capture=async(label,level)=>{await waitFor(q=>q.physics?.r2_ready&&q.settings?.graphics?.shadow_resource_ready&&q.street_lamps?.frame_input_ready&&lampFrameReadyWhenCurrent(q),'complete current paused receiver frame');const path=join(out,label+'.png');const reply=valid(await call({op:'capture',path}));if(receiverTransition)json(join(out,label+'-command.json'),reply);const raw=JSON.parse(read(join(out,label+'.json'),16*1024*1024)),resources=lampQualityResources(raw,{lampLevel:level,shadows:!receiverRecovery&&!receiverTransition,view:raw.game.view});if(level===3){assert(raw.street_lamps.render.ultra_active&&raw.street_lamps.render.ultra_depth_passes>0,'actual posed3 depth pass missing');resources.posed_depth_exercised=true;}assert(raw.game.paused&&!raw.game.driving);assert(read(path).length>1000);pictures.push({label,resources,camera:raw.camera,draw:raw.capture_draw,lamps:raw.street_lamps,sun_shadows:raw.sun_shadows,...(receiverTransition?{capture_progress:reply.progress}:{})});return receiverTransition?lampWeatherCaptureReply(reply,raw):raw;};
+   const capture=async(label,level)=>{await waitFor(q=>q.physics?.r2_ready&&q.settings?.graphics?.shadow_resource_ready&&q.street_lamps?.frame_input_ready&&lampFrameReadyWhenCurrent(q),'complete current paused receiver frame');const path=join(out,label+'.png');const reply=valid(await call({op:'capture',path}));if(receiverTransition)json(join(out,label+'-command.json'),reply);const raw=JSON.parse(read(join(out,label+'.json'),16*1024*1024)),resources=lampQualityResources(raw,{lampLevel:level,shadows:!receiverRecovery&&!receiverTransition,view:raw.game.view});if(level===3){assert(raw.street_lamps.render.ultra_active&&raw.street_lamps.render.ultra_depth_passes>0,'actual posed3 depth pass missing');resources.posed_depth_exercised=true;}assert(raw.game.paused&&!raw.game.driving);assert(read(path).length>1000);pictures.push({label,resources,camera:raw.camera,draw:raw.capture_draw,lamps:raw.street_lamps,sun_shadows:raw.sun_shadows,...(receiverTransition?{capture_progress:reply.progress}:{})});return receiverTransition?lampFacadeCaptureReply(reply,raw):raw;};
    receiverReceipt=receiverRecovery||receiverTransition?await checkFacadeRecovery({call,step,waitFor,capture,inputs:receiverInputs,transition:receiverTransition}):await checkPosedReceiver({call,step,waitFor,capture,inputs:receiverInputs,profile,sunSize:receiverSun});mark(receiverTransition?'actual-Third-Overhead-Third-facade-fallback':receiverRecovery?'actual-same-Third-facade-recovery':'actual-paused-SourceCustom-lamp3-to2');await stop();assert(!error&&!/panicked|uncaptured GPU error/i.test(log));passed=true;return;
   }
   if(shadows){nightSeed=await seedNoonSave({out,profile,call,stop});s=await launchChild('hand:1');assert(Math.abs(s.progress.clock-43200)<2,'actual Source noon input');}
