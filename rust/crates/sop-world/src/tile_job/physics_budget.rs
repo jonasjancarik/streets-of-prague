@@ -22,12 +22,15 @@ pub enum WorkerBudget {
     /// Same CPU support World, without the unused128MiB render publication.
     SourceSupport,
 }
-// GeneratedWithin checks every actual phase. Its mandatory construction floor
-// keeps the same48MiB input/32MiB stairs/64MiB meshes/pavement allowances,
-// replacing ONLY the historical64MiB IR category with today's complete
-//32MiB Collector peak (growth/index included). Other recipes stay unchanged.
-pub const GENERATED_MIN_BYTES:usize=CAPTURE_BYTES-128*1024*1024-IR_GROWTH_BYTES
-    +crate::physics_source::TILE_CAPTURE_BYTES+crate::pavement_laying::SCRATCH_BYTES;
+// GeneratedWithin prepays the complete EARLY construction owners:48MiB
+// inputs,32MiB stairs,64MiB other meshes and the32MiB Collector peak.
+// Pavement's32MiB scratch is prepaid later by its actual live StageScope; it
+// does not coexist with the entire early maximum. No category/output limit
+// changes. Source stairs additionally authenticate their actual complete old/
+// new overlap before allocation. Historical recipes keep their original sums.
+pub const GENERATED_MIN_BYTES:usize=INPUT_BYTES+crate::surveyed_stairs::SOURCE_PREPARATION_BYTES
+    +64*1024*1024+crate::physics_source::TILE_CAPTURE_BYTES;
+const _:()=assert!(GENERATED_MIN_BYTES==176*1024*1024);
 impl WorkerBudget {
     pub fn generated_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::Generated.bytes()).contains(&bytes),"bounded Generated worker allowance");Ok(Self::GeneratedWithin{bytes})}
     pub(crate) const fn actual_phases(self)->bool{matches!(self,Self::GeneratedWithin{..})}

@@ -519,6 +519,17 @@ impl World {
         // Use the final rendered tread AND nose triangles; no flight bounds or
         // collision/support heights are changed. Structural faces enter later.
         let mut stair_coverage = Vec::new();
+        if source_ground&&let Some(Ok(budget))=pavement_budget.as_ref()&&budget.actual_phases{
+            // Pay the producer's WHOLE32MiB max (including its own mesh-copy
+            // scratch), plus old/new growth of the separate4096-face visitor.
+            // Both the authentic raw IPR and all already-built Source owners
+            // coexist with the Collector during this early phase.
+            let scope=physics::StageScope{external:budget.external_bytes,world:world.retained_bytes()?,model_alias:world.landmarks.retained_bytes(),
+                raw_ipr:surfaces.ipr_source.as_ref().map_or(0,|p|p.capacity()+std::mem::size_of::<Vec<u8>>()+2*std::mem::size_of::<usize>()),
+                buildings:buildings.as_ref().map_or(0,crate::pavement_laying::mesh_bytes),stairs:0,other_meshes:2*4096*72,
+                capture:capture.as_deref().map_or(0,|c|c.construction_limit_bytes()),bores:0,limit:budget.phase_limit};
+            ensure!(scope.held()?.checked_add(crate::surveyed_stairs::SOURCE_PREPARATION_BYTES).is_some_and(|n|n<=budget.phase_limit),"Source stairs complete early worker overlap before allocation");
+        }
         let stairs = if source_ground {
             let prepared = crate::surveyed_stairs::prepare_with_source(
                 &world.tiles[0].metadata.flights,

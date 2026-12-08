@@ -4,6 +4,7 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::mem::size_of;
 const BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const SOURCE_PREPARATION_BYTES:usize=32*1024*1024;
 const WORK: usize = 100_000_000;
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Flight {
@@ -118,7 +119,7 @@ pub(crate) fn prepare_with_source(
     height: impl FnMut(f64, f64) -> Result<f64>,
     emit: impl FnMut([[f64; 3]; 3], [f64; 3]) -> Result<()>,
 ) -> Result<Prepared> {
-    prepare_inner(flights, reference, height, emit, 32 * 1024 * 1024)
+    prepare_inner(flights, reference, height, emit, SOURCE_PREPARATION_BYTES)
 }
 fn prepare_inner(
     flights: &[Flight],
