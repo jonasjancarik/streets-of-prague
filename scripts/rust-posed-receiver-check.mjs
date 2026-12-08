@@ -107,7 +107,18 @@ export function facadeRecoveryReady(s,expected=null){
  if(expected&&!expected.every(old=>rows.some(row=>JSON.stringify(row)===JSON.stringify(old))))return false;
  return rows;
 }
-export async function checkFacadeRecovery({call,step,waitFor,capture,inputs}){
+// The close publisher restores immutable base indices when its current wall is
+// absent. A typed Shell draw plus absent audited wall authenticates that path;
+// it does not pretend CPU metadata proves the final pixels' appearance.
+export function facadeBaseExposed(s,target){
+ assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.foot_shade?.gpu_error,'facade transition fault');
+ const c=s.close_facades;if(!s.physics?.ready||!s.physics.r2_ready||!s.window_material?.ready||s.game?.view!=='third'||!c)return false;
+ assert(c.metadata_bytes>=c.metadata_quote,'actual close metadata funding');
+ const rows=c.rows.filter(r=>r.wall===target.wall&&JSON.stringify(r.ticket.tile)===JSON.stringify(target.ticket.tile));
+ assert(c.rows.filter(r=>r.visible||rows.includes(r)&&r.wanted).every(r=>!r.error&&r.current_owner),'foreign/error current close owner');
+ return rows.some(r=>r.wanted)&&!rows.some(r=>r.visible)&&s.capture_draw?.world_shell_draws>0&&s.capture_draw.world_shell_fallback_draws===0;
+}
+export async function checkFacadeRecovery({call,step,waitFor,capture,inputs,transition=false}){
  let s=await call({op:'view',view:'third'});s=await step({},12);
  const d=inputs.direction,heading=Math.atan2(-d[2],d[0]),yaw=Math.atan2(Math.sin(heading-s.game.walker.h),Math.cos(heading-s.game.walker.h));
  await call({op:'orbit',yaw,pitch:Math.atan2(d[1],Math.hypot(d[0],d[2]))});await step({},60);
@@ -116,7 +127,25 @@ export async function checkFacadeRecovery({call,step,waitFor,capture,inputs}){
  const check=q=>{assert.equal(q.game.view,'third');assert.deepEqual(posedReceiverHold(q,true),held,'same-view recovery changed paused Source state');assert.deepEqual(q.camera,camera,'same-view recovery moved camera');return q;};
  s=await waitFor(q=>{check(q);return facadeRecoveryReady(q);},'complete current Third close walls and paid contact shade');
  const selected=facadeRecoveryReady(s);assert(selected);const before=await capture('facade-current-third',2);check(await call({op:'status'}));
- const generation=s.graphics.generation;await call({op:'gpu_destroy'});
+ const generation=s.graphics.generation;
+ if(transition){
+  const baseShader=read(new URL('../rust/shaders/native_shell.wgsl',import.meta.url),64*1024);assert(baseShader.toString('utf8').includes('let modules=b>.5;'),'base Shell must retain Source modules for mapped ground fronts');
+  const target=selected.find(r=>r.ticket.tile[0]===2&&r.ticket.tile[1]===1&&r.wall===1101);assert(target,'actual audited left-facade wall must be in the accepted Third cohort');
+  const invariant=q=>{const h=posedReceiverHold(q,true);delete h.game.view;return h;},fixed=invariant(s);
+  const hold=q=>{assert.deepEqual(invariant(q),fixed,'camera transition changed paused Source state');assert.equal(q.graphics.generation,generation,'camera transition changed device');return q;};
+  hold(await call({op:'view',view:'overhead'}));
+  s=await waitFor(q=>{hold(q);return q.game.view==='overhead'&&q.close_facades.rows.length===0&&q.close_facades.visible_walls===0;},'ordinary Overhead withdrawn close facade demand');
+  const withdrawn={view:s.game.view,camera:s.camera,close_facades:s.close_facades,foot_shade:s.foot_shade.cpu};
+  hold(await call({op:'view',view:'third'}));hold(await call({op:'orbit',yaw,pitch:Math.atan2(d[1],Math.hypot(d[0],d[2]))}));
+  const exposed=await capture('facade-base-returned-third',2);hold(exposed);check(exposed);
+  assert(facadeBaseExposed(exposed,target),'coarse fallback was not actually exposed in the captured current frame');
+  assert.deepEqual(exposed.camera,before.camera,'Third transition changed actual camera');
+  assert.equal(exposed.capture_samples,before.capture_samples);assert.deepEqual(exposed.settings.graphics.resolution.current_credit,before.settings.graphics.resolution.current_credit);
+  s=await waitFor(q=>{hold(q);check(q);return facadeRecoveryReady(q,selected);},'returned Third complete current close facade cohort');
+  const fine=await capture('facade-fine-returned-third',2);hold(fine);check(fine);assert(facadeRecoveryReady(fine,selected));assert.deepEqual(fine.camera,before.camera);assert.equal(fine.capture_samples,before.capture_samples);assert.deepEqual(fine.settings.graphics.resolution.current_credit,before.settings.graphics.resolution.current_credit);
+  return{scope:'Ordinary paused Third to Overhead to Third; actual unmasked typed base Shell exposed before complete paid close/shade return. No GPU loss, forced withdrawal or weather lifecycle.',seed:inputs.proof,base_shader_sha256:hash(baseShader),selected,target,withdrawn,exposed:{close_facades:exposed.close_facades,draw:exposed.capture_draw},scene:held.scene,device_generation:generation,simulation_steps_between_views:0,visual_review_required:true,whole_scene_appearance_qualified:false};
+ }
+ await call({op:'gpu_destroy'});
  s=await waitFor(q=>{check(q);return q.graphics.ready&&!q.graphics.initializing&&q.graphics.generation===generation+1&&facadeRecoveryReady(q,selected);},'same Third close-wall/shade publication after GPU recovery');
  const after=await capture('facade-recreated-third',2);check(await call({op:'status'}));
  assert.deepEqual(after.camera,before.camera);assert.equal(after.capture_samples,before.capture_samples);assert.deepEqual(after.settings.graphics.resolution.current_credit,before.settings.graphics.resolution.current_credit);
