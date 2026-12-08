@@ -357,3 +357,24 @@ archive and exact linked-content/distribution review are the concrete next
 packaging work; existing signing/clean-machine/other-platform and runtime
 acceptance gates remain separate. Earlier frozen bundles and failed Ujezd
 line-identity evidence remain unchanged.
+
+## Reviewed EGL source-header supplement
+
+For the resolved `khronos_api@3.1.0`, collection also authenticates the exact
+published `api_egl/api/egl.xml` (167,957 bytes and pinned SHA256), then copies
+bytes 0–1219 unchanged into `upstream/khronos-api/source-headers/egl.xml.header.txt`.
+The accompanying provenance records the source/archive hashes, exact byte range
+and header hash. This retains the Khronos 2013–2017 Materials permission and
+disclaimer separately from the Apache root; no complete XML registry is copied.
+Package import verifies both pinned header bytes and provenance. Frozen older
+notice outputs remain verifiable with their existing explicit source-file gap;
+they are not relabelled as containing the supplement. Other generated-source
+notices (including unresolved Ash inputs), exact linkage and legal release review
+remain open.
+
+The existing focused test can use an installed public source/cache without a
+network request: set `SOP_KHRONOS_SOURCE` to the canonical registry
+`khronos_api-3.1.0/api_egl/api/egl.xml`, then run
+`node --test --test-name-pattern "reviewed EGL header" scripts/rust-windows-notices.test.mjs`.
+It checks actual extraction, collector output, Windows/Linux/macOS package import
+and modified/truncated source/header/provenance refusal.

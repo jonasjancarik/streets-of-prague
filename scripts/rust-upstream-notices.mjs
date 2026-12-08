@@ -75,6 +75,32 @@ export function archiveVcs(archive,pkg,checksum){
   }
   check(found,'Published archive VCS member absent');return found;
 }
+// One reviewed public source header, not a reconstruction from its licence name.
+// Its complete Materials permission block differs from the crate's Apache root.
+const EGL_HEADER=Object.freeze({schema:'sop-source-header-notice/1',package:'khronos_api@3.1.0',
+  sourcePath:'api_egl/api/egl.xml',sourceBytes:167957,sourceSha256:'523fc17745545daca85c5b107b4a4c1a23dd3de39f70e499c77249e3dd6569ec',
+  sourceArchive:'https://static.crates.io/crates/khronos_api/khronos_api-3.1.0.crate',archiveSha256:'e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc',
+  sourceUrl:'https://docs.rs/crate/khronos_api/3.1.0/source/api_egl/api/egl.xml',
+  byteStart:0,byteEnd:1219,headerSha256:'7f68df9e9bfc209471c02713e3bacbce3772552b72e0b2f5326fa9ae1c53a288',
+  scope:'Verbatim reviewed source header only; exact generated/link contents, other source notices and legal release review remain separate.'});
+const EGL_PATH='source-headers/egl.xml.header.txt',EGL_PROOF='source-headers/egl.xml.PROVENANCE.json';
+const eglProvenance=()=>Buffer.from(JSON.stringify(EGL_HEADER,null,2)+'\n');
+export function extractEglHeader(source){
+  check(Buffer.isBuffer(source)&&source.length===EGL_HEADER.sourceBytes&&sha(source)===EGL_HEADER.sourceSha256,'Published EGL source size/hash differs');
+  const header=Buffer.from(source.subarray(EGL_HEADER.byteStart,EGL_HEADER.byteEnd));
+  check(sha(header)===EGL_HEADER.headerSha256,'Reviewed EGL header hash differs');
+  return [{relative:EGL_PATH,data:header},{relative:EGL_PROOF,data:eglProvenance()}];
+}
+function verifyEglHeader(map,prefix){
+  const header=map.get(prefix+EGL_PATH),proof=map.get(prefix+EGL_PROOF);
+  check(Buffer.isBuffer(header)&&header.length===EGL_HEADER.byteEnd-EGL_HEADER.byteStart&&sha(header)===EGL_HEADER.headerSha256,'Copied EGL header size/hash differs');
+  check(Buffer.isBuffer(proof)&&proof.equals(eglProvenance()),'Copied EGL source-header provenance differs');
+}
+function eglFiles(pkg){
+  const root=dirname(pkg.manifest_path);cachedArchive(pkg); // authentic ordinary registry layout
+  for(const path of [join(root,'api_egl'),join(root,'api_egl','api')])check(!lstatSync(path).isSymbolicLink()&&lstatSync(path).isDirectory(),'Linked EGL source directory refused');
+  return extractEglHeader(readNoticeFile(join(root,EGL_HEADER.sourcePath),EGL_HEADER.sourceBytes));
+}
 function cachedArchive(pkg){
   const root=dirname(pkg.manifest_path);check(!lstatSync(root).isSymbolicLink(),'Linked registry crate root refused');
   const canonical=realpathSync(root),registry=dirname(canonical);
@@ -108,7 +134,8 @@ export function collectSupplements(packages,locked,workspaceRoot,supplementRoot=
     }
     const proof=supplementProof(id,record,texts,vcs,locked);
     const files=[{relative:'PROVENANCE.json',data:record},...r.files.map(f=>({relative:f.path,data:texts.get(f.path)})),
-      ...r.packages.map(p=>({relative:`archives/${p.name}-${p.version}.cargo-vcs.json`,data:vcs.get(identity(p))}))];
+      ...r.packages.map(p=>({relative:`archives/${p.name}-${p.version}.cargo-vcs.json`,data:vcs.get(identity(p))})),
+      ...(id==='khronos-api'?eglFiles(selected.get(EGL_HEADER.package)):[])];
     for(const p of r.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package supplement');byPackage.set(identity(p),id);}
     rows.push({id,proof,files});
   }
@@ -122,7 +149,10 @@ export function importSupplements(rows,map,locked){
     check(s&&Object.keys(s).sort().join('|')==='commit|files|id|repository'&&!seen.has(s.id),'Upstream supplement fields/duplicate');seen.add(s.id);
     const prefix=`upstream/${s.id}/`,recordBytes=map.get(prefix+'PROVENANCE.json');
     check(Buffer.isBuffer(recordBytes),'Copied upstream record absent');const r=checkedRecord(s.id,recordBytes);
-    const paths=['PROVENANCE.json',...r.files.map(f=>f.path),...r.packages.map(p=>`archives/${p.name}-${p.version}.cargo-vcs.json`)];
+    // Frozen legacy packages remain verifiable under their explicit source-file
+    // gap. Newly collected packages always carry the exact authenticated pair.
+    const egl=s.id==='khronos-api'&&(Array.isArray(s.files)&&s.files.some(f=>f.path===prefix+EGL_PATH||f.path===prefix+EGL_PROOF)||map.has(prefix+EGL_PATH)||map.has(prefix+EGL_PROOF));
+    const paths=['PROVENANCE.json',...r.files.map(f=>f.path),...r.packages.map(p=>`archives/${p.name}-${p.version}.cargo-vcs.json`),...(egl?[EGL_PATH,EGL_PROOF]:[])];
     check(Array.isArray(s.files)&&s.files.length===paths.length,'Upstream supplement file count differs');
     for(let i=0;i<paths.length;i++){
       const f=s.files[i],path=prefix+paths[i];
@@ -132,6 +162,7 @@ export function importSupplements(rows,map,locked){
     const texts=new Map(r.files.map(f=>[f.path,map.get(prefix+f.path)]));
     const vcs=new Map(r.packages.map(p=>[identity(p),map.get(prefix+`archives/${p.name}-${p.version}.cargo-vcs.json`)]));
     const proof=supplementProof(s.id,recordBytes,texts,vcs,locked);
+    if(egl)verifyEglHeader(map,prefix);
     check(s.repository===proof.repository&&s.commit===proof.commit,'Upstream supplement identity differs');
     for(const p of proof.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package proof');byPackage.set(identity(p),s.id);}
   }
