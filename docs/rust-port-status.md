@@ -1,5 +1,35 @@
 # Rust engine port: remaining-stage ledger
 
+## R201 combined wake, quality and authored-support repair
+
+Integrated205d5b6fb repairs the exact R200 cars-phase1076:g1→1077:g1 refusal at
+Scene2step854. Before the sole physics step, the existing paid Native Registry
+also promotes the already-touching canonical footprint of a retained sleeping
+Source car. Issuer/generation, epoch/current or genuine suspended-handback proof,
+strict7m box and support-height checks remain; awake broad relevance and the
+DormantContact guard are unchanged. No second solver, actor cut or broad sweep of
+sleeping neighbourhoods is introduced. Six current public App cases pass2.762s,
+including same-lease sleep853→wake854, actual contact/standing consumers,
+cancellation/refund and generation rejection. Native22.812/Wasm45.427/default
+31.843s checks pass. The final zero-census Native callback adjustment is included.
+
+Integrated79aa4f6cd fixes browser SupportWorld54_61, identified from actual HTTP
+history rather than the later wanted set. The National Theatre replacement was
+never fetched, so genuine source-ground/Shell still correctly reported
+MissingLandmark. The existing paid176MiB worker now prepares authenticated
+landmark inputs with separate asset/data roots and bounded cancellable IO. No GPU
+bank is created. Existing retained-byte accounting includes the replacement and
+CPU atlas; measured World10800836B includes model6403227B/RGB3145728B. Existing
+model-child quote42074224B is not a measured whole-job peak. The same53_61/54_61
+producer/equality/cancellation/last-drop case changes red3.81s→green8.53s, and
+final combined Wasm strict47.409s passes. Earlier GraphLimit remains open.
+
+These returns are batched with the integrated authenticated manual donor anchor
+20d19b5a6. One Native/Wasm production pair and affected gameplay runs follow;
+component checks and accepted R195 High local lifecycle are reused. Build/device
+timestamps and disk measurements live in the guarded R201 receipts. None of these
+CPU/build results declares the live ownership, F11, full176 or Stage4 gates closed.
+
 ## R200 affected acceptance and next compatible batch
 
 The combined sourcefeb85204a builds Native292.577s and Wasm181.417s, frozen as

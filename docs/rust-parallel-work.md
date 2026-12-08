@@ -1,5 +1,20 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R201
+
+1. Main integrates205d5b6fb sleeping-overlap promotion,79aa4f6cd authored support
+   inputs and20d19b5a6 retained manual donor anchor into one candidate. Reuse the
+   workers' focused checks and accepted R195 High route; build one production pair
+   and serialize affected F11, owned-Hatch and genuine176 runs.
+2. ground_cold is returned/on call for actual actor/collider incidents. The same
+   frozen-runtime pair now has a complete paid promotion path and six CPU cases;
+   owned-Hatch live qualification, then the prepared district route, remain next.
+3. lighting_recovery is returned/on call for retained manual/Auto publication and
+   ACK/cancel ownership. Actual F11 publication remains a device gate.
+4. bus_recovery owns full176 continuation and the earlier Graph allocator/lifetime
+   refusal. Actual54_61 MissingLandmark is reproduced and repaired without
+   weakening roof readiness; complete ride and full WebTram remain required.
+
 ## Current critical path and owners, R200
 
 The production pair and affected runs have closed. Main has integrated the
