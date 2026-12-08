@@ -76,13 +76,21 @@ impl RenderParts {
         // the existing64MiB publication category, inside the SAME336MiB recipe.
         // Conservative full-corner/group/index/lookup overlap preflight.
         let _=(profile,cancel);
-        let partition_bytes=mesh.vertices.len().checked_mul(640).context("R1 component partition overflow")?;
+        let legacy=mesh.vertices.len().checked_mul(640).context("R1 component partition overflow")?;
+        // Both invoices bound this SAME exact partition. The structural quote
+        // uses target-sized headers and pays all simultaneous allocation growth;
+        // Shared keeps the legacy bound whenever fragmented input makes it less.
+        // Validation/cancellation/layout errors propagate, never become a quote.
+        let quote=crate::chunks::preparation_bound(&mesh,64.,cancel)?;
+        let partition_bytes=legacy.min(quote.bytes);
         #[cfg(not(target_arch="wasm32"))]
         let partition_bytes=if profile==crate::ground_work::Profile::NativeFullCityCache49{
-            let quote=crate::chunks::preparation_bound(&mesh,64.,cancel)?;
             if std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some(){eprintln!("Source partition native role={:?} corners={} vertex_capacity={} input={} retained_parts={} caller_held={:?} child_limit={budget} group_runs={} joint_runs={} chunks={} bound={}",mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),mesh.vertices.capacity(),crate::pavement_laying::mesh_bytes(&mesh),self.retained_bytes(),scope.map(StageScope::held).transpose()?,quote.group_runs,quote.joint_runs,quote.chunk_bound,quote.bytes);}
             quote.bytes
-        }else{partition_bytes};
+        }else{
+            if std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some(){eprintln!("Source partition shared role={:?} corners={} input={} retained_parts={} child_limit={budget} legacy={legacy} structural={} chosen={partition_bytes} group_runs={} joint_runs={} chunks={}",mesh.render_roles.first().map(|r|r.role),mesh.vertices.len(),crate::pavement_laying::mesh_bytes(&mesh),self.retained_bytes(),quote.bytes,quote.group_runs,quote.joint_runs,quote.chunk_bound);}
+            partition_bytes
+        };
         let next = self
             .retained_bytes()
             .checked_add(self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>())

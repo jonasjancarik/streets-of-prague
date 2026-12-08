@@ -4,6 +4,7 @@ use anyhow::Context;
 use std::mem::size_of;
 
 #[derive(Debug)]
+#[cfg_attr(target_arch="wasm32",allow(dead_code,reason="Typed cold quote includes the same Native opt-in diagnostic breakdown on portable targets"))]
 pub(crate) struct PreparationQuote {
     pub bytes:usize,
     pub group_runs:usize,

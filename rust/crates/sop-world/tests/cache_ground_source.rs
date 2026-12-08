@@ -486,6 +486,8 @@ fn actual_required_2_0_remaining_worker_preserves_complete_source_and_old_owner(
     assert!(WorkerBudget::generated_within(GENERATED_MIN_BYTES-1).is_err());
     assert!(WorkerBudget::generated_within(WorkerBudget::Generated.bytes()+1).is_err());
     assert_eq!(WorkerBudget::generated_within(GENERATED_MIN_BYTES)?.bytes(),GENERATED_MIN_BYTES);
+    let target=std::env::var("SOP_SOURCE_TILE").ok().map(|s|->Result<TileId>{let(i,j)=s.split_once('_').context("actual required i_j")?;Ok(TileId(i.parse()?,j.parse()?))}).transpose()?.unwrap_or(TileId(2,0));
+    let worker=std::env::var("SOP_SOURCE_WORKER").ok().map(|s|s.parse::<usize>()).transpose()?.unwrap_or(300_542_265);
     let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources=Arc::new(ready(TileSources::fetch(&files))?);
@@ -499,45 +501,47 @@ fn actual_required_2_0_remaining_worker_preserves_complete_source_and_old_owner(
     // Source IR; only tiny fingerprints survive the independent reference phase.
     let witness=|p:&PreparedTile|->Result<serde_json::Value>{
         let ir=p.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("same full Source IR")?;
-        ir.check_world(&index,&p.world,TileId(2,0),p.source_digest)?;
+        ir.check_world(&index,&p.world,target,p.source_digest)?;
         ensure!(p.shell.as_ref().is_ok_and(|s|s.is_some())&&p.ground_relief.as_ref().is_ok_and(|g|g.is_some())&&p.world.source_roof_readiness().is_ready(),"complete required Shell/relief/roof publication");
         let layers=ir.layers().iter().map(|l|serde_json::json!({"kind":l.kind(),"provenance":l.provenance(),"level":l.level(),"role":l.role(),"origin":l.origin().map(f64::to_bits),"bounds":l.bounds().map(|b|b.map(f64::to_bits)),"positions":sha256(bytemuck::cast_slice(l.positions())),"triangles":sha256(bytemuck::cast_slice(l.triangles())),"degenerate":l.degenerate_triangles()})).collect::<Vec<_>>();
         let chunks=p.chunks.iter().map(|c|serde_json::json!({"vertices":sha256(bytemuck::cast_slice(&c.vertices)),"indices":sha256(bytemuck::cast_slice(&c.indices)),"bounds":c.bounds.map(|b|b.map(f32::to_bits)),"double":c.double_sided,"visibility":format!("{:?}",c.visibility),"material":format!("{:?}",c.material),"role":format!("{:?}",c.role)})).collect::<Vec<_>>();
-        let bounds=index.tile_bounds(TileId(2,0)).context("exact2_0 bounds")?;let mut support=Vec::new();
+        let bounds=index.tile_bounds(target).context("exact2_0 bounds")?;let mut support=Vec::new();
         for row in 0..=16{for col in 0..=16{let x=bounds[0]+(bounds[2]-bounds[0])*col as f64/16.;let y=bounds[1]+(bounds[3]-bounds[1])*row as f64/16.;support.push((p.world.ground(x,y).to_bits(),p.world.rooftop_owned(x,y).to_bits(),p.world.water_at(x,y),p.world.cell_at(x,y,0,0.)));}}
         Ok(serde_json::json!({"digest":p.source_digest,"coverage":sop_world::physics_source::Kind::ALL.map(|k|format!("{:?}",ir.coverage(k))),"layers":layers,"chunks":chunks,"support":support,"relief":p.ground_relief.is_ok(),"shell":p.shell.is_ok()}))
     };
     let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
     let full=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).context("full reference worker")?;
-    let reference=input(TileId(2,0),WorkerBudget::Generated)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    let reference=input(target,WorkerBudget::Generated)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
     let expected=witness(&reference)?;let expected_cpu=reference.cpu_budget_bytes;drop(reference);drop(full);assert_eq!(cache.counts().cpu_bytes,0);
     // Retain a REAL current required owner while reproducing ALL captured
-    // existing CPU usage. None of its geometry/Scene/actor credit is donated.
+    // existing CPU usage after any separately authenticated shape transfer.
+    // This case never donates a retained World/IR or in-use Scene shape.
     let mut old_credit=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();
-    let old=input(TileId(1,1),WorkerBudget::Generated)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    let old=input(if index.area=="praha"{TileId(51,60)}else{TileId(1,1)},WorkerBudget::Generated)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
     old_credit.shrink_to(old.cpu_budget_bytes)?;let old_world=Arc::downgrade(&old.world);
-    let baseline=cache.reserve_temporary_cpu(504_764_103-old_credit.bytes()).context("exact other current owners")?;
-    assert_eq!(cache.cpu_headroom(),300_542_265);assert!(cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).is_none());
-    let recipe=WorkerBudget::generated_within(300_542_265)?;
+    let current=768*1024*1024-worker;
+    let baseline=cache.reserve_temporary_cpu(current-old_credit.bytes()).context("exact other current owners after authenticated shape transfer")?;
+    assert_eq!(cache.cpu_headroom(),worker);assert!(cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).is_none());
+    let recipe=WorkerBudget::generated_within(worker)?;
     let mut loan=cache.reserve_temporary_cpu(recipe.bytes()).context("same Cache paid remaining worker")?;
-    let candidate=input(TileId(2,0),recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    let candidate=input(target,recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
     assert_eq!(witness(&candidate)?,expected);assert_eq!(candidate.cpu_budget_bytes,expected_cpu);
     assert!(old_world.upgrade().is_some());assert_eq!(cache.counts().cpu_bytes,768*1024*1024);
     loan.shrink_to(candidate.cpu_budget_bytes)?;
     struct Escaping { payload:PreparedTile, _loan:TemporaryCpu }
     let escaped=Escaping{payload:candidate,_loan:loan};let weak=Arc::downgrade(&escaped.payload.world);
-    drop(escaped);assert!(weak.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,504_764_103);
+    drop(escaped);assert!(weak.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,current);
     // The real Wasm Flight callback in this capture is36B. Production keeps
     // one additional exact callback header fundable during asynchronous IO.
-    let callback_recipe=WorkerBudget::generated_within(300_542_265-36)?;
+    let callback_recipe=WorkerBudget::generated_within(worker-36)?;
     let callback_loan=cache.reserve_temporary_cpu(callback_recipe.bytes()).unwrap();
-    let callback_candidate=input(TileId(2,0),callback_recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    let callback_candidate=input(target,callback_recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
     assert_eq!(cache.cpu_headroom(),36);assert_eq!(witness(&callback_candidate)?,expected);
-    drop(callback_candidate);drop(callback_loan);assert_eq!(cache.counts().cpu_bytes,504_764_103);
+    drop(callback_candidate);drop(callback_loan);assert_eq!(cache.counts().cpu_bytes,current);
     let cancelled_loan=cache.reserve_temporary_cpu(recipe.bytes()).unwrap();let calls=std::cell::Cell::new(0usize);
-    assert!(input(TileId(2,0),recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,true,||{calls.set(calls.get()+1);calls.get()>500}).is_err());
-    assert!(calls.get()>500);assert!(old_world.upgrade().is_some());drop(cancelled_loan);assert_eq!(cache.counts().cpu_bytes,504_764_103);
-    println!("actual required2_0: completeCPU={expected_cpu}, paidWorker={}, fullWorker={}, oldOwner={}, cancelCallbacks={}",recipe.bytes(),WorkerBudget::Generated.bytes(),old_credit.bytes(),calls.get());
+    assert!(input(target,recipe)?.build_with_sources_and_coverage_and_bins_and_physics(index,Some(sources),&[],None,true,||{calls.set(calls.get()+1);calls.get()>500}).is_err());
+    assert!(calls.get()>500);assert!(old_world.upgrade().is_some());drop(cancelled_loan);assert_eq!(cache.counts().cpu_bytes,current);
+    println!("actual required{target:?}: completeCPU={expected_cpu}, paidWorker={}, fullWorker={}, oldOwner={}, cancelCallbacks={}",recipe.bytes(),WorkerBudget::Generated.bytes(),old_credit.bytes(),calls.get());
     drop(old);drop(old_credit);drop(baseline);assert!(old_world.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }
 

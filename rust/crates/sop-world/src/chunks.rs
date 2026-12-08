@@ -55,9 +55,7 @@ pub(crate) fn partition_exact(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
     partition_inner(mesh, cell, false)
 }
 type GroupKey=(crate::Visibility,bool,crate::MaterialFamily,i32,i32);
-#[cfg(not(target_arch="wasm32"))]
 mod preparation;
-#[cfg(not(target_arch="wasm32"))]
 pub(crate) use preparation::preparation_bound;
 fn visit_groups(mesh:&Mesh,cell:f32,mut visit:impl FnMut(GroupKey,usize)->Result<()>)->Result<()>{
     mesh.validate_materials()?;
