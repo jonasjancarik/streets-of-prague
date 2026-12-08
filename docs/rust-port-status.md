@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## Full-status errors found during throughput review, 8 December
+
+The R234 short runner completed its existing assertions, but its full neutral
+status contains non-null mapped-water and static-tram diagnostics that those
+assertions do not check. Both matched neutral snapshots show water SourceAux
+limits on `53_61` and `53_59`, water Base preparation on `50_61`, a static-tram
+remaining-packet error on `53_59`, and four rail shade-projection Uncovered
+errors. The prior failed R229 snapshot already includes the `50_61` and `53_59`
+water errors, the same tram packet error and four rail errors. Actual persistence,
+visible coverage and ownership cause are under investigation. Therefore the
+R234 timings describe the recorded workload, not full-world health or product
+acceptance. No compact Step path may silently omit these diagnostics; preserve
+the full snapshots and existing receipts until their meaning is established.
+
 ## Native motion-blur evidence review, 8 December
 
 Existing R221 `1796747619379-13336` already proves bounded positive Third-view
@@ -15,8 +29,9 @@ throughput investigation and serialized device owner.
 ## R234 paired start matches; moving population diverges, 8 December
 
 R234 built in 189.198s, frozen `0aad449f`. The short single
-`1796765946584-23688` and batch `1796766042062-27344` both pass their bounded
-scenarios and the new actual-start clock assertion. Identity, initial state,
+`1796765946584-23688` and batch `1796766042062-27344` both complete the existing
+scenario and actual-start clock assertions, but the full-status errors above
+remain unqualified. Identity, initial state,
 warm state, neutral state and logical-control hashes match. Both finish 178
 walking ticks, but final population differs (crowd 305 versus 307), so the
 comparison remains **not comparable**. Investigate actual Source continuation,
