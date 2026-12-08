@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R224 playable map/audio/lifetime batch; accepted tails reused, 8 December
+
+R223 sourceab2ed4523/frozenf419b3a5 builds192.610s. First Start and Continue
+complete real steps; the readable fourteen-head picker is reviewed. New/Place
+then fails because Map inputs reach the general restoration refusal before the
+existing held-start handler. The narrow host fix admits only actual paused,
+choosing, non-resuming, active held-map controls; gameplay, Save, search and
+unrelated restoration remain refused. Actual Source-flow case and Native gate pass.
+
+Helicopter bailout/parachute/save1796752363309-30376 passes129.475s, reusing the
+genuine near-pad Foot document. Normal flight/landing/exit/save remains accepted
+separately; no walking or full lifecycle replay is needed for either result.
+Lightning1796751338957-20496 passes126.906s with genuine new strike, paused three
+views, GPU recreation and decay. Same-Third facade recovery1796752724957-5892
+passes31.482s and both images are reviewed: fine walls remain present. The old
+blank image followed overhead withdrawing near-wall interest and an unready
+street representation; preserve it as failed visual readiness evidence, not a
+proved device-loss bug. Rapid camera-turn detail readiness remains open.
+
+Swan1796751627444-32804 proves ordinary ride, reverse/turn/forward, return,
+paused recovery and dry-bank E exit. It remains an overall failed480s scenario
+because of the incidental return walk. That walk advanced640 real ticks; no
+sustained deadlock is proved. Persistence-only1796753292436-26760 passes45.362s
+with the unchanged actual midride save, menu load and fresh process, reusing the
+accepted guarded ride/exit markers. No boat association is persisted, as Source
+requires. No more full ride replay solely to qualify this save tail.
+
+The next combined candidate also connects full-traffic nearby-car radio Warm
+using current owners, unchanged keys/saves and existing timers. Muted test radio
+unavailability is intentional; full-product audible warm/retirement stays open.
+Live parking birth/retirement now share the same380m target interest. A real
+52_63 producer/Cohort/Home case proves prior admitted-page eligibility conflicted
+with retirement at the smaller view. Stopped-picture, full-ID, cache49, prepay,
+real onDrop and last-drop guards remain. Historical churn rate and live speedup
+are not claimed. Source/worker checks pass; one combined Native build follows.
+
+Shared Core/World/App Wasm compilation passes (cold3m19s); this is not browser
+host/runtime qualification. Browser remains deferred. Free disk27.59GiB before
+the batch; the hard25GiB guard remains. Essential save/rule/collision/ownership
+and actual required-device gates remain; no feature or failed receipt is cut.
+
 ## R223 full-service graph admission; parking and flight now work, 8 December
 
 R222 source6324f16aa/frozen52382aff builds201.989s. The focused original-owned
