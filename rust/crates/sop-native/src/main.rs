@@ -1741,7 +1741,8 @@ impl App {
             "parked":self.player_vehicle.parked().map(|p|serde_json::json!({"car":p.car,"support":p.support})),
             "loose_cabins":self.city_motion.as_ref().map(|(motion,_)|motion.loose().iter()
                 .filter(|loose|loose.vehicle().car.four_wheel().is_some())
-                .map(|loose|serde_json::json!({"id":loose.vehicle().id(),"empty":loose.vehicle().has_empty_cabin()||loose.vehicle().empty_source_bus()||loose.vehicle().empty_source_ambulance()||loose.vehicle().empty_source_fire(),"car":loose.vehicle().car}))
+                .map(|loose|serde_json::json!({"id":loose.vehicle().id(),"empty":loose.vehicle().has_empty_cabin()||loose.vehicle().empty_source_bus()||loose.vehicle().empty_source_ambulance()||loose.vehicle().empty_source_fire(),"car":loose.vehicle().car,
+                    "source_parked_handback":loose.vehicle().source_parked_handback().map(|(epoch,sequence)|serde_json::json!({"epoch":epoch,"sequence":sequence}))}))
                 .collect::<Vec<_>>()),
             "rider":self.game.car.cycle_rider(),"animation":self.game.car.cycle_animation()})
     }

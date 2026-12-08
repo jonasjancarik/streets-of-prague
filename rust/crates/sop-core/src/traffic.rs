@@ -405,6 +405,16 @@ impl CityVehicle {
     }
     /// Genuine same-issuer tile-car lease; survives take/return without manufacturing another owner.
     pub fn source_parked_origin(&self)->bool{self.identity.parked_origin()}
+    /// Last completed same-lease logical handback, retained through reactivation.
+    /// This is provenance, not permission to move or import a body. Current
+    /// Scene/readback/issuer guards still authenticate every physical consumer.
+    pub fn source_parked_handback(&self)->Option<(u64,u64)>{
+        if !self.source_parked_origin(){return None;}
+        match self.cabin{
+            CabinProvenance::SourceParkedReturned{epoch,sequence}|CabinProvenance::SourcePavementDriverReturned{epoch,sequence}=>Some((epoch,sequence)),
+            _=>None,
+        }
+    }
     /// Only a same-lease settled handback records this suspended R2 readback.
     pub fn pavement_driver(&self)->bool{matches!(self.cabin,CabinProvenance::SourcePavementDriver|CabinProvenance::SourcePavementDriverReturned{..})}
     pub fn pavement_import(&self,epoch:u64,sequence:u64)->bool{matches!(self.cabin,CabinProvenance::SourcePavementDriverReturned{..})&&self.source_parked_readback(epoch,sequence)}

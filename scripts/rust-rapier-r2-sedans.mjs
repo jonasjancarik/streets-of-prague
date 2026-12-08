@@ -29,8 +29,21 @@ export function roadState(s,node,profile,previous=null){
  assert(Math.hypot(pose.x-m.model[3][0],pose.y+m.model[3][2])<1e-7,'AI or loose update moved solved road car');
  const picture=pose.wheel_picture;assert(picture&&!picture.physical&&picture.external?.owner===p.epoch&&picture.external.sequence===p.scene.steps);
  for(const name of ['wheel_rotation','wheel_steering','suspension_length','wheel_contact'])assert.deepEqual(picture.external[name],m[name]);
- if(previous){assert.equal(previous.readback.owner,m.owner);assert.deepEqual(node.body_handle,previous.body_handle,'same full ID replaced its finite body');}
- return structuredClone(node);
+ const handback=s.player_vehicle?.loose_cabins?.find(v=>same(v.id,node.id))?.source_parked_handback??null;
+ if(previous){
+  assert.equal(previous.readback.owner,m.owner);assert(same(previous.id,node.id));
+  if(node.body_handle.some((v,i)=>v!==previous.body_handle[i])){
+   // Rapier handles are local allocations, not Source car identity. The SAME
+   // leased car may settle, return to its logical tile and re-enter physics.
+   // Accept only the real completed handback recorded by that owner, never
+   // infer one from a disappearing row or a changed pointer.
+   assert(handback&&Number.isSafeInteger(handback.epoch)&&handback.epoch===p.epoch
+    &&Number.isSafeInteger(handback.sequence)&&handback.sequence>=previous.readback.sequence&&handback.sequence<=m.sequence
+    &&(handback.epoch!==previous.source_parked_handback?.epoch||handback.sequence!==previous.source_parked_handback?.sequence),
+   `same full ID replaced its finite body without a new Source handback: ${JSON.stringify({id:node.id,epoch:p.epoch,previous,current:node,source_parked_handback:handback})}`);
+  }
+ }
+ return {...structuredClone(node),source_parked_handback:structuredClone(handback)};
 }
 export function sedanCollector(){return roadCollector('sedan');}
 export function hatchCollector(){return roadCollector('hatch');}
@@ -39,7 +52,7 @@ export function namedRoadCollector(){return roadCollector(Object.keys(namedIds))
 export function ordinaryCollector(){return roadCollector(['hatch','sedan','van',...Object.keys(namedIds)]);}
 function roadCollector(kind){
  const kinds=Array.isArray(kind)?kind:[kind];
- let epoch=null,capacity=null,admissions=0,frames=0,contacts=0,intrinsic=0;const retained=new Map(),samples=[];
+ let epoch=null,capacity=null,admissions=0,frames=0,contacts=0,intrinsic=0,handbacks=0,failure=null;const retained=new Map(),samples=[];
  return {inspect(s){
   if(!s.physics?.r2)return;
   const p=s.physics,r=p.r2;
@@ -66,7 +79,11 @@ function roadCollector(kind){
     ??(loose?{...loose,variant:loose.variant??null}:undefined);
    const profile=descriptor?(kind==='sedan'?sourceSedanProfile(descriptor):sourceRoadProfile(descriptor)):old?.profile;
    assert(profile,'authentic actual road-car profile was not observed before transfer');
-   const value=roadState(s,node,profile,old?.node);
+   if(old)assert.equal(profile,old.profile,'same Source identity changed its canonical profile');
+   let value;try{value=roadState(s,node,profile,old?.node);}catch(error){
+    failure??={id:node.id,epoch:p.epoch,sequence:p.scene.steps,previous:old?.node??null,current:structuredClone(node),source_parked_handback:structuredClone(s.player_vehicle?.loose_cabins?.find(v=>same(v.id,node.id))?.source_parked_handback??null),error:error.message};throw error;
+   }
+   if(old&&node.body_handle.some((v,i)=>v!==old.node.body_handle[i]))handbacks++;
    if(!old){admissions++;if(samples.length<32)samples.push({id:node.id,class:profile.class,variant:profile.variant,mass:profile.spec.mass,drive:profile.spec.drive,sequence:p.scene.steps});}
    retained.set(id,{node:value,profile});frames++;
    contacts+=r.contacts.filter(c=>c.already_solved&&(same(c.key?.Car,node.id)||same(c.source,node.id))).length;
@@ -74,7 +91,7 @@ function roadCollector(kind){
   }
   for(const id of retained.keys())if(!live.has(id))retained.delete(id);
   assert(retained.size<=limit);
- },summary(){return {admissions,body_capacity:capacity,retained_bodies:retained.size,sampled_frames:frames,sampled_solved_contacts:contacts,sampled_intrinsic_notices:intrinsic,samples,
+ },summary(){return {admissions,body_capacity:capacity,retained_bodies:retained.size,sampled_frames:frames,sampled_solved_contacts:contacts,sampled_intrinsic_notices:intrinsic,authenticated_parked_handbacks:handbacks,failure,samples,
    scope:`read-only genuine nearby ${kinds.join('/')} bodies on the selected ordinary route; sampled contacts are not unique event totals`,
    finite_body_observed:frames>0,contact_observed:contacts>0,ordinary_takeover_qualified:false,audio_output_measured:false,performance_qualified:false};}};
 }
@@ -83,6 +100,14 @@ export function selfTest(){
  const m={kind:'sedan',owner:7,sequence:9,wheel_count:4,mass:profile.spec.mass,linear_velocity:[1,0,0],angular_velocity:[0,0,0],wheel_rotation:[1,2,3,4],wheel_steering:[0,0,0,0],suspension_length:[.2,.2,.2,.2],wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,2,-3,1]]};
  const node={id,body_handle:[4,1],readback:m},s={physics:{epoch:7,scene:{steps:9},r2:{local_envelope:{scope:'local_road_police_inspector',road_peers:32,global_city_union:'required_open'},nearby_sedans:[node],proxies:[],contacts:[],npc_prop_impacts:{intrinsic:[]}}},traffic:{state:{profiles:[{id,variant:profile.variant}]},poses:[{id,class:'sedan',x:1,y:3,wheel_picture:{physical:false,external:m}}]}};
  const previous=sedanState(s,node,profile);sedanState(s,node,profile,previous);
+ const returned=structuredClone(s),rn=returned.physics.r2.nearby_sedans[0];rn.body_handle=[8,3];rn.readback.sequence=11;returned.physics.scene.steps=11;
+ returned.player_vehicle={loose_cabins:[{id:{...id},car:{class:'sedan',variant:profile.variant},source_parked_handback:{epoch:7,sequence:9}}]};
+ const accepted=sedanState(returned,rn,profile,previous);assert.deepEqual(accepted.source_parked_handback,{epoch:7,sequence:9});
+ const returns=sedanCollector();returns.inspect(s);returns.inspect(returned);assert.equal(returns.summary().authenticated_parked_handbacks,1);
+ for(const change of [s=>delete s.player_vehicle,s=>s.player_vehicle.loose_cabins[0].id.generation++,s=>s.player_vehicle.loose_cabins[0].source_parked_handback.epoch++,s=>s.player_vehicle.loose_cabins[0].source_parked_handback.sequence=8,s=>s.player_vehicle.loose_cabins[0].source_parked_handback.sequence=12]){
+  const bad=structuredClone(returned);change(bad);const checked=sedanCollector();checked.inspect(s);assert.throws(()=>checked.inspect(bad),/without a new Source handback/);assert.deepEqual(checked.summary().failure.previous.body_handle,[4,1]);assert.deepEqual(checked.summary().failure.current.body_handle,[8,3]);
+ }
+ const repeated=structuredClone(returned);repeated.physics.r2.nearby_sedans[0].body_handle=[9,4];assert.throws(()=>sedanState(repeated,repeated.physics.r2.nearby_sedans[0],profile,accepted),/without a new Source handback/);
  const collector=sedanCollector();collector.inspect(s);collector.inspect(s);assert.equal(collector.summary().admissions,1);
  for(const change of [s=>s.physics.r2.local_envelope.road_peers++,s=>s.physics.r2.local_envelope.global_city_union='truncated',s=>s.physics.r2.nearby_sedans.push(s.physics.r2.nearby_sedans[0])]){const bad=structuredClone(s);change(bad);assert.throws(()=>sedanCollector().inspect(bad));}
  for(const change of [s=>s.physics.r2.proxies.push({key:{Car:id}}),s=>s.physics.r2.nearby_sedans[0].readback.mass=90,s=>s.traffic.poses[0].x++,s=>s.traffic.poses[0].wheel_picture.physical=true]){

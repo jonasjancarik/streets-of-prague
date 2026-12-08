@@ -1161,7 +1161,7 @@ fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::Prepare
     let (profile,paint)=sop_core::traffic::source_constructor_profile(FourWheelClass::Hatch,&mut||0.5).unwrap();
     let car=Car::from_profile(profile,2.7,-184.,std::f64::consts::FRAC_PI_2).unwrap();let mut support=Support::default();support.track(&**world,car.x,car.y);
     let authored=[car.x,car.y];let mut capacity=pool.reserve_capacity(1).unwrap();let parked=ParkedCar::from_prepared(&pool,&mut capacity,car,support,paint).unwrap();let id=parked.id();assert!(id.slot()>=3440);
-    let proof=parked.prepare_activation(&budget).unwrap();let mut vehicle=match parked.activate(proof){Ok(v)=>v,Err(_)=>panic!("actual parked activation")};
+    let proof=parked.prepare_activation(&budget).unwrap();let mut vehicle=match parked.activate(proof){Ok(v)=>v,Err(_)=>panic!("actual parked activation")};assert_eq!(vehicle.source_parked_handback(),None);
     let input=Inputs::default();scene.configure_r2_budget().unwrap();let intent=Some(driver::Intent::Parked);
     for i in 0..12{
         let matrix=pose(&vehicle.car,&vehicle.support,world);
@@ -1187,6 +1187,7 @@ fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::Prepare
     assert!(!scene.parked_handback_ready(1,&vehicle).unwrap());
     let parked=match ParkedCar::restore_settled(vehicle,&pool,witness.epoch(),witness.sequence()){Ok(v)=>v,Err(_)=>panic!("checked same-lease return")};assert_eq!((parked.car().origin,parked.car().axes,parked.car().external_motion,parked.car().damage),retained);assert!(ids.is_live(id));
     let proof=parked.prepare_activation(&budget).unwrap();let mut vehicle=match parked.activate(proof){Ok(v)=>v,Err(_)=>panic!("same parked lease reactivation")};
+    let handback_stamp=Some((witness.epoch(),witness.sequence()));assert_eq!(vehicle.source_parked_handback(),handback_stamp);
     let matrix=pose(&vehicle.car,&vehicle.support,world);let mut prepared=super::super::ridden::empty_prepared();prepared[0]=Some(super::super::ridden::Prepared{vehicle:&vehicle,matrix,intent});
     scene.set_r2_ridden_footprints(&prepared).unwrap();scene.prepare_r2_original(1,None,&input).unwrap();scene.prepare_r2_ridden(1,&prepared,&[]).unwrap();drop(prepared);
     assert_eq!(scene.backend.world.bodies.len(),count);assert_eq!((vehicle.car.origin,vehicle.car.axes,vehicle.car.external_motion,vehicle.car.damage),retained);
@@ -1194,6 +1195,7 @@ fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::Prepare
     // The genuine reinstalled body must publish before a semantic stop can use it.
     let mut actors=super::super::ridden::empty_inputs();actors[0]=Some(super::super::ridden::Input{vehicle:&mut vehicle,matrix,intent});
     scene.run_r2_without_original(1,None,&input,Default::default(),&mut actors).unwrap();drop(actors);
+    assert_eq!(vehicle.source_parked_handback(),handback_stamp,"actual current readback must retain the completed lease handback diagnostic");
     assert!(!scene.external_stop_epoch_ready(1).unwrap());
     scene.take_r2_prop_impacts(1).unwrap();scene.take_r2_npc_prop_impacts(1).unwrap();scene.acknowledge_r2(1).unwrap();
     assert!(scene.external_car_stop_ready(1,Some(id),&vehicle.car).unwrap());
