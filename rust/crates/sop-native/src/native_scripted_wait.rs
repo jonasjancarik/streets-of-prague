@@ -44,6 +44,7 @@ pub fn validation(value: &mut Value) -> Value {
             "cycles",
             "police",
             "player_air",
+            "boat", "ferry", "funicular", "buses", "trams",
             "fire",
             "medical",
             "refuse",
@@ -82,6 +83,7 @@ pub fn validation(value: &mut Value) -> Value {
         "/physics/scene",
         &[
             "fault",
+            "steps",
             "memory_profile",
             "shape_limit_bytes",
             "static_collider_limit",
@@ -123,10 +125,12 @@ pub fn validation(value: &mut Value) -> Value {
         &["role_lod", "body_presence", "error", "gpu_error", "runtime"],
     );
     keep_at(&mut result, "/police/runtime", &["fault"]);
-    keep_at(&mut result, "/player_air", &["source_detail_policy", "requested", "error"]);
+    keep_at(&mut result, "/player_air", &["source_detail_policy", "requested", "error", "gpu_error", "runtime"]);
     for family in ["/fire", "/medical", "/refuse"] {
-        keep_at(&mut result, family, &["role_lod", "error", "gpu_error"]);
+        keep_at(&mut result, family, &["role_lod", "error", "gpu_error", "runtime"]);
     }
+    for family in ["/boat","/ferry","/funicular","/buses","/trams"]{keep_at(&mut result,family,&["error","gpu_error","runtime"]);}
+    for path in ["/fire/runtime","/medical/runtime","/refuse/runtime","/boat/runtime","/ferry/runtime","/funicular/runtime","/buses/runtime","/trams/runtime","/player_air/runtime"]{keep_at(&mut result,path,&["fault"]);}
     keep_at(&mut result, "/crowd", &["state"]);
     keep_at(&mut result, "/crowd/state", &["poses", "fault"]);
     keep_at(&mut result, "/traffic", &["cycle_poses", "state"]);
@@ -170,7 +174,6 @@ pub fn reply(mut value: Value, requested: bool) -> Value {
             "/presentation_error",
             "/physics/io/upgrade/error",
             "/physics/r2_unsupported_trunk",
-            "/physics/r2_consumer_wait",
             "/traffic/state/fault",
             "/motion/fault",
             "/crowd/state/fault",
@@ -180,6 +183,14 @@ pub fn reply(mut value: Value, requested: bool) -> Value {
         ]
         .iter()
         .any(|p| value.pointer(p).is_some_and(|v| !v.is_null()))
+        || ["fire","medical","refuse","boat","ferry","funicular","buses","trams","player_air"].iter().any(|family|{
+            let f=&value[*family];!f["error"].is_null()||!f["gpu_error"].is_null()||!f["runtime"]["fault"].is_null()
+        })
+        // These measured Source holds are readiness, not faults. Preserve
+        // their exact label/epoch/Scene step in the same zero-progress scope.
+        // Unknown waits retain FULL diagnostics and their existing validators.
+        || !(value["physics"]["r2_consumer_wait"].is_null()
+            || matches!(value["physics"]["r2_consumer_wait"].as_str(),Some("actual_source_tile_parking"|"actual_source_crowd_place"|"actual_legacy_consumer_swept_support")))
         || value["physics"]["scene"]["fault"] == true
         || value["tile_errors"]
             .as_array()
@@ -337,6 +348,20 @@ mod tests {
         let value = json!({"batch":{"requested":1,"completed":0,"reason":"ground","dt":1./60.,"simulation_seconds":0.},"game":{"paused":false},"physics":{"scene":{"fault":false}},"tile_errors":[]});
         assert_eq!(reply(value.clone(), false), value);
         assert_eq!(reply(value.clone(), true)["brief_wait"], true);
+        for label in ["actual_source_tile_parking","actual_source_crowd_place","actual_legacy_consumer_swept_support"]{
+            let mut held=value.clone();held["physics"]["r2_consumer_wait"]=label.into();held["physics"]["epoch"]=7.into();held["physics"]["scene"]["steps"]=1706.into();
+            let compact=reply(held.clone(),true);assert_eq!(compact["brief_wait"],true);
+            for path in ["/physics/r2_consumer_wait","/physics/epoch","/physics/scene/steps"]{assert_eq!(compact["validation"].pointer(path),held.pointer(path));}
+            assert_eq!(compact["batch"],held["batch"]);
+            held["batch"]["completed"]=1.into();assert_eq!(reply(held.clone(),true),held,"partial progress remains FULL");
+        }
+        for family in ["fire","medical","refuse","boat","ferry","funicular","buses","trams","player_air"]{
+            for field in ["error","gpu_error","runtime"]{
+                let mut failed=value.clone();failed["physics"]["r2_consumer_wait"]="actual_source_crowd_place".into();
+                failed[family]=if field=="runtime"{json!({"runtime":{"fault":"actual family failure"}})}else{json!({field:"actual family failure"})};
+                assert_eq!(reply(failed.clone(),true),failed,"{family}/{field} must keep full diagnostics");
+            }
+        }
         for path in [
             "/error",
             "/physics/error",
