@@ -1,5 +1,29 @@
 # Rust engine port: remaining-stage ledger
 
+## R222 complete picker and practical execution batch, 8 December
+
+R221 full startup reaches the real character picker, exposing tile0 rather than
+fourteen readable heads (1796747823139-20400). The full text roster occupied the
+space needed by the Source-style image grid. The complete fix uses retained
+compact poster rows, preserving all choices, exact pointer identities and the
+full-text API. Actual960x640 App/layout/pack/pointer cases pass in both languages;
+affected Native release clippy passes26.564s. Device appearance remains pending.
+
+One R222 candidate combines that UI fix with the Fire/Population event-order
+repair, compact known readiness replies and test-only presentation pacing that
+ignores optional jobs while retaining required-page and Queue/ACK pumps. The
+Swan observer now follows a genuinely clear reverse/turn/forward/return corridor
+verified by actual Source boat/water code; its next run uses the unchanged real
+before-E land save. No new long walk, altered physics or per-helper build.
+Next affected device batch: ordinary full startup, real flight, Swan lifecycle;
+reuse the accepted R221 positive wet-motion and R210 lifecycle evidence.
+
+The19 native capture observers with unforced4x-AA assumptions are being corrected
+together using the existing accepted-AA helper. Explicit quality tests and
+browser work stay separate. Full native and later browser/platform gates remain
+open; no feature or failed receipt is removed. Disk28.77GiB before build, hard
+25GiB guard retained; exact build/queue/failure timestamps remain in receipts.
+
 ## R221 live startup progress and positive wet driving, 8 December
 
 Combined production build2105beca9 passes341.694s; immutable02b8634c is89,149,440B.
