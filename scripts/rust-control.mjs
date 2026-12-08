@@ -4,10 +4,13 @@ import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {resolve} from 'node:path';
 async function send(value,port){return new Promise((resolve,reject)=>{
- let text='';const socket=connect(port,'127.0.0.1',()=>socket.write(JSON.stringify(value)+'\n'));
+ const chunks=[];let bytes=0,received=false;const socket=connect(port,'127.0.0.1',()=>socket.write(JSON.stringify(value)+'\n'));
  socket.setTimeout(20000,()=>{socket.destroy();reject(Error('native command timeout'));});socket.on('error',reject);
- socket.on('close',()=>{if(!text.includes('\n'))reject(Error('native command connection closed without a response'));});
- socket.on('data',b=>{text+=b;if(text.includes('\n')){socket.end();try{const result=JSON.parse(text.split('\n')[0]);if(result.error)reject(Error(result.error));else resolve(result);}catch(e){reject(e);}}});
+ socket.on('close',()=>{if(!received)reject(Error('native command connection closed without a response'));});
+ // Search only the new bytes. Full Source replies contain complete actor
+ // rosters; rescanning/decoding every growing prefix makes framing quadratic.
+ // Decode once after framing, including UTF-8 characters split across packets.
+ socket.on('data',b=>{if(received)return;const end=b.indexOf(10),part=end<0?b:b.subarray(0,end);chunks.push(part);bytes+=part.length;if(end>=0){received=true;socket.end();try{const result=JSON.parse(Buffer.concat(chunks,bytes).toString('utf8'));if(result.error)reject(Error(result.error));else resolve(result);}catch(e){reject(e);}}});
 });}
 // Capture is read-only until its frame is ready. IO/device recovery can publish
 // the graphics owner before retained packets share the final camera. Yield only
