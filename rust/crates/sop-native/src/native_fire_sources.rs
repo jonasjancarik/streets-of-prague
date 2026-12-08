@@ -109,20 +109,23 @@ impl Sources {
         let mut sources=Self::new(graph,primary)?;sources.cache_credit=Some(credit);Ok(Some(sources))
     }
     pub(crate) fn prepare_cache_room(&mut self,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<bool,NetworkError>{
+        self.prepare_cache_room_for_parked(graph,ids,cache,0)
+    }
+    pub(crate) fn prepare_cache_room_for_parked(&mut self,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,required:usize)->Result<bool,NetworkError>{
         if !ids.graph_budget().same_owner(graph.budget())||self.issuer.as_ref().is_some_and(|old|!old.same_pool(ids)){return Err(NetworkError::Invalid("Source semantic namespace changed before scene commit"));}
         if !self.owner.same_graph(&graph.identity()){return Err(NetworkError::Invalid("Source semantic graph changed before scene commit"));}
+        let count=ids.source_loose_scope_for_parked(required)?.limit();
         if self.cache_credit.as_ref().is_none_or(|p|!cache.owns_temporary_cpu(p)){
             let Some(credit)=cache.reserve_temporary_cpu(self.actual_bytes())else{return Ok(false);};
             // Funding is acquired before the exact retained bank changes Cache.
             let old=self.cache_credit.replace(credit);drop(old);
         }
-        let count=ids.source_loose_scope()?.limit();
         if count>self.entries.capacity(){
             let new_bytes=count.checked_mul(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>()).ok_or(NetworkError::Limit("Source semantic DTO invoice"))?;
             if graph.budget().usage().bytes.checked_add(new_bytes).is_none_or(|n|n>graph.budget().limits().bytes){return Ok(false);}
             let Some(mut staging)=cache.reserve_temporary_cpu(new_bytes)else{return Ok(false);};
             let old_bytes=self.entries.capacity()*std::mem::size_of::<Entry>()+self.near.capacity()*std::mem::size_of::<Key>();
-            self.grow_live_room(ids)?;
+            self.grow_live_room_to(ids,count)?;
             // grow_live_room drops OLD vectors before this contraction.
             let current=self.cache_credit.as_mut().unwrap();current.shrink_to(current.bytes()-old_bytes).map_err(|_|NetworkError::Invalid("Source semantic DTO credit contraction"))?;
             staging.move_bytes_to(current,new_bytes).map_err(|_|NetworkError::Invalid("Source semantic DTO same-Cache transfer"))?;
@@ -137,12 +140,17 @@ impl Sources {
         self.grow_live_room(ids)
     }
     fn grow_live_room(&mut self,ids:&sop_core::city_identity::CityIds)->Result<(),NetworkError>{
-        let count=ids.source_loose_scope()?.limit();if count<=self.entries.capacity(){return Ok(());}
+        self.grow_live_room_to(ids,ids.source_loose_scope()?.limit())
+    }
+    fn grow_live_room_to(&mut self,ids:&sop_core::city_identity::CityIds,count:usize)->Result<(),NetworkError>{
+        if count<ids.source_loose_scope()?.limit(){return Err(NetworkError::Invalid("Source semantic DTO stale namespace preflight"));}
+        if count<=self.entries.capacity(){return Ok(());}
         let bytes=self.actual_bytes().checked_add((count-self.entries.capacity())*std::mem::size_of::<Entry>()+(count-self.near.capacity())*std::mem::size_of::<Key>()).ok_or(NetworkError::Limit("Source live union bytes"))?;
         if bytes>BYTES{return Err(NetworkError::Limit("Source live union family invoice"));}
         let memory=ids.graph_budget().reserve_memory(count*(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>()))?;
         let mut entries=Vec::new();entries.try_reserve_exact(count).map_err(|_|NetworkError::Limit("Source live entries allocation"))?;
         let mut near=Vec::new();near.try_reserve_exact(count).map_err(|_|NetworkError::Limit("Source live near allocation"))?;
+        if entries.capacity()!=count||near.capacity()!=count{return Err(NetworkError::Limit("Source live exact DTO allocation"));}
         entries.extend_from_slice(&self.entries);near.extend_from_slice(&self.near);
         let old_entries=std::mem::replace(&mut self.entries,entries);let old_near=std::mem::replace(&mut self.near,near);
         let old_memory=std::mem::replace(&mut self._dto_memory,memory);drop(old_entries);drop(old_near);drop(old_memory);Ok(())
@@ -882,6 +890,27 @@ mod tests {
         assert_eq!(current.entries.capacity(),2342);assert!(current.actual_bytes()<=BYTES&&candidate.actual_bytes()<=BYTES);
         eprintln!("Source accepted1317 full live union={}B current+candidate={}B",current.actual_bytes(),current.actual_bytes()+candidate.actual_bytes());
         eprintln!("Source retained-reference Entry={}B align={} live_offset={} full={}B current+candidate={}B",std::mem::size_of::<Entry>(),std::mem::align_of::<Entry>(),std::mem::offset_of!(Entry,source_live),quoted,2*quoted);
+        drop((current,candidate));
+        let cache=sop_world::streaming::Cache::new(sop_world::streaming::Budget{cpu_bytes:8*1024*1024,..Default::default()}).unwrap();
+        let ids=CityIds::new_with_parked_pool(graph.budget(),1024,2416,3000).unwrap();
+        let parked=ids.parked_pool().unwrap();let held=parked.reserve_capacity(3000).unwrap();
+        let mut current=Sources::new_with_cache(&graph,&ids,&cache).unwrap().unwrap();
+        let mut candidate=Sources::new_with_cache(&graph,&ids,&cache).unwrap().unwrap();
+        let prior=(current.actual_bytes(),candidate.actual_bytes(),cache.counts().cpu_bytes,ids.namespace_capacity());
+        let blocker=cache.reserve_temporary_cpu(cache.cpu_limit()-cache.counts().cpu_bytes).unwrap();
+        assert!(!current.prepare_cache_room_for_parked(&graph,&ids,&cache,93).unwrap());
+        assert_eq!((current.actual_bytes(),candidate.actual_bytes(),ids.namespace_capacity()),(prior.0,prior.1,prior.3));drop(blocker);
+        assert_eq!(cache.counts().cpu_bytes,prior.2);
+        assert!(candidate.prepare_cache_room_for_parked(&graph,&ids,&cache,93).unwrap());
+        assert_eq!(ids.namespace_capacity(),prior.3,"candidate allocation never mutates the namespace");
+        drop(candidate);assert_eq!(cache.counts().cpu_bytes,current.cache_bytes().unwrap(),"cancel drops actual candidate vectors before its credit");
+        let foreign=CityIds::new(graph.budget(),1024).unwrap();
+        let paid=cache.counts().cpu_bytes;assert!(current.prepare_cache_room_for_parked(&graph,&foreign,&cache,93).is_err());assert_eq!(cache.counts().cpu_bytes,paid);
+        assert!(current.prepare_cache_room_for_parked(&graph,&ids,&cache,93).unwrap());
+        let future=ids.source_loose_scope_for_parked(93).unwrap().limit();assert_eq!(current.entries.capacity(),future);
+        ids.ensure_parked_available(93).unwrap();current.ensure_live_room(&ids).unwrap();
+        assert_eq!(current.cache_bytes(),Some(current.actual_bytes()));assert!(current.actual_bytes()<=BYTES);
+        drop((held,current));assert_eq!(cache.counts().cpu_bytes,0,"last real owner refunds its own retained DTO bank");
     }
     #[test]
     fn retained_source_data_is_lookup_only_until_genuine_live_membership() {

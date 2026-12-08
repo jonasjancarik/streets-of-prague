@@ -135,9 +135,15 @@ impl State {
         std::cell::Ref::map(self.waits.borrow(), |w| w.nav.as_slice())
     }
     pub(crate) fn prepare_semantic_owner(&mut self,epoch:u32,graph:&sop_core::network::DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<bool>{
+        self.prepare_semantic_owner_for_parked(epoch,graph,ids,cache,0)
+    }
+    pub(crate) fn prepare_semantic_owner_for_parked(&mut self,epoch:u32,graph:&sop_core::network::DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,required:usize)->Result<bool>{
         if self.epoch!=Some(epoch){self.replace_scene(epoch);}
-        let ready=if let Some(source)=self.sources.as_mut(){source.prepare_cache_room(graph,ids,cache)?}
-        else if let Some(source)=native_fire_sources::Sources::new_with_cache(graph,ids,cache)?{self.sources=Some(Box::new(source));true}else{false};
+        if self.sources.is_none(){
+            let Some(source)=native_fire_sources::Sources::new_with_cache(graph,ids,cache)?else{self.semantic_wait=Some("same_cache_source_semantic_retention_credit");return Ok(false);};
+            self.sources=Some(Box::new(source));
+        }
+        let ready=self.sources.as_mut().unwrap().prepare_cache_room_for_parked(graph,ids,cache,required)?;
         self.semantic_wait=(!ready).then_some("same_cache_source_semantic_retention_credit");Ok(ready)
     }
     /// Only the exact just-published candidate survives the later effect reset.

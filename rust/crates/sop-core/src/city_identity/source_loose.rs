@@ -25,8 +25,18 @@ impl CityIds {
     /// The Original has no CityActorId; every other member uses a primary or
     /// accepted parked lease from this same namespace.
     pub fn source_loose_scope(&self) -> Result<SourceLooseScope, NetworkError> {
+        self.source_loose_scope_for_parked(0)
+    }
+    /// Read-only DTO prepayment bound for the SAME next parked admission.
+    /// Existing vacant/reserved places follow ensure_parked_available exactly;
+    /// this issues no ID, grows no namespace and consumes no Source append.
+    pub fn source_loose_scope_for_parked(&self, required: usize) -> Result<SourceLooseScope, NetworkError> {
         let state = self.0.state.lock().expect("city identity lock");
+        let pool=&state.pools[2];
+        let added=required.saturating_sub(pool.free.len()-pool.reserved);
+        state.slots.len().checked_add(added).filter(|n|*n<=1_048_576).ok_or(NetworkError::Limit("city identity slots"))?;
         let limit = state.pools[0].capacity.checked_add(state.pools[2].capacity)
+            .and_then(|n|n.checked_add(added))
             .and_then(|n| n.checked_add(1)).ok_or(NetworkError::Limit("Source loose union"))?;
         Ok(SourceLooseScope { issuer: Arc::downgrade(&self.0.state), limit })
     }
@@ -93,5 +103,30 @@ mod tests {
         assert!(!member.append_ready());assert!(ids.source_loose_append_room(1).is_err());
         member.remove();assert!(member.append_again().is_err());assert!(!member.is_member());
         drop(ids);assert!(member.append_again().is_err());
+    }
+    #[test]
+    fn prospective_parked_scope_precedes_namespace_growth_and_reuses_vacancies() {
+        let budget=crate::network::GraphBudget::new(Default::default());
+        let before=budget.usage().bytes;
+        let ids=CityIds::new_with_parked_pool(&budget,2,3,2).unwrap();
+        let parked=ids.parked_pool().unwrap();let held=parked.reserve_capacity(2).unwrap();
+        let mut member=SourceLoose::default();ids.append_source_loose(&mut member).unwrap();
+        let old=ids.source_loose_scope().unwrap();assert_eq!(old.limit(),5);
+        let usage=budget.usage().bytes;
+        let prospective=ids.source_loose_scope_for_parked(3).unwrap();assert_eq!(prospective.limit(),8);
+        assert_eq!((ids.namespace_capacity(),parked.capacity(),parked.available()),(7,2,0));
+        assert_eq!(budget.usage().bytes,usage);assert_eq!(prospective.position(&member).unwrap(),Some(1));
+        assert!(ids.source_loose_scope_for_parked(1_048_577).is_err());assert_eq!(budget.usage().bytes,usage);
+        let block=budget.reserve_memory(budget.limits().bytes-usage).unwrap();
+        assert!(ids.ensure_parked_available(3).is_err());assert_eq!(ids.namespace_capacity(),7);
+        drop(block);ids.ensure_parked_available(3).unwrap();
+        assert_eq!(ids.source_loose_scope().unwrap().limit(),prospective.limit());
+        assert_eq!(old.limit(),5,"old scope is not silently rewritten");
+        assert_eq!(prospective.position(&member).unwrap(),Some(1));
+        drop(held);assert_eq!(parked.available(),5);
+        assert_eq!(ids.source_loose_scope_for_parked(4).unwrap().limit(),8,"vacancies are reused before any new DTO growth");
+        let foreign=CityIds::new(&budget,2).unwrap();let mut wrong=SourceLoose::default();foreign.append_source_loose(&mut wrong).unwrap();
+        assert!(prospective.position(&wrong).is_err());
+        drop((foreign,parked,ids));assert_eq!(budget.usage().bytes,before);
     }
 }

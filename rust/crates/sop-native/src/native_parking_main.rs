@@ -325,6 +325,9 @@ impl App {
                 // Release the mutable Streaming borrow before preparing actual views.
                 if !self.prepare_parking_picture_census(total)?{return Ok(false);}
                 let stream=self.streaming.as_ref().unwrap();let ids=self.city_ids.as_ref().context("parking actual live namespace")?;
+                // Refresh/view may publish a parked cohort between fixed steps.
+                // Pay the full semantic destination BEFORE this namespace grows.
+                if !self.fire.prepare_semantic_owner_for_parked(epoch,&stream.navigation.drive,ids,&stream.cache,census.accepted)?{self.parking.wait=Some("actual parked Source semantic DTO credit");return Ok(false);}
                 match ids.ensure_parked_available(census.accepted){Ok(())=>{},Err(sop_core::network::NetworkError::Limit(_))=>{self.parking.wait=Some("actual parked namespace credit");return Ok(false);},Err(e)=>return Err(e.into())}
                 let queries=(||->Result<()>{self.person_contacts.as_mut().context("parking actual person queries")?.prepare_parked_queries(&stream.cache,total.accepted)?;self.city_traffic.as_mut().context("parking actual Traffic query owner")?.prepare_parked_count(&stream.cache,total.accepted)?;Ok(())})();
                 if let Err(e)=queries{if parking_credit_refusal(&e){self.parking.wait=Some("actual parked query credit");return Ok(false);}return Err(e);}
