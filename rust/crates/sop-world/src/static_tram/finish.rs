@@ -171,10 +171,25 @@ pub(super) fn append(
     m.stats.terrain_fallback_samples += source.terrain_fallback_samples.get();
     m.work(arrays.work)?;
     m.phase(out.retained_bytes() + arrays.peak_bytes)?;
+    let n = arrays.positions.len();
+    ensure!(n <= 32768, "static tram retained index vertex bound");
+    m.phase(out.retained_bytes() + arrays.positions.capacity()*12 + arrays.normals.capacity()*12
+        + arrays.alpha.as_ref().map_or(0,|v|v.capacity()*4) + arrays.indices.capacity()*4
+        + arrays.indices.len()*2 + n*16 + size_of::<Part>())?;
+    let mut indices=Vec::new();
+    indices.try_reserve_exact(arrays.indices.len())?;
+    m.work(arrays.indices.len() as u64)?;
+    for &i in &arrays.indices {
+        ensure!((i as usize)<n,"static tram actual index before narrowing");
+        indices.push(u16::try_from(i).context("static tram lossless retained index")?);
+    }
+    #[cfg(test)]
+    assert!(indices.iter().zip(&arrays.indices).all(|(&stored,&original)|u32::from(stored)==original),"every actual static-tram index remains exact");
+    drop(arrays.indices);
     let mut part = Part {
         vertices: Vec::new(),
         hold: None,
-        indices: arrays.indices,
+        indices,
         bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
         kind,
         charles_setts:0,
@@ -182,14 +197,13 @@ pub(super) fn append(
         order,
         top_only: false,
     };
-    let n = arrays.positions.len();
     part.vertices.try_reserve_exact(n)?;
     m.phase(
         out.retained_bytes()
             + arrays.positions.capacity() * 12
             + arrays.normals.capacity() * 12
             + arrays.alpha.as_ref().map_or(0, |a| a.capacity() * 4)
-            + part.indices.capacity() * 4
+            + part.indices.capacity() * 2
             + part.vertices.capacity() * 16,
     )?;
     for (i, p) in arrays.positions.into_iter().enumerate() {
@@ -222,7 +236,7 @@ pub(super) fn append(
                 + arrays.normals.capacity() * 12
                 + arrays.alpha.as_ref().map_or(0, |v| v.capacity() * 4)
                 + crate::bridge_stone::PREPARATION_BYTES
-                + part.indices.len() * 4
+                + part.indices.len() * 2
                 + part.indices.len() / 3,
         )?;
         if let Some(recipe) = crate::bridge_stone::Recipe::prepare(&world.index, t)? {
@@ -264,12 +278,14 @@ pub(super) fn append(
             }
         }
     }
+    drop(arrays.normals);
+    drop(arrays.alpha);
     m.stats.vertices += n;
     m.stats.indices += part.indices.len();
     out.parts.push(part);
     ensure!(
         out.retained_bytes() <= OUTPUT_BYTES.min(m.budget.retained_bytes),
-        "static tram remaining packet"
+        "static tram remaining packet: actual={} limit={} budget={}", out.retained_bytes(), OUTPUT_BYTES, m.budget.retained_bytes
     );
     Ok(())
 }

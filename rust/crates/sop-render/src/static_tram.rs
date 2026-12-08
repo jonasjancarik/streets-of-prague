@@ -116,6 +116,7 @@ pub(crate) struct Mask {
 pub(crate) struct GpuPart {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    index_format: wgpu::IndexFormat,
     hold: Option<wgpu::Buffer>,
     top_only: bool,
     count: u32,
@@ -194,7 +195,7 @@ impl Ready {
         if let Some(hold) = &part.hold {
             p.set_vertex_buffer(1, hold.slice(..));
         }
-        p.set_index_buffer(part.indices.slice(..), wgpu::IndexFormat::Uint32);
+        p.set_index_buffer(part.indices.slice(..), part.index_format);
         let first=u32::from(part.level==0);
         let selected=if view.street&&view.stone.is_some(){part.charles_setts}else{0};
         if selected>0{if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}view.stone.unwrap().bind_setts(p,part.top_only);p.draw_indexed(0..selected,0,first..first+1);stats.charles_setts_draws+=1;stats.charles_setts_triangles+=u64::from(selected/3);p.set_pipeline(&self.pipeline[part.kind as usize*2+usize::from(part.top_only)]);p.set_bind_group(1,if part.kind==Kind::DeckMosaic{&self.pavement}else{&self.asphalt},&[]);if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,shared,&[]);}}
@@ -698,6 +699,7 @@ impl crate::Renderer {
             top_only: part.top_only,
             vertices,
             indices,
+            index_format: wgpu::IndexFormat::Uint16,
             count: u32::try_from(part.indices.len())?,
             charles_setts:u32::try_from(part.charles_setts)?,
             bounds: part.bounds,

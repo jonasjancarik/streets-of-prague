@@ -106,6 +106,7 @@ impl crate::Renderer {
                 top_only: false,
                 vertices,
                 indices,
+                index_format: wgpu::IndexFormat::Uint32,
                 count: u32::try_from(geometry.indices().len())?,
                 charles_setts:0,
                 bounds,

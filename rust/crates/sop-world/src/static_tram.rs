@@ -57,7 +57,9 @@ pub struct Part {
     /// Source held paint offsets (east, minus north, real strip width), measured
     /// after final ground finishing. Other families do not allocate this stream.
     pub hold: Option<Vec<[f32; 3]>>,
-    pub indices: Vec<u32>,
+    /// The subdivision kernel admits at most 32768 vertices per part. Preserve
+    /// every index exactly in its sufficient-width retained/upload format.
+    pub indices: Vec<u16>,
     pub bounds: [[f32; 3]; 2],
     pub kind: Kind,
     /// Source finishBridgeStone walk indices precede the unchanged asphalt rest.
@@ -69,12 +71,12 @@ pub struct Part {
 impl Part {
     pub fn bytes(&self) -> usize {
         self.vertices.len() * 16
-            + self.indices.len() * 4
+            + (self.indices.len() * 2).div_ceil(4) * 4
             + self.hold.as_ref().map_or(0, |h| h.len() * 12)
     }
     pub fn retained_bytes(&self) -> usize {
         self.vertices.capacity() * 16
-            + self.indices.capacity() * 4
+            + self.indices.capacity() * 2
             + self.hold.as_ref().map_or(0, |h| h.capacity() * 12)
     }
 }
@@ -329,7 +331,7 @@ pub fn prepare(
     out.stats.retained_bytes = out.retained_bytes();
     ensure!(
         out.stats.retained_bytes <= OUTPUT_BYTES.min(budget.retained_bytes),
-        "static tram remaining packet"
+        "static tram remaining packet: actual={} limit={} budget={}", out.stats.retained_bytes, OUTPUT_BYTES, budget.retained_bytes
     );
     ensure!(!cancel(), "static tram cancelled");
     Ok(out)

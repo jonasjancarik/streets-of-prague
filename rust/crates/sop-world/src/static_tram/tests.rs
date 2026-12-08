@@ -182,7 +182,7 @@ fn source_gauge_and_direction_keep_track_coordinate() {
     );
 }
 #[test]
-#[ignore = "actual local Ujezd/directed-fine-cache CPU packet probe"]
+#[ignore = "actual local Prague static-tram CPU packet"]
 fn actual_static_tram_packet() {
     use crate::{AssetSource, MapIndex, tile_job::TileBytes};
     use std::{
@@ -312,4 +312,96 @@ fn actual_static_tram_packet() {
             );
         }
     }
+}
+#[test]
+#[ignore = "actual local Ujezd/directed-fine-cache CPU packet probe"]
+fn actual_praha_static_tram_53_59_and_charles_packet_indices() {
+    use crate::{AssetSource, MapIndex, tile_job::TileBytes};
+    use std::{
+        future::Future,
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+        async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+    }
+    fn ready<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            _ => panic!("immediate actual data"),
+        }
+    }
+    let files =
+        Files(PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").expect("actual Prague data root")));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        crate::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let cache = std::env::var_os("SOP_R1_FACADE_CACHE").map(|p| Files(PathBuf::from(p)));
+    let mut selected=0;
+    for id in [TileId(53, 59),TileId(52,64),TileId(53,64),TileId(54,64)] {
+        for captured in [false, true] {
+            let mut input = ready(TileBytes::fetch(&files, &index, id))
+                .unwrap()
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .with_land_use_request(crate::land_use::Request::Requested)
+                .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+                .with_static_tram_request(Request::Requested);
+            if let Some(cache) = cache.as_ref().filter(|_| id != TileId(1, 1)) {
+                ready(input.fetch_facades(cache, &files));
+            }
+            let tile = if captured {
+                input.build_r1(
+                    index.clone(),
+                    Some(sources.clone()),
+                    Some(catalogue.clone()),
+                    || false,
+                )
+            } else {
+                input.build_with_sources_and_coverage_and_bins(
+                    index.clone(),
+                    Some(sources.clone()),
+                    &[],
+                    Some(catalogue.clone()),
+                    || false,
+                )
+            }
+            .unwrap();
+            let bank=tile.static_tram.as_ref().expect("actual requested static-tram packet").as_ref().expect("53_59 complete packet must fit the unchanged family and tile budgets");
+            assert!(bank.retained_bytes()<=OUTPUT_BYTES);
+            assert_eq!(bank.stats.lines,tile.world.tiles[0].metadata.rails.as_ref().unwrap().iter().filter(|r|r.kind=="tram").count());
+            assert!(!bank.parts.is_empty());
+            assert!(bank.parts.iter().all(|p|!p.indices.is_empty()&&p.vertices.len()<=32768&&p.indices.iter().all(|&i|usize::from(i)<p.vertices.len())));
+            for p in &bank.parts {
+                assert!(p.charles_setts<=p.indices.len()&&p.charles_setts.is_multiple_of(3));
+                if p.charles_setts>0 {assert_eq!(p.kind,Kind::DeckAsphalt);assert_eq!(p.order,-599);assert_ne!(p.level,0);selected+=p.charles_setts;}
+                if p.kind==Kind::Paint {let hold=p.hold.as_ref().unwrap();assert_eq!(hold.len(),p.vertices.len());assert!(hold.iter().all(|h|h.iter().all(|x|x.is_finite())&&h[2]==0.13));}
+                else {assert!(p.hold.is_none());}
+                assert_eq!(p.bytes(),p.vertices.len()*16+(p.indices.len()*2).div_ceil(4)*4+p.hold.as_ref().map_or(0,|h|h.len()*12));
+            }
+            bank.check(&tile.world,tile.source_digest).unwrap();
+            eprintln!("tile={id:?} captured={captured} packet={} bank={} stats={:?}",tile.cpu_budget_bytes,bank.retained_bytes(),bank.stats);
+            let direct = prepare(&tile.world,tile.source_digest,Budget {preparation_bytes: PREPARATION_BYTES,retained_bytes:OUTPUT_BYTES}, &|| false);
+            eprintln!("direct={:?}",direct.as_ref().map(|p|p.retained_bytes()).map_err(|e|format!("{e:#}")));
+            assert!(direct.is_ok());
+        }
+    }
+    assert!(selected>0,"actual Charles setts index prefixes survive narrowing");
 }
