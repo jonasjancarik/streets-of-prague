@@ -1,5 +1,31 @@
 # Rust engine port: remaining-stage ledger
 
+## R225 combined startup, radio and facade correction, 8 December
+
+The actual R224 Refuse Garbage37:g1 reached the ordinary city-car packer. Both
+ordinary body and civilian-driver dispatch now use the existing ordinary class
+predicate, retaining specialized heavy/service presenters and strict backend
+refusal. All eight ordinary classes, five services and three heavy classes pass
+the focused production CPU case0.07s; Native release strict passes36.025s.
+No actor, body, identity, geometry bank or collision policy is removed.
+
+Radio exposes six read-only controller observations for the full-traffic host.
+The focused ordinary entry/exit/Warm/full-ID/station/pause device scenario uses
+real audio construction and ordinary F10 Radio gain0 in bounded Újezd traffic.
+It reuses unchanged controller timer, stream and save proofs; the long20/60s
+retirement tail is explicitly optional. No full-Praha or audible claim follows.
+
+Actual blank facade wall1101/2_1 has the mapped-ground-floor tag. Native alone
+suppressed base atlas modules there while close meshes were absent; Source
+retains them. The shader now keeps the base modules, preserving zero-bay and
+row exclusions and complete close-packet masking. Existing production Naga
+check passes0.01s. One short Third/Overhead/Third visual check remains required.
+
+These complete returns are one optimized Native candidate, with one combined
+strict/build gate and affected device queue. Known-wait status producer work
+and actual-child fail-fast reporting are independent follow-ons, not reasons
+to repeat accepted parking, flight, Swan, weather, timer or save lifecycles.
+
 R224 optimized Native sourcecd88b1810 builds193.604s and is frozen as53d58ac3.
 Its first ordinary startup run1796754190677-27260 fails26.802s: the actual host
 reports `city render extraction: unsupported city car class` after the first
