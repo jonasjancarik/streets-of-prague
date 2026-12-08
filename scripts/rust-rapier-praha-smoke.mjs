@@ -322,7 +322,19 @@ export function compareThroughput(a,b){
 export function productSourceReady(s){
   const p=s.physics;return p?.ready===true&&p.r2_ready===true&&!p.held_source_prefix&&p.r2_consumer_wait==null&&p.r2_unsupported_trunk==null;
 }
+// Full product checkpoints must expose real tile failures, including late
+// render producers outside the compact readiness projection. Do not equate
+// global material readiness with successful preparation of every tile.
+export function validateProductPackets(s){
+  const water=s.mapped_water?.cpu?.tiles,tram=s.static_tram?.layers,rails=s.static_tram?.projection?.rails?.errors,bed=s.static_tram?.projection?.trambed?.errors;
+  assert(Array.isArray(water)&&Array.isArray(tram)&&Array.isArray(rails)&&Array.isArray(bed),'full product packet diagnostics absent');
+  for(const [name,rows] of [['mapped water',water],['static tram',tram]])for(const row of rows)assert(!row.error,`${name} tile failure: ${JSON.stringify({ticket:row.ticket,error:row.error})}`);
+  assert.equal(rails.length,0,`static tram rail projection failures: ${JSON.stringify(rails)}`);
+  assert.equal(bed.length,0,`static tram bed projection failures: ${JSON.stringify(bed)}`);
+  return s;
+}
 function productFamilies(s){
+  validateProductPackets(s);
   for(const name of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','player_air']){const row=s[name];assert.equal(row?.requested,true,'full product family not requested: '+name);assert(!row.error&&!row.gpu_error,'full product family fault: '+name+' '+JSON.stringify({error:row.error,gpu_error:row.gpu_error}));}
   checkLocalR2(s,{ready:true});sceneBudget(s.physics);const c=s.streaming,a=s.physics.io.cpu_admission;sourceGpuProfile(a);assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual full product Cache credit exceeded');assert(c.wanted<=49&&c.pending_jobs<=2&&c.required_missing===0,'full product required Cache closure');return s;
 }

@@ -20,6 +20,9 @@ uploaded. Global material-ready flags do not certify these tile packets. This
 is missing prepared content, so even the exact neutral timing is not a
 full-content performance qualification. Visual impact and fallback appearance
 are not yet established; do not infer them without reviewing actual views.
+Code inspection confirms failed rail projection leaves its level-zero rail
+overlay unuploaded; the failed `53_59` static-tram packet blocks that tile's
+prepared static-tram parts. Exact in-view impact still requires real captures.
 Water and static-tram/rail investigation now have separate native owners and
 Cargo slots; main retains integration and device ownership. Water's exact pair
 exceeds the existing 1MiB output envelope on `53_61` and `53_59`; the `50_61`
@@ -33,6 +36,11 @@ these real late-built errors. Its five-file uncommitted prototype remains in
 unsafe as written and must not be merged or deleted. JS syntax/diff and a CPU
 validator probe passed, but the native test compile was stopped and is not a
 pass. Offline Node gzip probing alone is not a server or throughput result.
+The full-product observer now rejects non-null mapped-water and static-tram
+layer/rail/bed projection errors at full checkpoints and rejects absent packet
+diagnostics. Its focused CPU check rejects the actual R234 snapshot and an
+injected rail error. Compact wait observations are not upgraded into a claim of
+full packet health; current runtime and missing packet repairs remain open.
 
 ## Native motion-blur evidence review, 8 December
 
