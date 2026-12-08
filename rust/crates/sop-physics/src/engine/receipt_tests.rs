@@ -832,6 +832,46 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
         assert_eq!(scene.status().shape_limit_bytes,NATIVE_R2_SHAPE_BYTES+scene.supplementary_shape_bytes());assert!(scene.status().shape_reservation_bytes<=scene.status().shape_limit_bytes);
     }
     assert!(funded>0,"actual12-page Source union must exercise supplementary ownership");assert_eq!(scene.status().chunks,12);assert!(scene.supplementary_shape_bytes()>0);eprintln!("district complete real12 shape={} supplementary={} retainedcpu={}",scene.status().shape_reservation_bytes,scene.supplementary_shape_bytes(),baseline-cache.cpu_headroom());
+    // R227 ordinary resident recook completion is a DIFFERENT publication
+    // path from a staged World replacement. Keep its full old+candidate peak.
+    {
+        let owner=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
+        let mut resident=Scene::new_with_memory_profile(2,index.clone(),scene.assets.clone(),Limits{chunks:49,props:NATIVE_R2_PROP_CAPACITY,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();
+        resident.configure_r2_budget().unwrap();let mut reached=0;
+        for &ticket in &published{
+            let source=cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap().physics.as_ref().unwrap().as_ref().unwrap();
+            resident.expect(2,ticket).unwrap();let cooked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();
+            let need=resident.resident_shape_supplement(2,ticket,&cooked,&cache,&owner).unwrap();
+            let before=cache.cpu_headroom();let old=resident.status().shape_reservation_bytes;
+            if need>0{
+                reached+=1;assert!(matches!(resident.can_install(2,ticket,&cooked),Err(Error::Limit)));
+                assert!(matches!(resident.resident_shape_supplement(3,ticket,&cooked,&cache,&owner),Err(Error::Epoch)));
+                let other=Cache::<sop_world::tile_job::PreparedTile>::new(Budget{cpu_bytes:owner.bytes()+need,..Default::default()}).unwrap();let foreign=other.reserve_temporary_cpu(owner.bytes()).unwrap();
+                assert!(matches!(resident.resident_shape_supplement(2,ticket,&cooked,&cache,&foreign),Err(Error::ForeignSource)));
+                let pressure=cache.reserve_temporary_cpu(before).unwrap();assert!(cache.reserve_temporary_cpu(need).is_none());drop(pressure);
+                let unbacked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();
+                assert!(matches!(resident.prepare_install_resident_funded(2,ticket,unbacked,&cache,&owner,None),Err(Error::Funding)));
+                let wrong=other.reserve_temporary_cpu(need).unwrap();let foreign_cook=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();
+                assert!(matches!(resident.prepare_install_resident_funded(2,ticket,foreign_cook,&cache,&owner,Some(wrong)),Err(Error::ForeignSource)));
+                let credit=cache.reserve_temporary_cpu(need).unwrap();
+                drop(resident.prepare_install_resident_funded(2,ticket,cooked,&cache,&owner,Some(credit)).unwrap());
+                assert_eq!(resident.status().shape_reservation_bytes,old);assert_eq!(cache.cpu_headroom(),before,"private cancelled cook cannot fund current Scene");
+            }
+            let cooked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();let credit=if need>0{Some(cache.reserve_temporary_cpu(need).unwrap())}else{None};
+            resident.prepare_install_resident_funded(2,ticket,cooked,&cache,&owner,credit).unwrap().publish();
+            assert!(resident.matches_source(ticket,source));assert!(resident.status().shape_reservation_bytes<=resident.status().shape_limit_bytes);
+        }
+        assert!(reached>0);assert_eq!(resident.status().chunks,12);
+        let ticket=*published.last().unwrap();let source=cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap().physics.as_ref().unwrap().as_ref().unwrap();
+        resident.expect(2,ticket).unwrap();let cooked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();let need=resident.resident_shape_supplement(2,ticket,&cooked,&cache,&owner).unwrap();
+        assert_eq!(need,cooked.shape_bytes,"resident old+candidate overlap is fully paid, never staged-old subtraction");
+        let handles=resident.chunks.iter().find(|c|c.ticket==ticket).unwrap().colliders.clone();let shapes=resident.status().shape_reservation_bytes;let retained=resident.supplementary_shape_bytes();
+        let credit=cache.reserve_temporary_cpu(need).unwrap();let before=cache.cpu_headroom();
+        let private=resident.prepare_install_resident_funded(2,ticket,cooked,&cache,&owner,Some(credit)).unwrap();assert!(private.scene.backend.world.colliders.contains(handles[0]));private.publish();
+        assert!(handles.iter().all(|h|!resident.backend.world.colliders.contains(*h)));assert_eq!(resident.status().shape_reservation_bytes,shapes);assert_eq!(resident.supplementary_shape_bytes(),retained);assert_eq!(cache.cpu_headroom(),before+need,"refund follows actual old collider destruction");
+        eprintln!("R227 resident12 union shape={} credit={} replacement peak={} fully same-Cache paid",shapes,retained,shapes+need);
+        for &ticket in &published{resident.retire(2,ticket).unwrap();}assert_eq!(resident.supplementary_shape_bytes(),0);drop(resident);drop(owner);
+    }
     // Real same-tile replacement keeps OLD colliders alive while the candidate
     // is paid by staging. Only the exact final retained invoice is supplementary.
     let old=*published.last().unwrap();let mut bytes=ready(TileBytes::fetch(&files,&index,old.tile)).unwrap().with_ground_work(Profile::NativeFullCityCache49);ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));

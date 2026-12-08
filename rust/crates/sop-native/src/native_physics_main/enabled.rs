@@ -93,6 +93,8 @@ pub struct Key {
     ticket: Ticket,
 }
 struct Pending {
+    // One finished cook retains its existing pin while exact shape credit waits.
+    finished:Option<Finished>,
     key: Key,
     cancel: Arc<AtomicBool>,
     source_bytes: usize,
@@ -942,10 +944,11 @@ impl State {
     pub fn reset(&mut self) {
         // A cancelled worker still occupies a real shared job slot until its
         // completion is acknowledged, even across a logical scene reset.
-        let pending = self.pending.take();
+        let mut pending = self.pending.take();
         if let Some(p) = &pending {
             p.cancel.store(true, Ordering::Release);
         }
+        if pending.as_ref().is_some_and(|p|p.finished.is_some()){pending=None;}
         let mut next = Self::new(self.requested);
         next.r2_requested=self.r2_requested;
         next.pending = pending;
@@ -1080,6 +1083,7 @@ impl State {
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release);
         }
+        if self.pending.as_ref().is_some_and(|p|p.finished.is_some()){self.pending=None;}
         self.coverage = Some(scope.coverage().clone());
         self.map_scope = Some(scope);
         self.home = Some(home);
@@ -1191,6 +1195,7 @@ impl State {
             return Ok(());
         }
         self.reclaim_scene_credit()?;
+        if let Some(done)=self.pending.as_mut().and_then(|p|p.finished.take()){self.finish_cook(cache,done)?;}
         if let Some(e) = &self.error {
             self.ready = false;
             anyhow::bail!("{e}");
@@ -1333,6 +1338,7 @@ impl State {
             // immutable retained capacities are checked at atomic Scene install;
             // remaining retained room is not a construction-scratch limit.
             self.pending = Some(Pending {
+                finished:None,
                 key,
                 cancel: cancel.clone(),
                 source_bytes: p.cpu_budget_bytes,
@@ -1353,41 +1359,35 @@ impl State {
         Ok(None)
     }
     pub fn complete(&mut self, cache: &Cache<PreparedTile>, done: Finished) -> Result<bool> {
-        if self.pending.as_ref().is_none_or(|p| p.key != done.key) {
-            drop(done);self.reclaim_scene_credit()?;
-            return Ok(false);
+        let accepted=self.finish_cook(cache,done)?;
+        if accepted{self.synchronize(cache)?;}Ok(accepted)
+    }
+    fn finish_cook(&mut self,cache:&Cache<PreparedTile>,done:Finished)->Result<bool>{
+        if self.pending.as_ref().is_none_or(|p|p.key!=done.key){drop(done);self.reclaim_scene_credit()?;return Ok(false);}
+        let current=done.key.epoch==self.epoch&&!self.pending.as_ref().unwrap().cancel.load(Ordering::Acquire)
+            &&self.required.iter().any(|d|d.tile==done.key.ticket.tile)
+            &&cache.resident(done.key.ticket.tile).filter(|r|r.ticket==done.key.ticket).and_then(|r|r.payload.as_ref())
+                .and_then(|p|p.physics.as_ref().ok()).and_then(Option::as_ref).is_some_and(|p|Arc::ptr_eq(p,&done.source));
+        if !current{
+            self.pending=None;
+            if done.key.epoch==self.epoch&&self.scene.as_deref().is_some_and(|s|!s.tickets().any(|t|t==done.key.ticket)){
+                self.scene.as_deref_mut().unwrap().cancel_expected(self.epoch,done.key.ticket).map_err(|e|anyhow::anyhow!("R1 discarded resident cook {:?}: {e:?}",done.key.ticket))?;
+            }
+            drop(done);self.reclaim_scene_credit()?;return Ok(false);
         }
-        self.pending = None;
-        if done.key.epoch != self.epoch {
-            drop(done);self.reclaim_scene_credit()?;
-            return Ok(false);
-        }
-        let current = cache
-            .resident(done.key.ticket.tile)
-            .filter(|r| r.ticket == done.key.ticket)
-            .and_then(|r| r.payload.as_ref())
-            .and_then(|p| p.physics.as_ref().ok())
-            .and_then(Option::as_ref)
-            .is_some_and(|p| Arc::ptr_eq(p, &done.source));
-        if !current {
-            drop(done);self.reclaim_scene_credit()?;
-            return Ok(false);
-        }
-        let result = done.result.map_err(anyhow::Error::msg).and_then(|c| {
-            self.scene
-                .as_mut()
-                .unwrap()
-                .install(self.epoch, done.key.ticket, c)
-                .map_err(|e| anyhow::anyhow!("R1 install: {e:?}"))
-        });
-        if let Err(e) = result {
-            ensure!(self.failed.len() < 64, "R1 failed receipt cap");
-            self.failed.push(done.key.ticket);
-            self.error = Some(format!("{e:#}"));
-            self.ready = false;
-            return Err(e);
-        }
-        self.synchronize(cache)?;
+        let result=done.result.as_ref().map_err(|e|anyhow::anyhow!("{e}"))
+            .and_then(|c|self.scene.as_deref().unwrap().resident_shape_supplement(self.epoch,done.key.ticket,c,cache,self._charge.as_deref().unwrap())
+                .map_err(|e|anyhow::anyhow!("R1 resident install {:?}: {e:?}; live={:?}; candidate={:?}",done.key.ticket,self.scene.as_deref().unwrap().status(),c.stats())));
+        let credit=match result{
+            Ok(0)=>None,
+            Ok(bytes)=>match cache.reserve_temporary_cpu(bytes){Some(c)=>Some(c),None=>{
+                self.pending.as_mut().unwrap().finished=Some(done);self.ready=false;return Ok(false);
+            }},
+            Err(e)=>{self.pending=None;ensure!(self.failed.len()<64,"R1 failed receipt cap");self.failed.push(done.key.ticket);self.error=Some(format!("{e:#}"));self.ready=false;return Err(e);}
+        };
+        self.pending=None;
+        self.scene.as_deref_mut().unwrap().prepare_install_resident_funded(self.epoch,done.key.ticket,done.result.unwrap(),cache,self._charge.as_deref().unwrap(),credit)
+            .map_err(|e|anyhow::anyhow!("R1 paid resident install {:?}: {e:?}",done.key.ticket))?.publish();
         Ok(true)
     }
     pub fn worker_failed(&mut self, key: Key, message: String) {
@@ -1543,6 +1543,7 @@ impl State {
         status["wire_poles"]=self.scene.as_deref().map(Scene::wire_pole_status).into();
         status["traffic_sign_posts"]=self.scene.as_deref().map(Scene::sign_post_status).into();status["traffic_sign_posts_wait"]=self.sign_wait.into();status["lamp_posts"]=self.scene.as_deref().map(Scene::lamp_post_status).into();status["lamp_posts_wait"]=self.lamp_wait.into();
         status["wire_poles_wait"]=self.pole_wait.into();
+        status["resident_cook_shape_credit_wait"]=serde_json::json!(self.pending.as_ref().is_some_and(|p|p.finished.is_some()));
         status["supplementary_shape_credit_bytes"]=serde_json::json!(self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes));
         status["landmark_source_homes"] = serde_json::json!(self.landmark_required);
         status["bin_support_wait"]=serde_json::to_value(self.bin_support).expect("serializable tile identifier");

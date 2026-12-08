@@ -137,6 +137,7 @@ pub struct PreparedInstall<'a> {
     old: Option<usize>,
     shape_credit: Option<sop_world::streaming::TemporaryCpu>,
     _backing: Option<sop_world::streaming::ReplacementBacking<'a, sop_world::tile_job::PreparedTile>>,
+    _resident_cache:Option<&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,
 }
 impl PreparedInstall<'_> {
     pub fn publish(mut self) {
@@ -515,6 +516,7 @@ impl Scene {
             old,
             shape_credit:None,
             _backing: None,
+            _resident_cache:None,
         })
     }
     pub fn can_install(&self, epoch: u64, ticket: Ticket, cooked: &Cooked) -> Result<(), Error> {
@@ -545,7 +547,30 @@ impl Scene {
             old,
             shape_credit:None,
             _backing: Some(backing),
+            _resident_cache:None,
         })
+    }
+    /// An already published resident uses the ordinary install boundary, with
+    /// old/candidate overlap intact. Only real same-Cache credit can fund it.
+    pub fn resident_shape_supplement(&self,epoch:u64,ticket:Ticket,cooked:&Cooked,
+        cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu)->Result<usize,Error>{
+        self.check_shape_scope(cache,scope)?;
+        let source=cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).ok_or(Error::StaleTicket)?;
+        if !Arc::ptr_eq(&source.world,&cooked.world)||source.source_digest!=cooked.digest{return Err(Error::ForeignSource);}
+        let limit=if self.memory_profile==SceneMemoryProfile::NativeFullCityCache49{NATIVE_R2_FUNDED_SHAPE_BYTES}else{self.limits.shape_bytes};
+        self.check_install_with_limit(epoch,ticket,cooked,None,limit)?;
+        self.status().shape_reservation_bytes.checked_add(cooked.shape_bytes).map(|peak|peak.saturating_sub(self.limits.shape_bytes)).ok_or(Error::Limit)
+    }
+    pub fn prepare_install_resident_funded<'a>(&'a mut self,epoch:u64,ticket:Ticket,cooked:Cooked,
+        cache:&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu,
+        credit:Option<sop_world::streaming::TemporaryCpu>)->Result<PreparedInstall<'a>,Error>{
+        let need=self.resident_shape_supplement(epoch,ticket,&cooked,cache,scope)?;
+        if credit.as_ref().is_some_and(|c|!cache.owns_temporary_cpu(c)||!c.same_cache_as(scope)){return Err(Error::ForeignSource);}
+        let extra=credit.as_ref().map_or(0,|c|c.bytes());
+        if extra<need{return Err(Error::Funding);}
+        let limit=self.limits.shape_bytes.checked_add(extra).filter(|b|*b<=if self.memory_profile==SceneMemoryProfile::NativeFullCityCache49{NATIVE_R2_FUNDED_SHAPE_BYTES}else{self.limits.shape_bytes}).ok_or(Error::Limit)?;
+        let old=self.check_install_with_limit(epoch,ticket,&cooked,None,limit)?;
+        Ok(PreparedInstall{scene:self,ticket,cooked,old,shape_credit:credit,_backing:None,_resident_cache:Some(cache)})
     }
     /// Full original admission preflight with only an explicitly paid Native
     /// final-shape allowance. Foreign map/ticket/staging/body guards are shared.
@@ -571,7 +596,7 @@ impl Scene {
         backing:sop_world::streaming::ReplacementBacking<'a,sop_world::tile_job::PreparedTile>,credit:Option<sop_world::streaming::TemporaryCpu>)->Result<PreparedInstall<'a>,Error>{
         self.can_install_staged_funded(epoch,ticket,&cooked,&backing,credit.as_ref())?;
         let old=self.chunks.iter().position(|c|c.ticket.tile==ticket.tile);
-        Ok(PreparedInstall{scene:self,ticket,cooked,old,shape_credit:credit,_backing:Some(backing)})
+        Ok(PreparedInstall{scene:self,ticket,cooked,old,shape_credit:credit,_backing:Some(backing),_resident_cache:None})
     }
     /// Existing baseline and the Scene's own same-Cache supplement jointly
     /// fund live shapes. A work scope cannot refund or impersonate either one.
