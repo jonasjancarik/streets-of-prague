@@ -488,14 +488,14 @@ impl State {
         self.scene.as_deref_mut().context("R2 NPC prop Scene absent")?.take_r2_npc_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 NPC prop receipt: {e:?}"))
     }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
-    /// Only the completed Population consumer may release its own wait. The
+    /// Only these completed Source consumers may release their own wait. The
     /// physical/support readiness and all other consumer holds remain intact.
-    pub fn finish_source_crowd_place_wait(&mut self,scope:(u64,u64))->Result<()> {
-        if self.r2_consumer_wait!=Some("actual_source_crowd_place"){return Ok(());}
-        ensure!(self.r2_requested&&scope.0==self.epoch&&scope.1>0&&self.before.is_none(),"completed Source population actual epoch/phase");
-        let scene=self.scene.as_deref().context("completed Source population Scene absent")?;
-        ensure!(scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("completed Source population stamp: {e:?}"))?==scope
-            &&scene.r2_acknowledged(scope.0).map_err(|e|anyhow::anyhow!("completed Source population ACK: {e:?}"))?,"completed Source population contact acknowledgement");
+    pub fn finish_source_tail_wait(&mut self,scope:(u64,u64))->Result<()> {
+        if !matches!(self.r2_consumer_wait,Some("actual_source_crowd_place"|"actual_police_air_source_surface_or_picture")){return Ok(());}
+        ensure!(self.r2_requested&&scope.0==self.epoch&&scope.1>0&&self.before.is_none(),"completed Source consumer actual epoch/phase");
+        let scene=self.scene.as_deref().context("completed Source consumer Scene absent")?;
+        ensure!(scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("completed Source consumer stamp: {e:?}"))?==scope
+            &&scene.r2_acknowledged(scope.0).map_err(|e|anyhow::anyhow!("completed Source consumer ACK: {e:?}"))?,"completed Source consumer contact acknowledgement");
         self.r2_consumer_wait=None;
         Ok(())
     }
