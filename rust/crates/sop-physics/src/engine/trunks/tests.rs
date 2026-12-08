@@ -1249,6 +1249,11 @@ fn actual_row4_small_broadleaf_snaps_once_releases_only_itself_and_keeps_source_
 #[cfg(not(target_arch="wasm32"))]
 #[test]
 fn native_tree_item_room_uses_existing_collider_domain_and_paid_records(){
+    assert_eq!(BODY_CAPACITY,2+super::super::NATIVE_R2_PROP_CAPACITY+super::super::ridden::CAPACITY);
+    let mut scratch=BodyScratch::new();for i in 0..BODY_CAPACITY{scratch.push(Bounds::points([DVec3::new(i as f64,0.,0.),DVec3::new(i as f64+0.5,1.,0.5)])).unwrap();}
+    assert_eq!(scratch.push(UpperNode::EMPTY.branches),Err(Error::Limit));assert_eq!(scratch.len,BODY_CAPACITY);
+    let mut work=0;let query=body_query(&mut scratch,&mut work).unwrap();assert_eq!(query.bodies.len(),BODY_CAPACITY);
+    assert!(Trunks::scratch_bytes()>=std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>());
     assert_eq!(STORAGE_CAPACITY,super::super::r2::STATIC_COLLIDERS);
     assert_eq!(CAPACITY,16);
     assert_eq!(STORAGE_CAPACITY,128);

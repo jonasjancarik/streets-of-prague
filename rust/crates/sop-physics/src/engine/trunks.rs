@@ -239,7 +239,7 @@ enum TreeNeed {
 }
 #[derive(Clone,Copy)]
 struct RootPolicy {ground:f64,reach:Option<f64>}
-const BODY_CAPACITY: usize = 34+super::ridden::CAPACITY;
+const BODY_CAPACITY: usize = 2+super::NATIVE_R2_PROP_CAPACITY+super::ridden::CAPACITY;
 // Failure-only facts. No retained World/actor owner, heap allocation or new
 // gameplay state; the existing scratch reservation pays this stack record.
 struct Refusal { stage:&'static str, tile:Option<TileId>, ordinal:Option<usize>, bodies:usize, max_sweep:f64 }
@@ -302,7 +302,7 @@ struct BodyQuery<'a> {
     envelope: [f64;4],
 }
 // All scratch, slice/cursor headers and four simultaneously live iterator
-// copies fit inside the previous paid Option<Bounds>[1058] array alone.
+// copies fit inside the explicitly prepaid complete native aggregate body bank.
 const _: () = assert!(BODY_CAPACITY<=u16::MAX as usize
     && std::mem::size_of::<BodyScratch>()+std::mem::size_of::<BodyQuery<'static>>()
         +4*std::mem::size_of::<BodyCandidates<'static>>()
@@ -1120,6 +1120,7 @@ impl Trunks {
         std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<(Candidate,Collider)>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<ColliderHandle>;STORAGE_CAPACITY]>()
+        +std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>() // actual body/index/cursor overlap proved above
     }
     pub(super) fn records_bytes() -> usize {
         std::mem::size_of::<Self>()

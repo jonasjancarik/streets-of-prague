@@ -54,7 +54,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + size_of::<super::player_air::Hull>() + 2*size_of::<usize>()
         + Proxies::heap_capacity_bytes()
         + super::sparse_contacts::Budget::heap_capacity_bytes()
-        + super::person_queries::Queries::capacity_bytes()
+        + super::person_queries::Queries::capacity_bytes(limits.props)
         + super::ridden::CAPACITY*size_of::<Option<super::ridden::Rider>>()
         + 2*super::driver::CAPACITY*(size_of::<Option<super::driver::Planned>>()+size_of::<Option<sop_core::city_identity::CityActorId>>())
         + super::npc_prop_impacts::Effects::heap_capacity_bytes()
@@ -165,12 +165,14 @@ impl Scene {
     pub fn begin_r2_person_queries(&mut self, epoch: u64, plan: &driver::Plan, original: bool,
         owned: Option<sop_core::city_identity::CityActorId>) -> Result<(), Error> {
         self.check_epoch(epoch)?;
+        if !self.r2_budget||self.r2.as_ref().is_some_and(|r|r.pending){return Err(Error::ForeignSource);}
+        if self.person_queries.is_none(){self.person_queries=Some(Box::new(super::person_queries::Queries::new(self.limits.props)?));}
         let Some(r) = self.r2.as_mut() else {
             // Source selects genuine cold-car/Walker relevance before creating
             // the first finite R2 owner. This same prepaid query bank must have
             // a current stamp even while there are no dynamic cars yet.
             if !self.r2_budget { return Err(Error::ForeignSource); }
-            return self.person_queries.get_or_insert_with(Box::default).begin(
+            return self.person_queries.as_deref_mut().unwrap().begin(
                 &self.backend, std::iter::empty(),
                 self.props.iter().map(|p| p.body), epoch, self.steps + 1,
             );
@@ -183,7 +185,7 @@ impl Scene {
                 .map(|v| v.hatch.query_aabb(b).map(|a| (Some(v.id), Body { body: v.hatch.body(), collider: v.hatch.collider() }, a))))
             .chain(r.riders.slots.iter().flatten().filter(|v| plan.contains(v.id) || Some(v.id) == owned)
                 .map(|v| v.bike.query_aabb(b).map(|a| (Some(v.id), Body { body: v.bike.body(), collider: v.bike.collider() }, a))));
-        self.person_queries.get_or_insert_with(Box::default)
+        self.person_queries.as_deref_mut().unwrap()
             .begin(b, dynamic, self.props.iter().map(|p| p.body), epoch, self.steps + 1)
     }
     pub fn r2_person_unknown_relevant(&self,epoch:u64,id:sop_core::city_identity::CityActorId,point:[f64;2],radius:f64)->Result<bool,Error>{
@@ -372,7 +374,7 @@ impl Scene {
         })
     }
     pub fn r2_status(&self) -> serde_json::Value {
-        self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"sparse_contact_admission":r.contact_budget.counts(),"local_envelope":actors::contact_capacity::status(),"pending_contacts":r.pending,"readback":r.last,
+        self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"sparse_contact_admission":r.contact_budget.counts(),"local_envelope":({let mut envelope=actors::contact_capacity::status();envelope["footprint_inputs"]=self.pins.body_capacity().into();envelope}),"pending_contacts":r.pending,"readback":r.last,
             "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"body_handle":v.hatch.body().into_raw_parts(),"body":v.hatch.observation(&self.backend,self.epoch),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::PROXY_CAPACITY,"rail_readbacks":r.proxies.rail_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"tram_readbacks":r.proxies.tram_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "nearby_four_wheel":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class().is_some()).map(|p|serde_json::json!({"id":p.id,"class":p.bike.four_wheel_class(),"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"nearby_sedans":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Sedan)).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"ridden_bikes":r.riders.slots.iter().flatten().filter(|p|p.bike.two_wheel_kind().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_wood_with_explicit_remaining_guards","tree_fall":false}))
     }

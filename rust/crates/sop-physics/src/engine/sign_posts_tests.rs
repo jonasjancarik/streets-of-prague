@@ -298,11 +298,23 @@ fn actual_praha_standing_union_preserves_base32_and_each_post_family() {
     assert!(!scene.can_retire_sign_post(2,last,Some([c[0],-c[2]])).unwrap());
     assert!(matches!(scene.prepare_sign_posts(2,&sources,&wanted[..31],Some([c[0],-c[2]]),Work::prepare(&cache,&scope,&scratch).unwrap()),Err(Error::Pinned(_))));
     assert_eq!(scene.props.last().unwrap().body.body,body.body);
+    // The Native rail near query borrows this full same-Scene iterator rather
+    // than truncating it through a second32-centre host array.
+    let centres:Vec<_>=scene.r2_prop_centres().collect();assert_eq!(centres.len(),34);let last_centre=centres[33];
+    assert!(scene.r2_prop_centres().any(|at|(at[0]-last_centre[0]).abs()<=16.&&(at[1]-last_centre[1]).abs()<=16.));
+    let plan=driver::Plan::default();scene.begin_r2_person_queries(2,&plan,false,None).unwrap();
+    let queries=scene.person_queries.as_deref().unwrap();
+    assert!(queries.unknown_relevant(&scene.backend,last_centre,0.3,None,2,1).unwrap());
+    assert_eq!(queries.unknown_relevant(&scene.backend,last_centre,0.3,None,3,1),Err(Error::ForeignSource));
     // A real sole-Scene fixed step exercises the complete >32 presolve/readback path.
     let root=wanted[0].root();let mut car=sop_core::driving::Car::new(root[0]+8.,-root[2],0.);let mut support=sop_core::support::Support::default();support.track(&*tile.world,car.x,car.y);
     let matrix=sop_core::presentation::car_transform(&car,&support,&*tile.world).unwrap().render_matrix_f64().to_cols_array_2d();let inputs=actors::Inputs::default();
     scene.prepare_r2(2,&car,matrix,&inputs).unwrap();scene.run_r2(2,&mut car,Some(Default::default()),&inputs,Default::default()).unwrap();
     scene.take_sign_post_knocks(2).unwrap();scene.take_r2_prop_impacts(2).unwrap();scene.acknowledge_r2(2).unwrap();
+    let r2_status=scene.r2_status();assert_eq!(r2_status["local_envelope"]["footprint_inputs"].as_u64().unwrap() as usize,NATIVE_R2_PROP_CAPACITY+5+actors::PROXY_CAPACITY);
+    // Exact R212Windows captured map/header + this actual changed R2 invoice.
+    let records=Scene::r2_record_capacity_bytes(scene.limits);let captured_total=19_666_484usize.checked_add_signed(records as isize-19_160_065isize).unwrap();assert!(captured_total<=R2_OWNER_RECORD_BYTES);
+    eprintln!("NATIVE_PROP_QUERY_QUOTE {}",serde_json::json!({"records":records,"captured_aggregate":captured_total,"limit":R2_OWNER_RECORD_BYTES,"envelope":r2_status["local_envelope"]}));
     scene.prepare_sign_posts(2,&sources,&[],None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();assert_eq!(scene.status().props,2);
     let status=scene.status();assert!(status.owned_bytes<=R2_OWNER_RECORD_BYTES);assert!(status.shape_reservation_bytes<=NATIVE_R2_SHAPE_BYTES);
     eprintln!("Native aggregate={} base32+pole32+lamp32+sign32, actual union34; records={} recordLimit={} sourcePropDelta={} shape={} preserved2bins/32posts/oneStep/cancel/pinnedRetirement",NATIVE_R2_PROP_CAPACITY,status.owned_bytes,R2_OWNER_RECORD_BYTES,Scene::prop_record_capacity_bytes(NATIVE_R2_PROP_CAPACITY).unwrap()-Scene::prop_record_capacity_bytes(BASE_PROP_CAPACITY).unwrap(),status.shape_reservation_bytes);

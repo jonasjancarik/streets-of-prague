@@ -256,8 +256,6 @@ impl App {
         };
         let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
         for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref()).enumerate(){peer_centres[i]=Some(p);}
-        let mut prop_centres=[None;32];
-        for(i,p)in self.physics.r2_prop_centres().enumerate(){ensure!(i<prop_centres.len(),"actual retained prop centre envelope");prop_centres[i]=Some(p);}
         let near = |x: f64, y: f64, v: f64| -> bool {
             centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres.into_iter().flatten()).any(|at|
                 (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
@@ -433,7 +431,7 @@ impl App {
         if self.options.trams{
             let Some(trams)=self.tram_service.owner.as_mut()else{hold!("actual_tram_runtime_owner");};
             if self.gpu.as_ref().is_none_or(|g|g.renderer.trams_admission(&trams.models).is_err()){hold!("actual_tram_picture_owner");}
-            let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||prop_centres.into_iter().flatten().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
+            let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||self.physics.r2_prop_centres().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
             if let Some(reason)=trams.prepare_physics(self.progress.clock.t,&world,&rail_near,&mut input,ridden_plan.len())?{hold!(reason);}
         }
         let cars = input

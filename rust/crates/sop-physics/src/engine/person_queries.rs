@@ -2,19 +2,22 @@
 use super::{Error, actors, backend::{Backend, Body}, driver, sparse_contacts};
 use rapier3d_f64::{math::Vector, parry::bounding_volume::{Aabb, BoundingVolume}, prelude::ColliderHandle};
 use sop_core::{city_identity::CityActorId, driving::Car};
-const CAPACITY:usize=actors::contact_capacity::CARS+2+32+1;
+const CAR_CAPACITY:usize=actors::contact_capacity::CARS+2;
 struct Query { car:Option<Option<CityActorId>>, collider:Option<ColliderHandle>, bounds:Aabb }
-pub(super) struct Queries { values:Vec<Query>, stamp:Option<(u64,u64)> }
-impl Default for Queries { fn default()->Self { Self { values:Vec::with_capacity(CAPACITY),stamp:None } } }
+pub(super) struct Queries { values:Vec<Query>, stamp:Option<(u64,u64)>,prop_limit:usize,cars:usize,snapshots:usize }
 impl Queries {
-    pub fn capacity_bytes()->usize { std::mem::size_of::<Self>()+2*std::mem::size_of::<usize>()+CAPACITY*std::mem::size_of::<Query>() }
+    pub fn new(prop_limit:usize)->Result<Self,Error>{
+        if prop_limit==0||prop_limit>super::NATIVE_R2_PROP_CAPACITY{return Err(Error::Limit);}
+        Ok(Self{values:Vec::with_capacity(CAR_CAPACITY+prop_limit+1),stamp:None,prop_limit,cars:0,snapshots:0})
+    }
+    pub fn capacity_bytes(prop_limit:usize)->usize { std::mem::size_of::<Self>()+2*std::mem::size_of::<usize>()+(CAR_CAPACITY+prop_limit+1)*std::mem::size_of::<Query>() }
     fn check(&self,epoch:u64,sequence:u64)->Result<(),Error>{if self.stamp==Some((epoch,sequence)){Ok(())}else{Err(Error::ForeignSource)}}
-    fn push(&mut self,query:Query)->Result<(),Error>{if self.values.len()==CAPACITY{return Err(Error::Limit);}self.values.push(query);Ok(())}
+    fn push(&mut self,query:Query)->Result<(),Error>{if self.values.len()==CAR_CAPACITY+self.prop_limit+1{return Err(Error::Limit);}self.values.push(query);Ok(())}
     pub fn begin(&mut self,b:&Backend,dynamic:impl Iterator<Item=Result<(Option<CityActorId>,Body,Aabb),Error>>,props:impl Iterator<Item=Body>,epoch:u64,sequence:u64)->Result<(),Error>{
-        self.stamp=None;self.values.clear();
-        for value in dynamic {let(id,body,rays)=value?;let mut bounds=sparse_contacts::collider_aabb(b,body,None,true)?;bounds.merge(&rays);
-            self.push(Query{car:Some(id),collider:Some(body.collider),bounds})?;}
-        for body in props {let bounds=sparse_contacts::collider_aabb(b,body,None,false)?;
+        self.stamp=None;self.values.clear();self.cars=0;self.snapshots=0;
+        for value in dynamic {if self.cars==CAR_CAPACITY{return Err(Error::Limit);}let(id,body,rays)=value?;let mut bounds=sparse_contacts::collider_aabb(b,body,None,true)?;bounds.merge(&rays);
+            self.push(Query{car:Some(id),collider:Some(body.collider),bounds})?;self.cars+=1;}
+        for (i,body) in props.enumerate() {if i==self.prop_limit{return Err(Error::Limit);}let bounds=sparse_contacts::collider_aabb(b,body,None,false)?;
             self.push(Query{car:None,collider:Some(body.collider),bounds})?;}
         self.stamp=Some((epoch,sequence));Ok(())
     }
@@ -26,11 +29,13 @@ impl Queries {
         let h=car.external_motion.map(|_|car.origin[2]).or(height).ok_or(Error::Invalid)?;
         let r=driver::contact_radius(car);if !h.is_finite()||!r.is_finite(){return Err(Error::Invalid);}
         let p=Vector::new(car.x,h,-car.y);
-        self.push(Query{car:Some(id),collider:None,bounds:Aabb::new(p-Vector::splat(r),p+Vector::splat(r))})
+        if self.cars==CAR_CAPACITY{return Err(Error::Limit);}
+        self.push(Query{car:Some(id),collider:None,bounds:Aabb::new(p-Vector::splat(r),p+Vector::splat(r))})?;self.cars+=1;Ok(())
     }
     pub fn snapshot(&mut self,b:&Backend,s:&actors::Snapshot,epoch:u64,sequence:u64)->Result<(),Error>{
         self.check(epoch,sequence)?;
-        self.push(Query{car:None,collider:None,bounds:s.query_aabb(b.world.integration_parameters.prediction_distance())?})
+        if self.snapshots==1{return Err(Error::Limit);}
+        self.push(Query{car:None,collider:None,bounds:s.query_aabb(b.world.integration_parameters.prediction_distance())?})?;self.snapshots+=1;Ok(())
     }
     pub fn unknown_relevant(&self,b:&Backend,point:[f64;2],radius:f64,previous:Option<ColliderHandle>,epoch:u64,sequence:u64)->Result<bool,Error>{
         self.check(epoch,sequence)?;if !point.into_iter().chain([radius]).all(f64::is_finite)||radius<0.{return Err(Error::Invalid);}
@@ -56,7 +61,7 @@ mod tests {
         let leases:Vec<_>=(0..1200).map(|_|people.allocate().unwrap()).collect();
         let mut backend=Backend::new();
         let body=backend.insert_prop([0.5,1.,0.5],[0.,1.,0.],[0.,0.,0.,1.],8.);
-        let mut queries=Queries::default();
+        let mut queries=Queries::new(super::super::BASE_PROP_CAPACITY).unwrap();
         queries.begin(&backend,std::iter::empty(),std::iter::once(body),1,1).unwrap();
         let person=|i:usize,x:f64|Snapshot{key:Key::Person(leases[i].id()),primitive:Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},matrix:glam::DMat4::from_translation(glam::DVec3::new(x,0.,0.)).to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.};
         let selected=(0..1200).filter(|&i|queries.relevant(&backend,&person(i,i as f64-600.),None,1,1).unwrap()).count();
@@ -70,5 +75,25 @@ mod tests {
         assert_eq!(dense,50);assert!(dense>actors::contact_capacity::CROWD_PEOPLE,"the host must hold the whole genuine dense set before solve, never select nearest48");
         assert_eq!(queries.relevant(&backend,&person(0,0.),None,1,2),Err(Error::ForeignSource));
         assert_eq!(ids.active(),0);assert_eq!(people.active(),1200);
+        // Explicit primitive record-capacity proof; no logical gameplay actor
+        // or Source identity is minted by these distinct backend boxes.
+        let cars:Vec<_>=(0..CAR_CAPACITY).map(|i|backend.insert_prop([0.5,1.,0.5],[i as f64*4.,1.,0.],[0.,0.,0.,1.],8.)).collect();
+        let props:Vec<_>=(0..super::super::NATIVE_R2_PROP_CAPACITY).map(|i|backend.insert_prop([0.5,1.,0.5],[i as f64*4.,1.,10.],[0.,0.,0.,1.],8.)).collect();
+        let mut native=Queries::new(super::super::NATIVE_R2_PROP_CAPACITY).unwrap();
+        let dynamic=||cars.iter().copied().map(|b|Ok((None,b,sparse_contacts::collider_aabb(&backend,b,None,true).unwrap())));
+        native.begin(&backend,dynamic(),props.iter().copied(),2,1).unwrap();native.snapshot(&backend,&walker,2,1).unwrap();
+        assert_eq!(native.values.len(),CAR_CAPACITY+super::super::NATIVE_R2_PROP_CAPACITY+1);
+        assert_eq!(native.snapshot(&backend,&walker,2,1),Err(Error::Limit));
+        assert!(std::mem::size_of::<Queries>()+2*std::mem::size_of::<usize>()+native.values.capacity()*std::mem::size_of::<Query>()<=Queries::capacity_bytes(super::super::NATIVE_R2_PROP_CAPACITY));
+        let capacity=native.values.capacity();
+        native.begin(&backend,dynamic(),props.iter().copied(),2,2).unwrap();assert_eq!(native.values.capacity(),capacity);
+        assert_eq!(native.unknown_relevant(&backend,[0.,-10.],0.3,None,2,1),Err(Error::ForeignSource));
+        assert!(native.unknown_relevant(&backend,[0.,-10.],0.3,None,2,2).unwrap());
+        assert_eq!(native.begin(&backend,std::iter::empty(),props.iter().copied().chain(props.first().copied()),2,3),Err(Error::Limit));
+        assert_eq!(native.unknown_relevant(&backend,[0.,-10.],0.3,None,2,3),Err(Error::ForeignSource));
+        let mut shared=Queries::new(super::super::BASE_PROP_CAPACITY).unwrap();
+        assert_eq!(shared.begin(&backend,std::iter::empty(),props[..33].iter().copied(),2,1),Err(Error::Limit));
+        assert!(matches!(Queries::new(super::super::NATIVE_R2_PROP_CAPACITY+1),Err(Error::Limit)));
+        eprintln!("person query actual allocation Native{} / Shared{}; categorycar/prop/walker and stale/refusedstamp preserved",Queries::capacity_bytes(super::super::NATIVE_R2_PROP_CAPACITY),Queries::capacity_bytes(super::super::BASE_PROP_CAPACITY));
     }
 }

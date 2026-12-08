@@ -120,6 +120,7 @@ impl Pins {
     pub fn requires(&self, tile: TileId) -> bool {
         self.tiles.binary_search(&tile).is_ok()
     }
+    pub(super) fn body_capacity(&self)->usize{self.bodies}
     pub fn owned_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.available.capacity()
