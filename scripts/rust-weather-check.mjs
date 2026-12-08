@@ -72,7 +72,7 @@ export async function observeLightning({call,step,shot,mark,recreate}){
 
 // Reuses the accepted ordinary selector/capture/lifecycle. Rain and Snow receipts
 // remain separate; this adds only the previously unavailable modes.
-export async function checkRemainingWeather({call,step,shot,mark,recreate,live=false}){
+export async function checkRemainingWeather({call,step,shot,mark,recreate,live=false,stopWhenSettled=false}){
  let liveReport=null;
  if(live){
   let selected=await call({op:"pause_menu",action:"toggle"});assert(selected.game.paused);
@@ -92,15 +92,18 @@ export async function checkRemainingWeather({call,step,shot,mark,recreate,live=f
  }
  let s=await call({op:'status'});assert(!s.game.driving&&!s.game.paused);const pictures=[];
  s=await selectWeather({call,step,shot},'mist');if(live){assert(!s.weather_fx.live&&!s.weather_fx.live_http.pending,'manual choice retained live request');}
- for(let n=0;n<75;n++)s=await step({},60);assert(s.progress.weather.conditions.mist>.9);
- for(const view of ['third','eye','overhead']){const p=await shot('weather-mist-'+view,view);pictures.push(weatherCapture(p,'mist',view));}
+ for(let n=0;n<75&&(!stopWhenSettled||s.progress.weather.conditions.mist<=.9);n++)s=await step({},60);assert(s.progress.weather.conditions.mist>.9);
+ const mistStart={time:s.weather_fx.time,elapsed:s.game.elapsed,point:[s.game.walker.x,s.game.walker.y]};
+ for(const view of ['third','eye','overhead']){const p=await shot('weather-mist-'+view,view);pictures.push(weatherCapture(p,'mist',view));if(stopWhenSettled&&view!=='overhead')assert(p.weather_fx.mist_source_view_ready&&p.capture_draw.mist_draws===1&&p.capture_draw.mist_sheets>=3,'actual paid street mist picture missing');}
+ const mistEnd=await call({op:'status'});if(stopWhenSettled)assert(mistEnd.weather_fx.time>mistStart.time,'actual mist pictures did not advance Source weather');
+ const mistDrift={start:mistStart,end:{time:mistEnd.weather_fx.time,elapsed:mistEnd.game.elapsed,point:[mistEnd.game.walker.x,mistEnd.game.walker.y]},source_view_ready:mistEnd.weather_fx.mist_source_view_ready,actor_motion_qualified:false,visual_review_required:true};
  s=await selectWeather({call,step,shot},'auto');s=await step({},1);weatherStatus(s,'auto');
  assert.equal(s.progress.weather.kind,'cloudy','Source automatic mist becomes cloudy');mark('actual-automatic-weather',s);
  s=await selectWeather({call,step,shot},'storm');
- for(let n=0;n<120;n++)s=await step({},60);assert(s.progress.weather.conditions.storm>.9&&s.progress.weather.conditions.rain>.9);
+ for(let n=0;n<120&&(!stopWhenSettled||s.progress.weather.conditions.storm<=.9||s.progress.weather.conditions.rain<=.9);n++)s=await step({},60);assert(s.progress.weather.conditions.storm>.9&&s.progress.weather.conditions.rain>.9);
  const lightning=await observeLightning({call,step,shot,mark,recreate});pictures.push(...lightning.pictures);
  s=await call({op:'status'});mark('actual-storm-mist-automatic',s);
- return{pictures,live_report:liveReport,weather_gain_after:s.audio_preferences.volumes[6],source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,storm_strikes_observed:s.progress.weather.conditions.strikes,lightning,lightning_picture_qualified:lightning.lightning_picture_qualified,audio_output_measured:false,visual_review_required:true,performance_qualified:false};
+ return{pictures,mist_drift:mistDrift,live_report:liveReport,weather_gain_after:s.audio_preferences.volumes[6],source_only_kind_fixed_persisted:true,source_load_settles_conditions:true,storm_strikes_observed:s.progress.weather.conditions.strikes,lightning,lightning_picture_qualified:lightning.lightning_picture_qualified,audio_output_measured:false,visual_review_required:true,performance_qualified:false};
 }
 
 // CPU observer-port check only: no game, actor placement or weather RNG injection.
