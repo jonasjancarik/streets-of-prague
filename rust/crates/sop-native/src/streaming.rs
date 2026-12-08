@@ -635,7 +635,7 @@ impl Streaming {
         let ticket = cache.requests()[0];
         let bytes = seed.cpu_budget_bytes;
         cache.finish(ticket, Ok((seed, bytes)));
-        let mut navigation = crate::navigation::Navigation::default();
+        let mut navigation = if r2{crate::navigation::Navigation::full_city(&index)?}else{crate::navigation::Navigation::default()};
         navigation.queue(ticket);
         let mut wires = crate::native_stream_wires::State::new()?;
         wires.reconcile(&cache)?;

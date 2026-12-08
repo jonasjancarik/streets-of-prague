@@ -13,6 +13,8 @@ use std::sync::Arc;
     reason = "Metadata scheduler is installed by the application owner"
 )]
 mod metadata;
+#[path="navigation_memory.rs"]
+mod memory;
 #[allow(
     unused_imports,
     reason = "Opaque worker/event ABI for application integration"
@@ -57,11 +59,18 @@ pub struct KnownRoads {
     pub missing_tiles: usize,
 }
 impl Default for Navigation {
-    fn default() -> Self {
-        let budget = GraphBudget::new(GraphLimits {
-            bytes: 128 * 1024 * 1024,
-            ..Default::default()
-        });
+    fn default()->Self {Self::with_byte_limit(memory::LEGACY_BYTES)}
+}
+impl Navigation {
+    /// Explicit Native R2 category. Source CPU Cache remains its independent
+    /// bounded payer; each GraphMemory still owns its actual reservation.
+    pub(crate) fn full_city(index:&sop_world::MapIndex)->anyhow::Result<Self>{
+        let map_pin=index.retained_bytes()?.checked_add(2*std::mem::size_of::<usize>()).ok_or_else(||anyhow::anyhow!("Native Graph map pin overflow"))?;
+        let bytes=memory::full_city_bytes(map_pin).ok_or_else(||anyhow::anyhow!("Native Graph profile overflow"))?;
+        Ok(Self::with_byte_limit(bytes))
+    }
+    fn with_byte_limit(bytes:usize)->Self{
+        let budget=GraphBudget::new(GraphLimits{bytes,..Default::default()});
         let hold_memory=budget.reserve_memory(std::mem::size_of::<CityHold>()+CITY_WORLD_RECEIPTS*std::mem::size_of::<TileId>()).expect("fixed native city hold metadata");
         let city_hold=CityHold{stamp:None,retired:Vec::with_capacity(CITY_WORLD_RECEIPTS),finished:None,_memory:hold_memory};
         Self {
@@ -401,7 +410,7 @@ impl Navigation {
         }
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"revision":self.revision,"retired_revision":self.retired_revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"city_hold":self.city_hold.stamp,"city_deferred_world_releases":self.city_hold.retired.len(),"city_deferred_metadata":self.city_hold.finished.is_some(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
+        serde_json::json!({"revision":self.revision,"retired_revision":self.retired_revision,"ready_tiles":self.tiles.len(),"world_tiles":self.receipts.len(),"tiles":self.receipts.keys().copied().collect::<Vec<_>>(),"metadata":self.metadata_status(),"city_hold":self.city_hold.stamp,"city_deferred_world_releases":self.city_hold.retired.len(),"city_deferred_metadata":self.city_hold.finished.is_some(),"pending_tiles":self.pending.len(),"failed_tiles":self.errors.len(),"drive_edges":self.drive.edges().len(),"walk_edges":self.walk.edges().len(),"budget":self.budget.usage(),"byte_limit":self.budget.limits().bytes,"memory_profile":if self.budget.limits().bytes==memory::LEGACY_BYTES{"native_legacy_graph128"}else{"native_full_city_graph192_map"},"query_storage_bytes":self.nearby.retained_bytes(),"errors":self.errors.iter().map(|(ticket,error)|serde_json::json!({"ticket":ticket,"error":error})).collect::<Vec<_>>()})
     }
 }
 

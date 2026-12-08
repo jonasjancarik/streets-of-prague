@@ -12,6 +12,9 @@ use sop_core::{
 };
 use std::{collections::VecDeque, mem::size_of};
 #[cfg(not(target_arch="wasm32"))] use sop_core::footfall::Footfall;
+#[cfg(not(target_arch="wasm32"))]
+#[path="native_stop_waiting_budget.rs"]
+mod budget;
 const MAX_QUEUES: usize = 32;
 const MAX_SPOTS: usize = 24;
 // Source WAITING.most, independent of Native's historical eight-person roster.
@@ -150,6 +153,10 @@ pub struct State {
     discovery_at: [f64; 2],
     tram_signs: Vec<TramSign>,
     tram_owner: std::sync::Weak<sop_world::tram_service::PreparedService>,
+    #[cfg(not(target_arch="wasm32"))]
+    tram_memory:Option<GraphMemory>,
+    #[cfg(not(target_arch="wasm32"))]
+    budget_owner:Option<sop_core::network::GraphBudget>,
     _memory: Option<GraphMemory>,
 }
 impl Default for State {
@@ -176,6 +183,10 @@ impl Default for State {
             discovery_at: [0.; 2],
             tram_signs: Vec::new(),
             tram_owner: std::sync::Weak::new(),
+            #[cfg(not(target_arch="wasm32"))]
+            tram_memory:None,
+            #[cfg(not(target_arch="wasm32"))]
+            budget_owner:None,
             _memory: None,
         }
     }
@@ -286,13 +297,8 @@ impl State {
         funicular: &native_funicular::State,
     ) -> Result<()> {
         if self.epoch!=epoch {self.reset_scene(epoch);}
-        if self._memory.is_none() {
-            self._memory = Some(
-                graph
-                    .budget()
-                    .reserve_memory(size_of::<Self>() + 2 * 1024 * 1024)?,
-            );
-        }
+        if !self.discovery_due(at){return Ok(());}
+        self.prepare_native_budget(graph,bus,trams,funicular)?;
         if !self.begin_discovery(epoch,at){return Ok(());}
         if let Some(b)=bus{self.discover_buses(&b.stops,&b.routes);}
         if let Some(t) = trams {
@@ -301,13 +307,10 @@ impl State {
         self.discover_funicular(funicular,at);
         Ok(())
     }
+    fn discovery_due(&self,at:[f64;2])->bool{self.clock>=self.next_discovery||(at[0]-self.discovery_at[0]).hypot(at[1]-self.discovery_at[1])>=5.}
     fn begin_discovery(&mut self,epoch:u32,at:[f64;2])->bool{
         if self.epoch!=epoch {self.reset_scene(epoch);}
-        if self.clock < self.next_discovery
-            && (at[0] - self.discovery_at[0]).hypot(at[1] - self.discovery_at[1]) < 5.
-        {
-            return false;
-        }
+        if !self.discovery_due(at){return false;}
         self.next_discovery = self.clock + 0.25;
         self.discovery_at = at;
         self.stops.clear();
@@ -380,85 +383,58 @@ impl State {
     }
 
     #[cfg(not(target_arch="wasm32"))]
+    const LAYOUT:budget::Layout=budget::Layout{state:size_of::<Self>(),stop:size_of::<Stop>(),queue:size_of::<Queue>(),spot:size_of::<Spot>(),waiter:size_of::<Waiter>(),standing:size_of::<Standing>(),door:size_of::<Door>(),event:size_of::<Event>(),sign:size_of::<TramSign>()};
+    #[cfg(not(target_arch="wasm32"))]
+    fn prepare_native_budget(&mut self,graph:&WalkGraph,bus:Option<&crate::native_departures::Prepared>,trams:Option<&native_tram_service::State>,funicular:&native_funicular::State)->Result<()> {
+        let mut quote=budget::Catalogue::default();
+        quote.standing_rows(65+if trams.is_some(){sop_core::trams::MAX_TRAMS}else{0}+if funicular.prepared.is_some(){sop_core::funicular::CARS}else{0});
+        if let Some(b)=bus{
+            for s in &b.stops.stops{let refs=s.lines.iter().map(|l|b.routes.lines[l.line].reference.len()).sum();quote.stop(s.name.len(),s.platform.as_ref().map_or(0,String::len),s.lines.len(),refs)?;}
+            for l in &b.routes.lines{quote.standing(l.reference.len(),3);}quote.spots(13.5,2.7,false)?;
+        }
+        if let Some(t)=trams{
+            let refs=t.service.lines().iter().map(|l|l.reference.len()).sum();let mut name=0;let mut platform=0;
+            for l in t.service.lines(){quote.standing(l.reference.len(),3);for h in &l.halts{name=name.max(h.name.len());platform=platform.max(h.platform.as_ref().map_or(0,String::len));quote.tram_halt(h.name.len(),h.platform.as_ref().map_or(0,String::len),l.reference.len())?;}}
+            quote.stop(name,platform,t.service.lines().len(),refs)?;quote.spots(25.,2.2,false)?;
+        }
+        if let Some(f)=&funicular.prepared{for l in &f.metadata.lines{
+            for h in &l.stops{quote.stop(h.name.len(),0,1,l.spec.name.len())?;}
+            quote.standing(l.spec.name.len(),2*(l.spec.length/3.5).round().max(1.)as usize);quote.spots((l.spec.length-1.).max(0.),2.,true)?;
+        }}
+        budget::fund(&mut self._memory,&mut self.budget_owner,graph.budget(),quote.runtime_bytes(Self::LAYOUT)?)?;
+        if let Some(t)=trams{self.prepare_tram_catalogue(t,graph.budget(),quote.catalogue_bytes(Self::LAYOUT)?)?;}
+        Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn prepare_tram_catalogue(&mut self,t:&native_tram_service::State,budget:&sop_core::network::GraphBudget,bytes:usize)->Result<()> {
+        let owner=std::sync::Arc::downgrade(&t.prepared);
+        if self.tram_owner.ptr_eq(&owner){return Ok(());}
+        let memory=budget.reserve_memory(bytes)?;
+        let count=t.service.lines().iter().map(|l|l.halts.len()).sum::<usize>();
+        ensure!(count<=4096&&bytes<=1024*1024,"bounded complete tram stop catalogue");
+        let mut signs:Vec<TramSign>=Vec::new();signs.try_reserve_exact(count)?;
+        ensure!(signs.capacity()==count,"actual tram catalogue row allocation");
+        for (li,l) in t.service.lines().iter().enumerate(){for(hi,h)in l.halts.iter().enumerate(){
+            let p=l.at(h.station);let point=[p.x+p.angle.sin()*2.9,p.y-p.angle.cos()*2.9];
+            if let Some(s)=signs.iter_mut().map(|s|&mut s.stop).find(|s|s.name==h.name&&(s.platform.is_none()||h.platform.is_none()||s.platform==h.platform)&&(s.point[0]-point[0]).hypot(s.point[1]-point[1])<14.&&(s.angle-p.angle).cos()>0.){
+                if s.platform.is_none(){s.platform=h.platform.clone();}
+                if !s.refs.contains(&l.reference){s.refs.push(l.reference.clone());}continue;
+            }
+            signs.push(TramSign{track:[p.x,p.y],placed:false,stop:Stop{key:Key{kind:Kind::Tram,id:li*2048+hi},point,angle:p.angle,name:h.name.clone(),platform:h.platform.clone(),refs:vec![l.reference.clone()],along:[-22.,3.],out:[0.4,2.6],both:false,many:1.,open:true}});
+        }}
+        // Current rows/credit survive any refusal. Publish complete same-order
+        // candidate, destroy old rows, THEN release their still-live credit.
+        let old=std::mem::replace(&mut self.tram_signs,signs);drop(old);
+        let old=self.tram_memory.replace(memory);drop(old);self.tram_owner=owner;Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
     fn discover_trams(
         &mut self,
         t: &native_tram_service::State,
         world: &impl Ground,
         at: [f64; 2],
     ) -> Result<()> {
-        let owner = std::sync::Arc::downgrade(&t.prepared);
-        if !self.tram_owner.ptr_eq(&owner) {
-            // Source TramStops builds its complete merge catalogue before view placement.
-            let count = t
-                .service
-                .lines()
-                .iter()
-                .map(|l| l.halts.len())
-                .sum::<usize>();
-            let bound = t
-                .service
-                .lines()
-                .iter()
-                .flat_map(|l| {
-                    l.halts.iter().map(move |h| {
-                        size_of::<TramSign>()
-                            + h.name.len()
-                            + h.platform.as_ref().map_or(0, String::len)
-                            + l.reference.len()
-                            + 64
-                    })
-                })
-                .sum::<usize>();
-            ensure!(
-                count <= 4096 && bound <= 1024 * 1024,
-                "bounded complete tram stop catalogue"
-            );
-            self.tram_signs.clear();
-            self.tram_signs.try_reserve_exact(count)?;
-            for (li, l) in t.service.lines().iter().enumerate() {
-                for (hi, h) in l.halts.iter().enumerate() {
-                    let p = l.at(h.station);
-                    let point = [p.x + p.angle.sin() * 2.9, p.y - p.angle.cos() * 2.9];
-                    if let Some(s) = self.tram_signs.iter_mut().map(|s| &mut s.stop).find(|s| {
-                        s.name == h.name
-                            && (s.platform.is_none()
-                                || h.platform.is_none()
-                                || s.platform == h.platform)
-                            && (s.point[0] - point[0]).hypot(s.point[1] - point[1]) < 14.
-                            && (s.angle - p.angle).cos() > 0.
-                    }) {
-                        if s.platform.is_none() {
-                            s.platform = h.platform.clone();
-                        }
-                        if !s.refs.contains(&l.reference) {
-                            s.refs.push(l.reference.clone());
-                        }
-                        continue;
-                    }
-                    self.tram_signs.push(TramSign {
-                        track: [p.x, p.y],
-                        placed: false,
-                        stop: Stop {
-                            key: Key {
-                                kind: Kind::Tram,
-                                id: li * 2048 + hi,
-                            },
-                            point,
-                            angle: p.angle,
-                            name: h.name.clone(),
-                            platform: h.platform.clone(),
-                            refs: vec![l.reference.clone()],
-                            along: [-22., 3.],
-                            out: [0.4, 2.6],
-                            both: false,
-                            many: 1.,
-                            open: true,
-                        },
-                    });
-                }
-            }
-            self.tram_owner = owner;
-        }
+        ensure!(self.tram_owner.ptr_eq(&std::sync::Arc::downgrade(&t.prepared)),"waiting complete tram catalogue must be prepaid");
         for i in 0..self.tram_signs.len() {
             let sg = &mut self.tram_signs[i];
             if (sg.stop.point[0] - at[0]).abs() >= 150. || (sg.stop.point[1] - at[1]).abs() >= 150.
@@ -1159,9 +1135,14 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"graph_bytes":self._memory.as_ref().map_or(0,GraphMemory::bytes),"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
+        let bytes=self._memory.as_ref().map_or(0,GraphMemory::bytes);
+        #[cfg(not(target_arch="wasm32"))]let bytes=bytes+self.tram_memory.as_ref().map_or(0,GraphMemory::bytes);
+        serde_json::json!({"profile":"native_known_shared_stop_waiting8","ready":self.frame>0&&self.error.is_none()&&self.overflow==0,"epoch":self.epoch,"clock":self.clock,"steps":self.frame,"queue_limit":MAX_QUEUES,"tram_catalog":self.tram_signs.len(),"catalogue_refresh_seconds":0.25,"person_limit":MAX_PEOPLE,"graph_bytes":bytes,"overflow":self.overflow,"capacity_refusals":self.capacity_refusals,"degraded":self.overflow>0,"error":self.error,"boarded":self.boarded,"alighted":self.alighted,"released":self.released,"pending_alighter":self.pending.is_some(),"player_bus":self.mine,"events":self.events,"queues":self.queues.iter().map(|q|serde_json::json!({"key":q.stop.key,"name":q.stop.name,"point":q.stop.point,"refs":q.stop.refs,"want":q.want,"spots":q.spots.len(),"vehicle":q.at,"leaving":q.leaving,"people":q.waiters.iter().map(|w|serde_json::json!({"id":w.id,"hold":w.serial,"reference":q.stop.refs[w.reference],"on":w.on})).collect::<Vec<_>>()})).collect::<Vec<_>>(),"gaps":["full_global_crowd_population","native_tram_sign_pictures","player_tram_driving"]})
     }
 }
+
+#[cfg(not(target_arch="wasm32"))]
+const _:()=assert!(State::LAYOUT.covered_by(budget::Layout::UPPER));
 
 #[cfg(test)]
 mod tests{

@@ -87,3 +87,47 @@ No old failed receipt is relabeled, and no new scenario or geometry corpus is ad
 
 Source/parser and exact observer-validator cases are worker checks only. Root owns
 the authoritative compiled resource cases and actual ordinary-route/device fit.
+
+## Native full-product Graph category
+
+The full-product R222 startup receipt
+`docs/evidence/rust-rapier-praha-smoke/1796748983872-30804` remains failed.
+Its first StopWaiting discovery requested a flat2MiB plus the State header,
+while the independent Graph category retained132,291,112/134,217,728B.
+This was a real allocation refusal after the held Police phase, not a missing
+physical body. Waiting had not admitted its first discovery or changed its clock.
+
+Native now invoices the actual complete602 bus routes/3102 stops,37 prepared
+tram routes/2552 halts and3-car funicular bank. The quote preserves32 local
+queues,24 spots/10 people per queue,64 events, the full merged tram catalogue,
+all442 possible scheduled tram observations, all funicular observations, strings,
+reference vectors, doors and allocation-growth overlap. Executed conservative
+ABI bounds are531,407B runtime plus798,087B catalogue, jointly1,329,494B.
+Every real host type is compile-time checked against that tested ABI envelope.
+The production calculation uses its actual type sizes. A complete replacement
+catalogue acquires its own loan before construction; the old rows and loan
+survive refusal, and old rows die before their credit is returned. Discovery
+ordering and all Source callbacks, actor identities and rules remain unchanged.
+
+Fitting that local request alone would leave insufficient room for the next
+existing32MiB metadata worker. Native R2 therefore selects the explicit
+`native_full_city_graph192_map` Graph profile: the legacy128MiB retained category
+plus the existing32MiB single metadata worker,16MiB World fingerprint staging,
+16MiB typed input staging and the actual MapIndex pin. These are simultaneous
+existing phases, not a new job or unowned free credit. GraphMemory still debits
+each actual current, candidate, worker and escaping edge before allocation, and
+refunds on cancellation/last drop. Pure R1/default Navigation and browser budgets
+retain their previous limits. All edge/point/reference/Source content limits stay.
+
+For the actual Praha map the pin is1,204,597B and the category ceiling202,531,189B.
+The executed captured-owner plus complete waiting, single worker, full World
+staging and genuine53_58 Drive/Walk publication reaches202,087,703B; the new
+153,636B graph is admitted while old owners and staging remain live. Refusal,
+foreign-owner, cancellation and real escaped-edge last-drop checks remain strict.
+
+The2GiB CPU Cache and Graph are independent categories; no global Cache loan
+or duplicate service charge is introduced. Their conservative simultaneous
+category upper is2,350,014,837B for one such Graph owner; a genuinely overlapping
+old map's still-live Graph leases remain independently charged until last drop.
+This sum is not total process RSS, a platform-fit result or full startup/route
+qualification. Actual Native acceptance remains required on the new executable.

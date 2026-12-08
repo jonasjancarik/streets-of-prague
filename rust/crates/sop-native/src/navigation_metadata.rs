@@ -12,8 +12,8 @@ pub const READ_LIMIT: usize = 512 * 1024;
 pub const MAX_TILES: usize = 128;
 // Bound is certified BEFORE typed DTO construction, including encoded/input/
 //fingerprint coexistence. Actual MapIndex pin remains charged separately.
-pub const WORKER_BYTES: usize = 32 * 1024 * 1024;
-pub(super) const FINGERPRINT_STAGING: usize = 16 * 1024 * 1024;
+pub const WORKER_BYTES: usize = super::memory::WORKER_BYTES;
+pub(super) const FINGERPRINT_STAGING: usize = super::memory::FINGERPRINT_BYTES;
 const TABLE_BYTES: usize = 512 * 1024;
 // Existing paid table covers all current World/metadata records, bounded error
 // text and queue/map-node storage, including the scalar receipt.
@@ -155,7 +155,7 @@ impl MetadataWork {
                 self.cancel.load(Ordering::Acquire)
             },WORKER_BYTES)?;
             ensure!(
-                input.retained_bytes() <= 16 * 1024 * 1024,
+                input.retained_bytes() <= super::memory::INPUT_BYTES,
                 "navigation metadata retained inputs limit"
             );
             let available=WORKER_BYTES.checked_sub(encoded.capacity()+input.retained_bytes()).context("built-up metadata remaining worker credit")?;
