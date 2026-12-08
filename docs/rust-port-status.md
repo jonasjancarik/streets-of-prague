@@ -1,5 +1,47 @@
 # Rust engine port: remaining-stage ledger
 
+## R215 complete native readiness repairs integrated, 8 December
+
+Two complete runtime closures now form one Native-only candidate. Source initial
+uploads needed for actual Scene capture can progress through their existing paid
+path before Scene CPU readiness; protected render pages retain first priority.
+Only the already-requested, missing-IR prerequisite is protected from optional
+GPU retirement, and that protection ends when IR exists. Optional replacement
+selection now matches its existing preemption rule. This addresses the genuine
+Swan cold loop:208 prepared,206 cancelled,1 published before any walking. No
+demand, quality, actor or budget change. Two production policy cases pass; Native
+strict65.548s and no-Physics31.762s pass. Whole8aab29586 is integrated9cca32ff8.
+
+The funded physical Scene now authenticates baseline plus its actual same-Cache
+supplement for post work. Actual private post candidates acquire their pending
+shape peak before allocation and transfer it at publication; real retirement
+refunds it. Existing stairs, tree-contact and aircraft consumers receive that
+same borrowed payer. Configured Native R2 body room is not counted twice.
+Temporary Cache debit refusal has an explicit Funding result and readiness hold;
+foreign/data/ceiling failures remain strict. Retained credit is authenticated
+against staging backing even when no new supplement is needed. Whole3f7ee23ea
+passes the real twelve-tile/lamp/cancel/refund/foreign-owner case7.13s, Native
+strict36.104s and no-Physics31.413s. Shared profiles and the2GiB bound stay intact.
+
+The same batch includes Source's nonnegative posed-light clamp in both receiver
+copies, current SELF claim before civilian detail selection, full canonical
+Start/Continue/New wiring, focused cold original-Hatch departure, current snow
+frame readiness and the native Tram-shift observer. All fourteen avatar donors
+were already implemented; the tracker no longer describes thirteen as missing.
+Existing shader/priority cases and affected declarations pass. All these live
+behaviors still require the combined candidate; no full visual or route pass is
+inferred from CPU readiness.
+
+R214a's focused departure stopped before body creation17s; its new preparation
+uses ordinary handbrake steps and current-body/wheel checks. Product startup's
+1.18s CLI refusal is corrected and actual silent argv preflight passes. Ordinary
+play.cmd audio remains enabled; accelerated correctness is explicitly muted.
+Swan's91.593s cold failure is preserved separately from its earlier tree fixture.
+No additional long district retry preceded these CPU closures. Main builds once,
+then serializes affected native checks, reusing accepted lifecycles. Browser
+implementation, production builds and runtime remain deferred until full native
+completion. Free disk remains above30GiB; hard25GiB guard retained.
+
 ## R214 combined native candidate and remaining live blocker, 8 December
 
 Integrated complete collider funding10d313: exact same-Cache credit follows the

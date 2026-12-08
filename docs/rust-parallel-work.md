@@ -1,6 +1,22 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R214 — native completion first
+## Current critical path and owners, R215 — native completion first
+
+1. Main integrates both complete readiness closures, builds one Native-only
+   candidate and owns the serialized affected device queue. Reuse accepted
+   lifecycles; preserve every failed receipt and distinguish setup from game bugs.
+2. ground_cold owns physical Scene/pending shape funding through post, stairs,
+   tree and aircraft consumers, including ordinary holds and last-owner refunds.
+   Whole3f7ee23ea is returned with actual geometry/ownership and compiler evidence.
+3. bus_recovery owns the complete cold Source upload/capture ordering and finite
+   prerequisite retirement protection. Whole8aab29586 is integrated; actual Swan
+   cold/approach/ride and pending aircraft/Tram-shift remain its feature ownership.
+4. lighting_recovery returned Source lamp clamp and current SELF claim fixes.
+   Their affected visible/runtime checks join the same candidate; no new donor
+   implementation or isolated precision corpus. Browser stays checkpointed until
+   full native completion, with every unfinished feature and gate retained.
+
+## Historical critical path and owners, R214 — native completion first
 
 1. ground_cold owns the native collider residency/admission blocker: required
    Source owners, prepaid retained shape credit, application wiring and focused
