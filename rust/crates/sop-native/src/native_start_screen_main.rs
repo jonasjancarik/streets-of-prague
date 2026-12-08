@@ -62,7 +62,7 @@ impl App {
     }
     /// Source startScreen() at launch. The slot read follows asynchronously.
     pub(super) fn open_start_screen(&mut self) -> Result<()> {
-        let now = self.civil_clock.now()?;
+        let now = if let Some(ms)=self.options.test_initial_time_ms {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?};
         let seconds = now.time.seconds as u32;
         let saving = self.options.save_dir.is_some() && self.saves.enabled();
         self.start.screen.open(
@@ -272,7 +272,10 @@ impl App {
         let now = self.civil_clock.now()?;
         match c.time {
             Some(seconds) => self.progress.clock.set_time(seconds),
-            None => self.progress.clock = sop_core::clock::Clock::new(Default::default(), now.time),
+            None => {
+                let initial = if let Some(ms)=self.options.test_initial_time_ms {self.civil_clock.at_millis(ms)?} else {now};
+                self.progress.clock = sop_core::clock::Clock::new(Default::default(), initial.time);
+            }
         }
         self.progress.season_day = c.season_day;
         if self.start_supports().weather {

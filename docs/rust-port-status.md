@@ -1,5 +1,18 @@
 # Rust engine port: remaining-stage ledger
 
+## R233 recorded-time pairing attempt, 8 December
+
+R233 built in 186.295s, frozen `463be24f`. Single
+`1796765513787-8216` and batched `1796765607556-27024` completed the short
+workload, but their published clocks still differ by 91s; their state and final
+population hashes fail. Logical controls match. No speedup is claimed. Both
+logs confirm the recorded instant reached the App. The concrete remaining
+override was `start_apply_new` resetting the "Now" choice to live time on the
+Start button; the working correction uses the scripted instant for that choice
+and initial screen defaults while leaving weather's real wall timestamp live.
+It requires build and actual paired proof. Do not retry until this path is
+validated; preserve every failed comparison.
+
 ## R232 recorded-time pairing attempt, 8 December
 
 R232 built in 187.428s and froze as `22cc9435`. Its short single
