@@ -832,3 +832,53 @@ fn actual_r208_overhead_separates_six_physical_owners_from_page_images()->Result
     println!("R208 actual six pages={receipt:?}, cpu={cpu_before}, externalGPU={}, pageBudget={}, oldGPUShortfall=2321950, retiredPaid={held}, newVisible={needed:?}, joint={joint}; same-ticket camera upgrade; no GPU/Scene ACK claim",external.bytes(),cache.gpu_limit());
     cache.reconcile([])?;drop(external);assert_eq!(cache.counts().cpu_bytes,other.bytes());drop(other);assert_eq!(cache.counts().cpu_bytes,0);assert_eq!(cache.counts().gpu_bytes,0);Ok(())
 }
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+#[ignore = "requires SOP_NATIVE_PUBLIC and SOP_NATIVE_FACADE_CACHE genuine Ujezd inputs"]
+fn actual_native_dense_chimney_packet_seals_ir_before_retained_tail() -> Result<()> {
+    let public=PathBuf::from(std::env::var_os("SOP_NATIVE_PUBLIC").context("actual public root")?);
+    let files=Files(public.join("data/ujezd_now"));
+    let facades=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_FACADE_CACHE").context("actual facade cache")?));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(TileSources::fetch(&files))?);
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+    let id=TileId(2,2);
+    let prepare=|capture,cancel:bool|->Result<PreparedTile>{
+        let mut b=ready(TileBytes::fetch(&files,&index,id))?.with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49).with_roof_clutter(true)
+            .with_standing_request(sop_world::standing_trees::Request::Requested).with_land_use_request(sop_world::land_use::Request::Requested)
+            .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested).with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        ready(b.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false))?;
+        ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));ready(b.fetch_ground_relief(&files,&index));
+        ready(b.fetch_landmarks(&Files(public.clone()),&index,&sources,&[]))?;ready(b.fetch_facades(&facades,&files));
+        b.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),capture,||cancel)
+    };
+    let budget=Budget{cpu_bytes:2*1024*1024*1024,..Budget::default()};let mut cache=Cache::new(budget)?;
+    // Exact R227 current non-target/worker remainder remains paid, not future credit.
+    let other=cache.reserve_temporary_cpu(1_182_942_877-402_653_184-95_549_053).context("captured other current owners")?;
+    cache.reconcile([Demand{tile:id,priority:0,required:false,cpu_required:true,gpu_requested:false}])?;
+    let ticket=cache.requests()[0];let loan=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("old construction paid")?;
+    let old=prepare(true,false)?;let old_cpu=old.cpu_budget_bytes;assert!(cache.finish_prepared(ticket,Ok((old,old_cpu)),loan));
+    let before=cache.counts().cpu_bytes;let old_world=Arc::downgrade(&cache.resident(id).unwrap().payload.as_ref().unwrap().world);
+    let worker=cache.reserve_temporary_cpu(WorkerBudget::Maximum.bytes()).context("candidate construction paid")?;
+    let key=cache.begin_replacement(ticket,0).context("same live old ticket")?;
+    let candidate=prepare(true,false)?;assert!(candidate.cpu_budget_bytes<=sop_world::tile_job::physics_budget::RETAINED_BYTES);
+    let ir=candidate.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("complete sealed IR")?;
+    ir.check_world(&index,&candidate.world,id,candidate.source_digest)?;
+    let foreign=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    assert!(ir.check_world(&foreign,&candidate.world,id,candidate.source_digest).is_err());
+    let mut stale=candidate.source_digest;stale[0]^=1;assert!(ir.check_world(&index,&candidate.world,id,stale).is_err());
+    let old=cache.resident(id).unwrap().payload.as_ref().unwrap();assert_eq!(candidate.source_digest,old.source_digest);
+    assert_eq!(candidate.chunks.len(),old.chunks.len());assert_eq!(candidate.facade_chunks.len(),old.facade_chunks.len());
+    let vertices=|a:&[sop_world::Vertex],b:&[sop_world::Vertex]|a.iter().map(|v|(v.position,v.normal,v.color,v.uv)).eq(b.iter().map(|v|(v.position,v.normal,v.color,v.uv)));
+    for(a,b)in candidate.chunks.iter().zip(old.chunks.iter()){assert!(a.indices==b.indices,"same ordered captured render indices");assert!(vertices(&a.vertices,&b.vertices));assert_eq!((a.bounds,a.visibility,a.double_sided),(b.bounds,b.visibility,b.double_sided));}
+    for(a,b)in candidate.facade_chunks.iter().zip(old.facade_chunks.iter()){assert_eq!(a.family,b.family);assert!(a.geometry.indices==b.geometry.indices,"same ordered captured facade indices");assert!(vertices(&a.geometry.vertices,&b.geometry.vertices));assert!(a.geometry.attributes.iter().map(|a|(a.facade,a.detail,a.sky)).eq(b.geometry.attributes.iter().map(|a|(a.facade,a.detail,a.sky))));}
+    cache.check_reserved_replacement(&key,candidate.cpu_budget_bytes,0,&worker)?;
+    assert!(cache.reserve_temporary_cpu(cache.cpu_limit()).is_none());assert!(prepare(true,true).is_err());
+    let candidate_cpu=candidate.cpu_budget_bytes;let stats=ir.stats();let held=ir.clone();let escaped=Arc::downgrade(&candidate.world);
+    assert!(cache.cancel_replacement(&key));drop(candidate);assert!(escaped.upgrade().is_some());assert_eq!(cache.resident(id).unwrap().ticket,ticket);
+    assert_eq!(cache.counts().cpu_bytes,before+worker.bytes());drop(held);assert!(escaped.upgrade().is_none());drop(worker);assert_eq!(cache.counts().cpu_bytes,before);assert!(old_world.upgrade().is_some());
+    cache.reconcile([])?;assert!(old_world.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,other.bytes());drop(other);assert_eq!(cache.counts().cpu_bytes,0);
+    println!("Native2_2 retained={candidate_cpu}/{} IR={stats:?}; old={old_cpu}, current/worker/cancel/last-drop paid",sop_world::tile_job::physics_budget::RETAINED_BYTES);Ok(())
+}

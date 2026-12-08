@@ -1097,54 +1097,11 @@ impl TileBytes {
             facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
-        // The actual row recipe runs after clip/partition/standing scratch has
-        // gone. Keep immutable rows charged through later wire/bin/land phases.
-        let smoke_metadata=&world.tiles[0].metadata;
-        let chimney_smoke=if let Some(counts)=&smoke_metadata.ipr {
-            // Earlier clip/partition raw scratch was deliberately released.
-            // Decode again only for this small cold phase, with the overlap
-            // below paid before constructing any retained puff rows.
-            let triangles=counts.triangles as usize;
-            let positions=triangles.checked_mul(18).and_then(|n|n.checked_add(11)).context("chimney authenticated input envelope")?&!3;
-            let raw_limit=positions.checked_add(triangles.checked_mul(4).context("chimney material envelope")?).context("chimney decoded envelope")?;
-            ensure!(raw_limit<=crate::MAX_ASSET_BYTES,"chimney authenticated decoded input limit");
-            let parent_count=world.landmarks.replacements.iter().try_fold(0usize,|n,p|n.checked_add(p.parents.len()).context("chimney hidden parent envelope"))?;
-            let capture_bytes=capture.as_ref().ok().and_then(Option::as_ref).map_or(0,|c|c.observed_stats().retained_bytes);
-            // Same48MiB input category covers decoder state. Pay conservative
-            // Vec growth for the already-authenticated IPR length and hidden
-            // parent copy BEFORE either allocation; actual capacities follow.
-            let envelope=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,capture_bytes,raw_limit.max(64).checked_mul(2).context("chimney decode growth")?,parent_count.max(4).checked_mul(8).context("chimney hidden growth")?])?;
-            ensure!(envelope<=worker_bytes,"chimney cold decode exceeds actual remaining worker");
-            let raw=crate::chimney_smoke::decode_ipr(self.ipr.as_ref().context("chimney actual IPR absent")?,raw_limit)?;
-            let hidden=world.landmarks.parents();
-            ensure!(raw.capacity()<=raw_limit.max(64)*2&&hidden.capacity()<=parent_count.max(4)*2,"chimney actual cold allocation envelope");
-            let live=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,raw.capacity(),hidden.capacity()*std::mem::size_of::<u32>(),capture_bytes])?;
-            let mut available=worker_bytes.checked_sub(live).context("chimney remaining actual worker")?;
-            if capture_physics {available=available.min(physics_budget::RETAINED_BYTES.checked_sub(checked_bytes([cpu_budget_bytes,capture_bytes])?).context("chimney remaining actual R1 packet")?);}
-            Some(Arc::new(crate::chimney_smoke::Prepared::prepare(&raw,[smoke_metadata.r#box[0],smoke_metadata.r#box[1]],counts,&hidden,available)?))
-        }else{None};
-        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,chimney_smoke.as_ref().map_or(0,|p|p.retained_bytes())])?;
-        ensure!(!cancelled(),"tile preparation cancelled");
+        // All IR producers are complete. Seal against this same final World
+        // before tail recipes: finish validates coverage and actually drops the
+        // temporary vertex index. The full worker loan remains held throughout.
         world.traffic_signs_requested=self.signs.is_some();
         let world = Arc::new(world);
-        if let Some(input)=self.signs.take(){
-            let result=(||->Result<_>{
-                let input=input.map_err(|e|anyhow::anyhow!("{e}"))?;
-                let walls=sign_walls.as_ref().context("sign original wall stage absent")?.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
-                let available=worker_bytes.checked_sub(checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),64*1024])?).context("sign actual same worker remaining geometry phase")?.min(crate::traffic_signs::PREPARATION_BYTES);
-                let parking=parking.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
-                let used=!self.signs_flags.no_signs&&!self.signs_flags.no_parking_signs&&parking.inputs().sections.as_ref().is_some_and(|s|!s.is_empty());
-                let topology=input.topology(&world.index,available,used)?;
-                let held=topology.graph.budget().usage().bytes+std::mem::size_of_val(&topology);
-                let sources=sources.as_ref().context("sign actual Source context absent")?;
-                let source=sources.traffic_sign_source().context("sign requested actual Source asset absent")?;
-                source.prepare(crate::traffic_signs::TileInput{world:&world,graph:&topology.graph,batch:&topology.batch,parking,walls,flags:self.signs_flags,available:available.checked_sub(held).context("sign graph/wall overlap")?,cancel:&cancelled},sources)
-            })();
-            match result{Ok(p)=>{ensure!(world.traffic_signs.set(p).is_ok(),"sign World already published");},Err(e)=>{let _=world.traffic_signs_error.set(format!("{e:#}"));}}
-        }
-        drop(sign_walls);
-        let cpu_budget_bytes=cpu_budget_bytes.checked_sub(sign_input_bytes).context("sign retired input accounting")?.checked_add(world.traffic_signs.get().map_or_else(||world.traffic_signs_error.get().map_or(0,String::capacity),|s|s.retained_bytes())).context("sign output accounting")?;
-        let world_pin = WorldPin::prepare(&world, decoded_metadata.len())?;
         let physics = match capture {
             Ok(Some(c)) => c
                 .finish(world.clone())
@@ -1163,6 +1120,51 @@ impl TileBytes {
                 },
             ),
         ])?;
+        // The actual row recipe runs after clip/partition/standing scratch has
+        // gone. Keep immutable rows charged through later wire/bin/land phases.
+        let smoke_metadata=&world.tiles[0].metadata;
+        let chimney_smoke=if let Some(counts)=&smoke_metadata.ipr {
+            // Earlier clip/partition raw scratch was deliberately released.
+            // Decode again only for this small cold phase, with the overlap
+            // below paid before constructing any retained puff rows.
+            let triangles=counts.triangles as usize;
+            let positions=triangles.checked_mul(18).and_then(|n|n.checked_add(11)).context("chimney authenticated input envelope")?&!3;
+            let raw_limit=positions.checked_add(triangles.checked_mul(4).context("chimney material envelope")?).context("chimney decoded envelope")?;
+            ensure!(raw_limit<=crate::MAX_ASSET_BYTES,"chimney authenticated decoded input limit");
+            let parent_count=world.landmarks.replacements.iter().try_fold(0usize,|n,p|n.checked_add(p.parents.len()).context("chimney hidden parent envelope"))?;
+            // Same48MiB input category covers decoder state. Pay conservative
+            // Vec growth for the already-authenticated IPR length and hidden
+            // parent copy BEFORE either allocation; actual capacities follow.
+            let envelope=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,raw_limit.max(64).checked_mul(2).context("chimney decode growth")?,parent_count.max(4).checked_mul(8).context("chimney hidden growth")?])?;
+            ensure!(envelope<=worker_bytes,"chimney cold decode exceeds actual remaining worker");
+            let raw=crate::chimney_smoke::decode_ipr(self.ipr.as_ref().context("chimney actual IPR absent")?,raw_limit)?;
+            let hidden=world.landmarks.parents();
+            ensure!(raw.capacity()<=raw_limit.max(64)*2&&hidden.capacity()<=parent_count.max(4)*2,"chimney actual cold allocation envelope");
+            let live=checked_bytes([physics_budget::INPUT_BYTES,cpu_budget_bytes,raw.capacity(),hidden.capacity()*std::mem::size_of::<u32>()])?;
+            let mut available=worker_bytes.checked_sub(live).context("chimney remaining actual worker")?;
+            if capture_physics {available=available.min(physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).with_context(||format!("chimney remaining actual R1 packet tile={:?}: retained={} limit={} World={} normal={} typed={} IR={} metadata={}",self.id,cpu_budget_bytes-coverage_bytes,physics_budget::RETAINED_BYTES,world.retained_bytes().unwrap_or(usize::MAX),chunks.iter().map(crate::chunks::Chunk::retained_bytes).sum::<usize>(),facade_chunks.iter().map(crate::facade_route::FacadeChunk::retained_bytes).sum::<usize>(),physics.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.retained_bytes()),metadata_budget))?);}
+            Some(Arc::new(crate::chimney_smoke::Prepared::prepare(&raw,[smoke_metadata.r#box[0],smoke_metadata.r#box[1]],counts,&hidden,available)?))
+        }else{None};
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,chimney_smoke.as_ref().map_or(0,|p|p.retained_bytes())])?;
+        ensure!(!cancelled(),"tile preparation cancelled");
+        if let Some(input)=self.signs.take(){
+            let result=(||->Result<_>{
+                let input=input.map_err(|e|anyhow::anyhow!("{e}"))?;
+                let walls=sign_walls.as_ref().context("sign original wall stage absent")?.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
+                let available=worker_bytes.checked_sub(checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),64*1024])?).context("sign actual same worker remaining geometry phase")?.min(crate::traffic_signs::PREPARATION_BYTES);
+                let parking=parking.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?;
+                let used=!self.signs_flags.no_signs&&!self.signs_flags.no_parking_signs&&parking.inputs().sections.as_ref().is_some_and(|s|!s.is_empty());
+                let topology=input.topology(&world.index,available,used)?;
+                let held=topology.graph.budget().usage().bytes+std::mem::size_of_val(&topology);
+                let sources=sources.as_ref().context("sign actual Source context absent")?;
+                let source=sources.traffic_sign_source().context("sign requested actual Source asset absent")?;
+                source.prepare(crate::traffic_signs::TileInput{world:&world,graph:&topology.graph,batch:&topology.batch,parking,walls,flags:self.signs_flags,available:available.checked_sub(held).context("sign graph/wall overlap")?,cancel:&cancelled},sources)
+            })();
+            match result{Ok(p)=>{ensure!(world.traffic_signs.set(p).is_ok(),"sign World already published");},Err(e)=>{let _=world.traffic_signs_error.set(format!("{e:#}"));}}
+        }
+        drop(sign_walls);
+        let cpu_budget_bytes=cpu_budget_bytes.checked_sub(sign_input_bytes).context("sign retired input accounting")?.checked_add(world.traffic_signs.get().map_or_else(||world.traffic_signs_error.get().map_or(0,String::capacity),|s|s.retained_bytes())).context("sign output accounting")?;
+        let world_pin = WorldPin::prepare(&world, decoded_metadata.len())?;
         // Wires' checked_bytes owns a combined <=256MiB staging category.
         // Encoded/metadata inputs remain in the independently enforced48MiB
         // category. Bins follow it, with their own preallocation64MiB ceiling.
