@@ -1,5 +1,36 @@
 # Rust engine port: remaining-stage ledger
 
+## R207 retained ownership and ordinary route candidate
+
+Integrateda58412aa6 corrects final packet billing: wire67824B, bin1975808B and
+bench2414864B staging are numeric peaks of scratch already dropped at each
+sequential producer return. Final geometry, instance/cell vectors, headers and
+Arc owners remain charged; existing phase prepayment/cancellation gates remain.
+The exact full Ujezd2_1 seed now retains96318820B against unchanged96MiB100663296,
+including all61 fence lines/196 sections/2352 vertices. Existing actual-data case
+passes22.05s across six configurations, including small-credit, cancellation,
+foreign digest and retired-World checks. Native28.57/default17.22/Wasm48.15s
+strict checks pass on the combined Rust inputs. No limit or geometry is changed.
+
+Integrated9a5b05455 admits immutable TrafficGround through the existing ordinary
+stopped Scene credit path before the disjoint Population continuation path. The
+actual Scene/51_61 case passes2.97s: pending/foreign/in-use/zero rejection, exact
+12047597B loan, cancellation/full152124960B Scene restoration and mutation lock,
+without a new step or ACK. Wasm46.493s strict passes; Native runtime is unchanged.
+
+Integrated9e2da88cc+59675fbdb removes only the redundant district forward probe,
+retains the actual remount/lane start, and bounds contact creep in a fixed window.
+Real lateral clearance to the first mapped edge counts during merging. Shared
+reverse checks reject front intrusion or lost wheel support while preserving
+strong fullID/epoch/body/readback assertions. Actual captured-case and existing
+protocol self-checks pass0.601s, plus three syntax checks. No new game fixture or
+actor removal. Live district egress still needs the actual run; moving-Auto
+reverse trajectory remains a separate end-to-end investigation.
+
+One R207 Native practical/Wasm production pair batches these complete returns.
+Native night/post startup and actual176 lead the serialized queue; corrected
+district follows. Reuse accepted manual quality and local save/recovery evidence.
+
 ## R206 actual outcomes and next compatible repairs
 
 Sourceaf344346d builds Native295.160/Wasm202.792s and freezes761da98a/b6f5e76c.

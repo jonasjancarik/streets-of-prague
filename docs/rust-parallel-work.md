@@ -1,5 +1,22 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R207
+
+1. Main integrates exact retained scratch billing, existing stopped Scene support
+   credit and bounded ordinary district egress into one Native/Wasm production
+   pair. Reuse combined strict/CPU proofs and accepted manual/local lifecycles;
+   serialize actual night/post,176 and the corrected long district route.
+2. lighting_recovery is returned/on call for actual Native fence/startup/post
+   incidents. The full seed fits unchanged96MiB with every fence intact after
+   removing only already-dropped scratch from its final bill.
+3. ground_cold owns end-to-end ordinary egress and reverse-driving facts. District
+   no longer deliberately drives into the front parked car. Moving-Auto still
+   requires a complete reachable drive; an earlier guard rejection alone does
+   not qualify it or prove a gearing/physics cause.
+4. bus_recovery is returned/on call for real176 and subsequent required WebTram.
+   Stopped Scene and Population authorities remain disjoint, fully prepaid and
+   restored before publication. No actor, map or platform scope is removed.
+
 ## Current critical path and owners, R205
 
 1. ground_cold owns the retained finite Traffic legacy-consumer CPU footprint,
