@@ -79,7 +79,29 @@ export function wetMotionOwner(s,previous=null){
 
 // Reuses the accepted wet-night save/constructor. No rain/E/recovery lifecycle,
 // actor mutation or new road planner is needed for this short positive sample.
-export async function observeWetMotion({call,step,shot,mark,save,positivePicture},source){
+// Camera changes and captures may not invent motion or advance the fixed clock.
+export function sameMovingCapture(before, after, view, expectedBlur){
+ assert.equal(after.game.view,view);
+ assert.equal(after.physics.epoch,before.physics.epoch);
+ assert.equal(after.physics.scene.steps,before.physics.scene.steps);
+ assert.equal(after.game.elapsed,before.game.elapsed);
+ assert.equal(after.progress.clock,before.progress.clock);
+ for(const field of ['x','y','h','vx','vy'])assert.equal(after.game.car[field],before.game.car[field],`camera capture changed ${field}`);
+ assert.equal(after.capture_draw?.post_motion_blur,expectedBlur,`${view} actual captured blur gate`);
+ return {view,speed:speed(after),steps:after.physics.scene.steps,blur:after.capture_draw.post_motion_blur};
+}
+export function selfTestMotionViews(){
+ const car={x:1,y:2,h:0,vx:7,vy:0};
+ const before={game:{view:'third',car,elapsed:4},physics:{epoch:1,scene:{steps:240}},progress:{clock:100},capture_draw:{post_motion_blur:1}};
+ const eye={...before,game:{...before.game,view:'eye'}};
+ assert.equal(sameMovingCapture(before,eye,'eye',1).speed,7);
+ assert.throws(()=>sameMovingCapture(before,{...eye,game:{...eye.game,car:{...car,x:2}}},'eye',1));
+ assert.throws(()=>sameMovingCapture(before,{...eye,capture_draw:{post_motion_blur:0}},'eye',1));
+ const top={...before,game:{...before.game,view:'overhead'},capture_draw:{post_motion_blur:0}};
+ sameMovingCapture(before,top,'overhead',0);
+ assert.throws(()=>sameMovingCapture(before,{...top,physics:{epoch:1,scene:{steps:241}}},'overhead',0));
+}
+export async function observeWetMotion({call,step,shot,mark,save,positivePicture,motionViews=false},source){
  await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:.1});let s=await step({handbrake:true},24);
  const owner=wetMotionOwner(s),c=s.game.car,start=[c.x,c.y],heading=c.h,geometry=c.interaction_geometry;
  assert(geometry&&Number.isFinite(geometry.length)&&Number.isFinite(geometry.width)&&geometry.length>0&&geometry.width>0);
@@ -100,10 +122,20 @@ export async function observeWetMotion({call,step,shot,mark,save,positivePicture
  await waitWeather({call},'rain');const picture=await shot('vehicle-night-positive-blur-spray-third','third');bound(picture);const light=vehiclePicture(picture,{street:true});const positive=positivePicture(picture,'vehicle-night-positive-blur-spray-third');
  assert(Math.abs(picture.game.elapsed-elapsed-advanced/60)<1e-7&&Math.abs(picture.progress.clock-clock-advanced/60)<1e-5,'positive sample did not follow actual60Hz game/clock');
  const sample={speed:speed(picture),distance:bound(picture),elapsed:picture.game.elapsed,scene_steps:picture.physics.scene.steps,light,positive};
+ let views=null;
+ if(motionViews){
+  views=[];
+  for(const [view,label,expected] of [['eye','vehicle-night-positive-blur-eye',1],['overhead','vehicle-night-moving-overhead-no-blur',0]]){
+   await call({op:'view',view});
+   const current=await shot(label,view);bound(current);
+   views.push(sameMovingCapture(picture,current,view,expected));
+  }
+  s=await call({op:'view',view:'third'});bound(s);
+ }
  let braking=0;while(speed(s)>.03){assert(braking<180,'ordinary positive-drive braking failed');s=await step({handbrake:true},1);braking++;bound(s);}
  assert(speed(s)<.05);const saved=await save('hand:3');assert(saved.game.driving&&saved.source.car?.type==='hatch');assert.equal(saved.source.car.paint,owner.paint);assert.equal(saved.source.car.variant,owner.variant.name);assert.equal(saved.source.car.damage,0);assert.equal(saved.source.money,owner.money);assert.equal(saved.source.health,owner.health);
  mark('actual-positive-blur-spray-braked-saved',s);
- return{scope:'Genuine resumed R210 wet-night Hatch, ordinary full-throttle short straight Source corridor, real speed-gated positive post blur and live tyre spray, bounded brake and normal Source save; prior E/rain/recovery lifecycle reused, no audio/FPS/all-weather claim',owner,source_edge:source.edge.id,corridor,start,heading,scene_start:sceneSteps,controls,accelerating_steps:advanced,braking_steps:braking,sample,saved:{slot:'hand:3',sha256:saved.sha256,clock:saved.clock}};
+ return{scope:motionViews?'Genuine resumed wet-night Hatch, ordinary real-speed first-person and third-person post blur, overhead suppression at the same physical state, braking and Source save; visual review required, no audio/FPS/all-weather claim':'Genuine resumed R210 wet-night Hatch, ordinary full-throttle short straight Source corridor, real speed-gated positive post blur and live tyre spray, bounded brake and normal Source save; prior E/rain/recovery lifecycle reused, no audio/FPS/all-weather claim',owner,source_edge:source.edge.id,corridor,start,heading,scene_start:sceneSteps,controls,accelerating_steps:advanced,braking_steps:braking,sample,views,saved:{slot:'hand:3',sha256:saved.sha256,clock:saved.clock}};
 }
 export async function observeHeadlights({call,step,shot,mark,walk,ready,save,stop,launch,moving=null},source,seed){
  let s=await call({op:'status'});assert(seed,'actual pre-weather Original provenance required');
@@ -155,4 +187,5 @@ export async function observeHeadlights({call,step,shot,mark,walk,ready,save,sto
  s=await shot('vehicle-night-parked-top','overhead');const parked=vehiclePicture(s,{occupied:false});mark('ordinary-night-headlight-lifecycle-complete',s);await stop();
  return{stock,ordinary_drive_metres:distance,third,eye,top,braking,recreated,fresh,parked,source_edge:source.edge.id,scope:source.scope};
 }
-export function selfTest(){const source=auditHeadlights();assert(source.edge.pts.length>=2);const s={game:{driving:true,boarding:{play:null},car:{class:'hatch',x:1,y:2,vx:0,vy:0,braking:false}},player_vehicle:{id:null},street_lamps:{dynamic_headlights:true,vehicle_samples:[{key:'Original',point:[1,2],ground:4,two:false,fitted:true,mount:{},loose:false,broken:0}],vehicles:{frame:1,cpu_bytes:100,pools:3,glows:0,clipped_pools:0,clipped_glows:0},render:{vehicle_pools:3,vehicle_glows:0,pools:40,glows:100,uploads:144}}};vehiclePicture(s,{street:true});assert.throws(()=>vehiclePicture({...s,game:{...s.game,car:{...s.game.car,x:2}}},{street:true}));assert.throws(()=>vehiclePicture({...s,street_lamps:{...s.street_lamps,dynamic_headlights:false}},{street:true}));return source;}
+
+export function selfTest(){const source=auditHeadlights();assert(source.edge.pts.length>=2);const s={game:{driving:true,boarding:{play:null},car:{class:'hatch',x:1,y:2,vx:0,vy:0,braking:false}},player_vehicle:{id:null},street_lamps:{dynamic_headlights:true,vehicle_samples:[{key:'Original',point:[1,2],ground:4,two:false,fitted:true,mount:{},loose:false,broken:0}],vehicles:{frame:1,cpu_bytes:100,pools:3,glows:0,clipped_pools:0,clipped_glows:0},render:{vehicle_pools:3,vehicle_glows:0,pools:40,glows:100,uploads:144}}};vehiclePicture(s,{street:true});assert.throws(()=>vehiclePicture({...s,game:{...s.game,car:{...s.game.car,x:2}}},{street:true}));assert.throws(()=>vehiclePicture({...s,street_lamps:{...s.street_lamps,dynamic_headlights:false}},{street:true}));selfTestMotionViews();return source;}
