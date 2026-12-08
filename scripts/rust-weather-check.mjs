@@ -39,7 +39,7 @@ export async function checkWeather({call,step,shot,mark,recreate}){
 }
 
 // Flash is the actual Source hemi-light event; Source has no bolt geometry.
-const flashState=s=>{const{view,paused,...game}=s.game;return{game,progress:s.progress,time:s.weather_fx.time,conditions:s.weather_fx.conditions,scene_steps:s.physics?.scene?.steps};};
+export const flashState=s=>{const{view,paused,...game}=s.game;return{game,progress:s.progress,time:s.weather_fx.time,conditions:s.weather_fx.conditions,scene_steps:s.physics?.scene?.steps};};
 function newFlash(s,baseline){const c=s.progress.weather.conditions;assert(Number.isSafeInteger(c.strikes)&&c.strikes>=baseline&&Number.isFinite(c.flash)&&c.flash>=0&&c.flash<=1,'actual finite Source lightning event');assert.deepEqual(s.weather_fx.conditions,c,'weather picture/event owner differs');return c.strikes>baseline&&c.flash>=.15;}
 export async function observeLightning({call,step,shot,mark,recreate}){
  let s=await call({op:'status'});assert(!s.game.paused,'lightning observes the ordinary running storm');
