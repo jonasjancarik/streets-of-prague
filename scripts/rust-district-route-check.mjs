@@ -124,10 +124,22 @@ function obstructed(s,way,segment,extra={}){
  const detail={point:point(s),speed:speed(s),segment,target:way?.points?.[segment],...extra,contacts:s.physics.r2.contacts?.length,nearby:nearby.slice(0,8),assist:s.lane_assist};
  const error=new Error('ordinary district traffic/control obstruction: '+JSON.stringify(detail));error.classification='observer-traffic-or-control';error.obstruction=detail;return error;
 }
-export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan}){
+// The existing parked observer may already have completed its real local road
+// Way. Authenticate that actual boundary instead of running parking a second time.
+export function admittedDeparture(s,p,plan){
+ const c=s.game.car,r=s.physics.r2.owned_four_wheel,m=r?.readback?.motion;
+ assert(p&&same(p.id,s.player_vehicle.id)&&same(r?.id,p.id)&&p.epoch===s.physics.epoch&&p.sequence===s.physics.scene.steps&&JSON.stringify(p.body)===JSON.stringify(r.body_handle),'district departed fullID/body/Scene frame differs');
+ assert(p.route?.state==='ready'&&p.route.length>=20&&p.route.length<=180&&p.route.gap<=3&&/^[a-f0-9]{64}$/.test(p.route.sha256)&&Number.isInteger(p.steps)&&p.steps>0&&p.steps<=3600,'district actual completed departure route absent');
+ assert(p.point?.length===2&&p.anchor?.length===2&&[...p.point,...p.anchor].every(Number.isFinite)&&distance(p.point,point(s))<1e-7&&distance(p.point,p.anchor)>10,'district real departure displacement absent');
+ assert(r?.readback?.model?.[3]&&distance([r.readback.model[3][0],-r.readback.model[3][2]],point(s))<1e-7&&m?.owner===s.physics.epoch&&m.sequence===s.physics.scene.steps&&m.wheel_count===4&&m.wheel_contact.length===4&&m.wheel_contact.every(Boolean)&&s.physics.ready&&s.physics.r2_ready&&!s.physics.held_source_prefix&&s.streaming.required_missing===0&&s.physics.io.cpu_admission.required_render_gpu?.current_packets_ready===true,'district departed current wheel/support owner absent');
+ const street=parkedStreet(plan.data,plan.index,{...c,id:p.id}),edge=plan.edges.get(street.edge);
+ assert(edge&&s.game.car_support.level===(edge.level??0)&&street.distance<c.interaction_geometry.width/2,'district departure is not on its actual supported Source lane');
+ return{direction:'already_departed',...structuredClone(p),street};
+}
+export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure}){
  let s=await call({op:'status'});valid(s);const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
  const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],egress:null,checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],correctness_only:true,performance_qualified:false};
- const began=Date.now(),visited=new Set();
+ const began=Date.now(),visited=new Set(),departed=departure?admittedDeparture(s,departure,plan):null;
  function guard(v){valid(v);assert(v.game.driving&&!v.game.paused&&!v.game.boarding.play&&same(v.player_vehicle.id,id)&&v.physics.epoch===epoch,'district journey lost actual seated Source owner');assert.deepEqual(v.physics.r2.owned_four_wheel.body_handle,body,'controlled same-lease body changed');assert.equal(v.progress.money,money,'unrequested district journey money mutation');const bill=cacheBill(v);receipt.max_cpu=Math.max(receipt.max_cpu,bill.cpu);receipt.max_gpu=Math.max(receipt.max_gpu,bill.gpu+bill.external_gpu);receipt.max_shapes=Math.max(receipt.max_shapes,bill.shapes);assert(Date.now()-began<plan.wall_allowance_ms&&receipt.steps<=plan.max_steps,'finite actual-length district allowance exhausted');return bill;}
  async function advance(input={},count=1){s=await step(input,count);receipt.steps+=count;guard(s);return s;}
  async function brake(){for(let n=0;speed(s)>.1&&n<600;n++)await advance({handbrake:true});assert(speed(s)<.1,'ordinary district brake did not stop');}
@@ -167,7 +179,7 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
   }
   assert(run.visited.some(v=>plan.edges.get(v.edge).bridge)&&run.visited.some(v=>plan.edges.get(v.edge).tunnel),'no actual physical bridge/tunnel traversal witness');await settle(label+'-arrival');
  }
- try{guard(s);await settle('start');await egress();await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
+ try{guard(s);await settle('start');if(departed)receipt.egress=departed;else await egress();await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
 }
 export function selfTest(){
  assert.equal(sourceGpuProfile({source_gpu_profile_bytes:1073741824}).bytes,1073741824);
