@@ -59,6 +59,19 @@ export async function readyLampWalkingReply(s,waitFor){
  };
  ready(s);return waitFor(ready,'current Source walking view/metadata publication');
 }
+export async function waitForLampState(call,validate,test,label,observed=()=>{},end=Date.now()+90000){
+ while(Date.now()<end){
+  const s=await call({op:'status'});observed(s);
+  if(s.game&&test(s)){
+   // A current effect/camera alone is not complete Source readiness. Reuse
+   // the same named admission join as walking, within this original deadline.
+   const current=await readyLampWalkingReply(s,(ready,why)=>waitForLampState(call,validate,next=>test(next)&&ready(next),why,observed,end));
+   return validate(current);
+  }
+  await sleep(30);
+ }
+ throw Error('bounded real standing readiness: '+label);
+}
 export function lampGraphicsInput(args){const choice=graphicsInput(args);assert(choice===null||choice==='high','lamp carrier fixed input is canonical High');return choice;}
 export function lampStepBudget(args){const values=args.filter(a=>a.startsWith('--test-step-budget-ms='));assert(values.length<=1,'one explicit scripted batch budget');const value=values.length?Number(values[0].split('=')[1]):null;assert(value===null||Number.isInteger(value)&&value>=25&&value<=250,'scripted batch budget25..250ms');return value===null?[]:['--test-step-budget-ms',String(value)];}
 export function lampWeatherKinds(args){const values=args.filter(a=>a.startsWith('--weather-only='));assert(values.length<=1,'one existing weather branch');const kind=values[0]?.split('=')[1];assert(kind===undefined||kind==='rain'||kind==='snow');return kind?[kind]:['rain','snow'];}
@@ -130,7 +143,7 @@ export async function main(args=process.argv.slice(2)){
  const valid=s=>{try{validateLampState(s);}catch(error){rememberRejection(s,error);throw error;}last=s;return s;};
  const call=async c=>{assert(confirmed&&!exited&&Date.now()<deadline,'bounded owned child');return send(c,port);};const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
  const mark=(label,s=last)=>{assert(trace.length<32);trace.push({label,game:s.game,physics:s.physics.lamp_posts,lamps:s.street_lamps,audio:s.audio.crashes,graphics:s.graphics});};
- async function waitFor(test,label){const end=Date.now()+90000;while(Date.now()<end){const s=await call({op:'status'});last=s;if(s.game&&test(s))return valid(s);await sleep(30);}throw Error('bounded real standing readiness: '+label);}
+ async function waitFor(test,label){try{return await waitForLampState(call,valid,test,label,s=>last=s);}catch(error){if(last)rememberRejection(last,error);throw error;}}
  // Genuine Core WalkingWay connectors keep the real trees/bench/parked-car
  // geometry in the approach. The authored footway has a tree beside it.
  let walkLeg=0,walkReceipts=0,walkBytes=0;
