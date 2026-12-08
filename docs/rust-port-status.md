@@ -1,5 +1,27 @@
 # Rust engine port: remaining-stage ledger
 
+## Submitted queue polling, R235 preparation — 8 December
+
+R234's recorded presentation counts exceed its requested 5Hz preview: the
+single neutral phase produces 381 frames, the batched neutral phase 54. These
+are scripted presentation counts over different wall durations, not clean FPS.
+The existing source-people pending gate can self-request more redraw callbacks
+while the current bank is already submitted and awaiting its own Queue ACK.
+
+The working scheduling correction retains nonblocking device polling and the
+8ms wake, and suppresses only that self-redraw for muted scripted runs with a
+test-render limit and current-bank pending2. Pending1/unknown state, observed
+device loss and explicit preparation/event redraws keep the existing path.
+Both about-to-wait and pending redraw gates use the same policy. A controlled
+`--test-queue-redraw` baseline switch and fixed diagnostic counters allow the
+same binary/workload comparison. Four production policy tests pass, including
+all fallback conditions; native feature Clippy with warnings denied passes in
+32.64s. Independent read-only review found no actionable ACK/ownership/recovery
+defect in the two gates. Actual ACK, recovery and throughput evidence is still
+required. No real tick, actor, Source phase or full diagnostic is removed. The
+existing observer also records actual presentation counts and first-byte timing
+separately, without another request or snapshot in a timed loop.
+
 ## Lossless full-reply encoding, R235 preparation — 8 December
 
 The reused offline serialization recipe compares the exact R234 full neutral

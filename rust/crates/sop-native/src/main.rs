@@ -547,6 +547,9 @@ struct Options {
     /// Reproduce a recorded first-start instant in silent scripted runs only.
     #[arg(long, requires_all=["scripted","mute"])]
     test_initial_time_ms: Option<i64>,
+    /// Retain the prior queue self-redraw policy for a controlled scripted A/B.
+    #[arg(long, requires_all=["scripted","mute","test_render_hz"])]
+    test_queue_redraw: bool,
     #[arg(long)]
     mute: bool,
     /// Opt-in native save profile. Diagnostics never touch a user's saves by default.
@@ -1190,6 +1193,7 @@ struct App {
     profiler: Profiler,
     benchmark: Option<benchmark::Benchmark>,
     last_redraw: Option<Instant>,
+    scripted_queue_poll: native_scripted_batch::QueuePolling,
     injected_stall: bool,
 }
 fn valid_controls(input: &Controls) -> bool {
@@ -8975,6 +8979,15 @@ impl App {
         "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
         "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
     }
+    fn source_queue_needs_redraw(&mut self)->bool{
+        // Inspect loss AFTER the nonblocking poll: its callback is a signal,
+        // and a redraw still owns recovery. Only an actually submitted current
+        // bank can wait on its existing callback without submitting a new frame.
+        let poll_only=self.gpu.as_ref().is_some_and(|gpu|native_scripted_batch::queue_poll_only(
+            self.options.scripted,self.options.mute,self.options.test_render_hz.is_some(),
+            gpu.renderer.source_simple_queue_waiting_on_gpu(),gpu.renderer.device_loss().is_lost(),self.options.test_queue_redraw));
+        if self.options.scripted{self.scripted_queue_poll.record(poll_only)}else{true}
+    }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
         // A command may arrive before the next redraw after actual destruction.
         // Retire the observed device before capture/refresh or any upload.
@@ -9015,6 +9028,7 @@ impl App {
                 "surface_fault_drains": self.surface_fault_drains,
             });
             value["test_render_hz"] = serde_json::json!(self.options.test_render_hz);
+            value["scripted_queue_poll"] = serde_json::json!(&self.scripted_queue_poll);
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["first_person_settings"] = self.first_person_status();
@@ -11099,7 +11113,11 @@ impl ApplicationHandler<Event> for App {
                 // Poll BEFORE this pending gate. A skipped draw submits no old
                 // buffer with the latest CPU count; simulation stays unchanged.
                 match self.gpu.as_ref().unwrap().renderer.poll_source_simple_people(){
-                    Ok(true)=>{},Ok(false)=>{window.request_redraw();return;},Err(error)=>{self.fail(event_loop,format!("Source simple Queue: {error:#}"));return;}
+                    Ok(true)=>{},Ok(false)=>{
+                        if self.source_queue_needs_redraw(){window.request_redraw();}
+                        event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));
+                        return;
+                    },Err(error)=>{self.fail(event_loop,format!("Source simple Queue: {error:#}"));return;}
                 }
                 let photo_life_size=self.render_life_size();
                 if !self.manual_quality_pending(){
@@ -11431,7 +11449,7 @@ impl ApplicationHandler<Event> for App {
         // including paused/minimized windows with no further input events.
         if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){
             match gpu.renderer.poll_source_simple_people(){
-                Ok(false)=>{event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));if let Some(window)=&self.window{window.request_redraw();}return;},
+                Ok(false)=>{event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));if self.source_queue_needs_redraw()&&let Some(window)=&self.window{window.request_redraw();}return;},
                 Ok(true)=>{},Err(error)=>{self.fail(event_loop,format!("Source simple Queue poll: {error:#}"));return;}
             }
         }
@@ -11882,6 +11900,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
         last_redraw: None,
+        scripted_queue_poll: Default::default(),
         injected_stall: false,
         options,
         runtime,
@@ -12244,6 +12263,8 @@ mod startup_tests {
         for args in [vec!["sop-native","--scripted","--test-step-budget-ms","250"],vec!["sop-native","--mute","--test-step-budget-ms","250"],vec!["sop-native","--scripted","--mute","--test-step-budget-ms","251"]]{assert!(Options::try_parse_from(args).is_err());}
         assert_eq!(Options::try_parse_from(["sop-native","--scripted","--mute","--test-initial-time-ms","1796764525000"]).unwrap().test_initial_time_ms,Some(1796764525000));
         for args in [vec!["sop-native","--scripted","--test-initial-time-ms","1796764525000"],vec!["sop-native","--mute","--test-initial-time-ms","1796764525000"]]{assert!(Options::try_parse_from(args).is_err());}
+        assert!(Options::try_parse_from(["sop-native","--scripted","--mute","--test-render-hz","5","--test-queue-redraw"]).unwrap().test_queue_redraw);
+        for args in [vec!["sop-native","--test-queue-redraw"],vec!["sop-native","--scripted","--mute","--test-queue-redraw"]]{assert!(Options::try_parse_from(args).is_err());}
     }
     #[test]
     fn source_default_uses_r2_before_planning_and_preserves_explicit_qualification(){

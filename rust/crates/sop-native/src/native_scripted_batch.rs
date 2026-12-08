@@ -7,6 +7,22 @@ pub struct StatusTiming {
     pub refresh: Option<Duration>,
     pub projection: Option<Duration>,
 }
+#[derive(Default,serde::Serialize)]
+pub struct QueuePolling {
+    pub attempts: u64,
+    pub redraws: u64,
+    pub poll_only: u64,
+}
+impl QueuePolling {
+    pub fn record(&mut self,poll_only:bool)->bool{
+        self.attempts=self.attempts.saturating_add(1);
+        if poll_only{self.poll_only=self.poll_only.saturating_add(1);}else{self.redraws=self.redraws.saturating_add(1);}
+        !poll_only
+    }
+}
+pub fn queue_poll_only(scripted:bool,mute:bool,limited:bool,submitted:bool,lost:bool,baseline_redraw:bool)->bool{
+    scripted&&mute&&limited&&submitted&&!lost&&!baseline_redraw
+}
 // An explicit count1 requests the existing structured receipt without opting
 // into multiple steps, a silent renderer mode, or a larger event-turn budget.
 pub fn structured(explicit_count:bool,count:u16,render_limit:bool,pad:bool)->bool{
@@ -27,6 +43,16 @@ pub fn presentation_settled(started:bool,lifecycle_pending:bool,required_missing
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn submitted_queue_poll_keeps_unsubmitted_recovery_and_baseline_redraw(){
+        assert!(queue_poll_only(true,true,true,true,false,false));
+        for facts in [(false,true,true,true,false,false),(true,false,true,true,false,false),(true,true,false,true,false,false),(true,true,true,false,false,false),(true,true,true,true,true,false),(true,true,true,true,false,true)]{
+            assert!(!queue_poll_only(facts.0,facts.1,facts.2,facts.3,facts.4,facts.5));
+        }
+        let mut counters=QueuePolling::default();
+        assert!(!counters.record(true));assert!(counters.record(false));
+        assert_eq!((counters.attempts,counters.poll_only,counters.redraws),(2,1,1));
+    }
     #[test]
     fn explicit_one_receipt_preserves_legacy_and_default_unmuted_budget(){
         assert!(structured(true,1,false,false));

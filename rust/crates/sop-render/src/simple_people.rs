@@ -732,6 +732,10 @@ impl Renderer {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn source_simple_queue_ready(&self)->bool{self.simple_people.as_ref().and_then(|b|b.source_queue.as_ref()).is_none_or(|q|q.pending.load(std::sync::atomic::Ordering::Acquire)==0)}
+    /// State2 is established only after this bank's actual Queue submission.
+    /// Its own callback can complete it without submitting another frame.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn source_simple_queue_waiting_on_gpu(&self)->bool{self.simple_people.as_ref().and_then(|b|b.source_queue.as_ref()).is_some_and(|q|q.pending.load(std::sync::atomic::Ordering::Acquire)==2)}
     #[cfg(not(target_arch="wasm32"))]
     pub fn source_simple_residency_bytes(&self)->Option<(usize,usize)>{self.simple_people.as_ref().filter(|b|b.scene.is_some()).map(|b|((b.parts.size()+b.instances.size())as usize,b.instances.size() as usize))}
     #[cfg(not(target_arch="wasm32"))]
