@@ -17,9 +17,9 @@ export function posedReceiverInputs(profile,cameraPath,validator){
  return{raw,seed,direction,proof:{slot:'auto',seed_path:seedPath,bytes:raw.length,sha256:hash(raw),patched_fields:[],source_validator_sha256:validator.sha256,camera_path:cameraPath,camera_bytes:cameraBytes.length,camera_sha256:hash(cameraBytes),direction}};
 }
 
-export function posedReceiverHold(s){
+export function posedReceiverHold(s,allowPreparing=false){
  assert(s.game?.paused&&!s.game.driving&&!s.game.boarding.play,'held ordinary Foot required');
- assert(s.physics?.ready&&s.physics.r2_ready&&s.physics.scene&&!s.physics.scene.fault&&!s.physics.error);
+ assert(s.physics?.scene&&!s.physics.scene.fault&&!s.physics.error);if(!allowPreparing)assert(s.physics.ready&&s.physics.r2_ready);
  assert.equal(s.physics.scene.epoch,s.physics.epoch,'current Scene epoch required');
  const game=structuredClone(s.game);delete game.paused;
  return{game,progress:s.progress,epoch:s.physics.epoch,scene:{epoch:s.physics.scene.epoch,steps:s.physics.scene.steps},
@@ -91,4 +91,36 @@ export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profi
   sunComparison={scope:'Directional shadow resolution only; sun shadows remain enabled, lamp2 unchanged',from:quality.sun_size,to:sunSize,action:sunAction};
  }
  return{scope:'Same paused genuine Source Foot/actors/clock/weather/camera; ordinary SourceCustom lamp3 to2. Visual causal diagnostic only, no automatic stripe verdict or all-shadow acceptance.',seed:inputs.proof,held_sha256:heldHash,scene:held.scene,camera:before.camera,prepare,action,levels:[3,2],simulation_steps_between_views:0,sun_size:quality.sun_size,sun_comparison:sunComparison,sun_disabled:false,visual_review_required:true};
+}
+
+// Same-view recovery of already accepted close walls, not an overhead-to-street
+// LOD transition. Only actual paid/current shade and wall publications qualify.
+export function facadeRecoveryReady(s,expected=null){
+ const c=s.close_facades,f=s.foot_shade;
+ assert(!s.physics?.error&&!s.physics?.scene?.fault&&!f?.gpu_error&&!f?.cpu?.errors?.length,'facade/shade recovery owner fault');
+ if(!s.physics?.ready||!s.physics.r2_ready||!s.physics.r2?.active||s.physics.r2.pending_contacts||!['third','eye'].includes(s.game?.view)||!c||!s.window_material?.ready||!f?.ready||c.pending_jobs||c.shade_waiting||f.cpu?.pending_jobs)return false;
+ const street=s.settings?.graphics?.source_inputs?.street;if(!street||c.selection_quality?.reach!==street.wall_reach||c.selection_quality?.walls!==street.walls||JSON.stringify(c.selection_quality)!==JSON.stringify(c.requested_quality)||!(c.metadata_bytes>=c.metadata_quote))return false;
+ const visible=c.rows.filter(r=>r.visible);if(!visible.length||visible.length!==c.visible_walls)return false;
+ if(visible.some(r=>!r.current_owner||!r.complete||!(r.cpu_bytes>0)||r.error))return false;
+ if(visible.some(r=>!f.cpu.tiles.some(t=>JSON.stringify(t.ticket)===JSON.stringify(r.ticket)&&t.ready&&t.uploaded&&!t.error)))return false;
+ const rows=visible.map(r=>({ticket:r.ticket,wall:r.wall,complete:r.complete,cpu_bytes:r.cpu_bytes}));
+ if(expected&&!expected.every(old=>rows.some(row=>JSON.stringify(row)===JSON.stringify(old))))return false;
+ return rows;
+}
+export async function checkFacadeRecovery({call,step,waitFor,capture,inputs}){
+ let s=await call({op:'view',view:'third'});s=await step({},12);
+ const d=inputs.direction,heading=Math.atan2(-d[2],d[0]),yaw=Math.atan2(Math.sin(heading-s.game.walker.h),Math.cos(heading-s.game.walker.h));
+ await call({op:'orbit',yaw,pitch:Math.atan2(d[1],Math.hypot(d[0],d[2]))});await step({},60);
+ s=await waitFor(q=>q.physics?.ready&&q.physics.r2_ready&&q.street_lamps?.frame_input_ready,'actual current Third setup before pause');
+ s=await call({op:'pause',value:true});const held=posedReceiverHold(s),camera=s.camera;
+ const check=q=>{assert.equal(q.game.view,'third');assert.deepEqual(posedReceiverHold(q,true),held,'same-view recovery changed paused Source state');assert.deepEqual(q.camera,camera,'same-view recovery moved camera');return q;};
+ s=await waitFor(q=>{check(q);return facadeRecoveryReady(q);},'complete current Third close walls and paid contact shade');
+ const selected=facadeRecoveryReady(s);assert(selected);const before=await capture('facade-current-third',2);check(await call({op:'status'}));
+ const generation=s.graphics.generation;await call({op:'gpu_destroy'});
+ s=await waitFor(q=>{check(q);return q.graphics.ready&&!q.graphics.initializing&&q.graphics.generation===generation+1&&facadeRecoveryReady(q,selected);},'same Third close-wall/shade publication after GPU recovery');
+ const after=await capture('facade-recreated-third',2);check(await call({op:'status'}));
+ assert.deepEqual(after.camera,before.camera);assert.equal(after.capture_samples,before.capture_samples);assert.deepEqual(after.settings.graphics.resolution.current_credit,before.settings.graphics.resolution.current_credit);
+ assert(facadeRecoveryReady(before,selected)&&facadeRecoveryReady(after,selected),'actual captured close wall/shade owners differ');
+ for(const field of ['world_shell_draws','world_masonry_draws','world_paint_draws','world_shop_sign_draws'])if(before.capture_draw[field]>0)assert(after.capture_draw[field]>0,'recovered facade family draw absent: '+field);
+ return{scope:'Same paused Third/Source state/camera/current paid close-wall selection and shade before/after real GPU destruction; overhead-to-street LOD excluded',seed:inputs.proof,selected,current_epoch:s.physics.epoch,current_scene_steps:s.physics.scene.steps,device_generations:[generation,s.graphics.generation],simulation_steps_between_views:0,visual_review_required:true,whole_scene_appearance_qualified:false};
 }
