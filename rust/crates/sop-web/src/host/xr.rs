@@ -87,7 +87,7 @@ impl WebGame {
             source.reset_render();
             source.begin_actor_recovery()?;
         }
-        let cold=crate::gpu::Cold::new(self.source.is_some(),self.image_quality,self.source.as_ref().map(|s|&s.cache),self.shadow_quality,true)?;
+        let cold=crate::gpu::Cold::new(self.source.is_some(),self.image_quality,self.source.as_ref().map(|s|&s.cache),self.source.as_ref().map_or(sop_render::shadow_quality::Resources{quality:self.shadow_quality,inputs:sop_render::shadow_quality::Inputs::Absent},|s|s.shadow_resources(self.shadow_quality)),true)?;
         let mut gpu=crate::gpu::BrowserGpu::prepare_world(canvas,&self.mvp,"webgl2",cold,false,None,None).await?;
         if self.source.is_some(){crate::minimap::check_renderer(&gpu.renderer)?;}
         if let Some(source)=self.source.as_mut(){source.actors_ready(&gpu.renderer)?;source.restore_pages(&mut gpu.renderer).await?;}

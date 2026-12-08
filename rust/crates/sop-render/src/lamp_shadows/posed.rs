@@ -52,7 +52,7 @@ impl Maps {
     pub(crate) fn replace_texture(&mut self,texture:wgpu::Texture)->wgpu::Texture{*self.last.lock().unwrap()=None;self.passes.store(0,std::sync::atomic::Ordering::Relaxed);std::mem::replace(&mut self.texture,texture)}
     pub fn new(r: &Renderer) -> Result<Self> {
         let available=Self::capable(r);
-        let texture=Self::prepare_texture(r,r.shadow_quality().lamp_level>=3)?;
+        let texture=Self::prepare_texture(r,r.shadow_resources().close())?;
         // Separate80B buffers obey every backend's uniform offset alignment.
         let cameras = std::array::from_fn(|_| {
             r.device.create_buffer(&wgpu::BufferDescriptor {

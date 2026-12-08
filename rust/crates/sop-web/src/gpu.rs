@@ -3,13 +3,13 @@ use anyhow::{Context, Result, bail, ensure};
 use sop_app::mvp::Mvp;
 use sop_render::{Renderer, capabilities::Profile};
 pub(super) struct Cold {
-    streamed:bool,quality:sop_render::texture_resolution::ImageQuality,shadow:sop_render::shadow_quality::Quality,recipe_cpu:Option<sop_world::streaming::TemporaryCpu>,rows:Option<sop_render::texture_resolution::Rows>,
+    streamed:bool,quality:sop_render::texture_resolution::ImageQuality,shadow:sop_render::shadow_quality::Resources,recipe_cpu:Option<sop_world::streaming::TemporaryCpu>,rows:Option<sop_render::texture_resolution::Rows>,
 }
 impl Cold{
-    pub fn new(streamed:bool,quality:sop_render::texture_resolution::ImageQuality,cache:Option<&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,shadow:sop_render::shadow_quality::Quality,gl:bool)->Result<Self>{
+    pub fn new(streamed:bool,quality:sop_render::texture_resolution::ImageQuality,cache:Option<&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>>,shadow:sop_render::shadow_quality::Resources,gl:bool)->Result<Self>{
         ensure!(streamed==cache.is_some(),"actual Source image/Cache cold owner");
         ensure!(cache.is_some()||!quality.half(),"Half images require the existing Source Cache");
-        shadow.validate()?;
+        shadow.quality.validate()?;
         let recipe_cpu=cache.map(|cache|cache.reserve_temporary_cpu(sop_render::antialiasing::COLD_RECIPE_CPU_BYTES
             +if gl{sop_render::shadow_quality::PORTABLE_BINDING_CPU_BYTES}else{0}).context("Source retained pipeline recipe/alias metadata CPU credit")).transpose()?;
         let rows=if quality.half(){Some(sop_render::texture_resolution::Rows::reserve(cache.context("same Source image row Cache")?)?)}else{None};
@@ -48,13 +48,13 @@ impl BrowserGpu {
         let instance = wgpu::Instance::new(descriptor);
         let surface = instance.create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))?;
         let mut renderer=if materials{
-            Renderer::new_with_shadow_quality(&instance,Some(&surface),&sop_world::Mesh::default(),if owned.is_some(){Profile::PortableSourceRoad}else{Profile::PortableSource},shadow).await?
+            Renderer::new_with_shadow_quality(&instance,Some(&surface),&sop_world::Mesh::default(),if owned.is_some(){Profile::PortableSourceRoad}else{Profile::PortableSource},shadow.quality).await?
         }else{
             Renderer::new(&instance,Some(&surface),&sop_world::Mesh::default(),Profile::Portable).await?
         };
         // Same Native cold point: before the first eligible image upload.
         renderer.configure_image_quality(quality,rows)?;
-        if materials{renderer.configure_shadow_quality(shadow)?;}
+        if materials{renderer.configure_shadow_quality(shadow.quality)?;renderer.configure_shadow_inputs(shadow.inputs)?;}
         // The plain streamed host starts with an empty renderer mesh. Its
         // double-sided and authentic tunnel pipelines precede page readiness;
         // the HDR material path prepares its own complete source pipeline set.

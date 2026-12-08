@@ -216,16 +216,8 @@ struct QueueHold {
 /// static `gpu_bound` assumes `AtmosphereBytes::SOURCE` maps; the atmosphere
 /// part is replaced by the requested sun/lamp map sizes, exactly as
 /// `ReadyAtmosphere::bytes()` counts them once prepared.
-fn material_bound(shadow: sop_render::shadow_quality::Quality) -> Result<usize> {
-    use sop_render::shared_atmosphere::AtmosphereBytes;
-    shadow.validate()?;
-    let source = AtmosphereBytes::SOURCE;
-    let actual = AtmosphereBytes { lamps: shadow.lamp_texture_bytes(), sun_shadows: shadow.sun_texture_bytes() + 4,lamp_close:shadow.close_texture_bytes(), ..source };
-    let bound = sop_render::source_material_assets::Prepared::gpu_bound()
-        .checked_sub(source.total())
-        .and_then(|n| n.checked_add(actual.total()))
-        .context("Source material GPU bound overflow")?;
-    Ok(usize::try_from(bound)?)
+fn material_bound(shadow: sop_render::shadow_quality::Resources) -> Result<usize> {
+    shadow.material_gpu_bytes()
 }
 /// Resize a held same-cache GPU loan with no release/reserve gap: growth is
 /// paid by a fresh candidate first (refusal leaves the loan unchanged),
@@ -322,7 +314,7 @@ pub(crate) struct State {
     /// Material fixed resources for the actual shadow request, HDR target and
     /// relief atlas (+ the atlas upload overlap while preparing).
     material_gpu:Option<TemporaryGpu>,
-    material_shadow:Option<sop_render::shadow_quality::Quality>,
+    material_shadow:Option<sop_render::shadow_quality::Resources>,
     /// The new HDR target while old and new coexist during a resize.
     /// The Source material profile's relief/sky-view atlas (renderer-owned).
     relief_gpu:usize,
@@ -656,7 +648,11 @@ impl State {
         self.cache.reserve_temporary_cpu(sop_render::source_material_assets::GPU_PREPARATION_CPU_BYTES)
             .context("Source detailed GPU preparation CPU credit")
     }
-    pub fn begin_material_gpu(&mut self,target_bytes:usize,shadow:sop_render::shadow_quality::Quality)->Result<TemporaryCpu>{
+    /// Renderer recovery retains the accepted input descriptor independently of Quality.
+    pub fn shadow_resources(&self,quality:sop_render::shadow_quality::Quality)->sop_render::shadow_quality::Resources{
+        sop_render::shadow_quality::Resources{quality,inputs:self.material_shadow.map_or(sop_render::shadow_quality::Inputs::Absent,|r|r.inputs)}
+    }
+    pub fn begin_material_gpu(&mut self,target_bytes:usize,shadow:sop_render::shadow_quality::Resources)->Result<TemporaryCpu>{
         self.begin_material_gpu_deferred(target_bytes,0,shadow)
     }
     /// Material preparation for the renderer's actual shadow request. The
@@ -664,7 +660,7 @@ impl State {
     /// deferred road bodies are not allocated before `admit_actor_gpu`.
     /// prepare_world acknowledged the initial copies; deferred uploads are
     /// paid separately when their actual constructors run.
-    pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize,shadow:sop_render::shadow_quality::Quality)->Result<TemporaryCpu>{
+    pub fn begin_material_gpu_deferred(&mut self,target_bytes:usize,deferred:usize,shadow:sop_render::shadow_quality::Resources)->Result<TemporaryCpu>{
         let current=self.actor_gpu.checked_sub(deferred).context("deferred road GPU exceeds actual actor recipe")?;
         let charge=material_bound(shadow)?.checked_add(usize::try_from(sop_render::source_material_assets::Prepared::upload_overlap_bound())?).and_then(|n|n.checked_add(target_bytes)).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
         self.material_gpu=None;
@@ -802,7 +798,7 @@ impl State {
     /// target resources and their current/candidate/acknowledgement ownership.
     /// Called only after candidate ACK and before exclusive renderer publication.
     /// Both old material and candidate loans remain paid through that boundary.
-    pub fn shadow_publication<'a>(&'a mut self,candidate:&'a mut TemporaryGpu,previous:sop_render::shadow_quality::Quality,wanted:sop_render::shadow_quality::Quality)->Result<sop_world::streaming::GpuTransfer<'a>>{
+    pub fn shadow_publication<'a>(&'a mut self,candidate:&'a mut TemporaryGpu,previous:sop_render::shadow_quality::Resources,wanted:sop_render::shadow_quality::Resources)->Result<sop_world::streaming::GpuTransfer<'a>>{
         ensure!(self.material_shadow==Some(previous),"Source shadow material descriptor changed during preparation");
         let old=material_bound(previous)?.checked_add(self.relief_gpu).context("Source old shadow material invoice")?;
         let next=material_bound(wanted)?.checked_add(self.relief_gpu).context("Source next shadow material invoice")?;
@@ -810,7 +806,7 @@ impl State {
         ensure!(loan.bytes()==old,"Source current shadow/material loan has an unrecognized owner/phase");
         loan.prepare_transfer(candidate,next)
     }
-    pub fn shadow_published(&mut self,q:sop_render::shadow_quality::Quality){self.material_shadow=Some(q);}
+    pub fn shadow_published(&mut self,q:sop_render::shadow_quality::Resources){self.material_shadow=Some(q);}
     pub fn material_ready(&mut self,target_bytes:usize)->Result<()>{
         let shadow=self.material_shadow.context("Source material shadow request absent")?;
         let retained=material_bound(shadow)?.checked_add(target_bytes).and_then(|n|n.checked_add(self.relief_gpu)).context("Source material GPU charge overflow")?;
@@ -823,7 +819,7 @@ impl State {
     pub fn check_atmosphere(&self,renderer:&sop_render::Renderer)->Result<()>{
         let shadow=self.material_shadow.context("Source material shadow request absent")?;
         let [sun,lamp]=renderer.shadow_map_sizes().context("Source atmosphere not prepared")?;
-        ensure!((sun,lamp)==(shadow.sun_size,shadow.lamp_size),"Source atmosphere maps {sun}/{lamp} differ from the paid request {}/{}",shadow.sun_size,shadow.lamp_size);
+        ensure!(renderer.shadow_resources()==shadow&&(sun,lamp)==(shadow.sun_size(),shadow.lamp_size()),"Source atmosphere descriptor/maps differ from paid resources");
         ensure!(renderer.shadow_close_texture_bytes()==Some(shadow.close_texture_bytes()),"Source posed lamp texture differs from the paid request");
         Ok(())
     }
@@ -1659,7 +1655,7 @@ impl State {
         // Bound each macro expansion independently; the snapshot schema and
         // values stay identical. The CPU ledger below is unchanged.
         let resident_tickets=self.cache.residents().map(|r|serde_json::json!({"ticket":r.ticket,"readiness":r.readiness,"required":r.required(),"cpu_bytes":r.cpu_bytes,"gpu_bytes":r.gpu_bytes,"error":r.error})).collect::<Vec<_>>();
-        let mut status=serde_json::json!({"profile":"source_ground_streaming","area":self.index.area,"initial_point":self.initial_point,"precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"active_worker_bytes":self.active_loan,"ground_cold_bytes":TRAFFIC_GROUND_JOB,"weather_ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
+        let mut status=serde_json::json!({"profile":"source_ground_streaming","area":self.index.area,"initial_point":self.initial_point,"precipitation_roofs":self.roofs.status(),"physics":self.physics.as_ref().map(|p|p.status()),"physics_cold_wait":self.cold_wait,"worker_credit_completion_held":self.credit_pending.is_some(),"counts":self.cache.counts(),"cold_bytes":JOB,"active_worker_bytes":self.active_loan,"ground_cold_bytes":TRAFFIC_GROUND_JOB,"weather_ground_cold_bytes":GROUND_JOB,"worker_recipe":format!("{RECIPE:?}"),"material_cold_bytes":material_decode_bytes().ok(),"material_cold_limit_bytes":COLD,"cpu_limit":self.cache.cpu_limit(),"cpu_headroom":self.cache.cpu_headroom(),"shared_cpu_bytes":self._retained.bytes(),"actor_gpu_bytes":self.actor_gpu,"police_pose_capacity":self.police_people_capacity,"actor_queue_bytes":self.actor_queue,"actor_queue_pending":!self.actor_frame_ready(),"actor_gpu_loan":self.actor_loan.as_ref().map_or(0,TemporaryGpu::bytes),"actor_queue_free_gpu":self.actor_queue_free,"materials_requested":self.materials_requested,"material_gpu_charge":self.material_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"shadow_request":self.material_shadow.map(|r|r.quality),"shadow_resources":self.material_shadow,"material_cpu_bytes":self.material.as_ref().map_or(0,|m|m._permit.bytes()),"material_pixels":if !self.materials_requested{"absent"}else if self.material.is_some(){"decoded"}else{"released_after_gpu_ack"}});
         let tail=serde_json::json!({"material_decodes":self.material_decodes,"page_upload_pending":self.upload.is_some(),"page_upload":self.upload.as_ref().map(Upload::status),"page_queue_window":QUEUE_WINDOW,"job_preemptions":self.job_preemptions,"upload_preemptions":self.upload_preemptions,"source_job_pending":self.active.is_some(),"holds":self.holds,
             "presentation_gpu_bytes":self.presentation_gpu.as_ref().map_or(0,TemporaryGpu::bytes),"page_queue_held_bytes":self.queue_held(),"standing_gpu_bytes":self.standing_gpu(),"gpu_limit":self.cache.gpu_capacity(),"gpu_page_limit":self.cache.gpu_limit(),"gpu_wait":self.gpu_wait,
             "resident_tickets":resident_tickets,"remaining_native_parity":true});

@@ -18,7 +18,7 @@ pub(crate) struct Maps {
 }
 impl Maps {
     pub fn new(r: &crate::Renderer) -> Result<Self> {
-        let size=r.shadow_quality().lamp_size;
+        let resources=r.shadow_resources();let size=resources.lamp_size();
         let l = r.device.limits();
         let f = r
             .adapter
@@ -52,8 +52,8 @@ impl Maps {
             r.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source High low/high/open/near RGBA16F"),
                 size: wgpu::Extent3d {
-                    width: if i==2{size/4}else{size},
-                    height: if i==2{size/4}else if i==3{size/2}else{size},
+                    width: resources.lamp_extent(i)[0],
+                    height: resources.lamp_extent(i)[1],
                     depth_or_array_layers: 1,
                 },
                 mip_level_count: 1,

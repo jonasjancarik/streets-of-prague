@@ -43,6 +43,7 @@ impl OwnedPublication<'_>{
 impl OwnedCandidate {pub fn target(&self)->&ReadySourceTarget{self.attachments.target()}pub fn retained_auxiliary_gpu_bytes(&self)->Result<usize>{self.attachments.retained_auxiliary_gpu_bytes()}}
 impl Renderer {
     pub fn owned_quality_invoice(&self,q:manual_quality::Request)->Result<OwnedInvoice>{
+        ensure!(self.shadow_resources().inputs==shadow_quality::Inputs::Active,"Native owned Quality requires active shadow inputs");
         ensure!(q.filtering==self.texture_filtering(),"Auto preserves installed Source anisotropy");
         let quality=self.manual_quality_invoice(q)?;
         let mut count=0usize;self.visit(&mut |p|{if p.is_world(){count+=1;}});

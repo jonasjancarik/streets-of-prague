@@ -1628,6 +1628,7 @@ impl Renderer {
         packet.validate_profile(source.profile)?;
         if let Some(atmospheric) = packet.atmospheric() {
             atmospheric.view.check_camera(&camera, target.extent)?;
+            self.shadow_resources().inputs.check(packet.sun_shadows.is_some(),packet.street_lamps.is_some())?;
             if let Some(shadow)=packet.sun_shadows {shadow.check(&camera)?;}
             if let Some(lamp)=packet.street_lamps&&lamp.uniform.shadow[0]>0.5{self.check_street_lamp_shadows(lamp.uniform.shadow[0])?;}
         }

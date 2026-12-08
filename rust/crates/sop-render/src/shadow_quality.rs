@@ -64,6 +64,8 @@ pub(crate) const MAX_SOURCE_BYTES:usize=soft::MAX_SOURCE_BYTES;
 pub const PORTABLE_BINDING_CPU_BYTES:usize=portable::RETAINED_CPU_BYTES;
 mod soft;
 pub(crate) mod portable;
+mod resources;
+pub use resources::{Inputs,Resources};
 mod maps;
 mod filter;
 pub use maps::{Prepared as PreparedShadowMaps,Publication as ShadowPublication,unacknowledged};
@@ -87,6 +89,12 @@ impl crate::Renderer {
         self.shadow_quality = quality;
         Ok(())
     }
+    /// Cold-only declaration. Live changes use the same paid map transaction.
+    pub fn configure_shadow_inputs(&mut self,inputs:Inputs)->Result<()>{
+        ensure!(self.shared_atmosphere.is_none()&&self.source_scene.is_none(),"shadow inputs must be selected before Source preparation");
+        self.shadow_inputs=inputs;Ok(())
+    }
+    pub fn shadow_resources(&self)->Resources{Resources{quality:self.shadow_quality,inputs:self.shadow_inputs}}
     pub fn shadow_quality(&self) -> Quality {
         self.shadow_quality
     }

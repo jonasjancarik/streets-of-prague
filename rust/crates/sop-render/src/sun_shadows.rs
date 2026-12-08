@@ -72,7 +72,7 @@ pub(crate) struct Maps {
 impl Maps {
     pub fn new(r:&crate::Renderer)->Result<Self>{
         let quality=r.shadow_quality();quality.validate()?;
-        let size=quality.sun_size.min(r.device.limits().max_texture_dimension_2d);
+        let size=r.shadow_resources().sun_size();
         let f=r.adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float);
         ensure!(r.device.limits().max_texture_dimension_2d>=size&&f.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING),"Source directional sampled depth unavailable");
         let uniform=r.device.create_buffer_init(&wgpu::util::BufferInitDescriptor{label:Some("Source sun/moon matrix and disabled fallback80"),contents:bytemuck::bytes_of(&Uniform::zeroed()),usage:wgpu::BufferUsages::UNIFORM|wgpu::BufferUsages::COPY_DST});

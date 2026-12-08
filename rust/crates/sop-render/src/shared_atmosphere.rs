@@ -341,7 +341,7 @@ pub struct ReadyAtmosphere {
 impl ReadyAtmosphere {
     pub fn bytes(&self) -> AtmosphereBytes {
         AtmosphereBytes { lamp_close:u64::from(self.lamps.close.texture.width())*u64::from(self.lamps.close.texture.height())*4,sun_shadows:self.sun_shadows.size as u64*self.sun_shadows.size as u64*4+4,
-            lamps:crate::shadow_quality::lamp_texture_bytes(self.lamps.size),bank:u64::from(self._textures[0].width())*u64::from(self._textures[0].height())*4,..AtmosphereBytes::SOURCE }
+            lamps:self.lamps.textures.iter().map(|t|u64::from(t.width())*u64::from(t.height())*8).sum(),bank:u64::from(self._textures[0].width())*u64::from(self._textures[0].height())*4,..AtmosphereBytes::SOURCE }
     }
     pub fn preparation_upload_bytes(&self) -> u64 {
         self.bytes().total()
@@ -484,6 +484,9 @@ impl Renderer {
             .as_ref()
             .context("source lighting not installed")?;
         ready.check(&self.lighting_owner, light.atmosphere_resources().3)?;
+        let resources=self.shadow_resources();
+        ensure!(ready.sun_shadows.size==resources.sun_size()&&ready.lamps.size==resources.lamp_size()
+            &&ready.bytes().lamps==resources.lamp_texture_bytes()&&ready.bytes().lamp_close==resources.close_texture_bytes(),"prepared atmosphere shadow descriptor changed before install");
         self.native_stone = None;
         self.native_display = None;
         self.native_windows = None;

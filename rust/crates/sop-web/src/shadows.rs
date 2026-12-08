@@ -32,12 +32,12 @@ impl Credit {
     pub(crate) fn reserve(
         source: &crate::source::State,
         r: &sop_render::Renderer,
-        q: Quality,
+        q: sop_render::shadow_quality::Resources,
     ) -> Result<Self> {
-        let bytes = r.shadow_replacement_bytes(q)?;
+        let bytes = r.shadow_resource_replacement_bytes(q)?;
         let cpu = source
             .cache
-            .reserve_temporary_cpu(r.shadow_replacement_cpu_bytes(q)?)
+            .reserve_temporary_cpu(r.shadow_replacement_cpu_bytes(q.quality)?)
             .context("Source complete shadow pipeline/map candidate CPU credit")?;
         let gpu = source
             .cache

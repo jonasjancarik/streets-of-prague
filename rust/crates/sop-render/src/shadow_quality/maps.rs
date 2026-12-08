@@ -1,5 +1,5 @@
 //! Same-device compatible resource transaction. No model/pipeline recreation.
-use super::Quality;
+use super::{Quality,Resources,Inputs};
 use crate::{Renderer, shared_atmosphere::shadow_bind};
 use anyhow::{Context, Result, ensure};
 use std::{sync::Arc, time::Duration};
@@ -23,6 +23,8 @@ pub struct Prepared {
     atmosphere: Arc<()>,
     previous: Quality,
     wanted: Quality,
+    previous_inputs:Inputs,
+    wanted_inputs:Inputs,
     sun: Option<wgpu::Texture>,
     lamps: Option<[wgpu::Texture; 4]>,
     close:Option<wgpu::Texture>,
@@ -82,6 +84,7 @@ impl Publication<'_> {
             .store(false, std::sync::atomic::Ordering::Relaxed);
         a.lamps.size = a.lamps.textures[0].width();
         r.shadow_quality = ready.wanted;
+        r.shadow_inputs = ready.wanted_inputs;
         retired
     }
 }
@@ -101,7 +104,11 @@ impl Renderer {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn retain_owned_shadow_maps(&mut self,ready:Prepared)->Retired{Publication{renderer:self,ready}.retaining()}
-    pub fn shadow_replacement_bytes(&self, q: Quality) -> Result<u64> {
+    pub fn shadow_replacement_bytes(&self,q:Quality)->Result<u64>{
+        self.shadow_resource_replacement_bytes(Resources{quality:q,inputs:self.shadow_inputs})
+    }
+    pub fn shadow_resource_replacement_bytes(&self,resources:Resources)->Result<u64>{
+        let q=resources.quality;
         q.validate()?;
         super::filter::resource_quote(self,q.soft)?;
         ensure!(q.sun_size<=self.device.limits().max_texture_dimension_2d&&q.lamp_size<=self.device.limits().max_texture_dimension_2d&&(q.lamp_level<3||6144<=self.device.limits().max_texture_dimension_2d),"requested Source shadow size exceeds the accepted device; current kept");
@@ -110,22 +117,15 @@ impl Renderer {
             .as_ref()
             .context("Source atmosphere owner unavailable")?;
         ensure!(
-            q.lamp_level < 3 || a.lamps.close.available,
+            !resources.close() || a.lamps.close.available,
             "Source posed lamp maps unavailable"
         );
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
-        let size = q.sun_size;
-        Ok(if size != a.sun_shadows.size {
-            u64::from(size).pow(2) * 4
-        } else {
-            0
-        } + if q.lamp_size != a.lamps.size {
-            super::lamp_texture_bytes(q.lamp_size)
-        } else {
-            0
-        }+if a.lamps.close.allocated()!=(q.lamp_level>=3){q.close_texture_bytes()}else{0})
+        ensure!(a.sun_shadows.size==self.shadow_resources().sun_size()&&a.lamps.size==self.shadow_resources().lamp_size(),"shadow resources differ from actual installed maps");
+        Ok(self.shadow_resources().replacement_bytes(resources))
     }
+
     /// Caller must own the same-cache old+candidate GPU credit before this method.
     pub fn shadow_replacement_cpu_bytes(&self,q:Quality)->Result<usize>{
         q.validate()?;
@@ -140,7 +140,7 @@ impl Renderer {
         Ok(bytes)
     }
     pub async fn prepare_shadow_maps<T>(&self, q: Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu) -> Result<Prepared> {
-        self.prepare_shadow_maps_with_filter(q,cache,cpu,true).await
+        self.prepare_shadow_maps_with_filter(Resources{quality:q,inputs:self.shadow_inputs},cache,cpu,true).await
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn quality_shadow_maps_cpu_bytes(&self,q:Quality)->Result<usize>{
@@ -148,21 +148,29 @@ impl Renderer {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) async fn prepare_quality_shadow_maps<T>(&self,q:Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu)->Result<Prepared>{
-        self.prepare_shadow_maps_with_filter(q,cache,cpu,false).await
+        self.prepare_shadow_maps_with_filter(Resources{quality:q,inputs:self.shadow_inputs},cache,cpu,false).await
     }
-    async fn prepare_shadow_maps_with_filter<T>(&self,q:Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu,with_filter:bool)->Result<Prepared>{
+    /// First active input uses this same transaction. Both loans must already
+    /// belong to this Cache; uncertainty retains them until device retirement.
+    pub async fn prepare_shadow_resources<T>(&self,resources:Resources,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu,gpu:&sop_world::streaming::TemporaryGpu)->Result<Prepared>{
+        self.shadow_resource_replacement_bytes(resources)?;
+        resources.check_gpu_credit(self.shadow_resources(),cache,gpu)?;
+        self.prepare_shadow_maps_with_filter(resources,cache,cpu,true).await
+    }
+    async fn prepare_shadow_maps_with_filter<T>(&self,resources:Resources,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu,with_filter:bool)->Result<Prepared>{
         // Direct map/filter edits still require the real capture fence BEFORE
         // allocating maps. Whole Quality owns a paid request and checks the
         // same fence before its all-family AA preparation/publication.
+        let q=resources.quality;
         if with_filter {super::filter::quote(self,q.soft)?;}
         let bytes=self.shadow_replacement_cpu_bytes(q)?-if with_filter{0}else{super::filter::resource_quote(self,q.soft)?};
         ensure!(cache.owns_temporary_cpu(cpu)&&cpu.bytes()>=bytes,"same-cache complete shadow candidate CPU quote");
-        let allocated_bytes = self.shadow_replacement_bytes(q)?;
+        let allocated_bytes = self.shadow_resource_replacement_bytes(resources)?;
         let a = self.shared_atmosphere.as_ref().unwrap();
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let filter=if with_filter{super::filter::Candidate::prepare(self,q.soft)}else{Ok(None)};
-        let RawMaps{sun,lamps,close:close_texture,..}=RawMaps::new(&self.device,self.shadow_quality,q,a.lamps.close.allocated(),a.lamps.close.available)?;
+        let RawMaps{sun,lamps,close:close_texture,..}=RawMaps::for_resources(&self.device,self.shadow_resources(),resources,a.lamps.close.allocated(),a.lamps.close.available)?;
         let binds=self.bind_map_views(&sun,&lamps,&close_texture);
         let mut encoder = self.device.create_command_encoder(&Default::default());
         clear_maps(&mut encoder,&sun,&lamps,&close_texture);
@@ -192,6 +200,8 @@ impl Renderer {
             atmosphere: a.token.clone(),
             previous: self.shadow_quality,
             wanted: q,
+            previous_inputs:self.shadow_inputs,
+            wanted_inputs:resources.inputs,
             sun,
             lamps,
             close:close_texture,
@@ -217,7 +227,7 @@ impl Renderer {
                     .shared_atmosphere
                     .as_ref()
                     .is_some_and(|a| Arc::ptr_eq(&a.token, &ready.atmosphere))
-                && ready.previous == self.shadow_quality,
+                && ready.previous == self.shadow_quality && ready.previous_inputs==self.shadow_inputs,
             "Source shadow candidate owner/filter retired"
         );
         if let Some(filter)=&ready.filter{filter.check(self)?;}
@@ -248,10 +258,14 @@ impl RawMaps {
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn clear(&self,encoder:&mut wgpu::CommandEncoder){clear_maps(encoder,&self.sun,&self.lamps,&self.close);}
 
+    #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn new(device:&wgpu::Device,previous:Quality,q:Quality,close_allocated:bool,close_available:bool)->Result<Self>{
-        q.validate()?;
-        let size=q.sun_size;
-        let sun = (size != previous.sun_size).then(|| {
+        Self::for_resources(device,Resources::active(previous),Resources::active(q),close_allocated,close_available)
+    }
+    fn for_resources(device:&wgpu::Device,previous:Resources,wanted:Resources,close_allocated:bool,close_available:bool)->Result<Self>{
+        let q=wanted.quality;q.validate()?;
+        let size=wanted.sun_size();
+        let sun = (size != previous.sun_size()).then(|| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source staged directional map"),
                 size: wgpu::Extent3d {
@@ -268,19 +282,13 @@ impl RawMaps {
                 view_formats: &[],
             })
         });
-        let lamps = (q.lamp_size != previous.lamp_size).then(|| {
+        let lamps = (wanted.lamp_size() != previous.lamp_size()).then(|| {
             std::array::from_fn(|i| {
                 device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("Source staged low/high/open/near maps"),
                     size: wgpu::Extent3d {
-                        width: if i == 2 { q.lamp_size / 4 } else { q.lamp_size },
-                        height: if i == 2 {
-                            q.lamp_size / 4
-                        } else if i == 3 {
-                            q.lamp_size / 2
-                        } else {
-                            q.lamp_size
-                        },
+                        width: wanted.lamp_extent(i)[0],
+                        height: wanted.lamp_extent(i)[1],
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
@@ -293,8 +301,8 @@ impl RawMaps {
                 })
             })
         });
-        let close_texture=if close_allocated!=(q.lamp_level>=3){Some(crate::source_scene::lamp_posed::Maps::prepare_texture_device(device,q.lamp_level>=3,close_available)?)}else{None};
-        Ok(Self{#[cfg(not(target_arch="wasm32"))]previous,#[cfg(not(target_arch="wasm32"))]wanted:q,sun,lamps,close:close_texture})
+        let close_texture=if close_allocated!=wanted.close(){Some(crate::source_scene::lamp_posed::Maps::prepare_texture_device(device,wanted.close(),close_available)?)}else{None};
+        Ok(Self{#[cfg(not(target_arch="wasm32"))]previous:previous.quality,#[cfg(not(target_arch="wasm32"))]wanted:q,sun,lamps,close:close_texture})
     }
 }
 
@@ -386,6 +394,6 @@ impl Renderer {
         let a=self.shared_atmosphere.as_ref().context("current Source atmosphere absent")?;
         let b=self.bind_map_views(&raw.sun,&raw.lamps,&raw.close)?;
         let allocated_bytes=raw.allocated_bytes();
-        Ok(Prepared{owner:self.lighting_owner.clone(),atmosphere:a.token.clone(),previous:raw.previous,wanted:raw.wanted,sun:raw.sun,lamps:raw.lamps,close:raw.close,bind:b.bind,shadow_bind:b.shadow_bind,tram_bind:b.tram_bind,probe_bind:b.probe_bind,filter:None,allocated_bytes})
+        Ok(Prepared{owner:self.lighting_owner.clone(),atmosphere:a.token.clone(),previous:raw.previous,wanted:raw.wanted,previous_inputs:self.shadow_inputs,wanted_inputs:self.shadow_inputs,sun:raw.sun,lamps:raw.lamps,close:raw.close,bind:b.bind,shadow_bind:b.shadow_bind,tram_bind:b.tram_bind,probe_bind:b.probe_bind,filter:None,allocated_bytes})
     }
 }
