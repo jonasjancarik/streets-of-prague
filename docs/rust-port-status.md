@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R195 authenticated continuation progress
+
+Integrated513b5427d batches complete stripe admission, shared passenger ports,
+Native held-source publication and browser required-support credit. Final Native
+57.236/noPhysics30.714s pass; sharedWasm52.675s and finalWeb11.813s are reused
+across independent changes. Existing positive Native metadata131.782s is reused,
+not repeated; build only one Native correctness/Wasm production pair.
+
+R194 live High drive/allthree cab views/GPUrecovery/SourceSave pass their bounded
+checks; diagnostic Scene3 stops at11steps (435.081s attempt). Police continuation
+needs fresh68_52, but blanket semantic-retirement hold prevented that source.
+Only an exact Main continuation/currentR2stamp can now publish a brand-new current
+required source. Old collider replacement/retirement stays held; ordinary staging,
+map/World/digest/capacity and one-body authority remain. Actual parked/pendingScene
+proof1PASS2.77s preserves old body handles/tickets/contacts then performs realACK.
+Private ineligible uploads use existing cancel/QueueACK path to free the sole
+required-work lane; actual Cache cancellation proof passes1/.00s, old page/image
+and ACK loan stay paid. No stamp is invented at cold zero-step startup.
+
+R194 F11 total403833084B already INCLUDED current240276484 plus candidate163556600;
+earlier Main wording added candidate twice. Actual capacity389237292 leaves a
+14595792B deficit. Upload now budgets aligned2MiB stripes and actual16B mip uniform,
+retaining uncertain Step/SubmissionIndex untilACK before new writes. Full rows,
+mips, images and cumulative work remain. SixCPUcases1/.11s plus Native35.755/
+noPhysics14.652/Wasm21.179s pass; candidate98544900 fits live bills50415908B spare.
+
+Browser R194 recovery/allthree genuine176 views pass, then required176MiB support
+job lacks1514401B at a held Population tail (221.069s attempt). The private exact
+Population/map/key/Scene+Motion stamp now lends ONLY unused shape slack to immutable
+SupportWorld work. Every Scene mutation stays locked and full credit restores
+BEFORE World publication. Actual6donors/realpendingScene CPU1PASS2.38s includes
+cancel/foreign/refusal/realACK; World+Arc4897147B plus conservative64KiB header
+fits unborrowed183034975B. Wasm46.482/final11.813s pass; stopped guard unchanged.
+
+Shared tram passenger finish ports retain actual CoreService/Ride/PID, tickets46,
+stop RNG/Inspector/hold/alight order and Native wrappers. One actual37/442/line9
+Core policy case passes1/.03s, App32.474/Native72.862/Wasm17.235s pass. It starts
+already aboard for policy; full browser boarding/GL2/runtime remains required.
+All R194 failed receipts remain unchanged; full reset/menu/fresh/176/owned-load
+gates and remaining native/browser/platform features stay open.
+
 ## R194 admission fixes and shared tram catalogue
 
 Integrated5b959063b includes the complete next compatible batch. R193 freezes

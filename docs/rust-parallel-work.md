@@ -515,6 +515,14 @@ affected local checks before handoff; avoid a new branch/worktree/target per tas
 
 ## Previous critical path, R145
 
+## Current integrated batch, R195
+
+Four compatible end-to-end slices integrated; Main builds one production pair
+using affected declarations and positive CPU proofs. World owner covers stamped
+new-source continuation and queued physical-body residency observer contract;
+gameplay owner covers held Population credit/176/shared tram follow-on; quality
+owner covers actual stripe/Queue admission and F11. Device runs remain serialized.
+
 ## Current integrated batch, R194
 
 All four complete admission/catalogue slices are integrated. Main checks the two
