@@ -1,5 +1,18 @@
 # Rust engine port: remaining-stage ledger
 
+## R232 recorded-time pairing attempt, 8 December
+
+R232 built in 187.428s and froze as `22cc9435`. Its short single
+`1796765116733-31484` and batched `1796765210201-2912` runs both completed,
+but comparison remains invalid: the actual clocks still differed by 90s and
+the initial actors, controls and final population also differed. The scripted
+input initially applied only to the initial App progress; the actual Source
+startup can construct replacement progress from the live clock. The working
+follow-up passes the same recorded instant through those real constructor paths
+only for explicit muted scripted runs. Normal play and live save timestamps
+continue to use wall time. This follow-up requires build and runtime proof; the
+R232 attempts remain failed comparisons, not evidence of a speedup.
+
 ## R231 short product runs, 8 December
 
 The combined correction built optimized in 181.764s and froze as `393a0ede`.

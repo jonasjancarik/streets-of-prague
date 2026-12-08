@@ -2129,7 +2129,7 @@ impl App {
             game.walker.h=stock.heading().context("startup heading absent")?;
             anyhow::ensure!(stock.ready(stream.index(),&stream.navigation,u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target,&world)?,"Source startup readiness changed");Default::default()
         }else{Default::default()};
-        let progress = if let Some(cold)=&source_cold {cold.progress.clone()}else {let now=self.civil_clock.now()?;sop_app::progress::Progress::new(now.time,f64::from(now.season_day))?};
+        let progress = if let Some(cold)=&source_cold {cold.progress.clone()}else {let now=if let Some(ms)=self.options.test_initial_time_ms {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?};sop_app::progress::Progress::new(now.time,f64::from(now.season_day))?};
         let mut startup_random=source_startup.then_some(source_cold.as_ref().map_or((self.random.draws(),self.random),|c|(c.before,c.random)));
         let trams=if let Some(cold)=&mut source_cold{cold.trams.take()}else if let Some((_,random))=&mut startup_random{self.construct_tram_candidate(self.scene_epoch.checked_add(1).context("tram epoch exhausted")?,&progress.clock,random)?}else{None};
         let starter=if let Some((_,random))=&mut startup_random{
