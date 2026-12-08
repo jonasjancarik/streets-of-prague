@@ -3307,7 +3307,7 @@ impl App {
                     })
                 };
                 Some((|| -> std::result::Result<(), sop_core::network::NetworkError> {
-                    if !self.game.driving && !self.player_air.active() && !self.tram_service.active() {
+                    if native_audio::radio_warm::near_eligible(self.game.driving, self.game.walker.flight.is_some(), self.player_air.active(), self.tram_service.active()) {
                         traffic.frozen_cars_near(foot, 25., &mut |key| {
                             if !near && let Some(car) = current(key) { near = native_audio::radio_warm::near(car, foot); }
                             Ok(())
@@ -3329,7 +3329,7 @@ impl App {
                 // Preserve the single-car MVP's existing actual body query.
                 let car = &self.game.car;
                 let gap = car.interaction_vehicle().gap(foot);
-                near = !self.game.driving && self.game.walker.flight.is_none()
+                near = native_audio::radio_warm::near_eligible(self.game.driving, self.game.walker.flight.is_some(), self.player_air.active(), self.tram_service.active())
                     && car.two_wheel().is_none()
                     && (car.x-foot[0]).hypot(car.y-foot[1]) <= 25. && gap < 20.;
                 near_linger = linger.is_some_and(|owner| owner == key && gap < 30.);
