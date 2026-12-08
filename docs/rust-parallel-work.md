@@ -1,5 +1,20 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R209
+
+1. Main builds Native once for actual complete late lamp publication. Reuse R208
+   Wasm via exact Rust-identical observer-onlyf393 view, accepted manual/local
+   lifecycles and bounded moving-Auto correctness. Serialize night/post recovery,
+   safer real176 and geometry-derived district egress/traversal.
+2. lighting_recovery owns actual complete current-pose light recovery. CPU/physical
+   preparation remains early; GPU static/dynamic composition stays atomic and late.
+3. ground_cold owns ordinary district clearance, current body/lease safety and
+   returned EGL notice collection. Live Auto samples pass; whole city/route and
+   broader timing/cancellation/performance remain distinct gates.
+4. bus_recovery owns actual176 end-to-end from the authored safe approach. A real
+   crash/emergency landing remains failed evidence; its strict destination guard
+   is unchanged. Public-only Claude audit is complete, not an active worker now.
+
 ## Current critical path and owners, R207
 
 1. Main integrates exact retained scratch billing, existing stopped Scene support

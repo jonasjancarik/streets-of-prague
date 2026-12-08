@@ -1,5 +1,51 @@
 # Rust engine port: remaining-stage ledger
 
+## R209 complete light composition; live Auto accepted on R208
+
+R208 samea2bf60e5 passes the scoped moving-Auto run234.170s after sampler-only
+d0d22ea9e. Genuine taken3488:g1 completes381 reverse steps and1424 road-drive
+steps. Two moving samples60 Scene steps apart authenticate completed callbacks,
+same body/epoch/device and accepted Low AA/HDR/current target credit; child exits0.
+A later Low→Lowest event is observed, but both fully authenticated moving samples
+are Low, so async-transition/cancellation/performance qualification remains false.
+Receipt: .codex-attachments/r208-playable-batch/reuse-parked-1/receipt.json;
+actual docs/evidence/rust-rapier-r2-smoke/1796714953266-34788/result.json.
+
+Night/post117.098s proves a real paused-recovery problem: CPU68 light pools vs
+GPU65 static/zero vehicle persists through90s and thousands of model/upload
+frames. Integrated8c0173a5e fixes the actual cause: every Status refresh previously
+reset the GPU bank to static-only. Early refresh retains CPU/physical readiness;
+static GPU upload now joins the existing late actual-body→vehicle→tram→shadows
+composition. No simulation/RNG/new resources. Two production-module CPU cases
+and Native/default/Wasm checks pass; actual recovered draw remains a device gate.
+
+District288.296s now fails promptly on genuine3491:g1 contact, with streaming
+ready. Integrated669a3b2b3 uses the real5.28m turn radius/body and3.566m lane offset
+to require5.181m forward clearance against measured3.851m; the existing strict
+straight reverse gains1.830m first. No actor, collision or progress guard is lost.
+The full bridge/tunnel route remains unqualified.
+
+Browser102.571s reaches a genuine lost-bus emergency alight at halt3 instead of
+selected4, after earlier resource refusals clear. The exact collision pair is
+unproven; Source startup matches actual Original placement. Integrated9cb5a66cb
+starts40m north and walks the authored55.527m pavement approach, leaving Original
+37.81/41.30m clear of both Source bus paths. All population, Original, contact,
+landing and journey guards remain. Clean observer-onlyf39316bab on frozene9ca
+has identical entire Rust tree and only this reviewed script change; reuse R208
+hostedbe649d97 with explicit overlay evidence, without another Wasm build.
+
+Authorized isolated Claude Opus high completed the public-only upstream notice
+audit39.180s without tools/private project input. Integrated31dd7e368 adds the
+authenticated1219B Khronos EGL header/provenance to existing collector/importer;
+13 notice cases and focused extraction/platform imports pass. Frozen legacy
+layouts remain verifiable with their recorded gaps. This is not a full release
+or legal-completeness claim. Source/header hashes and exact receipts are retained.
+
+One R209 Native-only practical build qualifies the actual Native light fix and
+affected gameplay; unchanged R208 Wasm and accepted manual/local lifecycles are
+reused. Device runs remain serialized and correctness-only; all remaining stages,
+browser/platform and complete-scene performance gates remain required.
+
 ## R208 taken parking identity and portable geometry candidate
 
 Integrated2d62cc8a7 fixes confirmed same-Scene parking recreation: taken3488:g1
