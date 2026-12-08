@@ -199,12 +199,14 @@ export function captureRetirementHold(status,frame,expected){
   const id=expected.ownedId;assert(id&&Number.isSafeInteger(id.slot)&&id.generation>0,'same-Scene observed road-car identity absent');
   const hosted=key(status.player_vehicle.id)===key(id),car=hosted?status.game.car:status.player_vehicle.loose_cabins?.find(c=>key(c.id)===key(id))?.car;
   const profile=car&&sourceRoadProfile({...car,variant:car.variant??null});assert(profile&&profile.class===expected.vehicle,'actual retained Source car/lease absent');
-  let motion,body;
-  if(hosted){validateSeated(status,expected.vehicle,expected.sourceName);const owned=r.owned_four_wheel;assert(owned&&key(owned.id)===key(id)&&owned.class===expected.vehicle,'same occupied finite controller absent');body=owned.body_handle;motion=owned.readback?.motion;assert(Math.hypot(car.x-owned.readback.position[0],car.y-owned.readback.position[1])<1e-8,'occupied finite pose differs');assert(!r.proxies.some(v=>v.key?.Car&&key(v.key.Car)===key(id)),'second retained physical authority');}
-  else{const node=r.nearby_four_wheel?.find(n=>key(n.id)===key(id));assert(node,'same returned finite controller absent');roadState(status,node,profile);body=node.body_handle;motion=node.readback;}
+  let motion,body,model;
+  if(hosted){validateSeated(status,expected.vehicle,expected.sourceName);const owned=r.owned_four_wheel;assert(owned&&key(owned.id)===key(id)&&owned.class===expected.vehicle,'same occupied finite controller absent');body=owned.body_handle;motion=owned.readback?.motion;model=owned.readback?.model;assert(Math.hypot(car.x-owned.readback.position[0],car.y-owned.readback.position[1])<1e-8,'occupied finite pose differs');assert(!r.proxies.some(v=>v.key?.Car&&key(v.key.Car)===key(id)),'second retained physical authority');}
+  else{const node=r.nearby_four_wheel?.find(n=>key(n.id)===key(id));assert(node,'same returned finite controller absent');roadState(status,node,profile);body=node.body_handle;motion=node.readback;model=node.readback.model;}
   assert(motion?.owner===p.epoch&&motion.sequence===p.scene.steps&&motion.wheel_count===4&&motion.wheel_contact.length===4&&motion.wheel_contact.every(Boolean),'actual retained road-car wheel support absent');
-  const captured=hosted?fp.r2?.owned_four_wheel:fp.r2?.nearby_four_wheel?.find(n=>key(n.id)===key(id)),cm=hosted?captured?.readback?.motion:captured?.readback;
-  assert(captured&&key(captured.id)===key(id)&&captured.class===expected.vehicle&&captured.body_handle.every((v,i)=>v===body[i])&&cm?.owner===p.epoch&&cm.sequence===p.scene.steps&&cm.model.every((row,i)=>row.every((v,j)=>v===motion.model[i][j]))&&cm.wheel_contact.every(Boolean),'preparing draw has another actual finite body/readback');
+  assert(Array.isArray(model)&&model.length===4&&model.every(row=>row.length===4&&row.every(Number.isFinite)),'actual finite model unavailable');
+  // Owned motion keeps its model beside motion; nearby readback is flat.
+  const captured=hosted?fp.r2?.owned_four_wheel:fp.r2?.nearby_four_wheel?.find(n=>key(n.id)===key(id)),cm=hosted?captured?.readback?.motion:captured?.readback,cmodel=hosted?captured?.readback?.model:cm?.model;
+  assert(captured&&key(captured.id)===key(id)&&captured.class===expected.vehicle&&captured.body_handle.every((v,i)=>v===body[i])&&cm?.owner===p.epoch&&cm.sequence===p.scene.steps&&Array.isArray(cmodel)&&cmodel.length===4&&cmodel.every((row,i)=>row.length===4&&row.every((v,j)=>v===model[i][j]))&&cm.wheel_contact.every(Boolean),'preparing draw has another actual finite body/readback');
   return{reason:'source_parking_retirement_support',epoch:p.epoch,sequence:p.scene.steps,id,view:expected.view};
 }
 export function interactionRetirementHold(s,expected){
