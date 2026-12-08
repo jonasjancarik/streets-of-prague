@@ -205,7 +205,7 @@ impl App {
             stream: self.streaming.as_ref().map(|s|&s.cache),
             navigation: self.streaming.as_ref().map(|s| &s.navigation),
         };
-        let input = self.street_lamps.prepare_with_size(
+        self.street_lamps.prepare_with_size(
             source,
             &env,
             view,
@@ -230,6 +230,14 @@ impl App {
             stream.lamp_posts.error=result.as_ref().err().map(|e|format!("{e:#}"));
             if result.is_err(){stream.lamp_posts.refresh(u64::from(self.scene_epoch),source,&self.physics,&mut gpu.renderer)?;}
         }
+        Ok(())
+    }
+    /// Publish the static base only in the same late composition as its actual
+    /// vehicle/tram tails and caster packet. Early refresh (including Status)
+    /// must not erase the preceding complete GPU kit between real pictures.
+    fn upload_street_lamp_base(&mut self) -> Result<()> {
+        let (Some(source),Some(input),Some(gpu))=(self.street_lamp_source.as_ref(),self.street_lamps.input,self.gpu.as_mut())else{return Ok(());};
+        if self.street_lamps.error.is_some()||!gpu.renderer.street_lamps_ready(){return Ok(());}
         let uploaded=gpu.renderer.update_street_lamps(
             &source.models,
             &self.street_lamps.models,
@@ -333,6 +341,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         let held=held||self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch);
         if held {self.refresh_held_spray_picture()?;return self.refresh_light_fx_picture();}
+        self.upload_street_lamp_base()?;
         self.begin_light_fx_picture()?;
         self.update_vehicle_lights()?;
         self.refresh_spray_picture()?;

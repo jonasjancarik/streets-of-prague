@@ -506,7 +506,9 @@ mod tests {
 
     fn source() -> (Car, Option<Mount>) {
         let raw = std::fs::read(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/cars.glb"),
+            std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").map(std::path::PathBuf::from)
+                .unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public"))
+                .join("cars.glb"),
         )
         .unwrap();
         let source = sop_world::models::traffic::PreparedTrafficBodies::decode(&raw).unwrap();
@@ -628,6 +630,20 @@ mod tests {
             s.glows.is_empty(),
             "actual fitted street optics must not receive duplicate markers"
         );
+        // A paused/recreated device receives the same real fitted-body packet
+        // after its new static base; no simulation is needed to restore the tail.
+        let held_car=serde_json::to_value(&c).unwrap();
+        let held_pools=bytemuck::cast_slice::<Pool,u8>(&s.pools).to_vec();
+        for _ in 0..2 {
+            s.begin_source(2);
+            s.push(body(&c,m,Mode::Driven,true)).unwrap();
+            s.finish(1.,true,65,142).unwrap();
+            assert_eq!(bytemuck::cast_slice::<Pool,u8>(&s.pools),held_pools);
+            assert_eq!(s.pools.len()+65,68,"complete captured static+vehicle pool cohort");
+            for i in 0..s.pools.len(){assert_eq!(s.pool_owner(i).unwrap(),Key::Original);}
+            assert_eq!(cap,(s.bodies.capacity(),s.pools.capacity(),s.glows.capacity()));
+            assert_eq!(serde_json::to_value(&c).unwrap(),held_car);
+        }
         s.begin();
         s.push(body(&c, m, Mode::Driven, true)).unwrap();
         s.finish(0.005, true, 0, 0).unwrap();
