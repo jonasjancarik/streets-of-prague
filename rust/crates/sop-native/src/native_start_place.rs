@@ -179,6 +179,13 @@ impl State {
     pub fn map_up(&self) -> bool {
         self.map != Map::Closed
     }
+    /// Only the genuine held New-game map owns these UI inputs during cold
+    /// preparation. Gameplay/Save and Continue retain the normal restore guard.
+    pub fn owns_map_command(&self,screen:&sop_app::start::Screen,held:bool,paused:bool,active:bool,unpublished:bool,command:&sop_app::mvp::Command)->bool {
+        unpublished&&held&&paused&&active&&self.map==Map::Open&&screen.is_open()
+            &&screen.phase()==sop_app::start::Phase::Choosing&&!screen.resuming()
+            &&matches!(command,sop_app::mvp::Command::Map{..}|sop_app::mvp::Command::MapPointer{..}|sop_app::mvp::Command::Wheel{..})
+    }
     pub fn set_map(&mut self, map: Map) {
         self.map = map;
     }

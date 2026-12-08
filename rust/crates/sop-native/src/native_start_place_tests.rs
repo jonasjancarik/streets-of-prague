@@ -1,6 +1,29 @@
 use super::*;
 use sop_app::start::place::STARTS;
 
+#[test]
+fn held_start_map_commands_stay_on_actual_choosing_new_source_owner(){
+    use sop_app::{mvp::Command,start::{Screen,Open,Saved,Card,Supports,Key,Item,Phase}};
+    use sop_app::persistence::preferences::SourceView;
+    let mut screen=Screen::default();
+    screen.open(Open{lang:Lang::Cs,now:[18,33],today:342.,place:Place::Link,view:SourceView::Third,sound:true,character:None,supports:Supports{time:true,season:true,weather:true,view:true,character:true,place:true}},Saved::Found(Box::new(std::array::from_fn(|_|Card{place:"Malá Strana".into(),info:"Source auto".into()}))));
+    let mut place=State::default();place.launch(Some(0),Some([-4191.7086831193865,2248.0276864637276]));place.set_map(Map::Open);
+    let map:Command=serde_json::from_str(r#"{"op":"map","action":"zoom_in"}"#).unwrap();
+    assert!(screen.resuming());assert!(!place.owns_map_command(&screen,true,true,true,true,&map),"Continue is still held by its save owner");
+    screen.input(Key::Down,342.);assert_eq!(screen.selected(),Item::Fresh);screen.input(Key::Activate,342.);assert!(!screen.resuming());assert_eq!(screen.phase(),Phase::Choosing);
+    screen.input(Key::Down,342.);assert_eq!(screen.selected(),Item::Place);
+    assert_eq!(screen.input(Key::Activate,342.),sop_app::start::Action::Place(sop_app::start::PlaceAction::OpenMap));
+    let before=place.target(Place::Link);
+    for raw in [r#"{"op":"map","action":"zoom_in"}"#,r#"{"op":"map","action":"close"}"#,r#"{"op":"map_pointer","x":480,"y":320}"#,r#"{"op":"wheel","delta_y":-120}"#]{
+        let command:Command=serde_json::from_str(raw).unwrap();assert!(place.owns_map_command(&screen,true,true,true,true,&command));
+        assert!(!place.owns_map_command(&screen,false,true,true,true,&command));assert!(!place.owns_map_command(&screen,true,false,true,true,&command));assert!(!place.owns_map_command(&screen,true,true,false,true,&command));assert!(!place.owns_map_command(&screen,true,true,true,false,&command));
+    }
+    for raw in [r#"{"op":"step","dt":0.016666666666666666}"#,r#"{"op":"save"}"#,r#"{"op":"drive_route","x":1,"y":2}"#,r#"{"op":"map_search","action":"open"}"#]{let command:Command=serde_json::from_str(raw).unwrap();assert!(!place.owns_map_command(&screen,true,true,true,true,&command),"unrelated restore input {raw}");}
+    assert_eq!(place.target(Place::Link),before,"admission never retargets or publishes a Scene");
+    place.set_map(Map::Waiting);assert!(!place.owns_map_command(&screen,true,true,true,true,&map));place.set_map(Map::Closed);assert!(!place.owns_map_command(&screen,true,true,true,true,&map));place.set_map(Map::Open);
+    screen.input(Key::Up,342.);assert_eq!(screen.selected(),Item::Go);assert!(matches!(screen.input(Key::Activate,342.),sop_app::start::Action::Start(_)));assert_eq!(screen.phase(),Phase::Starting);assert!(!place.owns_map_command(&screen,true,true,true,true,&map),"a pressed Start belongs to its real publication owner");
+}
+
 /// Source startmap.ts inPrague over src/prague.json (the same outline the
 /// native map draws and picks with).
 fn in_prague(lon: f64, lat: f64) -> bool {

@@ -9199,6 +9199,7 @@ impl App {
             return serde_json::json!({"error":"final save is in progress"});
         }
         if ((self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading)
+            && !self.start.place.owns_map_command(&self.start.screen,self.start.holds(),self.game.paused,self.navigation_map.active(),self.cold_startup.is_some()&&self.pending_restore.is_none()&&!self.menu_loading&&self.start.reading.is_none(),&command)
             && !matches!(
                 command,
                 Command::Status
