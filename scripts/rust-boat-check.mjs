@@ -9,6 +9,7 @@ const distance=(s,p)=>Math.hypot(s.game.walker.x-p[0],s.game.walker.y-p[1]);
 export function boat(s){const b=s.boat;assert(b?.requested&&b.ready&&!b.error&&!b.gpu_error,JSON.stringify({error:b?.error,gpu_error:b?.gpu_error,hold:b?.hold}));assert.equal(b.profile,'actual_source_boats');assert.equal(b.epoch,s.pause_menu.scene_epoch);assert.equal(b.boats.length,13);assert.equal(b.boats.filter(b=>b.kind==='cruise').length,4);assert(b.render&&b.render.bytes<=8*1024*1024);assert(!s.game.driving&&!s.game.boarding.play);return b;}
 function seated(s,id){const b=boat(s);assert(b.active&&b.rider===id);const p=b.boats[id];assert(p.live&&p.kind!=='cruise'&&Number.isFinite(p.z));assert.equal(s.game.walker.x,p.x);assert.equal(s.game.walker.y,p.y);assert.equal(s.game.walker.h,p.h);assert.equal(s.game.walker.vx,0);assert.equal(s.game.walker.vy,0);return p;}
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+export function measuredSwanMooring(s,id,bank){const p=s.boat?.boats?.[id];return id===6&&p?.kind==='swan'&&p.live&&p.moored&&Math.hypot(p.x+3988.0035384769685,p.y-2238.98492311576)<.003&&Math.abs(wrap(p.h-Math.PI/2))<1e-8&&p.v===0&&p.w===0&&Math.hypot(bank[0]+3984.5535384769687,bank[1]-2238.98492311576)<.003;}
 // Only this genuine Source Swan6 mooring has the measured reverse/turn corridor.
 export function swanMooringStart(s,id,bank){
  const p=boat(s).boats[id];assert(id===6&&p.kind==='swan'&&p.live&&p.moored&&!s.boat.active&&s.boat.near===id,'measured departure requires the actual boardable moored Swan6');
@@ -86,7 +87,7 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
   if(kind==='pedal'){assert(boat(s).boats.some(b=>b.kind==='cruise'&&b.live),'actual wide fairway must admit ambient cruises');mark('boat-source-ambient-courses',s);await shot('boat-ambient-shore-top','overhead');s=await call({op:'status'});}
   const id=target.id;assert(id>=4&&id<13);const corridor=await approach(id,target.bank,`boat-${kind}-ordinary-bank`);
   if(kind==='swan'){assert.equal(typeof saveBankCheckpoint,'function','genuine land save hook required before Swan boarding');await saveBankCheckpoint({money,id,bank:target.bank});s=await call({op:'status'});boat(s);assert(!s.boat.active&&s.boat.near===id,'land save lost the current boardable Swan');}
-  const departure=kind==='swan'?swanMooringStart(s,id,target.bank):null;
+  const departure=kind==='swan'&&measuredSwanMooring(s,id,target.bank)?swanMooringStart(s,id,target.bank):null;
   s=await call({op:'boat',key:'interact'});assert(s.boat.active&&s.boat.rider===id);s=await step({},1);let p=seated(s,id);assert.equal(s.progress.money,money,'pedal boats have no invented fare');
   await shot(`boat-${kind}-eye`,'eye');await shot(`boat-${kind}-third`,'third');await shot(`boat-${kind}-top`,'overhead');s=await call({op:'status'});p=seated(s,id);
   if(departure){
@@ -110,7 +111,20 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
   assert(turnSign!==null,'actual A/D steering has no clear direction here');s=await step({steer:-turnSign*.25},4);assert(Math.abs(Math.atan2(Math.sin(seated(s,id).h-beforeTurn),Math.cos(seated(s,id).h-beforeTurn)))<.003,'opposite steering must restore actual heading');
   if(kind==='swan'){await saveMidRide(money);s=await pauseResume(s);seated(s,id);}
   let reversed=0;const drivePoint=[p.x,p.y];
-  while(distance(s,drivePoint)<4||!s.boat.bank){assert(reversed<1800,'ordinary S reverse pedalling blocked');s=await step({throttle:-1},6);reversed+=6;seated(s,id);}
+  if(departure){
+   // Return along the proven water corridor, then approach the SAME actual
+   // mooring bank. A westward cruise cannot assume a new bank at its latitude.
+   const epoch=s.boat.epoch,returnClock=s.progress.clock,returnPhase=seated(s,id).phase;let tail=0;
+   async function move(input){s=await step(input,6);p=seated(s,id);tail+=6;assert(tail<1800);assert.equal(s.boat.epoch,epoch);assert.equal(s.progress.money,money);assert.equal(s.progress.health,health);assert(Math.abs((p.phase-returnPhase)-(s.progress.clock-returnClock))<1e-6);}
+   while(p.x<origin[0]-.5){assert(reversed<1200,'ordinary reverse did not return to measured turning water');await move({throttle:-1});reversed+=6;}
+   assert(Math.hypot(p.x-drivePoint[0],p.y-drivePoint[1])>=4&&p.v<0,'S must genuinely reverse at least four metres before returning');
+   let settle=0;while(Math.abs(p.v)>=.02||Math.abs(p.w)>=.02){assert(settle<120);await move({});settle+=6;}
+   let turn=0;while(Math.abs(wrap(departure.heading-p.h))>.01||Math.abs(p.w)>=.02){assert(turn<600);await move({steer:Math.max(-1,Math.min(1,4*wrap(departure.heading-p.h)-1.5*p.w))});turn+=6;}
+   let approach=0;while(Math.hypot(p.x-departure.bank[0],p.y-departure.bank[1])>4.2){assert(approach<360,'ordinary return did not reach the original bank');await move({throttle:1});approach+=6;}
+   settle=0;while(Math.abs(p.v)>=.02||Math.abs(p.w)>=.02){assert(settle<120);await move({});settle+=6;}
+   assert(Math.hypot(p.x-departure.bank[0],p.y-departure.bank[1])<=4.5&&s.boat.bank,'actual original Source bank must be reachable before E');await move({throttle:-1});reversed+=6;
+   mark('boat-swan-ordinary-return',{...s,boat_departure:{...departure,return_ticks:tail,reverse_ticks:reversed,point:[p.x,p.y],heading:p.h}});
+  }else while(distance(s,drivePoint)<4||!s.boat.bank){assert(reversed<1800,'ordinary S reverse pedalling blocked');s=await step({throttle:-1},6);reversed+=6;seated(s,id);}
   assert(seated(s,id).v<0,'S must genuinely reverse the same boat');
   // Source E is allowed at a reachable bank, including while moving.
   const release={clock:s.progress.clock,rng:s.boat.rng,boats:structuredClone(s.boat.boats)};
@@ -132,7 +146,7 @@ export function selfTest(){assert.equal(typeof trafficDetours({controlBatch:3}).
  const bankEdge=structuredClone(probes);bankEdge[1].surface.water=true;bankEdge[1].surface.cell=255;assert.equal(bankCheckpoint(ready,6,[3,0],bankEdge).source_nearest_walkable_ring0,false,'a genuine land save is not assumed cold-restore fit beside water');
  for(const edit of [q=>q.boat.active=true,q=>q.boat.near=7,q=>q.physics.epoch=3,q=>q.physics.r2_ready=false,q=>q.game.walker_support.level=1]){const bad=structuredClone(ready);edit(bad);assert.throws(()=>bankCheckpoint(bad,6,[3,0],probes));}
  const moored=structuredClone(ready);moored.boat.boats[6]={kind:'swan',live:true,moored:true,x:-3988.0035384769685,y:2238.98492311576,h:Math.PI/2,v:0,w:0};
- const bank=[-3984.5535384769687,2238.98492311576];assert.equal(swanMooringStart(moored,6,bank).id,6);assert.equal(swanHullProbes([0,0],0).length,7);
+ const bank=[-3984.5535384769687,2238.98492311576];assert(measuredSwanMooring(moored,6,bank));assert(!measuredSwanMooring(moored,9,bank));assert.equal(swanMooringStart(moored,6,bank).id,6);assert.equal(swanHullProbes([0,0],0).length,7);
  for(const edit of [q=>q.boat.boats[6].moored=false,q=>q.boat.boats[6].x+=.1,q=>q.boat.boats[6].h+=.1,q=>q.boat.active=true,q=>q.boat.near=7]){const bad=structuredClone(moored);edit(bad);assert.throws(()=>swanMooringStart(bad,6,bank));}assert.throws(()=>swanMooringStart(moored,6,[bank[0]+1,bank[1]]));
  const wet=structuredClone(probes);wet[0].surface.water=true;assert.throws(()=>bankCheckpoint(ready,6,[3,0],wet));
 }
