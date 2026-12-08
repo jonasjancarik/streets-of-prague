@@ -115,22 +115,28 @@ export function districtEgress(s,plan){
  return{direction:'reverse',street,proof,merge,reverse};
 }
 export function districtMergePlan(c,street,proof,reverse){
- const g=c.interaction_geometry,radius=c.physical_spec.radius,co=Math.cos(c.h),si=Math.sin(c.h),dx=street.point[0]-c.x,dy=street.point[1]-c.y;
+ const g=c.interaction_geometry,radius=c.physical_spec.radius,rear=c.axles.rear,co=Math.cos(c.h),si=Math.sin(c.h),dx=street.point[0]-c.x,dy=street.point[1]-c.y;
+ assert(Number.isFinite(rear)&&rear<0&&Number.isFinite(c.axles.front)&&c.axles.front>0,'actual rolling wheel stations required');
  assert(Number.isFinite(street.width)&&street.width>g.width+.5&&reverse>=0&&reverse<=4,'actual Source-width departure corridor');
- const side=Math.sign(-dx*si+dy*co),lateral=Math.abs(-dx*si+dy*co)+(street.width-g.width)/2-.25;
+ // Join the authenticated street point. Driving another half usable lane
+ // across it adds an unnecessary excursion between the real parked owners.
+ const side=Math.sign(-dx*si+dy*co),lateral=Math.abs(-dx*si+dy*co);
  assert(side&&lateral>0&&lateral<2*radius,'bounded Source turning-radius departure');
  const angle=Math.acos(1-lateral/(2*radius)),forward=2*radius*Math.sin(angle),pass=(proof.front??0)+g.length+Math.hypot(g.length,g.width)/2+.5;
  const pose=(f,l,h)=>({x:c.x+co*f-si*l,y:c.y+si*f+co*l,h});
  const poses=[];for(let n=0;n<=Math.ceil(reverse/.25);n++)poses.push(pose(-Math.min(reverse,n*.25),0,c.h));
- const count=Math.ceil(2*radius*angle/.25);
+ const count=Math.ceil(2*Math.hypot(radius,rear)*angle/.25);
  for(let n=1;n<=count;n++){const a=2*angle*n/count,t=a<=angle?a:2*angle-a,
   f=a<=angle?radius*Math.sin(t):forward-radius*Math.sin(t),
   l=a<=angle?radius*(1-Math.cos(t)):radius*(1+Math.cos(t)-2*Math.cos(angle));
-  poses.push(pose(f-reverse,side*l,c.h+side*t));
+  // The turning radius belongs to the rolling rear axle. Convert its arc
+  // back to the same body origin used by the actual finite-body readback.
+  // Omitting this offset misses the centre's intermediate lateral excursion.
+  poses.push(pose(f-reverse-rear*(Math.cos(t)-1),side*(l-rear*Math.sin(t)),c.h+side*t));
  }
  const curveEnd=poses.at(-1),extra=Math.max(0,pass-(forward-reverse));
  for(let n=1;n<=Math.ceil(extra/.25);n++)poses.push(pose(forward-reverse+Math.min(extra,n*.25),side*lateral,c.h));
- return{profile:'ordinary_source_width_two_arc_departure',radius,lateral,side,angle,heading:c.h,reverse,curveEnd,end:poses.at(-1),poses,metres:reverse+2*radius*angle+extra};
+ return{profile:'ordinary_source_width_two_arc_departure',radius,rear,lateral,side,angle,heading:c.h,reverse,curveEnd,end:poses.at(-1),poses,metres:reverse+2*radius*angle+extra};
 }
 export function districtMergeInput(s,merge,phase){
  assert(Number.isInteger(phase)&&phase>=0&&phase<=2,'current ordinary parking maneuver phase');
@@ -276,6 +282,16 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
   await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');{const admission=await districtMapAdmission(s,{call,guard,focusWindow});s=admission.state;receipt.map_admissions.push({sequence:s.physics.scene.steps,focus:admission.focus});}await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
 }
 export function selfTest(){
+ const hatch={x:0,y:0,h:0,interaction_geometry:{length:3.9,width:1.75},physical_spec:{radius:5.28},axles:{front:1.15,rear:-1.27}},street={point:[0,3.563],width:3.75},merge=districtMergePlan(hatch,street,{front:null},0);
+ assert.equal(merge.lateral,street.point[1],'departure must join the actual mapped street, not its far side');
+ let heading=0,arcPoses=0;for(const p of merge.poses){if(arcPoses&&p.h<=heading+1e-10)break;heading=p.h;if(p.h===0)continue;arcPoses++;
+  const rear=[p.x+merge.rear*Math.cos(p.h),p.y+merge.rear*Math.sin(p.h)];
+  assert(Math.abs(Math.hypot(rear[0]-merge.rear,rear[1]-merge.radius)-merge.radius)<1e-8,'preview must rotate the actual body origin around its rolling rear axle');
+ }
+ assert(arcPoses>8,'actual first rolling arc was checked');
+ for(let n=1;n<merge.poses.length;n++)assert(distance([merge.poses[n-1].x,merge.poses[n-1].y],[merge.poses[n].x,merge.poses[n].y])<=.25+1e-8,'body-origin sweep must retain quarter-metre samples');
+ assert.equal(merge.end.y,street.point[1]);assert.throws(()=>districtMergePlan({...hatch,axles:{front:1.15,rear:0}},street,{front:null},0),/wheel stations/);
+ assert.equal(districtMergeInput({game:{car:{...hatch,vx:0,vy:0}}},merge,0).input.steer,1);
  assert.equal(sourceGpuProfile({source_gpu_profile_bytes:1073741824}).bytes,1073741824);
  assert.equal(sourceGpuProfile({source_gpu_profile:'native_1024mib',source_gpu_profile_bytes:1073741824}).bytes,1073741824);
  assert.equal(sourceGpuProfile({source_gpu_profile:'native_full_city_1280mib',source_gpu_profile_bytes:1342177280}).bytes,1342177280);
