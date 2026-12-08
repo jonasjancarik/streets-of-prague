@@ -24,11 +24,36 @@ export function roadState(s,node,profile,previous=null){
  for(const name of ['wheel_rotation','wheel_steering','suspension_length'])assert(m[name].length===4&&m[name].every(Number.isFinite));
  assert(m.wheel_contact.length===4&&m.wheel_contact.every(v=>typeof v==='boolean'));
  assert(m.model.length===4&&m.model.every(v=>v.length===4&&v.every(Number.isFinite)));
- const pose=[...(s.traffic?.poses??[]),...(s.motion?.poses??[])].find(v=>same(v.id,node.id));
- assert(pose?.class===profile.class,'genuine finite road-car picture/owner missing');
- assert(Math.hypot(pose.x-m.model[3][0],pose.y+m.model[3][2])<1e-7,'AI or loose update moved solved road car');
- const picture=pose.wheel_picture;assert(picture&&!picture.physical&&picture.external?.owner===p.epoch&&picture.external.sequence===p.scene.steps);
- for(const name of ['wheel_rotation','wheel_steering','suspension_length','wheel_contact'])assert.deepEqual(picture.external[name],m[name]);
+ const pose=[...(s.traffic?.poses??[]),...(s.motion?.poses??[])].find(v=>same(v.id,node.id)),player=s.player_vehicle;
+ let pictureOwner='motion_or_traffic';
+ if(same(player?.id,node.id)){
+  // GetIn moves the actual Car/lease into Game BEFORE driving becomes true.
+  // The same finite controller can still be in the nearby slot until the next
+  // ordinary synchronization. Its picture now belongs to the genuine player
+  // family; absence from Motion is not absence of that body or its picture.
+  assert(!pose,'player road car also has an AI/loose picture owner');
+  assert(p.scene.epoch===p.epoch&&player.appearance_ready&&!player.legacy_solver&&player.kind===profile.class,'actual player road-car epoch/profile/authority missing');
+  const phase=player.phase,play=s.game.boarding?.play;
+  assert(phase==='Entering'&&play?.kind==='in'||phase==='Exiting'&&play?.kind==='out'||phase==='Seated'&&s.game.driving,'actual player road-car transition absent');
+  const car=s.game.car;assert(sourceRoadProfile({...car,variant:car.variant??null})===profile,'actual player car changed its canonical Source profile');
+  assert(car.origin?.length===3&&car.axes?.length===3&&car.physical_spec?.mass===m.mass,'actual player physical pose absent');
+  assert(Math.hypot(car.origin[0]-m.model[3][0],car.origin[1]+m.model[3][2],car.origin[2]-m.model[3][1])<1e-7,'player picture moved the actual finite car');
+  // Transform::render_matrix_f64 uses columns forward, up, minus-left.
+  const axes=[car.axes[0],car.axes[2],car.axes[1].map(v=>-v)];
+  for(let i=0;i<3;i++)assert(Math.hypot(axes[i][0]-m.model[i][0],axes[i][2]-m.model[i][1],axes[i][1]+m.model[i][2])<1e-7,'player picture axes differ from actual finite car');
+  if(profile.class==='hatch'&&same(s.source_hatch?.id,node.id)){
+   const h=s.source_hatch;assert(h.binding_ready&&(!Object.hasOwn(h,'picture_id')||same(h.picture_id,node.id))&&s.hatch_active&&s.hatch_pose_ready,'actual Source Hatch secondary picture missing');
+   assert(!player.presentation?.packet_ready&&player.presentation?.id===null,'Source Hatch also has a generic picture owner');pictureOwner='source_hatch_player';
+  }else{
+   const v=player.presentation;assert(v?.packet_ready&&same(v.id,node.id)&&v.epoch===p.epoch&&v.role===phase.toLowerCase()&&!v.pending_return,'actual controlled road-car picture missing');
+   assert(v.external_wheels?.length===4&&v.external_wheels.every(w=>w.length===4&&w.every(Number.isFinite)),'actual controlled external wheel picture missing');pictureOwner='controlled_player';
+  }
+ }else{
+  assert(pose?.class===profile.class,'genuine finite road-car picture/owner missing');
+  assert(Math.hypot(pose.x-m.model[3][0],pose.y+m.model[3][2])<1e-7,'AI or loose update moved solved road car');
+  const picture=pose.wheel_picture;assert(picture&&!picture.physical&&picture.external?.owner===p.epoch&&picture.external.sequence===p.scene.steps);
+  for(const name of ['wheel_rotation','wheel_steering','suspension_length','wheel_contact'])assert.deepEqual(picture.external[name],m[name]);
+ }
  const handback=s.player_vehicle?.loose_cabins?.find(v=>same(v.id,node.id))?.source_parked_handback??null;
  if(previous){
   assert.equal(previous.readback.owner,m.owner);assert(same(previous.id,node.id));
@@ -43,7 +68,7 @@ export function roadState(s,node,profile,previous=null){
    `same full ID replaced its finite body without a new Source handback: ${JSON.stringify({id:node.id,epoch:p.epoch,previous,current:node,source_parked_handback:handback})}`);
   }
  }
- return {...structuredClone(node),source_parked_handback:structuredClone(handback)};
+ return {...structuredClone(node),picture_owner:pictureOwner,source_parked_handback:structuredClone(handback)};
 }
 export function sedanCollector(){return roadCollector('sedan');}
 export function hatchCollector(){return roadCollector('hatch');}
@@ -73,7 +98,7 @@ function roadCollector(kind){
    const id=key(node.id);live.add(id);const old=retained.get(id);
    // Cold Source parked bodies can enter Motion without ever being Traffic.
    // Their actual full-ID cabin supplies the same canonical class/variant.
-   const loose=s.player_vehicle?.loose_cabins?.find(v=>same(v.id,node.id))?.car;
+   const loose=same(s.player_vehicle?.id,node.id)?s.game.car:s.player_vehicle?.loose_cabins?.find(v=>same(v.id,node.id))?.car;
    const descriptor=s.traffic?.state?.profiles?.find(v=>same(v.id,node.id))
     // ChassisWire omits variant:None, unlike Traffic's explicit null field.
     ??(loose?{...loose,variant:loose.variant??null}:undefined);

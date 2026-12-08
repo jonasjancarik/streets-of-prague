@@ -29,10 +29,10 @@ export function validateOwnedCarR2(s,vehicle='van',expectedId=null){
   const id=expectedId??(vehicle==='hatch'?s.source_hatch?.id:null);
   assert(id,'actual returned road-car full ID was not observed before transfer');
   const node=r.nearby_four_wheel?.find(n=>same(n.id,id));assert(node,'same returned road-car finite controller absent');
-  const cabin=s.player_vehicle.loose_cabins?.find(c=>same(c.id,id));assert(cabin?.car&&cabin.car.class===vehicle,'same returned Source car/lease absent');assert.equal(cabin.car.body_style,'default');
-  const profile=sourceRoadProfile({...cabin.car,variant:cabin.car.variant??null});
+  const car=same(s.player_vehicle.id,id)?s.game.car:s.player_vehicle.loose_cabins?.find(c=>same(c.id,id))?.car;assert(car&&car.class===vehicle,'same returned Source car/lease absent');assert.equal(car.body_style,'default');
+  const profile=sourceRoadProfile({...car,variant:car.variant??null});
   if(profile)roadState(s,node,profile);
-  else{assert(heavyRoad(vehicle),'actual returned road-car canonical profile absent');const profile=heavyProfile(vehicle);assert.equal(cabin.car.variant??null,null);assert.equal(cabin.car.physical_spec.mass,profile.spec.mass);assert.equal(node.readback.mass,profile.spec.mass);}
+  else{assert(heavyRoad(vehicle),'actual returned road-car canonical profile absent');const profile=heavyProfile(vehicle);assert.equal(car.variant??null,null);assert.equal(car.physical_spec.mass,profile.spec.mass);assert.equal(node.readback.mass,profile.spec.mass);}
   assert.equal(node.class,vehicle);assert.equal(node.readback.kind,vehicle);nearby=true;
   v={id:node.id,class:node.class,body_handle:node.body_handle,readback:{model:node.readback.model,motion:node.readback,position:[node.readback.model[3][0],-node.readback.model[3][2]]}};
  }
@@ -53,7 +53,7 @@ export function validateOwnedCarR2(s,vehicle='van',expectedId=null){
  assert(Math.abs(p.scene.steps/60-s.game.elapsed)<1e-6,'two real bodies used another gameplay/Scene clock');
  // Source left starts on-foot animation before the same Car/lease leaves its
  // occupied slot. During rise, driving:false alone does not mean Motion owns it.
- const hosted=!nearby&&same(s.player_vehicle.id,v.id);
+ const hosted=same(s.player_vehicle.id,v.id);
  const car=hosted?s.game.car:s.player_vehicle.loose_cabins?.find(c=>same(c.id,v.id))?.car??s.motion?.loose?.find?.(c=>same(c.id,v.id))?.car;
  if(hosted){
   assert.equal(car.class,vehicle);assert.equal(car.body_style,'default');
@@ -68,7 +68,7 @@ export function validateOwnedCarR2(s,vehicle='van',expectedId=null){
   // The actual Source-returned lease is visible through the existing motion DTO.
   assert((s.motion?.poses??[]).some(c=>same(c.id,v.id)),'same returned Van lease/picture absent');
  }
- return{epoch:p.epoch,sequence:p.scene.steps,id:v.id,role:nearby?'nearby_source':'occupied',original:r.readback,four_wheel:v.readback,van:v.readback};
+ return{epoch:p.epoch,sequence:p.scene.steps,id:v.id,role:nearby?(hosted?'controlled_nearby':'nearby_source'):'occupied',original:r.readback,four_wheel:v.readback,van:v.readback};
 }
 export function selfTest(){
  const m={owner:2,sequence:4,wheel_rotation:[1,2,3,4],wheel_steering:[.1,.2,0,0],suspension_length:[.2,.2,.3,.3],wheel_contact:[true,true,true,true]};
@@ -84,7 +84,12 @@ export function selfTest(){
  returned.game.car={class:'hatch',x:1,y:2};returned.game.driving=false;returned.player_vehicle={id:null,phase:null,controlled:false,loose_cabins:[{id,empty:true,car:{class:'van',body_style:'default',x:3,y:4,physical_spec:profile.spec}}]};
  returned.motion={poses:[{id,class:'van',x:3,y:4,wheel_picture:{physical:false,external:flat}}]};
  assert.equal(validateOwnedCarR2(returned,'van',id).role,'nearby_source');
- const entering=structuredClone(returned);entering.player_vehicle.id=id;entering.player_vehicle.phase='Entering';assert.equal(validateOwnedCarR2(entering,'van',id).role,'nearby_source');
+ const entering=structuredClone(returned);entering.player_vehicle.id=id;entering.player_vehicle.phase='Entering';assert.throws(()=>validateOwnedCarR2(entering,'van',id),'phase flags alone must not invent the Game Car or its actual controlled picture');
+ const hosted=structuredClone(returned);hosted.physics.scene.epoch=2;
+ hosted.game.car={...hosted.player_vehicle.loose_cabins[0].car,origin:[3,4,0],axes:[[1,0,0],[0,1,0],[0,0,1]]};hosted.game.boarding={play:{kind:'in'}};
+ hosted.player_vehicle={id,phase:'Entering',kind:'van',appearance_ready:true,legacy_solver:false,parked:{car:{class:'hatch',x:1,y:2}},presentation:{id,epoch:2,role:'entering',packet_ready:true,pending_return:false,external_wheels:Array.from({length:4},()=>[0,0,0,0])}};hosted.motion.poses=[];
+ assert.equal(validateOwnedCarR2(hosted,'van',id).role,'controlled_nearby','GetIn hosts the actual Car before the finite controller moves from nearby');
+ for(const change of[s=>s.player_vehicle.presentation.epoch++,s=>s.player_vehicle.presentation.id.generation++,s=>s.player_vehicle.presentation.packet_ready=false,s=>s.game.car.axes[2][0]+=.01,s=>s.motion.poses.push(returned.motion.poses[0])]){const bad=structuredClone(hosted);change(bad);assert.throws(()=>validateOwnedCarR2(bad,'van',id));}
  for(const change of[s=>s.physics.r2.nearby_four_wheel[0].id={slot:id.slot,generation:2},s=>s.player_vehicle.loose_cabins=[],s=>s.physics.r2.nearby_four_wheel[0].readback.sequence--,s=>s.physics.r2.proxies.push({key:{Car:id}})]){const bad=structuredClone(returned);change(bad);assert.throws(()=>validateOwnedCarR2(bad,'van',id));}
  assert.throws(()=>validateOwnedCarR2(returned,'hatch',id));assert.throws(()=>validateOwnedCarR2(returned,'van'),'a missing full-ID witness must not guess another base Van');
  for(const mutate of[s=>s.physics.r2.owned_van.readback.motion={...m,sequence:3},s=>s.game.car.class='sedan',s=>s.physics.scene.steps++,s=>s.physics.r2.proxies=[{key:{Car:id}}]]){const bad=structuredClone(s);mutate(bad);assert.throws(()=>validateVanR2(bad));}
