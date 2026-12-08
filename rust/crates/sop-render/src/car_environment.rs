@@ -429,18 +429,27 @@ mod tests {
     use super::frame::*;
     use crate::source_scene::SourceProfile;
     fn validate(name: &str, source: &str) -> wgpu::naga::Module {
+        let module=validate_variant(name,source);
         #[cfg(not(target_arch="wasm32"))]
-        let source=crate::car_probe::installed_shader(source.into()).unwrap();
-        #[cfg(not(target_arch="wasm32"))]
-        let source=source.as_ref();
+        validate_variant(name,&crate::car_probe::installed_shader(source.into()).unwrap());
+        module
+    }
+    fn validate_variant(name:&str,source:&str)->wgpu::naga::Module {
+        use wgpu::naga::{self,back::glsl};
         let module = wgpu::naga::front::wgsl::parse_str(source)
             .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
-        wgpu::naga::valid::Validator::new(
+        let info=wgpu::naga::valid::Validator::new(
             wgpu::naga::valid::ValidationFlags::all(),
             if source.contains("BEGIN_NATIVE_CAR_PROBE"){wgpu::naga::valid::Capabilities::CUBE_ARRAY_TEXTURES}else{wgpu::naga::valid::Capabilities::empty()},
         )
         .validate(&module)
         .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        for entry in &module.entry_points {
+            let (active,info)=naga::back::pipeline_constants::process_overrides(&module,&info,Some((entry.stage,&entry.name)),&Default::default()).unwrap();
+            let options=glsl::Options{version:if source.contains("texture_cube_array"){glsl::Version::Desktop(430)}else{glsl::Version::Embedded{version:310,is_webgl:false}},..Default::default()};
+            let pipeline=glsl::PipelineOptions{shader_stage:entry.stage,entry_point:entry.name.clone(),multiview:None};
+            glsl::Writer::new(&mut String::new(),&active,&info,&options,&pipeline,Default::default()).unwrap_or_else(|e|panic!("{name}/{} GLSL setup: {e:?}",entry.name)).write().unwrap_or_else(|e|panic!("{name}/{} GLSL: {e:?}",entry.name));
+        }
         module
     }
     /// Group 2 bindings 8, 9, 10 exist and the fragment stage reads them.
@@ -456,6 +465,12 @@ mod tests {
             );
         }
         assert!(source.contains("car_coat("), "{name}: carCoat");
+        if matches!(name,"near"|"coupe"|"original hatch") {
+            assert!(source.contains("out.clip=(camera.view_projection*car.model)*vec4(p,1.);"),"{name}: stable authored projection");
+            assert!(source.contains("out.wear_local=position;out.wear_original=color;"),"{name}: unmodified Source wear attributes");
+            assert!(source.contains("p+=dent_move(p,"),"{name}: actual dents still precede local projection");
+        }
+        if name=="coupe"{assert_eq!(source.matches("out.finish=round(fract(painted)*16.);").count(),1,"actual Coupe finish varying");}
     }
     #[test]
     fn every_production_car_family_reads_the_environment_and_validates() {

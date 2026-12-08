@@ -23,7 +23,7 @@ fn replace(s:&mut String,old:&str,new:&str)->Result<()>{ensure!(s.matches(old).c
 pub(crate) fn hatch(code:&str)->Result<String>{
  let mut s=code.to_owned();
  crate::car_environment::output_field(&mut s,"@location(11) wear_local:vec3<f32>,@location(12) wear_original:vec3<f32>")?;
- replace(&mut s,"out.clip=camera.view_projection*world;","out.wear_local=position;out.wear_original=color;out.clip=camera.view_projection*world;")?;
+ replace(&mut s,"out.world=world.xyz;","out.world=world.xyz;out.wear_local=position;out.wear_original=color;")?;
  replace(&mut s,"let color=car_weather(in.color*plate_color,n);","let color=source_car_wear(car_weather(in.color*plate_color,n),in.wear_local,in.world,in.wear_original,n,1.);")?;
  s.push_str(WGSL);Ok(s)
 }

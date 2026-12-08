@@ -32,8 +32,8 @@ pub fn shader(profile: SourceProfile) -> Result<String> {
     }
     replace(
         &mut s,
-        "out.clip=camera.view_projection*world;",
-        "out.finish=round(fract(painted)*16.);out.clip=camera.view_projection*world;",
+        "out.world=world.xyz;",
+        "out.world=world.xyz;out.finish=round(fract(painted)*16.);",
     )?;
     s.truncate(
         s.find("fn lighting(")
