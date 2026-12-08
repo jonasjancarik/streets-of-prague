@@ -673,3 +673,58 @@ fn actual_held_r2_birth_resumes_original_pair_without_replaying_prefix_or_rng(){
 #[cfg(feature="rapier-physics")]
 #[test]
 fn cancelled_actual_r2_birth_releases_pending_person_graph_and_unused_lease_once(){cycle_contact_mode(false,true,5);}
+
+// Genuine shared foreground proof required by actual Traffic.
+mod native_player_vehicle {pub use sop_app::road_player::OriginalRetired;}
+#[allow(dead_code)]
+#[path="../src/native_fires.rs"]
+mod native_fires;
+
+#[test]
+fn completed_fires_is_not_replayed_by_held_population_scatter(){
+    use native_city_continuation::{CityContinuation,Phase};
+    use sop_core::{network::{DriveGraph,WalkGraph},play::Ground,crowd::{Wardrobe,population::{Settings,Sampler}}};
+    struct Floor;impl Ground for Floor{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}}
+    struct Effects{particles:usize}
+    impl native_fires::Host for Effects{
+        fn body(&self,_:sop_core::fire::Key)->Result<Option<native_fires::Body>,sop_core::network::NetworkError>{Ok(None)}
+        fn candidates(&self,_:&mut dyn FnMut(native_fires::Body)->Result<(),sop_core::network::NetworkError>)->Result<(),sop_core::network::NetworkError>{Ok(())}
+        fn awaited(&self,_:sop_core::fire::Key)->Result<bool,sop_core::network::NetworkError>{unreachable!()}
+        fn preflight(&mut self,_:native_fires::Body,_:bool,_:bool)->Result<native_fires::Admission,sop_core::network::NetworkError>{unreachable!()}
+        fn ignite(&mut self,_:sop_core::fire::Key,_:&mut impl FnMut()->f64)->Result<bool,sop_core::network::NetworkError>{unreachable!()}
+        fn burn(&mut self,_:sop_core::fire::Key,_:sop_core::fire::Burn)->Result<(),sop_core::network::NetworkError>{unreachable!()}
+        fn blast(&mut self,_:sop_core::fire::Key,_:bool,_:&mut Vec<(native_fires::Body,bool)>,_:&mut impl FnMut()->f64)->Result<bool,sop_core::network::NetworkError>{unreachable!()}
+        fn spread(&mut self,_:sop_core::fire::Key,_:bool,_:&mut Vec<(native_fires::Body,bool)>,_:&mut impl FnMut()->f64)->Result<(),sop_core::network::NetworkError>{unreachable!()}
+        fn emit(&mut self,_:native_fires::Body,_:&mut sop_core::fire::Blaze,_:f64,_:f64,_:f64,_:&mut impl FnMut()->f64)->Result<(),sop_core::network::NetworkError>{unreachable!()}
+        fn steam(&mut self,_:native_fires::Body,_:&mut sop_core::fire::Blaze,_:f64,_:&mut impl FnMut()->f64)->Result<(),sop_core::network::NetworkError>{unreachable!()}
+        fn fireball(&mut self,_:native_fires::Body,_:&mut impl FnMut()->f64)->Result<(),sop_core::network::NetworkError>{unreachable!()}
+        fn particles(&mut self,_:f64)->Result<(),sop_core::network::NetworkError>{self.particles+=1;Ok(())}
+        fn retired(&mut self,_:sop_core::fire::Key)->Result<bool,sop_core::network::NetworkError>{unreachable!()}
+    }
+    let mut graph=WalkGraph::default();let _edge=graph.add_batch(serde_json::from_value(serde_json::json!([
+        {"id":"foot","u":"a","v":"b","hw":"footway","width":4,"pts":[[0,-2],[100,-2]]}
+    ])).unwrap()).unwrap();
+    let settings=Settings::default();let ids=sop_core::city_identity::CityIds::new_with_crowd_pool(graph.budget(),1024,settings.capacity()).unwrap();
+    let mut crowd=native_crowd::NativeCrowd::new_source(&graph,ids.clone(),8,settings).unwrap();
+    crowd.set_source_constructor_topology(sop_core::crowd::PopulationTopology::prepare(&graph,graph.edges()).unwrap()).unwrap();
+    assert!(crowd.construct_source_roster(&graph,&Floor,Wardrobe::default(),&mut||0.7,&mut |_|true,&mut |_|true).unwrap());
+    crowd.source_empty_scatter(&Floor).unwrap();let retired=crowd.contact_people().next().unwrap().0;assert!(crowd.retire(retired));
+    let sampler=Sampler::new(&graph,graph.edges(),|e|Ok(e.path().length())).unwrap();crowd.make_source_pass(&graph,sampler,settings.constructor_count(),true,[0.,0.]).unwrap();
+    let drive=DriveGraph::with_budget(graph.budget().clone());let mut fires=native_fires::State::new(&drive,1024).unwrap();let mut effects=Effects{particles:0};let dt=1./60.;
+    assert!(fires.update(1,32,dt,[0.;2],40.,&mut effects,&mut||panic!("no Source fires means no draws")).unwrap());
+    let credit=CityContinuation{epoch:1,dt,phase:Phase::Population};
+    let draws=std::cell::Cell::new(0);let mut rng=||{draws.set(draws.get()+1);0.7};let mut held_draws;
+    assert!(!crowd.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut rng,&mut |_|true,&mut |_|false,&mut |_|true).unwrap());
+    assert!(crowd.source_support_region().is_some());held_draws=Some(draws.get());
+    for _ in 0..32{
+        if credit.phase.runs_fires(){fires.update(credit.epoch,32,credit.dt,[0.;2],40.,&mut effects,&mut rng).unwrap();}
+        assert!(!crowd.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut rng,&mut |_|true,&mut |_|false,&mut |_|true).unwrap());
+        if let Some(before)=held_draws{assert_eq!(draws.get(),before,"same selected support cursor must not redraw");}else{held_draws=Some(draws.get());}
+        assert!(fires.finished(32));assert_eq!(effects.particles,1);assert!(crowd.source_scatter_active());
+    }
+    assert!(crowd.advance_source_scatter(&graph,&Floor,Wardrobe::default(),&mut rng,&mut |_|true,&mut |_|true,&mut |_|true).unwrap());
+    assert!(crowd.source_population_ready());assert_eq!(crowd.contact_people().count(),settings.constructor_count());assert!(!ids.is_live(retired));
+    assert!(matches!(fires.update(1,32,dt,[0.;2],40.,&mut effects,&mut rng),Err(sop_core::network::NetworkError::Invalid("fire Source prefix already consumed"))));
+    for phase in [Phase::PlayerAir,Phase::Police,Phase::Brigade,Phase::Medical,Phase::Refuse,Phase::Cannon,Phase::TramDoors,Phase::Contacts,Phase::Fires]{assert!(phase.runs_fires());}
+    assert!(fires.update(1,33,dt,[0.;2],40.,&mut effects,&mut||panic!("still no fire RNG")).unwrap());assert_eq!(effects.particles,2);
+}

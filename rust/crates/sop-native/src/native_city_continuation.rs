@@ -23,6 +23,11 @@ pub(crate) enum Phase {
     Fires,
     Population,
 }
+impl Phase {
+    /// Population is strictly after completed Fires and physical acknowledgement.
+    /// Its retained retry owns only the still-pending life/scatter/refill tail.
+    pub(crate) fn runs_fires(self)->bool{self!=Self::Population}
+}
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CityContinuation {
     pub epoch: u32,

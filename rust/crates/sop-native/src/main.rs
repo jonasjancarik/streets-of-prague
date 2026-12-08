@@ -3775,6 +3775,7 @@ impl App {
         let cannon_resume=self.fire.cannon_credit.is_some();
         let population_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::Population);
         let fires_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::Fires);
+        let fires_in_prefix=self.city_continuation.is_none_or(|c|c.phase.runs_fires());
         let contacts_resume=fires_resume||population_resume||self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::Contacts);
         let doors_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::TramDoors);
         let tail_resume=contacts_resume||doors_resume;
@@ -4757,7 +4758,7 @@ impl App {
         // Source Fires follows the actual contacts and precedes Scene's final
         // acknowledgement. A held chosen birth retains THIS Population token;
         // resume cannot run another Game/Scene/Traffic/Crowd/contact prefix.
-        if initialized&&dt>0.&&(self.options.fire_brigade||self.options.player_helicopters) {
+        if fires_in_prefix&&initialized&&dt>0.&&(self.options.fire_brigade||self.options.player_helicopters) {
             let (Some(fires),Some(sources),Some(particles),Some(crowd))=(&mut self.fire.fires,&mut self.fire.sources,&mut self.fire.particles,&mut self.city_crowd)else{anyhow::bail!("Fire actual late owners absent");};
             sources.ensure_live_room(traffic.police_ids())?;fires.prepare_source_union(traffic.police_ids())?;
             let frame = source_frame.as_ref().context("Fires actual retained Source frame")?;
