@@ -17,24 +17,7 @@ pub const SCENE_BYTES: usize = sop_physics::R2_OWNER_RECORD_BYTES + sop_physics:
 mod credit;
 use credit::SceneCredit;
 pub(super) use credit::WorkerCredit;
-/// No mutable dereference: every external Scene preparation, allocation and
-/// mutation must pass the same explicit funding hold. Readonly pictures keep
-/// borrowing the actual unchanged Scene while a required worker owns slack.
-pub(crate) struct SceneAccess {
-    inner:Box<Scene>,
-    credit:Arc<std::sync::Mutex<SceneCredit>>,
-}
-impl std::ops::Deref for SceneAccess {
-    type Target=Scene;
-    fn deref(&self)->&Scene {&self.inner}
-}
-impl SceneAccess {
-    fn funded(&self)->bool { self.credit.lock().expect("exclusive Scene credit").funded() }
-    pub(crate) fn checked_mut(&mut self)->Result<&mut Scene> {
-        ensure!(self.funded(),"Source Scene awaits returned capturing-worker shape credit");
-        Ok(&mut self.inner)
-    }
-}
+pub(crate) use credit::{SceneAccess,population_contact_current};
 pub struct State {
     pub(crate) scene: SceneAccess,
     pub epoch: u64,
@@ -108,6 +91,12 @@ impl State {
     }
     pub(crate) fn lend_birth_worker_credit(&mut self,target:&mut TemporaryCpu,bytes:usize,ticket:Ticket,scope:&crate::traffic::BirthWorkerScope)->Result<bool>{
         if !self.credit_ready()||!self.birth_required.contains(&ticket.tile)||!scope.matches(&self.scene,self.epoch,ticket){return Ok(false);}
+        self.lend_shape_credit(target,bytes)
+    }
+    pub(crate) fn lend_population_ground_credit(&mut self,target:&mut TemporaryCpu,bytes:usize,key:crate::source::grounds::Key,scope:&crate::traffic::PopulationGroundScope)->Result<bool>{
+        if !self.credit_ready()||!scope.matches(&self.scene,self.epoch,key){return Ok(false);}
+        // Only immutable SupportWorld work receives this loan. SceneAccess
+        // blocks every mutation until WorkerCredit restores the full charge.
         self.lend_shape_credit(target,bytes)
     }
     pub(crate) fn shape_worker_recipe(&self,head:usize)->Result<Option<(sop_world::tile_job::physics_budget::WorkerBudget,usize)>>{

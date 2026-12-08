@@ -1009,8 +1009,8 @@ impl State {
     }
     pub fn job(&mut self, hold_optional: bool, renderer:Option<&sop_render::Renderer>) -> Result<Option<SourceJob>> {
         if let Some(result)=self.credit_pending.take(){
-            // Only a Page build can borrow. Its completion has no renderer
-            // mutation; GPU publication follows through the ordinary uploader.
+            // Borrowing Page/SupportWorld completion has no renderer mutation;
+            // all Scene credit returns before either publication path.
             self.finish(result,None)?;
             if self.credit_pending.is_some(){self.cold_wait=true;return Ok(None);}
         }
@@ -1110,8 +1110,19 @@ impl State {
                 if let Some(permit)=self.cache.reserve_temporary_cpu(crate::traffic::roads::COLD_BYTES).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,crate::traffic::roads::COLD_BYTES))){selected=Some((Key::TrafficMetadata(key),permit,Work::TrafficMetadata));}
                 else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
         }
+        let current_ground_owner=self.arrival.is_none();
+        let population_ground_credit_ready=self.actor_frame_ready();
         if selected.is_none()&&let Some(grounds)=self.arrival.as_mut().map(|a|&mut a.grounds).or(self.grounds.as_mut())&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
-                if let Some(permit)=self.cache.reserve_temporary_cpu(TRAFFIC_GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,TRAFFIC_GROUND_JOB))).or_else(||grounds.release_resident_duplicates(&self.cache,&self.index,&self.sources,&self.coverage,key,TRAFFIC_GROUND_JOB)){selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
+                let mut permit=self.cache.reserve_temporary_cpu(TRAFFIC_GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,TRAFFIC_GROUND_JOB))).or_else(||grounds.release_resident_duplicates(&self.cache,&self.index,&self.sources,&self.coverage,key,TRAFFIC_GROUND_JOB));
+                if permit.is_none()&&current_ground_owner&&population_ground_credit_ready&&grounds.worker_current(&self.cache,&self.index,key)
+                    &&let Some(physics)=self.physics.as_mut()
+                    &&let Some(scope)=self.traffic.as_ref().map(|city|city.population_ground_scope(&self.index,physics,key)).transpose()?.flatten(){
+                    let base=self.cache.cpu_headroom().min(TRAFFIC_GROUND_JOB);
+                    let gap=TRAFFIC_GROUND_JOB-base;
+                    if let Some(mut loan)=self.cache.reserve_temporary_cpu(base)
+                        &&physics.lend_population_ground_credit(&mut loan,gap,key,&scope)?{permit=Some(loan);}
+                }
+                if let Some(permit)=permit{selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
                 // This is the chosen actor/cursor's required support, not view
                 // prefetch. Use the same safe plan/renderer retirement as a
                 // refused required page or cook; otherwise optional camera
@@ -1161,14 +1172,18 @@ impl State {
         ensure!(r.scene.ptr_eq(&Arc::downgrade(&self.scene)),"foreign Source scene result");
         ensure!(self.active.as_ref().is_some_and(|(t,_)|*t==r.ticket),"foreign Source worker ticket");
         if r.permit.borrowed()!=0 {
-            ensure!(matches!(r.ticket,Key::Page(_))&&r.build,"borrowed Scene credit has one capturing Page owner");
+            ensure!((matches!(r.ticket,Key::Page(_))&&r.build)||(matches!(r.ticket,Key::TrafficGround(_))&&!r.build),"borrowed Scene credit has one capturing Page or immutable SupportWorld owner");
             let cancelled=self.active.as_ref().is_some_and(|(_,c)|c.flag.load(Ordering::Acquire))||r.epoch!=self.job_epoch(r.ticket)
-                ||self.cache.resident(r.ticket.tile()?).is_none_or(|p|Key::Page(p.ticket)!=r.ticket);
+                ||match r.ticket{
+                    Key::Page(t)=>self.cache.resident(t.tile).is_none_or(|p|p.ticket!=t),
+                    Key::TrafficGround(k)=>self.grounds.as_ref().is_none_or(|g|!g.worker_current(&self.cache,&self.index,k)),
+                    _=>true,
+                };
             let live=if cancelled{
                 // Drop all geometry/shape payloads BEFORE any credit returns.
-                r.result=Err(anyhow::anyhow!("Source capturing page cancelled"));
+                r.result=Err(anyhow::anyhow!("Source borrowed worker cancelled"));
                 METADATA
-            }else{match r.result.as_ref(){Ok(page)=>page.page_live_bytes()?,Err(_)=>METADATA}};
+            }else{match r.result.as_ref(){Ok(page)=>page.worker_live_bytes()?,Err(_)=>METADATA}};
             if !r.permit.restore(live)?{
                 self.credit_pending=Some(r);self.cold_wait=true;return Ok(());
             }

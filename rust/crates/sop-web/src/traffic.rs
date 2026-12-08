@@ -22,7 +22,7 @@ mod police;
 pub(crate) mod picture;
 mod population;
 mod graph;
-pub(crate) use step::{Scope,BirthWorkerScope};
+pub(crate) use step::{Scope,BirthWorkerScope,PopulationGroundScope};
 pub(crate) use population::{Population,Change as PopulationChange};
 
 pub(crate) struct Runtime {

@@ -18,6 +18,84 @@ mod browser_city_graph;
 mod browser_roads;
 
 #[test]
+#[ignore="requires actual Praha Source data; SOP_NATIVE_DATA"]
+fn actual_r194_population_support_keeps_pending_contacts_and_restores_before_world_escape()->anyhow::Result<()> {
+    use sop_world::{AssetSource,MapIndex,streaming::{Budget,Cache,TemporaryCpu,TileId,Ticket},tile_job::{TileBytes,physics_budget::WorkerBudget}};
+    use std::{sync::{Arc,Mutex},path::PathBuf,future::Future,task::{Context,Poll,Waker}};
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->anyhow::Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("actual immediate files")}}
+    let files=Files(PathBuf::from(std::env::var_os("SOP_NATIVE_DATA").unwrap()));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let input=|id|->anyhow::Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?;ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
+    let cache=Cache::<()>::new(Budget{cpu_bytes:768*1024*1024,..Default::default()})?;
+    struct Donor {world:Arc<sop_world::bounded::World>,_loan:TemporaryCpu}
+    let mut donors=Vec::new();
+    for (id,expected) in [(TileId(50,60),3_463_381),(TileId(50,61),5_217_853),(TileId(50,59),3_641_697),(TileId(52,60),2_762_519),(TileId(51,62),6_927_076),(TileId(51,59),2_333_529)] {
+        let mut loan=cache.reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes()).unwrap();
+        let support=input(id)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+        let bytes=support.world.retained_bytes()?+2*std::mem::size_of::<usize>();
+        // Record real target-sized ownership beside the immutable Wasm invoice.
+        eprintln!("actual donor{id:?}: Native={bytes}, capturedWasm={expected}");loan.shrink_to(bytes)?;
+        donors.push(Donor{world:support.world,_loan:loan});
+    }
+    let mut resident=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();
+    let page=input(TileId(51,60))?.with_source_ground().build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+    resident.shrink_to(page.cpu_budget_bytes)?;
+    let ir=page.physics.as_ref().unwrap().as_ref().unwrap();
+    let bins=Arc::new(sop_physics::bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=sop_physics::Scene::new_boxed(1,index.clone(),bins,sop_physics::Limits{shape_bytes:sop_physics::R2_SHAPE_BYTES,..Default::default()}).unwrap();
+    scene.configure_r2_budget().unwrap();
+    let ticket=Ticket{tile:TileId(51,60),generation:1};scene.expect(1,ticket).unwrap();
+    scene.install(1,ticket,sop_physics::Cooked::prepare(ir,Default::default(),||false).unwrap()).unwrap();
+    let inputs=sop_physics::actors::Inputs::default();scene.prepare_r2_original(1,None,&inputs).unwrap();
+    assert!(scene.prepare_r2_contact_budget(1).unwrap());
+    scene.run_r2_without_original(1,None,&inputs,Default::default(),&mut Vec::new()).unwrap();
+    let stamp=scene.r2_contacts_stamp().unwrap();assert_eq!(stamp,(1,1));assert!(scene.r2_pending_contacts());
+    assert!(!scene.external_stop_epoch_ready(1).unwrap());
+    assert!(browser_scene_credit::population_contact_current(&scene,1,stamp,Some(1)));
+    for (epoch,s,motion) in [(2,stamp,Some(1)),(1,(1,2),Some(2)),(1,stamp,None),(1,stamp,Some(2))] {assert!(!browser_scene_credit::population_contact_current(&scene,epoch,s,motion));}
+    let full=152_124_960;let charge=cache.reserve_temporary_cpu(full).unwrap();
+    let credit=Arc::new(Mutex::new(browser_scene_credit::SceneCredit{charge,full}));
+    let mut scene=browser_scene_credit::SceneAccess{inner:scene,credit:credit.clone()};
+    let baseline=cache.reserve_temporary_cpu(622_271_393-cache.counts().cpu_bytes).unwrap();
+    assert_eq!(cache.cpu_headroom(),183_034_975);
+    let cold=WorkerBudget::SourceSupport.bytes();assert_eq!(cold,184_549_376);
+    assert!(cache.reserve_temporary_cpu(cold).is_none());
+    let base=cache.cpu_headroom();let gap=cold-base;assert_eq!(gap,1_514_401);
+    assert!(gap<=sop_physics::R2_SHAPE_BYTES-63_636_768);
+    let mut permit=cache.reserve_temporary_cpu(base).unwrap();
+    let foreign=Cache::<()>::new(Default::default())?;let mut foreign_loan=foreign.reserve_temporary_cpu(1).unwrap();
+    assert!(credit.lock().unwrap().charge.move_bytes_to(&mut foreign_loan,gap).is_err());
+    credit.lock().unwrap().charge.move_bytes_to(&mut permit,gap)?;
+    let mut worker=browser_scene_credit::WorkerCredit::new(permit,Some(credit.clone()));
+    assert!(scene.checked_mut().is_err());assert!(scene.r2_pending_contacts());assert_eq!(scene.r2_contacts_stamp().unwrap(),stamp);
+    let cancelled=input(TileId(52,62))?.build_source_support_world(index.clone(),sources.clone(),||true);assert!(cancelled.is_err());
+    drop(worker);assert!(scene.checked_mut().is_ok());assert!(scene.r2_pending_contacts());assert_eq!(scene.steps(),1);
+    let mut permit=cache.reserve_temporary_cpu(base).unwrap();credit.lock().unwrap().charge.move_bytes_to(&mut permit,gap)?;
+    worker=browser_scene_credit::WorkerCredit::new(permit,Some(credit.clone()));
+    let support=input(TileId(52,62))?.build_source_support_world(index.clone(),sources,||false)?;
+    let live=support.world.retained_bytes()?+2*std::mem::size_of::<usize>();
+    // Full production SourceResult uses sizeof(SourceResult); a64KiB envelope
+    // here is stricter and includes every actual escaping header before restore.
+    assert!(live+64*1024<base);assert!(!worker.restore(base+1)?);assert!(scene.checked_mut().is_err());
+    assert!(worker.restore(live+64*1024)?);assert_eq!(credit.lock().unwrap().charge.bytes(),full);
+    assert!(scene.checked_mut().is_ok());assert!(scene.r2_pending_contacts());assert_eq!(scene.r2_contacts_stamp().unwrap(),stamp);
+    let mut loan=worker.into_inner();loan.shrink_to(live)?;
+    let escaped=Donor{world:support.world,_loan:loan};assert!(escaped.world.source_roof_readiness().is_ready());
+    assert!(donors.iter().all(|d|Arc::strong_count(&d.world)==1));
+    scene.checked_mut()?.take_r2_prop_impacts(1).unwrap();scene.checked_mut()?.acknowledge_r2(1).unwrap();
+    assert!(!scene.r2_pending_contacts());assert_eq!(scene.steps(),1);
+    assert!(!browser_scene_credit::population_contact_current(&scene,1,stamp,Some(1)));
+    eprintln!("actual R194 six donors={},base={base},gap={gap},support52_62={live},headerEnvelope=65536,fullScene={full},pending contacts preserved through cancel/restore and ACK exactly once",donors.iter().map(|d|d._loan.bytes()).sum::<usize>());
+    drop((escaped,donors,scene,credit,baseline,page,resident));assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+}
+
+#[test]
 #[ignore="requires actual Source Ujezd data; SOP_NATIVE_PUBLIC"]
 fn actual_r183_reload_joint_cache_cooks_2_3_before_scene_publication(){
     use sop_world::{AssetSource,MapIndex,streaming::{Budget,Cache,Coverage,TileId},tile_job::{TileBytes,physics_budget::WorkerBudget}};
