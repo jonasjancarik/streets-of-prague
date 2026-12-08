@@ -1,5 +1,44 @@
 # Rust engine port: remaining-stage ledger
 
+## R223 full-service graph admission; parking and flight now work, 8 December
+
+R222 source6324f16aa/frozen52382aff builds201.989s. The focused original-owned
+Hatch departure1796750104339-32992 passes157.653s:848 real ticks, strict body,
+wheel, clearance and contact guards, road entry reviewed in TPV/top. This closes
+that departure scenario; district traversal remains required. Reuse the result.
+It is not a speedup:14.133s simulation takes135.493s step wall, ratio0.104x.
+
+Normal helicopter1796750430519-34344 passes107.744s from genuine pre-entry Foot:
+ordinary E, climb/flight, paused recovery, actual landing support, E exit, Source
+save/menu and fresh process, both children exit0. Flying and close exit Eye
+reviewed. Earlier232.747s failure waited for resting, an unoccupied-only private
+field; the real aircraft had landed. Correct Source support/landing predicates
+retain actual E authority. Full walking prefix is reused, not repeated. Bailout
+and broader aircraft families remain open; current669ticks/11.15sim seconds in
+46.536s step wall establish no accelerated-simulation or clean-FPS gain.
+
+Full product startup instead exposes a real budget failure: stop-waiting first
+reserves a blanket2MiB with only1,926,616B graph headroom. The complete catalogue
+invoice is now data-derived, including602bus/3102stop,37tram/2552halt and the
+funicular bank, all standing observations and current/replacement loans. Actual
+conservative runtime+catalogue quote1,329,494B fits that headroom. Old rows remain
+funded until replacement publication and last drop. Native-only R2 navigation
+also admits the existing worker/fingerprint/input/map overlap:202,531,189B limit,
+measured202,087,703B on real53_58 publication. Legacy/shared/browser128MiB stays
+unchanged. This independent Graph category is not a new Cache loan or RSS claim.
+Actual CPU/refusal/cancel/foreign/escaped-edge case and Native strict27.230s pass;
+full device startup and long-route liveness remain required on R223.
+
+Weather reached real Mist3views and a new Source flash, but captured Progress
+was omitted by the observer adapter; corrected same-command join and flash-only
+continuation reuse that prefix. One subsequent legitimate first-frame readiness
+transition still exposed a waiting-predicate defect; owner is fixing it without
+changing physics or deadlines. Swan reached boarding/Eye/TPV/top on its ordinary
+linked start; support publication after Capture needs a read-only owner join,
+now integrated with original replies retained. Failed receipts remain failed.
+No more fresh-mooring checkpoint experiments. All remaining native and later
+browser/platform scope remains; the hard25GiB disk guard stays active.
+
 ## R222 complete picker and practical execution batch, 8 December
 
 R221 full startup reaches the real character picker, exposing tile0 rather than
