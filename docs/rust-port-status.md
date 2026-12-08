@@ -1,5 +1,36 @@
 # Rust engine port: remaining-stage ledger
 
+## R206 complete support fixes and moving Auto candidate
+
+Integratedc114314c9 retains the exact Source effect envelopes of current finite
+Traffic bodies before CPU demand reconciliation. Actual contact stamp, full ID,
+retained R2 plan and current readback authenticate interest without new retained
+state. The captured32:g1 boundary/lifetime case passes0.03s; Native59.589,
+no-Physics33.508 and shared Wasm46.463s strict checks pass. Other finite responder/
+loose-body families skip this legacy query and keep their existing support paths.
+Actual district liveness remains a device gate, not inferred from that CPU proof.
+
+Integrated93689e3ff moves the existing paid SupportWorld mesh drop before
+render-only final corner/triangle limits. Actual47_60 reproduces red3.744s;
+47_60+51_58 semantic equality/cancel/last-drop passes15.82s after focused World
+codegen. Shared47_60 render still refuses the original exact corner limit.
+Native58.432/Wasm46.623s strict checks pass on the combined Rust inputs; no new
+allocation, worker cap, actor cut or geometry change. R205 device evidence proves
+the page-prefix publication, while duplicate-donor reclamation remains CPU-case
+evidence only: that device run did not need to exercise it.
+
+Integrated390d7f4d8 adds a scoped ordinary moving-Auto branch using the genuine
+Foot seed, E/cancel/remount, reverse and guarded Source-road drive. Two actual
+completed callback samples authenticate accepted AA/HDR/current target credit;
+ordinary60Hz correctness cadence supplies no invented timing or forced tier.
+Only genuinely bracketed accepted tiers can qualify a natural transition. All
+three syntax checks and the existing affected protocol self-check pass. Reuse
+accepted manual quality and local save/recovery lifecycles; do not replay them.
+
+One R206 Native practical/Wasm production pair now batches these returns. Main
+serializes the affected district, browser176 and scoped moving-Auto scenarios;
+frozen Native opt1 remains correctness-only, never clean performance evidence.
+
 ## R205 real browser page admission clears; later CPU geometry failure
 
 Source677d71400 builds Wasm in88.177s; frozen hosted d667e20e is installed in
