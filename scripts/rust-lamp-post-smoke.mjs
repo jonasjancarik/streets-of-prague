@@ -102,8 +102,20 @@ export function lampQualityResources(s,{choice=null,lampLevel=null,shadows=false
  if(choice!==null)verifyGraphicsInput(s,choice);
  const tier=g.source_inputs.tier,row=QUALITY[tier];assert(row,'actual accepted Source tier');
  assert(g.shadow_resource_ready&&q,'actual accepted shadow resources unavailable');
- assert.equal(q.sun_size,row.shadowSize,'sun map differs from accepted Source tier');
- if(g.view.choice!=='auto')assert.equal(q.lamp_size,row.lampMap,'lamp map differs from accepted Source tier');
+ if(g.view.choice==='custom'){
+  // Custom retains its explicit Source inputs; the tier label is only the
+  // session Auto tier and does not replace those accepted map dimensions.
+  assert.equal(g.stored.choice,'custom');const c=JSON.parse(g.stored.custom),i=g.source_inputs;
+  assert.equal(q.sun_size,c.shadowSize,'sun map differs from stored Source Custom');assert.equal(q.sun_size,i.shadow_size);
+  assert.equal(q.lamp_size,c.lampMap,'lamp map differs from stored Source Custom');assert.equal(q.lamp_size,i.lamp_map);
+  assert.equal(q.lamp_level,c.cars);assert.equal(q.lamp_level,i.cars);
+  assert.equal(q.soft,c.softShadows);assert.equal(q.soft,i.soft_shadows);assert.equal(q.sun_blur,c.shadowBlur);assert.equal(q.sun_blur,i.shadow_blur);
+  assert.equal(q.sun_every_frame,c.sunEveryFrame);assert.equal(q.sun_every_frame,i.sun_every_frame);
+ }else{
+  assert.equal(q.sun_size,row.shadowSize,'sun map differs from accepted Source tier');
+  if(g.view.choice!=='auto')assert.equal(q.lamp_size,row.lampMap,'lamp map differs from accepted Source tier');
+ }
+ assert.equal(q.sun_size,g.view.shadows.sun_size);assert.equal(q.lamp_size,g.view.shadows.lamp_size);assert.equal(q.lamp_level,g.view.shadows.lamp_level);
  assert.deepEqual(g.shadow_resource_sizes,[q.sun_size,q.lamp_size],'current sun/lamp resources differ from accepted quality');
  assert.deepEqual(g.posed_lamp_resource_extent,q.lamp_level>=3?[6144,2048,1]:[1,1,1],'current posed atlas resource owner');
  if(lampLevel!==null)assert.equal(q.lamp_level,Number(lampLevel),'explicit SourceCustom lamp level not applied');
