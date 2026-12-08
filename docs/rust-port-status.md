@@ -1,5 +1,37 @@
 # Rust engine port: remaining-stage ledger
 
+## R208 taken parking identity and portable geometry candidate
+
+Integrated2d62cc8a7 fixes confirmed same-Scene parking recreation: taken3488:g1
+leaves its52_61g1 slot empty, but a same-Source g116 replacement incorrectly
+created4067:g4 at that origin. Both publishers now emit the existing opaque
+same-Cache transfer for semantic homes, including live homes after cold Crowd
+pins end. Parking follows immediately after publication and before retirement;
+matching Crowd pins retain their strict proof. One-token/ACK gates, source/map/
+recipe checks and genuine unload/reset remain. Actual52_61/taken-lease case
+passes5.33s; Native59.483/default31.325s strict checks pass. No permanent taken
+exemption or new retained state. Physical reverse/liveAuto acceptance is next.
+
+Integrateda9be46120 reuses the allocation-free, target-sized structural quote for
+the unchanged exact portable partition, retaining the valid legacy bound where
+smaller. Actual51_58 red becomes green10.85s: OsmBuilding structural59621608B vs
+legacy211703040B, joint77974212B fits226334258B child. Real51_60 remains retained;
+ordered44B/index/f64IR/support data match fullGenerated, cancel/last-drop pass.
+Ujezd compatibility6.58s passes and exercises the legacy fallback. Native56.239/
+Wasm43.990s strict checks pass. Invalid source/cancel/layout errors propagate;
+all geometry, output, worker and packet limits remain. R207 real176 had advanced
+through passenger recovery/views toScene9965 before this required-page refusal.
+
+R207 Native291.632/Wasm170.697s builds freeze5bb633b8/e2077b2e. The real fence
+startup crash is cleared; subsequent failures are preserved observer assumptions:
+post-physics lamp ownership, a cold seed heading compared after50simseconds, and
+paused recovery sampled before the current dynamic-light tail. Script corrections
+retain cold provenance/current physical body and strict lamp-frame/capture checks.
+Recovery performs one existing step then polls the exact complete packet, without
+changing deadlines or advancing paused gameplay/RNG. No complete night/Auto/ride
+pass is inferred from those partial prefixes. One R208 production pair batches
+these runtime and adapter fixes; accepted manual/local lifecycles are reused.
+
 ## R207 retained ownership and ordinary route candidate
 
 Integrateda58412aa6 corrects final packet billing: wire67824B, bin1975808B and
