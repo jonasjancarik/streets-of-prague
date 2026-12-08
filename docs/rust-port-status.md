@@ -1,5 +1,42 @@
 # Rust engine port: remaining-stage ledger
 
+## R200 combined Native intent and sleeping-contact repair
+
+Integratedfa5b5e6b1 admits legitimate manual/Auto quality intent into the existing
+paid transaction while the prior probe submission drains. Preparation, Slot/AA
+checks and actual publication/ACK fences stay strict. Accepted cubes/world/control
+remain live; current-frame donor interest keeps updating and only new captures
+hold during one paid Auto request. Native/default strict20.747/11.105s and three
+unchanged existing UI/effect/paid-Slot CPU cases pass. This is a production fix for
+the persistent675-unpublished-Enter result, not a deadline or observer waiver.
+
+Integrated406b819e3 fixes actual NativeMotion enumeration: a genuine current
+sleeping readback with zero linear/angular velocity still updates transform and
+wheels, but stays settled/inactive in the legacy loose-mover pass. Solved contact
+callbacks remain first; awake/nonzero bodies still require actual dormant-body
+promotion and retain the DormantContact refusal. No body/lease/support is removed
+and no second solver or new physics API is introduced. Six public App lifecycle
+cases pass, including actual overlapping parked leases, cancellation/refund,
+event order, same-owner sleep853→wake854 and no second mutation. Captured1076/1077
+is a candidate witness, not a claim that the old unlabelled exception identified
+that exact pair. Native26.370/Wasm52.566/default32.162s strict checks pass.
+
+Main caught and repaired a test-only literal end-of-file escape introduced after
+the App test run; only the same warm six-case target is requalified. Existing
+production gates remain applicable. The original state-red and failed receipts
+are preserved. Next one Native/Wasm production pair batches both runtime fixes;
+F11 and owned-Hatch lifecycle remain actual device gates.
+
+R199 browser3770c10f (source6756e6678) passes production300.008s and advances past
+withdrawn optional-upload publication. Its156.779s ride now reports retained Graph
+budget:33541270/33554432B after33 metadata rows. The existing actual topology replay
+matches3635 edges/4051 references and23268 topology points plus4520 other current
+points; its topology/empty-Crowd bill7104484B is not the full City bill. Do not infer
+a payer change or discard Source-valid topology from this partial invoice.
+Integrated549b2b4bc adds only small existing-boundary context to preserve the exact
+refused requester in the already-needed replay. Browser ride/Graph ownership and
+full WebTram/player-visible/platform/release scope remain open.
+
 ## R196 frozen Native reuse and R197 passage candidate
 
 R196 sourcec1c9e3c53 builds Native301.744s and Wasm186.392s, frozen as873c7bd6

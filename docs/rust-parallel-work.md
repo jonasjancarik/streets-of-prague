@@ -1,5 +1,24 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R200
+
+1. Main batches integrated Native paid quality intent/fresh moving probe interest
+   and shared sleeping-body mover enumeration into one Native/Wasm production
+   pair. Reuse component strict checks, six actual App lifecycle cases and the
+   accepted R195 full local High lifecycle. Run affected F11 and owned-Hatch
+   acceptance; the prepared district out/back follows real owned-car readiness.
+2. ground_cold owns actual contact/wake/event-order acceptance and Native actor/
+   collider lifecycle incidents. The sleeping-zero adapter fix is integrated;
+   original DormantContact guards and awake promotion stay. Complete evidence is
+   retained in existing immutable status/capture sidecars, without byte-cap growth.
+3. lighting_recovery owns real F11/Auto intent/publication, bank reuse and moving
+   donor interest through normal controls. No extra feature WIP while this candidate
+   qualifies; keep old images/loans through their actual Queue ACK.
+4. bus_recovery owns the actual retained-Graph refusal and full176 continuation.
+   Source-valid larger retention/people edge lifetimes must remain. Exact33-row
+   replay is matched, but full allocator discrepancy is unresolved; existing-phase
+   context is included in this required build, with no speculative payer change.
+
 ## Current critical path and owners, R197
 
 1. Main keeps frozen873c7bd6 for Native observer-only replays. R195 full High
