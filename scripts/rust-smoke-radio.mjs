@@ -7,6 +7,128 @@ import {join} from 'node:path';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const RADIO_BUS = 7;
+
+export async function zeroRadioGain(call) {
+  let state=await call({op:'audio_settings',action:'toggle'});
+  assert(state.audio_settings.open&&state.game.paused,'ordinary F10 must own its actual pause');
+  for(let n=0;n<10&&state.audio_settings.selection!==9;n++)state=await call({op:'audio_settings',action:'down'});
+  assert.equal(state.audio_settings.selection,9);
+  for(let n=0;n<21&&state.audio_preferences.volumes[RADIO_BUS]>0;n++)state=await call({op:'audio_settings',action:'left'});
+  assert.equal(state.audio_preferences.volumes[RADIO_BUS],0,'ordinary Radio volume0 required');
+  state=await call({op:'audio_settings',action:'close'});
+  assert(!state.audio_settings.open&&!state.game.paused,'F10 did not restore the running game');
+  return state;
+}
+
+export function trafficRadioState(s) {
+  const r=s.audio_preferences?.radio;
+  assert(s.traffic?.requested&&s.traffic.state?.initialized&&s.traffic.state.active>0,
+    'full Source traffic must be live, not the single-car MVP');
+  assert.equal(s.traffic.state.fault,null,'actual Traffic owner failed');
+  assert(s.audio_preferences.radio_available&&r&&s.audio.device&&s.audio_context.present,
+    'traffic radio requires the ordinary audio-enabled constructor, without --mute');
+  assert.equal(s.audio_preferences.radio_error,null);
+  assert.equal(r.native_gate,null);assert.equal(r.failed_station,null);
+  assert(typeof r.warm==='boolean'&&Number.isFinite(r.warm_away)&&r.warm_away>=0,
+    'actual controller Warm status missing');
+  for(const key of [r.owner_key,r.linger_key])assert(key===null||Number.isSafeInteger(key)&&key>0,'actual full radio ID missing');
+  assert(r.linger_key===null?r.linger_away===null:Number.isFinite(r.linger_away)&&r.linger_away>=0);
+  return r;
+}
+
+// Focused ownership/geometry adapter qualification. Real audio construction is
+// retained, with ordinary F10 Radio gain0; no HTTP/PCM/loudness requalification.
+export async function checkTrafficRadio({call,step,shot,mark,walkTo,retirement=false}) {
+  let state=await call({op:'status'});trafficRadioState(state);
+  assert(state.game.driving&&!state.game.boarding.play&&!state.game.paused);
+  const key=state.player_vehicle?.key;
+  assert(Number.isSafeInteger(key)&&key>0,'current actual player radio key unavailable');
+  const station=state.audio_preferences.radio_car_station,context=trafficRadioState(state).context;
+  assert(Number.isInteger(station)&&station>=0,'real selected Source car station required');
+  const records=[];
+  const record=label=>{assert(records.length<12);records.push({label,radio:trafficRadioState(state),
+    player_key:state.player_vehicle.key,point:[state.game.walker.x,state.game.walker.y],
+    clock:state.progress.clock,elapsed:state.game.elapsed});mark(label,state);};
+  assert.equal(state.audio_preferences.volumes[RADIO_BUS],0,'ordinary F10 zero gain must precede scripted frames');
+  state=await step({handbrake:true},1);
+  assert(state.audio_context.running&&state.audio_on);
+  assert(!trafficRadioState(state).streaming&&!trafficRadioState(state).loading_static);
+  assert.equal(trafficRadioState(state).owner_key,key,'radio owner differs from current full player ID');
+  record('traffic-radio-real-owner-zero-gain');
+  state=await call({op:'interact'});
+  for(let n=0;n<360&&(state.game.driving||state.game.boarding.play);n+=6)state=await step({handbrake:true},6);
+  assert(!state.game.driving&&!state.game.boarding.play,'ordinary timed exit failed');
+  state=await step({handbrake:true},1);
+  let r=trafficRadioState(state);
+  assert(!r.want&&r.owner_key===null&&r.warm&&r.warm_away===0,'actual near-car query did not Warm on foot');
+  assert.equal(r.linger_key,key,'exit lost the same full radio owner');
+  assert.equal(r.linger_station,station);assert.equal(r.linger_away,0,'near-linger query did not reset its actual timer');
+  const returnPoint=[state.game.walker.x,state.game.walker.y];
+  record('traffic-radio-near-same-owner');
+  if(retirement){
+  // Existing real Zborovska/Petrinska route point, beyond30m of the unchanged
+  // parked Original. Only ordinary current-body controls may reach it.
+  state=await walkTo([.34,-217.46],'traffic-radio-walk-away',{run:true});
+  state=await step({handbrake:true},1);r=trafficRadioState(state);
+  assert.equal(r.linger_key,key);assert(r.linger_away>0,'same Source car has not actually left30m');
+  assert(r.warm_away>0,'observer setup: another genuine Source car prevents the warm-away interval');
+  record('traffic-radio-away-live-queries');
+  }
+  state=await call({op:'pause',value:true});
+  const held={game:state.game,progress:state.progress,warm:r.warm,warm_away:r.warm_away,
+    linger_key:r.linger_key,linger_away:r.linger_away};
+  state=await step({handbrake:true},1);await sleep(250);state=await call({op:'status'});r=trafficRadioState(state);
+  assert.deepEqual({game:state.game,progress:state.progress,warm:r.warm,warm_away:r.warm_away,
+    linger_key:r.linger_key,linger_away:r.linger_away},held,'pause advanced gameplay or controller retirement');
+  record('traffic-radio-paused-retirement');
+  state=await call({op:'pause',value:false});
+  let warmRetired=null,lingerRetired=null;
+  if(retirement){
+  warmRetired=false;lingerRetired=false;
+  for(let n=0;n<62;n++){
+    state=await step({handbrake:true},60);r=trafficRadioState(state);
+    if(r.warm_away>20){assert(!r.warm,'actual20s warm-away controller failed');warmRetired=true;}
+    if(r.linger_key===null){lingerRetired=true;break;}
+    assert.equal(r.linger_key,key,'unrelated car replaced the lingering fullID');
+  }
+  assert(lingerRetired,'same Source owner did not retire after60s of actual completed away time');
+  assert(warmRetired,'observer setup: genuine nearby traffic prevented an uninterrupted20s warm-away interval');
+  assert.equal(r.context,context);assert(!r.streaming&&!r.loading_static);
+  record('traffic-radio-retired-real-away-time');
+  state=await walkTo(returnPoint,'traffic-radio-return-same-door',{run:true});
+  state=await call({op:'interact'});
+  for(let n=0;n<360&&(!state.game.driving||state.game.boarding.play);n+=6)state=await step({handbrake:true},6);
+  state=await step({handbrake:true},1);r=trafficRadioState(state);
+  assert(state.game.driving&&!state.game.boarding.play,'ordinary same-body reentry failed');
+  assert.equal(state.player_vehicle.key,key);assert.equal(r.owner_key,key);assert.equal(r.linger_key,null);
+  assert.equal(state.audio_preferences.radio_car_station,station);assert.equal(r.context,context);
+  await shot('traffic-radio-same-owner-reentered','eye');record('traffic-radio-same-owner-reentered');
+  }else{
+    r=trafficRadioState(state);
+    assert.equal(r.linger_key,key);assert.equal(r.linger_station,station);
+    assert.equal(state.audio_preferences.radio_car_station,station);assert.equal(r.context,context);
+    record('traffic-radio-near-owner-query-complete');
+  }
+  return {state,receipt:{full_traffic:true,radio_gain:0,owner_key:key,station,context,records,
+    retirement_tail:retirement,warm_retired:warmRetired,linger_retired:lingerRetired,audible_output_qualified:false,
+    reused_stream_evidence:'docs/evidence/rust-playable-route/1796069041802-23180'}};
+}
+
+export function selfTestTrafficRadio() {
+  const s={traffic:{requested:true,state:{initialized:true,active:3,fault:null}},audio:{device:true},
+    audio_context:{present:true},audio_preferences:{radio_available:true,radio_error:null,radio:{
+      native_gate:null,failed_station:null,warm:true,warm_away:0,owner_key:4294967298,
+      linger_key:4294967301,linger_away:0}}};
+  trafficRadioState(s);
+  for(const change of [s=>s.traffic.requested=false,s=>s.traffic.state.active=0,s=>s.traffic.state.fault='ownership',
+    s=>s.audio.device=false,s=>delete s.audio_preferences.radio.warm,s=>s.audio_preferences.radio.warm_away=NaN,
+    s=>s.audio_preferences.radio.linger_key=1.5,s=>s.audio_preferences.radio.linger_away=null,
+    s=>s.audio_preferences.radio.native_gate='NativeResource',s=>s.audio_preferences.radio_error='query failed']){
+    const bad=structuredClone(s);change(bad);assert.throws(()=>trafficRadioState(bad));
+  }
+  console.log('Native full-traffic radio status/owner/fault checks passed; no device or station launched.');
+}
+
 export async function checkRadio({call, step, shot, mark, profile}) {
   const receipts = [];
   const file = key => join(profile, `kv-${Buffer.from(key).toString('hex')}.json`);

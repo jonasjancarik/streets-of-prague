@@ -195,6 +195,23 @@ The unchanged controller applies the 20s warm and 60s lingering-stream lifetimes
 paused observations supply zero elapsed time. No car/lease or spatial snapshot
 is copied or retained by this adapter. Full-product warm/retirement playback
 remains a device gate; the connected receipt above qualifies the earlier MVP.
+The focused full-traffic adapter check is
+`node scripts/rust-route-smoke.mjs --radio-traffic-check --binary=PATH
+--near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin
+--facade-cache=.codex-attachments/cache/facade-directed-route
+--test-step-budget-ms=250`. It retains the ordinary audio-enabled constructor
+and real output device, sets Radio gain to zero through F10 immediately after
+construction and before the first scripted frame,
+and checks actual controller Warm/away/owner/linger status. Its default focused
+path uses ordinary entry/exit, nearby Warm/linger and pause with the same fullID
+and remembered station. It stops on foot without another drive or reload.
+Unchanged 20s/60s controller timing reuses the existing CPU evidence. The explicit
+`--radio-retirement-tail` additionally walks on the existing Zborovská/Petřínská
+route and checks both completed-time retirements before returning to the car.
+No drive or stream/DSP/save replay is appended. Real nearby cars that prevent
+the required away interval cause an explicit setup failure; none are removed.
+`--self-test-radio-traffic` checks the bounded status/owner/fault observer without
+opening a device. Full-traffic device acceptance is still pending.
 This is a Windows live integration receipt, not qualification of every station,
 all networks, formats, long sessions, other platforms or a performance gain.
 Native transport gates and historical finite-file/PCM failures remain separate.

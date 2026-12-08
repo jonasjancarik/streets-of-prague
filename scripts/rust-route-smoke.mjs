@@ -33,8 +33,8 @@ import {auditPavement,checkPavement,checkPavementCapture,waitForPavement} from '
 import{auditPavedGround,checkPavedGround,checkPavedGroundCapture,waitForPavedGround}from'./rust-paved-ground-check.mjs';
 import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-check.mjs';
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
-import {checkRadio} from './rust-smoke-radio.mjs';
-import {checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance,checkManualQuality} from './rust-first-person-check.mjs';
+import {checkRadio,checkTrafficRadio,zeroRadioGain,selfTestTrafficRadio} from './rust-smoke-radio.mjs';
+import {acceptedRenderSamples,checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance,checkManualQuality} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
 import {sourceValidator} from './rust-cycle-mount-smoke.mjs';
@@ -45,6 +45,7 @@ import {observe as observeR1,audit as auditR1,selfTest as selfTestR1,checkFacade
 
 const root = resolve(import.meta.dirname, '..');
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
+if(process.argv.includes('--self-test-radio-traffic')){selfTestTrafficRadio();process.exit(0);}
 if(process.argv.includes('--self-test-utility-covers')){console.log(JSON.stringify(auditUtilityCovers(root),null,2));process.exit(0);}
 if(process.argv.includes('--self-test-mapped-fences')) {console.log(JSON.stringify(auditMappedFences(root),null,2));process.exit(0);}
 if(process.argv.includes('--self-test-static-tram')) {console.log(JSON.stringify(auditStaticTram(root),null,2));process.exit(0);}
@@ -74,7 +75,18 @@ assert(!photoCheck||fast,'Photo correctness requires --fast silent fixed-step mo
 const fastControlBatch = controlBatchOption(process.argv.slice(2));
 const cruiseStats={limit:fastControlBatch,control_updates:0,physics_steps:0,rpc_requests:0,simulated_seconds:0,requested_counts:Array(7).fill(0)};
 const binaryHash = createHash('sha256').update(readFileSync(binary)).digest('hex');
-const radioCheck = process.argv.includes('--radio-check');
+const radioTrafficCheck=process.argv.includes('--radio-traffic-check');
+const radioRetirementTail=process.argv.includes('--radio-retirement-tail');
+assert(!radioRetirementTail||radioTrafficCheck,'--radio-retirement-tail extends only --radio-traffic-check');
+const radioCheck = process.argv.includes('--radio-check')||radioTrafficCheck;
+const radioTrafficCache=option('near-traffic-cache');
+const radioStepBudget=option('test-step-budget-ms');
+assert(!radioStepBudget||radioTrafficCheck&&/^\d+$/.test(radioStepBudget)&&Number(radioStepBudget)>=25&&Number(radioStepBudget)<=1000,'bounded Radio traffic step allowance only');
+assert(!radioTrafficCheck||radioTrafficCache,'--radio-traffic-check requires the authentic --near-traffic-cache');
+assert(!radioTrafficCache||radioTrafficCheck,'this carrier uses --near-traffic-cache only for --radio-traffic-check');
+if(radioTrafficCache)assert(statSync(resolve(root,radioTrafficCache)).size<=32*1024*1024,'bounded authentic Source car bank');
+const radioTrafficInput=radioTrafficCache?{path:resolve(root,radioTrafficCache),bytes:statSync(resolve(root,radioTrafficCache)).size,
+  sha256:createHash('sha256').update(readFileSync(resolve(root,radioTrafficCache))).digest('hex')}:null;
 const shopSignsCheck=process.argv.includes('--shop-sign-check');
 assert(!shopSignsCheck||(facadeCache&&option('seed-profile')),'--shop-sign-check requires genuine noon --seed-profile and --facade-cache');
 const shopSignsSource=shopSignsCheck?auditShopSigns(resolve(root,facadeCache)):null;
@@ -235,7 +247,7 @@ const actor = s => s.game.driving ? [s.game.car.x, s.game.car.y] : [s.game.walke
 const speed = s => Math.hypot(s.game.car.vx, s.game.car.vy);
 function valid(s) {
   assert.equal(s.handling, 'physical');
-  assert.equal(s.shared_lighting.hdr_samples, expectedSamples, 'unexpected live HDR sample count');
+  assert.equal(s.shared_lighting.hdr_samples, radioTrafficCheck?acceptedRenderSamples(s):expectedSamples, 'unexpected live HDR sample count');
   assert(s.ground_ready, 'active actor ground became unavailable');
   assert(!s.blocked && Number.isFinite(s.ground), 'active actor entered blocked/invalid ground');
   assert(s.follow_camera, 'current native follow-camera diagnostics are required');
@@ -397,6 +409,8 @@ async function start(extra = []) {
   await new Promise((r, j) => reservation.close(e => e ? j(e) : r()));
   const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
+    ...(radioTrafficCheck?['--traffic','--near-traffic-cache',resolve(root,radioTrafficCache)]:[]),
+    ...(radioStepBudget?['--test-step-budget-ms',radioStepBudget]:[]),
     ...((utilityCoversCheck||sportsGroundCheck||zebraCheck||roadPaintCheck)?['--rapier-r1','--rapier-r2']:rapierCheck?['--rapier-r1']:[]),
     '--save-dir', profile, '--test-port', String(port), '--width', viewportWidth, '--height', viewportHeight,
     ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []),
@@ -443,6 +457,9 @@ async function start(extra = []) {
     assert(s.audio.device && s.audio_context.present && s.audio_context.running,
       `actual audio output unavailable: ${s.audio_context.error}`);
     assert(s.audio.samples.every(Boolean), 'required foreground samples unavailable');
+    // Radio rows become available only after this real constructor. Set its
+    // ordinary F10 gain before the first scripted audio/gameplay frame.
+    if(radioTrafficCheck)s=await zeroRadioGain(call);
   }
   return valid(s);
 }
@@ -717,14 +734,16 @@ async function selfTestControlBatch() {
 
 function pursuit(s,segment,start,points=route){return drivePursuit(s,segment,start,points);}
 
-async function walkBinsTo(target,label) {
+async function walkBinsTo(target,label,{run=false}={}) {
   let s=valid(await call({op:'status'}));assert(!s.game.driving&&!s.game.boarding.play);
   assert(['third','eye'].includes(s.game.view),'bin walk controller requires actual street input semantics');
   let best=Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1]),sinceProgress=0;
   for(let i=0;i<1200&&Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1])>.25;i++) {
-    s=await steps({...binWalkInput(s.game.walker,target),handbrake:true});
+    const remaining=Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1]);
+    const count=run?Math.max(1,Math.min(12,Math.floor((remaining-.25)/Math.max(7.5,Math.hypot(s.game.walker.vx,s.game.walker.vy))*60))):1;
+    s=await steps({...binWalkInput(s.game.walker,target),handbrake:true,...(run?{run:true}:{})},count);
     const distance=Math.hypot(s.game.walker.x-target[0],s.game.walker.y-target[1]);
-    if(distance<best-.08){best=distance;sinceProgress=0;}else sinceProgress++;
+    if(distance<best-.08){best=distance;sinceProgress=0;}else sinceProgress+=count;
     assert(sinceProgress<240,`${label}: ordinary walking is obstructed; no fallback placement is allowed`);
     assert(!s.game.driving&&!s.game.boarding.play,'bin inspection unexpectedly boarded a vehicle');
   }
@@ -814,8 +833,8 @@ try {
   assert(!s.game.driving && !s.game.paused);
   assert.equal(tileAt(...actor(s)), '2_1', 'this route requires actual default Zborovska spawn');
   assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');
-  const sourceStock=seedProfile&&s.startup_stock?.committed&&s.startup_stock.profile==='source_stand_at_start';
-  if(sourceStock){const stock=s.startup_stock;assert.equal(stock.context,'saved_foot');assert(!stock.omitted&&stock.selected?.edge);const [x,y,h]=stock.selected.pose;assert(Math.hypot(s.game.car.x-x,s.game.car.y-y)<.003&&Math.abs(wrap(s.game.car.h-h))<1e-8,'Original Hatch does not match the actual Source street selection');record('actual-source-street-start',s);}
+  const sourceStock=(seedProfile||radioTrafficCheck)&&s.startup_stock?.committed&&s.startup_stock.profile==='source_stand_at_start';
+  if(sourceStock){const stock=s.startup_stock;if(seedProfile)assert.equal(stock.context,'saved_foot');assert(!stock.omitted&&stock.selected?.edge);const [x,y,h]=stock.selected.pose;assert(Math.hypot(s.game.car.x-x,s.game.car.y-y)<.003&&Math.abs(wrap(s.game.car.h-h))<1e-8,'Original Hatch does not match the actual Source street selection');record('actual-source-street-start',s);}
   else{const hatchStart=seedProfile?[s.game.walker.x-2,s.game.walker.y+5]:[1,-179];assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');}
   if(photoCheck){photoReceipt=await observePhoto({call,capture,record,out,ready});s=await call({op:'status'});}
   if(gamepadCheck){gamepadReceipt=await observePadFoot({call,pad:padFixed.step,capture,record});s=await call({op:'status'});}
@@ -934,6 +953,15 @@ try {
       scope:'ordinary timed Hatch entry, exact-clock immediate menu/fresh restore, ordinary timed exit and pedestrian Eye',
       binary,binary_sha256:binaryHash,fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
+  } else if(radioTrafficCheck){
+    const result=await checkTrafficRadio({call,step:steps,shot:capture,mark:record,walkTo:walkBinsTo,retirement:radioRetirementTail});
+    s=result.state;await stop();
+    writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
+      performance_qualified:false,audible_output_qualified:false,binary,binary_sha256:binaryHash,
+      scope:'full Source traffic Warm/linger fullID and pause; optional explicit completed-time retirement tail; real audio constructor with ordinary Radio gain0; no drive or repeated DSP/save lifecycle',
+      radio_traffic:result.receipt,near_traffic_input:radioTrafficInput,
+      observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-smoke-radio.mjs',import.meta.url))).digest('hex'),fixed_steps:fixed.stats,trace},null,2));
+    console.log(`Passed focused native full-traffic radio ownership: ${out}`);
   } else if (radioCheck) {
     const result = await checkRadio({call,step:steps,shot:capture,mark:record,profile});
     s = result.state;
@@ -1163,7 +1191,8 @@ try {
   }
   }
 } catch(error) {
-  if(rapierCheck)writeFileSync(join(out,'result.json'),JSON.stringify({passed:false,correctness_only:true,
+  if(radioTrafficCheck)writeFileSync(join(out,'last.json'),JSON.stringify({last,trace},null,2));
+  if(rapierCheck||radioTrafficCheck)writeFileSync(join(out,'result.json'),JSON.stringify({passed:false,correctness_only:true,
     performance_qualified:false,error:String(error?.stack??error),binary,binary_sha256:binaryHash,
     source_seed_sha256:seedHash,r1_inputs:r1Inputs,trace},null,2));
   throw error;
@@ -1178,7 +1207,7 @@ try {
   }
   for (const a of children) { clearTimeout(a.timer); writeFileSync(join(out, `native-${a.number}.log`), a.log); }
   writeFileSync(join(out, 'last.json'), JSON.stringify({trace, last,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),standing_signs_check:roadSignsEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),fixed_steps:fixed.stats,cruise_control:cruiseStats,bins_check:binsCheck?{source:binReference,captures:binCaptures}:undefined}, null, 2));
-  if(rapierCheck&&existsSync(join(out,'result.json'))) {
+  if((rapierCheck||radioTrafficCheck)&&existsSync(join(out,'result.json'))) {
     const result=JSON.parse(readFileSync(join(out,'result.json')));
     result.cleanup=children.map(a=>({run:a.number,exited:a.exited}));
     if(children.some(a=>!a.exited)){result.passed=false;result.cleanup_error='owned child exit was not observed';}
