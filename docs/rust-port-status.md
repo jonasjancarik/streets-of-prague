@@ -1,5 +1,45 @@
 # Rust engine port: remaining-stage ledger
 
+## R234 paired start matches; moving population diverges, 8 December
+
+R234 built in 189.198s, frozen `0aad449f`. The short single
+`1796765946584-23688` and batch `1796766042062-27344` both pass their bounded
+scenarios and the new actual-start clock assertion. Identity, initial state,
+warm state, neutral state and logical-control hashes match. Both finish 178
+walking ticks, but final population differs (crowd 305 versus 307), so the
+comparison remains **not comparable**. Investigate actual Source continuation,
+actor and presentation timing rather than dropping population checks. No
+speedup or complete gameplay acceptance is claimed. Single neutral+walk is
+298 ticks / 4.967s simulation in 30.024s step wall and 488 Step requests;
+batch is the same tick counts in 13.583s and 144 requests, descriptive only.
+The neutral phase is separately comparable: its exact start/end and population
+hashes match, with the same 120 ticks and controls. Single took 11.347s step
+wall (0.176x) / 189 requests; bounded batches took 3.578s (0.559x) / 25 requests,
+a 3.17x observed neutral-phase ratio including different real readiness holds.
+Single's 69 holds and 1.101s explicit sleep versus batch's 15 and 0.245s are
+part of those wall times. Single inner status 1.408s plus outer enrichment 2.235s
+exceeds tick 1.607s and refresh 0.847s as measured named components; response
+volume is 158.9MB versus 15.8MB including checkpoint status. Connection and
+client parse are 0.122s and 0.601s in single, and actual Rapier solve is
+0.0419s for these 120 ticks. Client time includes server work and transport, so
+the remaining client residual is not labelled IPC. This bounded comparison is
+not a walking-route speedup, rendering FPS, or clean product performance.
+
+In the differing walking endpoints the actual crowd Source wanted count is
+305 versus 307 and traffic lifetimes differ, while player game/progress remain
+identical. Source scatter depends on the real nearby metadata cohort and
+position at each life pass; asynchronous completion/cadence is a hypothesis,
+not an established cause. Capture the first divergent scatter's actual inputs,
+identity and RNG/order before choosing a runtime fix. Do not mask actor hashes,
+freeze population, or repeat the long district route.
+Code inspection finds that `NativeTraffic` deliberately freezes population
+life/refill timers while a resource-interrupted refill batch remains pending;
+actual admitted cars continue moving. R234's final life/spawn timers differ by
+0.2s while both report 419 traffic steps. Different readiness/worker completion
+cadence may therefore explain the actor divergence, but the first differing
+batch/owner and scatter inputs have not been captured; this is not yet a proven
+bug or a reason to weaken the real readiness behavior.
+
 ## R233 recorded-time pairing attempt, 8 December
 
 R233 built in 186.295s, frozen `463be24f`. Single
