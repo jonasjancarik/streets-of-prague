@@ -110,6 +110,7 @@ impl Environment for Env<'_> {
 }
 impl App {
     pub(super) fn update_street_lamps(&mut self, dt: f64) -> Result<()> {
+        #[cfg(feature="rapier-physics")] let held_start_preview = self.held_start_preview();
         // Static base, dynamic tail and their shadows are one accepted kit.
         // Replacing only the base would erase the held vehicle-light ranges.
         // Every authenticated Source continuation keeps the preceding complete
@@ -117,7 +118,7 @@ impl App {
         // cohort here would create a readiness hold inside that same tail.
         if self.light_picture_held()? { return Ok(()); }
         self.street_lamps.input = None;
-        #[cfg(feature="rapier-physics")] self.physics.hold_lamp_posts(self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested());
+        #[cfg(feature="rapier-physics")] if !held_start_preview {self.physics.hold_lamp_posts(self.options.stream&&self.options.source_atmosphere&&self.physics.lamp_posts_requested());}
         if !self.options.stream || !self.options.source_atmosphere {
             return Ok(());
         }
@@ -199,7 +200,7 @@ impl App {
                     .residents()
                     .filter_map(|r| r.payload.as_ref().map(|p| &p.world))
             }))?;
-        #[cfg(feature="rapier-physics")] if let Some(s)=&self.streaming{self.street_lamps.set_post_down(s.lamp_posts.down(u64::from(self.scene_epoch),&self.physics)?);}
+        #[cfg(feature="rapier-physics")] if !held_start_preview && let Some(s)=&self.streaming{self.street_lamps.set_post_down(s.lamp_posts.down(u64::from(self.scene_epoch),&self.physics)?);}
         let env = Env {
             world: &mvp.world,
             stream: self.streaming.as_ref().map(|s|&s.cache),
@@ -222,7 +223,7 @@ impl App {
             gpu.renderer.shadow_map_sizes().context("lamp actual map owner")?[1],
         )?;
         #[cfg(feature="rapier-physics")]
-        if let Some(stream)=&mut self.streaming {
+        if !held_start_preview && let Some(stream)=&mut self.streaming {
             let env=Env{world:&mvp.world,stream:Some(&stream.cache),navigation:Some(&stream.navigation)};
             let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()).then_some([self.game.walker.x,self.game.walker.y]);
             let result=stream.lamp_posts.update(u64::from(self.scene_epoch),&stream.cache,&self.street_lamps,source,&env,&mut self.physics,&mut gpu.renderer,walker);

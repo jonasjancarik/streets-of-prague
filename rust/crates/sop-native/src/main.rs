@@ -1684,6 +1684,9 @@ impl App {
             })
     }
     fn foreground_body_frame(&self, ground: &impl Ground) -> Result<presentation::BodyFrame> {
+        if self.held_start_preview() {
+            return presentation::BodyFrame::unpublished_start(&self.game, ground);
+        }
         // This cache is only written from a coherent extraction of the original
         // hatch, and never crosses a scene/body lifetime or GPU identity.
         let held = self
@@ -7868,7 +7871,8 @@ impl App {
         // pose/history and render clocks until its resources are installed.
         // Cold Game.car storage is not a world actor until real stock/restore
         // commits. Keep its GPU bank unposed while streaming resolves readiness.
-        if self.gpu.is_none() || self.initializing || self.pending_restore.is_some() || self.cold_startup.is_some() {
+        if self.gpu.is_none() || self.initializing || self.pending_restore.is_some()
+            || self.cold_startup.is_some() && !self.held_start_preview() {
             return;
         }
         let tram_detail=self.render_detail();
@@ -8174,9 +8178,12 @@ impl App {
             self.cycle_error = Some(format!("{error:#}"));
             return;
         }
+        let held_start_preview = self.held_start_preview();
         let bodies = match self.foreground_body_frame(&world).and_then(|mut bodies| {
             // Source CarPool.areaOf for the Original Hatch and the driven city car.
-            native_car_environment_main::pack_bodies(&mut self.car_areas, &mut bodies, &world)?;
+            if !held_start_preview {
+                native_car_environment_main::pack_bodies(&mut self.car_areas, &mut bodies, &world)?;
+            }
             Ok(bodies)
         }) {
             Ok(frame) => frame,
@@ -8190,7 +8197,7 @@ impl App {
                 return;
             }
         };
-        self.original_hatch_pose = self.player_vehicle.original_present()
+        self.original_hatch_pose = (self.player_vehicle.original_present() && !held_start_preview)
             .then_some((self.scene_epoch, bodies.frame.actors[1].transform));
         self.foreground_bodies = Some(bodies);
         let bag_life_size = !self.photo.active() && self.game.view != View::Overhead && mvp.detailed_avatar.is_some()

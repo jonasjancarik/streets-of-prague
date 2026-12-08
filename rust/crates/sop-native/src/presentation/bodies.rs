@@ -426,6 +426,19 @@ pub struct BodyFrame {
     /// (None when not driving, or when only a held/retired pose was drawn).
     pub controlled: Option<Transform>,
 }
+impl BodyFrame {
+    /// No Original stock/body exists while the ordinary start menu holds its
+    /// cold target. Keep the hidden fixed model slot, never a provisional pose.
+    pub fn unpublished_start(game: &Game, ground: &impl Ground) -> Result<Self> {
+        ensure!(game.paused && !game.driving && game.boarding.play.is_none(),
+            "unpublished SELF preview must stay paused on foot");
+        ensure!(ground.ready(game.walker.x,game.walker.y), "unpublished SELF ground preparing");
+        let frame = presentation::try_extract_without_hatch(game, None, ground)
+            .map_err(|e| anyhow::anyhow!("unpublished SELF support: {e:?}"))?;
+        Ok(Self { frame, hatch: HatchInput::from_game(game, false), cycle: None,
+            city_four_wheel: None, bus_seat: None, no_source_driver: false, controlled: None })
+    }
+}
 fn supported_four_wheel(c: &Car) -> bool {sop_core::traffic::CityVehicle::supported_player_four_wheel(c)}
 
 #[derive(Clone, Copy, Debug, serde::Serialize)]

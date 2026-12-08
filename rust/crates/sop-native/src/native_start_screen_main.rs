@@ -34,6 +34,17 @@ pub(super) fn read_card(root: &std::path::Path, area: &str) -> Saved {
 }
 
 impl App {
+    /// The ordinary menu previews SELF before stock/Scene publication. A live,
+    /// restored or released owner must use the normal gameplay extraction.
+    pub(crate) fn held_start_preview(&self) -> bool {
+        self.start.holds() && self.cold_startup.is_some_and(|at|
+            at == [self.game.walker.x,self.game.walker.y] && at.into_iter().all(f64::is_finite))
+            && self.pending_restore.is_none() && self.menu_candidate.is_none()
+            && !self.menu_loading && self.game.paused && !self.game.driving
+            && self.game.boarding.play.is_none() && self.player_vehicle.city_id().is_none()
+            && self.city_motion.is_none() && self.city_traffic.is_none()
+            && self.city_continuation.is_none()
+    }
     /// What this run can apply before its first scene publishes.
     fn start_supports(&self) -> start::Supports {
         start::Supports {

@@ -633,6 +633,18 @@ impl State {
 impl App {
     pub(crate) fn refresh_refuse_view(&mut self) -> Result<bool> {
         if !self.options.refuse{return Ok(true);}
+        if self.held_start_preview() && self.refuse.owner.is_none() {
+            // No Refuse actors exist before the ordinary Start publication.
+            // Authenticate the actual empty prepared banks, without creating a
+            // gameplay owner or changing the normal live readiness contract.
+            return Ok(self.refuse.error.is_none() && self.refuse.gpu_error.is_none()
+                && self.refuse.assets.as_ref().is_some_and(|a| self.gpu.as_ref().is_some_and(|g|
+                    g.renderer.refuse_bins_ready(&a.bins)
+                    && a.workers.iter().enumerate().all(|(i,w)|
+                        g.renderer.refuse_people_ready(i,&w.source,sop_core::refuse::FIGURES))
+                    && g.renderer.refuse_bin_status().is_some_and(|s|s.visible==0)
+                    && g.renderer.refuse_people_status().is_some_and(|s|s.visible==0))));
+        }
         if self.population_picture_held()?||self.city_continuation.is_some(){
             if let(Some(owner),Some(view),Some(mvp),Some(gpu))=(&self.refuse.owner,&self.refuse.view,&self.mvp,&mut self.gpu)&&gpu.renderer.refuse_bins_ready(&owner.assets.bins)&&(0..2).all(|m|gpu.renderer.refuse_people_ready(m,&owner.assets.workers[m].source,sop_core::refuse::FIGURES)){view.replay(&owner.assets,&mvp.avatar,&mvp.world.index,self.scene_epoch,&mut gpu.renderer,self.game.view!=View::Overhead)?;}return Ok(true);
         }
