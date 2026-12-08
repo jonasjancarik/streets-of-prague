@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R211 runtime progress and R212 complete owners, 8 December
+
+Both combined builds pass: Native298.670s, frozen28ac6874; Wasm198.065s,
+hosted522f06c1. The actual district now passes the previous physical-wheel crash:
+Scene4144 has47 physical cycles, ready support and no missing required pages.
+Its556.304s run later stops atScene4536[-4178.590,1927.940] on actual Source
+readiness. Native exits0 after observer cleanup. The named production error is
+`complete Source sign/gantry union exceeds shared32 props`:12 signs,15 lamps,
+3 poles and2 bins occupy the old aggregate32 pool. Existing family adapters each
+allow32 but compete with that base pool. ground_cold owns the complete Native
+aggregate/retirement/presolve/bin-query/record correction; original Shared32 and
+each family bound stay intact. No timeout or readiness guard is relaxed.
+Evidence: `docs/evidence/rust-rapier-r2-smoke/1796721182666-33988/`.
+
+The matching browser176 continuation progresses past the earlier Scene7039
+GPU/support failure toScene7615. Actual hired41:g1 remains valid/lost=false and
+selected destination4; complete travel still does not pass. Required50_60g198 is
+queued with no CPU payload, pending jobs0 and cold_waittrue; CPU654,759,702 of
+805,306,368 leaves150,546,666, below the standard385,875,968 worker. There is no
+GPUwait or console error. lighting_recovery owns exact page residency/funding
+and application continuation. Preserve the305.514s failed receipt and
+`.claude/worktrees/rust-qualification-r165b/docs/evidence/rust-browser-smoke/1796721822538-15204/`.
+
+Complete inactive-resource return096 is reviewed and integrated77dce: only the
+Web facade host with absent caster inputs uses real neutral textures44B rather
+than102,760,456B. Native active Source tiers and saved Quality remain unchanged.
+Full default material resident282,862,954 becomes180,102,542B; cold overlap stays
+75,497,472B. First active input must prepay102,760,448B candidate maps and retain
+the old36B through real ACK/drop. Native34.91s/noPhysics38.00s/Wasm33.36s and
+three focused real-resource/WGSL checks pass; GPU activation/loss remains open.
+No shadows-family completion or performance claim is inferred.
+
+bus_recovery continues the independent complete Web tram slice: all37 routes/
+442 global services, selected full physical cohort, shared boarding/rules,
+HUD/audio/save/recovery and bounded authenticated model upload. Existing shared
+production Credit is extracted as a portable leaf; no duplicate movement or
+resource manager. Main collects compatible complete repairs for the next pair;
+no per-helper rebuild is started. Device queue is clear; free disk34.01GiB and
+hard25GiB guard retained. All remaining stages, original starter-Hatch departure,
+browser/platform, Physical-only Rapier and every content family remain required.
+
 ## R211 combined production candidate, 8 December
 
 The actual district crash is repaired byc334b54: physical-wheel frame storage
