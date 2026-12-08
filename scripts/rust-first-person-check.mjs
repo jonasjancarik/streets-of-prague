@@ -938,7 +938,7 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,
  const held=freeze(s),epoch=s.physics.epoch,draws=s.settings.graphics.population.random_draws;
  const custom=readSettings(profile,'graphicsCustom'),original=s.settings.graphics.stored.choice;
  const probeStation=sourceIndex?manualQualityProbeStation(sourceIndex,s.street_lamps?.view?.point):null;
- const order=['ultra','high','medium','low','lowest','custom'],checked=[];
+ const order=['ultra','high','medium','low','lowest','custom'],checked=[],autoExitActivations=[];
  const rows=manualQualitySourceRows(sourceGraphics);
  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);
  s=await ui.ready('settings',(_,s)=>s.settings.page==='Graphics'&&s.settings.graphics.whole_preset_ready);
@@ -985,20 +985,31 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,
  async function press(action,wanted){const before={choice:g().stored.choice,raw:readSettings(profile,'graphics')};await call({op:'settings',action});await settled(wanted,before);}
  async function advance(){const next=manualQualityAdvance(g().stored.choice,(g().auto_selection_ready??g().auto_policy_ready)===true);await press(next.action,next.choice);}
  async function activateDrawnAuto(){
-  const until=Date.now()+90000;
-  for(;;){
-   const before={choice:g().stored.choice,raw:readSettings(profile,'graphics')};assert.equal(before.choice,'auto');
-   s=await call({op:'settings',action:'activate'});
+  const until=Date.now()+90000,attempt={commands:0,unpublished:0,readiness_waits:0,last:null};
+  const before={choice:'auto',raw:'auto'};
+  function authenticate(){
    assert.deepEqual(freeze(s),held);assert.equal(s.physics.epoch,epoch);
-   assert.equal(g().population.random_draws,draws);assert.equal(g().last_error,null,g().last_error??'Auto exit refused');
-   const wanted=manualQualityDrawnChoice(g());
-   if(wanted!==null){await settled(wanted,before);return;}
-   assert(!g().whole_preset_ready,'ordinary Auto activation was ignored at an editable boundary');
-   assert.equal(readSettings(profile,'graphics'),before.raw);assert.equal(readSettings(profile,'graphicsCustom'),custom);
-   assert(Date.now()<until,'actual Auto owners did not reach the ordinary manual boundary');await sleep(30);
-   s=await call({op:'status'});
+   assert.equal(g().population.random_draws,draws);assert.equal(readSettings(profile,'graphicsCustom'),custom);
+   return manualQualityActivationChoice(s,readSettings(profile,'graphics'));
+  }
+  for(;;){
+   s=await call({op:'status'});let wanted=authenticate();
+   if(wanted!==null){assert(attempt.commands>0,'manual choice changed before ordinary Auto activation');await settled(wanted,before);autoExitActivations.push({...attempt,accepted:wanted});return;}
+   if(g().whole_preset_ready){
+    const readyBefore=g().whole_preset_ready;
+    s=await call({op:'settings',action:'activate'});attempt.commands++;
+    wanted=authenticate();
+    if(wanted!==null){await settled(wanted,before);autoExitActivations.push({...attempt,accepted:wanted});return;}
+    // The command's own editable Snapshot can be consumed before its Queue
+    // fence completes. The later response recomputes readiness; it is not an
+    // input-time receipt. Retain the same Auto owner and retry ordinary Enter.
+    attempt.unpublished++;
+    attempt.last={before_rpc_ready:readyBefore,reply_ready:g().whole_preset_ready,reply_auto_pending:g().automatic?.pending,reply_retiring:g().automatic?.retiring_old_frames,frames:s.frames};
+   }else attempt.readiness_waits++;
+   assert(Date.now()<until,'actual Auto owners did not accept the ordinary manual activation: '+JSON.stringify(attempt));await sleep(30);
   }
  }
+
  // Enter selects the tier drawn AT that actual command, including after a
  // legitimate Auto change during capture; never guess from an older response.
  if(original==='auto')await activateDrawnAuto();
@@ -1033,7 +1044,7 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,
  await shot('manual-quality-restored-eye','eye');
  if(mark)mark('manual-quality-complete',s);
  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
- return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,source_probe_station:probeStation,cold_auto_selection:coldAutoSelection,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
+ return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,source_probe_station:probeStation,cold_auto_selection:coldAutoSelection,auto_exit_activations:autoExitActivations,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
 }
 
 // Existing ordinary chip protocol. Enter on Auto keeps its actually drawn
@@ -1116,6 +1127,18 @@ export function selfTestManualQualityPublication(){
  assert.throws(()=>manualQualityPreferencePhase(manual,'medium',{choice:'high',raw:'high'},'low'));
  manual.manual_preset.accepted_canvas_current=false;
  assert.throws(()=>manualQualityPreferencePhase(manual,'medium',{choice:'high',raw:'high'},'high'));
+ const row={settings:{page:'Quality',selected:'ManualQuality',graphics:{...structuredClone(g),last_error:null}}};
+ // A consumed command can return ready=true after the input-time Queue fence.
+ assert.equal(manualQualityActivationChoice(row,'auto'),null);
+ const requested=structuredClone(row);requested.settings.graphics.manual_preset={pending:true,requested:'ultra',accepted_canvas_current:true};
+ assert.equal(manualQualityActivationChoice(requested,'auto'),'ultra');
+ assert.equal(manualQualityActivationChoice(requested,'ultra'),'ultra');
+ const published=structuredClone(row);published.settings.graphics.stored.choice='ultra';published.settings.graphics.automatic.enabled=false;
+ assert.equal(manualQualityActivationChoice(published,'ultra'),'ultra');
+ for(const field of ['page','selected']){const foreign=structuredClone(row);foreign.settings[field]='Graphics';assert.throws(()=>manualQualityActivationChoice(foreign,'auto'));}
+ assert.throws(()=>manualQualityActivationChoice(row,'high'));
+ const refused=structuredClone(row);refused.settings.graphics.last_error='actual refusal';assert.throws(()=>manualQualityActivationChoice(refused,'auto'));
+
 }
 
 export function manualQualitySourceRows(sourceGraphics){
@@ -1135,6 +1158,19 @@ export function manualQualityDrawnChoice(graphics){
  assert(['ultra','high','medium','low','lowest'].includes(choice),'actual drawn Auto tier');
  assert.equal(choice,graphics.view.auto_tier,'Enter on Auto did not select its actual drawn tier');
  return choice;
+}
+
+// Authenticate both ordinary row ownership and its ACTUAL accepted/requested
+// recipe. A nonpublished action never counts as selecting a manual tier.
+export function manualQualityActivationChoice(state,raw){
+ assert.equal(state.settings.page,'Quality');assert.equal(state.settings.selected,'ManualQuality','ordinary manual row lost selection');
+ const g=state.settings.graphics;assert.equal(g.last_error,null,g.last_error??'Auto exit refused');
+ const wanted=manualQualityDrawnChoice(g);
+ const phase=manualQualityPreferencePhase(g,wanted??'auto',{choice:'auto',raw:'auto'},raw);
+ if(wanted===null)assert.equal(phase,'accepted','actual unchanged Auto owner is not coherent');
+ // A known manual request can publish while its response is in transit;
+ // settled() authenticates the next coherent status/profile before success.
+ return wanted;
 }
 
 // Qualification setup only: the Native consumer independently validates this
