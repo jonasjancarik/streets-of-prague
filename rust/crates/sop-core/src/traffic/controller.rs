@@ -217,7 +217,11 @@ pub(super) struct Scratch {
     pub(super) bus_options:Option<Vec<Arc<DriveEdge>>>,
     pub(super) bus_options_memory:Option<GraphMemory>,
     _allocation: OwnedAllocation,
+    /// Actual backing allocations of lane + pieces, included in _allocation.
+    lane_bytes:usize,
 }
+const _:()=assert!(std::mem::size_of::<Scratch>()<=4096);
+const LANE_PIECE_GROWTH_BYTES:usize=2*(5*std::mem::size_of::<f64>()+std::mem::size_of::<[f64;6]>());
 impl Scratch {
     fn new(g: &DriveGraph, agents: usize, limits: ControllerLimits) -> Result<Self, NetworkError> {
         if limits.lane_pieces > 65_536 {
@@ -226,15 +230,16 @@ impl Scratch {
         let bytes = limits
             .obstacles
             .checked_mul(std::mem::size_of::<Obstacle>() * 2)
-            .and_then(|n| n.checked_add(limits.lane_pieces.checked_mul(176)?))
             .and_then(|n| n.checked_add(limits.external_cars.checked_mul(320)?))
             .and_then(|n| n.checked_add(agents.checked_mul(193)?))
             .and_then(|n| n.checked_add(limits.pass_keys.checked_mul(64)?))
             .and_then(|n| n.checked_add(limits.events.checked_mul(64)?))
             .and_then(|n| n.checked_add(agents.div_ceil(8).checked_add(64)?))
             .and_then(|n| n.checked_add(4096))
-            .filter(|n| *n <= limits.bytes)
             .ok_or(NetworkError::Limit("traffic controller bytes"))?;
+        // Preserve the complete semantic maximum and historical byte guard.
+        // Empty Vecs own no lane backing storage until the real route asks.
+        if bytes.checked_add(limits.lane_pieces.checked_mul(LANE_PIECE_GROWTH_BYTES).ok_or(NetworkError::Limit("traffic lane bytes"))?).is_none_or(|n|n>limits.bytes){return Err(NetworkError::Limit("traffic controller bytes"));}
         let allocation = g.budget().reserve_owned(0, bytes)?;
         Ok(Self {
             limits,
@@ -257,6 +262,7 @@ impl Scratch {
             bus_options:None,
             bus_options_memory:None,
             _allocation: allocation,
+            lane_bytes:0,
         })
     }
     fn event(&mut self, event: TrafficEvent) -> Result<(), NetworkError> {
@@ -601,17 +607,43 @@ fn cached_merge(
     memo.insert(key, value);
     value
 }
+/// SAME Graph lease; covers both old backing arrays plus the new allocation
+/// until try_reserve_exact returns and the old array has actually gone away.
+fn grow_lane_buffer<T>(buffer:&mut Vec<T>,needed:usize,maximum:usize,credit:&mut OwnedAllocation,lane_bytes:&mut usize,byte_limit:usize)->Result<(),NetworkError>{
+    if needed>maximum{return Err(NetworkError::Limit("traffic lane pieces"));}
+    if needed<=buffer.capacity(){return Ok(());}
+    let stride=std::mem::size_of::<T>();
+    let old_buffer=buffer.capacity().checked_mul(stride).ok_or(NetworkError::Limit("traffic lane bytes"))?;
+    let next=needed.max(buffer.capacity().checked_mul(2).ok_or(NetworkError::Limit("traffic lane capacity"))?).max(4).min(maximum);
+    let new_buffer=next.checked_mul(stride).ok_or(NetworkError::Limit("traffic lane bytes"))?;
+    let old=credit.owned_bytes();
+    let base=old.checked_sub(*lane_bytes).ok_or(NetworkError::Invalid("traffic lane credit owner"))?;
+    let peer=lane_bytes.checked_sub(old_buffer).ok_or(NetworkError::Invalid("traffic lane backing owner"))?;
+    let peak=old.checked_add(new_buffer).filter(|n|*n<=byte_limit).ok_or(NetworkError::Limit("traffic lane growth bytes"))?;
+    credit.ensure_owned(0,peak)?;
+    if buffer.try_reserve_exact(next-buffer.len()).is_err(){credit.retain_owned(0,old)?;return Err(NetworkError::Limit("traffic lane allocation"));}
+    if buffer.capacity()>next{
+        // Vec uses the pinned Global allocator (exact Layout capacity). Fail
+        // closed even if that contract changes: discard private scratch before
+        // returning any credit; no oversized buffer survives this refusal.
+        drop(std::mem::take(buffer));*lane_bytes=peer;credit.retain_owned(0,base+peer)?;
+        return Err(NetworkError::Limit("traffic lane actual capacity"));
+    }
+    let actual=buffer.capacity().checked_mul(stride).ok_or(NetworkError::Limit("traffic lane bytes"))?;
+    *lane_bytes=peer.checked_add(actual).ok_or(NetworkError::Limit("traffic lane owner bytes"))?;
+    credit.retain_owned(0,base+*lane_bytes)?;
+    Ok(())
+}
 fn prepare_lane(a: &Agent, reach: f64, work: &mut Scratch) -> Result<[f64; 5], NetworkError> {
     let length = a.vehicle.car.dimensions().length;
-    let count = a.route.ahead_bounded(
-        length / 2. + 3.,
-        reach + 4.,
-        &mut work.lane,
-        work.limits.lane_pieces,
+    let count = a.route.ahead_bounded_with_growth(
+        length / 2. + 3.,reach + 4.,&mut work.lane,work.limits.lane_pieces,
+        |lane,needed|grow_lane_buffer(lane,needed,work.limits.lane_pieces*5,&mut work._allocation,&mut work.lane_bytes,work.limits.bytes),
     )?;
     if count > work.limits.lane_pieces {
         return Err(NetworkError::Limit("traffic lane pieces"));
     }
+    grow_lane_buffer(&mut work.pieces,count,work.limits.lane_pieces,&mut work._allocation,&mut work.lane_bytes,work.limits.bytes)?;
     work.pieces.clear();
     if count <= 1 {
         return Ok([count as f64, 0., 0., 0., 0.]);

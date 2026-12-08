@@ -170,12 +170,12 @@ impl City{
     }
     pub fn install_metadata(&mut self,index:&std::sync::Arc<sop_world::MapIndex>,key:super::source::grounds::Key,metadata:roads::Metadata)->Result<()>{
         ensure!(self.metadata_current(key)&&key.tile==metadata.tile,"actual traffic metadata request");
-        self.roads.install(index,metadata)?;
+        self.roads.install(index,metadata).with_context(||format!("Source metadata {key:?} graph installation"))?;
         // Metadata publication is outside an active Source callback. Refresh
         // the SAME graph owner before a new nearest/scatter/ejection cursor
         // can select its newly admitted edges. Already frozen cursors retain
         // their own original indexed/adjacent cohort through support holds.
-        self.crowd.sync_graph(&self.roads.walk,self.roads.revision())?;
+        self.crowd.sync_graph(&self.roads.walk,self.roads.revision()).with_context(||format!("Source metadata {key:?} Crowd index replacement"))?;
         self.metadata=None;Ok(())
     }
     pub fn bytes(&self)->usize{self._credit.bytes()+self.view.as_ref().map_or(0,|v|v.cache_credit_bytes()+v.parked_credit_bytes())+self.pictures.as_ref().map_or(0,|p|p.bytes())+self.queued.as_ref().map_or(0,|(_,_,p)|p.bytes())}

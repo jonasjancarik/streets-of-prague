@@ -400,6 +400,24 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
             .prepare_controller(&g, ControllerLimits::default())
             .is_err()
     );
+    // Real Route/Scratch, with the historical full65536 semantic bound. Empty
+    // backing arrays no longer consume11MiB; refusal precedes any allocation.
+    let work=traffic.controller.as_mut().unwrap();
+    assert_eq!(work.limits.lane_pieces,65_536);assert_eq!(work.lane_bytes,0);
+    assert_eq!((work.lane.capacity(),work.pieces.capacity()),(0,0));
+    let before=budget.usage().bytes;
+    let blocker=budget.reserve_memory(budget.limits().bytes-before).unwrap();
+    assert!(prepare_lane(&traffic.agents[0],12.,work).is_err());
+    assert_eq!((work.lane.capacity(),work.pieces.capacity(),work.lane_bytes),(0,0,0));
+    assert_eq!(budget.usage().bytes,budget.limits().bytes);drop(blocker);
+    let mut original=Vec::new();let agent=&traffic.agents[0];
+    let count=agent.route.ahead(agent.vehicle.car.dimensions().length/2.+3.,16.,&mut original).unwrap();
+    assert_eq!(prepare_lane(agent,12.,work).unwrap()[0],count as f64);
+    assert_eq!(work.lane[..count*5].iter().map(|v|v.to_bits()).collect::<Vec<_>>(),original[..count*5].iter().map(|v|v.to_bits()).collect::<Vec<_>>());
+    assert_eq!(work.lane_bytes,work.lane.capacity()*8+work.pieces.capacity()*std::mem::size_of::<[f64;6]>());
+    assert!(work.lane_bytes<65_536*LANE_PIECE_GROWTH_BYTES);
+    let warm=(budget.usage().bytes,work.lane.capacity(),work.pieces.capacity());
+    prepare_lane(agent,12.,work).unwrap();assert_eq!((budget.usage().bytes,work.lane.capacity(),work.pieces.capacity()),warm);
     let state = snapshot(&traffic.agents[0]);
     let mut over = |_, _, out: &mut ObstacleBuffer| {
         out.push(Obstacle {

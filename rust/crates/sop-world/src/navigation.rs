@@ -280,16 +280,37 @@ mod tests {
             // row edge/reference/point fingerprint; Core verifies it below.
             for tile in [TileId(47,60),TileId(47,61),TileId(48,58)]{assert!(!tiles.contains(&tile));tiles.push(tile);}
         }
-        let budget=GraphBudget::new(Default::default());
+        let completion=live&&std::env::var_os("SOP_TEST_PRAHA_METADATA_COMPLETION").is_some();
+        if completion{let i=tiles.iter().position(|t|*t==TileId(48,61)).unwrap();let last=tiles.remove(i);tiles.push(last);}
+        let budget=GraphBudget::new(sop_core::network::GraphLimits{bytes:if completion{32*1024*1024}else{256*1024*1024},..Default::default()});
         let mut drive=DriveGraph::with_budget(budget.clone());
         let mut walk=WalkGraph::with_budget(budget.clone());
         let mut crowd=Crowd::new(&walk,Limits{people:2416,..Default::default()}).unwrap();
         let mut rows=Vec::new();
-        let mut baseline=None;let mut peak_delta=0usize;
+        let mut baseline=None;let mut peak_delta=0usize;let mut observed_other_owners=None;
         // A 64-bit producer replay bounds these extra allocations conservatively
         // for the observed 32-bit baseline. No substitute actor/controller is
         // constructed and no production budget/roster is altered.
         for (i,tile) in tiles.iter().enumerate(){
+            if completion&&i==32{
+                let current=budget.usage();
+                assert_eq!((current.edges,current.points+4520,current.references),(3504,27162,3900),"actual R201 precompletion membership");
+                // Retain EVERY captured other owner, including existing side
+                // caches/Police/Service. Replace only the previous full65536
+                // scratch allowance with the complete typed MAXIMUM retained
+                // backing capacity of the new two bounded Vecs, not zero.
+                let maximum=65_536*(5*std::mem::size_of::<f64>()+std::mem::size_of::<[f64;6]>());
+                let old_lane=2*maximum;
+                let other=33_369_583usize.checked_sub(current.bytes).unwrap();
+                // Same independent typed Row/Arc/BTree bound used below for
+                // browser receipt headers; reserve the NEW33rd row as well.
+                use std::mem::{align_of,size_of};
+                let fields=[size_of::<usize>(),32,size_of::<sop_core::network::DriveBatch>(),size_of::<sop_core::network::WalkBatch>(),size_of::<Option<crate::built_up::Receipt>>(),size_of::<sop_core::network::GraphMemory>()];
+                let alignments=[align_of::<usize>(),1,align_of::<sop_core::network::DriveBatch>(),align_of::<sop_core::network::WalkBatch>(),align_of::<Option<crate::built_up::Receipt>>(),align_of::<sop_core::network::GraphMemory>()];
+                let row=fields.iter().sum::<usize>()+fields.len()*(alignments.into_iter().max().unwrap()-1)+2*size_of::<usize>()+128+11*(size_of::<TileId>()+size_of::<std::sync::Arc<usize>>())+12*size_of::<usize>();
+                observed_other_owners=Some(budget.reserve_memory(other-old_lane+maximum+row).unwrap());
+                eprintln!("R201 actual32 + ALL captured other owners: graph={} old_lane={old_lane} maximum_retained_lane={maximum} final_tile={tile:?}",budget.usage().bytes);
+            }
             let data=input(*tile);
             rows.push((*tile,drive.add_batch(data.drive).unwrap(),walk.add_batch(data.walk).unwrap()));
             if i==22&&!live {
@@ -316,6 +337,7 @@ mod tests {
             // Actual topology-only replay, not a substitute City/actor or a
             // claim that its retained/requested rows equal the runtime packet.
             eprintln!("R199 actual topology replay rows={} tiles={tiles:?} final={:?}; runtime fingerprint edges3635 points27788 refs4051 includes other real owners",tiles.len(),budget.usage());
+            if completion{assert!(observed_other_owners.is_some());assert!(budget.usage().bytes<32*1024*1024);drop(observed_other_owners);}
             return;
         }
         let base=baseline.unwrap();

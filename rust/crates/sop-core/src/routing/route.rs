@@ -399,6 +399,14 @@ impl Route {
         out: &mut Vec<f64>,
         max: usize,
     ) -> Result<usize, NetworkError> {
+        self.ahead_bounded_with_growth(back,fwd,out,max,|_,_|Ok(()))
+    }
+    /// Same single traversal/output order; an owning caller pays any real Vec
+    /// growth before resize. The public historical producer remains unchanged.
+    pub(crate) fn ahead_bounded_with_growth(
+        &self,back:f64,fwd:f64,out:&mut Vec<f64>,max:usize,
+        mut grow:impl FnMut(&mut Vec<f64>,usize)->Result<(),NetworkError>,
+    )->Result<usize,NetworkError>{
         if !back.is_finite() || !fwd.is_finite() {
             return Err(NetworkError::Invalid("route ahead query"));
         }
@@ -451,6 +459,7 @@ impl Route {
                 let k = n * 5;
                 n += 1;
                 if out.len() < k + 5 {
+                    grow(out,k+5)?;
                     out.resize(k + 5, 0.);
                 }
                 out[k] = ax;
