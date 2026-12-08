@@ -1,5 +1,38 @@
 # Rust engine port: remaining-stage ledger
 
+## R229 focused radio works; acknowledged-tail cleanup, 8 December
+
+R228 sourceaf7596272 builds356.426s (renderer dependencies rebuilt), frozen
+f597c26e. Focused radio1796760565325-33352 passes21.977s on that unchanged binary:
+authentic Source start, ordinary same-body timed entry/exit, full-traffic Warm,
+owner4294967298/station5 and paused timers. Real audio constructor with ordinary
+Radio gain0; no audible-output claim. Its172 completed steps advance2.85s in
+11.090s step wall. Unchanged timer/stream/DSP/save evidence is reused; no generic
+material views or long drive are required to qualify this bounded adapter.
+
+The earlier16.776s radio failure remains failed. Its aggregate Stone draw1 is
+an authentic retained functional doorway flight2_1g1/wall2413/flight0, not leaked
+fine facade. Close facade rows are zero; actual overhead is readable with no
+established visible defect. The universal zero-count assertion is an obsolete
+diagnostic under the updated acceptance, not a reason to alter Native geometry.
+
+Full startup1796760012724-14644 instead exposes a stale completed Refuse wait:
+Scene1, physical frame/contact ACK complete, no retained Source/Refuse prefix,
+ground/current GPU ready, but r2_ready remains false from the old named reason.
+Only exact completed Refuse/Medical/Fire prefix reasons now join the existing
+same-epoch, real-frame, acknowledged-tail cleanup. Live pending, foreign, zero,
+future and unacknowledged cases remain refused. Actual Source/Scene case passes
+0.78s and Native strict59.119s; the expanded NativeState unit case is honestly
+declaration-only. Product capture also waits for actual readiness without an
+extra step, skipped guard or deadline increase.
+
+One field extends the existing batch timers with outer status-enrichment time;
+its five production projection checks and conditional JS aggregation pass.
+It excludes simulation, inner status, projection/serialization, socket and
+client time, and makes no live attribution or speedup claim. This counter and
+the exact cleanup share the next production build. Full startup, district,
+performance and complete native/browser/platform gates remain required.
+
 ## R228 real admission failures; preserve practical progress, 8 December
 
 R227 sourcecf879866b builds194.109s, frozenbc1a8f8b. District
