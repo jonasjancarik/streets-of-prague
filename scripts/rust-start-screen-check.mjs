@@ -93,7 +93,8 @@ export function selfTestStartPlaces(){
  for(const edit of [q=>q.start_screen.place.held=[10,20],q=>q.start_screen.place.link=[3,4],q=>q.start_screen.screen.items[0].value='Random street',q=>q.start_screen.place.place='random']){const bad=structuredClone(linked);edit(bad);assert.throws(()=>initialStartPlace(bad,[1,2]));}
  assert.throws(()=>initialStartPlace(linked));linked.pause_menu.state.language='cs';linked.start_screen.screen.items[0].value='Místo z odkazu';assert.equal(initialStartPlace(linked,[1,2]).kind,'link');
 }
-export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null}) {
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false}) {
+  assert(!firstStartOnly||freshFirst&&typeof afterLive==='function','short throughput requires the real first Start');
   const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
@@ -202,6 +203,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     receipt.first_start.dressed=dressed(s,'first product start');
     if(afterLive)receipt.first_start.actual_step=await afterLive('first-started',s);
     exited=await call({op:'status'});await stop();
+    if(firstStartOnly){receipt.first_start_only=true;receipt.scope='actual first Start only; Continue/New not exercised by this short run';return receipt;}
   }
   assert(existsSync(autoPath(profile)), 'the exit save wrote no Source auto slot');
   const autoBefore = readFileSync(autoPath(profile), 'utf8');

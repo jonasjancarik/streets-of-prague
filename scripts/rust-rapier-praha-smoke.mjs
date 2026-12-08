@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import proj4 from 'proj4';
+import {walkSourceRoute} from './rust-courier-walk.mjs';
 import {onPolygons} from '../src/map/geo.ts';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
@@ -60,9 +61,9 @@ export function observeOwnedChild(a){
     stream.on('end',()=>{const fatal=nativeFatal(tail);if(fatal){a.last_fatal=fatal;fail('fatal');}});
   }
 }
-export async function ownedCommand(a,command){
+export async function ownedCommand(a,command,{onTiming}={}){
   a.commands.signal.throwIfAborted();
-  try{return await send(command,a.port,{signal:a.commands.signal});}catch(error){
+  try{return await send(command,a.port,{signal:a.commands.signal,onTiming});}catch(error){
     // Windows can deliver the pipe/socket close just before the actual child
     // exit event. Allow only that failed connection a bounded event-drain turn;
     // a still-live child retains the original transport failure, without retry.
@@ -306,6 +307,18 @@ export function fullProductLaunch({project,index,point,profile,option}){
   assert.deepEqual(args.slice(0,18),launcher.args);assert(!args.includes('--resume')&&!args.includes('--mute'));
   return{args,inputs,start,manifest_sha256:hash(read(join(project,'scripts/rust-windows-full-runtime-assets.json'),256*1024)),flags:launcher.args,required_banks:spec.requiredPreparations};
 }
+export function throughputStep(mode,step,record=()=>{}){
+  assert(['single','batched'].includes(mode));
+  return async(input={},count=1)=>{assert(Number.isInteger(count)&&count>=1&&count<=120,'existing guarded logical step count');record(input,count);let last;
+    if(mode==='batched')return step(input,count);
+    for(let n=0;n<count;n++)last=await step(input,1);return last;
+  };
+}
+export function compareThroughput(a,b){
+  const checks={identity:JSON.stringify(a.identity)===JSON.stringify(b.identity),start:a.initial?.state_sha256===b.initial?.state_sha256,warm:a.measured_start?.state_sha256===b.measured_start?.state_sha256,controls:a.logical_control_sha256===b.logical_control_sha256,end:a.final?.state_sha256===b.final?.state_sha256,population:a.final?.population_sha256===b.final?.population_sha256};
+  const comparable=Object.values(checks).every(Boolean)&&a.complete===true&&b.complete===true;
+  return{comparable,checks,wall_ratio_a_over_b:comparable?a.measured_wall_ms/b.measured_wall_ms:null,reason:comparable?'same recorded Source state and logical inputs':'state/input/content drift or incomplete run; no matched speedup claim'};
+}
 export function productSourceReady(s){
   const p=s.physics;return p?.ready===true&&p.r2_ready===true&&!p.held_source_prefix&&p.r2_consumer_wait==null&&p.r2_unsupported_trunk==null;
 }
@@ -317,8 +330,10 @@ export async function main(argv,scenario=null){
   assert(scenario===null||scenario.profile==='r2'&&typeof scenario.check==='function'&&typeof scenario.observe==='function','invalid owned observer extension');
   assert(!scenario?.initialFoot||scenario.profile==='r2'&&!scenario.ownedSeed,'initial Foot scenario must retain the authentic on-foot seed');
   const renderHz=scenario?.renderHz??5;assert(Number.isInteger(renderHz)&&renderHz>=1&&renderHz<=60,'bounded correctness redraw cadence');
+  const throughputOptions=argv.filter(a=>a.startsWith('--product-throughput='));assert(throughputOptions.length<=1);const throughputMode=throughputOptions[0]?.split('=')[1]??null;assert(throughputMode===null||['single','batched'].includes(throughputMode));
   const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
-  const observerProfile=productStartCheck?'full_product_start':scenario?.profile??'r1',checkPhysics=productStartCheck?checkLocalR2:scenario?.check??checkR1;
+  assert(!throughputMode||productStartCheck&&argv.includes('--graphics=high')&&argv.includes('--brief-when-waiting')&&argv.includes('--test-step-budget-ms=250'),'short throughput uses complete product/manual High and existing brief/250ms batch contract');
+  const observerProfile=productStartCheck?(throughputMode?'full_product_throughput_'+throughputMode:'full_product_start'):scenario?.profile??'r1',checkPhysics=productStartCheck?checkLocalR2:scenario?.check??checkR1;
   const helpCheck=argv.includes('--controls-help-check');
   const groundSpacingCheck=argv.includes('--ground-spacing-check'),lookCheck=argv.includes('--look-check'),roofCheck=argv.includes('--roof-quality-check'),canopyCheck=argv.includes('--canopy-check');
   const manualQualityCheck=argv.includes('--manual-quality-check');
@@ -330,8 +345,8 @@ export async function main(argv,scenario=null){
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=.+$/.test(a)),'unsupported R1 observer option');
-  const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
+  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline)=.+$/.test(a)),'unsupported R1 observer option');
+  const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);assert(!option('product-throughput-baseline')||throughputMode,'comparison input requires short throughput mode');
   if(!productStartCheck)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require --product-start-check');
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const district=scenario?.districtPlan?.(data,index)??null,scenarioAllowance=600000+(district?.wall_allowance_ms??0);
@@ -364,14 +379,14 @@ export async function main(argv,scenario=null){
   if(lookCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-native/src/native_vehicle_lights.rs','rust/crates/sop-native/src/native_car_shade.rs','rust/crates/sop-core/src/presentation.rs','rust/crates/sop-render/src/source_wear.rs','rust/crates/sop-render/src/source_wear.wgsl','rust/crates/sop-render/src/car_shade.rs','rust/crates/sop-render/src/car_shade.wgsl','rust/crates/sop-render/src/standing_trees/fine_leaves.wgsl','src/graphics.ts','src/car.ts','src/webgpu/wear.ts','src/webgpu/trees.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(manualQualityCheck)for(const p of ['src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings/automatic.rs','rust/crates/sop-native/src/native_car_probe.rs','rust/crates/sop-native/src/streaming/probe_interest.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
-  const trace=[],runs=[],walkDirections=[],preparingCaptures=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline;
+  const trace=[],runs=[],walkDirections=[],preparingCaptures=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline,transportTiming;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));let interrupted=false;
   const lease=await checkIn('bench','Exclusive real Praha R1 contact correctness, no timing claim');
   for(const signal of signals)for(const listener of process.listeners(signal))if(!prior.get(signal).includes(listener))process.removeListener(signal,listener);
   const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
-  async function call(command){active?.commands.signal.throwIfAborted();bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await ownedCommand(active,command);if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
+  async function call(command){active?.commands.signal.throwIfAborted();bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await ownedCommand(active,command,{onTiming:transportTiming});if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
   function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
   // Main owns desktop UI automation. Retain one authenticated child identity,
   // notifying each blocked admission while actual WindowEvent focus is awaited.
@@ -490,13 +505,43 @@ export async function main(argv,scenario=null){
   async function inspectBins(s){await step({handbrake:true},180);s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({});assert(!s.game.driving&&!s.game.boarding.play);const exit=[s.game.walker.x,s.game.walker.y];await walkTo(source.walking_point,'source-standing-bins');await turnTo(source.rows.find(r=>r.row===source.contact_row).point);await call({op:'orbit',yaw:0,pitch:-.28});const eye=await shot('r1-standing-pedestrian-eye','eye');assert(eye.capture_draw.furniture_bin_draws>0);await shot('r1-standing-top','overhead');await walkTo(exit,'actual-return-door');return board();}
   async function saved(slot){let s=await call({op:'status'});while(s.save.busy){await sleep(30);s=await call({op:'status'});}const count=s.save.completed;await call({op:'save',slot});const until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>count)break;await sleep(30);}while(Date.now()<until);assert(!s.save.busy&&s.save.completed>count&&s.save.last_slot===slot);savedRaw=read(slotPath(profile,slot),1024*1024);const saved=validator.upgrade(JSON.parse(savedRaw));assert(saved&&saved.car===null&&saved.clock===s.progress.clock);mark('source-f5',s);return s;}
   async function menuReload(label){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
+  async function shortProductThroughput(initial){
+    const receipt={mode:throughputMode,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs))},phases:[],logical_controls:[],measured_wall_ms:0};
+    const epoch=initial.physics.epoch,money=initial.progress.money,health=initial.progress.health,collisions=initial.game.collisions,body=initial.detailed_avatar.body;
+    let total=0;
+    function guard(reply){valid(reply);const v=reply.brief_wait?reply.validation:reply;assert.equal(v.physics.epoch,epoch,'short workload Scene changed');if(reply.brief_wait)return reply;
+      assert(!v.game.driving&&!v.game.paused&&!v.game.boarding.play&&!v.game.walker.flight,'short workload lost ordinary Foot');assert.equal(v.progress.money,money);assert.equal(v.progress.health,health);assert.equal(v.game.collisions,collisions,'short workload real contact');assert.equal(v.detailed_avatar.body,body);return reply;}
+    function checkpoint(label,v){guard(v);productFamilies(v);const population={traffic:v.traffic?.poses,motion:v.motion?.poses,cycles:v.traffic?.cycle_poses,motion_cycles:v.motion?.cycle_poses,crowd:v.crowd?.state?.poses};
+      const population_sha256=hash(JSON.stringify(population)),state={game:v.game,progress:v.progress,epoch:v.physics.epoch,step:v.physics.scene.steps,player_vehicle:v.player_vehicle,population_sha256};
+      const record={label,file:'throughput-'+label+'.json',point:[v.game.walker.x,v.game.walker.y],epoch:v.physics.epoch,sequence:v.physics.scene.steps,elapsed:v.game.elapsed,clock:v.progress.clock,population_sha256,state_sha256:hash(JSON.stringify(state)),traffic:v.traffic?.state?.active,crowd:v.crowd?.state?.active};json(join(out,record.file),v);return record;}
+    receipt.initial=checkpoint('initial',initial);
+    async function phase(label,work){
+      const io={requests:0,request_bytes:0,response_bytes:0,connect_wall_ms:0,decode_parse_wall_ms:0,client_wall_ms:0,by_op:{}};
+      transportTiming=row=>{const key=row.op==='step'?'step':row.op==='status'?'status':'controller',r=io.by_op[key]??={requests:0,request_bytes:0,response_bytes:0,connect_wall_ms:0,decode_parse_wall_ms:0,client_wall_ms:0};for(const target of[io,r]){target.requests++;for(const k of['request_bytes','response_bytes','connect_wall_ms','decode_parse_wall_ms','client_wall_ms'])if(Number.isFinite(row[k]))target[k]+=row[k];}};
+      const steps=fixedStepper({call,validate:guard,fast:true,briefWhenWaiting:true});
+      const logical=throughputStep(throughputMode,(input,count)=>steps.step(input,count), (input,count)=>{assert(total+count<=600,'short workload completed-step envelope');total+=count;assert(receipt.logical_controls.length<600);receipt.logical_controls.push({phase:label,input:{...input},count});});
+      const row={label,stats:steps.stats,transport:io};receipt.phases.push(row);const began=performance.now();
+      try{await work(logical);row.controller_wall_ms=performance.now()-began;const readyAt=performance.now(),current=await ready('throughput-'+label);row.post_ready_wall_ms=performance.now()-readyAt;row.total_wall_ms=performance.now()-began;transportTiming=undefined;row.end=checkpoint(label,current);if(label!=='warm')receipt.measured_wall_ms+=row.total_wall_ms;return current;}
+      finally{transportTiming=undefined;row.controller_wall_ms??=performance.now()-began;}
+    }
+    try{
+      await phase('warm',step=>step({},120));
+      receipt.measured_start=receipt.phases[0].end;
+      await phase('neutral',step=>step({},120));
+      const tile=JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)),edge=tile.walk.find(e=>e.id==='8916155336>8916155339>0');assert(edge&&!edge.bridge&&!edge.tunnel&&(edge.level??0)===0);const goal=edge.pts.at(-1);assert.deepEqual(goal,[-4202.32,2267.69]);receipt.authored={tile:[52,61],edge:edge.id,goal};
+      await phase('run',step=>walkSourceRoute({call,step,mark,recordWalkRoute},{goal,goalLevel:0,label:'short-full-product-run',pace:'run',endpointGap:.25,arrived:v=>Math.hypot(v.game.walker.x-goal[0],v.game.walker.y-goal[1])<.25,guard}));
+      receipt.final=receipt.phases.at(-1).end;receipt.complete=true;
+    }catch(error){receipt.error=error.stack;throw error;}
+    finally{transportTiming=undefined;receipt.logical_control_sha256=hash(JSON.stringify(receipt.logical_controls));try{receipt.comparison=option('product-throughput-baseline')?compareThroughput(JSON.parse(read(resolve(root,option('product-throughput-baseline')),STATUS_JSON_LIMIT)),receipt):{comparable:false,reason:'baseline not supplied; pair only after recorded state/input checks'};json(join(out,'throughput.json'),receipt);}catch(artifactError){if(!receipt.error)throw artifactError;console.error('secondary throughput artifact error: '+artifactError.message);}}
+    return receipt;
+  }
   const helpPictures=[];
   try{await lease.take();deadline=Date.now()+scenarioAllowance;
     if(productStartCheck){
-      const completed=[];const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,focusWindow,linkedPoint:productRuntime.start.at,
+      const completed=[];let throughput;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,
         validateLive:async label=>{const state=productFamilies(await ready('full-product-'+label));verifyGraphicsInput(state,fixedGraphics);return state;},
-        afterLive:async label=>{await step({},1);const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock};completed.push(row);return row;}});
-      result={seed_resume_used:false,scope:'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed};passed=true;
+        afterLive:async label=>{await step({},1);const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock};completed.push(row);if(throughputMode)throughput=await shortProductThroughput(next);return row;}});
+      result={seed_resume_used:false,scope:throughputMode?'Short ordinary first Start warm/neutral/authored-run throughput ONLY; no Continue/New/fullstartup/FPS acceptance':'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed,...(throughputMode?{throughput}: {})};passed=true;
     }else{
     let s=await start(seedSlot);verifyGraphicsInput(s,fixedGraphics);if(graphicsInputProof)graphicsInputProof.observed_choice=s.settings.graphics.stored.choice;if(newStart){checkStartupInputs(startupPlan,data);linkedConstructor=validateNewFoot(s,startupPlan);}else{assert.equal(s.progress.clock,seed.clock);assert.equal(s.game.driving,!!scenario?.ownedSeed);const actual=scenario?.ownedSeed?s.game.car:s.game.walker;assert(Math.hypot(actual.x-initial[0],actual.y-initial[1])<.003);}await shot('r1-cold-third','third');await shot('r1-cold-top','overhead');
     if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'foot',{languages:true}));
