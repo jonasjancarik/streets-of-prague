@@ -1,5 +1,30 @@
 # Rust engine port: remaining-stage ledger
 
+## R212 combined candidate: honest page phases and standing props, 8 December
+
+Complete browser page phase fixdc188 is reviewed and integratedf750a4. The
+GeneratedWithin floor now prepays176MiB early inputs/stairs/other meshes/Collector,
+with explicit current World/raw IPR/buildings/Collector plus complete stair and
+visitor growth before allocation. The later pavement scratch was already paid
+by its actual StageScope and no longer occupies a disjoint initial reservation.
+All later pavement, IR, output, cook, cancellation and ownership gates remain.
+Existing stopped/birth authentication still owns any shape-credit loan.
+
+Actual50_60 normal production constructor passes9.40s with190,914,498B, exact
+complete candidate19,002,095B and retained old owner17,329,081B. Full reference
+content/order/support/IR, callback36B,501 cancellation callbacks and last-drop
+checks pass. Native/Wasm compiler checks pass; diagnostic bypass is absent from
+the whole three-file return. This is not yet a full captured-host ride pass.
+
+Main builds one Native/Wasm pair with this correction, already integrated Native
+base32-plus-three32 standing-prop ownership and explicit inactive shadow resources.
+Reuse their affected worker checks and complete R210 night/manual/local evidence.
+The next serialized practical runs target the actual district and176 continuations,
+using the established silent250ms fixed-step work quantum for Native correctness.
+Free disk33.43GiB, hard25GiB guard retained; no competing device/performance run.
+All remaining stages, Source saves, Physical-only Rapier and browser/platform scope
+remain required. Independent full Web tram implementation does not block this pair.
+
 ## Native standing aggregate whole integrated, 8 December
 
 Complete062ba9/7f12369 is integrated978b675: NativeCache49 now funds the original
