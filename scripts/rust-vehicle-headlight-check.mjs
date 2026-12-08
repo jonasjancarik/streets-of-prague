@@ -61,9 +61,11 @@ export function headlightStock(s,source,seed=null){
  return{key:s.player_vehicle.key,epoch:p.epoch,body:[...p.r2.body_handle],position:[c.x,c.y],heading:c.h,selected:structuredClone(selected),light};
 }
 
+// Step replies authenticate the live physical owner. Retained lights may still
+// describe the preceding draw; vehiclePicture stays strict at capture below.
 export function wetMotionOwner(s,previous=null){
- vehiclePicture(s,{street:true});const id=s.source_hatch?.id,p=s.physics,b=p?.r2?.owned_four_wheel,m=b?.readback?.motion,c=s.game.car;
- assert(id&&s.player_vehicle.kind==='hatch'&&JSON.stringify(id)===JSON.stringify(b?.id),'actual restored Hatch full identity/body required');
+ const id=s.source_hatch?.id,p=s.physics,b=p?.r2?.owned_four_wheel,m=b?.readback?.motion,c=s.game.car;
+ assert(id&&s.player_vehicle.kind==='hatch'&&c.class==='hatch'&&JSON.stringify(id)===JSON.stringify(s.player_vehicle.id)&&JSON.stringify(id)===JSON.stringify(b?.id),'actual restored Hatch full identity/body required');
  assert(p.r2_requested&&p.r2.active&&p.ready&&p.r2_ready&&!p.error&&!p.scene.fault&&p.scene.epoch===p.epoch&&!p.r2.pending_contacts,'current healthy Source R2 required');
  assert(m?.owner===p.epoch&&m.sequence===p.scene.steps&&m.wheel_count===4&&m.wheel_contact?.length===4&&m.wheel_contact.every(Boolean),'actual current four-wheel support');
  assert.deepEqual(b.readback.position,[c.x,c.y]);assert.equal(b.readback.heading,c.h);
@@ -95,9 +97,9 @@ export async function observeWetMotion({call,step,shot,mark,save,positivePicture
  while(speed(s)<6.7){
   assert(advanced<180,'ordinary wet-road car did not reach positive speed within3s');const input={throttle:1};s=await step(input,1);advanced++;const distance=bound(s);if(distance>best+.01){best=distance;stalled=0;}else stalled++;assert(stalled<45,'ordinary wet-road car has no bounded physical progress');if(controls.length<8&&advanced%15===0)controls.push({steps:advanced,input,point:[s.game.car.x,s.game.car.y],speed:speed(s)});
  }
- await waitWeather({call},'rain');const picture=await shot('vehicle-night-positive-blur-spray-third','third');bound(picture);const positive=positivePicture(picture,'vehicle-night-positive-blur-spray-third');
+ await waitWeather({call},'rain');const picture=await shot('vehicle-night-positive-blur-spray-third','third');bound(picture);const light=vehiclePicture(picture,{street:true});const positive=positivePicture(picture,'vehicle-night-positive-blur-spray-third');
  assert(Math.abs(picture.game.elapsed-elapsed-advanced/60)<1e-7&&Math.abs(picture.progress.clock-clock-advanced/60)<1e-5,'positive sample did not follow actual60Hz game/clock');
- const sample={speed:speed(picture),distance:bound(picture),elapsed:picture.game.elapsed,scene_steps:picture.physics.scene.steps,positive};
+ const sample={speed:speed(picture),distance:bound(picture),elapsed:picture.game.elapsed,scene_steps:picture.physics.scene.steps,light,positive};
  let braking=0;while(speed(s)>.03){assert(braking<180,'ordinary positive-drive braking failed');s=await step({handbrake:true},1);braking++;bound(s);}
  assert(speed(s)<.05);const saved=await save('hand:3');assert(saved.game.driving&&saved.source.car?.type==='hatch');assert.equal(saved.source.car.paint,owner.paint);assert.equal(saved.source.car.variant,owner.variant.name);assert.equal(saved.source.car.damage,0);assert.equal(saved.source.money,owner.money);assert.equal(saved.source.health,owner.health);
  mark('actual-positive-blur-spray-braked-saved',s);
