@@ -39,6 +39,14 @@ actual admitted cars continue moving. R234's final life/spawn timers differ by
 cadence may therefore explain the actor divergence, but the first differing
 batch/owner and scatter inputs have not been captured; this is not yet a proven
 bug or a reason to weaken the real readiness behavior.
+Shared `sop-core` Wasm compilation also passes after the heavy-centre change;
+this is a compile check only and does not qualify the deferred browser track.
+Main owns integration, Source continuation diagnosis and the device queue. The
+status-optimization owner is preparing a guarded, neutral-only Step projection
+in `.claude/worktrees/rust-script-status` using the gameplay Cargo slot; walking
+remains full-observation and unqualified. A separate presentation owner is
+reviewing the actual positive blur receipt and remaining visual scope, without
+running a competing device scenario. These are assignments, not stage passes.
 
 ## R233 recorded-time pairing attempt, 8 December
 
