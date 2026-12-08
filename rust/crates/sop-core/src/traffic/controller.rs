@@ -4,6 +4,25 @@ use std::collections::{HashMap, HashSet};
 #[path="controller/external_motion.rs"]
 mod external_motion;
 pub use external_motion::MotionIntent;
+
+// Fresh route-driven heavy vehicles are published before their first update.
+// Place their body at the same centre that update derives from the rear cursor.
+pub(super) fn initialise_heavy_centre(car: &mut Car, route: &Route) {
+    if let Some(reference) = external_motion::heavy_reference(car) {
+        let p = route.lookahead(0.).p;
+        let (x, y, _) = heavy_centre(route, p, reference);
+        car.x = x;
+        car.y = y;
+    }
+}
+
+fn heavy_centre(route: &Route, p: PathPoint, reference: external_motion::HeavyReference) -> (f64, f64, f64) {
+    let f = route.lookahead(reference.wheelbase).p;
+    let angle = if (f.x - p.x).hypot(f.y - p.y) > reference.wheelbase / 2. {
+        (f.y - p.y).atan2(f.x - p.x)
+    } else { p.ang };
+    (p.x + angle.cos() * reference.centre_offset, p.y + angle.sin() * reference.centre_offset, angle)
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CarKey(pub u64);
 impl CarKey {
@@ -1319,12 +1338,7 @@ fn step(
     let mut ang = p.ang;
     let mut centre_s=a.route.station();
     if let Some(reference) = heavy_reference {
-        let f = a.route.lookahead(reference.wheelbase).p;
-        if (f.x - p.x).hypot(f.y - p.y) > reference.wheelbase / 2. {
-            ang = (f.y - p.y).atan2(f.x - p.x);
-        }
-        x += ang.cos() * reference.centre_offset;
-        y += ang.sin() * reference.centre_offset;
+        (x, y, ang) = heavy_centre(&a.route, p, reference);
         centre_s = (centre_s + reference.centre_offset).min(a.route.legs()[0].end());
     }
 

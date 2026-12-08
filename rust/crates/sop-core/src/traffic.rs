@@ -947,6 +947,7 @@ impl Traffic {
             Route::new(g, candidate.edge.clone(), candidate.station, &mut choice,
                 RouteOptions { main: false, lean: candidate.ordinary }, SearchLimits::default())?
         };
+        controller::initialise_heavy_centre(&mut car, &route);
         let cruise = 0.95 + sample(r)? * 0.25;
         let speed = candidate.edge.speed() * 0.6;
         let vehicle = CityVehicle {

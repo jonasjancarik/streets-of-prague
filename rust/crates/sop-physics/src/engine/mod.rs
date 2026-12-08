@@ -200,6 +200,11 @@ pub struct Knock {
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
+    /// Opt-in cumulative time in this Scene's sole Rapier pipeline. Excludes
+    /// queries outside that pipeline, gameplay, readback and status construction.
+    pub solve_timing_enabled: bool,
+    pub solve_count: u64,
+    pub solve_ms: f64,
     pub memory_profile:SceneMemoryProfile,
     pub shape_limit_bytes:usize,
     pub epoch: u64,
@@ -1048,6 +1053,8 @@ impl Scene {
         self.steps
     }
     pub fn supplementary_shape_bytes(&self)->usize{self.shape_credit.as_ref().map_or(0,|p|p.bytes())}
+    /// Diagnostic only; ordinary play and every new Scene start with timing off.
+    pub fn set_solve_timing(&mut self,enabled:bool){self.backend.set_solve_timing(enabled);}
     pub fn status(&self) -> Status {
         let owned_bytes = if self.r2.is_some() {
             r2::records_capacity_bytes(self.limits)
@@ -1076,7 +1083,9 @@ impl Scene {
                     c.colliders.capacity()*std::mem::size_of::<rapier3d_f64::prelude::ColliderHandle>()+c.panes.capacity()*std::mem::size_of::<shelters::Record>()
                 })
                 .sum::<usize>();
+        let (solve_timing_enabled,solve_count,solve_ms)=self.backend.solve_timing();
         Status {
+            solve_timing_enabled,solve_count,solve_ms,
             memory_profile:self.memory_profile,
             shape_limit_bytes:self.limits.shape_bytes,
             epoch: self.epoch,

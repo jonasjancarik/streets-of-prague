@@ -9113,6 +9113,7 @@ impl App {
         pad: Option<(Option<native_gamepad::Raw>, bool)>,
     ) -> serde_json::Value {
         let mut error: Option<String> = None;
+        self.physics.set_solve_timing(self.options.scripted&&self.options.diagnostics=="cpu");
         let explicit_count = count.is_some();
         let count = count.unwrap_or(1);
         if !self.options.scripted {

@@ -26,6 +26,9 @@ pub(super) struct Body {
 pub(super) struct Backend {
     pub(super) world: PhysicsWorld,
     pub(super) source_revision:u64,
+    solve_timing: bool,
+    solve_count: u64,
+    solve_ms: f64,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Contact {
@@ -37,8 +40,10 @@ impl Backend {
     pub fn new() -> Self {
         let mut world = PhysicsWorld::new();
         world.integration_parameters.dt = DT;
-        Self { world,source_revision:0 }
+        Self { world,source_revision:0,solve_timing:false,solve_count:0,solve_ms:0. }
     }
+    pub(super) fn set_solve_timing(&mut self,enabled:bool){self.solve_timing=enabled;}
+    pub(super) fn solve_timing(&self)->(bool,u64,f64){(self.solve_timing,self.solve_count,self.solve_ms)}
     pub(super) fn source_changed(&mut self){self.source_revision=self.source_revision.checked_add(1).expect("Scene geometry revision exhausted");}
     pub fn insert_static(&mut self, collider: Collider) -> ColliderHandle {
         self.source_changed();
@@ -134,7 +139,12 @@ impl Backend {
     }
     pub(super) fn step_with_sources(&mut self,chunks:&[super::Chunk]) {
         self.source_changed();
+        let started=self.solve_timing.then(std::time::Instant::now);
         self.world.step_with_events(&super::bridge_opening::Hooks{chunks},&());
+        if let Some(started)=started {
+            self.solve_ms+=started.elapsed().as_secs_f64()*1000.;
+            self.solve_count=self.solve_count.saturating_add(1);
+        }
     }
     pub fn pose(&self, prop: Body) -> ([f64; 3], [f64; 4]) {
         let body = &self.world.bodies[prop.body];

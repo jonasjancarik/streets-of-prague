@@ -68,7 +68,7 @@ impl Traffic {
             .ok_or(NetworkError::Invalid("actual source bus profile"))?;
         let _paint = sample(random)?;
         let p = start.edge.path().at(start.station);
-        let car = Car::from_profile(profile, p.x, p.y, p.ang)
+        let mut car = Car::from_profile(profile, p.x, p.y, p.ang)
             .ok_or(NetworkError::Invalid("actual source bus constructor"))?;
         let scratch = self
             .controller
@@ -89,6 +89,7 @@ impl Traffic {
             SearchLimits::default(),
             &mut |e, opts| run.pick(g, e, opts, scratch),
         )?;
+        controller::initialise_heavy_centre(&mut car, &route);
         let identity = self.ids.allocate()?;
         let mut support = Support::default();
         support.hint = Some(road_hint(&start.edge, start.station));
@@ -344,11 +345,19 @@ mod tests {
             "fixed paint still consumes exactly Source Car's paint draw, no cruise draw"
         );
         assert_eq!(t.agents()[0].vehicle().id(), id);
+        let a = &t.agents()[0];
+        let rear = a.route.lookahead(0.).p;
+        let front = a.route.lookahead(6.).p;
+        let angle = if (front.x-rear.x).hypot(front.y-rear.y) > 3. {
+            (front.y-rear.y).atan2(front.x-rear.x)
+        } else { rear.ang };
+        let initial = [a.vehicle.car.x, a.vehicle.car.y];
+        assert!((initial[0]-rear.x-angle.cos()*2.52).hypot(initial[1]-rear.y-angle.sin()*2.52) < 1e-9);
         assert!(t.agents()[0].vehicle().car.physical.is_none());
         assert!(!CityVehicle::supported_player_four_wheel(
             &t.agents()[0].vehicle().car
         ));
-        for _ in 0..1800 {
+        for step in 0..1800 {
             let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
             let mut input = ControllerInputs {
                 near: &mut near,
@@ -357,6 +366,10 @@ mod tests {
                 signals: SignalProvider::Absent,
             };
             t.update(&g, 1. / 60., &mut input, &mut r).unwrap();
+            if step == 0 {
+                let c = &t.bus_agent(id).unwrap().vehicle.car;
+                assert!((c.x-initial[0]).hypot(c.y-initial[1]) < 0.5, "first tick must not turn placement into velocity");
+            }
             if t.bus_agent(id).unwrap().bus().unwrap().dwell > 0. {
                 break;
             }

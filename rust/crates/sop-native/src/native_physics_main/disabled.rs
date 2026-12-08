@@ -16,6 +16,7 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    pub fn set_solve_timing(&mut self,_enabled:bool){}
     pub fn has_scene(&self)->bool{false}
 
     pub(crate) fn continuation_source_current(&self,_scope:(u64,u64),_tile:sop_world::streaming::TileId)->Result<bool>{Ok(false)}

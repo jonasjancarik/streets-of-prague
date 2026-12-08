@@ -67,6 +67,23 @@ fn actual_praha_tin_capture_cooks_without_native_map_admission() {
     assert_eq!(scene.status().chunks, 1);
     assert_eq!(scene.status().props, 0);
     assert_eq!(scene.steps(), 0);
+    assert!(!scene.status().solve_timing_enabled);
+    scene.prepare_step(1,None).unwrap().run().unwrap();
+    assert_eq!(scene.status().solve_count,0,"ordinary pipeline timing stays off");
+    scene.set_solve_timing(true);
+    assert!(matches!(scene.prepare_step(2,None),Err(Error::Epoch)));
+    drop(scene.prepare_step(1,None).unwrap());
+    assert_eq!(scene.status().solve_count,0,"refused/dropped preparation did not solve");
+    assert_eq!(scene.status().solve_ms,0.);
+    scene.prepare_step(1,None).unwrap().run().unwrap();
+    let timed=scene.status();
+    assert_eq!(timed.solve_count,1);
+    assert!(timed.solve_ms.is_finite()&&timed.solve_ms>0.);
+    scene.set_solve_timing(false);
+    scene.prepare_step(1,None).unwrap().run().unwrap();
+    assert_eq!(scene.steps(),3,"diagnostics never skip actual pipeline steps");
+    assert_eq!(scene.status().solve_count,timed.solve_count);
+    assert_eq!(scene.status().solve_ms,timed.solve_ms);
     // No State/Home/Catalogue/native activation or gameplay/GPU claim.
 }
 #[test]

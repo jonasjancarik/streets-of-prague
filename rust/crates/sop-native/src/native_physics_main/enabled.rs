@@ -147,6 +147,7 @@ impl Work {
 }
 pub struct State {
     requested: bool,
+    solve_timing: bool,
     benches_enabled:bool,
     benches_wait:bool,
     pole_wait:bool,
@@ -535,6 +536,7 @@ impl State {
     pub fn new(requested: bool) -> Self {
         Self {
             requested,
+            solve_timing:false,
             benches_enabled:false,
             benches_wait:false,
             pole_wait:false,
@@ -574,6 +576,10 @@ impl State {
     }
     pub fn requested(&self) -> bool {
         self.requested
+    }
+    pub fn set_solve_timing(&mut self,enabled:bool){
+        self.solve_timing=enabled;
+        if let Some(scene)=self.scene.as_deref_mut(){scene.set_solve_timing(enabled);}
     }
     /// One canonical Source intention per close pass. Per-page publication may
     /// wait or clean up another page without withdrawing this preparation lease.
@@ -1055,6 +1061,7 @@ impl State {
             if self.r2_requested{crate::native_physics::SceneMemoryProfile::NativeFullCityCache49}else{crate::native_physics::SceneMemoryProfile::Shared},
         )
         .map_err(|e| anyhow::anyhow!("R1 scene: {e:?}"))?;
+        scene.set_solve_timing(self.solve_timing);
         if self.r2_requested{scene.configure_r2_budget().map_err(|e|anyhow::anyhow!("R2 budget before owner allocation: {e:?}"))?;}
         if !self.r2_requested {let (car,role)=legacy.context("R1 requires its actual original body")?; scene
             .prepare_legacy_hatch(epoch, car, role)

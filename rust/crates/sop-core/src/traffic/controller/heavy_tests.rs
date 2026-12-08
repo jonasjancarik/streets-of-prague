@@ -51,6 +51,14 @@ fn actual_source_heavy_acceleration_reference_and_forbidden_head_retirement() {
     assert!(graph.edges().iter().all(|e| lorry_road(e)));
     for (kind, wheelbase) in [("truck", 4.6), ("artic", 9.), ("garbage", 4.6)] {
         let (mut traffic, ids, actor) = spawn(&graph, kind);
+        let a = &traffic.agents[0];
+        let rear = a.route.lookahead(0.).p;
+        let front = a.route.lookahead(wheelbase).p;
+        let angle = if (front.x-rear.x).hypot(front.y-rear.y) > wheelbase/2. {
+            (front.y-rear.y).atan2(front.x-rear.x)
+        } else { rear.ang };
+        let initial = [a.vehicle.car.x, a.vehicle.car.y];
+        assert!((initial[0]-rear.x-angle.cos()*wheelbase*0.42).hypot(initial[1]-rear.y-angle.sin()*wheelbase*0.42) < 1e-9, "{kind} birth centre");
         let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
         let mut red = |_: &Route, _, _| {
             Ok(SignalAhead {
@@ -64,13 +72,17 @@ fn actual_source_heavy_acceleration_reference_and_forbidden_head_retirement() {
             emergencies: &[],
             signals: SignalProvider::Query(&mut red),
         };
-        for _ in 0..200 {
+        for step in 0..200 {
             assert!(
                 traffic
                     .update(&graph, 1. / 60., &mut input, &mut || 0.25)
                     .unwrap()
                     .is_empty()
             );
+            if step == 0 {
+                let c = &traffic.agents[0].vehicle.car;
+                assert!((c.x-initial[0]).hypot(c.y-initial[1]) < 0.5, "{kind} first-tick displacement");
+            }
         }
         assert_eq!(traffic.agents[0].speed, 0.);
         input.signals = SignalProvider::Absent;
