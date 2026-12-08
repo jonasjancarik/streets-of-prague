@@ -1,5 +1,40 @@
 # Rust engine port: remaining-stage ledger
 
+## R226 actual birth-demand lifetime and test throughput, 8 December
+
+R225 optimized source8954d2aee builds227.919s after strict61.674s, frozen6345c749.
+Ordinary startup1796755409241-18052 passes the previous rendering fatal, then
+Continue holds15s at the actual Refuse Source prefix; whole57.865s fails. Its
+unpublished Garbage birth34:g2 needs52_59, but actor-demand refresh discards the
+sealed query's additive demand before planning because the body is not born.
+The existing paid Refuse prefix, birth, navigation scope and pending Scene stamp
+now republish that exact query after refresh and before planning. Cancel/reset
+remove its existing owner; no new retained array or funding bypass is added.
+The real three-tile pending-step publication case passes0.76s, including absent,
+cancelled, correct publication, old-body and strict stamp/acknowledgment checks.
+
+Known zero-step waiting replies now finish after their existing validation
+producers, before unrelated outer diagnostics that would be discarded. The
+same predicate, required fields and full fault/unknown fallback remain. Four
+production CPU cases pass0.35s; the captured owner packet yields exactly the
+same compact output. No live speedup or10x execution is claimed. Combined Native
+release strict36.954s passes; reuse that unchanged source check in this batch.
+
+R225 short checks expose fixture debt without a new build: radio launch rejects
+a muted-only option0.666s, then an obsolete MVP spawn10.218s; both are corrected
+against the actual Source constructor. The next10.523s attempt reaches the cold
+picture but a legitimate streamed-ground hold is still not handled by that old
+unmuted carrier. Radio device acceptance remains open. Facade transition14.402s
+captures actual coarse wall1101 before its missing graphics-sidecar join fails;
+the complete schema join is corrected and CPU-replayed. Its reviewed image still
+differs visibly from fine detail, so no complete appearance pass follows. Reuse
+that captured product evidence; no further run solely for a passing receipt.
+
+Owned-child fatals/exits now abort pending RPCs with the actual cause and phase;
+four fake-owned-child checks pass0.604s. Accepted parking, flight, Swan and weather
+lifecycles remain reused. The next optimized batch combines required birth
+readiness and measured-path overhead work; full startup and district stay open.
+
 ## R225 combined startup, radio and facade correction, 8 December
 
 The actual R224 Refuse Garbage37:g1 reached the ordinary city-car packer. Both
