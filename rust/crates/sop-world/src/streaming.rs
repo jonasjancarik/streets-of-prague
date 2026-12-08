@@ -969,6 +969,25 @@ fn cpu_constructor_support_and_queue_retirement_preserve_the_same_owner() {
     let before=c.resident(a.tile).unwrap().ticket;
     assert!(c.reconcile((0..4).map(cpu)).is_err()); // no protected-floor truncation
     assert_eq!(c.resident(a.tile).unwrap().ticket,before);
+    // R197: a genuine partial optional upload remains CPU-required when the
+    // cold worker withdraws view demand. Publication must refuse; transfer its
+    // whole reserved resident+window into a Queue owner without a refund gap.
+    let mut partial=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:100,gpu_bytes:512*1024*1024}).unwrap();
+    let external=partial.reserve_temporary_gpu(502_674_586).unwrap();
+    partial.reconcile([demand(0,false)]).unwrap();let t=partial.requests()[0];
+    assert!(partial.finish(t,Ok((floor.clone(),10))));
+    assert!(partial.reserve_upload(t,6_791_992+1_261_512));
+    partial.reconcile([cpu(0)]).unwrap();
+    assert!(!partial.coarse_ready(t,6_791_992));
+    let prior=partial.counts();let queued=partial.retire_render(t).unwrap();
+    assert_eq!(queued.bytes(),8_053_504);assert!(queued.bytes()-6_791_992>=767_602);
+    let after=partial.counts();assert_eq!(prior.gpu_bytes+prior.external_gpu_bytes,after.gpu_bytes+after.external_gpu_bytes);
+    assert_eq!(partial.resident(t.tile).unwrap().ticket,t);assert!(Arc::ptr_eq(partial.resident(t.tile).unwrap().payload.as_ref().unwrap(),&floor));
+    assert_eq!(partial.counts().cpu_bytes,10);assert!(!partial.playable(t.tile));
+    partial.reconcile([demand(0,true),cpu(0)]).unwrap();
+    drop(queued); // Only the real renderer Queue callback permits this refund.
+    assert!(partial.reserve_upload(t,8_053_504));assert!(partial.coarse_ready(t,6_791_992));
+    assert!(partial.playable(t.tile));drop(external);
 }
 
 }

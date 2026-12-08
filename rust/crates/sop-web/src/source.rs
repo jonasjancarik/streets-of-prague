@@ -991,6 +991,28 @@ impl State {
                 c.stop();
             }
         }
+        // Reconcile may retain the CPU/Scene owner while withdrawing ONLY its
+        // optional render role. A partial upload must not later publish Coarse
+        // against that CPU-only demand. This is the current renderer: recovery
+        // clears upload/page reservations before publishing another renderer.
+        loop{
+            let ticket=self.cache.residents().find(|r|!r.gpu_requested()&&r.gpu_bytes!=0).map(|r|r.ticket);
+            let Some(ticket)=ticket else{break;};
+            if let Some(u)=self.upload.as_ref().filter(|u|u.ticket==ticket){
+                let page=self.cache.resident(ticket.tile).context("Source retained upload ticket")?;
+                ensure!(page.ticket==ticket&&page.readiness==Readiness::Collision
+                    &&u.unacked<=u.window&&u.resident.checked_add(u.window)==Some(page.gpu_bytes),
+                    "Source withdrawn upload exact reservation/window");
+            }
+            renderer.retire_tile(ticket);
+            let credit=self.cache.retire_render(ticket)?;
+            if self.upload.as_ref().is_some_and(|u|u.ticket==ticket){self.upload=None;}
+            if self.gpu_wait.is_some_and(|w|w.ticket==ticket){self.gpu_wait=None;}
+            // Transfer the WHOLE existing reservation, including all pending
+            // copies, without refund. Same already-paid QueueHold/header owner;
+            // only the real callback releases these bytes for another page.
+            self.hold_queue_credit(credit,renderer)?;
+        }
         Ok(())
     }
     /// `hold_optional`: leave optional (view prefetch) tiles queued for this
@@ -1353,7 +1375,11 @@ impl State {
         if bytes == 0 {
             return Ok(());
         }
-        let mut copies = reserve_gpu(&self.cache, bytes, "Source page Queue copies")?;
+        let copies = reserve_gpu(&self.cache, bytes, "Source page Queue copies")?;
+        self.hold_queue_credit(copies,renderer)
+    }
+    fn hold_queue_credit(&mut self,mut copies:TemporaryGpu,renderer:&sop_render::Renderer)->Result<()> {
+        ensure!(self.cache.owns_temporary_gpu(&copies),"Source same-cache retired Queue credit");
         let done = Arc::new(AtomicBool::new(false));
         let signal = done.clone();
         renderer.queue.submit([]);

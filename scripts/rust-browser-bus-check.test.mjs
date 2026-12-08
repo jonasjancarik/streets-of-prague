@@ -79,3 +79,14 @@ test('real host admits held support after Queue ACK before another Flight and re
  assert.equal(jobs,1);assert.equal(published,1);assert(events.indexOf('restore')<events.indexOf('publish'));assert(events.indexOf('publish')<events.indexOf('frame-ready'));
  actual.drain();pending=true;actual.prepareWorldFrame();assert.equal(jobs,1,'cancellation/draining keeps the existing pump gate');
 });
+
+test('withdrawn optional page keeps its exact CPU ticket and prepaid GPU owner through Queue ACK',()=>{
+ const source=readFileSync(new URL('../rust/crates/sop-web/src/source.rs',import.meta.url),'utf8');
+ const from=source.indexOf('        // Reconcile may retain the CPU/Scene owner'),to=source.indexOf('        Ok(())',from),withdraw=source.slice(from,to);
+ assert(withdraw.includes('!r.gpu_requested()&&r.gpu_bytes!=0'));
+ const ordered=(text,steps)=>{let from=-1;for(const step of steps){const at=text.indexOf(step,from+1);assert(at>from,`missing/late ${step}`);from=at;}};
+ ordered(withdraw,['page.ticket==ticket','u.unacked<=u.window','renderer.retire_tile(ticket)','self.cache.retire_render(ticket)?','self.upload=None','self.gpu_wait=None','self.hold_queue_credit(credit,renderer)?']);
+ assert(!withdraw.includes('reserve_gpu('),'retirement transfers the existing loan instead of refunding/re-reserving');
+ const hold=source.slice(source.indexOf('    fn hold_queue_credit('),source.indexOf('    /// An optional page'));
+ ordered(hold,['owns_temporary_gpu(&copies)','queue.submit([])','on_submitted_work_done','prior.loan.prepare_transfer(&mut copies, total)?.publish()','self.queue_hold = Some(']);
+});
