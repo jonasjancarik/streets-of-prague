@@ -1,5 +1,5 @@
-//! Opt-in transport projection only. The ordinary status is still assembled;
-//! simulation, readiness and all current diagnostic producers are unchanged.
+//! Opt-in waiting/owned-drive transport projections. Known waits can finish
+//! after their unchanged validation producers, before unused full diagnostics.
 use serde_json::{Value, json};
 
 pub const SCOPE: &str = "praha_r1_r2_v1";
@@ -154,7 +154,7 @@ pub fn validation(value: &mut Value) -> Value {
     }
     result
 }
-pub fn reply(mut value: Value, requested: bool) -> Value {
+pub fn take_waiting_reply(value: &mut Value, requested: bool) -> Option<Value> {
     if !requested
         || value["batch"]["completed"].as_u64() != Some(0)
         || !value["batch"]["requested"]
@@ -204,12 +204,15 @@ pub fn reply(mut value: Value, requested: bool) -> Value {
                     .is_some_and(|errors| !errors.is_empty())
             })
     {
-        return value;
+        return None;
     }
     let batch = value["batch"].take();
     let paused = value["game"]["paused"].take();
-    let validation = validation(&mut value);
-    json!({"brief_wait":true,"validation_scope":SCOPE,"batch":batch,"game":{"paused":paused},"validation":validation})
+    let validation = validation(value);
+    Some(json!({"brief_wait":true,"validation_scope":SCOPE,"batch":batch,"game":{"paused":paused},"validation":validation}))
+}
+pub fn reply(mut value: Value, requested: bool) -> Value {
+    take_waiting_reply(&mut value,requested).unwrap_or(value)
 }
 
 /// Exact successful observeParked pursuit/reverse inputs. All rows used by its
@@ -444,5 +447,32 @@ mod tests {
             projection["physics"]["scene"]["chunk_limit"], 49,
             "the exact accepted Native item profile remains a validator input"
         );
+    }
+    #[test]
+    fn early_wait_finishes_before_full_diagnostics_and_preserves_fallback() {
+        // Optional existing captured status tests the production projection on
+        // real complete owners. Only the protocol header below is a test DTO;
+        // it does not claim that capture itself was a zero-step RPC reply.
+        let mut full=if let Some(path)=std::env::var_os("SOP_NATIVE_WAIT_PACKET"){
+            let mut capture:Value=serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            if capture.get("last").is_some(){capture["last"].take()}else{capture}
+        }else{json!({"game":{"paused":false},"physics":{"scene":{"fault":false}},"tile_errors":[],"parking":{"unused":"complete current diagnostic"}})};
+        full["batch"]=json!({"requested":6,"completed":0,"reason":"preparing","dt":1./60.,"simulation_seconds":0.});
+        let mut validation_input=full.clone();
+        let expected=json!({"brief_wait":true,"validation_scope":SCOPE,"batch":full["batch"],"game":{"paused":full["game"]["paused"]},"validation":validation(&mut validation_input)});
+        let mut early=full.clone();
+        let compact=take_waiting_reply(&mut early,true).expect("actual known clean wait");
+        assert_eq!(compact,expected,"all exact owner/Scene/fault/role validation fields survive before full diagnostics");
+        assert!(early.is_null(),"successful early return moves the same packet once");
+        assert_eq!(compact,reply(full.clone(),true));
+        for (requested,reason,completed) in [(false,"preparing",0),(true,"complete",1),(true,"yield",0)]{
+            let mut fallback=full.clone();fallback["batch"]["reason"]=reason.into();fallback["batch"]["completed"]=completed.into();
+            let unchanged=fallback.clone();assert!(take_waiting_reply(&mut fallback,requested).is_none());assert_eq!(fallback,unchanged,"full fallback must retain every diagnostic without rerunning the command");
+        }
+        for fault in [json!({"fire":{"error":"actual Source failure"}}),json!({"physics":{"r2_consumer_wait":"unknown actual owner"}})]{
+            let mut fallback=full.clone();fallback.as_object_mut().unwrap().extend(fault.as_object().unwrap().clone());let unchanged=fallback.clone();
+            assert!(take_waiting_reply(&mut fallback,true).is_none());assert_eq!(fallback,unchanged);
+        }
+        eprintln!("existing full packet {}B -> same authenticated wait {}B; unused outer producers may be skipped, no wall/FPS claim",serde_json::to_vec(&full).unwrap().len(),serde_json::to_vec(&compact).unwrap().len());
     }
 }

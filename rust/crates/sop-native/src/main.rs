@@ -8947,6 +8947,26 @@ impl App {
             civilian.render(&mut gpu.renderer)
         }
     }
+    // The SAME producers feed full replies and the existing exact compact
+    // validation. No event/tick/refresh can intervene between this and fallback.
+    fn append_command_validation(&self,value:&mut serde_json::Value){
+        value["trams"] = self.tram_status();
+        value["buses"] = self.bus_status();
+        value["police"]=self.police_status();value["player_air"]=self.player_air_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["fire"]=self.fire_status();
+        value["settings"] = self.settings_status();
+        value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
+        value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
+        value["crowd"] = self.crowd_status();
+        value["cycles"] = self.cycle_status();
+        value["funicular"]=self.funicular_status();value["ferry"]=self.ferry_status();value["boat"]=self.boat_status();
+        value["player_vehicle"] = self.player_vehicle_status();
+        value["physics"] = self.physics_status();
+        value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
+        "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
+        "cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),
+        "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
+        "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
+    }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
         // A command may arrive before the next redraw after actual destruction.
         // Retire the observed device before capture/refresh or any upload.
@@ -8955,13 +8975,13 @@ impl App {
         let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
         let mut value = self.execute_command(command, event_loop);
         if value.get("game").is_some() {
+            self.append_command_validation(&mut value);
+            if let Some(wait)=native_scripted_wait::take_waiting_reply(&mut value,brief_wait){return wait;}
             value["photo"] = self.photo_status();
             value["parking"] = self.parking.status([self.game.walker.x,self.game.walker.y],self.city_motion.as_ref().map(|(m,_)|m));
             value["stopped_scene"] = self.scene_stop.status();
-            value["trams"] = self.tram_status();
-            value["buses"] = self.bus_status();
             value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();value["traffic_take"]=self.traffic_take.status();value["cycle_take"]=self.cycle_take.status();
-            value["metro_trip"] = self.metro_trip_status();value["police"]=self.police_status();value["player_air"]=self.player_air_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["heavy_roads"]=self.heavy_road_status();value["fire"]=self.fire_status();
+            value["metro_trip"] = self.metro_trip_status();value["heavy_roads"]=self.heavy_road_status();
             value["lane_assist"] = self.lane_assist.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
@@ -8987,7 +9007,6 @@ impl App {
             value["recovery"] = self.recovery.status(&self.random);
             value["audio_settings"] = serde_json::json!({"open":self.audio_settings.is_open(),"selection":self.audio_settings.selection(),"revision":self.audio_settings.revision()});
             value["first_person_settings"] = self.first_person_status();
-            value["settings"] = self.settings_status();
             value["start_screen"] = self.start_screen_status();
             value["controls_help"] = self.controls_help.status();
             value["pointer_ui"]=self.pointer_status();
@@ -9010,25 +9029,14 @@ impl App {
             value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
             value["vehicle_damage"] = self.vehicle_damage_status();
             value["hospital_error"] = serde_json::json!(self.hospital_error);
-            value["presentation_error"] = self.presentation_error.map(|e| format!("{e:?}")).into();
             value["presentation_frame_ready"] = self.presentation_frame_ready.into();
-            value["traffic"] = serde_json::json!({"requested":self.options.traffic,"waiting_graph":self.city_waiting_graph,
-                "state":self.city_traffic.as_ref().map(|t|t.status()),"poses":self.city_traffic.as_ref().map(|t|t.poses()),
-                "cycle_poses":self.city_motion.as_ref().map(|(_,b)|b.traffic_cycle_poses()),
-                "events":self.city_traffic.as_ref().map(|t|t.events()),"available_ids":self.city_ids.as_ref().map(|ids|ids.available()),
-                "render":self.gpu.as_ref().and_then(|g|g.renderer.city_car_status())});
             value["traffic_signals"] = self.traffic_signals.status();
             value["street_lamps"]=self.street_lamp_status();
             value["signal_heads"] = self.signal_heads_status();
             value["metro_markers"] = self.metro_status();
-            value["motion"] = self.city_motion.as_ref().map(|(m, b)| b.status(m)).into();
-            value["crowd"] = self.crowd_status();
             value["near_traffic"] = self.near_traffic_status();
-            value["cycles"] = self.cycle_status();
             value["departures"] = self.departures_status();
-            value["funicular"]=self.funicular_status();value["ferry"]=self.ferry_status();value["boat"]=self.boat_status();
             value["stop_waiting"]=self.stop_waiting.status();value["stop_waiting"]["requested"]=self.options.stop_waiting.into();
-            value["player_vehicle"] = self.player_vehicle_status();
             value["minimap"] = self.minimap_status();value["satnav"]=self.satnav.status();value["navigation_map"]=self.navigation_map_status();value["navigation_line"]=self.navigation_line.status();value["navigation_line"]["error"]=serde_json::json!(self.navigation_line_error);value["navigation_line"]["render"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.navigation_route_status()));value["navigation_indicators"]=self.navigation_indicators_status();
             value["hud"] = self.gpu.as_ref().map(|g|serde_json::json!({"state":g.renderer.hud_status(),"cpu_bytes":g.renderer.retained_hud_cpu_bytes()})).into();
             value["tile_sound"] = self.streaming.as_ref().map(|s| s.sound_status()).into();
@@ -9036,7 +9044,6 @@ impl App {
             value["wires"] = self.wires_status();
             value["bins"] = self.bins_status();
             value["benches"] = self.streaming.as_ref().map(|s|s.benches.status()).into();
-        value["physics"] = self.physics_status();
             value["save_transfer"] = self.transfer.status();
             value["game_hud"] = self.game_hud_status();
             value["shared_bikes"]=self.shared_bikes_status();
