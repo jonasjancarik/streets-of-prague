@@ -822,4 +822,46 @@ fn actual_r194_twenty_one_page_union_funds_bounded_manes_stripes_and_keeps_cance
  assert_eq!(cache.resident(old.tile).unwrap().payload,Some("current Mánes model owner"));
  drop(other);
  println!("live current={CURRENT} external={EXTERNAL} legacy deficit={} bounded candidate={candidate} spare={}",CURRENT+EXTERNAL+LEGACY_CANDIDATE-CAPACITY,50_415_908);
+
+ // R196's larger LIVE Ultra/current cohort, after all prior stripe refunds.
+ // These are captured whole-union bytes, not a reconstruction of other pages.
+ let (current,external,full)=(288_633_956usize,600_038_588usize,99_787_764usize);
+ let new_parts=full-peak;
+ assert_eq!(new_parts,8_196_212);
+ assert_eq!(current+full-(CAPACITY-external),39_058_264);
+ let mut cache=Cache::<&str>::new(Budget{tiles:1,jobs:1,cpu_bytes:1024,gpu_bytes:CAPACITY}).unwrap();
+ cache.reconcile([Demand{tile:TileId(54,60),required:false,cpu_required:false,gpu_requested:true,priority:0}]).unwrap();
+ let old=cache.requests()[0];assert!(cache.finish(old,Ok(("actual immutable Mánes bank",32))));assert!(cache.coarse_ready(old,model.gpu_bytes()));
+ let other=cache.reserve_temporary_gpu(external+current-model.gpu_bytes()).unwrap();
+ assert!(cache.reserve_temporary_gpu(full).is_none(),"unchanged full reupload cannot fit the actual R196 envelope");
+ let mut claim=cache.reserve_temporary_gpu(new_parts).unwrap();
+ let replacement=cache.begin_replacement(old,0).unwrap();assert!(cache.add_fine_gpu_from_claim(old,new_parts,&mut claim));
+ let before=cache.counts().gpu_bytes+cache.counts().external_gpu_bytes;
+ // Production performs this atomic existing-resident -> external handoff
+ // before cloning any acknowledged buffer/texture/style/bind handles.
+ let bank=Arc::new(cache.retire_fine_gpu_bytes(old,model.gpu_bytes()).unwrap());
+ let current_bank=bank.clone();let cancelled_alias=bank.clone();
+ assert_eq!(cache.counts().gpu_bytes+cache.counts().external_gpu_bytes,before);
+ assert_eq!(CAPACITY-before,52_533_288);
+ assert!(cache.owns_temporary_gpu(&bank));
+ let foreign=Cache::<&str>::new(Budget{tiles:1,jobs:1,cpu_bytes:1024,gpu_bytes:CAPACITY}).unwrap();
+ assert!(!foreign.owns_temporary_gpu(&bank),"another Cache may not subtract this externally owned bank");
+ let cancelled=cache.retire_fine_gpu_bytes(old,new_parts).unwrap();assert!(cache.cancel_replacement(&replacement));
+ drop(cancelled_alias);assert_eq!(bank.bytes(),model.gpu_bytes());
+ assert_eq!(cache.counts().gpu_bytes+cache.counts().external_gpu_bytes,before,"uncertain candidate ACK cannot refund new parts");
+ drop(cancelled);assert_eq!(cache.counts().gpu_bytes+cache.counts().external_gpu_bytes,before-new_parts);
+ // Retry aliases the SAME paid bank; retiring the old page cannot release it.
+ let next=cache.begin_replacement(old,0).unwrap();assert!(cache.add_fine_gpu_bytes(old,new_parts));
+ let next_bank=bank.clone();let mut worker=cache.reserve_temporary_cpu(128).unwrap();
+ let retired=cache.prepare_reserved_replacement(&next,40,new_parts,&mut worker).unwrap().publish_retiring_gpu("new ground/clutter with actual Mánes bank");
+ drop(current_bank);drop(bank);drop(retired);
+ assert_eq!(cache.counts().gpu_bytes,new_parts);assert_eq!(next_bank.bytes(),model.gpu_bytes());
+ assert_eq!(cache.counts().external_gpu_bytes,other.bytes()+model.gpu_bytes());
+ // The renderer's existing Queue/loss retirement owns this final Arc's loan
+ // after the last page alias drops; no future callback is treated as ACK here.
+ let queue_owner=Arc::try_unwrap(next_bank).ok().unwrap();
+ assert_eq!(cache.counts().external_gpu_bytes,other.bytes()+model.gpu_bytes());
+ drop(queue_owner);assert_eq!(cache.counts().external_gpu_bytes,other.bytes());
+ drop(other);
+ println!("R196 exact live union current={current} external={external} full={full} new_parts={new_parts} one_bank={} spare={}",model.gpu_bytes(),52_533_288);
 }

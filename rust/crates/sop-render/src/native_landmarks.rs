@@ -10,6 +10,8 @@ use std::{
 };
 pub mod shader;
 mod upload;
+#[cfg(not(target_arch="wasm32"))]
+mod reuse;
 #[derive(serde::Serialize)]
 pub struct LandmarkPagesStatus {
     ready: bool,
@@ -61,6 +63,9 @@ pub(crate) struct GpuModel {
     images: Vec<GpuImage>,
     bounds: [[f32; 3]; 2],
     texture_bytes: u64,
+    // Last field: all aliased resource handles drop before its last receipt.
+    #[cfg(not(target_arch="wasm32"))]
+    shared:Option<Arc<reuse::Owner>>,
 }
 pub(crate) struct GpuImage {
     texture: wgpu::Texture,
@@ -433,11 +438,10 @@ impl crate::Renderer {
         }
     }
     pub fn landmark_texture_bytes(&self) -> u64 {
-        self.pages
-            .values()
-            .flat_map(|p| &p.landmarks)
-            .map(GpuModel::texture_bytes)
-            .sum()
+        #[cfg(not(target_arch="wasm32"))]
+        {self.pages.values().flat_map(|p|&p.landmarks).filter(|m|m.shared.is_none()).map(GpuModel::texture_bytes).sum::<u64>()+self.shared_landmark_bytes().1}
+        #[cfg(target_arch="wasm32")]
+        {self.pages.values().flat_map(|p|&p.landmarks).map(GpuModel::texture_bytes).sum()}
     }
     pub fn expect_tile_landmarks(&mut self, ticket: Ticket, world: &Arc<World>) -> Result<()> {
         let n = world.landmarks.replacements.len();
@@ -705,6 +709,8 @@ impl crate::Renderer {
         self.poll_device_loss()?;
         Ok(GpuModel {
             upload: Some(Box::new(pending)),
+            #[cfg(not(target_arch="wasm32"))]
+            shared:None,
             ticket,
             source: Arc::downgrade(source),
             world: Arc::downgrade(world),

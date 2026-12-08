@@ -1305,6 +1305,7 @@ impl Renderer {
             + self.frontage_board_buffer_bytes()as u64
             + self.retained_signal_head_buffer_bytes()
             + self.pages.values().map(|p| p.buffer_bytes()).sum::<u64>()
+            + {#[cfg(not(target_arch="wasm32"))]{self.shared_landmark_bytes().0}#[cfg(target_arch="wasm32")]{0}}
             + self.vertices.iter().map(|(b, _)| b.size()).sum::<u64>()
             + self
                 .actors

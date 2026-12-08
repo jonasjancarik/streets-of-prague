@@ -289,7 +289,7 @@ impl Streaming {
                     continue;
                 }
             }
-            let bytes = if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){view_distance::page_retained_gpu_bytes(tile,renderer)}else{view_distance::page_gpu_bytes(tile, renderer)?};
+            let bytes = if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){view_distance::page_retained_gpu_bytes(tile,renderer,&self.cache)}else{view_distance::page_gpu_bytes(tile, renderer)?};
             total = total
                 .checked_add(bytes.max(r.gpu_bytes))
                 .context("complete render union byte overflow")?;

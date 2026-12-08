@@ -300,7 +300,7 @@ impl Streaming {
             .filter(|r| r.required() && r.gpu_requested())
             .try_fold(0usize, |sum, r| {
                 let tile = r.payload.as_ref()?;
-                sum.checked_add(r.gpu_bytes.max(if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){page_retained_gpu_bytes(tile,renderer)}else{page_gpu_bytes(tile, renderer).ok()?}))
+                sum.checked_add(r.gpu_bytes.max(if matches!(r.readiness,Readiness::Coarse|Readiness::Fine){page_retained_gpu_bytes(tile,renderer,&self.cache)}else{page_gpu_bytes(tile, renderer).ok()?}))
             })
     }
     pub(crate) fn view_distance_failure(&self, renderer: &Renderer) -> Option<&str> {
@@ -370,6 +370,15 @@ fn page_gpu_bytes_with_landmarks(tile:&sop_world::tile_job::PreparedTile,rendere
 
 /// Same page after the landmark uploader's real RGB/mip acknowledgements.
 /// Every non-landmark family keeps its existing conservative invoice.
-pub(super) fn page_retained_gpu_bytes(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer)->usize{
-    page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.retained_gpu_bytes())
+pub(super) fn page_retained_gpu_bytes(tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->usize{
+    let external=renderer.external_landmark_gpu_bytes(cache,&tile.world);
+    page_gpu_bytes_with_landmarks(tile,renderer,tile.world.landmarks.retained_gpu_bytes().checked_sub(external).expect("exact external landmark owner invoice"))
+}
+/// An unchanged admitted bank already has ONE real current/external receipt.
+/// All new ground/clutter/other packets retain their full candidate invoice.
+pub(super) fn replacement_gpu_bytes(old:sop_world::streaming::Ticket,tile:&sop_world::tile_job::PreparedTile,renderer:&Renderer,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<usize>{
+    let shared=renderer.reusable_landmark_gpu_bytes(cache,old,&tile.world)?;
+    if shared==0{return page_gpu_bytes(tile,renderer);}
+    anyhow::ensure!(shared==tile.world.landmarks.retained_gpu_bytes(),"complete shared landmark bank invoice");
+    Ok(page_gpu_bytes_with_landmarks(tile,renderer,0))
 }

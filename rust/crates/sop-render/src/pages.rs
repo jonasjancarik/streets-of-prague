@@ -3,7 +3,7 @@ use crate::Renderer;
 use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
 #[cfg(not(target_arch="wasm32"))]
-mod fallback_retirement;
+pub(crate) mod fallback_retirement;
 pub use replacement::PreparedTileReplacement;
 #[cfg(not(target_arch="wasm32"))]
 pub use replacement::{PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
@@ -84,7 +84,13 @@ impl Page {
             + self.landmarks.iter().map(crate::native_landmarks::GpuModel::bytes).sum::<u64>()
             + self.chimney.as_ref().map_or(0,crate::chimney_smoke::Page::bytes)
     }
-    pub(crate) fn buffer_bytes(&self)->u64{self.bytes()-self.tram_masks.iter().map(|m|m.bytes()-16).sum::<u64>()-self.landmarks.iter().map(crate::native_landmarks::GpuModel::texture_bytes).sum::<u64>()}
+    pub(crate) fn buffer_bytes(&self)->u64{
+        let bytes=self.bytes()-self.tram_masks.iter().map(|m|m.bytes()-16).sum::<u64>()-self.landmarks.iter().map(crate::native_landmarks::GpuModel::texture_bytes).sum::<u64>();
+        #[cfg(not(target_arch="wasm32"))]
+        {bytes-self.landmarks.iter().map(crate::native_landmarks::GpuModel::shared_buffer_bytes).sum::<u64>()}
+        #[cfg(target_arch="wasm32")]
+        {bytes}
+    }
     fn commit(&mut self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
         self.check_commit(normal_chunks, stone_chunks)?;
         self.ready = true;

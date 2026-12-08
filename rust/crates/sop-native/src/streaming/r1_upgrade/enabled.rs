@@ -136,7 +136,7 @@ impl State {
             _=>return Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),bytes:None,charged:false,render:true}),
         };
         Some(RequiredRender{ticket:r.ticket,next:p.key.replacement.next(),
-            bytes:p.candidate.as_ref().and_then(|c|if render{if p.charged{Some(p.gpu_bytes)}else{super::super::view_distance::page_gpu_bytes(&c.tile,renderer).ok()}}else{Some(0)}),charged:p.charged,render})
+            bytes:p.candidate.as_ref().and_then(|c|if render{if p.charged{Some(p.gpu_bytes)}else{super::super::view_distance::replacement_gpu_bytes(r.ticket,&c.tile,renderer,cache).ok()}}else{Some(0)}),charged:p.charged,render})
     }
     pub(crate) fn render_pin(&self)->Option<Ticket>{
         self.pending.as_ref().filter(|p|p.charged).map(|p|p.key.replacement.old())
@@ -499,7 +499,7 @@ impl Streaming {
                 return Ok(true);
             }
             if !pending.charged {
-                candidate.gpu_bytes=super::super::view_distance::page_gpu_bytes(&candidate.tile,renderer)?;
+                candidate.gpu_bytes=super::super::view_distance::replacement_gpu_bytes(old,&candidate.tile,renderer,&self.cache)?;
                 if pending.retirement_cpu.is_none(){
                     pending.retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
                     if pending.retirement_cpu.is_none(){self.upgrades.wait=Some("replacement GPU retirement CPU credit");return Ok(true);}
@@ -519,6 +519,7 @@ impl Streaming {
                 pending.gpu_owner = Some(renderer.owner_stamp());
                 pending.gpu_bytes = candidate.gpu_bytes;
                 pending.charged = true;
+                renderer.reuse_tile_landmarks(&mut self.cache,old,next,&candidate.tile.world)?;
             }
             let land=candidate.tile.land_use.as_ref().ok().and_then(Option::as_ref);
             renderer.expect_tile_land_use(next,land)?;
@@ -569,7 +570,7 @@ impl Streaming {
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }
             renderer.check_tile_replacement(old, next, normal, typed)?;
-            let retained=super::super::view_distance::page_retained_gpu_bytes(&candidate.tile,renderer);
+            let retained=super::super::view_distance::page_retained_gpu_bytes(&candidate.tile,renderer,&self.cache);
             ensure!(renderer.acknowledged_landmark_gpu_bytes(next,&candidate.tile.world)?==candidate.tile.world.landmarks.retained_gpu_bytes(),"replacement landmark retained invoice changed");
             let acknowledged=pending.gpu_bytes.checked_sub(retained).context("replacement retained invoice exceeds actual upload charge")?;
             if acknowledged>0{
