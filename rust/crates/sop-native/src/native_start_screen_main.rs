@@ -43,7 +43,7 @@ impl App {
             && !self.menu_loading && self.game.paused && !self.game.driving
             && self.game.boarding.play.is_none() && self.player_vehicle.city_id().is_none()
             && self.city_motion.is_none() && self.city_traffic.is_none()
-            && self.city_continuation.is_none()
+            && self.city_continuation.is_none() && !self.physics.has_scene()
     }
     /// What this run can apply before its first scene publishes.
     fn start_supports(&self) -> start::Supports {

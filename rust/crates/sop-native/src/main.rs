@@ -6979,6 +6979,7 @@ impl App {
         let Some(camera) = self.camera else {
             return Ok(());
         };
+        let held_start_preview=self.held_start_preview();
         let sign_street=self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail());
         let sign_walker=(!self.game.driving&&!self.game.boarding.active()&&!self.play_options().external_walker_motion).then_some([self.game.walker.x,self.game.walker.y]);
         #[cfg(feature="rapier-physics")]
@@ -6992,7 +6993,7 @@ impl App {
         let mut source_error=None;
         if let Some(stream)=&mut self.streaming&&stream.signs_requested(){
             let runtime=&self.runtime;
-            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street).err();
+            source_error=stream.update_road_signs(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,runtime,sign_walker,sign_street,held_start_preview).err();
         }else{gpu.renderer.hide_road_signs();}
         if !gpu.renderer.furniture_bins_ready() {
             return source_error.map_or(Ok(()),Err);
@@ -7024,11 +7025,13 @@ impl App {
         ))??;
 
         #[cfg(feature="rapier-physics")]
-        if let Some(stream)=&mut self.streaming{let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
+        if !held_start_preview && let Some(stream)=&mut self.streaming{let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
         if let (Some(stream),Some(source))=(&mut self.streaming,&self.bin_source){
             self.physics.enable_benches(true);
-            let result=stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()));
-            self.physics.hold_benches(result.is_err());
+            let result=if held_start_preview {
+                stream.benches.preview(&stream.cache,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()))
+            }else{stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,self.photo.picture().map_or(self.game.view!=View::Overhead,|p|p.detail()))};
+            if !held_start_preview {self.physics.hold_benches(result.is_err());}
             stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));if source_error.is_none(){source_error=result.err();}
         }
         source_error.map_or(Ok(()),Err)
@@ -8688,6 +8691,7 @@ impl App {
                 self.gpu.as_mut().map(|g| &mut g.renderer),
             );
         }
+        if self.held_start_preview() && self.bin_view_error.is_some() {return;}
         self.presentation_frame_ready = true;
     }
     fn refresh_people_view(&mut self) -> Result<()> {

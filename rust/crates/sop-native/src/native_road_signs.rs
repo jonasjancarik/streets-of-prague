@@ -105,8 +105,13 @@ impl State {
         physics: &mut crate::native_physics_main::State,
         walker: Option<[f64; 2]>,
         street: bool,
+        preview: bool,
         actor_gpu: &mut impl FnMut(usize, Option<usize>)->Option<TemporaryGpu>,
     ) -> Result<bool> {
+        if preview {
+            ensure!(!physics.has_scene(),"standing sign preview cannot replace a live Scene");
+            #[cfg(feature="rapier-physics")] ensure!(self.kept.is_empty(),"standing sign preview retains actual physical owners");
+        }
         self.props_ready = false;
         self.overlap_ready = true;
         self.waiting = true;
@@ -175,17 +180,17 @@ impl State {
         // CPU-only constructor/support pages are not standing GPU pages. Their
         // actual Scene tickets still contribute selected physical posts below.
         #[cfg(feature = "rapier-physics")]
-        if physics.sign_posts_requested() {
+        if !preview && physics.sign_posts_requested() {
             self.props_ready = physics.post_sources_initialized(epoch)?
                 && self.update_props(epoch, cache, renderer, runtime, physics, walker, street, actor_gpu)?;
         }
         #[cfg(feature = "rapier-physics")]
-        if !physics.sign_posts_requested() { self.props_ready = true; }
+        if !preview && !physics.sign_posts_requested() { self.props_ready = true; }
         #[cfg(not(feature = "rapier-physics"))]
-        { self.props_ready = true; }
+        { self.props_ready = !preview; }
         // Optional standing art must not refill space ahead of the selected
         // physical transaction that is holding the sole next solve.
-        if !self.props_ready || !self.overlap_ready {return Ok(false);}
+        if (!self.props_ready && !preview) || !self.overlap_ready {return Ok(false);}
         for ticket in live {
             let tile = cache
                 .resident(ticket.tile)
@@ -293,14 +298,14 @@ impl State {
             self.waiting = true;
             return Ok(false);
         }
-        if !self.props_ready {
+        if !self.props_ready && !preview {
             self.waiting = true;
             return Ok(false);
         }
         #[cfg(not(feature = "rapier-physics"))]
         let _ = (physics, walker);
         #[cfg(feature = "rapier-physics")]
-        if !physics.sign_posts_requested() {
+        if preview || !physics.sign_posts_requested() {
             renderer.update_road_sign_poses(street, &[])?;
         }
         #[cfg(not(feature = "rapier-physics"))]

@@ -391,14 +391,15 @@ impl Streaming {
     }
     pub fn signs_requested(&self)->bool{self.signs_requested}
     pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{let mut status=self.road_signs.status(&self.cache,renderer);status["recurring_overlap_bytes"]=serde_json::json!(self.sign_gpu_overlap);status["actor_gpu_wait_bytes"]=serde_json::json!(self.required_sign_gpu_wait);status["reserved_actor_gpu_bytes"]=serde_json::json!(self.reserved_sign_gpu.as_ref().map(sop_world::streaming::TemporaryGpu::bytes));status}
-    pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool)->Result<()>{
+    #[allow(clippy::too_many_arguments,reason="Same Source epoch/Cache/Scene and exact unpublished picture scope")]
+    pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool,preview:bool)->Result<()>{
         let before=self.required_sign_gpu_wait;
-        let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street,&mut|bytes,future|reserve_sign_gpu_for(&self.cache,&mut self.required_sign_gpu_wait,&mut self.reserved_sign_gpu,&mut self.sign_gpu_overlap,bytes,future));
+        let result=self.road_signs.update(epoch,&self.cache,renderer,runtime,physics,walker,street,preview,&mut|bytes,future|reserve_sign_gpu_for(&self.cache,&mut self.required_sign_gpu_wait,&mut self.reserved_sign_gpu,&mut self.sign_gpu_overlap,bytes,future));
         if before!=self.required_sign_gpu_wait{self.last_demand=None;}
-        #[cfg(feature="rapier-physics")] physics.hold_sign_posts(!self.road_signs.props_ready()||!physics.post_sources_initialized(epoch)?);
+        #[cfg(feature="rapier-physics")] if !preview {physics.hold_sign_posts(!self.road_signs.props_ready()||!physics.post_sources_initialized(epoch)?);}
         self.road_signs.error=result.as_ref().err().map(|e|format!("{e:#}"));
         let complete=result?;
-        anyhow::ensure!(complete||self.road_signs.props_ready(),"Source physical signs actual page/support preparation pending");Ok(())
+        anyhow::ensure!(complete||!preview&&self.road_signs.props_ready(),"Source signs actual standing/physical publication pending");Ok(())
     }
     pub fn index(&self) -> &Arc<MapIndex> {
         &self.index

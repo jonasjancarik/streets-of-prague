@@ -201,6 +201,8 @@ mod lamp_posts;
 #[path="sign_posts.rs"]
 mod sign_posts;
 impl State {
+    pub fn has_scene(&self)->bool{self.scene.is_some()}
+
     pub fn plan_player_air_source(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<()> {
         ensure!(epoch==self.epoch&&self.r2_requested,"aircraft actual Source demand epoch");
         ensure!(bounds.iter().flatten().all(|v|v.is_finite())&&(0..2).all(|a|bounds[0][a]<=bounds[1][a]),"aircraft actual Source demand bounds");

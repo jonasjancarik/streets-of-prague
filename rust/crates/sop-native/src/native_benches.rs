@@ -70,6 +70,46 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":32,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
     }
+    fn prepare_metadata(&mut self,cache:&Cache<PreparedTile>,renderer:&Renderer,model:&PreparedBenches)->Result<()>{
+        if self._metadata.is_none() {
+            // Includes both cold/retained actor vectors and every borrowed
+            // bounded frame/admission list below, before any such allocation.
+            let bytes = model.retained_bytes()
+                + renderer.retained_furniture_bench_cpu_bytes()
+                + size_of::<Self>()
+                + 2 * ACTORS
+                    * (size_of::<Kept>()
+                        + size_of::<Arc<Bench>>()
+                        + size_of::<sop_world::native_benches::RigidPose<'_>>())
+                + 2 * TILES
+                    * (size_of::<Ticket>() + size_of::<Source<'_>>() + size_of::<TileView<'_>>())
+                + ACTORS * 128;
+            self._metadata=Some(self.reserve_cpu(cache,bytes,"bench shared metadata budget")?);
+            self.kept.try_reserve_exact(ACTORS)?;
+            self.published.try_reserve_exact(TILES)?;
+        }
+        Ok(())
+    }
+    /// Picture-only Source standing rows before the first Scene exists. No
+    /// rigid actors, source-cell publication, transactions or clock are created.
+    pub fn preview(&mut self,cache:&Cache<PreparedTile>,renderer:&mut Renderer,model:&PreparedBenches,camera:Camera,aspect:f32,street:bool)->Result<()>{
+        ensure!(self.kept.is_empty()&&self.published.is_empty(),"bench preview cannot replace admitted Source owners");
+        ensure!(renderer.furniture_benches_ready(model),"bench preview model preparing");
+        self.prepare_metadata(cache,renderer,model)?;
+        let mut views=Vec::new();views.try_reserve_exact(TILES)?;
+        for r in cache.residents().filter(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)){
+            let Some(tile)=&r.payload else{continue;};
+            if let Some(receipt)=tile.benches.as_ref().map_err(|e|anyhow::anyhow!("standing bench Source: {e}"))?{
+                ensure!(views.len()<TILES&&receipt.owns(&tile.world,receipt.catalogue()),"complete preview bench Source/extent");
+                views.push(TileView{ticket:r.ticket,receipt});
+            }
+        }
+        // Renderer pins obey its existing retire_tile-before-payload retirement
+        // protocol. Its current frame's own fixed storage is already prepaid.
+        renderer.prepare_bench_frame(model,camera,aspect,street,1.,views,&[])?.publish();
+        self.error=None;self.preparation_cpu=None;
+        Ok(())
+    }
     #[allow(
         clippy::too_many_arguments,
         reason = "One real frame and its Source, Scene and draw owners"
@@ -186,23 +226,7 @@ impl State {
             self.epoch = epoch;
             self.preparation_cpu=None;self.cold_bytes=0;
         }
-        if self._metadata.is_none() {
-            // Includes both cold/retained actor vectors and every borrowed
-            // bounded frame/admission list below, before any such allocation.
-            let bytes = model.retained_bytes()
-                + renderer.retained_furniture_bench_cpu_bytes()
-                + size_of::<Self>()
-                + 2 * ACTORS
-                    * (size_of::<Kept>()
-                        + size_of::<Arc<Bench>>()
-                        + size_of::<sop_world::native_benches::RigidPose<'_>>())
-                + 2 * TILES
-                    * (size_of::<Ticket>() + size_of::<Source<'_>>() + size_of::<TileView<'_>>())
-                + ACTORS * 128;
-            self._metadata=Some(self.reserve_cpu(cache,bytes,"bench shared metadata budget")?);
-            self.kept.try_reserve_exact(ACTORS)?;
-            self.published.try_reserve_exact(TILES)?;
-        }
+        self.prepare_metadata(cache,renderer,model)?;
         let mut sources = Vec::with_capacity(TILES);
         for ticket in physics.bench_tickets() {
             ensure!(sources.len() < TILES, "bench actual installed source bound");

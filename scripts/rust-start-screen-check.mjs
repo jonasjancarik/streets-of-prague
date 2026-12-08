@@ -68,6 +68,11 @@ export async function startScreenFocus(s,{call,focusWindow,sleep:wait=sleep}){
   do{await wait(100);s=await call({op:'status'});if(!usable(s))throw refuse('owned window became unavailable');if(s.photo.window_input.focused===true)return s;}while(Date.now()<until);
   throw refuse('real OS focus did not arrive within bounded setup');
 }
+// Cold graphics availability is not a completed current-camera publication.
+export function heldStartPictureReady(s){
+  return s.start_screen?.saved!=='reading' && s.ready && s.graphics?.ready
+    && !s.graphics.initializing && s.presentation_frame_ready && !s.bins?.view_error;
+}
 export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false}) {
   const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
@@ -91,7 +96,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
       if (!t && s.ready === false) { await sleep(50); continue; }
       assert(t?.open && t.phase === 'choosing', `${label}: start screen closed before a choice`);
       assert(t.holds && s.game.paused, `${label}: start screen lost the pause`);
-      if (t.saved !== 'reading' && s.ready && s.graphics?.ready && !s.graphics.initializing) return s;
+      if (heldStartPictureReady(s)) return s;
       await sleep(50);
     }
     throw Error(`start screen readiness timeout: ${label}`);
