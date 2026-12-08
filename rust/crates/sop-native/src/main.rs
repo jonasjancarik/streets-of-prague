@@ -105,6 +105,7 @@ mod native_character_portraits_main;
 mod native_game_hud;
 mod native_scripted_wait;
 mod native_scripted_batch;
+mod native_scripted_fault;
 mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
@@ -1041,6 +1042,7 @@ struct App {
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
     presentation_frame_ready: bool,
+    scripted_product_fault: native_scripted_fault::Fault,
     player_vehicle: native_player_vehicle::NativePlayerVehicle,
     carried_bag: sop_core::driving::cycle::bags::Carried,
     controlled_appearance: Option<presentation::ControlledAppearance>,
@@ -7873,6 +7875,11 @@ impl App {
             "bank":self.stop_bank.status(self.gpu.as_ref().map(|g|&g.renderer))})
     }
     fn refresh(&mut self, dt: f64) {
+        self.latch_scripted_product_error();
+        self.refresh_inner(dt);
+        self.latch_scripted_product_error();
+    }
+    fn refresh_inner(&mut self, dt: f64) {
         if !self.controls_help.updates_open(){self.update_notice.cancel();}
         if let Err(error)=self.finish_stopped_picture(){tracing::error!(%error,"stopped picture completion");}
         if self.scene_stop.pending_reset&&self.pending_restore.is_none()&&self.cold_startup.is_none()&&!self.menu_loading&&let Err(error)=self.reset_game_when_ready(){self.scene_stop.pending_reset=false;tracing::warn!(%error,"deferred native reset refused");}
@@ -8989,6 +8996,7 @@ impl App {
         if self.options.scripted{self.scripted_queue_poll.record(poll_only)}else{true}
     }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
+        self.latch_scripted_product_error();
         // A command may arrive before the next redraw after actual destruction.
         // Retire the observed device before capture/refresh or any upload.
         self.recover_observed_device_loss();
@@ -8996,6 +9004,11 @@ impl App {
         let brief_wait = matches!(&command,Command::Step{brief_when_waiting:true,..});
         let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
         let mut value = self.execute_command(command, event_loop);
+        self.latch_scripted_product_error();
+        if let Some(fault)=self.scripted_product_fault.get() {
+            if value["error"].is_null() { value["error"]=fault.into(); }
+            else { value["scripted_first_producer_error"]=fault.into(); }
+        }
         let outer_status_at=(step_reply&&value.get("batch").is_some_and(serde_json::Value::is_object)).then(Instant::now);
         if value.get("game").is_some() {
             self.append_command_validation(&mut value);
@@ -9121,6 +9134,34 @@ impl App {
         let value = native_scripted_wait::owned_drive_reply(value,brief_drive);
         native_scripted_wait::reply(value,brief_wait)
     }
+    /// Scripted batches must observe real cached producer failures on every
+    /// tick, before later Source ticket reconciliation can remove the row.
+    /// Readiness/backpressure is not an error and full JSON remains at replies.
+    fn scripted_product_error(&self) -> Option<(&'static str, &str)> {
+        if let Some(gpu) = &self.gpu {
+            if let Some(error) = gpu.water_error.as_deref() { return Some(("water atlas",error)); }
+            if let Some(error) = gpu.static_tram_error.as_deref() { return Some(("static tram atlas",error)); }
+        }
+        let stream=self.streaming.as_ref()?;
+        for resident in stream.cache.residents() {
+            if let Some(packet)=&resident.payload
+                && let Err(error)=&packet.static_tram { return Some(("static tram packet",error)); }
+        }
+        for (family,error) in [
+            ("water packet",stream.water.first_error(&stream.cache)),
+            ("tram rail projection",stream.tram_rails.first_error(&stream.cache)),
+            ("tram bed projection",stream.tram_bed.first_error(&stream.cache)),
+        ] { if let Some(error)=error { return Some((family,error)); } }
+        None
+    }
+    fn latch_scripted_product_error(&mut self) {
+        if !self.options.scripted||self.scripted_product_fault.get().is_some() { return; }
+        if let Some((family,message))=self.scripted_product_error() {
+            let mut witness=native_scripted_fault::Fault::default();
+            witness.record(family,message);
+            self.scripted_product_fault=witness;
+        }
+    }
     fn scripted_steps(
         &mut self,
         dt: f64,
@@ -9150,6 +9191,10 @@ impl App {
                 let mut completed = 0;
                 let mut reason = "complete";
                 for _ in 0..count {
+                    self.latch_scripted_product_error();
+                    if let Some(fault)=self.scripted_product_fault.get() {
+                        error=Some(fault.to_owned());break;
+                    }
                     if let Some((raw, focused)) = pad {
                         self.apply_gamepad(event_loop, raw, focused, dt);
                     }
@@ -9185,6 +9230,10 @@ impl App {
                     let phase_at=Instant::now();self.refresh(dt);refresh_wall+=phase_at.elapsed();
                     let phase_at=Instant::now();self.update_audio_frame(dt);audio_wall+=phase_at.elapsed();
                     completed += 1;
+                    self.latch_scripted_product_error();
+                    if let Some(fault)=self.scripted_product_fault.get() {
+                        error=Some(fault.to_owned());break;
+                    }
                     if self.follow_error.is_some() || self.presentation_error.is_some() {
                         error = Some("batched source presentation lost ready support".into());
                         break;
@@ -9851,6 +9900,7 @@ impl ApplicationHandler<Event> for App {
         tracing::info!("suspended: surface released");
     }
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
+        self.latch_scripted_product_error();
         self.recover_observed_device_loss();
         let Some(event)=self.defer_auto_map(event)else{return;};
         match event {
@@ -10553,8 +10603,10 @@ impl ApplicationHandler<Event> for App {
                 }
             }
         }
+        self.latch_scripted_product_error();
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.latch_scripted_product_error();
         if self.pointer_window(&event,event_loop){return;}
         if self.map_search_window(&event){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
@@ -11408,6 +11460,7 @@ impl ApplicationHandler<Event> for App {
         }
     }
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.latch_scripted_product_error();
         if self.failure.is_some() { event_loop.exit(); return; }
         if self.options.lifecycle_smoke
             && let Some(start) = self.started
@@ -12013,6 +12066,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         follow_error: None,
         presentation_error: None,
         presentation_frame_ready: false,
+        scripted_product_fault: Default::default(),
         player_vehicle: Default::default(),
         carried_bag: Default::default(),
         controlled_appearance: None,

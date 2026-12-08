@@ -260,6 +260,12 @@ impl State {
     pub fn pending_jobs(&self) -> usize {
         usize::from(self.pending.is_some())
     }
+    /// Borrow current cached failures without constructing projection diagnostics.
+    pub fn first_error(&self, cache: &Cache<PreparedTile>) -> Option<&str> {
+        self.rows.iter().filter(|row| row.home.current(cache)
+            && row.signature.as_ref().is_none_or(|signature|signature.current(cache)))
+            .find_map(|row| row.error.as_deref().or(row.gpu_error.as_deref()))
+    }
     pub fn cancel_all(&mut self) {
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release)
