@@ -19,7 +19,7 @@ import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {westernPlan,observeWestern,westernWalkingAllowance} from './rust-rapier-underpass-check.mjs';
 import {selfTest as treeWalkTest} from './rust-rapier-underpass-tree-walk.mjs';
 import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
-import {checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation} from './rust-first-person-check.mjs';
+import {checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation,selfTestManualQualityPublication} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false){
@@ -121,7 +121,7 @@ export function sourcePlan(index,reference,mapped,tile){
     walking_point:project([78,-211]),
     route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
 }
-export async function selfTest(){assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+export async function selfTest(){selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point,p.contact_reverse_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert.throws(()=>sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),{drive:[]}));

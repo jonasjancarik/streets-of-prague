@@ -952,7 +952,9 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,
    assert.equal(s.physics.epoch,epoch);assert.equal(g().population.random_draws,draws,'manual level consumed Source life RNG');
    assert.equal(g().last_error,null,g().last_error??'manual Quality refused');
    assert.equal(readSettings(profile,'graphicsCustom'),custom,'manual choice rewrote opaque Custom');
-   if(g().manual_preset.pending||g().automatic?.pending){assert.equal(g().stored.choice,before.choice);assert.equal(readSettings(profile,'graphics'),before.raw);if(g().manual_preset.pending)assert(g().manual_preset.accepted_canvas_current,'pending tier lost its accepted canvas');}
+   const phase=manualQualityPreferencePhase(g(),choice,before,readSettings(profile,'graphics'));
+   if(phase==='accepted')before={choice,raw:choice};
+   if(phase==='preparing'){/* The actual command still owns its old published preference. */}
    else if(g().manual_preset.accepted_ready===false){
     assert.equal(g().stored.choice,choice);assert.equal(readSettings(profile,'graphics'),choice);
    }else {
@@ -1042,13 +1044,67 @@ export function manualQualityAdvance(choice,automatic){
  return{action:'activate',choice:choice==='custom'&&automatic?'auto':order[(at+1)%order.length]};
 }
 
+// Auto selection publishes its preference at the acknowledged recipe boundary.
+// A later live request or old-frame retirement must retain that published Auto
+// preference, rather than resurrecting the choice from before the UI action.
+export function manualQualityPreferencePhase(graphics,choice,before,raw){
+ if(graphics.manual_preset.pending){
+  assert.equal(graphics.stored.choice,before.choice);assert.equal(raw,before.raw);
+  assert(graphics.manual_preset.accepted_canvas_current,'pending tier lost its accepted canvas');
+  return 'preparing';
+ }
+ if(graphics.stored.choice===choice){
+  assert.equal(raw,choice);
+  if(choice==='auto'){
+   assert(graphics.automatic?.enabled,'published Auto has no admitted live owner');
+   assert.equal(graphics.automatic.accepted,graphics.source_inputs.tier);
+   assert.equal(graphics.view.auto_tier,graphics.source_inputs.tier);
+  }
+  return 'accepted';
+ }
+ assert(graphics.automatic?.pending,'actual requested choice was not published');
+ assert.equal(graphics.stored.choice,before.choice);assert.equal(raw,before.raw);
+ return 'preparing';
+}
+
 // Readiness only; the caller retains ALL actual recipe, preference, body,
 // epoch, RNG and resource checks before accepting this ordinary UI boundary.
 export function manualQualityProgress(graphics,choice){
  if(graphics.manual_preset.pending)return 'preparing';
  assert.equal(graphics.stored.choice,choice,'actual manual choice was not published');
+ if(choice==='auto'&&graphics.automatic?.pending)return 'accepted_auto_preparing';
+ if(choice==='auto'&&graphics.automatic?.retiring_old_frames)return 'accepted_auto_retiring';
  if(graphics.manual_preset.accepted_ready===false)return 'accepted_preparing';
  return graphics.whole_preset_ready?'ready':'accepted_waiting_for_next_edit';
+}
+
+// Existing CPU-only observer checks: publication, a subsequent live request,
+// and retirement are different phases, with one monotonically accepted choice.
+export function selfTestManualQualityPublication(){
+ const prior={choice:'custom',raw:'custom'};
+ const g={stored:{choice:'custom'},manual_preset:{pending:false,accepted_ready:true},automatic:{enabled:false,pending:true,retiring_old_frames:false,accepted:'lowest'},source_inputs:{tier:'lowest'},view:{auto_tier:'lowest'},whole_preset_ready:true};
+ assert.equal(manualQualityPreferencePhase(g,'auto',prior,'custom'),'preparing');
+ assert.throws(()=>manualQualityPreferencePhase(g,'auto',prior,'auto'));
+ g.stored.choice='auto';g.automatic.enabled=true;g.automatic.accepted=g.source_inputs.tier=g.view.auto_tier='ultra';
+ const accepted={choice:'auto',raw:'auto'};
+ assert.equal(manualQualityPreferencePhase(g,'auto',prior,'auto'),'accepted');
+ assert.equal(manualQualityProgress(g,'auto'),'accepted_auto_preparing');
+ assert.equal(manualQualityPreferencePhase(g,'auto',accepted,'auto'),'accepted');
+ g.automatic.pending=false;g.automatic.retiring_old_frames=true;
+ assert.equal(manualQualityPreferencePhase(g,'auto',accepted,'auto'),'accepted');
+ assert.equal(manualQualityProgress(g,'auto'),'accepted_auto_retiring');
+ g.automatic.retiring_old_frames=false;assert.equal(manualQualityProgress(g,'auto'),'ready');
+ for(const change of [x=>x.automatic.enabled=false,x=>x.automatic.accepted='high',x=>x.view.auto_tier='high']){
+  const bad=structuredClone(g);change(bad);assert.throws(()=>manualQualityPreferencePhase(bad,'auto',accepted,'auto'));
+ }
+ assert.throws(()=>manualQualityPreferencePhase(g,'auto',accepted,'custom'));
+ const regressed=structuredClone(g);regressed.stored.choice='custom';regressed.automatic.pending=true;
+ assert.throws(()=>manualQualityPreferencePhase(regressed,'auto',accepted,'custom'));
+ const manual=structuredClone(g);manual.stored.choice='high';manual.manual_preset.pending=true;manual.manual_preset.accepted_canvas_current=true;
+ assert.equal(manualQualityPreferencePhase(manual,'medium',{choice:'high',raw:'high'},'high'),'preparing');
+ assert.throws(()=>manualQualityPreferencePhase(manual,'medium',{choice:'high',raw:'high'},'medium'));
+ manual.manual_preset.accepted_canvas_current=false;
+ assert.throws(()=>manualQualityPreferencePhase(manual,'medium',{choice:'high',raw:'high'},'high'));
 }
 
 export function manualQualitySourceRows(sourceGraphics){
