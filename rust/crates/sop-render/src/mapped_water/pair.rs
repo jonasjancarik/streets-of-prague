@@ -4,12 +4,14 @@ use crate::pages::{GpuChunk, Page};
 pub(super) struct Kept {
     chunk: usize,
     indices: Option<wgpu::Buffer>,
+    index_format: wgpu::IndexFormat,
     count: u32,
 }
 pub(super) struct Boundary {
     chunk: usize,
     vertices: wgpu::Buffer,
     indices: Option<wgpu::Buffer>,
+    index_format: wgpu::IndexFormat,
     count: u32,
 }
 pub(crate) struct GpuPair {
@@ -59,10 +61,11 @@ impl GpuPair {
                     Some(crate::buffer_upload::create(
                         &r.device,
                         "weir kept ORIGINAL Page indices",
-                        bytemuck::cast_slice(&k.indices),
+                        k.indices.bytes(),
                         wgpu::BufferUsages::INDEX,
                     )?)
                 },
+                index_format: if k.indices.is_u16(){wgpu::IndexFormat::Uint16}else{wgpu::IndexFormat::Uint32},
                 count: k
                     .original_count
                     .map_or_else(|| k.indices.len().try_into(), Ok)?,
@@ -85,10 +88,11 @@ impl GpuPair {
                     Some(crate::buffer_upload::create(
                         &r.device,
                         "weir boundary lossless original triangle indices",
-                        bytemuck::cast_slice(&b.indices),
+                        b.indices.bytes(),
                         wgpu::BufferUsages::INDEX,
                     )?)
                 },
+                index_format: if b.indices.is_u16(){wgpu::IndexFormat::Uint16}else{wgpu::IndexFormat::Uint32},
                 count: if b.indices.is_empty() {
                     b.vertices.len()
                 } else {
@@ -106,7 +110,7 @@ impl GpuPair {
         let indices = crate::buffer_upload::create(
             &r.device,
             "Source Base actual water outline indices",
-            bytemuck::cast_slice(&p.base.indices),
+            p.base.indices.bytes(),
             wgpu::BufferUsages::INDEX,
         )?;
         let uniform = crate::buffer_upload::create(
@@ -147,6 +151,7 @@ impl GpuPair {
         let base = GpuPart {
             vertices,
             indices,
+            index_format: if p.base.indices.is_u16(){wgpu::IndexFormat::Uint16}else{wgpu::IndexFormat::Uint32},
             uniform,
             bind,
             count: p.base.indices.len().try_into()?,
@@ -178,7 +183,7 @@ impl GpuPair {
             pass.set_vertex_buffer(0, original.vertices.slice(..));
             pass.set_index_buffer(
                 p.indices.as_ref().unwrap_or(&original.indices).slice(..),
-                wgpu::IndexFormat::Uint32,
+                p.index_format,
             );
             pass.draw_indexed(0..p.count, 0, 0..1);
             stats.land_use_base_draws += 1;
@@ -190,7 +195,7 @@ impl GpuPair {
             let p = &self.boundary[i];
             pass.set_vertex_buffer(0, p.vertices.slice(..));
             if let Some(indices) = &p.indices {
-                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_index_buffer(indices.slice(..), p.index_format);
                 pass.draw_indexed(0..p.count, 0, 0..1);
             } else {
                 pass.draw(0..p.count, 0..1);
@@ -245,7 +250,7 @@ impl Ready {
             pass.set_bind_group(1, &self.asphalt, &[]);
             pass.set_bind_group(2, &p.base.bind, &[]);
             pass.set_vertex_buffer(0, p.base.vertices.slice(..));
-            pass.set_index_buffer(p.base.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_index_buffer(p.base.indices.slice(..), p.base.index_format);
             pass.draw_indexed(0..p.base.count, 0, 0..1);
             stats.water_source_depth_draws += 1;
             stats.triangles += u64::from(p.base.count) / 3;
@@ -269,7 +274,7 @@ impl Ready {
                 continue;
             }
             pass.set_vertex_buffer(0, p.base.vertices.slice(..));
-            pass.set_index_buffer(p.base.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.set_index_buffer(p.base.indices.slice(..), p.base.index_format);
             pass.draw_indexed(0..p.base.count, 0, 0..1);
             stats.land_use_base_draws += 1;
             stats.world_draws += 1;

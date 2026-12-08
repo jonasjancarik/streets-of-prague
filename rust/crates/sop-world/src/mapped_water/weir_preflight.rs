@@ -27,10 +27,48 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 #[test]
+#[ignore = "actual Prague complete water packets in Source-ground and R1 profiles; no game/GPU"]
+fn actual_praha_water_packets_fit_original_envelope() -> Result<()> {
+    let files = Files(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").context("actual Prague data path")?));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let catalogue = Arc::new(crate::native_bins::Catalogue::decode(index.clone(), &ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
+    for (id,captured) in [TileId(53,61), TileId(53,59), TileId(50,61)].into_iter().flat_map(|id|[false,true].map(|captured|(id,captured))) {
+        let input = ready(TileBytes::fetch(&files,&index,id))?
+            .with_ground_spacing(crate::ground_quality::Spacing::default())?
+            .with_standing_request(crate::standing_trees::Request::Requested)
+            .with_land_use_request(crate::land_use::Request::Requested)
+            .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+            .with_static_tram_request(crate::static_tram::Request::Requested);
+        let p=if captured {input.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?}
+            else {input.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false)?};
+        let d=&p.world.tiles[0].metadata;let [x0,y0,x1,y1]=d.r#box;
+        let samples=[[x0,y0],[x1,y1],[(x0+x1)/2.,(y0+y1)/2.]];
+        let support=samples.map(|q|p.world.ground(q[0],q[1]).to_bits());
+        let bank=super::weir::prepare(&p.world,&p.chunks,p.source_digest,Budget{preparation_bytes:PREPARATION_BYTES,retained_bytes:OUTPUT_BYTES},&||false).with_context(||format!("actual water {id:?} captured={captured}"))?;
+        bank.check(&p.world,p.source_digest)?;
+        let pair=bank.pair().context("actual complete water pair")?;
+        assert!(pair.matches(&Arc::downgrade(&p.chunks)));
+        assert!(bank.retained_bytes()<=OUTPUT_BYTES&&bank.stats.preparation_peak<=PREPARATION_BYTES&&bank.stats.work<=super::weir::WORK);
+        assert_eq!(pair.kept.capacity(),pair.kept.len());assert_eq!(pair.boundary.capacity(),pair.boundary.len());assert_eq!(bank.parts.capacity(),bank.parts.len());
+        for part in bank.parts.iter().chain(std::iter::once(&pair.base)){
+            assert!(part.indices.len().is_multiple_of(3)&&part.indices.iter().all(|i|(i as usize)<part.vertices.len()));
+            assert!(part.indices.bytes().len().is_multiple_of(4));
+        }
+        for row in &pair.boundary{assert!(row.indices.iter().all(|i|(i as usize)<row.vertices.len()));}
+        assert_eq!(samples.map(|q|p.world.ground(q[0],q[1]).to_bits()),support);
+        if id==TileId(53,61)&&!captured{
+            assert!(super::weir::prepare(&p.world,&p.chunks,p.source_digest,Budget{preparation_bytes:PREPARATION_BYTES,retained_bytes:bank.retained_bytes()-1},&||false).is_err());
+            assert!(super::weir::prepare(&p.world,&p.chunks,p.source_digest,Budget{preparation_bytes:PREPARATION_BYTES,retained_bytes:OUTPUT_BYTES},&||true).is_err());
+        }
+        eprintln!("WATER_PRAHA tile={id:?} captured={captured} output={} gpu={} pair={:?} stats={:?}",bank.retained_bytes(),bank.gpu_bytes(),pair.stats,bank.stats);
+    }
+    Ok(())
+}
+#[test]
 #[ignore = "actual water family packet/paired coverage and real profile bounds; no game/GPU"]
 fn actual_weir_pair_credit() -> Result<()> {
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files(std::env::var_os("SOP_TEST_WATER_DATA").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
     let fine = std::env::var_os("SOP_R1_FACADE_CACHE").map(|p| Files(PathBuf::from(p)));
@@ -313,7 +351,7 @@ fn actual_cold_half_weir_pair_4_0() -> Result<()> {
         assert!(
             row.indices
                 .iter()
-                .all(|&i| (i as usize) < row.vertices.len())
+                .all(|i| (i as usize) < row.vertices.len())
         );
         assert!(row.vertices.iter().all(|v| {
             v.position

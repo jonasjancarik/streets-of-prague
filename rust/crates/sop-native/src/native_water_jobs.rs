@@ -131,7 +131,8 @@ impl<R> Work<R> {
     }
 }
 fn message(error: impl std::fmt::Display) -> String {
-    let s = error.to_string();
+    // Keep the actual nested Source failure within the same bounded message.
+    let s = format!("{error:#}");
     let mut end = s.len().min(1024);
     while !s.is_char_boundary(end) {
         end -= 1;

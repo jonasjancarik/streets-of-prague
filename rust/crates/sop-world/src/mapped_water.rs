@@ -33,15 +33,43 @@ pub struct Vertex {
 pub struct Part {
     pub kind: Kind,
     pub vertices: Vec<Vertex>,
-    pub indices: Vec<u32>,
+    pub indices: Indices,
     pub bounds: [[f32; 3]; 2],
+}
+/// Exact triangle indices, packed into aligned 16-bit words when every index
+/// fits. The original logical count excludes the final alignment half-word.
+/// Larger meshes keep their complete 32-bit stream.
+pub struct Indices { words: Vec<u32>, narrow_count: Option<usize> }
+impl Indices {
+    pub fn new(words:Vec<u32>)->Self{Self{words,narrow_count:None}}
+    pub fn len(&self)->usize{self.narrow_count.unwrap_or(self.words.len())}
+    pub fn is_empty(&self)->bool{self.len()==0}
+    pub fn is_u16(&self)->bool{self.narrow_count.is_some()}
+    pub fn bytes(&self)->&[u8]{bytemuck::cast_slice(&self.words)}
+    pub fn retained_bytes(&self)->usize{self.words.capacity()*4}
+    pub fn at(&self,i:usize)->u32{assert!(i<self.len());if self.is_u16(){(self.words[i/2]>>((i%2)*16))&0xffff}else{self.words[i]}}
+    pub fn iter(&self)->impl ExactSizeIterator<Item=u32>+'_ {(0..self.len()).map(|i|self.at(i))}
+    pub fn triangles(&self)->impl Iterator<Item=[u32;3]>+'_ {(0..self.len()/3).map(|i|std::array::from_fn(|j|self.at(i*3+j)))}
+    fn seal(&mut self,external:usize,m:&mut Meter<'_>)->Result<()> {
+        ensure!(self.narrow_count.is_none(),"water index stream already sealed");
+        m.work(self.words.len() as u64)?;
+        if !self.words.is_empty()&&self.words.iter().all(|&i|i<=u32::from(u16::MAX)){
+            let count=self.words.len();
+            for i in 0..count.div_ceil(2){self.words[i]=self.words[i*2]|self.words.get(i*2+1).copied().unwrap_or(0)<<16;}
+            self.words.truncate(count.div_ceil(2));
+            self.narrow_count=Some(count);
+        }
+        m.phase(external+self.retained_bytes()+self.words.len()*4)?;
+        self.words=std::mem::take(&mut self.words).into_boxed_slice().into_vec();
+        Ok(())
+    }
 }
 impl Part {
     pub fn retained_bytes(&self) -> usize {
-        self.vertices.capacity() * 16 + self.indices.capacity() * 4
+        self.vertices.capacity() * 16 + self.indices.retained_bytes()
     }
     pub fn gpu_bytes(&self) -> usize {
-        self.vertices.len() * 16 + self.indices.len() * 4
+        self.vertices.len() * 16 + self.indices.bytes().len()
     }
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -185,6 +213,8 @@ impl g::DrapeSource for Source<'_> {
 fn kernel<T, E: std::fmt::Debug>(r: std::result::Result<T, g::Error<E>>) -> Result<T> {
     r.map_err(|e| anyhow::anyhow!("water Source finish: {e:?}"))
 }
+#[derive(Clone,Copy)]
+enum Finish { Retained{worker_recipe:bool}, TemporaryBase }
 fn finish(
     out: &mut Prepared,
     mut mesh: g::Geometry,
@@ -192,8 +222,9 @@ fn finish(
     world: &World,
     afloat: bool,
     m: &mut Meter<'_>,
-    worker_recipe: bool,
+    output: Finish,
 ) -> Result<()> {
+    let worker_recipe=match output{Finish::Retained{worker_recipe}=>worker_recipe,Finish::TemporaryBase=>true};
     if mesh.indices.is_empty() {
         return Ok(());
     }
@@ -274,7 +305,7 @@ fn finish(
     let mut part = Part {
         kind,
         vertices: Vec::new(),
-        indices: a.indices,
+        indices: Indices::new(a.indices),
         bounds: [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]],
     };
     part.vertices.try_reserve_exact(a.positions.len())?;
@@ -283,7 +314,7 @@ fn finish(
             + a.positions.capacity() * 12
             + a.normals.capacity() * 12
             + a.alpha.as_ref().map_or(0, |v| v.capacity() * 4)
-            + part.indices.capacity() * 4
+            + part.indices.retained_bytes()
             + part.vertices.capacity() * 16,
     )?;
     for (i, p) in a.positions.into_iter().enumerate() {
@@ -310,13 +341,20 @@ fn finish(
     if matches!(kind, Kind::Rim | Kind::Weir) {
         lay(&mut part, world, out.retained_bytes(), m)?;
     }
+    // The packet owns only the four shader words per vertex. Reuse exact
+    // duplicates and trim allocator spare capacity before charging retention;
+    // every original triangle and attribute word remains represented.
+    if matches!(output,Finish::Retained{..}){
+        weir::compact(&mut part, prior, m)?;
+        part.indices.seal(prior+part.vertices.capacity()*16,m)?;
+    }
     m.stats.vertices += part.vertices.len();
     m.stats.indices += part.indices.len();
     out.parts.push(part);
     m.phase(out.retained_bytes())?;
-    ensure!(
+    ensure!(matches!(output,Finish::TemporaryBase)||
         out.retained_bytes() <= m.budget.retained_bytes,
-        "water remaining packet"
+        "water remaining packet: {} > {} (vertices={}, indices={})",out.retained_bytes(),m.budget.retained_bytes,out.parts.iter().map(|p|p.vertices.len()).sum::<usize>(),out.parts.iter().map(|p|p.indices.len()).sum::<usize>()
     );
     Ok(())
 }
@@ -407,7 +445,7 @@ fn prepare_profile(
             world,
             true,
             &mut m,
-            worker_recipe,
+            Finish::Retained{worker_recipe},
         )?;
         m.external -= extra;
     }
@@ -418,7 +456,7 @@ fn prepare_profile(
         world,
         true,
         &mut m,
-        worker_recipe,
+        Finish::Retained{worker_recipe},
     )?;
     let outlines = geometry::outlines(water, d.r#box);
     let outline_bytes = lines_bytes(&outlines);
@@ -431,7 +469,7 @@ fn prepare_profile(
         world,
         false,
         &mut m,
-        worker_recipe,
+        Finish::Retained{worker_recipe},
     )?;
     m.external -= outline_bytes;
     drop(outlines);
@@ -442,7 +480,7 @@ fn prepare_profile(
         world,
         false,
         &mut m,
-        worker_recipe,
+        Finish::Retained{worker_recipe},
     )?;
     let foam = d
         .weirs
@@ -459,10 +497,12 @@ fn prepare_profile(
         world,
         false,
         &mut m,
-        worker_recipe,
+        Finish::Retained{worker_recipe},
     )?;
     m.external -= foam_bytes;
     drop(foam);
+    m.phase(out.retained_bytes()+out.parts.len()*size_of::<Part>())?;
+    out.parts=std::mem::take(&mut out.parts).into_boxed_slice().into_vec();
     out.stats = m.stats;
     out.stats.parts = out.parts.len();
     out.stats.retained_bytes = out.retained_bytes();
@@ -483,7 +523,7 @@ fn lay(part: &mut Part, world: &World, prior: usize, m: &mut Meter<'_>) -> Resul
     m.phase(live)?;
     let mut mesh = crate::Mesh::default();
     mesh.vertices.try_reserve_exact(part.indices.len())?;
-    for &i in &part.indices {
+    for i in part.indices.iter() {
         mesh.vertices.push(crate::Vertex {
             position: part.vertices[i as usize].position,
             normal: [0., 1., 0.],
@@ -514,7 +554,7 @@ fn lay(part: &mut Part, world: &World, prior: usize, m: &mut Meter<'_>) -> Resul
     m.work(stats.work)?;
     m.phase(live + stats.scratch_peak)?;
     let mut seen = vec![false; part.vertices.len()];
-    for (&i, v) in part.indices.iter().zip(&mesh.vertices) {
+    for (i, v) in part.indices.iter().zip(&mesh.vertices) {
         let p = &mut part.vertices[i as usize];
         if seen[i as usize] {
             ensure!(p.scalar == v.uv[0], "water laying shared component");

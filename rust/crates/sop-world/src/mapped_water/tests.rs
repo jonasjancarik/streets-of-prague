@@ -29,8 +29,7 @@ fn actual_water_packets() -> Result<()> {
         }
     }
 
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let files = Files(std::env::var_os("SOP_TEST_WATER_DATA").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
     let catalogue = Arc::new(crate::native_bins::Catalogue::decode(
@@ -100,7 +99,7 @@ fn actual_water_packets() -> Result<()> {
                 .iter()
                 .filter(|q| matches!(q.kind, Kind::Open | Kind::Quiet))
             {
-                for tri in part.indices.as_chunks::<3>().0.iter().take(16) {
+                for tri in part.indices.triangles().take(16) {
                     let t = tri.map(|i| part.vertices[i as usize].position.map(f64::from));
                     let point =
                         std::array::from_fn::<_, 3, _>(|k| (t[0][k] + t[1][k] + t[2][k]) / 3.);
