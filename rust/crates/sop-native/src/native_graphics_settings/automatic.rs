@@ -158,7 +158,14 @@ impl App {
                 self.graphics_settings.automatic.request=Some(request);return;
             }
             if request.cancel{request.slot.cancel.store(true,std::sync::atomic::Ordering::Release);}
-            let result=request.slot.value.lock().unwrap().take();
+            // Preparation/binding ACK can complete between ordinary frames.
+            // Probe work submitted by the accepted frame must REALLY finish
+            // before either current-image binding or pipeline publication.
+            // A busy fence keeps the prepared candidate in its same paid slot.
+            let result=match request.slot.take_if(|finished|{
+                if request.cancel||!matches!(finished,Ok(Finished::Prepared(..)|Finished::Acknowledged(..))){return Ok(true);}
+                self.gpu.as_ref().context("Auto GPU retired before current probe fence")?.renderer.car_probe_queue_ready()
+            }){Ok(result)=>result,Err(error)=>Some(Err(error))};
             if let Some(result)=result{
                 let outcome=(||->Result<Option<Request>>{
                     let finished=result?;

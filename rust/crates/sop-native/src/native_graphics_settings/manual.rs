@@ -225,6 +225,10 @@ impl App {
         if !self.prepare_manual_standing_picture(inputs)?{return Ok(false);}
         let gpu=self.gpu.as_ref().context("manual Quality GPU lost")?;
         let crowd=self.preflight_manual_population(inputs)?;
+        // The last accepted frame may still own a probe submission even when
+        // the desired tier disables it. Keep the paid canvas/request pending;
+        // prepare/check/publish AA only after that actual fence completes.
+        if !gpu.renderer.car_probe_queue_ready()?{return Ok(false);}
         let q=self.manual_quality_gpu_request(inputs)?;
         let r=self.graphics_settings.manual.request.as_ref().unwrap();
         r.boundary.check(ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:self.window.as_ref().map(|w|{let s=w.inner_size();[s.width,s.height]}).unwrap_or([gpu.config.width,gpu.config.height])},self.game.paused,r.cancel).map_err(anyhow::Error::msg)?;
