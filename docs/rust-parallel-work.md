@@ -1,5 +1,23 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R211
+
+1. ground_cold owns the actual district Native Bike wheel extraction crash:
+   genuine cohort/capacity ownership, application wiring and focused CPU checks.
+   Taken-car departure works; original starter-Hatch departure remains required.
+   No actor cuts or arbitrary capacity bump.
+2. Main has integrated complete browser CPU/support/Overhead demand52e596 and
+   exact helicopter observer refusal. Collect compatible Bike/cockpit returns,
+   build one affected Native/Wasm pair and serialize district/176 continuation.
+   Reuse complete R210 night/fresh and unchanged manual/local evidence.
+3. bus_recovery owns complete176 continuation and the next required Web tram
+   integration using existing shared gameplay/data/save contracts. CPU preflight
+   and independent work may continue; no competing worker GPU run.
+4. lighting_recovery owns a causal visible lower windshield/cowl correction,
+   with Source appearance and actual draw/material/clip consumers preflighted.
+   No repeated isolated precision corpus. Main retains merge/contracts/device
+   ownership; six persistent slots and separate Cargo targets remain.
+
 ## Current critical path and owners, R209
 
 1. Main builds Native once for actual complete late lamp publication. Reuse R208

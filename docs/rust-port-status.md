@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## R211 integrated browser support; actual district Bike crash, 8 December
+
+The complete R210 wet-night/fresh scene remains accepted and is reused. The new
+ordinary taken-car district flow7500fa gets beyond incidental starter-Hatch
+parking: actual3488:g1/body19:0 completes1428 road steps and36.267m departure,
+then1911 outward district steps to[-4183.121,2011.097], Scene3908. The490.444s run
+exits1 with `civilian render extraction: physical Bike wheel capacity`.
+ECONNREFUSED follows that actual Native crash; it is not a setup/GPU diagnosis.
+Preserved evidence: `docs/evidence/rust-rapier-r2-smoke/1796719616801-13328/` and
+`.codex-attachments/r210-playable-batch/reuse-parked-1/receipt.json`.
+Original starter-Hatch departure remains separately required. ground_cold owns
+the actual-cohort wheel extraction/funding fix, wiring and focused checks.
+
+Whole browser52e596 is reviewed and integrated0f398/248a: detach the same raw
+mesh before persistent World billing, charging once within176MiB; separate
+current Overhead chunk/foreground GPU demand from complete CPU physical support.
+Actual48_59 once-only bill98,214,382/184,549,376 and real six-owner current-camera
+case pass. The latter keeps657,920,350/805,306,368 CPU and502,674,586 externalGPU
+paid; old Queue owners remain charged until actual ACK. Generic Coarse readiness,
+secondary/Eye/Third conservative demand and all actors/caps remain intact.
+Native strict62.229s/Wasm strict52.221s and focused actual-data checks are reused
+from unchanged production blobs. Complete176 continuation is device pending.
+
+Aircraft preflight finds existing helicopter runtime/assets/controls/save wiring;
+no duplicate implementation is started. Exact expected aboard-save refusal is
+observed correctly by667c107 after a one-line observer correction. Existing
+Zitkovy normal/bailout scenarios remain device gates. lighting_recovery owns
+the visible lower windshield/cowl defect, also seen at small native coordinates.
+
+Batch timing: browser whole worker returned09:44 CET; Main review completed before
+09:55; integration09:56, three clean cherry-picks and no conflicts. Next production
+build collects the compatible actual Bike fix. Device queue is clear after the
+closed R210 run; failure is classified CPU-catchable production resource capacity,
+with exact cause under investigation. Free disk34.61GiB; hard25GiB guard retained.
+All Stages4-10, secondary browser/platform, Physical-only Rapier and content remain.
+
 ## R210 complete wet-night, paused recovery and fresh-save pass
 
 Frozenc13a2372/sourcebda982a1b passes the complete existing combined scene38.278s:
