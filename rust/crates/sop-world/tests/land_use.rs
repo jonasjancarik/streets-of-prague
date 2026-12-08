@@ -173,3 +173,24 @@ fn actual_land_packets_and_refusal() -> Result<()> {
     assert!(ordinary.land_use.unwrap().is_none());
     Ok(())
 }
+
+#[test]
+fn actual_r227_new_home_bins_follow_effective_survey_solids() -> Result<()> {
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json"))?,&ready(files.read("lamps.bin.gz"))?)?);
+    let tile=TileId(52,63);
+    let packet=ready(TileBytes::fetch(&files,&index,tile))?
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_source_ground()
+        .build_with_sources_and_coverage_and_bins(index,Some(sources),&[],Some(catalogue.clone()),||false)?;
+    let bins=packet.bins.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().expect("actual prepared Home bins");
+    assert!(bins.owns(&packet.world,&catalogue));assert_eq!(bins.source_digest(),packet.source_digest);
+    assert_eq!(bins.metadata_hash(),sop_world::asset_hash::sha256(&ready(files.read("tiles/52_63.json"))?));
+    assert_eq!(bins.instances().iter().map(|b|b.row).collect::<Vec<_>>(),[15484,15549,15612,16143,16210]);
+    assert!(packet.world.source_ground);
+    for bin in bins.instances(){let z=packet.world.ground(f64::from(bin.matrix[12]),-f64::from(bin.matrix[14]));assert!(z.is_finite());assert_eq!(bin.matrix[13],(z-0.04)as f32);}
+    println!("Actual52_63 complete native_bins placement: five owned rows; surveyed IPR solids exclude15256/16036; current source ground/matrices authentic");
+    Ok(())
+}

@@ -7,6 +7,7 @@ import {createServer} from 'node:net';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import proj4 from 'proj4';
+import {onPolygons} from '../src/map/geo.ts';
 import {command as send} from './rust-control.mjs';
 import {checkIn} from './game-lock.mjs';
 import {fixedStepper,validateBriefWait,validateBriefOwnedDrive,selfTest as fixedStepTest} from './rust-fixed-steps.mjs';
@@ -188,13 +189,20 @@ export function storeTracePhysics(out,index,physics){
   return{file,bytes,sha256:hash(raw)};
 }
 function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=STATUS_JSON_LIMIT);writeFileSync(p,b);}
-export function sourceSceneHome(index,mapped,car,tile){
+export function sourceSceneHome(index,mapped,car,tile,landmarks=[]){
   assert([car.x,car.y,...index.origin,index.tile].every(Number.isFinite)&&index.tile>0);
   const home=[car.x,car.y].map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
   assert.deepEqual([tile.i,tile.j],home,'actual fresh Original tile/source mismatch');
   const [x0,y0,x1,y1]=tile.box;
+  // Source mappedSpots excludes mapped bins inside the actual effective
+  // building solids or road+sett+dirt carriageway, after Source f32 decode.
+  const ipr=tile.ipr!=null;
+  const buildings=[...tile.buildings.filter(b=>(b.minh??0)<3&&(!ipr||b.noIpr===true)).map(b=>b.rings),
+    ...(ipr?tile.solid??[]:[]),...landmarks.filter(l=>l.solid===true&&l.tiles.includes(home.join('_'))).flatMap(l=>l.polygons)];
+  const inside=onPolygons(buildings),onRoad=onPolygons(['road','sett','dirt'].flatMap(k=>tile.roads[k]??[]));
   const rows=mapped.points.flatMap((p,row)=>mapped.kinds[p[2]]==='bin'
-    &&Math.fround(p[0])>=x0&&Math.fround(p[0])<x1&&Math.fround(p[1])>=y0&&Math.fround(p[1])<y1?[row]:[]);
+    &&Math.fround(p[0])>=x0&&Math.fround(p[0])<x1&&Math.fround(p[1])>=y0&&Math.fround(p[1])<y1
+    &&!inside(Math.fround(p[0]),Math.fround(p[1]))&&!onRoad(Math.fround(p[0]),Math.fround(p[1]))?[row]:[]);
   assert(rows.length<=32,'fresh home exceeds the actual Scene prop profile');
   return{home,rows};
 }
@@ -237,6 +245,16 @@ export async function selfTest(projectRoot=root){const root=resolve(projectRoot)
   const savedCar={x:-4195.946455907172,y:2175.427868640142};
   assert.deepEqual(sourceSceneHome(index,mapped,savedCar,south),{home:[52,60],rows:[16060]});
   assert.throws(()=>sourceSceneHome(index,mapped,savedCar,{...south,j:61}));
+  const newHome=JSON.parse(read(join(root,'public/data/praha_now/tiles/52_63.json'),2*1024*1024)),landmarks=JSON.parse(read(join(root,'public/data/praha_now/landmarks.json'),4*1024*1024));
+  const newCar={x:-4244.633762503136,y:2781.068822139243},placed=[15484,15549,15612,16143,16210];
+  assert.deepEqual(sourceSceneHome(index,mapped,newCar,newHome,landmarks),{home:[52,63],rows:placed});
+  for(const [row,solid] of [[15256,5],[16036,21]]){
+    const [x,y]=mapped.points[row].map(Math.fround);assert(onPolygons([newHome.solid[solid]])(x,y),'actual IPR solid excludes mapped row');
+  }
+  assert.deepEqual(sourceSceneHome(index,mapped,newCar,{...newHome,solid:[]},landmarks).rows,[15256,15484,15549,15612,16036,16143,16210]);
+  assert.deepEqual(sourceSceneHome(index,mapped,{x:-4193,y:2281},JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)),landmarks).rows,p.rows.map(r=>r.row));
+  assert.throws(()=>assert.deepEqual(sourceSceneHome(index,mapped,newCar,newHome,landmarks).rows,placed.slice(1)),'still requires EVERY placed row');
+  assert.throws(()=>sourceSceneHome(index,mapped,newCar,south,landmarks));
   assert(Math.hypot(p.rows[1].point[0]+4113.1,p.rows[1].point[1]-2217.7)<.001);console.log('Praha R1 source/projection observer checks passed; no game/device.');
   const tile=JSON.parse(read(join(root,'public/data/praha_now/tiles/51_61.json'),2*1024*1024)),west=westernPlan(tile,p);
   const allowance=westernWalkingAllowance({length:521.8677697983118,start_gap:10.159359615312598,points:Array(67)});
@@ -328,9 +346,9 @@ export async function main(argv,scenario=null){
   const facade=option('facade-cache')?resolve(root,option('facade-cache')):null;
   const facadeProof=facade?authenticateInitialFacadeCache({directory:facade,data,indexRaw,point:initial}):null;
   const binary=resolve(root,option('binary')??'rust/target/release/sop-native.exe'),binaryHash=hash(read(binary,512*1024*1024));
-  const inputs=Object.fromEntries(['index.json','street-furniture.json','lamps.bin.gz','tiles/52_61.json','tiles/52_61.height.bin.gz','tiles/52_61.tin.bin.gz','tiles/52_61.levels.bin.gz','tiles/52_61.ipr.bin.gz',...(source.western?['tiles/51_61.json','tiles/51_61.height.bin.gz','tiles/51_61.tin.bin.gz','tiles/51_61.levels.bin.gz','tiles/51_61.ipr.bin.gz']:[])].map(p=>{const b=read(join(data,p),2*1024*1024);return[p,{bytes:b.length,sha256:hash(b)}];}));
+  const inputs=Object.fromEntries(['index.json','street-furniture.json','lamps.bin.gz','landmarks.json','tiles/52_61.json','tiles/52_61.height.bin.gz','tiles/52_61.tin.bin.gz','tiles/52_61.levels.bin.gz','tiles/52_61.ipr.bin.gz',...(source.western?['tiles/51_61.json','tiles/51_61.height.bin.gz','tiles/51_61.tin.bin.gz','tiles/51_61.levels.bin.gz','tiles/51_61.ipr.bin.gz']:[])].map(p=>{const b=read(join(data,p),2*1024*1024);return[p,{bytes:b.length,sha256:hash(b)}];}));
   for(const p of district?.inputs??[])inputs['tiles/'+p.key+'.json']={bytes:p.bytes,sha256:p.sha256};
-  const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-physics/src/engine/mod.rs','rust/crates/sop-physics/src/engine/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-physics/src/engine/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-r2-local.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-control.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),evidenceInputLimit(p)))]));
+  const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-physics/src/engine/mod.rs','rust/crates/sop-physics/src/engine/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-physics/src/engine/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','src/map/furniture.ts','src/map/geo.ts','src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-r2-local.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-control.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),evidenceInputLimit(p)))]));
   if(newStart)for(const p of ['scripts/rust-startup-stock-check.mjs','rust/crates/sop-native/src/native_startup_stock.rs','rust/crates/sop-native/src/native_startup_stock_main.rs','rust/crates/sop-native/src/native_start_place_main.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(briefOwnedDrive)for(const p of ['rust/crates/sop-native/src/native_scripted_wait.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   const out=join(root,scenario?'docs/evidence/rust-rapier-r2-smoke':'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);if(seedRaw)writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
@@ -373,10 +391,7 @@ export async function main(argv,scenario=null){
         const home=[s.game.car.x,s.game.car.y].map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
         const stem='tiles/'+home.join('_');
         const tile=JSON.parse(read(join(data,stem+'.json'),2*1024*1024));
-        expected=sourceSceneHome(index,mapped,s.game.car,tile);
-        // The established Home has a catalogue bin rejected by actual geometry;
-        // keep its independently qualified placed rows rather than require it.
-        if(expected.home.every((v,i)=>v===source.home[i]))expected.rows=source.rows.map(r=>r.row);
+        expected=sourceSceneHome(index,mapped,s.game.car,tile,JSON.parse(read(join(data,'landmarks.json'),4*1024*1024)));
         for(const suffix of ['.json','.height.bin.gz','.tin.bin.gz','.levels.bin.gz','.ipr.bin.gz']){
           const path=stem+suffix;if(existsSync(join(data,path))){const b=read(join(data,path),16*1024*1024);inputs[path]={bytes:b.length,sha256:hash(b)};}
         }
