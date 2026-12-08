@@ -1,5 +1,34 @@
 # Rust engine port: remaining-stage ledger
 
+## R234 comparability correction: actual prepared content differs — 8 December
+
+The earlier neutral-phase hash check covered game/progress/population but was
+insufficient to establish matched content. Actual SELF is `male-adult-04` with
+outfit1 in single and `male-adult-07` with outfit0 in batch. Prepared content
+also differs: at neutral, the current world roster is 20 versus19, ready water
+tiles12 versus5 and relief published20 versus19. Warm and initial preparation
+also differ. These are current content/readiness differences, independent of
+cumulative stale-result counters. Therefore **no R234 phase supports a matched
+workload speedup claim**. The 3.17x neutral wall ratio is descriptive only and
+is withdrawn as a matched comparison. Existing immutable receipts remain.
+
+The observer now records separate versioned prepared-content, resource-envelope
+and pending-work fingerprints, including actual SELF, effective graphics,
+complete tile rows, installed/required physics rosters, material/target state
+and moving-family descriptors. Every initial, warm, measured-phase and final
+checkpoint must match; absent old hashes reject comparison. This conservative
+census can reject otherwise equivalent samples, and endpoint equality alone
+does not prove identical intermediate preparation. The isolated throughput
+profile uses an ordinary recorded Source Character preference and verifies its
+actual first-Start body. No pose, population, tile, geometry, RNG stream or real
+step is forced.
+
+Twenty-six focused CPU-only checks using preserved R234 snapshots pass,
+including actual SELF/content/limit/ownership mutations, missing mandatory
+fields, absent phases and rejection of the old pair. Existing Praha observer
+self-tests pass. Receipt: `.codex-attachments/throughput-content-r235/result.json`.
+No new game run, matched ratio or full-content health pass is claimed.
+
 ## Full-checkpoint producer fault audit, R235 preparation — 8 December
 
 A recursive audit of the actual R234 neutral full status finds 13 nonempty
@@ -160,10 +189,12 @@ actor and presentation timing rather than dropping population checks. No
 speedup or complete gameplay acceptance is claimed. Single neutral+walk is
 298 ticks / 4.967s simulation in 30.024s step wall and 488 Step requests;
 batch is the same tick counts in 13.583s and 144 requests, descriptive only.
-The neutral phase is separately comparable: its exact start/end and population
-hashes match, with the same 120 ticks and controls. Single took 11.347s step
+The neutral phase has matching game/population hashes and the same 120 ticks
+and controls, but the later SELF/prepared-content audit above makes it
+content-unmatched. Single took 11.347s step
 wall (0.176x) / 189 requests; bounded batches took 3.578s (0.559x) / 25 requests,
-a 3.17x observed neutral-phase ratio including different real readiness holds.
+a descriptive 3.17x wall ratio including different real readiness holds and
+prepared content. It does not prove a matched improvement.
 Single's 69 holds and 1.101s explicit sleep versus batch's 15 and 0.245s are
 part of those wall times. Single inner status 1.408s plus outer enrichment 2.235s
 exceeds tick 1.607s and refresh 0.847s as measured named components; response
