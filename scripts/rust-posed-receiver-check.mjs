@@ -28,9 +28,11 @@ export function posedReceiverHold(s){
   crowd_sequence:s.crowd?.sequence,weather_time:s.weather_fx?.time,weather_random:s.weather_fx?.gameplay_random_draws};
 }
 
-export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profile}){
+export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profile,sunSize=null}){
+ assert(sunSize===null||sunSize===512,'only the explicit Source2048 to512 resolution diagnostic');
  let s=await call({op:'pause',value:true});
- async function lampEdit(level,held){
+ async function shadowEdit(row,value,held){
+  assert(row==='LampLevel'||row==='SunSize');const sun=row==='SunSize',field=sun?'sun_size':'lamp_level';
   const check=q=>{assert.deepEqual(posedReceiverHold(q),held,'ordinary paused settings changed Source game/actors/weather/Scene');return q;};
   s=check(await call({op:'pause_menu',action:'toggle'}));assert(s.pause_menu.state.open);
   for(let i=0;i<7&&s.pause_menu.state.selected!==5;i++)s=check(await call({op:'pause_menu',action:'down'}));
@@ -40,15 +42,18 @@ export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profi
   assert.equal(s.settings.selected,'Graphics');s=check(await call({op:'settings',action:'activate'}));
   assert.equal(s.settings.page,'Graphics');assert.equal(s.settings.selected,'Quality');
   s=check(await call({op:'settings',action:'activate'}));assert.equal(s.settings.page,'Shadows');
-  for(let i=0;i<8&&s.settings.selected!=='LampLevel';i++)s=check(await call({op:'settings',action:'down'}));
-  assert.equal(s.settings.selected,'LampLevel');assert(!s.settings.graphics.view.shadows.lamp_fixed,'CLI-fixed lamp row is not an ordinary editable setting');
-  const before=s.settings.graphics.current_shadow_quality.lamp_level;assert.equal(Math.abs(level-before),1);
-  s=check(await call({op:'settings',action:level>before?'right':'left'}));
-  const action={page:s.settings.page,row:s.settings.selected,from:before,to:level};
-  s=await waitFor(q=>q.settings?.graphics?.shadow_resource_ready&&q.settings.graphics.current_shadow_quality?.lamp_level===level&&q.street_lamps?.render?.shadow_level===level,'ordinary SourceCustom lamp'+level+' actual resource publication');check(s);
+  for(let i=0;i<8&&s.settings.selected!==row;i++)s=check(await call({op:'settings',action:'down'}));
+  assert.equal(s.settings.selected,row);assert(!s.settings.graphics.view.shadows.lamp_fixed,'CLI-fixed lamp row is not an ordinary editable setting');
+  const before=s.settings.graphics.current_shadow_quality[field];if(sun){assert.equal(before,2048);assert.equal(value,512);}else assert.equal(Math.abs(value-before),1);
+  const targets=sun?[1024,512]:[value];
+  for(const next of targets){
+   s=check(await call({op:'settings',action:next>before?'right':'left'}));
+   s=await waitFor(q=>q.settings?.graphics?.shadow_resource_ready&&q.settings.graphics.current_shadow_quality?.[field]===next&&(sun?q.sun_shadows?.gpu?.size===next:q.street_lamps?.render?.shadow_level===next),'ordinary SourceCustom '+row+next+' actual resource publication');check(s);
+  }
+  const action={page:s.settings.page,row:s.settings.selected,from:before,to:value,accepted_steps:targets};
   assert.equal(s.settings.graphics.stored.choice,'custom');
   assert.equal(read(join(profile,'kv-'+Buffer.from('graphics').toString('hex')+'.json')).toString(),'custom');
-  const custom=JSON.parse(read(join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json')));assert.equal(custom.cars,level);
+  const custom=JSON.parse(read(join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json')));assert.equal(custom[sun?'shadowSize':'cars'],value);
   for(let i=0;i<3;i++)s=check(await call({op:'settings',action:'back'}));
   assert(!s.settings.open&&s.pause_menu.state.open);await call({op:'pause_menu',action:'toggle'});
   // Scripted mode advances only through Step; hide the menu before retaining
@@ -56,7 +61,7 @@ export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profi
   s=check(await call({op:'pause',value:true}));return action;
  }
  assert.equal(s.settings.graphics.current_shadow_quality.lamp_level,2,'canonical High initial lamp level');
- const prepare=await lampEdit(3,posedReceiverHold(s));
+ const prepare=await shadowEdit('LampLevel',3,posedReceiverHold(s));
  await call({op:'pause',value:false});s=await call({op:'view',view:'eye'});s=await step({},12);
  const d=inputs.direction,heading=Math.atan2(-d[2],d[0]),yaw=Math.atan2(Math.sin(heading-s.game.walker.h),Math.cos(heading-s.game.walker.h));
  await call({op:'orbit',yaw,pitch:Math.atan2(d[1],Math.hypot(d[0],d[2]))});
@@ -69,12 +74,21 @@ export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profi
  s=await waitFor(q=>q.settings?.graphics?.shadow_resource_ready&&q.street_lamps?.render?.shadow_level===3&&q.street_lamps.render.ultra_active&&q.street_lamps.render.ultra_depth_passes>0,'paid current posed3 receiver view');check(s);
  const before=await capture('posed-receiver-lamp3-eye',3);check(await call({op:'status'}));
  const quality=structuredClone(before.settings.graphics.current_shadow_quality),source=structuredClone(before.settings.graphics.source_inputs);
- const action=await lampEdit(2,held);check(s);
+ const action=await shadowEdit('LampLevel',2,held);check(s);
  assert.deepEqual(s.settings.graphics.current_shadow_quality,{...quality,lamp_level:2},'lamp edit changed another shadow control');
  assert.deepEqual(s.settings.graphics.source_inputs,{...source,cars:2},'lamp-only edit changed another Source consumer');
  const after=await capture('posed-receiver-lamp2-eye',2);check(await call({op:'status'}));
  assert.deepEqual(after.camera,before.camera,'paused receiver pair changed the actual rendered camera');
  assert.equal(after.capture_samples,before.capture_samples,'lamp edit changed physical capture AA');
  assert.deepEqual(after.settings.graphics.resolution.current_credit,before.settings.graphics.resolution.current_credit,'lamp edit changed the paid display target');
- return{scope:'Same paused genuine Source Foot/actors/clock/weather/camera; ordinary SourceCustom lamp3 to2. Visual causal diagnostic only, no automatic stripe verdict or all-shadow acceptance.',seed:inputs.proof,held_sha256:heldHash,scene:held.scene,camera:before.camera,prepare,action,levels:[3,2],simulation_steps_between_views:0,sun_size:quality.sun_size,sun_disabled:false,visual_review_required:true};
+ let sunComparison=null;
+ if(sunSize!==null){
+  const sunAction=await shadowEdit('SunSize',sunSize,held);check(s);
+  assert.deepEqual(s.settings.graphics.current_shadow_quality,{...quality,lamp_level:2,sun_size:sunSize},'SunSize edit changed another shadow control');
+  assert.deepEqual(s.settings.graphics.source_inputs,{...source,cars:2,shadow_size:sunSize},'SunSize edit changed another Source consumer');
+  const small=await capture('posed-receiver-lamp2-sun512-eye',2);check(await call({op:'status'}));
+  assert.deepEqual(small.camera,after.camera);assert.equal(small.capture_samples,after.capture_samples);assert.deepEqual(small.settings.graphics.resolution.current_credit,after.settings.graphics.resolution.current_credit);
+  sunComparison={scope:'Directional shadow resolution only; sun shadows remain enabled, lamp2 unchanged',from:quality.sun_size,to:sunSize,action:sunAction};
+ }
+ return{scope:'Same paused genuine Source Foot/actors/clock/weather/camera; ordinary SourceCustom lamp3 to2. Visual causal diagnostic only, no automatic stripe verdict or all-shadow acceptance.',seed:inputs.proof,held_sha256:heldHash,scene:held.scene,camera:before.camera,prepare,action,levels:[3,2],simulation_steps_between_views:0,sun_size:quality.sun_size,sun_comparison:sunComparison,sun_disabled:false,visual_review_required:true};
 }
