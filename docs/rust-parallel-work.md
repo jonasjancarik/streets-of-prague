@@ -1,5 +1,33 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R196
+
+1. Main integrates whole parked provenance, quality probe-fence retention and
+   funded portable tram poses into47aee6891, then batches the actual176 repair
+   when ready. Reuse unchanged worker checks and R195 full High lifecycle; one
+   compatible production pair, followed by affected F11/Auto and owned-Hatch load.
+   R195 ordinary drive/relocation/menu/fresh reload now passes396.486s, both game
+   processes exit0. This does not close broad Stage4 or platform acceptance.
+2. bus_recovery owns the complete current176 readiness blocker, including live
+   runtime consumers, credit/support ownership, wiring and existing practical
+   observer. R195 preserves a fresh228.303s failure with failure_host; diagnose
+   its actual phase before retrying. Shared portable tram renderer/Native funding
+   is integrated; complete browser tram gameplay remains its ordered follow-on.
+3. ground_cold's read-only genuine handback diagnostic is integrated. It now owns
+   the next Stage4 journey slice: preflight a reachable new-district bridge/tunnel
+   out-and-back route using existing road data/controls/scenarios, then deliver
+   any necessary runtime/wiring repair and focused scenario together. No new
+   observer framework, invented flat support or actor cuts. Main serializes GPU.
+4. lighting_recovery's actual probe-fence repair is integrated and it remains on
+   call for the next real F11/Auto device result. No extra feature WIP while
+   accepted returns await the combined candidate. Linux recorded-source packaging
+   remains separate from current Linux/Mac real-device release gates.
+
+The six persistent slots and separate targets remain; no new worktrees or tracked
+junctions. Maintain the compact active-state record and tracker after meaningful
+integration/results. All remaining Stages4–10/browser/platform features stay in
+scope; frozen failures and accepted binaries remain immutable.
+
 ## Integration-tail operating policy, 6 December
 
 Use the six persistent slots recorded in the compact shared

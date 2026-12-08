@@ -1,5 +1,59 @@
 # Rust engine port: remaining-stage ledger
 
+## R195 complete native lifecycle; R196 combined return batch
+
+R195 frozen Native1847ab7b (source6b4f67f32) passes the complete existing High
+parked-car lifecycle in396.486s: cold TPV/walk, ordinary entry/cancellation/remount,
+1341 driving steps, all three cab views, GPU recovery, Source save, diagnostic
+Scene3 retirement, menu reload and fresh-process foot hand:1 restore. Both game
+processes exit0. Taken3495:g1 has its exact Far witness at4833.114m; untaken3470:g1
+has genuine home-drop/advanced generation3. TPV, overhead and cab Eye captures
+were reviewed. This is muted correctness evidence, not audio/FPS, all vehicles,
+long new-district streaming or full Stage4 acceptance. Receipt:
+`docs/evidence/rust-rapier-r2-smoke/1796689922928-17412/result.json`.
+
+Native production292.787s and Wasm production179.132s pass. Hosted packagecce30dad
+is frozen and copied to the persistent exact-source QA slot. Free disk remains
+about42.1GiB, above the hard25GiB guard. Unchanged focused worker proofs were
+reused; no extra Root unit/declaration graph or per-helper build was added.
+
+F11 attempt1 now publishes all55 pages, with25 coarse/fine/collision pages and
+High/Medium/Low/Lowest/Custom accepted. It fails Custom→Auto because an actual
+zero-duration probe-submission poll timeout becomes a fatal candidate refusal.
+Whole3274ce292 (Root5d61f9c98) retains the same paid Prepared/Acknowledged result
+until the real fence completes and gates manual publication likewise. Strict AA,
+device errors, cancellation and ownership remain. Two production Slot CPU cases
+and Native40.493/noPhysics26.749s checks pass; live Auto/F11 acceptance stays open.
+Original62.704s failure remains unchanged.
+
+Browser176 attempt1 takes228.303s and again stops at a genuine Source-readiness
+hold after boarding/recovery and passenger views. No browser console errors are
+reported. Its complete failure_host is preserved at
+`.claude/worktrees/rust-qualification-r165b/docs/evidence/rust-browser-smoke/1796690333484-32952/result.json`.
+The transit owner diagnoses this actual state before another device retry; the
+earlier held-support fix is not assumed to close the whole ride.
+
+Whole d2dbbc797 (Rootaf1f635b5) exposes existing completed parked-handback epoch/
+sequence without adding retained fields. The observer authenticates changed
+opaque body handles only with a new same-ID/current-epoch witness and preserves
+the first old/new failure. Native62.149/noPhysics31.199s and captured94-body CPU
+replay pass; historical71:41→27:58 remains unproven. Separate owned-Hatch load
+acceptance on a rebuilt candidate remains required.
+
+Wholeba819b636 (Root47aee6891) adds lossless shared tram Uint poses alongside
+unchanged Native storage rows and actually prepays the Native current/candidate
+tram picture using existing service Credit/CacheHandoff. Same96B rows,14144 maximum,
+37 routes and184 layers remain; actual resident64605580/64607628B, recurring
+1357824B, initial upload63247756B and typed CPU4123400B are quoted before allocation.
+Actual model/anchor and Naga/GLSL CPU cases pass; Render12.826/Native63.143/
+noPhysics34.792/Wasm47.383s strict checks pass. No unproved resident refund or
+full browser tram boarding/runtime/device claim is made.
+
+Main batches these compatible returns and the actual176 repair when ready.
+Next affected device checks are F11/Auto and owned-Hatch load; do not repeat the
+accepted parked lifecycle solely for its new diagnostic. All remaining stages,
+visual families, required browser and platform scope remain open.
+
 ## R195 authenticated continuation progress
 
 Integrated513b5427d batches complete stripe admission, shared passenger ports,
