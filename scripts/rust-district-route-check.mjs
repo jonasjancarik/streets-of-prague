@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {pursuit} from './rust-driving-controls.mjs';
 import {usableWay,routeReadiness} from './rust-taxi-route-check.mjs';
-import {parkedCruiseSteps,parkedEgress,parkedStreet,parkedReverseClearance} from './rust-traffic-theft-check.mjs';
+import {parkedCruiseSteps,parkedEgress,parkedStreet,parkedReverseClearance,parkedManeuverClearance} from './rust-traffic-theft-check.mjs';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const point=s=>[s.game.car.x,s.game.car.y],speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
@@ -92,13 +92,20 @@ export function routeRole(s,way,segment,plan){
 export function districtEgress(s,plan){
  const target={...s.game.car,id:s.player_vehicle.id},street=parkedStreet(plan.data,plan.index,target),proof=parkedEgress(s,target,street);
  if(!proof.logical_complete||proof.unknown.length||proof.people.length)throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof});
- // A lateral merge needs turning room, not merely a clear first .75m.
- // Preview the actual Source minimum-radius arc to the mapped lane centre,
- // enclosing the rotated body with its own half-diagonal. This only chooses
- // the ordinary maneuver; every moving step still checks real current bodies.
+ // Preview the maneuver we will ACTUALLY drive. A distant straight road goal
+ // produces a shallower pursuit curve than a minimum-radius parking preview.
  const c=s.game.car,g=c.interaction_geometry,radius=c.physical_spec.radius;
  assert(g&&[g.length,g.width,radius].every(v=>Number.isFinite(v)&&v>0),'actual district turn geometry absent');
  const dx=street.point[0]-c.x,dy=street.point[1]-c.y,lateral=Math.abs(-dx*Math.sin(c.h)+dy*Math.cos(c.h));
+ if(lateral>g.width/2&&street.forward>=-.2){
+  const budget=Math.min(4,proof.rear===null?4:proof.rear-.5);
+  for(const reverse of [0,...Array.from({length:14},(_,n)=>.75+n*.25)].filter(v=>v<=budget)){
+   const maneuver=districtMergePlan(c,street,proof,reverse),poses=reverse?[...maneuver.poses,...districtMergePlan(c,street,proof,Math.max(0,reverse-.2)).poses]:maneuver.poses,
+    clear=parkedManeuverClearance(s,target,poses);
+   if(clear.ready)return{direction:reverse?'reverse':'forward',street,proof,merge:maneuver,reverse,preview:clear};
+  }
+  throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof,reason:'no current swept body corridor for the Source-width parking maneuver'});
+ }
  const offset=Math.min(radius,lateral),merge={lateral,radius,forward:Math.sqrt(Math.max(0,2*radius*offset-offset*offset))+Math.hypot(g.length,g.width)/2-g.length/2};
  const turnBlocked=proof.front!==null&&lateral>g.width/2&&proof.front<merge.forward;
  if(street.forward>=-.2&&!turnBlocked&&(proof.front===null||proof.front>.75))return{direction:'forward',street,proof,merge,reverse:0};
@@ -106,6 +113,32 @@ export function districtEgress(s,plan){
  const reverse=turnBlocked?Math.min(budget,Math.max(.75,merge.forward-proof.front+.5)):budget;
  if(reverse<.75)throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof,merge});
  return{direction:'reverse',street,proof,merge,reverse};
+}
+export function districtMergePlan(c,street,proof,reverse){
+ const g=c.interaction_geometry,radius=c.physical_spec.radius,co=Math.cos(c.h),si=Math.sin(c.h),dx=street.point[0]-c.x,dy=street.point[1]-c.y;
+ assert(Number.isFinite(street.width)&&street.width>g.width+.5&&reverse>=0&&reverse<=4,'actual Source-width departure corridor');
+ const side=Math.sign(-dx*si+dy*co),lateral=Math.abs(-dx*si+dy*co)+(street.width-g.width)/2-.25;
+ assert(side&&lateral>0&&lateral<2*radius,'bounded Source turning-radius departure');
+ const angle=Math.acos(1-lateral/(2*radius)),forward=2*radius*Math.sin(angle),pass=(proof.front??0)+g.length+Math.hypot(g.length,g.width)/2+.5;
+ const pose=(f,l,h)=>({x:c.x+co*f-si*l,y:c.y+si*f+co*l,h});
+ const poses=[];for(let n=0;n<=Math.ceil(reverse/.25);n++)poses.push(pose(-Math.min(reverse,n*.25),0,c.h));
+ const count=Math.ceil(2*radius*angle/.25);
+ for(let n=1;n<=count;n++){const a=2*angle*n/count,t=a<=angle?a:2*angle-a,
+  f=a<=angle?radius*Math.sin(t):forward-radius*Math.sin(t),
+  l=a<=angle?radius*(1-Math.cos(t)):radius*(1+Math.cos(t)-2*Math.cos(angle));
+  poses.push(pose(f-reverse,side*l,c.h+side*t));
+ }
+ const curveEnd=poses.at(-1),extra=Math.max(0,pass-(forward-reverse));
+ for(let n=1;n<=Math.ceil(extra/.25);n++)poses.push(pose(forward-reverse+Math.min(extra,n*.25),side*lateral,c.h));
+ return{profile:'ordinary_source_width_two_arc_departure',radius,lateral,side,angle,heading:c.h,reverse,curveEnd,end:poses.at(-1),poses,metres:reverse+2*radius*angle+extra};
+}
+export function districtMergeInput(s,merge,phase){
+ assert(Number.isInteger(phase)&&phase>=0&&phase<=2,'current ordinary parking maneuver phase');
+ const c=s.game.car,angle=merge.side*Math.atan2(Math.sin(c.h-merge.heading),Math.cos(c.h-merge.heading));
+ if(phase===0&&angle>=merge.angle)phase=1;
+ if(phase===1&&angle<=.015)phase=2;
+ if(phase===2){const a=[merge.curveEnd.x,merge.curveEnd.y],b=[merge.end.x,merge.end.y];if(distance(a,b)<1e-8)return{phase,reached:true};const control=pursuit(s,1,a,[a,b],{wheelbase:c.axles.front-c.axles.rear,radius:merge.radius,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3});return{phase,...control};}
+ return{phase,input:{throttle:Math.max(-1,Math.min(1,(.8-speed(s))*.8)),steer:phase===0?merge.side:-merge.side}};
 }
 export function districtProgress(window,s,station,count,input,clearance=0){
  window.steps+=count;window.best=Math.max(window.best,station);window.clearance=Math.max(window.clearance??0,clearance);
@@ -151,7 +184,7 @@ export async function districtMapAdmission(s,{call,guard,focusWindow,sleep=ms=>n
  }
  throw refused('real OS focus/map admission did not arrive within bounded setup');
 }
-export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure,focusWindow}){
+export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure,focusWindow,departureOnly=false}){
  let s=await call({op:'status'});valid(s);const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
  const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],egress:null,checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],map_admissions:[],correctness_only:true,performance_qualified:false};
  const began=Date.now(),visited=new Set(),departed=departure?admittedDeparture(s,departure,plan):null;
@@ -161,9 +194,9 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
  async function settle(label){await brake();let stable=0;for(let n=0;n<7200&&stable<3;n+=6){await advance({handbrake:true},6);stable=converged(s)?stable+1:0;}assert(stable===3,'required district packets did not converge while stopped');const bill=guard(s);receipt.checkpoints.push({label,point:point(s),sequence:s.physics.scene.steps,...bill});mark('district-'+label,s);}
  async function egress(){
   receipt.phase='initial-egress';const choice=districtEgress(s,plan),start=point(s);receipt.egress={...choice,start,steps:0};
-  if(!choice.reverse)return;
+  if(!choice.reverse&&!choice.merge?.poses)return;
   const h=s.game.car.h,goal=[start[0]-Math.cos(h)*choice.reverse,start[1]-Math.sin(h)*choice.reverse];let best=0,lastProgress=0;
-  while(distance(point(s),goal)>.2){
+  while(choice.reverse&&distance(point(s),goal)>.2){
    const clear=parkedEgress(s,{...s.game.car,id}),left=distance(point(s),goal);parkedReverseClearance(s,{...s.game.car,id},choice.proof,clear,left);
    if(receipt.egress.steps>=360||receipt.egress.steps-lastProgress>=120)throw obstructed(s,null,null,{phase:'initial-reverse',clearance:clear});
    const control=pursuit(s,1,start,[start,goal],{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,radius:s.game.car.physical_spec.radius,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3,reverse:true});
@@ -171,6 +204,27 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
    const moved=distance(point(s),start);assert(moved<=choice.reverse+.5,'reverse left its actual bounded corridor');if(moved>best+.1){best=moved;lastProgress=receipt.egress.steps;}
   }
   await brake();receipt.egress.point=point(s);
+  if(choice.merge?.poses){
+   let phase=0,steps=0,best=Infinity,lastProgress=0;
+   // The existing reverse stops within .2m and braking is real physics. Renew
+   // the exact preview from that reached body instead of installing its ideal pose.
+   const street=parkedStreet(plan.data,plan.index,{...s.game.car,id});assert.equal(street.edge,choice.street.edge,'parking maneuver left its authenticated Source street');
+   const merge=districtMergePlan(s.game.car,street,parkedEgress(s,{...s.game.car,id}),0),preview=parkedManeuverClearance(s,{...s.game.car,id},merge.poses);
+   if(!preview.ready)throw obstructed(s,null,null,{phase:'initial-merge-renewal',clearance:preview});
+   receipt.egress.executed_merge=merge;
+   const allowance=Math.ceil(merge.metres/.8*60*2)+120;
+   while(true){
+    const control=districtMergeInput(s,merge,phase);phase=control.phase;if(control.reached)break;
+    const c=s.game.car,near={x:c.x+Math.cos(c.h)*.25,y:c.y+Math.sin(c.h)*.25,h:c.h};
+    const clear=parkedManeuverClearance(s,{...c,id},[{x:c.x,y:c.y,h:c.h},near]);
+    if(!clear.ready)throw obstructed(s,null,null,{phase:'initial-merge',clearance:clear});
+    assert(steps<allowance&&steps-lastProgress<180,'bounded ordinary previewed parking maneuver obstructed');
+    await advance(control.input,1);steps++;
+    const remaining=distance(point(s),[merge.end.x,merge.end.y]);if(remaining<best-.05){best=remaining;lastProgress=steps;}
+   }
+   await brake();receipt.egress.merge_steps=steps;receipt.egress.merge_point=point(s);
+   mark('district-original-previewed-departure',s);
+  }
  }
  async function select(goal){const admission=await districtMapAdmission(s,{call,guard,focusWindow});s=admission.state;receipt.map_admissions.push({sequence:s.physics.scene.steps,focus:admission.focus});s=await call({op:'map',action:'open'});for(let n=0;n<12;n++){assert(!s.error,'ordinary district map unavailable');if(!s.navigation_map?.frame){await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});continue;}const q=mapPixel(s.navigation_map.frame,goal);if(q.inside){s=await call({op:'map_pointer',x:q.pixel[0],y:q.pixel[1]});break;}s=await call({op:'map',action:'zoom_out'});}
   assert(s.navigation_map.active,'ordinary map selection unexpectedly closed');let ready=false;for(let n=0;n<400;n++){assert(!s.error,'map refused actual district selection');if(s.navigation_map.selected&&distance(s.navigation_map.selected.point,goal)<.01){ready=true;break;}await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});}assert(ready,'actual map target metadata unavailable');const picked=structuredClone(s.navigation_map.selected.point);s=await call({op:'map',action:'confirm'});assert(!s.navigation_map.active&&distance(s.satnav.target.point,picked)<1e-9&&!s.satnav.target.job,'ordinary map did not commit the actual destination');guard(s);return picked;
@@ -194,7 +248,9 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
   }
   assert(run.visited.some(v=>plan.edges.get(v.edge).bridge)&&run.visited.some(v=>plan.edges.get(v.edge).tunnel),'no actual physical bridge/tunnel traversal witness');await settle(label+'-arrival');
  }
- try{guard(s);await settle('start');if(departed)receipt.egress=departed;else await egress();await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');{const admission=await districtMapAdmission(s,{call,guard,focusWindow});s=admission.state;receipt.map_admissions.push({sequence:s.physics.scene.steps,focus:admission.focus});}await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
+ try{guard(s);await settle('start');if(departed)receipt.egress=departed;else await egress();
+  if(departureOnly){await settle('original-departure');receipt.profile='native_actual_original_departure';receipt.departure_only=true;receipt.complete=true;receipt.phase='departure-complete';receipt.final_bill=cacheBill(s);return receipt;}
+  await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');{const admission=await districtMapAdmission(s,{call,guard,focusWindow});s=admission.state;receipt.map_admissions.push({sequence:s.physics.scene.steps,focus:admission.focus});}await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
 }
 export function selfTest(){
  assert.equal(sourceGpuProfile({source_gpu_profile_bytes:1073741824}).bytes,1073741824);

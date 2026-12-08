@@ -73,6 +73,37 @@ function parkingBodyRows(s,target){
  }
  return rows;
 }
+// Test-driver preview only. All poses use the real car dimensions and current
+// Source/R2 owners; it never installs a trajectory or changes a body.
+export function parkedManeuverClearance(s,target,poses){
+ const g=target.interaction_geometry??target.entry_geometry,rows=parkingBodyRows(s,target),margin=.25;
+ const owned=s.physics.r2.owned_four_wheel,motion=owned?.readback?.motion;
+ assert(same(owned?.id,target.id)&&motion?.owner===s.physics.epoch&&motion.sequence===s.physics.scene.steps&&motion.wheel_count===4&&motion.wheel_contact?.length===4&&motion.wheel_contact.every(Boolean),'actual maneuver current fullID/Scene/wheel support unavailable');
+ assert(g&&poses.length>0&&poses.length<=256&&poses.every(p=>[p.x,p.y,p.h].every(Number.isFinite)),'bounded real parking maneuver');
+ const radius=Math.hypot(g.length,g.width)/2,extent=Math.max(...poses.map(p=>Math.hypot(p.x-target.x,p.y-target.y)))+radius+sourceBodyRadius+margin;
+ const near=s.parking.live.nearby,w=s.game.walker,unknown=[];
+ if(near.length>=16&&near.at(-1).distance<=Math.hypot(w.x-target.x,w.y-target.y)+extent)unknown.push('incomplete maneuver neighborhood');
+ for(const b of s.physics.r2.nearby_four_wheel??[]){
+  if(same(b.id,target.id))continue;const p=b.readback?.model?.[3];
+  if(!p?.every(Number.isFinite)||b.readback.owner!==s.physics.epoch||b.readback.sequence!==s.physics.scene.steps){unknown.push(b.id);continue;}
+  if(Math.hypot(p[0]-target.x,-p[2]-target.y)<=extent&&!rows.get(key(b.id))?.geometry)unknown.push(b.id);
+ }
+ const officers=(s.police?.runtime?.officers??[]).map(p=>({id:p.id,x:p.point[0]??p.point.x,y:p.point[1]??p.point.y}));
+ for(const [role,o]of Object.entries(s.physics.r2_external_people??{}))if(role!=='officers'&&o?.ids?.some(id=>id!==null))unknown.push(role);
+ const people=[...(s.crowd?.state?.poses??[]),...officers];
+ for(let n=0;n<poses.length;n++){
+  const p=poses[n];for(const row of rows.values()){
+   if(Math.hypot(row.x-p.x,row.y-p.y)>radius+sourceBodyRadius+margin)continue;
+   const b=row.geometry;if(!b){unknown.push(row.id??'original');continue;}
+   const overlap=[p.h,p.h+Math.PI/2,row.h,row.h+Math.PI/2].every(h=>{
+    const extent=(b,a)=>(Math.abs(Math.cos(a-h))*b.length+Math.abs(Math.sin(a-h))*b.width)/2;
+    return Math.abs((row.x-p.x)*Math.cos(h)+(row.y-p.y)*Math.sin(h))<=extent(g,p.h)+extent(b,row.h)+margin;
+   });if(overlap)return{ready:false,unknown,hit:{pose:n,id:row.id??'original'}};
+  }
+  const person=people.find(v=>Math.hypot(v.x-p.x,v.y-p.y)<=radius+.6);if(person)return{ready:false,unknown,person:person.id};
+ }
+ return{ready:unknown.length===0,unknown,poses:poses.length,extent};
+}
 export function parkedEgress(s,target,street=null){
  const g=target.entry_geometry??target.interaction_geometry;
  assert(g&&[target.x,target.y,target.h,g.length,g.width].every(Number.isFinite)&&g.length>0&&g.width>0,'actual parked egress Source geometry absent');
@@ -120,7 +151,7 @@ export function parkedStreet(data,index,row){
  for(const e of tile.drive){if(e.bridge||e.tunnel)continue;for(let n=1;n<e.pts.length;n++){
   const a=e.pts[n-1],b=e.pts[n],dx=b[0]-a[0],dy=b[1]-a[1],nn=dx*dx+dy*dy;if(nn===0)continue;
   const t=Math.max(0,Math.min(1,((row.x-a[0])*dx+(row.y-a[1])*dy)/nn)),point=[a[0]+t*dx,a[1]+t*dy],distance=Math.hypot(point[0]-row.x,point[1]-row.y);
-  if(!nearest||distance<nearest.distance)nearest={edge:e.id,point,distance,forward:((point[0]-row.x)*Math.cos(row.h)+(point[1]-row.y)*Math.sin(row.h))/Math.max(distance,1)};
+  if(!nearest||distance<nearest.distance)nearest={edge:e.id,point,distance,width:e.width,forward:((point[0]-row.x)*Math.cos(row.h)+(point[1]-row.y)*Math.sin(row.h))/Math.max(distance,1)};
  }}
  assert(nearest,'actual nearby mapped street unavailable');return{tile:ij,sha256:createHash('sha256').update(bytes).digest('hex'),...nearest};
 }
