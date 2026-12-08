@@ -1,5 +1,36 @@
 # Rust engine port: remaining-stage ledger
 
+## R217 ordinary results and practical wall-time correction, 8 December
+
+One normal optimized Native build passes191.749s, source5fff3e995/frozen5702d381.
+Full-product startup49.816s proves actual compatible SELF replacement: requested,
+prepared and dressed male-adult-07, settled, swaps1 and no character error. The
+held cold StartScreen still cannot publish a current-camera preview because the
+normal refresh guard returns throughout cold_startup. Lighting owns the complete
+paused unpublished-preview correction. Fire's prepaid picture quote separately
+omits both actual index pages,367,416B; Ground owns the shared exact invoice fix.
+Neither full startup nor the visible presentation family is accepted yet.
+
+The focused owned-Hatch run crosses the prior Police hold and reaches step938
+with no consumer wait, but its slow parking merge exhausts bounded progress.
+Receipt1796738955615-23768 is181.246s wall for15.633s simulation:3025 requests and
+2102 readiness yields. This is slower than real time despite the250ms batch flag.
+The user explicitly called out the3km/h maneuver and insufficient acceleration.
+Stop repeating this setup. Keep original departure open, use the already-proven
+taken-car setup for district coverage, and isolate the original controller issue.
+Bus owns safe input batching and existing brief readiness replies; Ground owns
+actual resource/readiness stalls. Keep1/60physics, real collisions, actor identity,
+money/save and ownership checks. Report useful simulation/wall ratio on the next
+ordinary run rather than treating an acceleration flag as achieved acceleration.
+
+Combined weather55.306s crosses the previous walking hold and855 steps, then its
+adapter encounters another real readiness state. Captured first rejection and
+all failed results are preserved; Ground owns the correction without a full scene
+retry for every predicate. A genuine accepted Taxi Foot save shortens the same
+helicopter-pad approach from1318.388m to707.074m; observer-only4c94623a4 preserves
+the full flight path, actual wallet and guards. Swan's accepted nearer Foot setup
+remains430.760m. No fabricated actor placement or widened deadline is used.
+
 ## R217 compatible native gameplay batch, 8 December
 
 Native-first sequencing remains in force; browser work and all its unfinished
