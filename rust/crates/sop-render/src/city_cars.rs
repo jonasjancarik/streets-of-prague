@@ -633,6 +633,30 @@ pub(crate) mod tests {
         assert!(f.packed.is_empty());
     }
     #[test]
+    fn complete_source_body_classes_dispatch_before_ordinary_packing() {
+        use FourWheelClass::{Police,Bus,Minibus,Ambulance,Fire,Truck,Artic,Garbage};
+        let dedicated=[Police,Bus,Minibus,Ambulance,Fire,Truck,Artic,Garbage];
+        let mut frame=Frame::new();
+        for class in dedicated {
+            assert!(!class.ordinary());
+            let error=frame.prepare(camera(),1.5,&bounds(),[instance(class,0.)]).err().expect("dedicated body must be dispatched before ordinary packing");
+            assert_eq!(error.to_string(),"unsupported city car class","specialized bodies must not become an ordinary fallback: {class:?}");
+        }
+        // Actual R224 full-product first Source frame contains the Refuse
+        // Garbage37:g1 in Traffic. Its real specialized bank already owns this
+        // geometry; neither body nor civilian-driver extraction may claim it.
+        let heavy=sop_world::models::heavy_road::PreparedHeavyRoad::prepare().unwrap();
+        for class in [Truck,Artic,Garbage] {
+            assert!(class.heavy_road());
+            assert!(heavy.body(class).is_some(),"complete genuine specialized body {class:?}");
+        }
+        let (_,status,ranges)=frame.prepare(camera(),1.5,&bounds(),CLASSES.into_iter().chain(dedicated).filter(|class|class.ordinary()).map(|class|instance(class,0.))).unwrap();
+        assert_eq!(status.candidates,8);
+        assert_eq!(status.class_counts,[1;8]);
+        assert!(ranges.iter().all(|range|range.len()==1));
+        assert!(CLASSES.into_iter().all(|class|class.ordinary()&&!class.heavy_road()));
+    }
+    #[test]
     fn transform_paint_and_shader_contracts_are_explicit() {
         for edit in 0..4 {
             let mut i = instance(CLASSES[0], 0.);

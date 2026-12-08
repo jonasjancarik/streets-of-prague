@@ -6295,7 +6295,7 @@ impl App {
                 .into_iter()
                 .flat_map(|(t, b)| b.merged_poses(t)).copied().chain(parking.into_iter().flat_map(|r|r.poses()))
             {
-                if source_id==Some(p.id) || matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance|sop_core::vehicle::FourWheelClass::Fire) || view.player.is_some_and(|player| player.id() == p.id) {
+                if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) {
                     continue;
                 }
                 anyhow::ensure!(scratch.len() < scratch.capacity(), "near traffic actual paid host instance budget");
@@ -6364,7 +6364,7 @@ impl App {
             if gpu.renderer.near_city_drivers_ready() {
                 if !view.held{driver_roles.clear();
                 for p in traffic.into_iter().flat_map(|t| t.poses()) {
-                    if source_id==Some(p.id) || matches!(p.class,sop_core::vehicle::FourWheelClass::Police|sop_core::vehicle::FourWheelClass::Bus|sop_core::vehicle::FourWheelClass::Minibus|sop_core::vehicle::FourWheelClass::Ambulance) || view.player.is_some_and(|player| player.id() == p.id) {
+                    if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) {
                         continue;
                     }
                     anyhow::ensure!(driver_roles.len() < 1024, "traffic driver host role budget");
