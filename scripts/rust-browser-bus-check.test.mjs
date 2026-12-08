@@ -39,11 +39,43 @@ test('cold caption scheduling precedes the fresh picture Flight and publication 
  const captions=source('rust/crates/sop-native/src/native_bus_captions.rs');
  const eligibility=captions.slice(captions.indexOf('    fn has_uploads('),captions.indexOf('    pub fn needs_work('));
  assert(eligibility.includes('s.key.strong_count()>0')&&eligibility.includes('s.ready.as_ref().is_some_and(')&&eligibility.includes('!ready(slot,set.route)'),'caption eligibility must retain live lease/decoded/current route readiness, independent of adopted rows');
- const host=source('rust/crates/sop-web/src/host.rs'),frame=host.slice(host.indexOf('    pub fn frame('),host.indexOf('    pub fn status('));
+ const host=source('rust/crates/sop-web/src/host.rs'),start=host.indexOf('    fn frame_batch('),frame=host.slice(start,host.indexOf('    fn advance(',start));
  ordered(frame,['poll_device_loss()','upload_bus_captions(','actor_frame_ready()','begin_actor_frame()','self.advance(','submit_actor_frame(']);
  const actor=source('rust/crates/sop-web/src/source/actor.rs');
  assert.match(actor,/queue\.on_submitted_work_done\(move\|\|receipt\.done\.store\(true,Ordering::Release\)\)/,'only actual Queue completion releases the frame');
  const native=source('rust/crates/sop-native/src/native_buses.rs');
  const constructor=native.slice(native.indexOf('    fn constructor_ready_core_native('));
  assert(constructor.includes('self.pool.ready(')&&constructor.indexOf('self.pool.ready(')<constructor.indexOf('self.source_support('),'initial constructor must still require the authenticated uploaded caption');
+});
+
+test('real host admits held support after Queue ACK before another Flight and rechecks the credit hold',async()=>{
+ const host=readFileSync(new URL('../rust/browser/host.mjs',import.meta.url),'utf8');
+ const service=host.slice(host.indexOf('async function serviceWorld(){'),host.indexOf('// Gate new jobs separately'));
+ const prepare=host.slice(host.indexOf('function prepareWorldFrame(){'),host.indexOf('function advance(dt,'));
+ const ready=host.split(/\r?\n/).find(line=>line.includes('const ready=async()=>{'));
+ assert(ready,'actual scripted readiness callback');
+ const advance=host.slice(host.indexOf('function advance(dt,'),host.indexOf('// Source map and directions'));
+ assert(advance.indexOf('prepareWorldFrame();')<advance.indexOf('game.frame('));
+ assert(advance.includes('void serviceWorld();'),'new demand still receives the post-frame pump');
+ let queueDone=false,sceneFunded=true,pending=true,resolveWorker,jobs=0,published=0;
+ const events=[];
+ const game={
+  actor_queue_ready(){events.push('poll');return queueDone&&sceneFunded;},
+  source_job(){
+   if(!pending)return null;
+   assert(queueDone&&sceneFunded,'admission must see the real old Flight ACK');
+   pending=false;jobs++;sceneFunded=false;events.push('lend');
+   return {async run(){await new Promise(r=>resolveWorker=r);events.push('world');sceneFunded=true;events.push('restore');return 'same completed SupportWorld';}};
+  },
+  source_finish(result){assert.equal(result,'same completed SupportWorld');assert(sceneFunded,'full Scene restores before publication');published++;events.push('publish');},
+ };
+ // Execute the actual production host functions, not a second scheduling model.
+ const actual=Function('game',`let sourceWorld=true,worldBusy=false,sourceDraining=false,recovering=false,xrPreparing=false,contextLost=false,stopped=false,sizing=false;const fail=e=>{throw e;};${service}\n${prepare}\n${ready}\nreturn {prepareWorldFrame,ready,drain:()=>sourceDraining=true};`)(game);
+ actual.prepareWorldFrame();assert.equal(jobs,0,'unacknowledged Queue cannot admit/borrow');
+ queueDone=true;actual.prepareWorldFrame();assert.equal(jobs,1);assert(!game.actor_queue_ready(),'ordinary RAF must hold before creating a fresh Flight');
+ let returned=false;const waiting=actual.ready().then(()=>{returned=true;events.push('frame-ready');});
+ await new Promise(r=>setTimeout(r,1));assert(!returned,'scripted ready must not return from its pre-admission ACK snapshot');
+ resolveWorker();await waiting;
+ assert.equal(jobs,1);assert.equal(published,1);assert(events.indexOf('restore')<events.indexOf('publish'));assert(events.indexOf('publish')<events.indexOf('frame-ready'));
+ actual.drain();pending=true;actual.prepareWorldFrame();assert.equal(jobs,1,'cancellation/draining keeps the existing pump gate');
 });
