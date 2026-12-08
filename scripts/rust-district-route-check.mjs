@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {pursuit} from './rust-driving-controls.mjs';
 import {usableWay,routeReadiness} from './rust-taxi-route-check.mjs';
-import {parkedCruiseSteps} from './rust-traffic-theft-check.mjs';
+import {parkedCruiseSteps,parkedEgress,parkedStreet,parkedReverseClearance} from './rust-traffic-theft-check.mjs';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const point=s=>[s.game.car.x,s.game.car.y],speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
@@ -28,7 +28,7 @@ export function districtPlan(data,index){
  const portal=JSON.parse(readFileSync(join(data,'tiles/55_54.json'))),wall=portal.stepLines.find(line=>line.pts.some(p=>Math.hypot(p[0]+3558,p[1]-440)<15)&&line.pts.some(p=>Math.abs(p[2]-p[3])>1));
  assert(wall&&portal.structures.some(s=>s.kind==='tunnel'&&s.level===-1),'genuine surveyed portal retaining wall absent');
  for(const key of ['53_58','54_58','55_53','55_54'])for(const suffix of ['height.bin.gz','tin.bin.gz','levels.bin.gz','ipr.bin.gz'])assert(statSync(join(data,'tiles',key+'.'+suffix)).size>0,'actual bridge/tunnel payload missing');
- return{goal,edges,index,inputs,wall:{tile:[55,54],line:wall},reference_metres:5512.075861523652,additional_trace_marks:18,
+ return{data,goal,edges,index,inputs,wall:{tile:[55,54],line:wall},reference_metres:5512.075861523652,additional_trace_marks:18,
   max_steps:Math.ceil(5512.075861523652/2*60)+3600,wall_allowance_ms:Math.ceil((5512.075861523652/2+180)*1000)};
 }
 export function mapPixel(frame,goal){
@@ -89,43 +89,77 @@ export function routeRole(s,way,segment,plan){
   assert.equal(s.game.car_support.level,edge.level,'actual physical bridge/tunnel support layer differs from Source');const r=s.physics.r2.owned_four_wheel.readback;assert(r.motion.owner===s.physics.epoch&&r.motion.sequence===s.physics.scene.steps&&distance([r.model[3][0],-r.model[3][2]],point(s))<1e-7,'bridge/tunnel visit lacks the actual current finite-body readback');return edge;
  }}return null;
 }
-function obstructed(s,way,segment){
+export function districtEgress(s,plan){
+ const target={...s.game.car,id:s.player_vehicle.id},street=parkedStreet(plan.data,plan.index,target),proof=parkedEgress(s,target,street);
+ if(!proof.logical_complete||proof.unknown.length||proof.people.length)throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof});
+ // This is one-step ordinary movement, not a promise of the helper's full4m
+ // corridor. Keep its actual geometry/census and a braking margin throughout.
+ if(street.forward>=-.2&&(proof.front===null||proof.front>.75))return{direction:'forward',street,proof,reverse:0};
+ const reverse=Math.min(4,proof.rear===null?4:proof.rear-.5);
+ if(reverse<.75)throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof});
+ return{direction:'reverse',street,proof,reverse};
+}
+export function districtProgress(window,s,station,count,input){
+ window.steps+=count;window.best=Math.max(window.best,station);
+ const contacts=(s.physics.r2.contacts??[]).filter(c=>same(c.source,s.player_vehicle.id)||same(c.key?.Car,s.player_vehicle.id));
+ if(contacts.length&&input.throttle>.2&&!input.handbrake)window.contacts++;
+ if(window.steps>=300){
+  const gained=window.best-window.station;
+  if(gained<2&&(window.contacts>=60||gained<1))return{steps:window.steps,progress:gained,contact_samples:window.contacts,contacts:contacts.slice(0,4),input};
+  window.steps=0;window.station=window.best;window.contacts=0;
+ }
+ return null;
+}
+function obstructed(s,way,segment,extra={}){
  const nearby=[...(s.physics.r2.nearby_four_wheel??[]),...(s.physics.r2.ridden_bikes??[])].filter(b=>!same(b.id,s.player_vehicle.id)).map(b=>({id:b.id,kind:b.readback?.kind,point:b.readback?.model?.[3]?.filter((_,i)=>i===0||i===2),sequence:b.readback?.sequence}));
  nearby.sort((a,b)=>Math.hypot(a.point?.[0]-s.game.car.x,-a.point?.[1]-s.game.car.y)-Math.hypot(b.point?.[0]-s.game.car.x,-b.point?.[1]-s.game.car.y));
- const detail={point:point(s),speed:speed(s),segment,target:way.points[segment],contacts:s.physics.r2.contacts?.length,nearby:nearby.slice(0,8),assist:s.lane_assist};
+ const detail={point:point(s),speed:speed(s),segment,target:way?.points?.[segment],...extra,contacts:s.physics.r2.contacts?.length,nearby:nearby.slice(0,8),assist:s.lane_assist};
  const error=new Error('ordinary district traffic/control obstruction: '+JSON.stringify(detail));error.classification='observer-traffic-or-control';error.obstruction=detail;return error;
 }
 export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan}){
  let s=await call({op:'status'});valid(s);const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
- const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],correctness_only:true,performance_qualified:false};
+ const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],egress:null,checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],correctness_only:true,performance_qualified:false};
  const began=Date.now(),visited=new Set();
  function guard(v){valid(v);assert(v.game.driving&&!v.game.paused&&!v.game.boarding.play&&same(v.player_vehicle.id,id)&&v.physics.epoch===epoch,'district journey lost actual seated Source owner');assert.deepEqual(v.physics.r2.owned_four_wheel.body_handle,body,'controlled same-lease body changed');assert.equal(v.progress.money,money,'unrequested district journey money mutation');const bill=cacheBill(v);receipt.max_cpu=Math.max(receipt.max_cpu,bill.cpu);receipt.max_gpu=Math.max(receipt.max_gpu,bill.gpu+bill.external_gpu);receipt.max_shapes=Math.max(receipt.max_shapes,bill.shapes);assert(Date.now()-began<plan.wall_allowance_ms&&receipt.steps<=plan.max_steps,'finite actual-length district allowance exhausted');return bill;}
  async function advance(input={},count=1){s=await step(input,count);receipt.steps+=count;guard(s);return s;}
  async function brake(){for(let n=0;speed(s)>.1&&n<600;n++)await advance({handbrake:true});assert(speed(s)<.1,'ordinary district brake did not stop');}
  async function settle(label){await brake();let stable=0;for(let n=0;n<7200&&stable<3;n+=6){await advance({handbrake:true},6);stable=converged(s)?stable+1:0;}assert(stable===3,'required district packets did not converge while stopped');const bill=guard(s);receipt.checkpoints.push({label,point:point(s),sequence:s.physics.scene.steps,...bill});mark('district-'+label,s);}
+ async function egress(){
+  receipt.phase='initial-egress';const choice=districtEgress(s,plan),start=point(s);receipt.egress={...choice,start,steps:0};
+  if(!choice.reverse)return;
+  const h=s.game.car.h,goal=[start[0]-Math.cos(h)*choice.reverse,start[1]-Math.sin(h)*choice.reverse];let best=0,lastProgress=0;
+  while(distance(point(s),goal)>.2){
+   const clear=parkedEgress(s,{...s.game.car,id}),left=distance(point(s),goal);parkedReverseClearance(s,{...s.game.car,id},choice.proof,clear,left);
+   if(receipt.egress.steps>=360||receipt.egress.steps-lastProgress>=120)throw obstructed(s,null,null,{phase:'initial-reverse',clearance:clear});
+   const control=pursuit(s,1,start,[start,goal],{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,radius:s.game.car.physical_spec.radius,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3,reverse:true});
+   assert(!control.reached);await advance(control.input,1);receipt.egress.steps++;
+   const moved=distance(point(s),start);assert(moved<=choice.reverse+.5,'reverse left its actual bounded corridor');if(moved>best+.1){best=moved;lastProgress=receipt.egress.steps;}
+  }
+  await brake();receipt.egress.point=point(s);
+ }
  async function select(goal){s=await call({op:'map',action:'open'});for(let n=0;n<12;n++){assert(!s.error,'ordinary district map unavailable');if(!s.navigation_map?.frame){await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});continue;}const q=mapPixel(s.navigation_map.frame,goal);if(q.inside){s=await call({op:'map_pointer',x:q.pixel[0],y:q.pixel[1]});break;}s=await call({op:'map',action:'zoom_out'});}
   assert(s.navigation_map.active,'ordinary map selection unexpectedly closed');let ready=false;for(let n=0;n<400;n++){assert(!s.error,'map refused actual district selection');if(s.navigation_map.selected&&distance(s.navigation_map.selected.point,goal)<.01){ready=true;break;}await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});}assert(ready,'actual map target metadata unavailable');const picked=structuredClone(s.navigation_map.selected.point);s=await call({op:'map',action:'confirm'});assert(!s.navigation_map.active&&distance(s.satnav.target.point,picked)<1e-9&&!s.satnav.target.job,'ordinary map did not commit the actual destination');guard(s);return picked;
  }
- async function leg(goal,label){receipt.phase=label+'-map';const requested=goal;goal=await select(goal);receipt.phase=label+'-route';for(let n=0;n<1200&&routeReadiness(s,goal)==='pending';n++){await advance({handbrake:true},6);s=await call({op:'status'});}assert.notEqual(routeReadiness(s,goal),'pending','actual route metadata did not converge');s=await call({op:'drive_route',x:goal[0],y:goal[1]});guard(s);const way=admittedWay(s,goal,plan,label),record=recordRoute(way),start=point(s),run={label,requested,goal,metres:way.length,edges:way.edges.map(e=>e.id),...record,steps:0,visited:[]};receipt.legs.push(run);let segment=1,best=-Infinity,stalled=0;receipt.phase=label+'-drive';
-  while(distance(point(s),goal)>30){segment=nearestSegment(s,way,segment);const control=pursuit(s,segment,start,way.points,{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,radius:s.game.car.physical_spec.radius,cruise:8,turnSpeed:2,arrival:3,earlyCornerBrake:true});if(control.reached&&segment<way.points.length-1){segment++;best=-Infinity;stalled=0;continue;}
+ async function leg(goal,label){receipt.phase=label+'-map';const requested=goal;goal=await select(goal);receipt.phase=label+'-route';for(let n=0;n<1200&&routeReadiness(s,goal)==='pending';n++){await advance({handbrake:true},6);s=await call({op:'status'});}assert.notEqual(routeReadiness(s,goal),'pending','actual route metadata did not converge');s=await call({op:'drive_route',x:goal[0],y:goal[1]});guard(s);const way=admittedWay(s,goal,plan,label),record=recordRoute(way),start=point(s),run={label,requested,goal,metres:way.length,edges:way.edges.map(e=>e.id),...record,steps:0,visited:[]};receipt.legs.push(run);let segment=1,best=-Infinity,stalled=0;const progressWindow={steps:0,station:0,best:0,contacts:0};receipt.phase=label+'-drive';
+  while(distance(point(s),goal)>30){segment=nearestSegment(s,way,segment);const control=pursuit(s,segment,start,way.points,{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,radius:s.game.car.physical_spec.radius,cruise:label==='out'&&distance(point(s),start)<8?1.2:8,turnSpeed:label==='out'&&distance(point(s),start)<8?.8:2,arrival:3,earlyCornerBrake:true});if(control.reached&&segment<way.points.length-1){segment++;best=-Infinity;stalled=0;continue;}
    const aid=s.lane_assist,routeMatch=aid?.active&&aid.satnav_preference&&!aid.hold&&way.edges.some(e=>e.id===aid.edge?.id)&&s.satnav.revision===s.navigation.revision&&distance(s.satnav.target?.point??[Infinity,Infinity],goal)<1e-6;
-   const useAssist=routeMatch&&Math.abs(control.input?.steer??0)<.3,nearGoal=distance(point(s),goal)<70;
+   const merging=label==='out'&&distance(point(s),start)<8,useAssist=!merging&&routeMatch&&Math.abs(control.input?.steer??0)<.3,nearGoal=distance(point(s),goal)<70;
    const input=useAssist?{throttle:Math.max(-1,Math.min(1,((nearGoal?3:8)-speed(s))*.8)),run:true}:control.input??{handbrake:true};
    // A one-step ordinary Shift request acquires preference; it never becomes a
    // long batch until the reply authenticates the actual lane/body/support.
-   if(!routeMatch&&Math.abs(control.input?.steer??1)<.25&&!nearGoal){input.run=true;}
-   const count=useAssist&&!nearGoal?assistedBatch(s,way,segment,plan,goal,input):parkedCruiseSteps(s,id,way.points[segment],{throttle:input.throttle,steer:input.steer??s.lane_assist?.output?.steer??0},6);
+   if(!merging&&!routeMatch&&Math.abs(control.input?.steer??1)<.25&&!nearGoal){input.run=true;}
+   const count=merging?1:useAssist&&!nearGoal?assistedBatch(s,way,segment,plan,goal,input):parkedCruiseSteps(s,id,way.points[segment],{throttle:input.throttle,steer:input.steer??s.lane_assist?.output?.steer??0},6);
    const before=point(s);await advance(input,count);run.steps+=count;if(count===120)receipt.batches_120++;else receipt.manual_batches++;
    // The genuine surveyed wall is beside the north portal. Review it before
    // entering the vault, without leaving or moving the actual controlled car.
    const wallPoint=plan.wall.line.pts[0].slice(0,2);if(label==='out'&&!visited.has('retaining-wall')&&distance(point(s),wallPoint)<45&&s.game.car_support.level===0){visited.add('retaining-wall');await settle('portal-retaining-wall');const yaw=Math.atan2(wallPoint[1]-s.game.car.y,wallPoint[0]-s.game.car.x)-s.game.car.h;for(const view of['eye','overhead']){s=await shot('district-retaining-wall-'+view,view,view==='eye'?{aim:{yaw:Math.atan2(Math.sin(yaw),Math.cos(yaw)),pitch:0}}:{});guard(s);receipt.views.push({label,role:'retaining-wall',view,point:point(s),source:plan.wall});}s=await call({op:'view',view:'third'});guard(s);}
    const e=routeRole(s,way,segment,plan),role=e?.bridge?'bridge':e?.tunnel?'tunnel':null;
    if(role&&distance(point(s),before)<30){assert.equal(s.game.car_support.level,e.level,'actual physical bridge/tunnel support layer differs from Source');const stamp={edge:e.id,level:e.level,point:point(s),sequence:s.physics.scene.steps};if(!run.visited.some(v=>v.edge===e.id))run.visited.push(stamp);const viewKey=label+':'+role;if(!visited.has(viewKey)){visited.add(viewKey);await settle(label+'-'+role);for(const view of['eye','overhead']){s=await shot('district-'+label+'-'+role+'-'+view,view);guard(s);assert.equal(s.game.car_support.level,e.level);receipt.views.push({label,role,view,edge:e.id,point:point(s),level:e.level});}s=await call({op:'view',view:'third'});guard(s);}}
-   const a=way.points[segment-1],b=way.points[segment],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((s.game.car.x-a[0])*dx+(s.game.car.y-a[1])*dy)/(dx*dx+dy*dy))),progress=way.stations[segment-1]+t*(way.stations[segment]-way.stations[segment-1]);if(progress>best+.25){best=progress;stalled=0;}else stalled+=count;if(stalled>=600)throw obstructed(s,way,segment);
+   const a=way.points[segment-1],b=way.points[segment],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((s.game.car.x-a[0])*dx+(s.game.car.y-a[1])*dy)/(dx*dx+dy*dy))),progress=way.stations[segment-1]+t*(way.stations[segment]-way.stations[segment-1]);const blocked=districtProgress(progressWindow,s,progress,count,input);if(blocked)throw obstructed(s,way,segment,{phase:'drive-progress',window:blocked});if(progress>best+.25){best=progress;stalled=0;}else stalled+=count;if(stalled>=600)throw obstructed(s,way,segment);
   }
   assert(run.visited.some(v=>plan.edges.get(v.edge).bridge)&&run.visited.some(v=>plan.edges.get(v.edge).tunnel),'no actual physical bridge/tunnel traversal witness');await settle(label+'-arrival');
  }
- try{guard(s);await settle('start');await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
+ try{guard(s);await settle('start');await egress();await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
 }
 export function selfTest(){
  assert.equal(sourceGpuProfile({source_gpu_profile_bytes:1073741824}).bytes,1073741824);

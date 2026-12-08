@@ -125,6 +125,17 @@ export function parkedStreet(data,index,row){
  assert(nearest,'actual nearby mapped street unavailable');return{tile:ij,sha256:createHash('sha256').update(bytes).digest('hex'),...nearest};
 }
 function actualOwnedContacts(s,id){return(s.physics.r2.contacts??[]).filter(c=>same(c.source,id)||same(c.key?.Car,id));}
+// Low-speed observer reverse, rechecked against actual CURRENT owners each step.
+export function parkedReverseClearance(s,target,initial,clear,left){
+ const b=s.physics?.r2?.owned_four_wheel,m=b?.readback?.motion;
+ const support=same(b?.id,target.id)&&m?.owner===s.physics.epoch&&m.sequence===s.physics.scene.steps&&m.wheel_count===4&&m.wheel_contact?.length===4&&m.wheel_contact.every(Boolean);
+ const frontFloor=initial.front===null?-.25:Math.min(-.25,initial.front-.25);
+ if(!support||!clear.logical_complete||clear.unknown.length||clear.people.length||clear.rear!==null&&clear.rear<=left+.25||clear.front!==null&&clear.front<frontFloor){
+  const detail={id:target.id,epoch:s.physics.epoch,step:s.physics.scene.steps,left,initial_front:initial.front,clearance:clear,wheel_contact:m?.wheel_contact};
+  const e=new Error('ordinary reverse corridor/front-corner or wheel support became obstructed: '+JSON.stringify(detail));e.classification='observer-traffic-or-control';e.obstruction=detail;throw e;
+ }
+ return clear;
+}
 export function parkedCruiseSteps(s,id,point,input,limit=6){return actualOwnedContacts(s,id).length?1:cruiseStepCount(s,point,input,Math.min(6,limit));}
 // Native diagnostic relocation keeps the actual lease synchronously. The next
 // Source loose-life round may retire that unlinked car beyond600m (main3079).
@@ -524,7 +535,7 @@ export async function observeParked(c,validator){
   while(Math.hypot(s.game.car.x-goal[0],s.game.car.y-goal[1])>.2){
    owned(s,id,body);assert.equal(s.game.car.damage,egressDamage,'ordinary reverse egress damaged the actual car');
    const clear=parkedEgress(s,{...s.game.car,id}),left=Math.hypot(s.game.car.x-goal[0],s.game.car.y-goal[1]);
-   assert(clear.logical_complete&&!clear.unknown.length&&!clear.people.length&&(clear.rear===null||clear.rear>left+.25),'actual reverse corridor became obstructed: '+JSON.stringify(clear));
+   parkedReverseClearance(s,{...s.game.car,id},egress,clear,left);
    assert(egressSteps<720&&egressSteps-lastProgress<180,'ordinary reverse egress made no bounded physical progress');
    const control=pursuit(s,1,egressStart,[egressStart,goal],{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3,reverse:true});
    assert(!control.reached,'reverse pursuit ended outside actual goal');
