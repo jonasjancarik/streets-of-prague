@@ -65,7 +65,9 @@ fn identity() -> [[f32; 4]; 4] {
     ]
 }
 fn prepared() -> sop_world::models::PreparedHatch {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+    let root = std::env::var_os("SOP_NATIVE_PUBLIC_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     Model::prepare_formed_hatch(
         &std::fs::read(root.join("cars.glb")).unwrap(),
         &std::fs::read(root.join("hatch-street.glb")).unwrap(),
@@ -262,6 +264,73 @@ fn source_materials_and_shader_layout_validate_without_device() {
     let packet = CameraUniform::new(camera, 1.5);
     assert_eq!(packet.eye, [1., 2., 3., 1.]);
     assert_eq!(packet.view_projection, camera.matrix(1.5));
+}
+#[test]
+fn praha_cockpit_projection_keeps_authored_paint_ahead_of_its_backing() {
+    // Actual accepted owned-Hatch Eye frame, ~4.2km from the map origin. The
+    // complete Source mesh has 6.5–7.2mm between these painted/backing faces.
+    // Per-vertex world rounding reversed their order, exposing jagged black
+    // backing. This is a geometry-order regression, not a pixel identity gate.
+    let hatch = prepared();
+    let body = sop_core::presentation::Transform {
+        origin: [-4191.708153033386, 2248.026153440402, 12.440028852583385],
+        axes: [
+            [-0.00010741917835321857, -0.9998634769651114, -0.01652319255951185],
+            [0.9998796862887336, 0.000148905129812138, -0.015510988827490961],
+            [0.015511331608355093, -0.016522870770568333, 0.9997431636841708],
+        ],
+    };
+    let camera = sop_core::Camera {
+        eye: [-4191.268344763919, 13.713846414493958, -2248.045061245049],
+        target: [-4191.290996102942, 12.158848952104906, -2238.166727893273],
+        up: [0.015511331608355093, 0.9997431636841708, 0.016522870770568333],
+        fov: 55., near: 0.055,
+    };
+    // Explicit f32 multiply/add models one valid ordinary shader evaluation;
+    // native GPU compilation/visual acceptance remains a separate check.
+    let mv = |m: [[f32;4];4], p: [f32;4]| -> [f32;4] {
+        std::array::from_fn(|r| (0..4).fold(0., |sum,c| sum + m[c][r]*p[c]))
+    };
+    let vp = camera.matrix(1.5);
+    let model = body.render_matrix();
+    let composed = std::array::from_fn(|c| mv(vp, model[c]));
+    let (projection, view) = camera.matrices(1.5);
+    let exact = projection * view * body.render_matrix_f64();
+    let depth = |points: [[f64;4];3], pixel: [f64;2]| {
+        let p = points.map(|v| [v[0]/v[3]*480.+480., 320.-v[1]/v[3]*320., v[2]/v[3]]);
+        let [a,b,c] = p; let [x,y] = pixel.map(|v| v+0.5);
+        let den=(b[1]-c[1])*(a[0]-c[0])+(c[0]-b[0])*(a[1]-c[1]);
+        let u=((b[1]-c[1])*(x-c[0])+(c[0]-b[0])*(y-c[1]))/den;
+        let v=((c[1]-a[1])*(x-c[0])+(a[0]-c[0])*(y-c[1]))/den;
+        assert!(u>=0.&&v>=0.&&u+v<=1., "actual probe no longer crosses both Source layers");
+        u*a[2]+v*b[2]+(1.-u-v)*c[2]
+    };
+    for (paint, backing, pixel) in [(6370,21251,[550.,500.]),(6366,21247,[600.,500.])] {
+        let faces = [paint,backing].map(|face| {
+            std::array::from_fn::<_,3,_>(|i| {
+                let id=hatch.model.indices[face*3+i] as usize;
+                assert_eq!(hatch.markers[id].painted,if face==paint{1.}else{0.});
+                let p=hatch.model.vertices[id].position;[p[0],p[1],p[2],1.]
+            })
+        });
+        let reference=faces.map(|face|depth(face.map(|p|(exact*glam::DVec4::from_array(p.map(f64::from))).to_array()),pixel));
+        let old=faces.map(|face|depth(face.map(|p|mv(vp,mv(model,p)).map(f64::from)),pixel));
+        let stable=faces.map(|face|depth(face.map(|p|mv(composed,p).map(f64::from)),pixel));
+        assert!(reference[0]<reference[1],"authoritative Source paint/backing order changed");
+        assert!(old[0]>old[1],"captured far-origin regression is no longer reproduced");
+        assert!(stable[0]<stable[1],"painted Source surface lost its depth ordering");
+    }
+    let source=include_str!("../../../shaders/hatch.wgsl");
+    assert!(source.contains("out.clip=(camera.view_projection*car.model)*vec4(p,1.);"));
+    assert!(source.contains("out.world=world.xyz;out.normal=(car.model*vec4(n,0.)).xyz;"));
+    use wgpu::naga::{self,back::glsl};
+    let module=naga::front::wgsl::parse_str(source).unwrap();
+    let info=naga::valid::Validator::new(naga::valid::ValidationFlags::all(),naga::valid::Capabilities::empty()).validate(&module).unwrap();
+    for entry in &module.entry_points {
+        let options=glsl::Options{version:glsl::Version::Embedded{version:310,is_webgl:false},..Default::default()};
+        let pipeline=glsl::PipelineOptions{shader_stage:entry.stage,entry_point:entry.name.clone(),multiview:None};
+        glsl::Writer::new(&mut String::new(),&module,&info,&options,&pipeline,Default::default()).unwrap().write().unwrap();
+    }
 }
 #[test]
 fn first_and_repeated_motion_pose_owner_checks_allocate_nothing() {
