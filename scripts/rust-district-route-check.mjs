@@ -1,5 +1,6 @@
 // Optional actual-Praha journey in the existing owned-car carrier. Inputs only.
 import assert from 'node:assert/strict';
+import {sourceGpuProfile} from './rust-first-person-check.mjs';
 import {readFileSync,statSync} from 'node:fs';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -45,10 +46,11 @@ export function admittedWay(s,goal,plan,leg){
 }
 function cacheBill(s){
  const c=s.streaming,a=s.physics?.io?.cpu_admission,p=s.physics?.scene;
- assert(c&&a&&p&&a.limit_bytes>0&&a.gpu_limit_bytes>0&&a.source_gpu_profile_bytes>0,'actual Cache/Scene capacity not reported');
+ assert(c&&a&&p&&a.limit_bytes>0&&a.gpu_limit_bytes>0,'actual Cache/Scene capacity not reported');
+ const profile=sourceGpuProfile(a);
  assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual Cache invoice exceeded its capacity');
  assert(c.wanted<=49&&c.pending_jobs<=2&&p.chunks<=p.chunk_limit&&p.shape_reservation_bytes<=p.shape_limit_bytes&&!p.fault,'unbounded or faulted actual Scene');
- return{cpu:c.cpu_bytes,gpu:c.gpu_bytes,external_gpu:c.external_gpu_bytes,cpu_limit:a.limit_bytes,gpu_limit:a.gpu_limit_bytes,source_gpu_limit:a.source_gpu_profile_bytes,wanted:c.wanted,pending_jobs:c.pending_jobs,required_missing:c.required_missing,chunks:p.chunks,shapes:p.shape_reservation_bytes,shape_limit:p.shape_limit_bytes};
+ return{cpu:c.cpu_bytes,gpu:c.gpu_bytes,external_gpu:c.external_gpu_bytes,cpu_limit:a.limit_bytes,gpu_limit:a.gpu_limit_bytes,source_gpu_profile:profile.tag,source_gpu_limit:profile.bytes,wanted:c.wanted,pending_jobs:c.pending_jobs,required_missing:c.required_missing,chunks:p.chunks,shapes:p.shape_reservation_bytes,shape_limit:p.shape_limit_bytes};
 }
 function converged(s){const r=s.physics.io.cpu_admission.required_render_gpu;return s.streaming.required_missing===0&&s.physics.ready&&s.physics.r2_ready&&!s.physics.held_source_prefix&&r?.ready===true&&r.current_packets_ready===true&&!r.scene_cpu_pending&&!r.unknown_packets;}
 function nearestSegment(s,way,segment){
@@ -126,6 +128,11 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
  try{guard(s);await settle('start');await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
 }
 export function selfTest(){
+ assert.equal(sourceGpuProfile({source_gpu_profile_bytes:1073741824}).bytes,1073741824);
+ assert.equal(sourceGpuProfile({source_gpu_profile:'native_1024mib',source_gpu_profile_bytes:1073741824}).bytes,1073741824);
+ assert.equal(sourceGpuProfile({source_gpu_profile:'native_full_city_1280mib',source_gpu_profile_bytes:1342177280}).bytes,1342177280);
+ for(const a of[{source_gpu_profile_bytes:1342177280},{source_gpu_profile:'native_full_city_1280mib',source_gpu_profile_bytes:1073741824},{source_gpu_profile:'native_1024mib',source_gpu_profile_bytes:1342177280},{source_gpu_profile_bytes:1342177281}])assert.throws(()=>sourceGpuProfile(a),/unknown actual Native GPU/);
+
  const frame={centre:[10,20],half_height:300,width:960,height:640,dpr:1},goal=[60,80],q=mapPixel(frame,goal);assert(q.inside);const metres=600/470;assert(Math.abs(10+(q.pixel[0]-480)*metres-goal[0])<1e-9);assert(Math.abs(20-(q.pixel[1]-385)*metres-goal[1])<1e-9);assert(!mapPixel(frame,[5000,5000]).inside);assert.throws(()=>mapPixel({...frame,half_height:0},goal));
  const id={slot:4,generation:1},readback={owner:7,sequence:9,wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,2,0,1]]};
  const s={game:{driving:true,paused:false,boarding:{play:null},car:{x:0,y:0,h:0,vx:4,vy:0},car_support:{level:0}},player_vehicle:{id,key:11},navigation:{revision:3},satnav:{revision:3,hold:null,reached:true,target:{point:[200,0]}},lane_assist:{active:true,satnav_preference:true,hold:null,body:11,edge:{id:'ordinary'},output:{steer:0},controls:{filtered:{run:true}}},physics:{epoch:7,scene:{steps:9},ready:true,r2_ready:true,held_source_prefix:false,io:{cpu_admission:{required_render_gpu:{ready:true,current_packets_ready:true,scene_cpu_pending:false,unknown_packets:0}}},r2:{local_envelope:{road_peers:1024,global_city_union:'required_open'},owned_four_wheel:{id,readback:{model:readback.model,motion:readback}},nearby_four_wheel:[],ridden_bikes:[],contacts:[]}},parking:{live:{nearby:[]}},streaming:{required_missing:0}};

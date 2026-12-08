@@ -930,11 +930,19 @@ export async function checkStreetDistance({call,shot,profile}) {
  return {start,checked,selected:chosen,source_chip_order:chips,full_cone_required:true,off_cone_lazy_adaptation:true,physical_recipe_unchanged:true,global_atomic:false,whole_presets_qualified:false};
 }
 
+export function sourceGpuProfile(a){
+ const bytes=a?.source_gpu_profile_bytes,tag=a?.source_gpu_profile;
+ const historical=bytes===1073741824&&(tag===undefined||tag==='native_1024mib');
+ const fullCity=bytes===1342177280&&tag==='native_full_city_1280mib';
+ assert(historical||fullCity,'unknown actual Native GPU memory profile');
+ return{tag:tag??'historical_native_1024mib',bytes};
+}
 // Same real saved-Foot F11 observer, explicitly selected by the route harness.
 // This changes only ordinary Settings actions; it never edits a game/save actor.
 export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,sourceIndex}) {
  const ui=pointer(call),sleep=ms=>new Promise(r=>setTimeout(r,ms));
  let s=await call({op:'status'});assert(!s.game.paused&&!s.game.driving&&!s.game.boarding.play);
+ const memoryProfile=sourceGpuProfile(s.physics?.io?.cpu_admission);
  const held=freeze(s),epoch=s.physics.epoch,draws=s.settings.graphics.population.random_draws;
  const custom=readSettings(profile,'graphicsCustom'),original=s.settings.graphics.stored.choice;
  const probeStation=sourceIndex?manualQualityProbeStation(sourceIndex,s.street_lamps?.view?.point):null;
@@ -1044,7 +1052,7 @@ export async function checkManualQuality({call,shot,profile,mark,sourceGraphics,
  await shot('manual-quality-restored-eye','eye');
  if(mark)mark('manual-quality-complete',s);
  await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
- return{original,accepted:restore,checked,source_manual_order:order,custom_preserved:true,source_probe_station:probeStation,cold_auto_selection:coldAutoSelection,auto_exit_activations:autoExitActivations,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
+ return{original,accepted:restore,checked,source_gpu_profile:memoryProfile,source_manual_order:order,custom_preserved:true,source_probe_station:probeStation,cold_auto_selection:coldAutoSelection,auto_exit_activations:autoExitActivations,auto_selection_checked:autoSelection,auto_live_performance_qualified:false,auto_qualified:false,device_qualified:true,performance_qualified:false};
 }
 
 // Existing ordinary chip protocol. Enter on Auto keeps its actually drawn
