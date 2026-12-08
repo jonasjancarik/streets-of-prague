@@ -19,7 +19,7 @@ function guard(s){
   assert(s.player_air?.requested&&!s.player_air.error,'actual player aircraft prerequisite fault');
   assert(!s.fire?.error&&!s.fire?.gpu_error,'actual shared Source effects prerequisite fault');
 }
-function approach(tile,pad){
+export function approach(tile,pad){
   const choices=[];
   for(const edge of tile.walk)for(let i=1;i<edge.pts.length;i++){
     const a=edge.pts[i-1],b=edge.pts[i],dx=b[0]-a[0],dy=b[1]-a[1],d=dx*dx+dy*dy;
@@ -32,22 +32,20 @@ function approach(tile,pad){
   return choices[0];
 }
 export const scenario={
-  profile:'r2',flags:['--rapier-r2','--traffic','--crowd','--cycles','--player-helicopters'],
+  profile:'r2',initialFoot:true,savedFootStart:true,flags:['--rapier-r2','--traffic','--crowd','--cycles','--player-helicopters'],
   source_paths:['src/streetQuality.ts','scripts/rust-source-detail-reach.mjs','src/helicopter.ts','src/helipads.ts','public/helicopters.glb',
     'rust/crates/sop-core/src/helicopter.rs','rust/crates/sop-native/src/native_player_air_main.rs',
     'rust/crates/sop-physics/src/engine/player_air.rs','rust/crates/sop-native/src/native_player_air_flight.rs','rust/crates/sop-core/src/flight.rs','src/people.ts','scripts/rust-player-helicopter-smoke.mjs'],
   check:guard,validate:guard,
   async observe(context){
     const {call,step,shot,mark,ready,data,index,walkTo,recordWalkRoute,saved,menuReload,bailout=false}=context;
-    let s=await call({op:'status'});guard(s);
+    let s=await call({op:'status'});guard(s);const money=s.progress.money;
     const pad=proj4('EPSG:4326',projection(index),padGeo);
     const home=pad.map((v,i)=>Math.floor((v+index.origin[i])/index.tile));
     assert.deepEqual(home,[54,57]);
     const tile=JSON.parse(readFileSync(join(data,'tiles/54_57.json'),'utf8')),way=approach(tile,pad);
-    // The existing runner boards the genuine startup Hatch. Leave it normally.
-    assert(s.game.driving);await step({handbrake:true},90);s=await call({op:'interact'});
-    for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
-    assert(!s.game.driving&&!s.game.boarding.play);
+    // Continue the unchanged genuine Source Foot save; no unrelated car trip.
+    assert(!s.game.driving&&!s.game.boarding.play&&!s.game.walker.flight);
     const walking=await walkSourceRoute(context,{goal:way.point,label:'authored-helipad',endpointGap:1,
       guard,arrived:s=>distance([s.game.walker.x,s.game.walker.y],way.point)<1,
       stepAllowance:w=>({profile:'actual_helipad_walking_way',max_steps:Math.min(36000,Math.max(7200,Math.ceil(w.length*60/2.5)+2400))})});
@@ -107,6 +105,7 @@ export const scenario={
       await shot('player-air-landed-exit-eye','eye');s=await saved('hand:1');s=await menuReload('player-air-landed-source-menu');
       departure={landed_exit:true};
     }
+    assert.equal(s.progress.money,money,'ordinary aircraft lifecycle changed the saved Foot wallet');
     mark('player-air-lifecycle-complete',s);
     return {ordinary_controls:true,pad:{name:'Zítkovy sady',point:pad,home,walking_edge:way.id},walking,key,
       initial,flying:flying.player_air.active,source_save_forbidden_aboard:true,paused_gpu_recovery:true,...departure};

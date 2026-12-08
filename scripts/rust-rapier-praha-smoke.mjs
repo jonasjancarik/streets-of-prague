@@ -170,6 +170,11 @@ export function verifyGraphicsInput(state,wanted){
  assert.equal(state.settings?.graphics?.stored?.choice,wanted,'observer-setup: actual initial graphics choice differs from canonical profile input');
  if(wanted!=='auto')assert.equal(state.settings.graphics.source_inputs.tier,wanted,'observer-setup: actual initial drawn tier differs from fixed input');
 }
+export function sourceFootOrigin(seed,index,reference,allowSavedGeography=false){
+  const initial=checkSeed(seed,index);
+  if(!allowSavedGeography){const original=proj4('EPSG:4326',projection(reference),[seed.lon,seed.lat]);assert(Math.hypot(original[0]-2.7,original[1]+184)<.003,'genuine same-geography foot seed required');}
+  return initial;
+}
 
 // The existing full-city product contract supplies its own18flags and model
 // inputs. This is path binding for the owned correctness child, not a preset.
@@ -221,9 +226,9 @@ export async function main(argv,scenario=null){
   if(scenario?.trunkCheck)assert(source.trunk_approach,'actual road27 source data unavailable');
   if(scenario||argv.includes('--western-check'))source.western=westernPlan(JSON.parse(read(join(data,'tiles/51_61.json'),2*1024*1024)),source);
   const seedProfile=resolve(root,option('seed-profile')??'docs/evidence/rust-map-seed/1796120036036-47364/profile'),seedSlot=option('seed-slot')??'hand:1796120040582';assert(/^hand:\d+$/.test(seedSlot)||(scenario?.ownedSeed&&seedSlot==='auto'));
-  const seedRaw=read(slotPath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),initial=scenario?.ownedSeed?proj4('EPSG:4326',projection(index),[seed.lon,seed.lat]):checkSeed(seed,index),seedHash=hash(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed));
+  assert(!scenario?.savedFootStart||scenario.initialFoot&&!scenario.ownedSeed,'saved geography requires an actual Foot scenario');
+  const seedRaw=read(slotPath(seedProfile,seedSlot),1024*1024),seed=JSON.parse(seedRaw),initial=scenario?.ownedSeed?proj4('EPSG:4326',projection(index),[seed.lon,seed.lat]):sourceFootOrigin(seed,index,reference,resumeCheck||scenario?.savedFootStart===true),seedHash=hash(seedRaw),validator=await sourceValidator();assert(validator.upgrade(seed));
   if(scenario?.ownedSeed)assert.equal(seed.car?.type,scenario.ownedSeed,'genuine owned Source type');
-  const originalGeo=proj4('EPSG:4326',projection(reference),[seed.lon,seed.lat]);if(!scenario?.ownedSeed&&!resumeCheck)assert(Math.hypot(originalGeo[0]-2.7,originalGeo[1]+184)<.003,'genuine same-geography foot seed required');
   const manualProbeStation=manualQualityCheck?manualQualityProbeStation(index,initial):null;
   const facade=option('facade-cache')?resolve(root,option('facade-cache')):null;
   const facadeProof=facade?authenticateInitialFacadeCache({directory:facade,data,indexRaw,point:initial}):null;
