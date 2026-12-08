@@ -657,7 +657,10 @@ impl App {
     }
     pub(super) fn refresh_police_view(&mut self, dt: f64) -> Result<()> {
         let claims=self.current_service_claims().or_else(||self.options.stream.then_some(sop_core::presentation::avatar_claims::Selection{keys:[None;48],foreground:false}));
-        if self.population_picture_held()? {
+        // Patrol admission precedes Traffic extraction. Any authenticated held
+        // city prefix still owns the preceding accepted picture, not just its
+        // Population tail. Never join a new roster to that older pose bank.
+        if self.light_picture_held()? {
             if let (Some(owner),Some(view),Some(gpu),Some(camera),Some(mvp))=(&self.police.owner,&self.police.view,&mut self.gpu,self.camera,&self.mvp)
                 && gpu.renderer.police_cars_ready(&owner.assets().bodies)
             {

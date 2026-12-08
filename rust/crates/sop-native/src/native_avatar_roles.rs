@@ -271,6 +271,7 @@ mod tests {
         assert_eq!(graph.usage().bytes, before);
         let credit = graph.reserve_memory(Pictures::owned_bytes(8)).unwrap();
         let mut p = Pictures::new_owned(8, &graph, &credit).unwrap();
+        assert!(!p.owns_picture(&model, &map, 7), "empty unbound bank cannot claim a current picture");
         assert_eq!(
             graph.usage().bytes - before,
             Pictures::owned_bytes(8),
@@ -343,6 +344,7 @@ mod tests {
         assert_eq!(graph.usage().bytes - before, 2 * Pictures::owned_bytes(8));
         next.move_accepted_from(&mut p);
         assert!(next.owns_picture(&model, &map, 7));
+        assert!(!p.owns_picture(&model, &map, 7), "released bank cannot replay the moved picture");
         assert_eq!(next.current.simple[0].picture.frame, accepted);
         assert_eq!(next.current.simple.len(), 8);
         drop(p);
