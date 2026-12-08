@@ -2,6 +2,8 @@
 use anyhow::Result;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use winit::event_loop::EventLoopProxy;
+#[path = "test_server/encoding.rs"]
+mod encoding;
 pub async fn serve(port: u16, proxy: EventLoopProxy<crate::Event>) -> Result<()> {
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await?;
     tracing::info!(
@@ -34,7 +36,7 @@ pub async fn serve(port: u16, proxy: EventLoopProxy<crate::Event>) -> Result<()>
                 }
                 Err(error) => serde_json::json!({"error":error.to_string()}),
             };
-            let _ = write.write_all(format!("{response}\n").as_bytes()).await;
+            let _ = write.write_all(&encoding::response(&response)).await;
         });
     }
 }

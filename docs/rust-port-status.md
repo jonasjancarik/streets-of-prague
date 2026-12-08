@@ -1,5 +1,24 @@
 # Rust engine port: remaining-stage ledger
 
+## Lossless full-reply encoding, R235 preparation — 8 December
+
+The reused offline serialization recipe compares the exact R234 full neutral
+reply, preserving every field and existing error. Sixteen alternating samples
+give Display+newline median 5.073ms versus direct `serde_json::to_vec`+newline
+3.512ms; all 1,284,694 wire bytes match exactly. This is serialization-only
+measurement, excluding state producers, socket/client, simulation and rendering.
+It is a small measured component reduction, not a game-throughput or FPS claim.
+Receipt: `.codex-attachments/native-serialization-r235/result.json`.
+
+The test server now uses the direct byte encoding for its complete response.
+The production encoding helper passes exact-wire/round-trip tests for Unicode,
+escaped control characters, numeric values and nested faults, plus the actual
+full R234 reply with its water/tram diagnostics intact. These two tests use the
+pinned existing dependency artifacts without building another game. Native
+feature Clippy with warnings denied passes in 22.35s. The combined real-packet
+repair candidate remains the runtime gate. No response compaction or diagnostic
+omission is introduced.
+
 ## Resumed integration and Status attribution, 8 December
 
 The main goal resumed on GPT-6.1 Sol after the user pause. Actual process
