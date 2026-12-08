@@ -1,0 +1,80 @@
+// A two-view diagnostic in the existing Native lamp carrier, using ordinary
+// Settings controls. No simulation steps are issued between the held views.
+import assert from 'node:assert/strict';
+import {readFileSync,statSync} from 'node:fs';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const read=(p,max=16*1024*1024)=>{assert(statSync(p).size<=max);return readFileSync(p);};
+
+export function posedReceiverInputs(profile,cameraPath,validator){
+ const seedPath=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json'),raw=read(seedPath,1024*1024),seed=validator.upgrade(JSON.parse(raw));
+ assert(seed&&seed.area==='ujezd'&&seed.car===null&&seed.ticket===null,'genuine Source Ujezd Foot auto required');
+ assert([seed.lat,seed.lon,seed.heading,seed.clock,seed.season].every(Number.isFinite));
+ const cameraBytes=read(cameraPath),camera=JSON.parse(cameraBytes).camera;
+ assert(camera?.eye?.length===3&&camera.target?.length===3&&[...camera.eye,...camera.target].every(Number.isFinite));
+ const direction=camera.target.map((v,i)=>v-camera.eye[i]);assert(Math.hypot(...direction)>.1);
+ return{raw,seed,direction,proof:{slot:'auto',seed_path:seedPath,bytes:raw.length,sha256:hash(raw),patched_fields:[],source_validator_sha256:validator.sha256,camera_path:cameraPath,camera_bytes:cameraBytes.length,camera_sha256:hash(cameraBytes),direction}};
+}
+
+export function posedReceiverHold(s){
+ assert(s.game?.paused&&!s.game.driving&&!s.game.boarding.play,'held ordinary Foot required');
+ assert(s.physics?.ready&&s.physics.r2_ready&&s.physics.scene&&!s.physics.scene.fault&&!s.physics.error);
+ assert.equal(s.physics.scene.epoch,s.physics.epoch,'current Scene epoch required');
+ const game=structuredClone(s.game);delete game.paused;
+ return{game,progress:s.progress,epoch:s.physics.epoch,scene:{epoch:s.physics.scene.epoch,steps:s.physics.scene.steps},
+  physics_poses:s.physics.poses,readback:s.physics.r2?.readback,ridden:s.physics.r2?.ridden_bikes,
+  traffic:s.traffic?.poses,cycles:s.traffic?.cycle_poses,motion:s.motion?.poses,body_states:s.motion?.body_states,
+  crowd_sequence:s.crowd?.sequence,weather_time:s.weather_fx?.time,weather_random:s.weather_fx?.gameplay_random_draws};
+}
+
+export async function checkPosedReceiver({call,step,waitFor,capture,inputs,profile}){
+ let s=await call({op:'pause',value:true});
+ async function lampEdit(level,held){
+  const check=q=>{assert.deepEqual(posedReceiverHold(q),held,'ordinary paused settings changed Source game/actors/weather/Scene');return q;};
+  s=check(await call({op:'pause_menu',action:'toggle'}));assert(s.pause_menu.state.open);
+  for(let i=0;i<7&&s.pause_menu.state.selected!==5;i++)s=check(await call({op:'pause_menu',action:'down'}));
+  assert.equal(s.pause_menu.state.selected,5);s=check(await call({op:'pause_menu',action:'activate'}));
+  assert(s.settings.open&&s.settings.page==='Main');
+  for(let i=0;i<9&&s.settings.selected!=='Graphics';i++)s=check(await call({op:'settings',action:'down'}));
+  assert.equal(s.settings.selected,'Graphics');s=check(await call({op:'settings',action:'activate'}));
+  assert.equal(s.settings.page,'Graphics');assert.equal(s.settings.selected,'Quality');
+  s=check(await call({op:'settings',action:'activate'}));assert.equal(s.settings.page,'Shadows');
+  for(let i=0;i<8&&s.settings.selected!=='LampLevel';i++)s=check(await call({op:'settings',action:'down'}));
+  assert.equal(s.settings.selected,'LampLevel');assert(!s.settings.graphics.view.shadows.lamp_fixed,'CLI-fixed lamp row is not an ordinary editable setting');
+  const before=s.settings.graphics.current_shadow_quality.lamp_level;assert.equal(Math.abs(level-before),1);
+  s=check(await call({op:'settings',action:level>before?'right':'left'}));
+  const action={page:s.settings.page,row:s.settings.selected,from:before,to:level};
+  s=await waitFor(q=>q.settings?.graphics?.shadow_resource_ready&&q.settings.graphics.current_shadow_quality?.lamp_level===level&&q.street_lamps?.render?.shadow_level===level,'ordinary SourceCustom lamp'+level+' actual resource publication');check(s);
+  assert.equal(s.settings.graphics.stored.choice,'custom');
+  assert.equal(read(join(profile,'kv-'+Buffer.from('graphics').toString('hex')+'.json')).toString(),'custom');
+  const custom=JSON.parse(read(join(profile,'kv-'+Buffer.from('graphicsCustom').toString('hex')+'.json')));assert.equal(custom.cars,level);
+  for(let i=0;i<3;i++)s=check(await call({op:'settings',action:'back'}));
+  assert(!s.settings.open&&s.pause_menu.state.open);await call({op:'pause_menu',action:'toggle'});
+  // Scripted mode advances only through Step; hide the menu before retaining
+  // the paused world. No Step occurs in this UI transaction.
+  s=check(await call({op:'pause',value:true}));return action;
+ }
+ assert.equal(s.settings.graphics.current_shadow_quality.lamp_level,2,'canonical High initial lamp level');
+ const prepare=await lampEdit(3,posedReceiverHold(s));
+ await call({op:'pause',value:false});s=await call({op:'view',view:'eye'});s=await step({},12);
+ const d=inputs.direction,heading=Math.atan2(-d[2],d[0]),yaw=Math.atan2(Math.sin(heading-s.game.walker.h),Math.cos(heading-s.game.walker.h));
+ await call({op:'orbit',yaw,pitch:Math.atan2(d[1],Math.hypot(d[0],d[2]))});
+ s=await step({},60);s=await call({op:'pause',value:true});
+ const held=posedReceiverHold(s),heldHash=hash(JSON.stringify(held));
+ const check=q=>{assert.deepEqual(posedReceiverHold(q),held,'ordinary paused settings changed Source game/actors/weather/Scene');return q;};
+ // Exercise the existing F11 panel without changing its camera preferences.
+ s=check(await call({op:'first_person_settings',action:'toggle'}));assert(s.first_person_settings?.open,'ordinary F11 panel missing');
+ s=check(await call({op:'first_person_settings',action:'close'}));
+ s=await waitFor(q=>q.settings?.graphics?.shadow_resource_ready&&q.street_lamps?.render?.shadow_level===3&&q.street_lamps.render.ultra_active&&q.street_lamps.render.ultra_depth_passes>0,'paid current posed3 receiver view');check(s);
+ const before=await capture('posed-receiver-lamp3-eye',3);check(await call({op:'status'}));
+ const quality=structuredClone(before.settings.graphics.current_shadow_quality),source=structuredClone(before.settings.graphics.source_inputs);
+ const action=await lampEdit(2,held);check(s);
+ assert.deepEqual(s.settings.graphics.current_shadow_quality,{...quality,lamp_level:2},'lamp edit changed another shadow control');
+ assert.deepEqual(s.settings.graphics.source_inputs,{...source,cars:2},'lamp-only edit changed another Source consumer');
+ const after=await capture('posed-receiver-lamp2-eye',2);check(await call({op:'status'}));
+ assert.deepEqual(after.camera,before.camera,'paused receiver pair changed the actual rendered camera');
+ assert.equal(after.capture_samples,before.capture_samples,'lamp edit changed physical capture AA');
+ assert.deepEqual(after.settings.graphics.resolution.current_credit,before.settings.graphics.resolution.current_credit,'lamp edit changed the paid display target');
+ return{scope:'Same paused genuine Source Foot/actors/clock/weather/camera; ordinary SourceCustom lamp3 to2. Visual causal diagnostic only, no automatic stripe verdict or all-shadow acceptance.',seed:inputs.proof,held_sha256:heldHash,scene:held.scene,camera:before.camera,prepare,action,levels:[3,2],simulation_steps_between_views:0,sun_size:quality.sun_size,sun_disabled:false,visual_review_required:true};
+}
