@@ -36,12 +36,32 @@ export function vehiclePicture(s,{occupied=true,street=false,braking=false}={}){
  if(!occupied){assert(speed(s)<.5&&v.parked>=1,'Source stationary loose light suppression absent');}
  return{sample,frame:v.frame,vehicle_pools:v.pools,vehicle_glows:v.glows,combined_pools:r.pools,combined_glows:r.glows,upload_bytes:r.uploads};
 }
-export async function observeHeadlights({call,step,shot,mark,walk,ready,save,stop,launch,moving=null},source){
- let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play);
+export function headlightStock(s,source,seed=null){
+ assert(!s.game.driving&&!s.game.boarding.play,'headlight setup must approach the real loose Original');
  const selected=s.startup_stock?.selected;
  assert(selected?.edge===source.edge.id,'short drive requires genuine audited Source stock edge');
- assert(Math.abs(Math.atan2(Math.sin(s.game.car.h-selected.pose[2]),Math.cos(s.game.car.h-selected.pose[2])))<.02);
- const stock={key:s.player_vehicle.key,position:[s.game.car.x,s.game.car.y],selected};
+ const p=s.physics,c=s.game.car;
+ assert(p?.r2_requested&&p.ready&&p.r2_ready&&p.r2?.active&&p.r2.original_present&&!p.error&&!p.r2.pending_contacts&&p.scene?.epoch===p.epoch&&!p.scene.fault,'current Original R2 body/readback');
+ assert(s.player_vehicle.original_present&&!s.player_vehicle.controlled&&s.player_vehicle.id===null&&!s.source_hatch?.id,'Original cannot be substituted by a city/restored owner');
+ assert(Number.isSafeInteger(s.player_vehicle.key)&&Array.isArray(p.r2.body_handle)&&p.r2.body_handle.length===2&&p.r2.body_handle.every(Number.isSafeInteger),'actual Original full key/body generation');
+ assert.deepEqual(p.r2.readback?.position,[c.x,c.y],'current physical Original position');
+ assert.equal(p.r2.readback.heading,c.h,'current physical Original heading');
+ const light=vehiclePicture(s,{occupied:false});
+ if(seed){
+  assert.equal(s.player_vehicle.key,seed.key,'same pre-weather Original key');
+  assert.equal(p.epoch,seed.epoch,'same pre-weather Original Scene');
+  assert.deepEqual(p.r2.body_handle,seed.body,'same pre-weather Original body generation');
+  assert.deepEqual(selected,seed.selected,'immutable audited Source stock selection');
+ }else{
+  // Authenticate the Source placement once, before ordinary weather steps.
+  // A loose physical body may subsequently move/rotate without changing owner.
+  assert(Math.abs(Math.atan2(Math.sin(c.h-selected.pose[2]),Math.cos(c.h-selected.pose[2])))<.02,'cold Source stock placement heading');
+ }
+ return{key:s.player_vehicle.key,epoch:p.epoch,body:[...p.r2.body_handle],position:[c.x,c.y],heading:c.h,selected:structuredClone(selected),light};
+}
+export async function observeHeadlights({call,step,shot,mark,walk,ready,save,stop,launch,moving=null},source,seed){
+ let s=await call({op:'status'});assert(seed,'actual pre-weather Original provenance required');
+ const stock=headlightStock(s,source,seed);stock.pre_weather=seed;
  // The authored footway can approach the opposite real door from the one
  // closest at the route start. Stop at Source's actual interaction capsule;
  // ordinary E still selects/admit-checks the real door and timed entry.
