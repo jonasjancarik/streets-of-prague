@@ -2,6 +2,31 @@
 use anyhow::{Result, ensure};
 use sop_world::streaming::TemporaryCpu;
 use std::sync::Arc;
+/// No mutable dereference: every Scene preparation, allocation, publication and
+/// sole solve must pass the same funding hold. The support worker is immutable.
+pub(crate) struct SceneAccess {
+    pub(super) inner:Box<sop_physics::Scene>,
+    pub(super) credit:Arc<std::sync::Mutex<SceneCredit>>,
+}
+impl std::ops::Deref for SceneAccess {
+    type Target=sop_physics::Scene;
+    fn deref(&self)->&Self::Target {&self.inner}
+}
+impl SceneAccess {
+    pub(super) fn funded(&self)->bool {self.credit.lock().expect("exclusive Scene credit").funded()}
+    pub(crate) fn checked_mut(&mut self)->Result<&mut sop_physics::Scene> {
+        ensure!(self.funded(),"Source Scene awaits returned capturing-worker shape credit");
+        Ok(&mut self.inner)
+    }
+}
+/// Read-only physical half of the private Population authority. The City must
+/// additionally authenticate its retained phase, current key and Motion owner.
+pub(crate) fn population_contact_current(scene:&sop_physics::Scene,epoch:u64,stamp:(u64,u64),motion:Option<u64>)->bool {
+    let status=scene.status();
+    stamp.0==epoch&&stamp.1>0&&motion==Some(stamp.1)&&!status.fault
+        &&status.epoch==epoch&&status.steps==stamp.1&&scene.r2_pending_contacts()
+        &&scene.r2_contacts_stamp()==Ok(stamp)
+}
 /// Quote only an already-supported Generated recipe. The caller must still
 /// authenticate its stop/birth phase before transferring any Scene credit.
 pub(crate) fn generated_shape_recipe(head:usize,unused_shape:usize)->Option<(sop_world::tile_job::physics_budget::WorkerBudget,usize)>{

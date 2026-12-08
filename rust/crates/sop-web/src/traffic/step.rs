@@ -36,6 +36,19 @@ pub(crate) struct BirthWorkerScope{
     stamp:(u64,u64),ticket:sop_world::streaming::Ticket,
     map:std::sync::Weak<sop_world::MapIndex>,
 }
+/// A solved Source Population cursor may need immutable support before it can
+/// deliver the remaining contacts. This is not a stopped-Scene authority and
+/// cannot authorize collider/actor publication or another solve.
+pub(crate) struct PopulationGroundScope {
+    stamp:(u64,u64),key:crate::source::grounds::Key,map:std::sync::Weak<sop_world::MapIndex>,
+}
+impl PopulationGroundScope {
+    pub(crate) fn matches(&self,scene:&sop_physics::Scene,epoch:u64,key:crate::source::grounds::Key)->bool {
+        self.key==key&&key.epoch==epoch
+            &&crate::rapier::population_contact_current(scene,epoch,self.stamp,Some(self.stamp.1))
+            &&self.map.upgrade().is_some_and(|map|scene.owns_index(&map))
+    }
+}
 impl BirthWorkerScope{
     pub(crate) fn matches(&self,scene:&sop_physics::Scene,epoch:u64,ticket:sop_world::streaming::Ticket)->bool{
         self.ticket==ticket&&self.stamp.0==epoch
@@ -50,6 +63,15 @@ impl Pending{
     }
 }
 impl City {
+    pub(crate) fn population_ground_scope(&self,index:&std::sync::Arc<sop_world::MapIndex>,physics:&crate::rapier::State,key:crate::source::grounds::Key)->Result<Option<PopulationGroundScope>> {
+        if self.wait!=Some("actual_source_population")||self.epoch!=physics.epoch||key.epoch!=self.epoch
+            ||!physics.credit_ready()||!physics.scene.owns_index(index)
+            ||!self.pending.as_ref().is_some_and(|p|p.scope.epoch==self.epoch&&p.started&&p.contacts&&p.vehicle_contacts&&p.population.is_some()) {return Ok(None);}
+        let stamp=physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Population support actual Scene stamp: {e:?}"))?;
+        if physics.owner.as_ref().and_then(|o|o.motion.source_frame_stamp())!=Some(stamp.1){return Ok(None);}
+        let scope=PopulationGroundScope{stamp,key,map:std::sync::Arc::downgrade(index)};
+        Ok(scope.matches(&physics.scene,physics.epoch,key).then_some(scope))
+    }
     pub(crate) fn sealed_birth_worker_scope(&self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,index:&std::sync::Arc<sop_world::MapIndex>,physics:&crate::rapier::State,ticket:sop_world::streaming::Ticket)->Result<Option<BirthWorkerScope>>{
         if self.wait!=Some("actual_source_police")||!physics.credit_ready()
             ||self.epoch!=physics.epoch||!self.pending.as_ref().is_some_and(|p|p.scope.epoch==self.epoch&&p.sealed_police_birth())

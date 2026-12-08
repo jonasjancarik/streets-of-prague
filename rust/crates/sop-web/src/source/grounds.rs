@@ -64,6 +64,9 @@ impl State{
     }
     pub fn wanted(&self,tile:TileId)->bool{self.wanted.contains(&tile)}
     pub fn current(&self,key:Key)->bool{key.epoch==self.epoch&&self.wanted.contains(&key.tile)}
+    pub(super) fn worker_current(&self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,key:Key)->bool{
+        self.current(key)&&key.serial==self.serial&&self.map.ptr_eq(&Arc::downgrade(index))&&cache.owns_temporary_cpu(&self._tables)
+    }
     /// Synchronous, no active Source job: all readers borrow this State or keep
     /// Weak Worlds. Reclaim only a sufficient, preflighted set of sole-strong
     /// owners already superseded by the exact resident Source input. Escaped Weak

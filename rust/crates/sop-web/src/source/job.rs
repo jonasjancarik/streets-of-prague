@@ -50,10 +50,13 @@ pub(super) enum Finished {
     },
 }
 impl Finished {
-    /// Completed page ownership beside a borrowed Scene reservation. The
+    /// Completed immutable output beside a borrowed Scene reservation. The
     /// sealed Build path cooked from this SAME page World; that World is paid
     /// once by `bytes`, not charged again through Cooked's Arc alias.
-    pub(super) fn page_live_bytes(&self)->Result<usize> {
+    pub(super) fn worker_live_bytes(&self)->Result<usize> {
+        if let Self::TrafficGround{world,..}=self {
+            return world.retained_bytes()?.checked_add(2*std::mem::size_of::<usize>()).and_then(|n|n.checked_add(std::mem::size_of::<SourceResult>())).context("completed support World live invoice");
+        }
         let Self::Build {bytes,cooked,..}=self else {anyhow::bail!("Scene credit belongs only to a capturing page build");};
         let cooked=cooked.as_ref().map(|c|c.owned_bytes_without_world().map_err(|e|anyhow::anyhow!("completed cooked ownership: {e:?}"))).transpose()?.unwrap_or(0);
         bytes.checked_add(std::mem::size_of::<SourceResult>()).and_then(|n|n.checked_add(cooked)).context("completed capturing page live invoice")
@@ -86,6 +89,9 @@ pub struct SourceResult {
     pub(super) scope: Arc<TemporaryCpu>,
     pub(super) permit: crate::rapier::WorkerCredit,
 }
+// The host-neutral real-data restoration case uses this stricter envelope;
+// publication above still invoices the actual target-sized header exactly.
+const _:()=assert!(std::mem::size_of::<SourceResult>()<=64*1024);
 #[wasm_bindgen]
 impl SourceJob {
     pub async fn run(self) -> SourceResult {
