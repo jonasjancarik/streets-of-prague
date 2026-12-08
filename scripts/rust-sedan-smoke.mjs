@@ -6,7 +6,7 @@ import {startupStockPlan,validateStartupStock,checkStartupInputs,selfTest as sta
 import {validateOwnedCarR2,ownedRoadIdentity,selfTest as vanR2SelfTest} from './rust-rapier-r2-van-check.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync,renameSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {dirname,join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -122,6 +122,26 @@ export function validateSeatedCapture(s,vehicle,view,sourceName=SOURCE_NAMES[veh
   assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');
   if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[NEAR_CLASS[vehicle]]>0,'actual source close vehicle cohort absent');}
   return{renderer:'controlled_near_city',id:p.id,epoch:v.epoch,view};
+}
+export function captureMetadataHold(status,frame,expected){
+  if(status.ground_ready)return null;
+  // can_tick includes the Source builtUp owner at the CURRENT graph revision.
+  // A metadata callback can invalidate that gate after a completed fixed step
+  // while real collision/render support remains present. Only this named case
+  // may prepare again; a missing floor, body, draw or terminal fault still fails.
+  assert.equal(status.error,undefined);assert(status.blocked===false&&Number.isFinite(status.ground),'actual capture floor unavailable');
+  const c=status.country_density,p=status.physics,r=p?.r2;
+  assert(c?.profile==='source_owned_building_area'&&c.ready===false&&c.pending===0&&c.wait===null,'ground is unavailable for another actual reason');
+  assert(!status.tile_errors?.length&&!status.presentation_error&&!p.error&&!p.scene.fault&&!p.io?.upgrade?.error,'actual capture Source/physics failure');
+  assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.held_source_prefix&&status.streaming?.required_missing===0&&status.streaming.failed===0,'actual capture physical/support source is not ready');
+  assert(status.navigation?.revision>=0&&!status.navigation.errors?.length,'actual metadata revision failed');
+  assert.equal(p.epoch,expected.epoch);assert.deepEqual(status.player_vehicle.id,expected.id);assert.equal(status.game.view,expected.view);assert.deepEqual(frame.game,status.game);
+  assert(frame.physics?.epoch===p.epoch&&frame.physics.scene.steps===p.scene.steps&&frame.physics.ready&&frame.physics.r2_ready&&frame.presentation_frame_ready,'actual draw and physics frame differ');
+  assert(frame.capture_samples===4&&frame.capture_draw?.actor_draws>0,'actual preparing frame was not drawn');
+  if(expected.seated){if(heavyRoad(expected.vehicle))heavyCapture({...status,...frame},expected.vehicle,expected.view,true);else validateSeatedCapture({...status,...frame},expected.vehicle,expected.view,expected.sourceName);}
+  const b=r?.owned_four_wheel?.readback??r?.readback;assert(b?.motion.owner===p.epoch&&b.motion.sequence===p.scene.steps&&b.motion.wheel_contact.length===4&&b.motion.wheel_contact.every(Boolean),'actual capture wheel support is absent');
+  const required=p.io.cpu_admission.required_render_gpu;assert(required.ready&&required.current_packets_ready&&!required.unknown_packets&&!required.scene_cpu_pending,'actual required render/support packets are unavailable');
+  return{reason:'source_building_area_metadata_revision',epoch:p.epoch,sequence:p.scene.steps,revision:status.navigation.revision,id:expected.id,view:expected.view};
 }
 // Aggregate family observations, never a per-ID GPU visibility proof.
 export function validateFormedCapture(s,vehicle,view){
@@ -312,7 +332,7 @@ async function main(){
   const coupeRaw=coupeCache?read(coupeCache,16*1024*1024):null,plateGeometry=coupeRaw?coupePlateGeometry(coupeRaw):null,coupeHash=coupeRaw?hash(coupeRaw):null;
   const out=join(root,'docs/evidence/rust-'+vehicle+'-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});
   const profile=join(out,'profile');mkdirSync(profile);const derivedRaw=JSON.stringify(derived),derivedHash=hash(derivedRaw);writeFileSync(savePath(profile,'hand:1'),derivedRaw,{flag:'wx'});
-  const runs=[],trace=[],captures=[];let active,last,error,passed=false,deadline,aborted=false,registrationExpected,taxiOfferEvidence;
+  const runs=[],trace=[],captures=[],preparingCaptures=[];let active,last,error,passed=false,deadline,aborted=false,registrationExpected,taxiOfferEvidence;
   const signals=['SIGINT','SIGTERM','SIGHUP'],before=new Map(signals.map(s=>[s,process.listeners(s)]));
   const lease=await checkIn('bench',`Exclusive native source ${vehicle} save/empty-cabin lifecycle correctness (no timing)`);
   for(const signal of signals)for(const listener of process.listeners(signal))if(!before.get(signal).includes(listener))process.removeListener(signal,listener);
@@ -346,7 +366,19 @@ async function main(){
   async function retire(){const a=active;await call({op:'shutdown'});const until=Date.now()+20000;while(!a.exited&&Date.now()<until)await sleep(30);assert(a.exited,'clean owned save/exit timed out');const result=await a.done;assert.equal(result.code,0,a.log);assert(!a.timeout&&!/panicked|uncaptured GPU error/i.test(a.log));clearTimeout(a.timer);active=null;}
   async function shot(label,view,{seated=true,aim,preserveView=false}={}){
     if(!preserveView){await call({op:'view',view});await call({op:'orbit',yaw:aim?.yaw??0,pitch:aim?.pitch??0});}else assert(!aim,'dialog capture must preserve current actual view');let s=await step({},24);
-    const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=districtCheck?readCaptureStatus(join(out,`${label}.json`)):JSON.parse(read(join(out,`${label}.json`),4*1024*1024));valid(status);assert.deepEqual(m.game,status.game);const owner=p=>{const{presentation,...owned}=p;return owned;};assert.deepEqual(owner(m.player_vehicle),owner(status.player_vehicle));s={...status,...m};
+    const expected={epoch:s.physics?.epoch,id:structuredClone(s.player_vehicle.id),view:s.game.view,vehicle,sourceName,seated};let accepted=false;
+    for(let attempt=0;attempt<4;attempt++){
+      const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=districtCheck?readCaptureStatus(join(out,`${label}.json`)):JSON.parse(read(join(out,`${label}.json`),4*1024*1024));
+      const pending=r2Check?captureMetadataHold(status,m,expected):null;
+      if(pending){
+        const name=label+'-metadata-preparing-'+attempt;for(const extension of['.png','.json']){const target=join(out,name+extension);assert(!existsSync(target));renameSync(join(out,label+extension),target);}
+        preparingCaptures.push({label,attempt,picture:name+'.png',status:name+'.json',...pending});
+        assert(attempt<3&&preparingCaptures.length<=32,'Source metadata capture readiness did not converge');
+        s=await step({handbrake:!!s.game.driving},1);continue;
+      }
+      valid(status);assert.deepEqual(m.game,status.game);const owner=p=>{const{presentation,...owned}=p;return owned;};assert.deepEqual(owner(m.player_vehicle),owner(status.player_vehicle));s={...status,...m};accepted=true;break;
+    }
+    assert(accepted,'actual Source capture never became ready');
     assert.equal(s.capture_samples,4);const d=s.capture_draw;assert(d&&s.near_traffic.ready,'actual source body display unavailable');let association=null;
 
     if(cockpitCheck){
@@ -438,7 +470,7 @@ async function main(){
       if(coupeCache&&hash(read(coupeCache,16*1024*1024))!==coupeHash){error??=Error('formed Coupe cache changed');passed=false;}
       if(hash(read(savePath(seedProfile,seedSlot),1024*1024))!==seedHash){error??=Error('supplied seed profile changed');passed=false;}
       passed=passed&&!error&&!aborted&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
-      json(join(out,'result.json'),{passed,vehicle,district:districtReceipt,district_check:districtCheck,district_helper_sha256:districtCheck?hash(read(new URL('./rust-district-route-check.mjs',import.meta.url),64*1024)):undefined,source_constructor:constructorChoice,source_variant:sourceName,nearby_ordinary:[...nearbyScenes,nearby.summary()],startup_stock_check:startupCheck,startup_plans:startupPlans,rapier_r2_check:r2Check,r2_scope:r2Check?'genuine Source-admitted '+vehicle+' and parked original, one Scene; ordinary E/entry/cancel/remount/short drive/pause/GPU/logical save/menu/fresh; geographic startup qualified only with explicit source proof':undefined,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,taxi_mission_check:taxiOfferCheck,taxi_fare_check:taxiFareCheck,taxi_offer_checkpoint:taxiOfferEvidence,taxi_directions:taxiMissionCheck?routeRecords:undefined,taxi_offer_helper_sha256:taxiMissionCheck?hash(read(new URL('./rust-taxi-offer-check.mjs',import.meta.url),64*1024)):undefined,taxi_route_helper_sha256:taxiMissionCheck?hash(read(new URL('./rust-taxi-route-check.mjs',import.meta.url),64*1024)):undefined,driving_controls_sha256:taxiMissionCheck?hash(read(new URL('./rust-driving-controls.mjs',import.meta.url),64*1024)):undefined,taxi_fare_helper_sha256:taxiFareCheck?hash(read(new URL('./rust-taxi-fare-check.mjs',import.meta.url),64*1024)):undefined,taxi_mission_qualified:false,scope:'source-valid actual owned four-wheel restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/forced constructor selection',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,formed_cache:coupeCache,formed_cache_sha256:coupeHash,registration_geometry:plateGeometry,registration_review:plateGeometry?'actual source glyph anchors; front/rear eye plus third/normal top PNGs require human readability review':null,facade_cache_proof:facadeProof,facade_auth_helper_sha256:facadeProof?hash(read(new URL('./rust-facade-cache-auth.mjs',import.meta.url),64*1024)):undefined,data,data_area:index.area,data_built:index.built,data_inputs:dataInputs,data_manifest_sha256:hash(JSON.stringify(dataInputs)),projection,initial_local:initial,index_sha256:hash(indexRaw),seed_reference_index_sha256:hash(referenceRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
+      json(join(out,'result.json'),{passed,vehicle,district:districtReceipt,district_check:districtCheck,district_helper_sha256:districtCheck?hash(read(new URL('./rust-district-route-check.mjs',import.meta.url),64*1024)):undefined,source_constructor:constructorChoice,source_variant:sourceName,nearby_ordinary:[...nearbyScenes,nearby.summary()],startup_stock_check:startupCheck,startup_plans:startupPlans,rapier_r2_check:r2Check,r2_scope:r2Check?'genuine Source-admitted '+vehicle+' and parked original, one Scene; ordinary E/entry/cancel/remount/short drive/pause/GPU/logical save/menu/fresh; geographic startup qualified only with explicit source proof':undefined,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,taxi_mission_check:taxiOfferCheck,taxi_fare_check:taxiFareCheck,taxi_offer_checkpoint:taxiOfferEvidence,taxi_directions:taxiMissionCheck?routeRecords:undefined,taxi_offer_helper_sha256:taxiMissionCheck?hash(read(new URL('./rust-taxi-offer-check.mjs',import.meta.url),64*1024)):undefined,taxi_route_helper_sha256:taxiMissionCheck?hash(read(new URL('./rust-taxi-route-check.mjs',import.meta.url),64*1024)):undefined,driving_controls_sha256:taxiMissionCheck?hash(read(new URL('./rust-driving-controls.mjs',import.meta.url),64*1024)):undefined,taxi_fare_helper_sha256:taxiFareCheck?hash(read(new URL('./rust-taxi-fare-check.mjs',import.meta.url),64*1024)):undefined,taxi_mission_qualified:false,scope:'source-valid actual owned four-wheel restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/forced constructor selection',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,formed_cache:coupeCache,formed_cache_sha256:coupeHash,registration_geometry:plateGeometry,registration_review:plateGeometry?'actual source glyph anchors; front/rear eye plus third/normal top PNGs require human readability review':null,facade_cache_proof:facadeProof,facade_auth_helper_sha256:facadeProof?hash(read(new URL('./rust-facade-cache-auth.mjs',import.meta.url),64*1024)):undefined,data,data_area:index.area,data_built:index.built,data_inputs:dataInputs,data_manifest_sha256:hash(JSON.stringify(dataInputs)),projection,initial_local:initial,index_sha256:hash(indexRaw),seed_reference_index_sha256:hash(referenceRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,preparing_captures:preparingCaptures,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
     }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
   }
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source native ${vehicle} lifecycle smoke: ${out}`);
