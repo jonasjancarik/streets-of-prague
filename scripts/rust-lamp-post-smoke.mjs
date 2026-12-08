@@ -32,7 +32,7 @@ export function validateLampState(s){
  assert(s.ground_ready&&!s.blocked&&!s.camera_blocked&&s.presentation_error===null&&!s.tile_errors?.length,'actual lamp walking support/camera: '+JSON.stringify(ready));
  assert(!s.street_lamps?.source_error&&!s.street_lamps?.view_error,JSON.stringify(s.street_lamps));return s;
 }
-// Current-view GPU pages may refine after the cold readiness sample. This is
+// Current-view pages or Source builtUp metadata may refine after readiness. This is
 // read-only admission before walking, not a counted/omitted simulation step.
 export async function readyLampWalkingReply(s,waitFor){
  if(s.ground_ready)return s;
@@ -45,10 +45,19 @@ export async function readyLampWalkingReply(s,waitFor){
   assert(!next.street_lamps?.source_error&&!next.street_lamps?.view_error);
   assert(next.physics.ready&&next.physics.r2_ready&&!next.physics.held_source_prefix,'lamp walking admission lost actual R2 owner');
   if(next.ground_ready){assert.equal(next.streaming.required_missing,0,'lamp walking required pages still missing');return true;}
-  assert(next.streaming.required_missing>0&&next.physics.io?.cpu_admission?.coarse_pending?.some(p=>p.required&&p.gpu_requested&&p.gpu_reserved_bytes>0&&p.upload_part!==null),'lamp walking hold lacks actual paid required-page upload');
+  if(next.streaming.required_missing>0){
+   assert(next.physics.io?.cpu_admission?.coarse_pending?.some(p=>p.required&&p.gpu_requested&&p.gpu_reserved_bytes>0&&p.upload_part!==null),'lamp walking hold lacks actual paid required-page upload');
+  }else{
+   // The existing Native capture path names this same completed-frame gate:
+   // a graph publication invalidates builtUp until its next same-map refresh.
+   const c=next.country_density,r=next.physics.io?.cpu_admission?.required_render_gpu;
+   assert(c?.profile==='source_owned_building_area'&&c.ready===false&&c.pending===0&&c.wait===null,'lamp walking hold is not Source building-area metadata revision');
+   assert(Number.isSafeInteger(next.navigation?.revision)&&next.navigation.revision>=0&&!next.navigation.errors?.length&&next.streaming.failed===0&&!next.physics.io?.upgrade?.error,'lamp walking metadata publication failed');
+   assert(r?.ready&&r.current_packets_ready&&!r.unknown_packets&&!r.scene_cpu_pending,'lamp walking metadata hold lacks current required support/render owners');
+  }
   return false;
  };
- ready(s);return waitFor(ready,'current Source walking view required-page publication');
+ ready(s);return waitFor(ready,'current Source walking view/metadata publication');
 }
 export function lampGraphicsInput(args){const choice=graphicsInput(args);assert(choice===null||choice==='high','lamp carrier fixed input is canonical High');return choice;}
 export function lampStepBudget(args){const values=args.filter(a=>a.startsWith('--test-step-budget-ms='));assert(values.length<=1,'one explicit scripted batch budget');const value=values.length?Number(values[0].split('=')[1]):null;assert(value===null||Number.isInteger(value)&&value>=25&&value<=250,'scripted batch budget25..250ms');return value===null?[]:['--test-step-budget-ms',String(value)];}
