@@ -18,7 +18,7 @@ import {checkIn} from './game-lock.mjs';
 import {observeTaxiOffer,mission as taxiMission,selfTest as taxiOfferSelfTest} from './rust-taxi-offer-check.mjs';
 import {assertPersisted as assertFarePersisted,assertSaved as assertFareSaved} from './rust-taxi-fare-check.mjs';
 import {sourceRestoreData} from './rust-ferry-check.mjs';
-import {ordinaryCollector,sourceRoadProfile} from './rust-rapier-r2-sedans.mjs';
+import {ordinaryCollector,sourceRoadProfile,roadState} from './rust-rapier-r2-sedans.mjs';
 import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {districtPlan,observeDistrict,selfTest as districtSelfTest} from './rust-district-route-check.mjs';
 import {storeTracePhysics,readCaptureStatus} from './rust-rapier-praha-smoke.mjs';
@@ -185,6 +185,7 @@ export function validateSeatedCapture(s,vehicle,view,sourceName=SOURCE_NAMES[veh
   return{renderer:'controlled_near_city',id:p.id,epoch:v.epoch,view};
 }
 export function captureMetadataHold(status,frame,expected){
+  if(status.physics?.ready===false||status.physics?.r2_ready===false)return captureRetirementHold(status,frame,expected);
   if(status.ground_ready)return null;
   // can_tick includes the Source builtUp owner at the CURRENT graph revision.
   // A metadata callback can invalidate that gate after a completed fixed step
@@ -203,6 +204,33 @@ export function captureMetadataHold(status,frame,expected){
   const b=r?.owned_four_wheel?.readback??r?.readback;assert(b?.motion.owner===p.epoch&&b.motion.sequence===p.scene.steps&&b.motion.wheel_contact.length===4&&b.motion.wheel_contact.every(Boolean),'actual capture wheel support is absent');
   const required=p.io.cpu_admission.required_render_gpu;assert(required.ready&&required.current_packets_ready&&!required.unknown_packets&&!required.scene_cpu_pending,'actual required render/support packets are unavailable');
   return{reason:'source_building_area_metadata_revision',epoch:p.epoch,sequence:p.scene.steps,revision:status.navigation.revision,id:expected.id,view:expected.view};
+}
+export function captureRetirementHold(status,frame,expected){
+  // Semantic tile retirement invalidates surviving support AFTER an ordinary
+  // completed step. Only the next real synchronize may make that owner ready;
+  // keep this preparing picture separate instead of validating it as ready.
+  const p=status.physics,r=p?.r2,u=p?.io?.upgrade;
+  assert(p?.requested&&p.compiled&&p.r2_requested&&p.ready===false&&p.r2_ready===false,'another actual capture physics hold');
+  assert(p.io.source_retirement_ready===false&&u?.wait==='Source parked semantic retirement acknowledgement'&&!u.pending&&!u.preparing,'capture lacks the actual retirement acknowledgement hold');
+  assert.equal(status.error,undefined);assert(status.ground_ready&&!status.blocked&&Number.isFinite(status.ground),'actual retirement capture floor unavailable');
+  assert(!p.error&&!p.scene.fault&&!u.error&&!status.presentation_error&&!status.tile_errors?.length&&!status.motion?.fault&&!status.cycles?.error,'actual retirement capture owner failed');
+  assert(!p.held_source_prefix&&!p.r2_consumer_wait&&!p.support_unready&&!r?.pending_contacts&&!r?.pending_knock_confirmation,'another physical/contact authority is pending');
+  assert.equal(p.epoch,expected.epoch);assert.equal(p.scene.epoch,p.epoch);assert.equal(p.scene.steps,expected.sequence);
+  assert.deepEqual(status.player_vehicle.id,expected.id);assert.equal(status.game.view,expected.view);assert.deepEqual(frame.game,status.game);
+  const fp=frame.physics;assert(fp?.epoch===p.epoch&&fp.scene.epoch===p.epoch&&fp.scene.steps===p.scene.steps&&fp.ready===false&&fp.r2_ready===false&&fp.io.source_retirement_ready===false&&fp.io.upgrade.wait===u.wait&&!fp.error&&!fp.scene.fault&&!fp.io.upgrade.error,'preparing capture has another physical owner/phase');
+  assert(status.presentation_frame_ready&&frame.presentation_frame_ready&&frame.capture_draw?.actor_draws>0,'actual retirement picture unavailable');
+  assert.equal(frame.capture_samples,acceptedRenderSamples(frame));
+  const required=p.io.cpu_admission.required_render_gpu;assert(status.streaming.required_missing===0&&status.streaming.failed===0&&required.ready&&required.current_packets_ready&&!required.unknown_packets&&!required.scene_cpu_pending,'required capture/support packets unavailable');
+  const id=expected.ownedId;assert(id&&Number.isSafeInteger(id.slot)&&id.generation>0,'same-Scene observed road-car identity absent');
+  const hosted=key(status.player_vehicle.id)===key(id),car=hosted?status.game.car:status.player_vehicle.loose_cabins?.find(c=>key(c.id)===key(id))?.car;
+  const profile=car&&sourceRoadProfile({...car,variant:car.variant??null});assert(profile&&profile.class===expected.vehicle,'actual retained Source car/lease absent');
+  let motion,body;
+  if(hosted){validateSeated(status,expected.vehicle,expected.sourceName);const owned=r.owned_four_wheel;assert(owned&&key(owned.id)===key(id)&&owned.class===expected.vehicle,'same occupied finite controller absent');body=owned.body_handle;motion=owned.readback?.motion;assert(Math.hypot(car.x-owned.readback.position[0],car.y-owned.readback.position[1])<1e-8,'occupied finite pose differs');assert(!r.proxies.some(v=>v.key?.Car&&key(v.key.Car)===key(id)),'second retained physical authority');}
+  else{const node=r.nearby_four_wheel?.find(n=>key(n.id)===key(id));assert(node,'same returned finite controller absent');roadState(status,node,profile);body=node.body_handle;motion=node.readback;}
+  assert(motion?.owner===p.epoch&&motion.sequence===p.scene.steps&&motion.wheel_count===4&&motion.wheel_contact.length===4&&motion.wheel_contact.every(Boolean),'actual retained road-car wheel support absent');
+  const captured=hosted?fp.r2?.owned_four_wheel:fp.r2?.nearby_four_wheel?.find(n=>key(n.id)===key(id)),cm=hosted?captured?.readback?.motion:captured?.readback;
+  assert(captured&&key(captured.id)===key(id)&&captured.class===expected.vehicle&&captured.body_handle.every((v,i)=>v===body[i])&&cm?.owner===p.epoch&&cm.sequence===p.scene.steps&&cm.model.every((row,i)=>row.every((v,j)=>v===motion.model[i][j]))&&cm.wheel_contact.every(Boolean),'preparing draw has another actual finite body/readback');
+  return{reason:'source_parking_retirement_support',epoch:p.epoch,sequence:p.scene.steps,id,view:expected.view};
 }
 // Aggregate family observations, never a per-ID GPU visibility proof.
 export function validateFormedCapture(s,vehicle,view,expectedSamples=4){
@@ -427,15 +455,15 @@ async function main(){
   async function retire(){const a=active;await call({op:'shutdown'});const until=Date.now()+20000;while(!a.exited&&Date.now()<until)await sleep(30);assert(a.exited,'clean owned save/exit timed out');const result=await a.done;assert.equal(result.code,0,a.log);assert(!a.timeout&&!/panicked|uncaptured GPU error/i.test(a.log));clearTimeout(a.timer);active=null;}
   async function shot(label,view,{seated=true,aim,preserveView=false}={}){
     if(!preserveView){await call({op:'view',view});await call({op:'orbit',yaw:aim?.yaw??0,pitch:aim?.pitch??0});}else assert(!aim,'dialog capture must preserve current actual view');let s=await step({},24);
-    const expected={epoch:s.physics?.epoch,id:structuredClone(s.player_vehicle.id),view:s.game.view,vehicle,sourceName,seated};let accepted=false;
+    let expected={epoch:s.physics?.epoch,sequence:s.physics?.scene?.steps,id:structuredClone(s.player_vehicle.id),ownedId:ownedR2Identity?.id,view:s.game.view,vehicle,sourceName,seated};let accepted=false;
     for(let attempt=0;attempt<4;attempt++){
       const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=readCaptureStatus(join(out,`${label}.json`));
       const pending=r2Check?captureMetadataHold(status,m,expected):null;
       if(pending){
-        const name=label+'-metadata-preparing-'+attempt;for(const extension of['.png','.json']){const target=join(out,name+extension);assert(!existsSync(target));renameSync(join(out,label+extension),target);}
+        const name=label+(pending.reason==='source_parking_retirement_support'?'-support-preparing-':'-metadata-preparing-')+attempt;for(const extension of['.png','.json']){const target=join(out,name+extension);assert(!existsSync(target));renameSync(join(out,label+extension),target);}
         preparingCaptures.push({label,attempt,picture:name+'.png',status:name+'.json',...pending});
-        assert(attempt<3&&preparingCaptures.length<=32,'Source metadata capture readiness did not converge');
-        s=await step({handbrake:!!s.game.driving},1);continue;
+        assert(attempt<3&&preparingCaptures.length<=32,'Source capture readiness did not converge');
+        s=await step({handbrake:!!s.game.driving},1);expected={...expected,sequence:s.physics.scene.steps};continue;
       }
       valid(status);assert.deepEqual(m.game,status.game);const owner=p=>{const{presentation,...owned}=p;return owned;};assert.deepEqual(owner(m.player_vehicle),owner(status.player_vehicle));s={...status,...m};accepted=true;break;
     }
