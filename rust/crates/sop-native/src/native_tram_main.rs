@@ -715,52 +715,19 @@ impl App {
             self.tram_service.ride_at = None;
             return Ok(());
         };
-        if owner.driving(){owner.pid.leave();self.tram_service.ticket_was=false;self.tram_service.ride_at=None;return Ok(());}
-        let held_ticket = self.progress.wallet.held().is_some();
-        let ticket = self.progress.wallet.has_ticket(self.progress.clock.t);
-        if held_ticket && !ticket {
-            self.progress.ticket_capture = sop_app::persistence::live::TicketCapture::Expired;
-        }
-        if self.tram_service.ticket_was && !ticket {
-            owner
-                .pid
-                .board(&mut self.progress.wallet, self.progress.clock.t)
-        }
-        self.tram_service.ticket_was = ticket;
-        let at = owner.ride.actual(&owner.service)?.dwell > 0.;
-        if self.tram_service.ride_at == Some(false) && at {
-            let roll = self.camera_random.draw();
-            if owner.pid.check(sop_core::money::CHECK_STOP, roll) {
-                let permit = self
-                    .tram_service
-                    .permit
-                    .as_ref()
-                    .context("actual tram inspector reservation")?;
-                self.police
-                    .inspector
-                    .as_mut()
-                    .context("actual tram inspector owner")?
-                    .start_tram(
-                        permit,
-                        u64::from(self.scene_epoch),
-                        [self.game.walker.x, self.game.walker.y],
-                        roll,
-                    )?;
+        anyhow::ensure!(owner.epoch()==self.scene_epoch,"actual tram passenger frame epoch");
+        let inspector=&mut self.police.inspector;let permit=&self.tram_service.permit;
+        let epoch=u64::from(self.scene_epoch);let point=[self.game.walker.x,self.game.walker.y];
+        let mut inspect=|roll:Option<f64>|->Result<bool>{
+            if let Some(roll)=roll{
+                let permit=permit.as_ref().context("actual tram inspector reservation")?;
+                inspector.as_mut().context("actual tram inspector owner")?.start_tram(permit,epoch,point,roll)?;
             }
-        }
-        self.tram_service.ride_at = Some(at);
-        let decide = self.police.inspector.as_ref().is_some_and(|i| {
-            i.core.phase == sop_core::inspector::Phase::Decide
-                && i.core.place == sop_core::inspector::Where::Tram
-        });
-        if let Some(id) = owner.ride.vehicle {
-            owner
-                .service
-                .actor_mut(id)
-                .context("actual tram ride body")?
-                .hold = decide;
-        }
-        if !decide && owner.ride.arrived(&owner.service)? {
+            Ok(inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide&&i.core.place==sop_core::inspector::Where::Tram))
+        };
+        let alight=sop_app::tram_passenger::Frame{service:&mut owner.service,ride:&owner.ride,pid:&mut owner.pid,ticket_was:&mut self.tram_service.ticket_was,ride_at:&mut self.tram_service.ride_at,ticket_capture:&mut self.progress.ticket_capture}
+            .finish(&mut self.progress.wallet,self.progress.clock.t,&mut||self.camera_random.draw(),Some(&mut inspect))?;
+        if alight {
             self.tram_alight()?;
         }
         Ok(())

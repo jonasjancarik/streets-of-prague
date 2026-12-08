@@ -549,7 +549,7 @@ impl crate::Renderer {
             "landmark actual current upload owner/order"
         );
         if page.landmarks.len() == at {
-            if *left < source.model.textures.len() * 16 + 4 {
+            if *left < source.model.textures.len() * 16 + sop_world::models::landmarks::upload_budget::MIP_UNIFORM_BYTES {
                 return Ok(false);
             }
             let model = self.begin_landmark_model(ticket, world, source)?;

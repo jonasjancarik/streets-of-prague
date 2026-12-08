@@ -147,3 +147,4 @@ pub async fn load_scene(source: &impl AssetSource, i: i32, j: i32) -> Result<Sce
 }
 
 pub mod player_visual;
+pub mod tram_passenger;
