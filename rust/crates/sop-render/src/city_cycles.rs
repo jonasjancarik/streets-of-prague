@@ -19,7 +19,9 @@ pub const ENVIRONMENT_CPU_BYTES:usize=2*size_of::<Option<Arc<()>>>();
 pub const POSE_BYTES:usize=80;
 const BODY_KEYS:usize=20;
 const DRAW_KEYS:usize=BODY_KEYS*4;
-const RIDDEN_CAPACITY:usize=41;
+// Every already-admitted body may own two genuine physical wheel packets.
+// This is a subset of the existing instance envelope, not a second actor cap.
+const RIDDEN_CAPACITY:usize=MAX_INSTANCES;
 const PACKED_CAPACITY:usize=MAX_INSTANCES+2;
 #[derive(Clone, Copy)]
 pub struct CycleInstance {
@@ -150,6 +152,25 @@ mod tests {
         let upload=source.meshes().iter().chain(source.parcel_meshes()).map(|m|(m.vertices().len()*40).max(m.indices().len()*4)).max().unwrap();
         eprintln!("actual20page ridden GPU current={} upload={} total={} partitionCPU={} frameCPU={}",baseline+split,upload,baseline+split+upload,wheels.retained_bytes(),frame.cpu_bytes());assert!(baseline+split+upload<16*1024*1024);
         assert!(Frame::new(&parts).prepare(&packets).is_err());
+        // A moving district admitted40 peers plus the actual foreground Bike;
+        // its next genuine physical cycle exceeded the obsolete41-wheel split.
+        // Exercise42 AND the complete already-admitted1024-instance subset.
+        let ids=CityIds::new(&GraphBudget::new(GraphLimits::default()),MAX_INSTANCES).unwrap();
+        let leases:Vec<_>=(0..MAX_INSTANCES).map(|_|ids.allocate().unwrap()).collect();
+        let full:Vec<_>=leases.iter().enumerate().map(|(n,l)|{let mut p=instance(l.id(),packets[n%BODY_KEYS].key);p.wheels=packets[n%BODY_KEYS].wheels;p}).collect();
+        let gpu=ridden_gpu_bytes(&source,&parts);let queue=(MAX_INSTANCES*5+2*RIDDEN_CAPACITY)*POSE_BYTES;
+        assert!(2*gpu+upload+queue<16*1024*1024,"same existing current/candidate/upload/Queue payer");
+        let cache=sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:2*RIDDEN_CPU_CAPACITY_BYTES,gpu_bytes:16*1024*1024,..Default::default()}).unwrap();
+        let current_cpu=cache.reserve_temporary_cpu(RIDDEN_CPU_CAPACITY_BYTES).unwrap();let current_gpu=cache.reserve_temporary_gpu(gpu).unwrap();
+        let candidate_cpu=cache.reserve_temporary_cpu(RIDDEN_CPU_CAPACITY_BYTES).unwrap();let candidate_gpu=cache.reserve_temporary_gpu(gpu).unwrap();let ack=cache.reserve_temporary_gpu(upload+queue).unwrap();
+        let mut candidate=Frame::new_ridden(&parts,true);assert!(candidate.cpu_bytes()<=RIDDEN_CPU_CAPACITY_BYTES);let before=candidate.cpu_bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for count in [42,MAX_INSTANCES,42,MAX_INSTANCES]{let(status,ranges)=candidate.prepare(&full[..count]).unwrap();assert_eq!((status.frames,status.wheel_parts),(count,2*count));assert_eq!(candidate.packed.len(),3*count);assert_eq!(ranges.iter().map(|r|r.len()).sum::<usize>(),3*count);}
+        assert_eq!(crate::city_cars::tests::ALLOCS.replace(None),Some(0));assert_eq!(candidate.cpu_bytes(),before);
+        let mut overflow=full.clone();overflow.push(full[0]);let retained=bytemuck::cast_slice::<_,u8>(&candidate.packed).to_vec();assert!(candidate.prepare(&overflow).is_err());assert_eq!(bytemuck::cast_slice::<_,u8>(&candidate.packed),retained);
+        drop(candidate);drop((candidate_cpu,candidate_gpu));assert_eq!(cache.counts().cpu_bytes,RIDDEN_CPU_CAPACITY_BYTES);assert_eq!(cache.counts().external_gpu_bytes,gpu+upload+queue);
+        drop((current_cpu,current_gpu,ack));assert_eq!((cache.counts().cpu_bytes,cache.counts().external_gpu_bytes),(0,0));
+        eprintln!("complete admitted cycle subset:42/1024 physical bodies, GPU={} Queue={} current+candidate+upload+Queue={} CPUquote={} frameCPU={}",gpu,queue,2*gpu+upload+queue,RIDDEN_CPU_CAPACITY_BYTES,before);
     }
     #[test]
     fn full_capacity_reordered_frames_do_not_allocate_and_invalid_packets_preserve_draw_data() {
