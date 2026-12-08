@@ -1,8 +1,21 @@
 //! Chosen Source crowd query support. Permanent outside/hole cells are blocked
 //! by the caller's cell provider; only indexed geometry can require loading.
-use super::{Coverage, TileId};
+use super::{Coverage, Demand, TileId};
 use anyhow::{Result, ensure};
 impl Coverage {
+    /// Keep a real Source consumer's exact CPU query footprint independently
+    /// of camera detail and other temporarily held consumer selections.
+    /// The caller owns/charges the existing bounded demand Vec.
+    pub fn require_source_support(&self, demand: &mut Vec<Demand>, bounds: [[f64; 2]; 2]) -> Result<()> {
+        for tile in self.source_support(bounds)? {
+            if let Some(row)=demand.iter_mut().find(|row|row.tile==tile) {
+                row.cpu_required=true;row.priority=0;
+            } else {
+                demand.push(Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false});
+            }
+        }
+        Ok(())
+    }
     /// Allocation-free, i-major/j-minor, unchanged sixteen-cell chosen envelope.
     /// This does not certify a floor, free cell, or generic Ground readiness.
     pub fn source_support(

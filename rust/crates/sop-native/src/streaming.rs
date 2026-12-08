@@ -848,7 +848,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
-        self.update_with_physics(game,view,city,options,renderer,runtime,proxy,None,None)
+        self.update_with_physics(game,view,city,options,renderer,runtime,proxy,None,None,[])
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update_with_physics(
@@ -862,6 +862,7 @@ impl Streaming {
         proxy: &EventLoopProxy<Event>,
         mut physics: Option<&mut crate::native_physics_main::State>,
         continuation:Option<(u64,u64)>,
+        consumer_regions:impl IntoIterator<Item=Result<Option<[[f64;2];2]>>>,
     ) -> Result<()> {
         let density_ready=self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?;
         // A retired optional page can free credit while physical post readiness
@@ -961,6 +962,14 @@ impl Streaming {
                     // for every distant actor in its constructor/support set.
                     if let Some(old)=demand.iter_mut().find(|d|d.tile==needed.tile){old.cpu_required=true;old.priority=old.priority.min(needed.priority);}else{demand.push(sop_world::streaming::Demand{cpu_required:true,gpu_requested:false,required:false,..*needed});}
                 }
+            }
+            // Retained finite Traffic cars also consume the wider Source
+            // legacy-effect square. Their ±8m actor/prediction interest does
+            // not own its outer tiles; keep the exact live consumer envelope
+            // through the current body lifetime, even when another Source
+            // constructor or preflight holds the single selected query.
+            for region in consumer_regions {
+                if let Some(bounds)=region? {self.coverage.require_source_support(&mut demand,bounds)?;}
             }
             // An in-flight render replacement owns OLD and candidate bytes
             // together until its queue acknowledgement/publication. Do not

@@ -10847,6 +10847,18 @@ impl ApplicationHandler<Event> for App {
                     if let Some(bounds)=population_region { stream.set_source_crowd_support(bounds); }
                     else if let Some(bounds)={#[cfg(feature="rapier-physics")]{prefix_support.filter(|p|p.cpu_only()).map(|p|p.region).or_else(||self.city_continuation.filter(|p|p.epoch==self.scene_epoch).and_then(|_|stream.consumer_support()))}#[cfg(not(feature="rapier-physics"))]{None}} {stream.set_consumer_support(bounds);}
                     else { stream.set_rider_support(self.refuse.target().map(|p|[[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]).or(tram_region).or(self.ferries.needed).or(self.boats.needed).or(self.boats.approach_region())); }
+                    #[cfg(feature="rapier-physics")]
+                    let consumer_stamp=self.physics.r2_contacts_stamp().ok().filter(|(epoch,_)|*epoch==u64::from(self.scene_epoch));
+                    #[cfg(feature="rapier-physics")]
+                    let consumer_plan=&self.r2_ridden_plan;
+                    #[cfg(feature="rapier-physics")]
+                    let consumer_regions=self.city_traffic.iter().filter(|_|self.options.rapier_r2).flat_map(|t|
+                        t.agents().iter().filter(move |a|!t.actor_held(a.vehicle().id())&&consumer_plan.contains(a.vehicle().id())
+                            &&a.vehicle().car.external_motion.is_some_and(|m|Some((m.owner,m.sequence))==consumer_stamp))
+                        .map(|a|crate::native_physics::actors::legacy_car_consumer_region(&a.vehicle().car)
+                            .map_err(|e|anyhow::anyhow!("actual retained Traffic consumer footprint: {e:?}"))));
+                    #[cfg(not(feature="rapier-physics"))]
+                    let consumer_regions=[];
                     if let Err(e) = stream.update_with_physics(
                         &mut self.game,
                         StreamView {
@@ -10903,6 +10915,7 @@ impl ApplicationHandler<Event> for App {
                         &self.proxy,
                         Some(&mut self.physics),
                         source_continuation,
+                        consumer_regions,
                     ) {
                         if self.recover_observed_device_loss(){return;}
                         self.fail(event_loop, format!("{e:#}"));

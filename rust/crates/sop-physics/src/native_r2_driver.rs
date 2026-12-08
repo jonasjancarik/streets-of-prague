@@ -212,6 +212,51 @@ mod tests {
         eprintln!("captured consumer17 proof={}B CPU-only missing={:?} region={:?}",std::mem::size_of::<AdmissionSupport>(),ticket,proof.region);
     }
     #[test]
+    fn captured_r204_retained_consumer32_keeps_outer_cpu_tickets_until_actual_body_release(){
+        use sop_world::streaming::{Budget,Cache,Coverage,Demand,TileId};
+        use sop_core::play::Ground;
+        let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let index=sop_world::MapIndex::decode(&std::fs::read(public.join("data/praha_now/index.json")).unwrap()).unwrap();
+        let coverage=Coverage::new(&index);let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,1024).unwrap();
+        let leases:Vec<_>=(0..32).map(|_|ids.allocate().unwrap()).collect();
+        let car=Car::from_profile(vehicle::profile(FourWheelClass::Hatch,None).unwrap(),-3827.8173064552425,2415.769026606173,0.039905349053006654).unwrap();
+        let mut support=Support::default();support.level=Some(1);support.height=Some(14.760000228881836);
+        let mut vehicle=CityVehicle::from_restored_four_wheel(&graph,&ids,car,support,"#123456").unwrap();
+        vehicle.car.vx=8.734088133697005;vehicle.car.vy=0.3487219607459955;
+        assert_eq!((vehicle.id().slot(),vehicle.id().generation()),(32,1));
+        let proof=AdmissionSupport::legacy_consumer(&vehicle).unwrap();assert!(proof.cpu_only()&&proof.matches(&vehicle));
+        let captured=[[-3842.8333647885756,2400.75296827284],[-3812.8012481219093,2430.7850849395063]];
+        for (a,b) in proof.region.iter().flatten().zip(captured.iter().flatten()){assert!((a-b).abs()<1e-10);}
+        let ordinary=coverage.source_support([[vehicle.car.x-8.,vehicle.car.y-8.],[vehicle.car.x+8.,vehicle.car.y+8.]]).unwrap().collect::<Vec<_>>();
+        assert_eq!(ordinary,[TileId(53,61)],"ordinary actor interest does not own the Source effect square");
+        let footprint=coverage.source_support(proof.region).unwrap().collect::<Vec<_>>();assert_eq!(footprint,[TileId(53,61),TileId(53,62),TileId(54,61),TileId(54,62)]);
+        let baseline=||{let mut v=Vec::new();for i in 51..=53{for j in 60..=62{v.push(Demand{tile:TileId(i,j),priority:0,required:true,cpu_required:false,gpu_requested:true});}}v.push(Demand{tile:TileId(51,59),priority:0,required:false,cpu_required:true,gpu_requested:false});v};
+        let mut cache:Cache<()>=Cache::new(Budget{tiles:49,jobs:1,cpu_bytes:2*1024*1024*1024,gpu_bytes:949_402_044}).unwrap();
+        cache.reconcile(baseline()).unwrap();while let Some(t)=cache.requests().pop(){assert!(cache.finish(t,Ok(((),1))));}
+        let other=cache.reserve_temporary_cpu(1_103_373_364-385_875_968-10).unwrap();
+        struct Query<'a>(&'a Coverage,&'a Cache<()>);
+        impl Ground for Query<'_>{fn height(&self,_:f64,_:f64)->f64{0.}fn solid(&self,_:f64,_:f64)->bool{false}fn ready(&self,x:f64,y:f64)->bool{self.0.at([x,y]).and_then(|id|self.1.resident(id)).is_some_and(|r|r.payload.is_some())}}
+        assert_eq!(super::super::actors::legacy_car_consumer(&vehicle.car,false,&Query(&coverage,&cache)).unwrap(),Some("actual_legacy_consumer_swept_support"));
+        let demand=||{let mut v=baseline();coverage.require_source_support(&mut v,proof.region).unwrap();v};
+        cache.reconcile(demand()).unwrap();let tickets=[TileId(54,61),TileId(54,62)].map(|id|cache.resident(id).unwrap().ticket);
+        for ticket in tickets{
+            assert_eq!(cache.requests(),[ticket]);let worker=cache.reserve_temporary_cpu(385_875_968).unwrap();
+            // Actual R204 invoice: the admitted worker is paid, with no shortage.
+            assert!(cache.cpu_headroom()>=1_044_110_282);
+            for _ in 0..8{assert!(cache.reconcile(demand()).unwrap().is_empty());assert_eq!(cache.resident(ticket.tile).unwrap().ticket,ticket);assert!(cache.resident(ticket.tile).unwrap().cpu_required());assert!(!cache.resident(ticket.tile).unwrap().gpu_requested());}
+            assert!(cache.finish(ticket,Ok(((),1))));drop(worker);
+        }
+        assert_eq!(super::super::actors::legacy_car_consumer(&vehicle.car,false,&Query(&coverage,&cache)).unwrap(),None);
+        assert_eq!(cache.counts().stale_results,0);
+        let old=vehicle.id();drop(vehicle);let returned=ids.allocate().unwrap();assert_eq!(returned.id().slot(),old.slot());assert_ne!(returned.id(),old);
+        assert!(!proof.matches_car(returned.id(),&Car::new(0.,0.,0.),Some(1)));
+        assert_eq!(cache.reconcile(baseline()).unwrap(),tickets,"only the actual consumer lifetime owns these CPU pages");
+        // A cancelled actual Source query keeps its worker paid through stale destruction.
+        cache.reconcile(demand()).unwrap();let stale=cache.requests()[0];let worker=cache.reserve_temporary_cpu(385_875_968).unwrap();cache.reconcile(baseline()).unwrap();assert!(!cache.finish(stale,Ok(((),1))));drop(worker);
+        drop(other);cache.reconcile([]).unwrap();assert_eq!(cache.counts().cpu_bytes,0);assert_eq!(cache.cpu_headroom(),2*1024*1024*1024);
+        drop((returned,leases));eprintln!("R204 genuine32:g1 Source envelope {:?}: two outer CPU tickets retained across real queued/loading/finish; worker385875968 paid; release/cancel/refund strict",proof.region);
+    }
+    #[test]
     fn captured_mixed_bridge_rider_keeps_real_level_and_refuses_missing_floor(){
         struct Ramp{missing:bool,lower:f64}
         impl sop_core::play::Ground for Ramp{
