@@ -1,6 +1,23 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R213
+## Current critical path and owners, R214 — native completion first
+
+1. ground_cold owns the native collider residency/admission blocker: required
+   Source owners, prepaid retained shape credit, application wiring and focused
+   cook/retirement/cancellation checks. No sleeping or parked actor cuts.
+2. lighting_recovery owns combined native posed-lamp/rain/snow/umbrella/roof
+   presentation and any real last-mile correction. Main uses the existing frozen
+   executable for the short scene; accepted night/quality evidence is reused.
+3. bus_recovery owns native helicopter flight/bailout and remaining water transport
+   acceptance and fixes. Existing pad/route and ferry evidence is reused. The full
+   product already has an all-family launcher; actual admission remains required.
+4. Main owns contracts, review/merges and the serialized frozen native device queue.
+   Browser-specific work is checkpointed until full native completion. Bus WIP
+   965bd45d1 and Police payer fd94c1192 remain deferred, not dropped. Native
+   candidates do not require paired Wasm production/package builds. Only cheap,
+   nonblocking shared-contract Wasm compilation continues where warranted.
+
+## Historical critical path and owners, R213
 
 1. Main integrates the complete centre/person/tree query closure and real bus
    controller diagnostic, then builds one Native/Wasm pair. Serialize the short

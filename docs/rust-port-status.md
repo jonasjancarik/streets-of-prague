@@ -1,5 +1,31 @@
 # Rust engine port: remaining-stage ledger
 
+## R213 native district result and R214 priorities, 8 December
+
+Native query closure is crossed in the real district run. Attempt 2 ends after
+662.885s on exact retained collider admission: 198,390,496B installed plus
+11,457,688B for Source tile52_57 exceeds the 192MiB baseline. All eleven installed
+Source tickets are currently in the required owner union; distance alone does
+not authorize retiring sleeping/parked actors. This is a CPU-catchable admission
+failure, not missing GPU pages. Receipt:
+`.codex-attachments/r213-playable-batch/scenario-native-attempt-2.json`;
+actual route state: `docs/evidence/rust-rapier-r2-smoke/1796728314390-35664/last.json`.
+The owned child is closed. Free disk31.51GiB; hard25GiB guard remains.
+
+ground_cold owns exact same-Cache prepayment and lifetime/refund through real
+collider retirement. Main reviews this contract and the next Native-only
+candidate. Meanwhile the ready combined posed-lamp/weather/umbrella/roof carrier
+uses unchanged frozen875486ad, avoiding another build. Accepted R210 night/fresh
+and R204 quality evidence are reused.
+
+The renewed execution order is explicit: finish the full native feature,
+platform, performance and product milestone before browser-specific work resumes.
+All browser scope remains required afterward. Browser WIP965bd45d1 and Police
+payerfd94c1192, prior successes and failed receipts are preserved. No paired Wasm
+production/package or browser runtime check holds up native integration. Only
+inexpensive nonblocking shared-contract Wasm compilation remains where warranted.
+Native air/water and presentation owners replace browser assignments.
+
 ## R213 complete aggregate queries integrated, 8 December
 
 Whole56f431/2ae188 is reviewed and integrated9a9d020: the Native rail-near query
