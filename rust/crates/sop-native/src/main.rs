@@ -8976,11 +8976,14 @@ impl App {
         // A command may arrive before the next redraw after actual destruction.
         // Retire the observed device before capture/refresh or any upload.
         self.recover_observed_device_loss();
+        let step_reply=matches!(&command,Command::Step{..});
         let brief_wait = matches!(&command,Command::Step{brief_when_waiting:true,..});
         let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
         let mut value = self.execute_command(command, event_loop);
+        let outer_status_at=(step_reply&&value.get("batch").is_some_and(serde_json::Value::is_object)).then(Instant::now);
         if value.get("game").is_some() {
             self.append_command_validation(&mut value);
+            native_scripted_wait::record_outer_status(&mut value,outer_status_at);
             if let Some(wait)=native_scripted_wait::take_waiting_reply(&mut value,brief_wait){return wait;}
             value["photo"] = self.photo_status();
             value["parking"] = self.parking.status([self.game.walker.x,self.game.walker.y],self.city_motion.as_ref().map(|(m,_)|m));
@@ -9097,6 +9100,7 @@ impl App {
         }
         // A positive owned-drive reply never replaces the existing zero-step
         // wait projection. Both optional requests retain their original scope.
+        native_scripted_wait::record_outer_status(&mut value,outer_status_at);
         let value = native_scripted_wait::owned_drive_reply(value,brief_drive);
         native_scripted_wait::reply(value,brief_wait)
     }

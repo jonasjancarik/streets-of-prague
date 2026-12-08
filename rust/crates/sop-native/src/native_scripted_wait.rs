@@ -2,6 +2,15 @@
 //! after their unchanged validation producers, before unused full diagnostics.
 use serde_json::{Value, json};
 
+/// Wall time after Step dispatch returns: the SAME validation/full diagnostic
+/// producers, sampled before projection. Excludes inner Status, simulation,
+/// JSON serialization, socket/event-loop/client time. No non-Step metadata.
+pub fn record_outer_status(value:&mut Value,started:Option<std::time::Instant>){
+    if let Some(started)=started&&let Some(batch)=value.get_mut("batch").and_then(Value::as_object_mut){
+        batch.insert("outer_status_wall_ms".into(),json!(started.elapsed().as_secs_f64()*1000.));
+    }
+}
+
 pub const SCOPE: &str = "praha_r1_r2_v1";
 fn keep(value: &mut Value, keys: &[&str]) {
     if let Value::Object(object) = value {
@@ -298,10 +307,11 @@ mod tests {
         value["motion"]["cycle_poses"]=json!([{"id":bike,"kind":"bike"}]);
         value["physics"]["r2"]["ridden_bikes"]=json!([{"id":bike,"readback":{"owner":2,"sequence":100},"state":{"kind":"bike","spec":{"length":2.3,"width":0.8}}}]);
         value["physics"]["supplementary_shape_credit_bytes"]=json!(8521592);
+        record_outer_status(&mut value,Some(std::time::Instant::now()));
         assert_eq!(owned_drive_reply(value.clone(),false),value);
         let projected=owned_drive_reply(value.clone(),true);
         assert_eq!(projected["brief_owned_drive"],true);
-        for path in ["/physics/supplementary_shape_credit_bytes","/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/ridden_bikes","/physics/r2/contacts","/motion/poses","/motion/cycle_poses","/traffic/state/retired_source_ids"]{assert_eq!(projected.pointer(path),value.pointer(path));}
+        for path in ["/batch/outer_status_wall_ms","/physics/supplementary_shape_credit_bytes","/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/ridden_bikes","/physics/r2/contacts","/motion/poses","/motion/cycle_poses","/traffic/state/retired_source_ids"]{assert_eq!(projected.pointer(path),value.pointer(path));}
         assert!(projected.get("not_a_drive_consumer").is_none());
         assert_eq!(reply(projected.clone(),true),projected,"positive and waiting requests keep separate scopes");
         for (path,bad) in [
@@ -458,6 +468,7 @@ mod tests {
             if capture.get("last").is_some(){capture["last"].take()}else{capture}
         }else{json!({"game":{"paused":false},"physics":{"scene":{"fault":false}},"tile_errors":[],"parking":{"unused":"complete current diagnostic"}})};
         full["batch"]=json!({"requested":6,"completed":0,"reason":"preparing","dt":1./60.,"simulation_seconds":0.});
+        record_outer_status(&mut full,Some(std::time::Instant::now()));
         let mut validation_input=full.clone();
         let expected=json!({"brief_wait":true,"validation_scope":SCOPE,"batch":full["batch"],"game":{"paused":full["game"]["paused"]},"validation":validation(&mut validation_input)});
         let mut early=full.clone();
@@ -475,4 +486,19 @@ mod tests {
         }
         eprintln!("existing full packet {}B -> same authenticated wait {}B; unused outer producers may be skipped, no wall/FPS claim",serde_json::to_vec(&full).unwrap().len(),serde_json::to_vec(&compact).unwrap().len());
     }
+    #[test]
+    fn outer_step_status_timing_preserves_projection_and_full_fallback(){
+        let mut value=json!({"batch":{"requested":1,"completed":0,"reason":"preparing","dt":1./60.,"simulation_seconds":0.},"game":{"paused":false},"physics":{"scene":{"fault":false}},"tile_errors":[]});
+        let unchanged=value.clone();record_outer_status(&mut value,None);assert_eq!(value,unchanged,"ordinary Status and other commands stay unchanged");
+        let started=std::time::Instant::now();record_outer_status(&mut value,Some(started));
+        let elapsed=value["batch"]["outer_status_wall_ms"].as_f64().unwrap();assert!(elapsed.is_finite()&&elapsed>=0.);
+        let mut rest=value.clone();rest["batch"].as_object_mut().unwrap().remove("outer_status_wall_ms");assert_eq!(rest,unchanged,"only the actual batch receives timing");
+        let compact=reply(value.clone(),true);assert_eq!(compact["brief_wait"],true);assert_eq!(compact["batch"],value["batch"]);
+        assert_eq!(reply(value.clone(),false),value);
+        for fault in [json!({"fire":{"error":"actual Source failure"}}),json!({"physics":{"r2_consumer_wait":"unknown actual owner"}})]{
+            let mut failed=value.clone();failed.as_object_mut().unwrap().extend(fault.as_object().unwrap().clone());assert_eq!(reply(failed.clone(),true),failed,"timing cannot alter fault/unknown full fallback");
+        }
+        let mut no_batch=json!({"error":"actual Step refusal"});let original=no_batch.clone();record_outer_status(&mut no_batch,Some(started));assert_eq!(no_batch,original);
+    }
+
 }

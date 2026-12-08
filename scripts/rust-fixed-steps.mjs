@@ -42,7 +42,7 @@ export function validateBriefOwnedDrive(s){
   return s;
 }
 export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) {
-  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,step_wall_ms:0,readiness_sleep_ms:0,readiness_yields:0,brief_wait_replies:0,wait_reasons:[],wait_reason_overflow:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0,phase_timed_replies:0,tick_wall_ms:0,refresh_wall_ms:0,audio_wall_ms:0}]))};
+  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,step_wall_ms:0,readiness_sleep_ms:0,readiness_yields:0,brief_wait_replies:0,wait_reasons:[],wait_reason_overflow:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0,outer_status_timed_replies:0,outer_status_wall_ms:0,phase_timed_replies:0,tick_wall_ms:0,refresh_wall_ms:0,audio_wall_ms:0}]))};
   async function step(input={},count=1,{briefOwnedDrive=false,onReply=null}={}){
     assert(onReply===null||typeof onReply==='function','optional fixed-step reply observer');
     assert(Number.isInteger(count)&&count>0&&count<=100000,'bounded fixed-step count');
@@ -65,6 +65,7 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
       const row=stats.by_reason[Object.hasOwn(stats.by_reason,last.batch?.reason)?last.batch.reason:'other'];
       row.requests++;row.requested+=requested;row.completed+=completed;row.client_wall_ms+=clientWall;
       if(Number.isFinite(last.batch?.work_wall_ms)&&Number.isFinite(last.batch?.status_wall_ms)){row.timed_replies++;row.work_wall_ms+=last.batch.work_wall_ms;row.status_wall_ms+=last.batch.status_wall_ms;}
+      if(Number.isFinite(last.batch?.outer_status_wall_ms)&&last.batch.outer_status_wall_ms>=0){row.outer_status_timed_replies++;row.outer_status_wall_ms+=last.batch.outer_status_wall_ms;}
       const phases=['tick_wall_ms','refresh_wall_ms','audio_wall_ms'];
       if(phases.every(k=>Number.isFinite(last.batch?.[k])&&last.batch[k]>=0)){row.phase_timed_replies++;for(const k of phases)row[k]+=last.batch[k];}
       remaining-=completed;stats.completed+=completed;
@@ -95,9 +96,10 @@ export async function selfTest(){
   const validation={handling:'physical',presentation_error:null,tile_errors:[],physics:{error:null,scene:{fault:false}},traffic:{state:{retired_source_ids:[{slot:3488,generation:1}]}}};
   const full=count=>({...validation,game:{paused:false},batch:{requested:count,completed:count,reason:'complete',dt:1/60,simulation_seconds:count/60}});
   let calls=0,validated=0;
-  const fixed=fixedStepper({fast:true,briefWhenWaiting:true,call:async c=>{calls++;assert.equal(c.brief_when_waiting,true);return calls===1?{brief_wait:true,validation_scope:'praha_r1_r2_v1',game:{paused:false},validation,batch:{requested:c.count,completed:0,reason:'ground',dt:1/60,simulation_seconds:0}}:full(c.count);},validate:s=>{assert(!s.brief_wait);validated++;return s;}});
+  const fixed=fixedStepper({fast:true,briefWhenWaiting:true,call:async c=>{calls++;assert.equal(c.brief_when_waiting,true);return calls===1?{brief_wait:true,validation_scope:'praha_r1_r2_v1',game:{paused:false},validation,batch:{requested:c.count,completed:0,reason:'ground',dt:1/60,simulation_seconds:0,outer_status_wall_ms:2.25}}:full(c.count);},validate:s=>{assert(!s.brief_wait);validated++;return s;}});
   const seen=[];assert.equal((await fixed.step({throttle:.25},3,{onReply:s=>seen.push(s)})).batch.completed,3);
   assert.equal(seen.length,2,'Source observer must see held replies before completion');assert.equal(seen[0],validation);assert.deepEqual(seen[0].traffic.state.retired_source_ids,[{slot:3488,generation:1}],'held fullID retirement witness must reach observer');assert.equal(seen[1].batch.completed,3);
+  assert.equal(fixed.stats.by_reason.ground.outer_status_timed_replies,1);assert.equal(fixed.stats.by_reason.ground.outer_status_wall_ms,2.25);
   assert.equal(fixed.stats.requests,2);assert.equal(fixed.stats.completed,3);assert.equal(fixed.stats.readiness_yields,1);assert.equal(fixed.stats.brief_wait_replies,1);assert.equal(fixed.stats.simulated_seconds,3/60);assert.equal(validated,2);
   // An old frozen server ignores the optional JSON member and returns FULL.
   const old=fixedStepper({fast:true,briefWhenWaiting:true,call:async c=>full(c.count),validate:s=>s});
@@ -112,8 +114,9 @@ export async function selfTest(){
   }
   let partialCalls=0;const sameInput={throttle:.4},partial=fixedStepper({fast:true,call:async c=>{partialCalls++;assert.deepEqual(c.input,sameInput);return partialCalls===1?{...full(6),physics:{epoch:3,r2_consumer_wait:'actual_source_tile_parking'},batch:{...full(6).batch,completed:2,reason:'preparing',simulation_seconds:2/60}}:full(c.count);},validate:s=>s});
   await partial.step(sameInput,6);assert.equal(partial.stats.completed,6);assert.equal(partial.stats.simulated_seconds,6/60);assert.deepEqual(partial.stats.wait_reasons,[{epoch:3,label:'r2_consumer_wait:actual_source_tile_parking',requests:1}]);assert.equal(partial.stats.readiness_sleep_ms,8);
-  const timed=fixedStepper({fast:true,call:async c=>({...full(c.count),batch:{...full(c.count).batch,work_wall_ms:12,status_wall_ms:7,tick_wall_ms:8,refresh_wall_ms:3,audio_wall_ms:1}}),validate:s=>s});
-  await timed.step({},3);assert.equal(timed.stats.by_reason.complete.completed,3);assert.equal(timed.stats.by_reason.complete.timed_replies,1);assert.equal(timed.stats.by_reason.complete.work_wall_ms,12);assert.equal(timed.stats.by_reason.complete.status_wall_ms,7);assert.equal(old.stats.by_reason.complete.timed_replies,0);assert.equal(timed.stats.by_reason.complete.phase_timed_replies,1);assert.deepEqual(['tick_wall_ms','refresh_wall_ms','audio_wall_ms'].map(k=>timed.stats.by_reason.complete[k]),[8,3,1]);assert.equal(old.stats.by_reason.complete.phase_timed_replies,0);
+  const timed=fixedStepper({fast:true,call:async c=>({...full(c.count),batch:{...full(c.count).batch,work_wall_ms:12,status_wall_ms:7,outer_status_wall_ms:5.5,tick_wall_ms:8,refresh_wall_ms:3,audio_wall_ms:1}}),validate:s=>s});
+  await timed.step({},3);assert.equal(timed.stats.by_reason.complete.completed,3);assert.equal(timed.stats.by_reason.complete.timed_replies,1);assert.equal(timed.stats.by_reason.complete.work_wall_ms,12);assert.equal(timed.stats.by_reason.complete.status_wall_ms,7);assert.equal(old.stats.by_reason.complete.timed_replies,0);assert.equal(timed.stats.by_reason.complete.phase_timed_replies,1);assert.deepEqual(['tick_wall_ms','refresh_wall_ms','audio_wall_ms'].map(k=>timed.stats.by_reason.complete[k]),[8,3,1]);assert.equal(old.stats.by_reason.complete.phase_timed_replies,0);assert.equal(timed.stats.by_reason.complete.outer_status_timed_replies,1);assert.equal(timed.stats.by_reason.complete.outer_status_wall_ms,5.5);assert.equal(old.stats.by_reason.complete.outer_status_timed_replies,0);
+  for(const outer of [-1,NaN,null]){const invalid=fixedStepper({fast:true,call:async c=>({...full(c.count),batch:{...full(c.count).batch,outer_status_wall_ms:outer}}),validate:s=>s});await invalid.step({},1);assert.equal(invalid.stats.by_reason.complete.outer_status_timed_replies,0,'missing/invalid timing must not pretend to be a measurement');}
   const id={slot:3488,generation:1},input={throttle:.4,steer:.1};
   const drive=count=>({...full(count),brief_owned_drive:true,validation_scope:'praha_parked_owned_drive_v1',game:{paused:false,driving:true,boarding:{play:null}},player_vehicle:{controlled:true,phase:'Seated',id},physics:{ready:true,r2_ready:true,held_source_prefix:false,r2:{owned_four_wheel:{id}}}});
   const sent=[];let driveCalls=0;
