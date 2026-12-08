@@ -86,8 +86,7 @@ impl State {
     /// record bank, host, actual assets and every currently retained shape
     /// stay paid. An unfinished solve/event/birth cannot enter this boundary.
     pub fn lend_worker_credit(&mut self, target:&mut TemporaryCpu, bytes:usize)->Result<bool> {
-        if !self.credit_ready() || !self.scene.external_stop_epoch_ready(self.epoch).map_err(error)? {return Ok(false);}
-        self.lend_shape_credit(target,bytes)
+        self.scene.lend_stopped_worker_credit(self.epoch,target,bytes)
     }
     pub(crate) fn lend_birth_worker_credit(&mut self,target:&mut TemporaryCpu,bytes:usize,ticket:Ticket,scope:&crate::traffic::BirthWorkerScope)->Result<bool>{
         if !self.credit_ready()||!self.birth_required.contains(&ticket.tile)||!scope.matches(&self.scene,self.epoch,ticket){return Ok(false);}

@@ -1151,16 +1151,25 @@ impl State {
                 else{city.wait=Some("same_cache_traffic_metadata_credit");return Ok(None);}
         }
         let current_ground_owner=self.arrival.is_none();
-        let population_ground_credit_ready=self.actor_frame_ready();
+        let ground_credit_ready=self.actor_frame_ready();
         if selected.is_none()&&let Some(grounds)=self.arrival.as_mut().map(|a|&mut a.grounds).or(self.grounds.as_mut())&&let Some(key)=grounds.next(&self.index,&self.sources,&self.cache)?{
                 let mut permit=self.cache.reserve_temporary_cpu(TRAFFIC_GROUND_JOB).or_else(||self.weather_grounds.as_mut().and_then(|w|w.release_for(&self.cache,TRAFFIC_GROUND_JOB))).or_else(||grounds.release_resident_duplicates(&self.cache,&self.index,&self.sources,&self.coverage,key,TRAFFIC_GROUND_JOB));
-                if permit.is_none()&&current_ground_owner&&population_ground_credit_ready&&grounds.worker_current(&self.cache,&self.index,key)
+                if permit.is_none()&&current_ground_owner&&ground_credit_ready&&grounds.worker_current(&self.cache,&self.index,key)
                     &&let Some(physics)=self.physics.as_mut()
-                    &&let Some(scope)=self.traffic.as_ref().map(|city|city.population_ground_scope(&self.index,physics,key)).transpose()?.flatten(){
-                    let base=self.cache.cpu_headroom().min(TRAFFIC_GROUND_JOB);
-                    let gap=TRAFFIC_GROUND_JOB-base;
-                    if let Some(mut loan)=self.cache.reserve_temporary_cpu(base)
-                        &&physics.lend_population_ground_credit(&mut loan,gap,key,&scope)?{permit=Some(loan);}
+                    &&key.epoch==physics.epoch{
+                    // Same pre-solve boundary used by Page jobs. A held Police
+                    // sight query may need immutable Ground with no unfinished
+                    // Scene contacts; it is not a solved Population cursor.
+                    let stopped=self.traffic.as_ref().is_some_and(|city|city.epoch==physics.epoch&&city.scene_credit_boundary());
+                    let population=if stopped{None}else{self.traffic.as_ref().map(|city|city.population_ground_scope(&self.index,physics,key)).transpose()?.flatten()};
+                    if stopped||population.is_some(){
+                        let base=self.cache.cpu_headroom().min(TRAFFIC_GROUND_JOB);
+                        let gap=TRAFFIC_GROUND_JOB-base;
+                        if let Some(mut loan)=self.cache.reserve_temporary_cpu(base){
+                            let admitted=if stopped{physics.lend_worker_credit(&mut loan,gap)?}else{physics.lend_population_ground_credit(&mut loan,gap,key,population.as_ref().expect("authenticated Population"))?};
+                            if admitted{permit=Some(loan);}
+                        }
+                    }
                 }
                 if let Some(permit)=permit{selected=Some((Key::TrafficGround(key),permit,Work::TrafficGround));}
                 // This is the chosen actor/cursor's required support, not view

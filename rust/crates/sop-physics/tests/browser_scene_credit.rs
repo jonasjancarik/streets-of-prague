@@ -69,6 +69,7 @@ fn actual_r194_population_support_keeps_pending_contacts_and_restores_before_wor
     let base=cache.cpu_headroom();let gap=cold-base;assert_eq!(gap,1_514_401);
     assert!(gap<=sop_physics::R2_SHAPE_BYTES-63_636_768);
     let mut permit=cache.reserve_temporary_cpu(base).unwrap();
+    assert!(!scene.lend_stopped_worker_credit(1,&mut permit,gap)?,"pending contacts cannot enter the ordinary stopped path");
     let foreign=Cache::<()>::new(Default::default())?;let mut foreign_loan=foreign.reserve_temporary_cpu(1).unwrap();
     assert!(credit.lock().unwrap().charge.move_bytes_to(&mut foreign_loan,gap).is_err());
     credit.lock().unwrap().charge.move_bytes_to(&mut permit,gap)?;
@@ -107,9 +108,40 @@ fn actual_r194_population_support_keeps_pending_contacts_and_restores_before_wor
     scene.checked_mut()?.take_r2_prop_impacts(1).unwrap();scene.checked_mut()?.acknowledge_r2(1).unwrap();
     assert!(!scene.r2_pending_contacts());assert_eq!(scene.steps(),1);
     assert!(!browser_scene_credit::population_contact_current(&scene,1,stamp));
+    // R206 Police sight waits BEFORE the next sole solve. The identical
+    // immutable support worker can use the EXISTING ordinary stop authority.
+    drop(later);
+    let r206_other=cache.reserve_temporary_cpu(632_804_589-cache.counts().cpu_bytes).unwrap();
+    let r206_base=cache.cpu_headroom();assert_eq!(r206_base,172_501_779);
+    let r206_gap=cold-r206_base;assert_eq!(r206_gap,12_047_597);
+    assert!(r206_gap<=57_166_440&&r206_gap<=sop_physics::R2_SHAPE_BYTES-scene.status().shape_reservation_bytes);
+    assert!(scene.external_stop_epoch_ready(1).unwrap());
+    let mut permit=cache.reserve_temporary_cpu(r206_base).unwrap();
+    assert!(scene.lend_stopped_worker_credit(2,&mut permit,r206_gap).is_err());
+    assert!(!scene.lend_stopped_worker_credit(1,&mut permit,0)?);
+    assert!(!scene.lend_stopped_worker_credit(1,&mut permit,sop_physics::R2_SHAPE_BYTES)?);
+    assert!(scene.lend_stopped_worker_credit(1,&mut foreign_loan,r206_gap).is_err());
+    assert_eq!(credit.lock().unwrap().charge.bytes(),full);
+    assert!(scene.lend_stopped_worker_credit(1,&mut permit,r206_gap)?);
+    let worker=browser_scene_credit::WorkerCredit::new(permit,Some(credit.clone()));
+    assert!(scene.checked_mut().is_err());assert_eq!(scene.steps(),1);assert!(!scene.r2_pending_contacts());
+    // Dropping a cancelled job restores the real Scene before refund.
+    drop(worker);assert!(scene.checked_mut().is_ok());assert_eq!(credit.lock().unwrap().charge.bytes(),full);
+    let mut permit=cache.reserve_temporary_cpu(r206_base).unwrap();
+    assert!(scene.lend_stopped_worker_credit(1,&mut permit,r206_gap)?);
+    let mut worker=browser_scene_credit::WorkerCredit::new(permit,Some(credit.clone()));
+    let sight=input(TileId(51,61))?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+    let sight_live=sight.world.retained_bytes()?+2*std::mem::size_of::<usize>();
+    assert!(!worker.restore(r206_base+1)?);assert!(scene.checked_mut().is_err());
+    assert!(worker.restore(sight_live+64*1024)?);assert_eq!(credit.lock().unwrap().charge.bytes(),full);
+    assert!(scene.checked_mut().is_ok());assert_eq!(scene.steps(),1);assert!(!scene.r2_pending_contacts());
+    assert_eq!(scene.r2_contacts_stamp().unwrap(),stamp);
+    let mut loan=worker.into_inner();loan.shrink_to(sight_live)?;
+    let sight=Donor{world:sight.world,_loan:loan};assert!(sight.world.source_roof_readiness().is_ready());
+    eprintln!("actual R206 stopped Police sight: head={r206_base},gap={r206_gap},support51_61={sight_live},headerEnvelope=65536,fullScene={full}; pending/foreign/refusal/cancel/restore, no tick/ACK/mutation");
     eprintln!("actual R194 six donors={},base={base},gap={gap},support52_62={live},headerEnvelope=65536,fullScene={full},pending contacts preserved through cancel/restore and ACK exactly once",donors.iter().map(|d|d._loan.bytes()).sum::<usize>());
     eprintln!("actual R195 current644217904/head{later_base}/unused57166440: gap{later_gap},full176MiB51_58support={next_live},fullScene restored before World escape; physical stamp unchanged");
-    drop((next,later,escaped,donors,scene,credit,baseline,page,resident));assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+    drop((sight,r206_other,next,escaped,donors,scene,credit,baseline,page,resident));assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }
 
 #[test]

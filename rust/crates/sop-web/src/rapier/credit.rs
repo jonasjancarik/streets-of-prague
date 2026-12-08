@@ -1,5 +1,5 @@
 //! The exclusive existing worker loan returns only the same Scene shape slack.
-use anyhow::{Result, ensure};
+use anyhow::{Context,Result, ensure};
 use sop_world::streaming::TemporaryCpu;
 use std::sync::Arc;
 /// No mutable dereference: every Scene preparation, allocation, publication and
@@ -14,6 +14,15 @@ impl std::ops::Deref for SceneAccess {
 }
 impl SceneAccess {
     pub(super) fn funded(&self)->bool {self.credit.lock().expect("exclusive Scene credit").funded()}
+    /// Existing stopped-Scene transfer, also used by immutable SupportWorld.
+    /// This method never treats an unfinished contact tail as stopped.
+    pub(crate) fn lend_stopped_worker_credit(&mut self,epoch:u64,target:&mut TemporaryCpu,bytes:usize)->Result<bool>{
+        if !self.funded()||!self.inner.external_stop_epoch_ready(epoch).map_err(|e|anyhow::anyhow!("Source stopped worker Scene: {e:?}"))?{return Ok(false);}
+        let available=sop_physics::R2_SHAPE_BYTES.checked_sub(self.inner.status().shape_reservation_bytes).context("Source actual shapes exceed prepaid category")?;
+        if bytes==0||bytes>available{return Ok(false);}
+        self.credit.lock().expect("exclusive Scene credit").charge.move_bytes_to(target,bytes)?;
+        Ok(true)
+    }
     pub(crate) fn checked_mut(&mut self)->Result<&mut sop_physics::Scene> {
         ensure!(self.funded(),"Source Scene awaits returned capturing-worker shape credit");
         Ok(&mut self.inner)
