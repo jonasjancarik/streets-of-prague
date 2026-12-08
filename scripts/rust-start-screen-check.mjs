@@ -52,8 +52,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const STARTS = ['Újezd', 'Malostranské náměstí', 'Pařížská', 'Masarykovo nábřeží', 'Václavské náměstí',
   'Karlovo náměstí', 'Náměstí Míru', 'Anděl', 'Letenské náměstí', 'Náměstí Jiřího z Poděbrad'];
 const PLACE = {
-  en: {random: 'Random street', title: 'Where do you want to start?'},
-  cs: {random: 'Náhodná ulice', title: 'Kde chcete začít?'},
+  en: {random: 'Random street', link: 'Location from link', title: 'Where do you want to start?'},
+  cs: {random: 'Náhodná ulice', link: 'Místo z odkazu', title: 'Kde chcete začít?'},
 };
 const near = (a, b, m) => !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= m;
 
@@ -73,7 +73,27 @@ export function heldStartPictureReady(s){
   return s.start_screen?.saved!=='reading' && s.ready && s.graphics?.ready
     && !s.graphics.initializing && s.presentation_frame_ready && !s.bins?.view_error;
 }
-export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false}) {
+// Authenticate the actual launch input, not a random draw unused by --at.
+export function initialStartPlace(s,linkedPoint=null){
+ const p=s.start_screen.place,lang=s.pause_menu.state.language;
+ assert(p.offered&&p.random&&STARTS.includes(p.random.name),'actual Source random draw absent');
+ assert(p.random.at?.length===2&&p.random.at.every(Number.isFinite));
+ assert(linkedPoint===null||linkedPoint.length===2&&linkedPoint.every(Number.isFinite));
+ assert.deepEqual(p.link,linkedPoint,'actual linked startup input differs');
+ const kind=linkedPoint?'link':'random',point=linkedPoint??p.random.at;
+ assert.equal(p.place,kind,'default Source place selection differs from launch input');
+ assert.equal(s.start_screen.screen.items.find(i=>i.item==='place').value,PLACE[lang][kind]);
+ assert(near(p.held,point,1e-6),'held Source start differs from its selected launch input');
+ return{kind,point:[...point],random:{name:p.random.name,at:[...p.random.at]}};
+}
+export function selfTestStartPlaces(){
+ const s={pause_menu:{state:{language:'en'}},start_screen:{place:{offered:true,random:{name:'Újezd',at:[10,20]},link:null,place:'random',held:[10,20]},screen:{items:[{item:'place',value:'Random street'}]}}};
+ assert.equal(initialStartPlace(s).kind,'random');
+ const linked=structuredClone(s);Object.assign(linked.start_screen.place,{link:[1,2],place:'link',held:[1,2]});linked.start_screen.screen.items[0].value='Location from link';assert.equal(initialStartPlace(linked,[1,2]).kind,'link');
+ for(const edit of [q=>q.start_screen.place.held=[10,20],q=>q.start_screen.place.link=[3,4],q=>q.start_screen.screen.items[0].value='Random street',q=>q.start_screen.place.place='random']){const bad=structuredClone(linked);edit(bad);assert.throws(()=>initialStartPlace(bad,[1,2]));}
+ assert.throws(()=>initialStartPlace(linked));linked.pause_menu.state.language='cs';linked.start_screen.screen.items[0].value='Místo z odkazu';assert.equal(initialStartPlace(linked,[1,2]).kind,'link');
+}
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null}) {
   const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
@@ -176,7 +196,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     assert(!existsSync(autoPath(profile)),'first product launch requires an absent auto slot');
     await start(['--start-screen','on']);let s=await held('first-start-held');
     assert.equal(s.start_screen.saved,'none');assert(!s.start_screen.resuming);assert.equal(s.start_screen.selected,'go');
-    receipt.first_start={saved:s.start_screen.saved,clock:s.progress.clock,capture:(await shot('start-screen-first-run')).capture_samples??null};
+    const firstPlace=initialStartPlace(s,linkedPoint);
+    receipt.first_start={place:firstPlace,saved:s.start_screen.saved,clock:s.progress.clock,capture:(await shot('start-screen-first-run')).capture_samples??null};
     s=await act('activate');assert.equal(s.start_screen.phase,'starting');assert(!s.start_screen.pending?.resume);s=await live('first-started');
     receipt.first_start.dressed=dressed(s,'first product start');
     if(afterLive)receipt.first_start.actual_step=await afterLive('first-started',s);
@@ -225,16 +246,9 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     assert(s.start_screen.screen.items.some(i => i.item === item && i.editable), `${item} is not live`);
   for (const item of ['graphics'])
     assert(s.start_screen.screen.items.some(i => i.item === item && !i.editable), `${item} gate missing`);
-  // Source randomStart: this launch's one draw from STARTS, and the held,
-  // unpublished startup was loaded there (Continue moves it to the save).
-  {
-    const p = s.start_screen.place;
-    assert(p.offered && p.random, `no random street was drawn: ${JSON.stringify(p)}`);
-    assert(STARTS.includes(p.random.name), `random street ${p.random.name} is not a Source start`);
-    assert.equal(s.start_screen.screen.items.find(i => i.item === 'place').value, PLACE[lang].random);
-    assert(near(p.held, p.random.at, 1e-6), `the held start is not the random street: ${JSON.stringify(p)}`);
-    receipt.random_street = {name: p.random.name, at: p.random.at};
-  }
+  // New game restores this launch's Source choice: link when supplied, random otherwise.
+  receipt.launch_place=initialStartPlace(s,linkedPoint);
+  receipt.random_street=receipt.launch_place.random;
   s = await act('back');
   assert(s.start_screen.resuming && s.start_screen.selected === 'go');
   // Character: the Source picker over the start screen.
@@ -366,9 +380,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   // screen; Esc changes nothing; then a spot picked with the same keys a
   // keyboard or controller sends, named from the real map, and the held,
   // unpublished startup re-aimed there before the press.
-  const random = s.start_screen.place.random;
-  assert(random && STARTS.includes(random.name), 'no random street was drawn');
-  assert(near(s.start_screen.place.held, random.at, 1e-6), 'the new game is not held at the random street');
+  const launchPlace=initialStartPlace(s,linkedPoint),random=launchPlace.random;
   async function map(state, label) {
     const until = Date.now() + 30000;
     for (;;) {
@@ -390,7 +402,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   s = await act('back');
   s = await map('closed', 'map-esc');
   assert(!s.navigation_map.active, 'Esc left the map open');
-  assert.equal(s.start_screen.place.place, 'random', 'Esc changed the place');
+  assert.equal(s.start_screen.place.place, launchPlace.kind, 'Esc changed the place');
+  assert(near(s.start_screen.place.held,launchPlace.point,1e-6),'Esc moved the actual held launch point');
   assert.equal(s.start_screen.place.retargets, 0, 'Esc moved the held start');
   if(focusWindow)s=await startScreenFocus(s,{call,focusWindow});
   s = await act('activate');
@@ -412,7 +425,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     }
   }
   const picked = s.start_screen.place.map_view.selected;
-  assert(!near(picked.point, random.at, 450), 'the pick did not leave the random street');
+  if(linkedPoint)assert.notDeepEqual(picked.point,launchPlace.point,'the map pick retained the linked launch point');
+  else assert(!near(picked.point, random.at, 450), 'the pick did not leave the random street');
   receipt.map_capture = (await shot('start-screen-map')).capture_samples ?? null;
   s = await act('activate'); // Source "Start here"
   s = await map('closed', 'map-start-here');
@@ -462,9 +476,11 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   {
     const at = [s.game.walker.x, s.game.walker.y];
     assert(near(at, picked.point, 200), `walker ${at} is not at the picked spot ${picked.point}`);
-    assert(!near(at, random.at, 250), 'the new game began at the random street');
+    assert.equal(s.start_screen.place.place,'map');assert.equal(s.start_screen.place.retargets,1);
+    assert(near(s.start_screen.place.held,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6),'published Source map choice differs from the actual retarget');
+    if(!linkedPoint)assert(!near(at, random.at, 250), 'the new game began at the random street');
     assert(s.ground_ready, 'no actual ground under the start');
-    receipt.place = {random: random.name, spot: picked.name, spot_point: picked.point, walker: at,
+    receipt.place = {launch:launchPlace,random: random.name, spot: picked.name, spot_point: picked.point, walker: at,
       from_spot: Math.hypot(at[0] - picked.point[0], at[1] - picked.point[1])};
   }
   receipt.new_game = {seconds, weather: s.progress.weather.kind, view: s.game.view,
