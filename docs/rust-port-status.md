@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## R202 bounded capacity and district continuation batch
+
+Integrated5191613b1 selects the explicit1280MiB Native Full City GPU profile for
+the existing R2 constructor; historical Native1GiB and browser/shared budgets stay
+unchanged. Actual fixed carve124339780B leaves Cache1217837500B. The retained
+R201 cohort plus all six measured Source-tier transitions peaks1048682732B,
+including128B camera/uniform, leaving169154768B. No proved double charge or safe
+optional retirement solved the old final-fit deficit. Existing current/candidate/
+Queue prepay/refusal remains strict. Profile survives with its Cache through
+reset/recovery and is explicitly named in status/observer receipts. Actual Cache
+loan CPU, existing Node protocol cases and Native34.93/default22.93s checks pass;
+F11 manual2048 lamp publication still needs the next actual device run. These are
+accounting ceilings, not measured VRAM use or a performance claim.
+
+Integrated752a74456+0f4b31337 changes only the two actual Traffic scratch backing
+vectors to prepay before capacity growth, rather than charge11534336B while
+empty. The semantic65536-piece limit, Source traversal/output order, historical
+byte guard and32MiB Graph remain. Old+new capacity is paid before reallocation;
+failure/drop releases credit only after CPU storage goes away. Existing fatal
+Traffic-error semantics remain: no whole-step rollback or safe retry is claimed.
+Real route growth/refusal/warm/last-drop and exact Source-controller cases pass.
+The actual32→33-row metadata/Crowd case retains the captured other owners plus
+maximum retained lane5767168B and succeeds at27801816B. Native64.073/default
+30.882/Wasm48.867s strict checks pass on the combined profile base. Full176 remains
+a live gate, not inferred from that conservative CPU invoice.
+
+District observer0acfd503c authenticates accepted Source AA and current paid
+targets, clearing its erroneous fixed4 assumption. The next73.152s run reaches
+a genuine post-capture retirement hold at Scene2step424 before travel. Integrated
+6638f380e preserves preparing PNG/JSON, waits one existing ordinary fixed step and
+permits at most three recaptures for that named support revalidation. Same actual
+finite owner/epoch/step/lease/support/draw remains authenticated; final full R2
+readiness stays strict. Actual captured hold plus12 negative cases and the existing
+fixed-step contract pass. One R202 production pair batches these returns; reuse
+accepted owned-Hatch99.952s and R195 full High local route evidence.
+
 ## R201 owned-Hatch live acceptance
 
 Source8e237e8d7 builds Native288.642s and Wasm198.479s; frozen7dba78b3 and hosted

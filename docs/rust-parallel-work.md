@@ -1,5 +1,21 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R202
+
+1. Main builds one combined Native/Wasm pair for named Native capacity, shared
+   paid scratch growth and bounded retirement recapture. Reuse unchanged worker
+   checks plus accepted R201 owned-Hatch/R195 local High lifecycles; serialize
+   affected F11, genuine176 and the prepared Native district journey.
+2. bus_recovery is returned/on call for actual full176 continuation. The real
+   metadata completion has a bounded shared repair and conservative CPU proof;
+   full WebTram remains its ordered follow-on after bus readiness.
+3. lighting_recovery is returned/on call for actual manual2048 lamp publication,
+   complete F11 choice/restoration and moving Auto/ownership acceptance.
+4. ground_cold owns district continuation and has returned the exact named
+   capture-revalidation fix. Independent read-only follow-on: Source-derived
+   owned-Hatch Eye cockpit/plate defects, without inventing persistence or
+   changing shared physics/streaming/application contracts.
+
 ## Current critical path and owners, R201
 
 1. Main integrates205d5b6fb sleeping-overlap promotion,79aa4f6cd authored support
