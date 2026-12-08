@@ -1,5 +1,28 @@
 # Rust engine port: remaining-stage ledger
 
+## Resumed integration and Status attribution, 8 December
+
+The main goal resumed on GPT-6.1 Sol after the user pause. Actual process
+inspection found no surviving Cargo, Rust, game or old worker. Root remains
+`codex/rust-engine-completion`; protected user edits remain untouched and free
+space exceeds the 25GiB guard. The preserved water and tram WIP has fresh
+owners in its existing worktrees and presentation/physics targets.
+
+Code inspection corrects one timing label: scripted inner Status includes the
+shared `execute_command` tail's `maybe_autosave` and `refresh(0)` before base
+state extraction. It is not pure diagnostic construction. Successful scripted
+ticks already run `refresh(dt)`; whether that extra refresh can be safely
+reused is under focused review. All zero-step/readiness/error paths and full
+late diagnostics must remain observable. No performance change is qualified.
+The review found no safe complete/yield shortcut: `refresh(0)` can poll and
+join work, change support/ownership/diagnostics and observe audio updates made
+after `refresh(dt)`. The committed timing split preserves that call and all
+shared-tail effects. It measures refresh and base projection separately only
+for the scripted Status caller, with missing phases reported as null. Fixed-step
+aggregation/adversarial missing-sample checks pass; native feature Clippy with
+warnings denied passes in 62s. Runtime measurement is pending the next combined
+real-repair candidate; no counter-only production build is scheduled.
+
 ## Full-status errors found during throughput review, 8 December
 
 The R234 short runner completed its existing assertions, but its full neutral

@@ -1,5 +1,12 @@
 //! Scripted receipt selection and silent scheduling; dt/count/readiness stay in Main.
 use std::time::Duration;
+/// Internal Status phases, measured only when the scripted caller requests it.
+/// None means an early refusal returned before that phase actually ran.
+#[derive(Default)]
+pub struct StatusTiming {
+    pub refresh: Option<Duration>,
+    pub projection: Option<Duration>,
+}
 // An explicit count1 requests the existing structured receipt without opting
 // into multiple steps, a silent renderer mode, or a larger event-turn budget.
 pub fn structured(explicit_count:bool,count:u16,render_limit:bool,pad:bool)->bool{

@@ -1,5 +1,31 @@
 # Rust parallel implementation
 
+## Current native owners after resume, R235 preparation — 8 December
+
+Main owns integration, the serialized device queue and the unfinished throughput
+repair. R234 matched the neutral state/control/population checkpoints, but full
+snapshots contain missing water/tram packets; moving population also diverges.
+No full-content speedup or native completion is claimed. Native remains first;
+all browser/platform scope stays required and deferred.
+
+- Water recovery owns `.claude/worktrees/rust-water-credit`, branch
+  `codex/rust-water-credit`, with the presentation Cargo target. Review the
+  preserved probe/WIP, repair the real three-tile water output under current
+  limits and return a complete tested native slice.
+- Tram recovery owns `.claude/worktrees/rust-static-tram-r234`, branch
+  `codex/rust-static-tram-r234`, with the physics Cargo target. Diagnose the
+  actual `53_59` packet and level-zero rail projection ownership/geometry.
+- The unsafe uncommitted early-return status prototype remains preserved in
+  `.claude/worktrees/rust-script-status`; no worker owns it and it must not be
+  merged as written. Main's new timing split retains full replies and refresh
+  side effects and will share a candidate with real repairs.
+
+Fresh process inspection after the user pause found no surviving build, game or
+old worker. These two new owners resume existing WIP; target/worktree counts do
+not imply other live agents. Keep the 25GiB free-space guard, exact funding,
+geometry, all actors/ticks and full fault observation. No device run competes
+with the main queue, and no long district replay precedes the measured repair.
+
 ## Current critical path and owners, R228 — batch actual Native blockers
 
 1. ground_cold owns direct resident collider installation: connect existing

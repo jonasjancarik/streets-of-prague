@@ -9192,11 +9192,13 @@ impl App {
                 }
                 let work_wall_ms=at.elapsed().as_secs_f64()*1000.;
                 let status_at=Instant::now();
-                let mut result = self.execute_command(Command::Status, event_loop);
+                let mut status_timing=native_scripted_batch::StatusTiming::default();
+                let mut result = self.execute_command_timed(Command::Status, event_loop,Some(&mut status_timing));
                 let status_wall_ms=status_at.elapsed().as_secs_f64()*1000.;
                 result["batch"] = serde_json::json!({"requested":count,"completed":completed,"reason":reason,
                     "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.,"budget_ms":budget.as_millis(),"work_wall_ms":work_wall_ms,"status_wall_ms":status_wall_ms,
-                    "tick_wall_ms":tick_wall.as_secs_f64()*1000.,"refresh_wall_ms":refresh_wall.as_secs_f64()*1000.,"audio_wall_ms":audio_wall.as_secs_f64()*1000.});
+                    "tick_wall_ms":tick_wall.as_secs_f64()*1000.,"refresh_wall_ms":refresh_wall.as_secs_f64()*1000.,"audio_wall_ms":audio_wall.as_secs_f64()*1000.,
+                    "status_refresh_wall_ms":status_timing.refresh.map(|d|d.as_secs_f64()*1000.),"status_projection_wall_ms":status_timing.projection.map(|d|d.as_secs_f64()*1000.)});
                 if let Some(error) = error {
                     result["error"] = error.into();
                 }
@@ -9213,6 +9215,14 @@ impl App {
         &mut self,
         command: Command,
         event_loop: &ActiveEventLoop,
+    ) -> serde_json::Value {
+        self.execute_command_timed(command,event_loop,None)
+    }
+    fn execute_command_timed(
+        &mut self,
+        command: Command,
+        event_loop: &ActiveEventLoop,
+        mut status_timing: Option<&mut native_scripted_batch::StatusTiming>,
     ) -> serde_json::Value {
         if let Command::Pointer{input}=command{
             if !self.options.scripted{return serde_json::json!({"error":"pointer harness requires scripted mode"});}
@@ -9744,10 +9754,13 @@ impl App {
             return serde_json::json!({"error":format!("{e:#}")});
         }
         self.maybe_autosave();
+        let status_refresh_at=status_timing.as_ref().map(|_|Instant::now());
         self.refresh(camera_dt);
+        if let (Some(timing),Some(started))=(status_timing.as_deref_mut(),status_refresh_at){timing.refresh=Some(started.elapsed());}
         if let Some(dt) = audio_dt {
             self.update_audio_frame(dt);
         }
+        let status_projection_at=status_timing.as_ref().map(|_|Instant::now());
         let mvp = self.mvp.as_ref().unwrap();
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let (x, y) = if self.game.driving {
@@ -9771,7 +9784,9 @@ impl App {
             };
             native_follow::overhead_eye_blocked(c,top)
         });
-        serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))})
+        let value = serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))});
+        if let (Some(timing),Some(started))=(status_timing,status_projection_at){timing.projection=Some(started.elapsed());}
+        value
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
         tracing::error!(%message);
