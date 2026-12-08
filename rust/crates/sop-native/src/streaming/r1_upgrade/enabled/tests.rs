@@ -167,7 +167,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum});
     assert!(retained.active()&&retained.worker_running());
     retained.pending.as_mut().unwrap().candidate=Some(Candidate{tile:candidate,cooked,
-        _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope});
+        _permit:finished.permit.unwrap(),gpu_bytes:0,_map_scope:finished.map_scope,shape_credit:None});
     assert!(retained.active()&&!retained.worker_running());
     retained.wait=Some("primary_gpu_admission");
     assert!(!retained.preempt_for_required_cpu(false),"a renderer hold is not actual required CPU/cook work");

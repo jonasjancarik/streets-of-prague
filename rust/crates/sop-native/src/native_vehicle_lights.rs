@@ -633,12 +633,15 @@ mod tests {
         // A paused/recreated device receives the same real fitted-body packet
         // after its new static base; no simulation is needed to restore the tail.
         let held_car=serde_json::to_value(&c).unwrap();
-        let held_pools=bytemuck::cast_slice::<Pool,u8>(&s.pools).to_vec();
+        // All three public vec4 fields, bit-for-bit (including signed zero).
+        let pool_bits=|p:&Pool|[p.at.map(f32::to_bits),p.shape.map(f32::to_bits),p.colour.map(f32::to_bits)];
+        assert_eq!(size_of::<Pool>(),12*size_of::<u32>());
+        let held_pools=s.pools.iter().map(pool_bits).collect::<Vec<_>>();
         for _ in 0..2 {
             s.begin_source(2);
             s.push(body(&c,m,Mode::Driven,true)).unwrap();
             s.finish(1.,true,65,142).unwrap();
-            assert_eq!(bytemuck::cast_slice::<Pool,u8>(&s.pools),held_pools);
+            assert_eq!(s.pools.iter().map(pool_bits).collect::<Vec<_>>(),held_pools);
             assert_eq!(s.pools.len()+65,68,"complete captured static+vehicle pool cohort");
             for i in 0..s.pools.len(){assert_eq!(s.pool_owner(i).unwrap(),Key::Original);}
             assert_eq!(cap,(s.bodies.capacity(),s.pools.capacity(),s.glows.capacity()));
