@@ -73,7 +73,17 @@ impl State{
     /// handles also retain the Arc allocation, so they cannot refund. An alias,
     /// Collision-only page or missing member never supplies future credit.
     pub fn release_resident_duplicates(&mut self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,coverage:&Coverage,request:Key,bytes:usize)->Option<TemporaryCpu>{
-        if !self.map.ptr_eq(&Arc::downgrade(index))||!cache.owns_temporary_cpu(&self._tables)||!coverage.matches_index(index)||!self.current(request)||request.serial!=self.serial{return None;}
+        if !self.current(request)||request.serial!=self.serial{return None;}
+        self.release_duplicates(cache,index,sources,coverage,bytes)
+    }
+    /// Existing required page constructor, not a fabricated Ground key.
+    #[allow(clippy::too_many_arguments,reason="Exact Page ticket/epoch, source/map/provider and same-Cache ownership are independent witnesses")]
+    pub(super) fn release_resident_duplicates_for_page(&mut self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,coverage:&Coverage,ticket:sop_world::streaming::Ticket,epoch:u64,bytes:usize)->Option<TemporaryCpu>{
+        if epoch!=self.epoch||!cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket&&r.readiness==sop_world::streaming::Readiness::Queued&&(r.required()||r.cpu_required())){return None;}
+        self.release_duplicates(cache,index,sources,coverage,bytes)
+    }
+    fn release_duplicates(&mut self,cache:&Cache<PreparedTile>,index:&Arc<MapIndex>,sources:&Arc<TileSources>,coverage:&Coverage,bytes:usize)->Option<TemporaryCpu>{
+        if !self.map.ptr_eq(&Arc::downgrade(index))||!cache.owns_temporary_cpu(&self._tables)||!coverage.matches_index(index){return None;}
         if let Some(loan)=cache.reserve_temporary_cpu(bytes){return Some(loan);}
         let deficit=bytes.checked_sub(cache.cpu_headroom())?;
         let epoch=self.epoch;let wanted=&self.wanted;

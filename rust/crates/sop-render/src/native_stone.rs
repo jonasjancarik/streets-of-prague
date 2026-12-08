@@ -503,12 +503,15 @@ pub struct GpuStoneChunk {
     pub count: u32,
     pub bounds: [[f32; 3]; 2],
     pub visibility: sop_world::Visibility,
+    pub(crate) written:usize,
 }
 impl GpuStoneChunk {
-    pub fn upload(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility)->Result<Self>{Self::upload_inner(device,vertices,attributes,indices,bounds,visibility,false)}
-    pub(crate) fn upload_mutable(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility)->Result<Self>{Self::upload_inner(device,vertices,attributes,indices,bounds,visibility,true)}
+    pub(crate) fn upload_prefix_empty(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility)->Result<Self>{Self::upload_inner(device,vertices,attributes,indices,bounds,visibility,false,true)}
+    pub(crate) fn upload_complete(&self)->bool{crate::pages::prefix::complete(&[self.vertices.size() as usize,self.attributes.size() as usize,self.indices.size() as usize],self.written)}
+    pub fn upload(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility)->Result<Self>{Self::upload_inner(device,vertices,attributes,indices,bounds,visibility,false,false)}
+    pub(crate) fn upload_mutable(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility)->Result<Self>{Self::upload_inner(device,vertices,attributes,indices,bounds,visibility,true,false)}
     #[allow(clippy::too_many_arguments,reason="Explicit retained Source stream layout and mutable vertex-buffer usage")]
-    fn upload_inner(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility,mutable:bool)->Result<Self>{
+    fn upload_inner(device:&wgpu::Device,vertices:&[sop_world::Vertex],attributes:&[sop_world::building_stone::FacadeVertex],indices:&[u32],bounds:[[f32;3];2],visibility:sop_world::Visibility,mutable:bool,prefix:bool)->Result<Self>{
         ensure!(
             !indices.is_empty()
                 && indices.len().is_multiple_of(3)
@@ -531,8 +534,8 @@ impl GpuStoneChunk {
                 .all(|n| n as u64 <= device.limits().max_buffer_size),
             "native stone chunk buffer limit"
         );
-        let buffer = |label, contents, usage| {
-            crate::buffer_upload::create(device,label,contents,usage)
+        let buffer = |label, contents:&[u8], usage| {
+            if prefix{crate::buffer_upload::empty(device,label,contents.len(),usage)}else{crate::buffer_upload::create(device,label,contents,usage)}
         };
         Ok(Self {
             family: sop_world::facade_route::FacadeFamily::Stone,
@@ -540,6 +543,7 @@ impl GpuStoneChunk {
             attributes: buffer("route facade36", attribute, wgpu::BufferUsages::VERTEX)?,
             indices: buffer("route stone index", index, wgpu::BufferUsages::INDEX)?,
             count: indices.len() as u32,
+            written:if prefix{0}else{vertex.len()+attribute.len()+index.len()},
             bounds,
             visibility,
         })

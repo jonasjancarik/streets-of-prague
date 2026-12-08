@@ -148,6 +148,8 @@ struct Upload {
     required: bool,
     normal: usize,
     facades: usize,
+    /// Byte cursor in the current normal/facade chunk; same immutable streams.
+    offset:usize,
     /// The page's resident GPU bytes (its chunk buffers).
     resident: usize,
     /// Unacknowledged Queue copies this page may hold (>= every single write).
@@ -174,18 +176,18 @@ impl Upload {
         self.done = Some(done);
     }
     fn status(&self) -> serde_json::Value {
-        serde_json::json!({"ticket":self.ticket,"required":self.required,"normal":self.normal,"facades":self.facades,"resident":self.resident,"window":self.window,"unacked":self.unacked})
+        serde_json::json!({"ticket":self.ticket,"required":self.required,"normal":self.normal,"facades":self.facades,"offset":self.offset,"resident":self.resident,"window":self.window,"unacked":self.unacked})
     }
 }
-/// A page's resident GPU bytes and its single largest write (the smallest
-/// window it can be uploaded through).
+/// A page's complete resident bytes and largest real prefix/texture write.
+/// Geometry streams are sliced without changing their order or allocation.
 fn page_upload(p: &PreparedTile, relief: Option<&sop_world::ground_relief::Prepared>) -> Result<(usize, usize)> {
     let mut resident = 0usize;
     let mut largest = relief.map_or(0, |r| r.upload_bytes());
     for b in p.chunks.iter().map(|c| c.bytes()).chain(p.facade_chunks.iter().map(|c| c.bytes())) {
         ensure!(b <= FRAME, "Source chunk exceeds frame debit");
         resident = resident.checked_add(b).context("Source page GPU invoice overflow")?;
-        largest = largest.max(b);
+        largest = largest.max(b.min(QUEUE_WINDOW));
     }
     ensure!(largest <= FRAME, "Source relief exceeds frame debit");
     Ok((resident, largest))
@@ -443,6 +445,7 @@ impl State {
             + std::mem::size_of::<[f64;2]>() // accepted start retained by this Source owner
             + std::mem::size_of::<Option<SourceResult>>()
             + std::mem::size_of::<SourceJob>()
+            + std::mem::size_of::<usize>() // actual page-prefix cursor
             // One retained authored-root String and its one active worker copy.
             + std::mem::size_of::<String>()+2*2048
             + std::mem::size_of::<sop_render::render_resolution::Resolution>()
@@ -1032,7 +1035,7 @@ impl State {
     }
     pub fn ground_reclaim_pending(&self)->bool{
         self.active.is_none()&&self.credit_pending.is_none()&&self.cache.cpu_headroom()<TRAFFIC_GROUND_JOB
-            &&self.grounds.as_ref().is_some_and(|g|g.wait==Some("same_cache_traffic_ground_cold_credit"))
+            &&self.grounds.as_ref().is_some_and(|g|g.wait==Some("same_cache_traffic_ground_cold_credit")||self.cold_wait&&self.cache.residents().any(|r|r.readiness==Readiness::Queued&&(r.required()||r.cpu_required())))
     }
     pub fn job(&mut self, hold_optional: bool, renderer:Option<&sop_render::Renderer>) -> Result<Option<SourceJob>> {
         if let Some(result)=self.credit_pending.take(){
@@ -1084,6 +1087,7 @@ impl State {
             let credit_boundary=self.traffic.as_ref().is_none_or(|c|c.scene_credit_boundary());
             let city=self.traffic.as_ref();let index=&self.index;
             let physics=&mut self.physics;let mut credit_error=None;
+            let grounds=&mut self.grounds;let sources=&self.sources;let coverage=&self.coverage;
             let tickets=self.cache.requests_admitted(0,|cache,ticket|{
                 if credit_error.is_some(){return false;}
                 let required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required());
@@ -1097,6 +1101,15 @@ impl State {
                         // A valid sealed birth may fund less than the maximum
                         // job while still covering an existing exact recipe.
                         // The same scope authorizes the transfer, never the quote.
+                        // A completed resident Source provider may supersede
+                        // a separate Ground donor. Reuse the same all-or-nothing
+                        // ownership commit before asking for the finite floor.
+                        let old_quote=match physics.shape_worker_recipe(cache.cpu_headroom()){Ok(q)=>q,Err(e)=>{credit_error=Some(e);return false;}};
+                        if old_quote.is_none(){
+                            let Some(unused)=sop_physics::R2_SHAPE_BYTES.checked_sub(physics.scene.status().shape_reservation_bytes)else{credit_error=Some(anyhow::anyhow!("Source actual shape invoice"));return false;};
+                            let base=sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES.saturating_sub(unused);
+                            if let Some(grounds)=grounds.as_mut(){drop(grounds.release_resident_duplicates_for_page(cache,index,sources,coverage,ticket,physics.epoch,base));}
+                        }
                         let quote=match physics.shape_worker_recipe(cache.cpu_headroom()){
                             Ok(quote)=>quote,Err(error)=>{credit_error=Some(error);return false;}
                         };
@@ -1436,6 +1449,7 @@ impl State {
             // one write inside the page's window.
             let relief = page_relief(self.materials_requested, p, renderer)?;
             let (resident, largest) = page_upload(p, relief.as_deref())?;
+            let (normal,facades)=(p.chunks.len(),p.facade_chunks.len());
             let used = self.cache.counts().gpu_bytes;
             // Page headroom after every same-cache loan (World gpu_limit).
             let available = self.cache.gpu_limit().saturating_sub(used);
@@ -1452,11 +1466,13 @@ impl State {
             }
             self.gpu_wait = None;
             renderer.expect_tile_ground_relief(ticket, relief.as_ref())?;
+            renderer.reserve_page_streams(ticket,normal,facades)?;
             self.upload = Some(Upload {
                 ticket,
                 required,
                 normal: 0,
                 facades: 0,
+                offset:0,
                 resident,
                 window,
                 unacked: 0,
@@ -1482,25 +1498,19 @@ impl State {
         // One write fits this call iff it fits the frame debit and the page's
         // unacknowledged window (every single write <= window <= FRAME).
         let complete = 'batch: {
-            while let Some(c) = p.chunks.get(u.normal) {
-                let b = c.bytes();
-                ensure!(b <= u.window, "Source chunk exceeds its page window");
-                if debit + b > FRAME || u.unacked + b > u.window {
-                    break 'batch false;
-                }
-                renderer.upload_chunk(u.ticket, c)?;
-                (debit, u.unacked, wrote) = (debit + b, u.unacked + b, true);
-                u.normal += 1;
+            while let Some(c)=p.chunks.get(u.normal){
+                let room=(FRAME-debit).min(u.window-u.unacked);
+                if room<4{break 'batch false;}
+                let n=renderer.upload_chunk_prefix(u.ticket,u.normal,c,u.offset,room)?;
+                (debit,u.unacked,wrote)=(debit+n,u.unacked+n,wrote||n>0);u.offset+=n;
+                if u.offset==c.bytes(){u.offset=0;u.normal+=1;}else{break 'batch false;}
             }
-            while let Some(c) = p.facade_chunks.get(u.facades) {
-                let b = c.bytes();
-                ensure!(b <= u.window, "Source facade chunk exceeds its page window");
-                if debit + b > FRAME || u.unacked + b > u.window {
-                    break 'batch false;
-                }
-                renderer.upload_facade_chunk(u.ticket, c)?;
-                (debit, u.unacked, wrote) = (debit + b, u.unacked + b, true);
-                u.facades += 1;
+            while let Some(c)=p.facade_chunks.get(u.facades){
+                let room=(FRAME-debit).min(u.window-u.unacked);
+                if room<4{break 'batch false;}
+                let n=renderer.upload_facade_chunk_prefix(u.ticket,u.facades,c,u.offset,room)?;
+                (debit,u.unacked,wrote)=(debit+n,u.unacked+n,wrote||n>0);u.offset+=n;
+                if u.offset==c.bytes(){u.offset=0;u.facades+=1;}else{break 'batch false;}
             }
             if let Some(relief) = relief.filter(|_| !renderer.ground_relief_uploaded(u.ticket)) {
                 let b = relief.upload_bytes();
@@ -1519,6 +1529,9 @@ impl State {
             }
             return Ok(());
         }
+        // All bytes are enqueued, but publication still waits for the REAL
+        // final callback; no partially written/unacknowledged page is playable.
+        if u.unacked>0{if wrote{u.mark(renderer);}return Ok(());}
         renderer.commit_tile_with_facades(u.ticket, u.normal, u.facades)?;
         let (ticket, resident, unacked) = (u.ticket, u.resident, u.unacked);
         ensure!(

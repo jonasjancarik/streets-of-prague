@@ -81,3 +81,10 @@ mod tests {
         }
     }
 }
+
+/// The final resident buffer is prepaid in full; Queue prefixes have a separate
+/// same-owner window. This allocates no initial full-buffer staging copy.
+pub(crate) fn empty(device:&wgpu::Device,label:&'static str,bytes:usize,usage:wgpu::BufferUsages)->Result<wgpu::Buffer,Error>{
+    let size=padded_size(bytes,device.limits().max_buffer_size,label)?;
+    Ok(device.create_buffer(&wgpu::BufferDescriptor{label:Some(label),size,usage:usage|wgpu::BufferUsages::COPY_DST,mapped_at_creation:false}))
+}

@@ -22,6 +22,8 @@ use std::{
 mod support;
 #[path="../../sop-web/src/source/grounds.rs"]
 mod grounds;
+#[path="../../sop-render/src/pages/prefix.rs"]
+mod page_prefix;
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
@@ -301,6 +303,7 @@ fn actual_source_three_tile_ground_ticket_retirement_and_gameplay() {
 #[test]
 #[ignore = "requires SOP_SOURCE_DATA pointing at genuine public/data/ujezd_now"]
 fn actual_source_resident_donor_reclaim_preserves_support_and_reacquires() -> Result<()> {
+    if std::env::var_os("SOP_TEST_R202_PAGE").is_some(){return actual_r202_page_prefix_and_donors();}
     const COLD:usize=WorkerBudget::SourceGround.bytes();
     let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
@@ -635,4 +638,78 @@ fn actual_native_52_66_tin_phases_preserve_complete_world_and_credit() -> Result
     assert!(calls.get()>total_calls-16,"late cancellation after complete real TIN/World stages");assert_eq!(cache.counts().cpu_bytes,loan.bytes()+cancelled_loan.bytes());drop(cancelled_loan);
     println!("actual52_66: Source={stats:?},chunks={},retained={}B,worker={}B,cancel_calls={}/{}",a.chunks.len(),a.cpu_budget_bytes,WorkerBudget::Maximum.bytes(),calls.get(),total_calls);
     drop(a);drop(loan);assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+}
+
+// Same real Cache/donor owners as the runtime; no GPU or Scene acknowledgements
+// are fabricated. Coarse below is only a CPU publication fixture.
+fn actual_r202_page_prefix_and_donors()->Result<()>{
+ const HEAD:usize=153_824_476;const UNUSED:usize=57_166_440;
+ const BASE:usize=218_103_808-UNUSED;const WINDOW:usize=1024*1024;
+ let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+ let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+ let sources=Arc::new(ready(TileSources::fetch(&files))?);let coverage=Coverage::new(&index);
+ let mut cache=Cache::<PreparedTile>::new(Budget{tiles:9,jobs:1,cpu_bytes:768*1024*1024,gpu_bytes:512*1024*1024})?;
+ let _shared=cache.reserve_temporary_cpu(index.retained_bytes()?+sources.retained_bytes()+coverage.retained_bytes_bound()).context("R202 shared real inputs")?;
+ let order=support::Order::prepare(&cache,&index)?;let mut donors=grounds::State::new(&cache,&index,1,order.as_ref())?;
+ let tiles=[TileId(51,59),TileId(52,60),TileId(52,59),TileId(50,60)];
+ let centre=|tile|{let b=index.tile_bounds(tile).unwrap();[(b[0]+b[2])*0.5,(b[1]+b[3])*0.5]};
+ donors.plan(&cache,&index,&coverage,tiles.map(|t|{let c=centre(t);Ok([c,c])}))?;
+ let bytes=|tile|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,tile))?;ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
+ for _ in 0..4{let key=donors.next(&index,&sources,&cache)?.context("R202 actual donor key")?;
+  let loan=cache.reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes()).context("R202 donor cold credit")?;
+  let p=bytes(key.tile)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+  donors.publish(key,&index,&sources,p.world,p.source_digest,loan,&cache)?;
+ }
+ cache.reconcile(tiles.into_iter().enumerate().map(|(i,tile)|Demand{tile,priority:i as u64,required:true,cpu_required:false,gpu_requested:true}))?;
+ let mut streamed=None;let mut stream_bytes=0;let mut largest=0;
+ let mut fnv=0xcbf29ce484222325u64;let mut reference=fnv;
+ fn hash(h:&mut u64,s:&[u8]){for &b in s{*h=(*h^u64::from(b)).wrapping_mul(0x100000001b3);}}
+ for _ in 0..3{let ticket=cache.requests()[0];let loan=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).context("R202 captured page cold loan")?;
+  let mut b=bytes(ticket.tile)?.with_ground_relief_request(sop_world::ground_relief::Request::Requested);ready(b.fetch_ground_relief(&files,&index));
+  let p=b.with_source_ground().with_worker_budget(WorkerBudget::Generated).build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,true,||false)?;
+  assert!(matches!(&p.physics,Ok(Some(_))));assert!(matches!(&p.ground_relief,Ok(Some(_))));
+  if ticket.tile==TileId(52,59){
+   let mut check=|streams:&[&[u8]]|->Result<()>{let sizes=streams.iter().map(|s|s.len()).collect::<Vec<_>>();let total=page_prefix::total(&sizes)?;largest=largest.max(total);stream_bytes+=total;
+    for s in streams{hash(&mut reference,s);}let mut written=0;
+    while written<total{assert!(!page_prefix::complete(&sizes,written));let n=page_prefix::count(&sizes,written,WINDOW)?;assert!(n<=WINDOW&&n%4==0);
+     // Production ranges are the exact slices passed to Queue.write_buffer.
+     if streams.len()==2{for(i,(at,len))in page_prefix::ranges([sizes[0],sizes[1]],written,n)?.into_iter().enumerate(){hash(&mut fnv,&streams[i][at..at+len]);}}
+     else{for(i,(at,len))in page_prefix::ranges([sizes[0],sizes[1],sizes[2]],written,n)?.into_iter().enumerate(){hash(&mut fnv,&streams[i][at..at+len]);}}
+     written+=n;
+    }assert!(page_prefix::complete(&sizes,written));Ok(())};
+   for c in p.chunks.iter(){check(&[bytemuck::cast_slice(&c.vertices),bytemuck::cast_slice(&c.indices)])?;}
+   for c in &p.facade_chunks{check(&[bytemuck::cast_slice(&c.geometry.vertices),bytemuck::cast_slice(&c.geometry.attributes),bytemuck::cast_slice(&c.geometry.indices)])?;}
+   streamed=Some(ticket);
+  }
+  let retained=p.cpu_budget_bytes;assert!(cache.finish_prepared(ticket,Ok((p,retained)),loan));
+  if ticket.tile!=TileId(52,59){assert!(cache.coarse_ready(ticket,0));}
+ }
+ assert_eq!(fnv,reference,"all actual attributes/indices/order preserved across stream boundaries");
+ assert_eq!(largest,1_603_224);assert_eq!(stream_bytes,7_253_260);
+ assert!(stream_bytes+largest>8_600_122);assert!(stream_bytes+WINDOW<=8_600_122);
+ for (sizes,offset,limit) in [([4,8],1,4),([4,8],16,4),([4,8],0,3),([3,8],0,4)]{assert!(page_prefix::count(&sizes,offset,limit).is_err());}
+ assert!(page_prefix::ranges([4,8],8,8).is_err());assert!(page_prefix::ranges([4,8],1,4).is_err());
+ let page=cache.resident(TileId(50,60)).context("actual still-Queued page")?.ticket;assert_eq!(cache.resident(page.tile).unwrap().readiness,sop_world::streaming::Readiness::Queued);
+ let filler=cache.reserve_temporary_cpu(cache.cpu_headroom().checked_sub(HEAD).context("R202 baseline fits real prepared owners")?).context("R202 all other captured owners remain paid")?;
+ let retained=donors.bytes();let used=cache.counts().cpu_bytes;
+ assert!(donors.release_resident_duplicates_for_page(&cache,&index,&sources,&coverage,page,1,BASE).is_none(),"only two complete providers cannot cover exact deficit");
+ assert_eq!(donors.bytes(),retained);assert_eq!(cache.counts().cpu_bytes,used);
+ let ticket=streamed.unwrap();assert!(cache.coarse_ready(ticket,0));
+ let (key,world)=donors.world(&index,&sources,TileId(52,59)).unwrap();let mut weak=Arc::downgrade(world);let alias=world.clone();
+ assert!(donors.release_resident_duplicates_for_page(&cache,&index,&sources,&coverage,page,1,BASE).is_none());
+ assert!(donors.release_resident_weak(&cache,&index,&sources,&coverage,key,&mut weak));drop(alias);
+ let sample=|cache:&Cache<PreparedTile>|{let g=CacheGround{cache,index:&index,coverage:&coverage};tiles[..3].iter().map(|&tile|{let c=centre(tile);assert!(g.ready(c[0],c[1]));(g.height(c[0],c[1]).to_bits(),g.revision(c[0],c[1]))}).collect::<Vec<_>>()};
+ let before=sample(&cache);let foreign=Cache::<PreparedTile>::new(Budget::default())?;
+ assert!(donors.release_resident_duplicates_for_page(&foreign,&index,&sources,&coverage,page,1,BASE).is_none());
+ assert!(donors.release_resident_duplicates_for_page(&cache,&Arc::new((*index).clone()),&sources,&coverage,page,1,BASE).is_none());
+ assert!(donors.release_resident_duplicates_for_page(&cache,&index,&sources,&coverage,page,2,BASE).is_none());
+ assert_eq!(donors.bytes(),retained);assert_eq!(cache.counts().cpu_bytes,used);
+ let loan=donors.release_resident_duplicates_for_page(&cache,&index,&sources,&coverage,page,1,BASE).context("R202 all three actual complete donors cover exact page base")?;
+ let reclaimed=retained-donors.bytes();assert!(reclaimed>=BASE-HEAD);assert_eq!(loan.bytes(),BASE);assert_eq!(cache.counts().cpu_bytes,used-reclaimed+BASE);
+ assert_eq!(sample(&cache),before);assert!(donors.world(&index,&sources,TileId(50,60)).is_some());assert!(donors.next(&index,&sources,&cache)?.is_none());
+ drop(loan);assert_eq!(cache.counts().cpu_bytes,used-reclaimed);drop(filler);
+ // Retiring a real complete provider makes the same next() reacquire it.
+ cache.reconcile(tiles[1..].iter().enumerate().map(|(i,&tile)|Demand{tile,priority:i as u64,required:true,cpu_required:false,gpu_requested:true}))?;
+ assert_eq!(donors.next(&index,&sources,&cache)?.unwrap().tile,TileId(51,59));
+ println!("R202 actual52_59 all streams={stream_bytes},largest={largest},window={WINDOW},hash={fnv:x}; exact base={BASE},reclaimed={reclaimed},needed donor retained; no GPU/Scene ACK claim");Ok(())
 }

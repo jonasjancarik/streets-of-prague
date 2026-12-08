@@ -1,7 +1,9 @@
 //! Retained indexed pages enter colour visibility only after complete installation.
 use crate::Renderer;
+use anyhow::Context;
 use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
+pub mod prefix;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) mod fallback_retirement;
 pub use replacement::PreparedTileReplacement;
@@ -44,6 +46,7 @@ pub(super) struct GpuChunk {
     pub visibility: sop_world::Visibility,
     pub material: sop_world::MaterialFamily,
     pub role:sop_world::render_roles::Role,
+    written:usize,
     bounds: [[f32; 3]; 2],
 }
 impl GpuChunk {
@@ -97,6 +100,7 @@ impl Page {
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
+        anyhow::ensure!(self.chunks.iter().all(|c|prefix::complete(&[c.vertices.size() as usize,c.indices.size() as usize],c.written))&&self.stone.iter().all(|c|c.upload_complete()),"incomplete Source page stream prefixes");
         if let Some(chimney)=&self.chimney{chimney.check()?;}
         anyhow::ensure!(self.landmark_expected.is_none_or(|n|self.landmarks.len()==n),"incomplete authored landmark page");
         for model in &self.landmarks{model.check()?;}
@@ -311,11 +315,7 @@ impl Renderer {
             self.pages.get(&ticket).is_none_or(|p| !p.ready),
             "normal upload into committed tile"
         );
-        anyhow::ensure!(
-            matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit|sop_world::MaterialFamily::Passage(_)) || self.tunnel_materials.is_some(),
-            "prepare tunnel texture bindings before accepting textured chunks"
-        );
-        if let sop_world::MaterialFamily::Passage(finish)=chunk.material{anyhow::ensure!(finish<10&&self.native_passages_ready(),"complete passage material kit must be ready before tile publication");}
+        self.check_chunk_material(chunk)?;
         let vertices = crate::buffer_upload::create(&self.device,"spatial world vertices",bytemuck::cast_slice(&chunk.vertices),wgpu::BufferUsages::VERTEX)?;
         let indices = crate::buffer_upload::create(&self.device,"spatial world indices",bytemuck::cast_slice(&chunk.indices),wgpu::BufferUsages::INDEX)?;
         self.poll_device_loss()?;
@@ -332,6 +332,7 @@ impl Renderer {
             bounds: chunk.bounds,
             double_sided: chunk.double_sided,
             visibility: chunk.visibility,
+            written:chunk.bytes(),
             material: chunk.material,role:chunk.role,
         });
         if self.profiling {
@@ -340,6 +341,37 @@ impl Renderer {
             u.1 += 2;
         }
         Ok(())
+    }
+    fn check_chunk_material(&self,chunk:&Chunk)->anyhow::Result<()>{
+        anyhow::ensure!(
+            matches!(chunk.material,sop_world::MaterialFamily::KerbStone|sop_world::MaterialFamily::GraniteTread|sop_world::MaterialFamily::CharlesStone|sop_world::MaterialFamily::FlatLit|sop_world::MaterialFamily::Asphalt|sop_world::MaterialFamily::Pavement|sop_world::MaterialFamily::Setts|sop_world::MaterialFamily::AreaAsphalt|sop_world::MaterialFamily::AreaSetts|sop_world::MaterialFamily::ShelteredAsphalt|sop_world::MaterialFamily::CourtPaint|sop_world::MaterialFamily::ZebraPaint|sop_world::MaterialFamily::TactileStuds|sop_world::MaterialFamily::TactileRibs|sop_world::MaterialFamily::LanePaint|sop_world::MaterialFamily::ParkingPaint|sop_world::MaterialFamily::ArrowPaint|sop_world::MaterialFamily::AreaFlatLit|sop_world::MaterialFamily::Passage(_)) || self.tunnel_materials.is_some(),
+            "prepare tunnel texture bindings before accepting textured chunks"
+        );
+        if let sop_world::MaterialFamily::Passage(finish)=chunk.material{anyhow::ensure!(finish<10&&self.native_passages_ready(),"complete passage material kit must be ready before tile publication");}
+        Ok(())
+    }
+    /// Source's page CPU quote already pays both final stream vectors. Allocate
+    /// them once before prefixes, avoiding uncharged old/new Vec growth.
+    pub fn reserve_page_streams(&mut self,ticket:Ticket,normal:usize,facades:usize)->anyhow::Result<()>{
+        let normal_bound=normal.max(4).checked_next_power_of_two().context("Source normal prefix capacity overflow")?;let facade_bound=facades.max(4).checked_next_power_of_two().context("Source facade prefix capacity overflow")?;
+        let page=self.pages.entry(ticket).or_default();anyhow::ensure!(!page.ready&&page.chunks.is_empty()&&page.stone.is_empty(),"Source prefix initial page phase");
+        page.chunks.try_reserve_exact(normal)?;page.stone.try_reserve_exact(facades)?;
+        anyhow::ensure!(page.chunks.capacity()<=normal_bound&&page.stone.capacity()<=facade_bound,"Source prefix prepaid CPU capacity");Ok(())
+    }
+    /// Original buffers/order, populated through the caller's prepaid Queue window.
+    pub fn upload_chunk_prefix(&mut self,ticket:Ticket,ordinal:usize,chunk:&Chunk,offset:usize,limit:usize)->anyhow::Result<usize>{
+        self.poll_device_loss()?;self.check_chunk_material(chunk)?;
+        anyhow::ensure!(self.pages.get(&ticket).is_none_or(|p|!p.ready),"normal prefix into committed page");
+        let streams:[&[u8];2]=[bytemuck::cast_slice(&chunk.vertices),bytemuck::cast_slice(&chunk.indices)];
+        let sizes=streams.map(|s|s.len());let n=prefix::count(&sizes,offset,limit)?;
+        if offset==0{
+            let page=self.pages.entry(ticket).or_default();anyhow::ensure!(page.chunks.len()==ordinal,"normal prefix Source ordinal");
+            page.chunks.push(GpuChunk{vertices:crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,indices:crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?,count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
+        }
+        let c=self.pages.get_mut(&ticket).and_then(|p|p.chunks.get_mut(ordinal)).context("normal prefix exact page/chunk")?;
+        anyhow::ensure!(c.written==offset&&c.vertices.size()==sizes[0] as u64&&c.indices.size()==sizes[1] as u64&&c.material==chunk.material&&c.role==chunk.role&&c.count==chunk.indices.len() as u32&&c.bounds==chunk.bounds&&c.double_sided==chunk.double_sided&&c.visibility==chunk.visibility,"normal prefix immutable source mismatch");
+        write_prefix(&self.queue,[&c.vertices,&c.indices],streams,offset,n)?;c.written+=n;
+        if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=n as u64;u.1+=1;}Ok(n)
     }
     /// Exact current published geometry receipt; CPU-only support is not drawn.
     /// Actual camera-selected visibility, separate from uploaded page readiness.
@@ -353,6 +385,7 @@ impl Renderer {
                 "stone pages require count-checked atomic commit"
             );
             assert!(self.ground_relief.as_ref().is_none_or(|a| a.ready_for(ticket).is_ok()), "requested ground relief requires its upload before commit");
+            assert!(page.chunks.iter().all(|c|prefix::complete(&[c.vertices.size() as usize,c.indices.size() as usize],c.written)),"incomplete Source page stream prefixes");
             page.ready = true;
             self.publish_ground_relief(ticket);
         }
@@ -382,6 +415,123 @@ impl Renderer {
             self.pages.get(&ticket).is_none_or(|p| !p.ready),
             "stone upload into committed tile"
         );
+        check_facade_style(chunk,family)?;
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        let mut ready = crate::native_stone::GpuStoneChunk::upload(
+            &self.device,
+            &chunk.vertices,
+            &chunk.attributes,
+            &chunk.indices,
+            chunk.bounds,
+            chunk.visibility,
+        )?;
+        self.poll_device_loss()?;
+
+        ready.family = family;
+        let bytes = ready.bytes();
+        self.pages
+            .entry(ticket)
+            .or_insert(Page {
+                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
+              chunks: Vec::new(),
+                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
+                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            })
+            .stone
+            .push(ready);
+        if self.profiling {
+            let mut u = self.uploads.lock().unwrap();
+            u.0 += bytes;
+            u.1 += 3;
+        }
+        Ok(())
+    }
+    /// Same three immutable streams and material guards as the whole upload.
+    pub fn upload_facade_chunk_prefix(&mut self,ticket:Ticket,ordinal:usize,chunk:&sop_world::facade_route::FacadeChunk,offset:usize,limit:usize)->anyhow::Result<usize>{
+        self.poll_device_loss()?;check_facade_style(&chunk.geometry,chunk.family)?;
+        anyhow::ensure!(self.pages.get(&ticket).is_none_or(|p|!p.ready),"facade prefix into committed page");
+        let geometry=&chunk.geometry;
+        let streams:[&[u8];3]=[bytemuck::cast_slice(&geometry.vertices),bytemuck::cast_slice(&geometry.attributes),bytemuck::cast_slice(&geometry.indices)];
+        let sizes=streams.map(|s|s.len());let n=prefix::count(&sizes,offset,limit)?;
+        if offset==0{
+            let page=self.pages.entry(ticket).or_default();anyhow::ensure!(page.stone.len()==ordinal,"facade prefix Source ordinal");
+            let mut ready=crate::native_stone::GpuStoneChunk::upload_prefix_empty(&self.device,&geometry.vertices,&geometry.attributes,&geometry.indices,geometry.bounds,geometry.visibility)?;ready.family=chunk.family;page.stone.push(ready);
+        }
+        let c=self.pages.get_mut(&ticket).and_then(|p|p.stone.get_mut(ordinal)).context("facade prefix exact page/chunk")?;
+        anyhow::ensure!(c.written==offset&&c.vertices.size()==sizes[0] as u64&&c.attributes.size()==sizes[1] as u64&&c.indices.size()==sizes[2] as u64&&c.family==chunk.family&&c.bounds==geometry.bounds&&c.visibility==geometry.visibility&&c.count==geometry.indices.len() as u32,"facade prefix immutable Source mismatch");
+        write_prefix(&self.queue,[&c.vertices,&c.attributes,&c.indices],streams,offset,n)?;c.written+=n;
+        if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=n as u64;u.1+=1;}Ok(n)
+    }
+    /// A complete CPU facade page names BOTH expected buffer streams. A missing
+    /// stone upload must never expose above-only coarse replacements by itself.
+    pub fn commit_tile_with_stone(
+        &mut self,
+        ticket: Ticket,
+        normal_chunks: usize,
+        stone_chunks: usize,
+    ) -> anyhow::Result<()> {
+        if normal_chunks == 0 && stone_chunks == 0 {
+            self.pages.entry(ticket).or_insert(Page {
+                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
+              chunks: Vec::new(),
+                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
+                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+            });
+        }
+        // A requested Source relief/sky view is part of the same page.
+        self.ground_relief_commit_gate(ticket)?;
+        let page = self
+            .pages
+            .get_mut(&ticket)
+            .ok_or_else(|| anyhow::anyhow!("missing tile upload page"))?;
+        page.commit(normal_chunks, stone_chunks)?;
+        self.publish_ground_relief(ticket);
+        Ok(())
+    }
+    pub fn commit_tile_with_facades(
+        &mut self,
+        ticket: Ticket,
+        normal_chunks: usize,
+        facade_chunks: usize,
+    ) -> anyhow::Result<()> {
+        self.commit_tile_with_stone(ticket, normal_chunks, facade_chunks)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn missing_either_primary_stream_cannot_commit_page() {
+        let mut p = Page {
+            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
+              chunks: Vec::new(),
+            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
+            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
+        };
+        assert!(p.commit(1, 0).is_err());
+        assert!(!p.ready);
+        assert!(p.commit(0, 1).is_err());
+        assert!(!p.ready);
+        p.land_expected=Some(1);
+        assert!(p.commit(0,0).is_err());
+        assert!(!p.ready);
+        p.land_expected=Some(0);
+        p.commit(0, 0).unwrap();
+        assert!(p.ready);
+        assert!(p.renderable());p.render_enabled=Some(false);assert!(p.ready&&!p.renderable());p.render_enabled=Some(true);assert!(p.renderable());p.render_enabled=None;assert!(p.renderable());
+        assert!(p.commit(0, 0).is_err());
+        assert_eq!(p.bytes(), 0);
+    }
+}
+
+fn write_prefix<const N:usize>(queue:&wgpu::Queue,buffers:[&wgpu::Buffer;N],streams:[&[u8];N],offset:usize,bytes:usize)->anyhow::Result<()>{
+    let ranges=prefix::ranges(streams.map(|s|s.len()),offset,bytes)?;
+    for ((buffer,stream),(from,len)) in buffers.into_iter().zip(streams).zip(ranges){if len>0{queue.write_buffer(buffer,from as u64,&stream[from..from+len]);}}
+    Ok(())
+}
+
+fn check_facade_style(chunk:&sop_world::facade_route::StoneChunk,family:sop_world::facade_route::FacadeFamily)->anyhow::Result<()>{
         if family == sop_world::facade_route::FacadeFamily::Display {
             anyhow::ensure!(
                 chunk.attributes.iter().all(|a| a.detail[2] == 9.),
@@ -445,95 +595,5 @@ impl Renderer {
         if family==sop_world::facade_route::FacadeFamily::Shelter {
             anyhow::ensure!(chunk.attributes.iter().all(|a|a.detail==[-1.,1.,1.,0.]&&a.facade[2]==0.&&(a.facade[3]==0.||(a.facade[3]==5.&&a.facade[0]==0.))&&a.sky.is_finite()),"shelter actual Source BLANK/roof attributes");
         }
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
-        let mut ready = crate::native_stone::GpuStoneChunk::upload(
-            &self.device,
-            &chunk.vertices,
-            &chunk.attributes,
-            &chunk.indices,
-            chunk.bounds,
-            chunk.visibility,
-        )?;
-        self.poll_device_loss()?;
-
-        ready.family = family;
-        let bytes = ready.bytes();
-        self.pages
-            .entry(ticket)
-            .or_insert(Page {
-                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              chunks: Vec::new(),
-                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-            })
-            .stone
-            .push(ready);
-        if self.profiling {
-            let mut u = self.uploads.lock().unwrap();
-            u.0 += bytes;
-            u.1 += 3;
-        }
-        Ok(())
-    }
-    /// A complete CPU facade page names BOTH expected buffer streams. A missing
-    /// stone upload must never expose above-only coarse replacements by itself.
-    pub fn commit_tile_with_stone(
-        &mut self,
-        ticket: Ticket,
-        normal_chunks: usize,
-        stone_chunks: usize,
-    ) -> anyhow::Result<()> {
-        if normal_chunks == 0 && stone_chunks == 0 {
-            self.pages.entry(ticket).or_insert(Page {
-                #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              chunks: Vec::new(),
-                stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-                ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-            });
-        }
-        // A requested Source relief/sky view is part of the same page.
-        self.ground_relief_commit_gate(ticket)?;
-        let page = self
-            .pages
-            .get_mut(&ticket)
-            .ok_or_else(|| anyhow::anyhow!("missing tile upload page"))?;
-        page.commit(normal_chunks, stone_chunks)?;
-        self.publish_ground_relief(ticket);
-        Ok(())
-    }
-    pub fn commit_tile_with_facades(
-        &mut self,
-        ticket: Ticket,
-        normal_chunks: usize,
-        facade_chunks: usize,
-    ) -> anyhow::Result<()> {
-        self.commit_tile_with_stone(ticket, normal_chunks, facade_chunks)
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn missing_either_primary_stream_cannot_commit_page() {
-        let mut p = Page {
-            #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
-              chunks: Vec::new(),
-            stone:Vec::new(), close:None,land:Vec::new(),land_expected:None,land_source:false,fences:Vec::new(),fence_expected:None,fence_source:false,fence_identity:None,trams:Vec::new(),tram_masks:Vec::new(),tram_expected:None,tram_source:false,tram_identity:None,
-            ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
-        };
-        assert!(p.commit(1, 0).is_err());
-        assert!(!p.ready);
-        assert!(p.commit(0, 1).is_err());
-        assert!(!p.ready);
-        p.land_expected=Some(1);
-        assert!(p.commit(0,0).is_err());
-        assert!(!p.ready);
-        p.land_expected=Some(0);
-        p.commit(0, 0).unwrap();
-        assert!(p.ready);
-        assert!(p.renderable());p.render_enabled=Some(false);assert!(p.ready&&!p.renderable());p.render_enabled=Some(true);assert!(p.renderable());p.render_enabled=None;assert!(p.renderable());
-        assert!(p.commit(0, 0).is_err());
-        assert_eq!(p.bytes(), 0);
-    }
+    Ok(())
 }
