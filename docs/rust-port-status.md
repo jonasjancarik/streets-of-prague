@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R212 actual runtime and complete query closure, 8 December
+
+Both R212 builds pass: Native293.754s/frozen25c57880 and Wasm188.470s/
+hosted113bb164. Native's first197.646s district attempt refuses map input because
+the actual window is unfocused; the production guard is correct. Two script-only
+corrections now authenticate map availability/actual window activation and the
+funded Native prop profile. They reuse the same executable. Real Sky activation
+is verified by Native focused=true/mapAvailable=true; no fake focus assignment.
+
+The first same-binary retry passes the old Source-prefix stop and reaches an
+actual33-prop Scene6605, ready/r2ready with no error, sign wait or missing pages;
+records19,666,484<19,922,944B. It stops only on the observer's stale32 bound.
+That validator dependency is corrected, including the complete family ownership
+join and omitted compact rosters remaining unknown. The next440.484s retry
+reaches a real downstream guard: `actual retained prop centre envelope`, a Native
+host32-centre array. Child exits0 under cleanup. All receipts remain preserved:
+`.codex-attachments/r212-playable-batch/reuse-parked-1/receipt.json`,
+`reuse-parked-2/receipt.json` and corresponding ordinary evidence directories.
+
+ground_cold owns one complete centre/person/tree query closure and its record
+prepayment. Independent review finds the detached-prop tree query also retained
+the old32 envelope. Legitimate base/family/Shared32 limits remain; no guard is
+waived. Matching footprint diagnostics and existing validators belong to the same
+return so another obsolete test limit does not consume a full runtime attempt.
+
+Browser176 reaches its genuine placed platform, then265.806s expires before
+boarding. No current resource/Source/GPU wait is present. Current opposed buses
+41:g1/152 and16:g2/153 are supported and stopped in contact before the berth.
+Source circle clearance17.835mm and planar rectangle clearance1.036mm contrast
+with actual tilted-R2 overlap1.097mm; this does not justify shrinking colliders.
+The opposite bus is6.011m from its authored lane. Current Agent state/intent/lane
+status830 is integratedc49 for the next coherent candidate, without a controller
+or physics change. The earlier CPU page branch is not runtime-qualified here.
+Exact evidence: qualification slot's `1796724213562-34976/result.json`.
+
+Main collects the complete Native query repair and compatible browser work into
+the next pair. Full Web tram ownership remains independent and unfinished.
+No device or build is running now; free disk32.43GiB, hard25GiB guard retained.
+Accepted night/manual/local evidence, every remaining stage, Source compatibility,
+Physical-only Rapier and browser/platform scope remain required.
+
 ## R212 combined candidate: honest page phases and standing props, 8 December
 
 Complete browser page phase fixdc188 is reviewed and integratedf750a4. The
