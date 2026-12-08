@@ -924,10 +924,30 @@ fn pool_shader() -> String { format!("{}\n{}",include_str!("pools.wgsl"),include
 mod tests {
     use wgpu::naga;
     #[test]
+    fn posed_lamp_subtraction_clamps_before_wall_rolloff() {
+        // A posed sample can remove more than the independently filtered pool:
+        // signed light near -.85 makes the wall rolloff singular and reverses it.
+        // Source lampLight uses max(l.rgb + change, 0) before that rolloff.
+        let rolloff = |c: f32| c / (1. + c / 0.85);
+        assert!(rolloff(-0.9) > 10., "unclamped negative light becomes bright");
+        for residual in [-0.9_f32, -0.85, -0.8, 0., 0.2, 1.8] {
+            let light = rolloff(residual.max(0.));
+            assert!(light.is_finite() && (0.0..0.85).contains(&light));
+            if residual <= 0. { assert_eq!(light, 0.); }
+        }
+        let clamp = "return SourceLampLow(vec4(max(l.rgb,vec3(0.)),l.a),reference);";
+        for shader in [crate::street_lamps::WGSL, crate::mist_sheets::WGSL] {
+            assert!(shader.contains(clamp), "actual receiver lost Source nonnegative light");
+            assert!(shader.find(clamp).unwrap() < shader.find("fn source_lamp_from").unwrap());
+        }
+    }
+    #[test]
     fn source_lamp_shaders_validate() {
         for s in [
             super::shader().unwrap(),
             super::pool_shader(),
+            crate::native_windows::sun_shader(),
+            crate::mist_sheets::WGSL.to_owned(),
         ] {
             let m = naga::front::wgsl::parse_str(&s).unwrap();
             naga::valid::Validator::new(

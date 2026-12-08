@@ -49,7 +49,8 @@ fn source_lamp_low(w:vec3<f32>,at:vec2<f32>,n:vec3<f32>,has_normal:bool)->Source
  var l=source_lamp_near_sample(w,textureSampleLevel(lamp_map,lamp_sampler,at,0.));var reference=l;var opened=0.;
  if(lamp_frame.shadow.z>.5){let o=textureSampleLevel(lamp_open,lamp_sampler,at,0.);let oy=w.y-(o.a/max(dot(o.rgb,vec3(.3,.59,.11)),.0001)+lamp_frame.control.x);opened=smoothstep(2.2,3.4,oy);l=vec4(mix(l.rgb,o.rgb,opened),l.a);reference=o;}
  if(lamp_frame.roi.w>.5){let inside=1.-smoothstep(lamp_frame.roi.z*.75,lamp_frame.roi.z,length(w.xz-lamp_frame.roi.xy));if(inside>0.){let q=(w.xz-lamp_frame.near.xy)*lamp_frame.near.z;let back=textureSampleLevel(lamp_near,lamp_sampler,vec2(q.x*.25+.75,.5-q.y*.5),0.).rgb;let gone=source_lamp_posed(w,n,has_normal);l=vec4(l.rgb+(back*(1.-opened)-gone)*inside,l.a);}}
- return SourceLampLow(l,reference);
+ // Source lampLight clamps the posed subtraction before height and wall rolloff.
+ return SourceLampLow(vec4(max(l.rgb,vec3(0.)),l.a),reference);
 }
 fn source_lamp_from(l:vec4<f32>,reference:vec4<f32>,world_y:f32,normal_y:f32,roofs:bool,low:vec2<f32>)->vec3<f32>{
  let dy=world_y-(reference.a/max(dot(reference.rgb,vec3(.3,.59,.11)),.0001)+lamp_frame.control.x);
