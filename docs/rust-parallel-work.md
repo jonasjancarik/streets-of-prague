@@ -1,5 +1,28 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R224 — reuse accepted scenarios
+
+1. ground_cold owns the actual full-product startup fatal, `unsupported city car
+   class`, including dispatch, application wiring and a focused CPU case. The
+   first R224 run stopped after26.802s; this is a game failure, not a reason to
+   increase RPC timeouts. Main integrates the complete fix into the next batch.
+2. bus_recovery owns full-traffic radio Warm/linger/retirement qualification,
+   using existing current full IDs, timers and a read-only status projection.
+   Reuse accepted stream/decoder/save evidence; no separate audio framework.
+3. lighting_recovery owns camera-mode fine-detail readiness after overhead,
+   separately from the already-passing same-Third GPU recovery. Diagnose actual
+   demand/ownership before changing retained geometry or shaders.
+4. Main reviews complete returns, batches the optimized build and serializes
+   affected device checks. Original Hatch departure, normal flight, bailout,
+   weather and the accepted Swan ride/save tail are reused. The real district
+   route remains required; no more repeated tight0.8m/s parking setup.
+
+Full-world correctness runs remain slower than real time. Existing fixed-step
+batches preserve1/60s physics; no10x execution or clean-FPS gain is established.
+Native realtime profiling already exists, but scripted step timings are a
+different workload. Do not spend a new feature batch adding a replay framework.
+Browser-specific work remains deferred until complete native acceptance.
+
 ## Current critical path and owners, R221 — reduce setup and execution time
 
 1. Main integrates DTO and cold-tram prepayment into one optimized Native build,

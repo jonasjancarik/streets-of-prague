@@ -1,5 +1,14 @@
 # Rust engine port: remaining-stage ledger
 
+R224 optimized Native sourcecd88b1810 builds193.604s and is frozen as53d58ac3.
+Its first ordinary startup run1796754190677-27260 fails26.802s: the actual host
+reports `city render extraction: unsupported city car class` after the first
+real Scene tick. The waiting RPC timeout is a consequence, not the diagnosis.
+Ground owns the complete dispatch fix; preserve this failed receipt. No long
+parking/flight/boat/weather replay or timeout expansion is justified by it.
+Free disk27.49GiB; the25GiB hard guard remains. Full-world scripted execution
+is still below real time, with no claimed10x acceleration or clean-FPS result.
+
 ## R224 playable map/audio/lifetime batch; accepted tails reused, 8 December
 
 R223 sourceab2ed4523/frozenf419b3a5 builds192.610s. First Start and Continue
