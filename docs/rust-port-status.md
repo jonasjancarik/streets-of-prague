@@ -1,5 +1,28 @@
 # Rust engine port: remaining-stage ledger
 
+## Scripted intermediate producer failures retained — 9 December
+
+`e6eebce30` adds a fixed1024-byte UTF-8 first-fault witness for scripted runs.
+It borrows current water/rail/bed coordinator errors, current resident static-tram
+packet errors and the two atlas errors, without constructing diagnostic JSON.
+Checks before and after each real tick preserve its actual completed-step count.
+Refresh, event and command boundaries retain a genuine failure through later
+ticket eviction, clean frames or device replacement. Pending jobs, missing GPU,
+needed neighbors and backpressure alone remain readiness. Existing `/error`
+handling forces full diagnostic replies; a simultaneous command error is retained.
+
+Current water ownership uses the existing Seen check. Projection ownership
+also checks an available captured neighbor signature; signature-less cached
+worker errors remain conservatively visible. The active rail owner is reviewing
+failed-worker provenance alongside its Source-proof pin changes.
+
+Two production witness tests pass using the pinned standalone compiler, covering
+first-fault retention and bounded Unicode. Root native feature Clippy passes
+with warnings denied in22.485s. These are witness/declaration checks, not actual
+State ownership, runtime or throughput qualification. Receipts:
+`.codex-attachments/scripted-producer-fault-r235/result.json` and
+`.codex-attachments/r235-fault-dev-playable-batch/result.json`.
+
 ## Water packet repair integrated, R235 preparation — 8 December
 
 Reviewed return `39574ea2c` is integrated as `8261f52d4`. Exact aligned adaptive
@@ -15,6 +38,8 @@ Maximum measured work is18,366,843 under20M and preparation peak13,111,292B
 under32MiB. Existing Ujezd pair/surface compatibility and strict renderer Clippy
 pass. Root native feature Clippy with warnings denied also passes in51.477s,
 with unchanged source and protected user documents recorded.
+The changed shared API also passes declaration-only sop-web Wasm Clippy in
+46.886s; no browser implementation, production build or runtime gate is resumed.
 
 Receipt `.codex-attachments/water-recovery-20261208/review.md` preserves exact
 scope and failed experiments; Root declarations are in
