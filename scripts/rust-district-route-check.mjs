@@ -82,7 +82,7 @@ export function assistedBatch(s,way,segment,plan,goal,input){
  for(const row of near)if(!same(row.id,s.player_vehicle.id)&&distance([row.x,row.y],point(s))<reach+8)return normal();
  return 120;
 }
-function edgePosition(p,edge){let station=0,best={distance:Infinity};for(let i=1;i<edge.pts.length;i++){const a=edge.pts[i-1],b=edge.pts[i],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);if(!length)continue;const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(length*length))),d=Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);if(d<best.distance)best={distance:d,station:station+t*length};station+=length;}return{...best,length:station};}
+function edgePosition(p,edge){let station=0,best={distance:Infinity};for(let i=1;i<edge.pts.length;i++){const a=edge.pts[i-1],b=edge.pts[i],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);if(!length)continue;const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(length*length))),d=Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);if(d<best.distance)best={distance:d,station:station+t*length,local:t*length,segment_length:length,heading:Math.atan2(dy,dx)};station+=length;}return{...best,length:station};}
 export function routeRole(s,way,segment,plan){
  const level=way.levels[segment-1];
  for(const row of way.edges){const edge=plan.edges.get(row.id);if(!(edge.bridge||edge.tunnel)||edge.level!==level)continue;const p=edgePosition(point(s),edge);if(p.station>Math.min(5,p.length*.2)&&p.station<p.length-Math.min(5,p.length*.2)&&p.distance<Math.min(8,edge.width/2+1)){
@@ -138,12 +138,30 @@ export function districtMergePlan(c,street,proof,reverse){
  for(let n=1;n<=Math.ceil(extra/.25);n++)poses.push(pose(forward-reverse+Math.min(extra,n*.25),side*lateral,c.h));
  return{profile:'ordinary_source_width_two_arc_departure',radius,rear,lateral,side,angle,heading:c.h,reverse,curveEnd,end:poses.at(-1),poses,metres:reverse+2*radius*angle+extra};
 }
-export function districtMergeInput(s,merge,phase){
+// Road entry is a crossed setup boundary, not a destination to circle back to.
+// The complete current body must fit the SAME finite Source street segment.
+export function districtMergeJoined(s,merge,road){
+ const c=s.game.car,o=merge.owner,p=s.physics,r=p?.r2?.owned_four_wheel,m=r?.readback?.motion,origin=r?.readback?.model?.[3],g=c.interaction_geometry;
+ if(!o||!road||road.id!==o.road||road.width!==o.width||road.bridge||road.tunnel||s.game.car_support.level!==(road.level??0)
+   ||!s.game.driving||s.game.boarding.play||!p.ready||!p.r2_ready||p.scene?.fault||p.held_source_prefix||p.epoch!==o.epoch||!same(s.player_vehicle.id,o.id)||!same(r?.id,o.id)
+   ||JSON.stringify(r.body_handle)!==JSON.stringify(o.body)||m?.owner!==o.epoch||m.sequence!==p.scene?.steps||m.wheel_count!==4||m.wheel_contact?.length!==4||!m.wheel_contact.every(Boolean)
+   ||!origin||distance([origin[0],-origin[2]],point(s))>1e-7||c.damage!==o.damage||s.game.collisions!==o.collisions
+   ||p.r2.contacts?.some(v=>same(v.source,o.id)||same(v.key?.Car,o.id)))return null;
+ const past=(c.x-merge.end.x)*Math.cos(merge.heading)+(c.y-merge.end.y)*Math.sin(merge.heading),at=edgePosition(point(s),road),axes=c.axes,height=c.physical_spec.height;
+ if(past<0||!g||![g.length,g.width,height].every(v=>Number.isFinite(v)&&v>0)||axes?.length!==3||!axes.every(v=>v.length===3&&v.every(Number.isFinite)))return null;
+ const forward=[Math.cos(at.heading),Math.sin(at.heading)],normal=[-forward[1],forward[0]],extent=v=>g.length/2*Math.abs(axes[0][0]*v[0]+axes[0][1]*v[1])+g.width/2*Math.abs(axes[1][0]*v[0]+axes[1][1]*v[1])+height*Math.abs(axes[2][0]*v[0]+axes[2][1]*v[1]),across=extent(normal),along=extent(forward);
+ if(axes[0][0]*forward[0]+axes[0][1]*forward[1]<=0)return null;
+ if(![at.distance,across,along,at.local,at.segment_length].every(Number.isFinite)||at.distance+across+.25>road.width/2||at.local<along||at.local+along>at.segment_length)return null;
+ return{profile:'actual_complete_body_on_source_street',edge:road.id,sequence:p.scene.steps,past_terminal:past,centre_gap:at.distance,body_across:across,body_along:along,width:road.width};
+}
+export function districtMergeInput(s,merge,phase,road=null){
  assert(Number.isInteger(phase)&&phase>=0&&phase<=2,'current ordinary parking maneuver phase');
  const c=s.game.car,angle=merge.side*Math.atan2(Math.sin(c.h-merge.heading),Math.cos(c.h-merge.heading));
  if(phase===0&&angle>=merge.angle)phase=1;
  if(phase===1&&angle<=.015)phase=2;
- if(phase===2){const a=[merge.curveEnd.x,merge.curveEnd.y],b=[merge.end.x,merge.end.y];if(distance(a,b)<1e-8)return{phase,reached:true};const control=pursuit(s,1,a,[a,b],{wheelbase:c.axles.front-c.axles.rear,radius:merge.radius,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3});return{phase,...control};}
+ // Keep aiming one existing lookahead ahead until actual lane entry is proven;
+ // the short setup endpoint can already be behind the real finite body.
+ if(phase===2){const joined=road&&districtMergeJoined(s,merge,road);if(joined)return{phase,reached:true,joined};const a=[merge.curveEnd.x,merge.curveEnd.y],b=road?[merge.end.x+Math.cos(merge.heading)*3,merge.end.y+Math.sin(merge.heading)*3]:[merge.end.x,merge.end.y];if(distance(a,b)<1e-8)return{phase,reached:!road,input:{handbrake:true}};const control=pursuit(s,1,a,[a,b],{wheelbase:c.axles.front-c.axles.rear,radius:merge.radius,cruise:.8,turnSpeed:.8,arrival:.2,lookahead:3});return road&&control.reached?{phase,input:{handbrake:true}}:{phase,...control};}
  return{phase,input:{throttle:Math.max(-1,Math.min(1,(.8-speed(s))*.8)),steer:phase===0?merge.side:-merge.side}};
 }
 export function districtProgress(window,s,station,count,input,clearance=0){
@@ -240,10 +258,11 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
    const street=parkedStreet(plan.data,plan.index,{...s.game.car,id});assert.equal(street.edge,choice.street.edge,'parking maneuver left its authenticated Source street');
    const merge=districtMergePlan(s.game.car,street,parkedEgress(s,{...s.game.car,id}),0),preview=parkedManeuverClearance(s,{...s.game.car,id},merge.poses);
    if(!preview.ready)throw obstructed(s,null,null,{phase:'initial-merge-renewal',clearance:preview});
-   receipt.egress.executed_merge=merge;
+   const road=plan.edges.get(street.edge);assert(road&&road.width===street.width,'parking completion requires its authenticated same Source street');
+   merge.owner={id,epoch,body,damage:s.game.car.damage,collisions:s.game.collisions,road:road.id,width:road.width};receipt.egress.executed_merge=merge;
    const allowance=Math.ceil(merge.metres/.8*60*2)+120;
    while(true){
-    const control=districtMergeInput(s,merge,phase);phase=control.phase;if(control.reached)break;
+    const control=districtMergeInput(s,merge,phase,road);phase=control.phase;if(control.reached){receipt.egress.source_lane=control.joined;break;}
     const c=s.game.car,near={x:c.x+Math.cos(c.h)*.25,y:c.y+Math.sin(c.h)*.25,h:c.h};
     const clear=parkedManeuverClearance(s,{...c,id},[{x:c.x,y:c.y,h:c.h},near]);
     if(!clear.ready)throw obstructed(s,null,null,{phase:'initial-merge',clearance:clear});
@@ -251,7 +270,7 @@ export async function observeDistrict({call,step,shot,mark,valid,recordRoute,pla
     await advance(control.input,1);steps++;
     const remaining=distance(point(s),[merge.end.x,merge.end.y]);if(remaining<best-.05){best=remaining;lastProgress=steps;}
    }
-   await brake();receipt.egress.merge_steps=steps;receipt.egress.merge_point=point(s);
+   await brake();assert(districtMergeJoined(s,merge,road),'ordinary brake left the complete current body outside its Source street');receipt.egress.merge_steps=steps;receipt.egress.merge_point=point(s);
    mark('district-original-previewed-departure',s);
   }
  }
