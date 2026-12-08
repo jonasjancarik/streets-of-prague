@@ -14,16 +14,28 @@ const RADIO_BUS = 7;
 
 export function trafficRadioFlags(cache){
   assert(typeof cache==='string'&&cache.length>0);
-  // CLI permits unmuted count1. This selects existing structured ground/held
-  // receipts instead of the legacy no-count reply; it changes no physics dt.
-  return ['--traffic','--near-traffic-cache',cache,'--test-render-hz','60'];
+  return ['--traffic','--near-traffic-cache',cache];
+}
+export function trafficRadioCommand(command){
+  if(command.op!=='step')return command;
+  assert.equal(command.dt,1/60);assert(command.count===undefined||command.count===1,'live radio accepts only one Native step');
+  return{...command,count:1};
+}
+export function trafficRadioReply(reply){
+  const b=reply.batch;
+  assert(b&&b.requested===1&&Number.isInteger(b.completed)&&b.completed>=0&&b.completed<=1,
+    'explicit single-step requires the current Native structured receipt; legacy no-count reply refused');
+  assert.equal(b.dt,1/60);assert(Number.isFinite(b.simulation_seconds)&&b.simulation_seconds>=0);
+  if(b.completed===0)assert.equal(b.simulation_seconds,0,'held request accepted simulated time');
+  return reply;
 }
 
 export async function selfTestRadioReceipts(captured=null){
   const base=captured??{game:{elapsed:0,paused:false},progress:{clock:100},physics:{error:null,scene:{fault:false}},presentation_error:null};
   const input={handbrake:true},calls=[];let sequence=0;
-  const fixed=fixedStepper({fast:false,call:async command=>{
-    calls.push(command);assert.equal(command.op,'step');assert.equal(command.dt,1/60);assert(!('count'in command));assert.deepEqual(command.input,input);
+  const fixed=fixedStepper({fast:false,call:async request=>{
+    const command=trafficRadioCommand(request);
+    calls.push(command);assert.equal(command.op,'step');assert.equal(command.dt,1/60);assert.equal(command.count,1);assert.deepEqual(command.input,input);
     const n=sequence++,s=structuredClone(base);
     // The captured R225 partial Source head advanced its Clock while Scene0
     // and Game.elapsed0 remained. Only the completed continuation counts.
@@ -31,7 +43,7 @@ export async function selfTestRadioReceipts(captured=null){
     s.game.elapsed=n>=2?base.game.elapsed+1/60:base.game.elapsed;
     s.game.paused=n===3;s.ground_ready=n!==0;
     s.batch={requested:1,completed:n<2?0:1,reason:n===0?'ground':n===1?'preparing':'complete',dt:1/60,simulation_seconds:n===2?1/60:0};
-    return s;
+    return trafficRadioReply(s);
   },validate:s=>{assert(s.ground_ready);return s;}});
   const complete=await fixed.step(input,1);
   assert.equal(calls.length,3);assert.equal(fixed.stats.completed,1);assert.equal(fixed.stats.readiness_yields,2);
@@ -54,6 +66,8 @@ export function validateLiveRadioArguments(argv) {
   if(!argv.includes('--radio-check')&&!argv.includes('--radio-traffic-check'))return;
   assert(!argv.some(a=>/^--test-step-budget-ms(?:=|$)/.test(a)),
     'live radio cannot use --test-step-budget-ms: Native requires --mute; keep the ordinary audio-enabled constructor');
+  assert(!argv.some(a=>/^--test-render-hz(?:=|$)/.test(a)),
+    'live radio cannot use --test-render-hz: Native runtime requires --mute; use explicit count1 receipts');
   assert(!argv.includes('--fast')&&!argv.includes('--mute'),
     'live radio requires the ordinary audio-enabled constructor, without --fast or --mute');
   if(argv.includes('--radio-traffic-check'))assert(!argv.some(a=>/^--seed-profile(?:=|$)/.test(a)),
@@ -167,10 +181,13 @@ export async function checkTrafficRadio({call,step,shot,mark,walkTo,retirement=f
 }
 
 export function selfTestTrafficRadio() {
-  assert.deepEqual(trafficRadioFlags('actual.bin'),['--traffic','--near-traffic-cache','actual.bin','--test-render-hz','60']);
+  assert.deepEqual(trafficRadioFlags('actual.bin'),['--traffic','--near-traffic-cache','actual.bin']);
+  assert.throws(()=>trafficRadioCommand({op:'step',dt:1/60,count:2}));
+  assert.throws(()=>trafficRadioReply({game:{elapsed:0}}));
+  assert.throws(()=>trafficRadioReply({batch:{requested:1,completed:0,dt:1/60,simulation_seconds:1/60}}));
   validateLiveRadioArguments(['--radio-traffic-check','--near-traffic-cache=actual.bin']);
   validateLiveRadioArguments(['--radio-check']);
-  for(const flag of ['--test-step-budget-ms=250','--test-step-budget-ms','--fast','--mute'])
+  for(const flag of ['--test-step-budget-ms=250','--test-step-budget-ms','--test-render-hz=60','--test-render-hz','--fast','--mute'])
     assert.throws(()=>validateLiveRadioArguments(['--radio-traffic-check',flag]));
   assert.throws(()=>validateLiveRadioArguments(['--radio-traffic-check','--seed-profile=somewhere']));
   const s={traffic:{requested:true,state:{initialized:true,active:3,fault:null}},audio:{device:true},

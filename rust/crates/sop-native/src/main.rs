@@ -9109,6 +9109,7 @@ impl App {
         pad: Option<(Option<native_gamepad::Raw>, bool)>,
     ) -> serde_json::Value {
         let mut error: Option<String> = None;
+        let explicit_count = count.is_some();
         let count = count.unwrap_or(1);
         if !self.options.scripted {
             error = Some("step requires --scripted".into());
@@ -9119,7 +9120,7 @@ impl App {
         } else if self.options.rapier_r1 && native_physics_main::clock::FixedClock::scripted(dt).is_err() {
             error=Some("R1 scripted steps require exactly1/60s".into());
         } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
-            if count > 1 || self.options.test_render_hz.is_some() || pad.is_some() {
+            if native_scripted_batch::structured(explicit_count,count,self.options.test_render_hz.is_some(),pad.is_some()) {
                 let budget=match native_scripted_batch::budget(self.options.test_step_budget_ms,self.options.scripted,self.options.mute){Ok(v)=>v,Err(error)=>return serde_json::json!({"error":error})};
                 let at = Instant::now();
                 let elapsed_before = self.game.elapsed;
@@ -9566,6 +9567,7 @@ impl App {
             }
             Command::Horn { on } => self.horn_input(on),
             Command::Step { dt, input, count, .. } => {
+                let explicit_count = count.is_some();
                 let count = count.unwrap_or(1);
                 if !self.options.scripted {
                     error = Some("step requires --scripted".into());
@@ -9574,7 +9576,7 @@ impl App {
                 } else if !(1..=120).contains(&count) || (count > 1 && !self.options.mute) {
                     error = Some("batch count must be1..120; multiple steps require --mute".into());
                 } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
-                    if count > 1 || self.options.test_render_hz.is_some() {
+                    if native_scripted_batch::structured(explicit_count,count,self.options.test_render_hz.is_some(),false) {
                         return self.scripted_steps(dt,input,Some(count),event_loop,None);
                     }
                     self.input = input;

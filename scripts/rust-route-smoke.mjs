@@ -35,7 +35,7 @@ import {auditPavement,checkPavement,checkPavementCapture,waitForPavement} from '
 import{auditPavedGround,checkPavedGround,checkPavedGroundCapture,waitForPavedGround}from'./rust-paved-ground-check.mjs';
 import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-check.mjs';
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
-import {checkRadio,checkTrafficRadio,radioSourceStart,trafficRadioFlags,zeroRadioGain,validateLiveRadioArguments,selfTestTrafficRadio,selfTestRadioReceipts} from './rust-smoke-radio.mjs';
+import {checkRadio,checkTrafficRadio,radioSourceStart,trafficRadioFlags,trafficRadioCommand,trafficRadioReply,zeroRadioGain,validateLiveRadioArguments,selfTestTrafficRadio,selfTestRadioReceipts} from './rust-smoke-radio.mjs';
 import {acceptedRenderSamples,checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance,checkManualQuality} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
@@ -482,7 +482,7 @@ async function stop() {
   writeFileSync(join(out, `native-${a.number}.log`), a.log);
   active = null;
 }
-const fixed=fixedStepper({call,validate:valid,fast});
+const fixed=fixedStepper({call:async command=>{const s=await call(radioTrafficCheck?trafficRadioCommand(command):command);return radioTrafficCheck?trafficRadioReply(s):s;},validate:valid,fast});
 const steps=fixed.step;
 const padFixed=padStepper({call,validate:valid});
 function retainedRecoveryOwners(before, after) {
@@ -801,7 +801,6 @@ async function inspectMappedBins(s) {
 
 try {
   let s = await start();
-  if(radioTrafficCheck)assert.equal(s.test_render_hz,60,'actual Native structured single-step protocol not selected');
   if (uiOnly) {
     assert(!s.game.driving && !s.game.paused, 'UI check needs the genuine saved foot state');
     if (firstPersonCheck) {

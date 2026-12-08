@@ -1,5 +1,10 @@
-//! Opt-in silent correctness scheduling; fixed dt/count/readiness stay in Main.
+//! Scripted receipt selection and silent scheduling; dt/count/readiness stay in Main.
 use std::time::Duration;
+// An explicit count1 requests the existing structured receipt without opting
+// into multiple steps, a silent renderer mode, or a larger event-turn budget.
+pub fn structured(explicit_count:bool,count:u16,render_limit:bool,pad:bool)->bool{
+    explicit_count||count>1||render_limit||pad
+}
 pub fn budget(requested:Option<u16>,scripted:bool,mute:bool)->Result<Duration,&'static str>{
     match requested{
         None=>Ok(Duration::from_millis(25)),
@@ -15,6 +20,16 @@ pub fn presentation_settled(started:bool,lifecycle_pending:bool,required_missing
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn explicit_one_receipt_preserves_legacy_and_default_unmuted_budget(){
+        assert!(structured(true,1,false,false));
+        assert!(!structured(false,1,false,false));
+        assert!(structured(true,2,false,false));
+        assert!(structured(false,1,true,false));
+        assert!(structured(false,1,false,true));
+        assert_eq!(budget(None,true,false).unwrap(),Duration::from_millis(25));
+        assert!(budget(Some(25),true,false).is_err());
+    }
     #[test]
     fn presentation_limit_ignores_only_optional_work(){
         // R220: thirteen coarse pages of thirteen wanted and one optional job.
