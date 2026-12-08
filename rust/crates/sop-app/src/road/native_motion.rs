@@ -865,8 +865,16 @@ impl NativeMotion {
                 }
                 v.already_advanced=false;
                 v.held=false;
-                v.active=true;
-                self.active.push(v.vehicle.id());
+                // A genuine sleeping, motionless Scene body is still retained
+                // and gets its current pose/wheels, but is not a Source loose
+                // mover. Parked admission uses the same awake/velocity rule;
+                // enumerating it here would demand dormant neighbours with no
+                // actual mover seed. Solved contacts run before this active
+                // list and remain deliverable even for a sleeping body.
+                v.settled=external.sleeping&&external.linear_velocity==[0.;3]
+                    &&external.angular_velocity==[0.;3];
+                v.active = !v.settled;
+                if v.active{self.active.push(v.vehicle.id());}
                 v.transform=Some(presentation::car_transform(&v.vehicle.car,&v.vehicle.support,ground)
                     .map_err(|_|Error::MissingBody)?);
                 continue;
@@ -1140,6 +1148,7 @@ impl NativeMotion {
                     continue;
                 };
                 if self.dormant_body(game,traffic,circle.body)? {
+                    tracing::error!(source=?Key::City(actor),other=?circle.body,stamp=?self.last_external,phase="standing","actual dormant parked contact lacks promotion");
                     return Err(Error::DormantContact);
                 }
                 let mut existing = None;
@@ -1377,7 +1386,10 @@ impl NativeMotion {
         if external.is_none()&&!body_contact::touching(ca, &cb) {
             return Ok(());
         }
-        if dormant { return Err(Error::DormantContact); }
+        if dormant {
+            tracing::error!(source=?a,other=?b,stamp=?self.last_external,phase="cars","actual dormant parked contact lacks promotion");
+            return Err(Error::DormantContact);
+        }
         let ar_ready = native_car::ready(ac, ground, 0.05);
         let br_ready = native_car::ready(bc, ground, 0.05);
         let kinematic_a = abody.held;

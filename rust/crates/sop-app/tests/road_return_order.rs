@@ -124,3 +124,53 @@ fn actual_reset_source_life_retires_only_its_live_picture_before_scatter_hold(){
   let transfer=motion.take_for_control(new_id).unwrap();assert!(motion.loose_picture_retirement(new_id,&ids).is_err());motion.return_cancelled_entry(transfer).unwrap();motion.loose_picture_retirement(new_id,&ids).unwrap().check(std::iter::empty()).unwrap();assert!(ids.is_live(other_id)&&ids.is_live(new_id));assert_eq!(motion.loose().iter().map(|v|v.vehicle().id()).collect::<Vec<_>>(),vec![other_id,new_id]);
  }
 }
+
+#[test]
+fn actual_sleeping_parked_readback_is_not_a_legacy_mover_but_contacts_still_run_first(){
+ use sop_app::road_motion::{Error,TrafficAccess,StandingTrafficAccess,Candidates,StandingCircles,Body,CarContact,ExternalResponse,PairPhase};
+ use sop_core::{city_identity::CityActorId,driving::{ExternalMotion,body_contact},traffic::ParkedCar};
+ struct ParkedQuery{car:ParkedCar}
+ impl TrafficAccess for ParkedQuery{
+  fn candidates(&self,_:[f64;2],_:f64,out:&mut Candidates)->Result<(),Error>{out.push(Key::City(self.car.id()))}
+  fn resting_body(&self,id:CityActorId)->Result<Option<Body<'_>>,Error>{Ok((id==self.car.id()).then(||Body{car:self.car.car(),support:self.car.support(),held:false,transform:Some(sop_core::presentation::car_transform(self.car.car(),self.car.support(),&Flat).unwrap())}))}
+  fn vehicle(&self,_:CityActorId)->Option<&CityVehicle>{None}
+  fn vehicle_mut(&mut self,_:CityActorId)->Option<&mut CityVehicle>{None}
+  fn take_for_shunt(&mut self,_:CityActorId)->Option<CityVehicle>{None}
+ }
+ impl StandingTrafficAccess for ParkedQuery{
+  fn traffic_actors(&self,_:&mut Candidates)->Result<(),Error>{Ok(())}
+  fn resting_circles(&self,_:[f64;2],_:f64,_:&mut StandingCircles)->Result<(),Error>{Ok(())}
+ }
+ // Genuine captured Source profiles/XY/headings from R198 Scene2step853,
+ // candidate1076/1077. The flat support isolates the actual mover/contact seam;
+ // the frozen failure did not identify its thrown pair, so this is not that claim.
+ for (sleeping,linear,angular,expect_active) in [(true,[0.;3],[0.;3],false),(false,[0.;3],[0.;3],true),(true,[1e-8,0.,0.],[0.;3],true),(true,[0.;3],[0.,1e-8,0.],true)]{
+  let graph=DriveGraph::default();let ids=CityIds::new_with_parked_pool(graph.budget(),8,1,2).unwrap();let pool=ids.parked_pool().unwrap();let mut room=pool.reserve_capacity(2).unwrap();
+  let make=|class,name,point:[f64;2],heading,room:&mut _|ParkedCar::from_prepared(&pool,room,Car::from_profile(vehicle::profile(class,Some(name)).unwrap(),point[0],point[1],heading).unwrap(),Support::default(),"#123456").unwrap();
+  let mut a=make(FourWheelClass::Sedan,"Schade|Regia|2.0 T",[-4192.136836468716,2240.7588303204534],-0.062318787974713574,&mut room);a.publish_source_loose().unwrap();let id=a.id();
+  let b=make(FourWheelClass::Hatch,"Hanbit|Dalia|1.4",[-4189.955582437952,2238.828299085592],-0.05717939982919919,&mut room);let other=b.id();let before_b=serde_json::to_value(b.car()).unwrap();
+  assert!(body_contact::touching(&a.car().collision_circles().unwrap(),&b.car().collision_circles().unwrap()),"actual captured Source circle overlap");
+  // Cancelling a prepaid promotion leaves the original logical lease intact.
+  let credit=graph.budget().usage().bytes;let cancelled=b.prepare_activation(graph.budget()).unwrap();drop(cancelled);assert_eq!(graph.budget().usage().bytes,credit);assert!(pool.is_live(other));
+  let mut motion=NativeMotion::with_graph(Default::default(),graph.budget()).unwrap();let proof=a.prepare_activation(graph.budget()).unwrap();motion.insert_source_parked(2,a.activate(proof).ok().unwrap(),&pool,&Flat).unwrap();
+  let external=ExternalMotion{wheel_count:4,owner:2,sequence:853,linear_velocity:linear,angular_velocity:angular,wheel_rotation:[1.,2.,3.,4.],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping};
+  let car=&mut motion.vehicle_mut(id).unwrap().car;car.external_motion=Some(external);car.vx=linear[0];car.vy=-linear[2];car.w=angular[1];let before_a=serde_json::to_value(&*car).unwrap();let ordinal=pool.source_loose_scope().unwrap().position(car.source_loose()).unwrap();
+  let mut game=Game::default();game.reset();game.car.external_motion=Some(external);game.car_support.track(&Flat,game.car.x,game.car.y);let before_game=serde_json::to_value(&game.car).unwrap();let mut query=ParkedQuery{car:b};
+  let hit=CarContact{source:Key::Foreground,other:Key::City(id),contact:body_contact::Contact{hit:0.5,point:[0.,0.],normal:[1.,0.],impulse:false},impulse:[0.;2],response:ExternalResponse::AlreadySolved,incoming_velocity:[0.;2],other_velocity:[0.;2]};
+  motion.queue_car_contacts_iter(2,853,std::iter::once(Some(hit))).unwrap();motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+  assert_eq!(motion.loose()[0].active_this_step(),expect_active);assert_eq!(motion.loose()[0].settled(),!expect_active);assert_eq!(motion.counters().moved,0);
+  let mut phases=Vec::new();let outcome=motion.collide_owned_without_cycles_with_contacts(&mut game,&mut query,&Flat,&mut|_,_,_,notice|{phases.push(notice.phase);Ok(())});
+  assert_eq!(phases,vec![PairPhase::Preflight,PairPhase::Resolved],"actual solved-contact callbacks precede ordinary mover enumeration even while asleep");
+  assert_eq!(motion.events().len(),1);assert_eq!(motion.events()[0].a,Key::Foreground);assert_eq!(motion.events()[0].b,Key::City(id));
+  if expect_active{assert_eq!(outcome,Err(Error::DormantContact),"awake/nonzero owner still requires real dormant promotion");}else{outcome.unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut query,&Flat).unwrap();assert!(!motion.frame_pending());assert!(motion.fatal().is_none());}
+  assert_eq!(serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap(),before_a,"no second solver or altered wheel/velocity receipt");assert_eq!(serde_json::to_value(query.car.car()).unwrap(),before_b);assert_eq!(serde_json::to_value(&game.car).unwrap(),before_game);assert!(pool.is_live(id)&&pool.is_live(other));assert_eq!(pool.source_loose_scope().unwrap().position(motion.vehicle(id).unwrap().car.source_loose()).unwrap(),ordinal);
+  if !expect_active{
+   // The SAME retained sleeping owner wakes on its next actual Scene receipt.
+   // It must rejoin the ordinary admission requirement, never inherit an
+   // inactive exemption from last frame or acquire a second mutable authority.
+   let awake=ExternalMotion{sequence:854,sleeping:false,..external};motion.vehicle_mut(id).unwrap().car.external_motion=Some(awake);game.car.external_motion=Some(awake);
+   motion.queue_car_contacts_iter(2,854,std::iter::empty()).unwrap();motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();assert!(motion.loose()[0].active_this_step());assert!(!motion.loose()[0].settled());
+   assert_eq!(motion.collide_owned_without_cycles(&mut game,&mut query,&Flat),Err(Error::DormantContact));assert!(motion.events().is_empty());assert_eq!(serde_json::to_value(query.car.car()).unwrap(),before_b);assert!(pool.is_live(id)&&pool.is_live(other));
+  }
+ }
+}\n
