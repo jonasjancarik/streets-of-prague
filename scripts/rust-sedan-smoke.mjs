@@ -99,6 +99,30 @@ export function validateSeated(s,vehicle='sedan',sourceName=SOURCE_NAMES[vehicle
   for(const a of [...(s.traffic?.poses??[]),...(s.motion?.poses??[])])assert.notEqual(key(a.id),key(p.id),'controlled ID also published as AI/loose body');
   return p;
 }
+export function validateSeatedCapture(s,vehicle,view,sourceName=SOURCE_NAMES[vehicle]){
+  const p=validateSeated(s,vehicle,sourceName),v=p.presentation,d=s.capture_draw;
+  if(vehicle==='hatch'&&s.source_hatch){
+    // Restored Source Hatch uses the paid ReadyHatch.secondary binding. Its
+    // renderer ID exists ONLY after that exact secondary pose is ready; the
+    // primary hatch_pose belongs to Original and is not this body's picture.
+    assert.equal(s.game.view,view,'Source Hatch capture used another actual camera view');
+    const h=s.source_hatch,proof=validateOwnedCarR2(s,'hatch'),owned=s.physics.r2.owned_four_wheel;
+    assert(proof&&key(proof.id)===key(p.id)&&s.physics.scene.epoch===s.physics.epoch,'Source Hatch physical epoch/full ID absent');
+    assert(h.binding_ready&&h.id&&key(h.id)===key(p.id),'Source Hatch actual secondary binding/full ID absent');
+    if(Object.hasOwn(h,'picture_id'))assert(h.picture_id&&key(h.picture_id)===key(p.id),'Source Hatch renderer picture differs from its lease');
+    assert(s.hatch_active&&s.hatch_pose_ready,'actual formed Hatch/Original resources unavailable');
+    assert(!v?.packet_ready&&v?.id===null&&v?.role===null,'Source Hatch also has a generic controlled picture owner');
+    assert.equal(s.capture_samples,4);assert(d?.actor_draws>=(view==='eye'?1:2)&&d.triangles>0,'actual formed Source actor draw report missing');
+    assert(owned.readback.model.flat().every(Number.isFinite));
+    const c=s.cockpit;assert(c&&!c.refusal&&!c.render.original_hatch,'Source Hatch selected another cabin owner');
+    if(view==='eye')assert(c.profile==='NativeCockpit'&&key(c.render.city)===key(p.id)&&c.render.self_hidden&&c.hide_self&&c.hide_own_glazing,'Source Hatch eye view lacks its exact cabin mask');
+    else assert(c.render.city===null&&!c.render.self_hidden,'Source Hatch cabin mask survived an exterior view');
+    return{renderer:'ReadyHatch.secondary',id:p.id,epoch:proof.epoch,sequence:proof.sequence,view,aggregate_actor_draws:d.actor_draws,triangles:d.triangles,scope:'actual same-ID ready secondary binding and physical pose; Source NativeDetailed submits its opaque/glazing passes, aggregate draw report and PNG retained for visibility review'};
+  }
+  assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');
+  if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[NEAR_CLASS[vehicle]]>0,'actual source close vehicle cohort absent');}
+  return{renderer:'controlled_near_city',id:p.id,epoch:v.epoch,view};
+}
 // Aggregate family observations, never a per-ID GPU visibility proof.
 export function validateFormedCapture(s,vehicle,view){
   assert(['sedan','coupe'].includes(vehicle),'no formed observer for this family');
@@ -322,7 +346,7 @@ async function main(){
   async function shot(label,view,{seated=true,aim,preserveView=false}={}){
     if(!preserveView){await call({op:'view',view});await call({op:'orbit',yaw:aim?.yaw??0,pitch:aim?.pitch??0});}else assert(!aim,'dialog capture must preserve current actual view');let s=await step({},24);
     const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=districtCheck?readCaptureStatus(join(out,`${label}.json`)):JSON.parse(read(join(out,`${label}.json`),4*1024*1024));valid(status);assert.deepEqual(m.game,status.game);const owner=p=>{const{presentation,...owned}=p;return owned;};assert.deepEqual(owner(m.player_vehicle),owner(status.player_vehicle));s={...status,...m};
-    assert.equal(s.capture_samples,4);const d=s.capture_draw;assert(d&&s.near_traffic.ready,'actual source body display unavailable');
+    assert.equal(s.capture_samples,4);const d=s.capture_draw;assert(d&&s.near_traffic.ready,'actual source body display unavailable');let association=null;
 
     if(cockpitCheck){
       const active=seated&&view==='eye',c=s.cockpit;
@@ -334,9 +358,9 @@ async function main(){
     }
     if(formedCheck)validateFormedCapture(s,vehicle,view);
     if(heavyRoad(vehicle)){heavyCapture(s,vehicle,view,seated);if(seated)validateSeated(s,vehicle,sourceName);}
-    else if(seated){const p=validateSeated(s,vehicle,sourceName),v=p.presentation;assert(v?.packet_ready&&key(v.id)===key(p.id)&&v.role==='seated','actual controlled packet association absent');if(view==='overhead'){assert.equal(v.near,false);assert(d.city_car_instances>0);}else{assert(v.near&&d.near_city_car_instances>0&&s.near_traffic.render.class_counts[NEAR_CLASS[vehicle]]>0,'actual source close vehicle cohort absent');}}
+    else if(seated)association=validateSeatedCapture(s,vehicle,view,sourceName);
     else {assert(!s.game.driving&&!s.player_vehicle.controlled);assert(view==='eye'||(formedCheck&&vehicle==='coupe'),'extra foot views are scoped to formed Coupe review');if(view==='eye'){const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}}
-    assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',player_vehicle:s.player_vehicle,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,camera:s.camera,walker:seated?undefined:s.game.walker,expected_registration:plateGeometry?(seated?s.player_vehicle.presentation.registration:registrationExpected):undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined,draw:d});mark(label,s);return s;
+    assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,packet_association:association,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',player_vehicle:s.player_vehicle,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,camera:s.camera,walker:seated?undefined:s.game.walker,expected_registration:plateGeometry?(seated?s.player_vehicle.presentation.registration:registrationExpected):undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined,draw:d});mark(label,s);return s;
   }
   function cabin(s,id){return s.player_vehicle?.loose_cabins?.find(c=>key(c.id)===id);}
   async function waitFoot(id,label){let s=last;for(let n=0;n<360&&(s.game.driving||s.player_vehicle.id);n+=6)s=await step({},6);valid(s);assert(!s.game.driving&&!s.game.boarding.play&&!s.player_vehicle.id,'actual timed exit did not return body');assert.equal(s.game.car.class,'hatch');assert.equal(s.player_vehicle.key,s.pause_menu.scene_epoch*2**32+2);assert.equal(s.player_vehicle.restored_station_for_active_body,null,'original Hatch inherited the other body station');const c=cabin(s,id);assert(c?.empty&&c.car?.class===vehicle,'same genuinely empty leased four-wheel body missing');mark(label,s);return s;}
