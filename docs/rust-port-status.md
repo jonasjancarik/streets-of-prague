@@ -1,5 +1,42 @@
 # Rust engine port: remaining-stage ledger
 
+## R204 manual quality accepted; real Native streaming blocker isolated
+
+Same frozen9e96c76f passes the complete F11 sequence264.765s after observer-only
+baba76ed0. All five manual tiers, opaque Custom, genuine cold High→Auto and
+restoration to High pass. All15 Eye/top/Auto/restored captures were reviewed;
+accepted Source AA/HDR/current target credit match. Body, clock126837.8 and RNG
+remain unchanged while paused; clean exit/no GPU faults. Manual Ultra uses real
+sun4096/lamp2048/soft; restored High uses2048/2048/nonsoft. This qualifies paused
+manual publication/restoration and ordinary Auto selection on RTX5060Ti/Vulkan,
+not live unpaused Auto/FPS, every effect, recovery stress or other platforms.
+Receipt: docs/evidence/rust-rapier-r2-smoke/1796705332950-31260/result.json.
+
+District observer-only3c52ac6ea+b230a5c05 preserves genuine E t0 identity, permits
+one normal preparation step only for the exact support hold, and fixes the nested
+owned model readback. The next573.979s attempt passes preconditions and starts
+the outward leg, then times out on actual_legacy_consumer_swept_support at
+Scene2step2869. Authentic actor32:g1 needs CPU-only54_61/54_62; visible GPU union
+is ready,385875968B worker is paid and CPU headroom exceeds1GB. This is a demand/
+completion-liveness incident, not evidence for a cap increase. Owner audits the
+single consumer-support slot and current ticket/worker joins before a fix; no
+full long replay is needed to diagnose it. Failed receipt is preserved.
+
+## R205 browser support-upload batch
+
+Integratedc9b2f3635 keeps complete resident GPU buffers prepaid while ordered
+geometry/facade writes use at most the existing1MiB Queue window. Typed cursors
+and final complete-byte/real-ACK checks prevent partial publication. Native whole
+upload wrappers remain. Required Page-ticket/epoch/map/same-Cache reclaim reuses
+the existing all-or-nothing duplicate-donor protocol before worker lending; old
+World storage dies before its refund and needed50_60 donor stays. Actual52_59
+prefix/donor and Ujezd lifecycle cases pass11.36/10.83s; Native33.492/Wasm11.574s
+strict checks pass. All six persistent GPU pages would still exceed512MiB by
+3405730B; CPU IR can resume before later GPU completion and may change pins, so
+the actual ride must settle this risk. No cap, content or demand-split change.
+Build the browser package now; next Native production waits for its real demand-
+liveness repair and reuses the already-passing affected Native declarations.
+
 ## R204 corrective Native candidate
 
 Integrated5d0199300 fixes both actual Hatch-derived material adapters: wear and
