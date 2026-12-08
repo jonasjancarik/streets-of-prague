@@ -302,7 +302,7 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
         let budget = sop_world::tile_job::physics_budget::WorkerBudget::Generated;
         assert_eq!(
             state
-                .preparation_after_staged_upgrade(view, next, &cooked, budget, &backing,None)
+                .preparation_after_staged_upgrade(view, next, &cooked, budget, &backing,None,None)
                 .unwrap(),
             0
         );

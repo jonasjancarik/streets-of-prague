@@ -217,13 +217,13 @@ impl Scene {
         }
         let limits = Limits {
             colliders: STATIC_COLLIDERS,
-            shape_bytes: self.limits.shape_bytes.min(self.memory_profile.shape_limit()),
+            shape_bytes: self.limits.shape_bytes.min(self.memory_profile.shape_limit()+self.supplementary_shape_bytes()),
             ..self.limits
         };
         let status = self.status();
         if status
             .shape_reservation_bytes
-            .checked_add(SHAPE_CAPACITY_BYTES)
+            .checked_add(if self.memory_profile==SceneMemoryProfile::NativeFullCityCache49&&self.r2_budget{0}else{SHAPE_CAPACITY_BYTES})
             .is_none_or(|n| n > limits.shape_bytes)
             || status
                 .owned_bytes

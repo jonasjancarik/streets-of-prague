@@ -775,3 +775,78 @@ fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
     cache.reconcile([]).unwrap();if cache.resident(ticket.tile).is_some(){assert!(cache.retire_optional_for_replacement(ticket));}
     drop(worker);drop(scene_credit);assert_eq!(cache.cpu_headroom(),baseline);
 }
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
+    use sop_world::{AssetSource,tile_job::TileBytes,ground_work::Profile,streaming::{Budget,Cache,Demand}};
+    use std::{future::Future,path::PathBuf,task::{Context,Poll,Waker}};
+    struct Files(PathBuf);
+    impl AssetSource for Files{
+        async fn read(&self,p:&str)->anyhow::Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->anyhow::Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,_=>panic!("immediate actual Source")}}
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(public.join("data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let ids=[TileId(52,61),TileId(52,60),TileId(51,61),TileId(51,58),TileId(51,60),TileId(51,59),TileId(52,59),TileId(52,58),TileId(53,59),TileId(53,58),TileId(50,59),TileId(52,57)];
+    let mut cache=Cache::new(Budget{tiles:49,jobs:1,cpu_bytes:2*1024*1024*1024,gpu_bytes:1024*1024*1024}).unwrap();let baseline=cache.cpu_headroom();
+    cache.reconcile(ids.into_iter().enumerate().map(|(i,tile)|Demand{tile,required:false,cpu_required:true,gpu_requested:false,priority:i as u64})).unwrap();
+    let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let mut scene=Scene::new_with_memory_profile(2,index.clone(),assets,Limits{chunks:49,props:NATIVE_R2_PROP_CAPACITY,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();
+    let scene_credit=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
+    scene.configure_r2_budget().unwrap();
+    let mut worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes()).unwrap();let mut published=Vec::new();let mut sum=0;let mut funded=0;
+    for id in ids{
+        let old=cache.requests().into_iter().find(|t|t.tile==id).unwrap();
+        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_ground_work(Profile::NativeFullCityCache49);ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+        let prior=bytes.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let prior_bytes=prior.cpu_budget_bytes;assert!(cache.finish(old,Ok((prior,prior_bytes))));
+        drop(worker);worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes()).unwrap();
+        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_ground_work(Profile::NativeFullCityCache49);ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+        let tile=bytes.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let source=tile.physics.as_ref().unwrap().as_ref().unwrap().clone();let limits=CookLimits::for_source(&source);
+        assert!(matches!(Cooked::prepare(&source,limits,||true),Err(CookError::Cancelled)));
+        let mut cooked=Cooked::prepare(&source,limits,||false).unwrap();sum+=cooked.shape_bytes;eprintln!("district real {id:?}: {:?}; accumulated shapes={sum}",cooked.stats());
+        let key=cache.begin_replacement(old,0).unwrap();let next=key.next();
+        let mut token=cache.prepare_reserved_replacement(&key,tile.cpu_budget_bytes,0,&mut worker).unwrap();let (view,backing)=token.staging();
+        let need=scene.staged_shape_supplement(2,next,&cooked,&backing).unwrap();
+        if need>0{
+            funded+=1;assert!(matches!(scene.can_install_staged(2,next,&cooked,&backing),Err(Error::Limit)));
+            let short=view.reserve_temporary_cpu(need-1).unwrap();assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,Some(&short)),Err(Error::Limit)));drop(short);
+            let foreign=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:need,gpu_bytes:1}).unwrap();let wrong=foreign.reserve_temporary_cpu(need).unwrap();assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,Some(&wrong)),Err(Error::ForeignSource)));drop(wrong);
+            let too_much=view.reserve_temporary_cpu(NATIVE_R2_FUNDED_SHAPE_BYTES-scene.limits.shape_bytes+1).unwrap();assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,Some(&too_much)),Err(Error::Limit)));drop(too_much);
+        }
+        let credit=if need==0{None}else{Some(view.reserve_temporary_cpu(need).unwrap())};
+        assert!(matches!(scene.can_install_staged_funded(3,next,&cooked,&backing,credit.as_ref()),Err(Error::Epoch)));
+        let credit=if need>0{
+            let before=view.cpu_headroom()+need;let old_limit=scene.status().shape_limit_bytes;
+            drop(scene.prepare_install_staged_funded(2,next,cooked,backing,credit).unwrap());
+            assert_eq!(scene.status().shape_limit_bytes,old_limit,"cancelled publication cannot change current limit");
+            cooked=Cooked::prepare(&source,limits,||false).unwrap();
+            let (view,_)=token.staging();assert_eq!(view.cpu_headroom(),before,"cancelled candidate refunds only its own supplement");
+            Some(view.reserve_temporary_cpu(need).unwrap())
+        }else{credit};
+        let (_,backing)=token.staging();
+        scene.prepare_install_staged_funded(2,next,cooked,backing,credit).unwrap().publish();token.publish(tile);published.push(next);
+        assert_eq!(scene.status().shape_limit_bytes,NATIVE_R2_SHAPE_BYTES+scene.supplementary_shape_bytes());assert!(scene.status().shape_reservation_bytes<=scene.status().shape_limit_bytes);
+    }
+    assert!(funded>0,"actual12-page Source union must exercise supplementary ownership");assert_eq!(scene.status().chunks,12);assert!(scene.supplementary_shape_bytes()>0);eprintln!("district complete real12 shape={} supplementary={} retainedcpu={}",scene.status().shape_reservation_bytes,scene.supplementary_shape_bytes(),baseline-cache.cpu_headroom());
+    // Real same-tile replacement keeps OLD colliders alive while the candidate
+    // is paid by staging. Only the exact final retained invoice is supplementary.
+    let old=*published.last().unwrap();let mut bytes=ready(TileBytes::fetch(&files,&index,old.tile)).unwrap().with_ground_work(Profile::NativeFullCityCache49);ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
+    let tile=bytes.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let source=tile.physics.as_ref().unwrap().as_ref().unwrap();let cooked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();
+    drop(worker);worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes()).unwrap();let key=cache.begin_replacement(old,0).unwrap();let next=key.next();scene.expect(2,next).unwrap();
+    assert!(matches!(scene.can_install(2,next,&cooked),Err(Error::Limit)),"unbacked old+candidate physical overlap still refuses");
+    let old_handles=scene.chunks.iter().find(|c|c.ticket==old).unwrap().colliders.clone();let shapes=scene.status().shape_reservation_bytes;let supplement=scene.supplementary_shape_bytes();
+    let mut token=cache.prepare_reserved_replacement(&key,tile.cpu_budget_bytes,0,&mut worker).unwrap();let (_,backing)=token.staging();assert_eq!(scene.staged_shape_supplement(2,next,&cooked,&backing).unwrap(),0);
+    assert!(old_handles.iter().all(|h|scene.backend.world.colliders.contains(*h)));assert_eq!(scene.status().shape_reservation_bytes,shapes);
+    scene.prepare_install_staged_funded(2,next,cooked,backing,None).unwrap().publish();token.publish(tile);*published.last_mut().unwrap()=next;
+    assert_eq!(scene.supplementary_shape_bytes(),supplement);assert!(old_handles.iter().all(|h|!scene.backend.world.colliders.contains(*h)),"old colliders genuinely removed at publication");
+    let before=cache.cpu_headroom();let old_supplement=scene.supplementary_shape_bytes();
+    let reset_credit=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
+    let reset_scene=Scene::new_with_memory_profile(3,index,scene.assets.clone(),Limits{chunks:49,props:NATIVE_R2_PROP_CAPACITY,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();
+    assert_eq!(scene.supplementary_shape_bytes(),old_supplement,"new epoch must not refund old live colliders");assert_eq!(reset_scene.supplementary_shape_bytes(),0);drop(reset_scene);drop(reset_credit);assert_eq!(cache.cpu_headroom(),before);
+    for ticket in published{scene.retire(2,ticket).unwrap();}assert_eq!(scene.supplementary_shape_bytes(),0);assert_eq!(scene.status().shape_limit_bytes,NATIVE_R2_SHAPE_BYTES);
+    drop(scene);drop(worker);drop(scene_credit);cache.reconcile([]).unwrap();let tickets=cache.residents().map(|r|r.ticket).collect::<Vec<_>>();for t in tickets{assert!(cache.retire_optional_for_replacement(t));}assert_eq!(cache.cpu_headroom(),baseline);
+}

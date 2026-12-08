@@ -80,6 +80,12 @@ pub(super) fn cook(
         anyhow::bail!("actual Source capture requires compiled Rapier")
     }
 }
+pub(super) fn shape_supplement(p:&Physics,next:Ticket,cooked:Option<&Cooked>,
+    backing:&sop_world::streaming::ReplacementBacking<'_,PreparedTile>,continuation:Option<(u64,u64)>)->Result<usize>{
+    #[cfg(feature="rapier-physics")]
+    if let Some(cooked)=cooked{return p.staged_shape_supplement(next,cooked,backing,continuation);}
+    let _=(p,next,cooked,backing,continuation);Ok(0)
+}
 pub(super) fn check(
     p: &Physics,
     epoch: u64,
@@ -87,16 +93,17 @@ pub(super) fn check(
     cooked: Option<&Cooked>,
     backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
     continuation:Option<(u64,u64)>,
+    shape_credit:Option<&TemporaryCpu>,
 ) -> Result<()> {
     #[cfg(feature = "rapier-physics")]
     if let Some(cooked) = cooked {
-        return p.check_staged_upgrade(epoch, next, cooked, backing,continuation);
+        return p.check_staged_upgrade(epoch, next, cooked, backing,continuation,shape_credit);
     }
     #[cfg(not(feature = "rapier-physics"))]
     if let Some(never) = cooked {
         match *never {}
     }
-    let _ = (p, epoch, next, backing,continuation);
+    let _ = (p, epoch, next, backing,continuation,shape_credit);
     Ok(())
 }
 #[cfg(feature = "rapier-physics")]
@@ -121,18 +128,19 @@ pub(super) fn install<'a>(
     cooked: Option<Cooked>,
     backing: sop_world::streaming::ReplacementBacking<'a, PreparedTile>,
     continuation:Option<(u64,u64)>,
+    shape_credit:Option<TemporaryCpu>,
 ) -> Result<Option<Install<'a>>> {
     #[cfg(feature = "rapier-physics")]
     if let Some(cooked) = cooked {
         return p
-            .prepare_staged_upgrade(epoch, next, cooked, backing,continuation)
+            .prepare_staged_upgrade(epoch, next, cooked, backing,continuation,shape_credit)
             .map(|p| Some(Install(p)));
     }
     #[cfg(not(feature = "rapier-physics"))]
     if let Some(never) = cooked {
         match never {}
     }
-    let _ = (p, epoch, next, backing,continuation);
+    let _ = (p, epoch, next, backing,continuation,shape_credit);
     Ok(None)
 }
 
@@ -145,15 +153,16 @@ pub(super) fn preparation_after_upgrade(
     budget: sop_world::tile_job::physics_budget::WorkerBudget,
     backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
     continuation:Option<(u64,u64)>,
+    shape_credit:Option<&TemporaryCpu>,
 ) -> Result<usize> {
     #[cfg(feature = "rapier-physics")]
     if let Some(cooked) = cooked {
-        return p.preparation_after_staged_upgrade(cache, next, cooked, budget, backing,continuation);
+        return p.preparation_after_staged_upgrade(cache, next, cooked, budget, backing,continuation,shape_credit);
     }
     #[cfg(not(feature = "rapier-physics"))]
     if let Some(never) = cooked {
         match *never {}
     }
-    let _ = (p, cache, next, budget, backing,continuation);
+    let _ = (p, cache, next, budget, backing,continuation,shape_credit);
     Ok(0)
 }

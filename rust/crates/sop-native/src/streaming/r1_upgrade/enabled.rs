@@ -66,6 +66,7 @@ fn required_cpu_packet(cache:&Cache<PreparedTile>,protected:impl Fn(Ticket)->boo
 struct Candidate {
     tile: PreparedTile,
     cooked: Option<Cooked>,
+    shape_credit:Option<TemporaryCpu>,
     _permit: TemporaryCpu,
     gpu_bytes: usize,
     _map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
@@ -463,6 +464,17 @@ impl Streaming {
                     &mut candidate._permit,
                 )?;
                 let (cache, backing) = token.staging();
+                let needed=physics::shape_supplement(physics,next,candidate.cooked.as_ref(),&backing,continuation)?;
+                let paid=candidate.shape_credit.as_ref().map_or(0,|p|p.bytes());
+                if paid>needed{candidate.shape_credit.as_mut().unwrap().shrink_to(needed)?;}
+                if paid<needed{
+                    // Only take() of the real unshared idle owner can release credit.
+                    // A lent worker/ACK remains fully charged and is untouched.
+                    let extra=cache.reserve_temporary_cpu(needed-paid).or_else(||{drop(self.worker_pool.take());cache.reserve_temporary_cpu(needed-paid)});
+                    let Some(mut extra)=extra else{self.upgrades.wait=Some("required Source retained shape credit");return Ok(true);};
+                    if let Some(current)=candidate.shape_credit.as_mut(){let bytes=extra.bytes();extra.move_bytes_to(current,bytes)?;}
+                    else{candidate.shape_credit=Some(extra);}
+                }
                 physics::preparation_after_upgrade(
                     physics,
                     cache,
@@ -471,6 +483,7 @@ impl Streaming {
                     budget,
                     &backing,
                     continuation,
+                    candidate.shape_credit.as_ref(),
                 )?
             };
             if !self.cache.replacement_leaves_temporary_room(
@@ -605,6 +618,7 @@ impl Streaming {
                     candidate.cooked.as_ref(),
                     &backing,
                     continuation,
+                    candidate.shape_credit.as_ref(),
                 )?;
             }
             // Exact OLD owner, before releasing/replacing its base accounting.
@@ -647,6 +661,7 @@ impl Streaming {
                 candidate.cooked.take(),
                 backing,
                 continuation,
+                candidate.shape_credit.take(),
             )?;
             // All three tokens are exclusive and infallible. No event/tick/
             // present can observe their internal order at this frame boundary.
@@ -946,6 +961,7 @@ impl Streaming {
                 self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
                     tile,
                     cooked,
+                    shape_credit:None,
                     _permit: permit,
                     gpu_bytes,
                     _map_scope:done.map_scope,

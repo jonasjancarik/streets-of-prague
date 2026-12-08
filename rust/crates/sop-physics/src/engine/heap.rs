@@ -104,6 +104,7 @@ impl Scene {
             shelter_events: Default::default(),
             steps: 0,
             fault: false,
+            shape_credit:None,
         }
         // SAFETY: the exhaustive pattern and guards above establish every
         // actual field exactly once. Guards were disarmed only after the last

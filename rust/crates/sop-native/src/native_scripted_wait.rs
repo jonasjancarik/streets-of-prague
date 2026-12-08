@@ -71,7 +71,7 @@ pub fn validation(value: &mut Value) -> Value {
             "memory_profile",
             "shape_reservation_limit_bytes",
             "aggregate_owner_record_reservation_bytes",
-            "reservation_bytes",
+            "reservation_bytes", "supplementary_shape_credit_bytes",
             "ready",
             "r2_ready",
         ],
@@ -214,7 +214,7 @@ pub fn owned_drive_validation(value: &mut Value) -> Value {
         "error", "scene", "io", "epoch", "held_source_prefix", "r2_unsupported_trunk",
         "r2_consumer_wait", "r2", "r2_external_people", "compiled", "requested", "r2_requested",
         "owner_record_reservation_bytes", "memory_profile", "shape_reservation_limit_bytes",
-        "aggregate_owner_record_reservation_bytes", "reservation_bytes", "ready", "r2_ready",
+        "aggregate_owner_record_reservation_bytes", "reservation_bytes", "supplementary_shape_credit_bytes", "ready", "r2_ready",
     ]);
     keep_at(&mut result, "/physics/io", &["upgrade", "cpu_admission", "cache_cpu_bytes_including_temporary"]);
     keep_at(&mut result, "/physics/io/upgrade", &["error"]);
@@ -281,10 +281,11 @@ mod tests {
         let bike=json!({"slot":0,"generation":1});
         value["motion"]["cycle_poses"]=json!([{"id":bike,"kind":"bike"}]);
         value["physics"]["r2"]["ridden_bikes"]=json!([{"id":bike,"readback":{"owner":2,"sequence":100},"state":{"kind":"bike","spec":{"length":2.3,"width":0.8}}}]);
+        value["physics"]["supplementary_shape_credit_bytes"]=json!(8521592);
         assert_eq!(owned_drive_reply(value.clone(),false),value);
         let projected=owned_drive_reply(value.clone(),true);
         assert_eq!(projected["brief_owned_drive"],true);
-        for path in ["/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/ridden_bikes","/physics/r2/contacts","/motion/poses","/motion/cycle_poses","/traffic/state/retired_source_ids"]{assert_eq!(projected.pointer(path),value.pointer(path));}
+        for path in ["/physics/supplementary_shape_credit_bytes","/game","/player_vehicle","/physics/scene","/physics/r2/owned_four_wheel","/physics/r2/nearby_four_wheel","/physics/r2/ridden_bikes","/physics/r2/contacts","/motion/poses","/motion/cycle_poses","/traffic/state/retired_source_ids"]{assert_eq!(projected.pointer(path),value.pointer(path));}
         assert!(projected.get("not_a_drive_consumer").is_none());
         assert_eq!(reply(projected.clone(),true),projected,"positive and waiting requests keep separate scopes");
         for (path,bad) in [
