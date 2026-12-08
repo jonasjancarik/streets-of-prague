@@ -4,9 +4,11 @@
  cut(input.world);let f=facade_at(input.facade);let b=bays(input.facade,f);
  let dx=dpdxCoarse(f);let dy=-dpdyCoarse(f);let dwx=dpdxCoarse(input.world);let dwy=-dpdyCoarse(input.world);
  let width=length(abs(dx.xy)+abs(dy.xy));
- // Never enter module_at with zero bays. Row masks and mapped frontages are
- // real producer exclusions, including bare plaster above a gable's last row.
- let modules=b>.5&&!(input.detail.w<0.&&f.y<storey(f).x);
+ // The Source base wall keeps its atlas while an optional close facade is
+ // absent/preparing, including mapped shop fronts. Only genuine zero-bay
+ // party walls and producer row masks stay bare; accepted close masks replace
+ // these base triangles after their complete paid packet publishes.
+ let modules=b>.5;
  var diffuse=input.color.rgb*(.77+.06*vnoise(f.xy*vec2(.9,.6)));
  if(modules){diffuse=module_at(input,f,b,dx,dy);}
  diffuse=grime(diffuse,f,width)*mix(1.,.84,frame.parameters.x);
