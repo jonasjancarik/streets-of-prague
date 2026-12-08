@@ -144,6 +144,15 @@ impl RenderParts {
         profile:crate::ground_work::Profile,
         cancel:Option<&dyn Fn()->bool>,
     ) -> Result<Vec<crate::chunks::Chunk>> {
+        // SupportWorld has no render consumer. Its already constructed raw
+        // owner stays inside the actual remaining worker bytes until dropped;
+        // render publication counts below do not describe an escaping owner.
+        if self.support_only {
+            ensure!(self.chunks.is_empty(),"support World retained render output");
+            ensure!(crate::pavement_laying::mesh_bytes(&mesh)<=budget,"support final raw owner overlap");
+            ensure!(!cancel.is_some_and(|f|f()),"support World cancelled");
+            drop(mesh);return Ok(Vec::new());
+        }
         // Same512K allocation envelope checked by captured append. The actual
         // retained/input/grouping/reallocation invoice below must still fit
         // the caller's remaining Source worker bytes before partitioning.
@@ -154,12 +163,6 @@ impl RenderParts {
                 self.processed_corners.checked_add(mesh.vertices.len()).is_some_and(|n|n<=3*crate::physics_source::Limits::tile_capture(profile).triangles),
                 "R1 processed render triangle limit"
             );
-        }
-        if self.support_only {
-            ensure!(self.chunks.is_empty(),"support World retained render output");
-            ensure!(crate::pavement_laying::mesh_bytes(&mesh)<=budget,"support final raw owner overlap");
-            ensure!(!cancel.is_some_and(|f|f()),"support World cancelled");
-            drop(mesh);return Ok(Vec::new());
         }
         self.partition(mesh, budget,None,profile,cancel)?;
         #[cfg(test)]

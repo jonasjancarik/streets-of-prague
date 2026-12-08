@@ -62,7 +62,12 @@ fn actual_source_support_world_omits_only_unused_render_publication() -> Result<
     for id in index.tile_ids().filter(|id|selected.as_ref().is_none_or(|wanted|wanted.contains(id))){
         // The reference is sequential and does not borrow the tested worker;
         // it supplies exact original semantic results, not a second model.
-        let support=prepared(id)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+        let support=prepared(id)?.build_source_support_world(index.clone(),sources.clone(),||false).with_context(||format!("actual support {id:?}"))?;
+        if id==TileId(47,60){
+            let error=prepared(id)?.with_source_ground().with_worker_budget(WorkerBudget::SourceGround)
+                .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,false,||false).err().context("Shared render mode must retain its original count refusal")?;
+            assert!(format!("{error:#}").contains("R1 final raw corner bound"),"unexpected Shared render refusal: {error:#}");
+        }
         // The selected full-Praha render reference uses its existing qualified
         // Native partition invoice. The browser SupportWorld above retains
         // Shared policy and the exact176MiB worker under test.
