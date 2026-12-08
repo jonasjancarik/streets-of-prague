@@ -1,5 +1,31 @@
 # Rust engine port: remaining-stage ledger
 
+## R196 completed-Population authority repaired
+
+Wholef8e7a8878 (Root6ae3f1f18) fixes the actual later176 hold. R195 passed the
+old52_62 donor and reached Scene8309/Game8308, needing51_58. CPU head161088464B
+is23460912B below its184549376B cold request;57166440B unused shape allowance
+exists. The old guard wrongly required an active Motion stamp AFTER the actual
+car/standing contacts had completed it, and equated independent counters.
+
+The existing SourceFrame is now captured once after the successful deferred
+Source head and before contacts, alongside the exact post-solve physical step.
+The held Population validates that completed same-Motion owner/epoch/generation,
+the actual unconsumed Population token, and the independent current Scene contact
+stamp. Map/key/Cache/unused-shape checks, mutation lock and full credit restoration
+before World publication remain. The inline24B Wasm receipt is covered by the
+existing actual City sizeof(Self) prepayment before construction; no new issuer,
+clock, movement, Scene or RNG pass is introduced.
+
+Existing real multi-contact App case1PASS/.00s proves active→unfinished standing→
+completed authority, foreign/epoch/later-frame refusal and Motion1 vs physical7.
+Existing real Physics/support case1PASS/2.67s retains all old Worlds/contacts and
+the captured644217904B bills, builds actual51_58 (3378541B World+Arc), restores
+full152124960B Scene credit before escape and performs its actual ACK once.
+Command times182.945/166.969s include changed dependency compilation; no Native
+unit graph was launched. Final Wasm strict50.364s passes. Main reuses these checks
+and batches production; actual176 ride/alight/save still needs the next device run.
+
 ## R195 complete native lifecycle; R196 combined return batch
 
 R195 frozen Native1847ab7b (source6b4f67f32) passes the complete existing High

@@ -2,16 +2,17 @@
 
 ## Current critical path and owners, R196
 
-1. Main integrates whole parked provenance, quality probe-fence retention and
-   funded portable tram poses into47aee6891, then batches the actual176 repair
-   when ready. Reuse unchanged worker checks and R195 full High lifecycle; one
+1. Main integrates whole parked provenance, quality probe-fence retention,
+   funded portable tram poses and actual176 completed-Population repair into
+   6ae3f1f18. Reuse unchanged worker checks and R195 full High lifecycle; one
    compatible production pair, followed by affected F11/Auto and owned-Hatch load.
    R195 ordinary drive/relocation/menu/fresh reload now passes396.486s, both game
    processes exit0. This does not close broad Stage4 or platform acceptance.
 2. bus_recovery owns the complete current176 readiness blocker, including live
    runtime consumers, credit/support ownership, wiring and existing practical
-   observer. R195 preserves a fresh228.303s failure with failure_host; diagnose
-   its actual phase before retrying. Shared portable tram renderer/Native funding
+   observer. R195 preserves a fresh228.303s failure with failure_host; the exact
+   completed-frame/contact/Population repair and both actual CPU cases now pass.
+   Shared portable tram renderer/Native funding
    is integrated; complete browser tram gameplay remains its ordered follow-on.
 3. ground_cold's read-only genuine handback diagnostic is integrated. It now owns
    the next Stage4 journey slice: preflight a reachable new-district bridge/tunnel
