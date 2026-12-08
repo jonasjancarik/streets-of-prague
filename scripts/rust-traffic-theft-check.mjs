@@ -228,10 +228,17 @@ export function parkedAutoSample(s,previous=null){
 }
 // Optional live-Auto proof uses full real Status only at two completed moving
 // callback points. Inactive/warmup/held facts never become an admitted sample.
-export function movingAutoSample(s,previous=null){
+// Brief drive replies retain these actual admission inputs. Check them before
+// spending a full Status read; stationary/transition callbacks are not samples.
+export function movingAutoCandidate(s,previous=null){
  const g=s.settings?.graphics,t=g?.auto_frame_timing,a=g?.automatic;
- if(!a?.enabled||a.pending||a.retiring_old_frames||!t?.active||!t.latest||t.sample_count<=0)return null;
- const sample=parkedAutoSample(s,previous);if(!sample)return null;
+ if(!a?.enabled||a.pending||a.retiring_old_frames||!t?.active||!t.latest||t.sample_count<=0||!Number.isSafeInteger(t.completed)||t.completed<=0||!Number.isSafeInteger(t.current_capture_frame)||t.current_capture_frame<=0)return null;
+ if(previous&&(t.completed<=previous.timing.completed||t.current_capture_frame<=previous.timing.current_capture_frame))return null;
+ return parkedAutoSample(s,previous);
+}
+export function movingAutoSample(s,previous=null){
+ const sample=movingAutoCandidate(s,previous);if(!sample)return null;
+ const g=s.settings.graphics,t=g.auto_frame_timing;
  assert.equal(g.last_error,null,'live Auto has a real resource/consumer refusal');
  assert.equal(g.source_input_error,null);
  assert(Number.isSafeInteger(s.frames)&&s.frames>0&&s.player_vehicle?.id,'moving Auto full Source frame/vehicle absent');
@@ -263,6 +270,10 @@ export async function selfTest(){
  lg.auto_frame_timing.sample_count=4;lg.auto_frame_timing.completed=4;
  live.shared_lighting={active:true,ready:true,hdr_samples:4,hdr_extent:[960,640],hdr_target_bytes:500};
  const activeFirst=movingAutoSample(live);assert.equal(activeFirst.accepted_render_samples,4);
+ const brief=structuredClone(live);delete brief.frames;delete brief.graphics;delete brief.shared_lighting;
+ assert(movingAutoCandidate(brief),'real brief drive fields suffice to preflight a full read');
+ for(const change of[s=>s.game.car.vx=0,s=>s.settings.graphics.automatic.pending=true,s=>s.settings.graphics.automatic.retiring_old_frames=true,s=>s.settings.graphics.auto_frame_timing.latest=null,s=>s.settings.graphics.auto_frame_timing.sample_count=0,s=>s.settings.graphics.auto_frame_timing.completed=0]){const bad=structuredClone(brief);change(bad);assert.equal(movingAutoCandidate(bad),null,'unqualified callback must not consume a full Status attempt');}
+ assert.equal(movingAutoCandidate(brief,activeFirst),null,'unchanged callback must not spend another full Status read');
  const later=structuredClone(live);later.frames++;later.game.elapsed++;later.game.car.x++;later.physics.scene.steps+=60;later.settings.graphics.auto_frame_timing.completed++;later.settings.graphics.auto_frame_timing.current_capture_frame++;
  assert(movingAutoSample(later,activeFirst));assert.equal(movingAutoSample(live,activeFirst),null);
  for(const change of[s=>s.game.paused=true,s=>s.settings.graphics.automatic.enabled=false,s=>s.settings.graphics.automatic.pending=true,s=>s.settings.graphics.auto_frame_timing.active=false]){const bad=structuredClone(later);change(bad);assert.equal(movingAutoSample(bad),null);}
@@ -470,7 +481,7 @@ async function adjacentSurface(call,s,from,to){
 export async function observeParked(c,validator){
  const{call,step,mark,shot,ready,profile}=c;let s=await call({op:'status'});check(s);
  const driveStep=c.ownedDriveStep??step;
- const liveAuto=c.movingAutoCheck?{events:[],samples:[],full_status_reads:0,last_attempt_completed:null,last_key:null}:null;
+ const liveAuto=c.movingAutoCheck?{events:[],samples:[],attempts:[],full_status_reads:0,last_attempt_completed:null,last_key:null}:null;
  function autoEvent(state){
   if(!liveAuto)return;
   assert(!state.game.paused&&state.game.driving,'Auto must not pause ordinary moving controls');
@@ -483,11 +494,11 @@ export async function observeParked(c,validator){
  async function sampleAuto(state){
   if(!liveAuto)return state;autoEvent(state);
   const t=state.settings.graphics.auto_frame_timing,previous=liveAuto.samples.at(-1);
-  if(liveAuto.samples.length>=2||!t?.active||t.completed===liveAuto.last_attempt_completed||previous&&state.physics.scene.steps<previous.scene_steps+60)return state;
-  assert(liveAuto.full_status_reads<8,'bounded full moving-Auto samples did not admit two completed callbacks');
+  if(liveAuto.samples.length>=2||t?.completed===liveAuto.last_attempt_completed||!movingAutoCandidate(state,previous))return state;
+  assert(liveAuto.full_status_reads<8,'bounded full moving-Auto samples did not admit two completed callbacks: '+JSON.stringify(liveAuto));
   liveAuto.full_status_reads++;liveAuto.last_attempt_completed=t.completed;
   const full=await call({op:'status'});owned(full,id,body);autoEvent(full);
-  const sample=movingAutoSample(full,previous);if(sample)liveAuto.samples.push(sample);
+  const sample=movingAutoSample(full,previous);liveAuto.attempts.push({steps:full.physics.scene.steps,elapsed:full.game.elapsed,speed:speed(full),completed:full.settings.graphics.auto_frame_timing?.completed??null,pending:full.settings.graphics.automatic.pending,retiring:full.settings.graphics.automatic.retiring_old_frames,active:full.settings.graphics.auto_frame_timing?.active??false,samples:full.settings.graphics.auto_frame_timing?.sample_count??0,latest:full.settings.graphics.auto_frame_timing?.latest?.frame??null,admitted:!!sample});if(sample)liveAuto.samples.push(sample);
   return full;
  }
  assert(s.parking?.live?.accepted>0&&!s.parking.error,'actual accepted Source parked cohort absent');
