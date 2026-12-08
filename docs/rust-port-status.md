@@ -1,5 +1,34 @@
 # Rust engine port: remaining-stage ledger
 
+## R201 owned-Hatch live acceptance
+
+Source8e237e8d7 builds Native288.642s and Wasm198.479s; frozen7dba78b3 and hosted
+d3551ad9. Actual owned-Hatch lifecycle passes99.952s, with both game processes
+exiting0: ordinary E exit, foot movement, GetIn/cancel, same-full-ID1:g1 remount,
+short Physical drive4.441m, pause, occupied/timed-transition Source saves, menu
+load into Scene3, GPU recreation retaining the CPU owner and fresh-process resume
+of hand:1796700622662 with exact saved logical fields/pose. The1076/1077 contact
+refusal is cleared. All11 captures were reviewed: formed blue target, TPV,
+pedestrian and overhead presentation read coherently. Eye cockpit remains rough
+and plate continuity is unqualified; this observer does not claim their finish.
+Muted audio, FPS, long traversal and full Stage4 remain outside this acceptance.
+Receipt: docs/evidence/rust-hatch-smoke/1796700559362-34696/result.json.
+
+F11 advances past donor liveness but fails59.082s on actual old/candidate shadow
+map admission:85983232B requested against910387592/949402044B. Auto Ultra retains
+startup1024 lamp maps while manual Ultra correctly asks for2048; keeping1024
+would cut Source quality. The final growth also exceeds current capacity, so
+merely splitting overlap is insufficient. Quality owner audits actual owners and
+funding before changing admission. Original failed result is preserved.
+
+Browser202.806s advances past the repaired54_61 input and now names the earlier
+Graph refusal at Source owned job completion. Full176 remains open with its
+dedicated owner. The first district run33.143s stops before travel because its
+observer assumes HDR4 while actual ready-avatar state reports HDR1 and no
+presentation error. Owner checks accepted graphics intent before deciding whether
+this is an observer precondition or runtime defect; no weakened assertion is
+accepted. All three failed receipts remain unchanged. Disk remains38.33GiB.
+
 ## R201 combined wake, quality and authored-support repair
 
 Integrated205d5b6fb repairs the exact R200 cars-phase1076:g1→1077:g1 refusal at
