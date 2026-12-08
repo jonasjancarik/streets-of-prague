@@ -1,5 +1,32 @@
 # Rust engine port: remaining-stage ledger
 
+## R205 real browser page admission clears; later CPU geometry failure
+
+Source677d71400 builds Wasm in88.177s; frozen hosted d667e20e is installed in
+the exact-source persistent QA slot. The real176 attempt237.630s reaches passenger
+recovery and three night views, then stops at Scene1step7945 with terminal
+traffic_ground error `R1 final raw corner bound`. The earlier52_59 page is now
+fully Coarse-ready at7253260B: no pending upload, GPU wait or Source job. Only
+three required GPU pages remain19801188B, CPU headroom202028186B; the previously
+calculated six-page excess is not a permanent demand set. This accepts the bounded
+prefix/admission improvement, not the complete ride. The new actual support-world
+producer failure is classified cpu-logic and assigned to the browser owner.
+Receipt: .codex-attachments/r205-playable-batch/scenario-wasm-attempt-1.json;
+actual result in the QA slot at docs/evidence/rust-browser-smoke/1796707815970-8916.
+Free disk37.01GiB before/37.00GiB after; source unchanged. Failed receipts remain.
+
+Native owner independently corrects the demonstrated retained finite Traffic
+consumer footprint: genuine legacy support extends beyond ordinary actor8m pins.
+Exact epoch/fullID/body authentication and existing49-slot funding remain; this
+does not prove a historical cancellation timeline. Live Auto gets a bounded
+ordinary-moving observer, reusing accepted manual quality and local lifecycles.
+
+Two actual black-cowl probes preserve paint-before-backing under tested current
+transforms. Pinned Three0.187 defaults to GPU model-view composition (JS high
+precision is opt-in), correcting the earlier broad CPU-composition assumption.
+Wear-space/derivative inspection finds no causal mismatch. No additional shader,
+geometry or clip ABI edit is justified; visible cowl cleanup remains open.
+
 ## R204 manual quality accepted; real Native streaming blocker isolated
 
 Same frozen9e96c76f passes the complete F11 sequence264.765s after observer-only

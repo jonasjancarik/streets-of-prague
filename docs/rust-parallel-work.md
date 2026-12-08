@@ -1,5 +1,21 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R205
+
+1. ground_cold owns the retained finite Traffic legacy-consumer CPU footprint,
+   Native wiring and exact boundary/lifetime check. Current body/contact epoch and
+   full ID authenticate interest; no all-sleepers union or render/cap change.
+2. bus_recovery owns the later real SupportWorld `R1 final raw corner bound`
+   producer failure. R205 actual page-prefix/donor admission clears the prior GPU
+   window and CPU gap; complete176 and subsequent WebTram remain required.
+3. lighting_recovery owns the bounded ordinary moving Auto observer and any
+   necessary end-to-end correction. Reuse accepted R204 manual quality; require
+   real callback/position progress and accepted resources, without forced timing.
+4. Main reviews complete returns, merges and batches affected production builds
+   and serialized device checks. Reuse accepted R195 local and R201 owned-Hatch
+   lifecycles. All stages/browser/platform scope remains; the Mac M5 is available
+   on LAN but SSH is not configured, and WSL2 alone is not Linux device evidence.
+
 ## Current critical path and owners, R203
 
 Main batches the integrated filter-intent quote, acknowledged resumed-tail
