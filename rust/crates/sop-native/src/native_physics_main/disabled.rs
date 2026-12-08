@@ -16,6 +16,7 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    pub(crate) fn continuation_source_current(&self,_scope:(u64,u64),_tile:sop_world::streaming::TileId)->Result<bool>{Ok(false)}
     pub fn native_full_city_cache49_selected(&self)->bool{false}
     // The common Source coordinator compiles in both profiles. An uncompiled
     // provider never issues a sealed capability, geometry proof or fake receipt.

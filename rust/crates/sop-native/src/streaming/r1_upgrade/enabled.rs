@@ -379,8 +379,9 @@ impl Streaming {
         renderer: &mut Renderer,
         bytes_left: &mut usize,
         eye: [f64;2],
+        continuation:Option<(u64,u64)>,
     ) -> Result<()> {
-        self.retire_render_fallbacks(renderer)?;
+        if continuation.is_none(){self.retire_render_fallbacks(renderer)?;}
         if self.upgrades.epoch != physics::epoch(physics,self.source_epoch) {
             self.upgrades.rebind_fallback_epoch(&self.cache,physics::epoch(physics,self.source_epoch));
             self.upgrades.epoch = physics::epoch(physics,self.source_epoch);
@@ -423,6 +424,11 @@ impl Streaming {
                 self.upgrades.cancelled += 1;
                 return Ok(false);
             }
+            if let Some(scope)=continuation
+                &&(!pending.key.scene||!physics.continuation_source_current(scope,pending.key.replacement.old().tile)?){
+                    self.upgrades.wait=Some("held Source continuation requires additive capture");
+                    return Ok(true);
+            }
             if pending.candidate.is_none() {
                 return Ok(true);
             }
@@ -463,6 +469,7 @@ impl Streaming {
                     candidate.cooked.as_ref(),
                     budget,
                     &backing,
+                    continuation,
                 )?
             };
             if !self.cache.replacement_leaves_temporary_room(
@@ -470,13 +477,13 @@ impl Streaming {
                 next_room,
             ) {
                 let growth=candidate.tile.cpu_budget_bytes.saturating_sub(self.cache.resident(old.tile).unwrap().cpu_bytes);
-                if !self.make_r1_replacement_room(physics,renderer,eye,old,growth)?
+                if continuation.is_some()||!self.make_r1_replacement_room(physics,renderer,eye,old,growth)?
                     ||!self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,next_room){
                     self.upgrades.wait=Some("replacement_retained_cook_headroom");
                     return Ok(true);
                 }
             }
-            if render && self.publish_collision_before_image(physics,renderer,&mut pending)?{return Ok(false);}
+            if render && self.publish_collision_before_image(physics,renderer,&mut pending,continuation)?{return Ok(false);}
             let candidate = pending.candidate.as_mut().unwrap();
             let normal = candidate.tile.chunks.len();
             let typed = candidate.tile.facade_chunks.len();
@@ -595,6 +602,7 @@ impl Streaming {
                     next,
                     candidate.cooked.as_ref(),
                     &backing,
+                    continuation,
                 )?;
             }
             // Exact OLD owner, before releasing/replacing its base accounting.
@@ -636,6 +644,7 @@ impl Streaming {
                 next,
                 candidate.cooked.take(),
                 backing,
+                continuation,
             )?;
             // All three tokens are exclusive and infallible. No event/tick/
             // present can observe their internal order at this frame boundary.
@@ -706,6 +715,7 @@ impl Streaming {
         renderer: &mut Renderer,
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
+        continuation:Option<(u64,u64)>,
     ) -> Result<()> {
         if self.upgrades.pending.is_some() || physics::epoch(physics,self.source_epoch) == 0 {
             return Ok(());
@@ -732,6 +742,7 @@ impl Streaming {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
             let scene=physics.capture_required(r.ticket.tile);
+            if let Some(scope)=continuation&&(!scene||!physics.continuation_source_current(scope,r.ticket.tile)?){continue;}
             if self.upgrades.fallback_ticket(&self.cache,r.ticket).is_some(){continue;}
             // Finish actual new required/actor/render packets before borrowing
             // the sole Source lane for another old-page visual replacement.
@@ -786,7 +797,7 @@ impl Streaming {
         if permit.is_none() {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
-            if !self.make_r1_replacement_room(physics,renderer,eye,old,budget.bytes())? {
+            if continuation.is_some()||!self.make_r1_replacement_room(physics,renderer,eye,old,budget.bytes())? {
                 // The next ordinary reconcile may retire optional camera
                 // detail, retaining every real required support/source owner.
                 self.upgrades.required_credit_wait=self.cache.resident(old.tile)

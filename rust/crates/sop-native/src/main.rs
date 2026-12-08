@@ -10799,6 +10799,16 @@ impl ApplicationHandler<Event> for App {
                     Err(error)=>{self.photo_error=Some(error.to_string());None},
                 };
                 debug_assert!(photo_interest.iter().all(|p|p.epoch==self.scene_epoch));
+                // A Source tail can need a NEW query tile before its existing
+                // solved contacts can be acknowledged. Authenticate its actual
+                // credit/stamp; keep semantic retirement held independently.
+                #[cfg(feature="rapier-physics")]
+                let source_continuation=if self.options.rapier_r2&&let Some(held)=self.city_continuation{
+                    let proof=(||->Result<_>{let scope=self.city_continuation_scope(held)?;if self.physics.police_scene().is_none_or(|s|s.steps()==0){return Ok(None);}let stamp=self.physics.r2_contacts_stamp()?;anyhow::ensure!(stamp.0==u64::from(held.epoch)&&scope.is_none_or(|s|s==stamp),"Source continuation additive publication scope");Ok(Some(stamp))})();
+                    match proof{Ok(s)=>s,Err(error)=>{self.fail(event_loop,format!("Source continuation publication: {error:#}"));return;}}
+                }else{None};
+                #[cfg(not(feature="rapier-physics"))]
+                let source_continuation=None;
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2&&self.physics.epoch()==u64::from(self.scene_epoch)&&self.parking.live.is_some(){
                     let ready=match self.retire_parking_tiles(){Ok(ready)=>ready,Err(error)=>{self.fail(event_loop,format!("Source parking semantic lifetime: {error:#}"));return;}};
@@ -10884,6 +10894,7 @@ impl ApplicationHandler<Event> for App {
                         &self.runtime,
                         &self.proxy,
                         Some(&mut self.physics),
+                        source_continuation,
                     ) {
                         if self.recover_observed_device_loss(){return;}
                         self.fail(event_loop, format!("{e:#}"));

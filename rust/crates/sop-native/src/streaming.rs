@@ -846,7 +846,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
-        self.update_with_physics(game,view,city,options,renderer,runtime,proxy,None)
+        self.update_with_physics(game,view,city,options,renderer,runtime,proxy,None,None)
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update_with_physics(
@@ -859,6 +859,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
         mut physics: Option<&mut crate::native_physics_main::State>,
+        continuation:Option<(u64,u64)>,
     ) -> Result<()> {
         let density_ready=self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?;
         // A retired optional page can free credit while physical post readiness
@@ -904,8 +905,8 @@ impl Streaming {
         self.sync_required_gpu(renderer,physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache)))?;
         if let Some(p)=physics.as_deref_mut() {
             #[cfg(feature="rapier-physics")]
-            p.retire_unused()?;
-            if self.source_retirement_ready {self.update_r1_upgrade(p,renderer,&mut bytes_left,eye)?;}
+            if continuation.is_none(){p.retire_unused()?;}
+            if self.source_retirement_ready||continuation.is_some() {self.update_r1_upgrade(p,renderer,&mut bytes_left,eye,continuation)?;}
             else {self.upgrades.hold_source_retirement();}
         }
         // A completed final source/cook changes CPU priority at this SAME
@@ -1114,7 +1115,7 @@ impl Streaming {
             let work=p.plan(&self.cache,other)?;
             if let Some(work)=work {crate::native_physics_io::start_cook(work,runtime,proxy);}
             let other=self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+p.pending_jobs();
-            if self.worker_pool.optional_jobs()==0{self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy)?;}
+            if self.worker_pool.optional_jobs()==0{self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy,continuation)?;}
         }
         let external=self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
         // Only typed retained-capacity failures are automatically requeued.

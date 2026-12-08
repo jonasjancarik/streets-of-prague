@@ -86,16 +86,17 @@ pub(super) fn check(
     next: Ticket,
     cooked: Option<&Cooked>,
     backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    continuation:Option<(u64,u64)>,
 ) -> Result<()> {
     #[cfg(feature = "rapier-physics")]
     if let Some(cooked) = cooked {
-        return p.check_staged_upgrade(epoch, next, cooked, backing);
+        return p.check_staged_upgrade(epoch, next, cooked, backing,continuation);
     }
     #[cfg(not(feature = "rapier-physics"))]
     if let Some(never) = cooked {
         match *never {}
     }
-    let _ = (p, epoch, next, backing);
+    let _ = (p, epoch, next, backing,continuation);
     Ok(())
 }
 #[cfg(feature = "rapier-physics")]
@@ -119,21 +120,23 @@ pub(super) fn install<'a>(
     next: Ticket,
     cooked: Option<Cooked>,
     backing: sop_world::streaming::ReplacementBacking<'a, PreparedTile>,
+    continuation:Option<(u64,u64)>,
 ) -> Result<Option<Install<'a>>> {
     #[cfg(feature = "rapier-physics")]
     if let Some(cooked) = cooked {
         return p
-            .prepare_staged_upgrade(epoch, next, cooked, backing)
+            .prepare_staged_upgrade(epoch, next, cooked, backing,continuation)
             .map(|p| Some(Install(p)));
     }
     #[cfg(not(feature = "rapier-physics"))]
     if let Some(never) = cooked {
         match never {}
     }
-    let _ = (p, epoch, next, backing);
+    let _ = (p, epoch, next, backing,continuation);
     Ok(None)
 }
 
+#[allow(clippy::too_many_arguments,reason="Actual current/candidate Cache backing and optional same-step continuation remain separate proofs")]
 pub(super) fn preparation_after_upgrade(
     p: &Physics,
     cache: &Cache<PreparedTile>,
@@ -141,15 +144,16 @@ pub(super) fn preparation_after_upgrade(
     cooked: Option<&Cooked>,
     budget: sop_world::tile_job::physics_budget::WorkerBudget,
     backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+    continuation:Option<(u64,u64)>,
 ) -> Result<usize> {
     #[cfg(feature = "rapier-physics")]
     if let Some(cooked) = cooked {
-        return p.preparation_after_staged_upgrade(cache, next, cooked, budget, backing);
+        return p.preparation_after_staged_upgrade(cache, next, cooked, budget, backing,continuation);
     }
     #[cfg(not(feature = "rapier-physics"))]
     if let Some(never) = cooked {
         match *never {}
     }
-    let _ = (p, cache, next, budget, backing);
+    let _ = (p, cache, next, budget, backing,continuation);
     Ok(0)
 }

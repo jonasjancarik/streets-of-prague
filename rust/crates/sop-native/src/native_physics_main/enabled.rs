@@ -754,11 +754,12 @@ impl State {
         &self,
         epoch: u64,
         backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+        continuation:Option<(u64,u64)>,
     ) -> Result<()> {
-        ensure!(
-            epoch == self.epoch && self.before.is_none(),
-            "R1 foreign staged upgrade boundary"
-        );
+        ensure!(epoch==self.epoch,"R1 foreign staged upgrade epoch");
+        if let Some(scope)=continuation{
+            ensure!(scope.0==epoch&&self.continuation_source_current(scope,backing.next().tile)?,"R1 continuation may only add a new current required Source");
+        }else{ensure!(self.before.is_none(),"R1 foreign staged upgrade boundary");}
         ensure!(
             self._charge
                 .as_ref()
@@ -767,14 +768,20 @@ impl State {
         );
         Ok(())
     }
+    pub(crate) fn continuation_source_current(&self,scope:(u64,u64),tile:TileId)->Result<bool>{
+        ensure!(self.r2_requested&&scope.0==self.epoch,"R2 additive Source epoch");
+        ensure!(self.required.iter().any(|d|d.tile==tile),"R2 additive Source is not current required demand");
+        self.scene.as_deref().context("R2 additive Source Scene absent")?.r2_additive_source_current(scope,tile).map_err(|e|anyhow::anyhow!("R2 additive Source scope: {e:?}"))
+    }
     pub(crate) fn check_staged_upgrade(
         &self,
         epoch: u64,
         ticket: Ticket,
         cooked: &Cooked,
         backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+        continuation:Option<(u64,u64)>,
     ) -> Result<()> {
-        self.check_staging_owner(epoch, backing)?;
+        self.check_staging_owner(epoch, backing,continuation)?;
         ensure!(
             self.required.iter().any(|d| d.tile == ticket.tile),
             "R1 staged source is not current required demand"
@@ -794,8 +801,9 @@ impl State {
         ticket: Ticket,
         cooked: Cooked,
         backing: sop_world::streaming::ReplacementBacking<'a, PreparedTile>,
+        continuation:Option<(u64,u64)>,
     ) -> Result<crate::native_physics::PreparedInstall<'a>> {
-        self.check_staged_upgrade(epoch, ticket, &cooked, &backing)?;
+        self.check_staged_upgrade(epoch, ticket, &cooked, &backing,continuation)?;
         self.scene
             .as_mut()
             .unwrap()
@@ -809,8 +817,9 @@ impl State {
         cooked: &Cooked,
         budget: sop_world::tile_job::physics_budget::WorkerBudget,
         backing: &sop_world::streaming::ReplacementBacking<'_, PreparedTile>,
+        continuation:Option<(u64,u64)>,
     ) -> Result<usize> {
-        self.check_staged_upgrade(self.epoch, ticket, cooked, backing)?;
+        self.check_staged_upgrade(self.epoch, ticket, cooked, backing,continuation)?;
         self.remaining_preparation(cache, ticket, budget)
     }
     /// Validate the candidate before excluding it from the CURRENT required

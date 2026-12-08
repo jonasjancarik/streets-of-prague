@@ -291,7 +291,7 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
         let budget = sop_world::tile_job::physics_budget::WorkerBudget::Generated;
         assert_eq!(
             state
-                .preparation_after_staged_upgrade(view, next, &cooked, budget, &backing)
+                .preparation_after_staged_upgrade(view, next, &cooked, budget, &backing,None)
                 .unwrap(),
             0
         );
@@ -343,12 +343,12 @@ fn next_required_phase_excludes_cooked_candidate_but_keeps_unknown_and_sealed_wo
         .prepare_reserved_replacement(&key, bytes, 0, &mut permit)
         .unwrap();
     let (_, backing) = transaction.staging();
-    assert!(state.check_staging_owner(1, &backing).is_ok());
-    assert!(state.check_staging_owner(2, &backing).is_err());
+    assert!(state.check_staging_owner(1, &backing,None).is_ok());
+    assert!(state.check_staging_owner(2, &backing,None).is_err());
     let (foreign, _, _, _) = setup();
-    assert!(foreign.check_staging_owner(1, &backing).is_err());
+    assert!(foreign.check_staging_owner(1, &backing,None).is_err());
     let charge = state._charge.take();
-    assert!(state.check_staging_owner(1, &backing).is_err());
+    assert!(state.check_staging_owner(1, &backing,None).is_err());
     state._charge = charge;
 }
 

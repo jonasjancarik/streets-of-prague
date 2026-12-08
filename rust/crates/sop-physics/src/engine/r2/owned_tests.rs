@@ -1242,6 +1242,25 @@ fn actual_parked_source_retirement_refresh_keeps_survivor_support(){
     let mut moving=super::super::ridden::empty_inputs();let (a,b)=cars.split_at_mut(1);moving[0]=Some(super::super::ridden::Input{vehicle:&mut a[0],matrix:matrices[0],intent:Some(driver::Intent::Parked)});moving[1]=Some(super::super::ridden::Input{vehicle:&mut b[0],matrix:matrices[1],intent:Some(driver::Intent::Parked)});
     scene.run_r2_without_original(3,None,&input,Default::default(),&mut moving).unwrap();drop(moving);
     assert!(scene.refresh_source_retirement_support(3).is_err(),"unacknowledged solve cannot retire support");
+    // R194: a Police Source tail needs a NEW required query tile while this
+    // very solved step remains pending. Adding it must not retire/replace any
+    // collider or acknowledge the existing actor/contact owners.
+    let scope=scene.r2_contacts_stamp().unwrap();let extra_id=TileId(2,2);
+    assert!(scene.r2_additive_source_current(scope,extra_id).unwrap());
+    assert!(!scene.r2_additive_source_current(scope,old_id).unwrap());
+    assert!(scene.r2_additive_source_current((scope.0+1,scope.1),extra_id).is_err());
+    assert!(scene.r2_additive_source_current((scope.0,scope.1+1),extra_id).is_err());
+    let extra=ready(TileBytes::fetch(&files,&map,extra_id)).unwrap().build_r1(map.clone(),Some(context.clone()),None,||false).unwrap();
+    let extra_ticket=Ticket{tile:extra_id,generation:1};scene.expect(3,extra_ticket).unwrap();
+    let cooked=Cooked::prepare(extra.physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();
+    let limits=scene.limits.shape_bytes;scene.limits.shape_bytes=scene.status().shape_reservation_bytes;
+    assert_eq!(scene.can_install(3,extra_ticket,&cooked),Err(Error::Limit));scene.limits.shape_bytes=limits;
+    let prior=scene.tickets().collect::<Vec<_>>();let handles=cars.iter().map(|c|scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==c.id()).unwrap().bike.body()).collect::<Vec<_>>();
+    scene.prepare_install(3,extra_ticket,cooked).unwrap().publish();
+    assert!(scene.r2_pending_contacts());assert_eq!(scene.r2_contacts_stamp().unwrap(),scope);assert_eq!(scene.steps(),1);
+    for ticket in prior{assert!(scene.tickets().any(|t|t==ticket));}
+    for (c,handle)in cars.iter().zip(handles){assert_eq!(scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==c.id()).unwrap().bike.body(),handle);}
+    assert!(!scene.r2_additive_source_current(scope,extra_id).unwrap(),"new source cannot be replaced under pending contacts");
     scene.take_r2_prop_impacts(3).unwrap();scene.take_r2_npc_prop_impacts(3).unwrap();scene.acknowledge_r2(3).unwrap();
     let survivor=cars[1].id();let body=scene.r2.as_ref().unwrap().riders.slots.iter().flatten().find(|r|r.id==survivor).unwrap().bike.body();scene.backend.world.bodies[body].sleep();
     assert!(scene.support_demands().any(|d|d.tile==old_id));assert!(scene.support_demands().any(|d|d.tile==new_id));

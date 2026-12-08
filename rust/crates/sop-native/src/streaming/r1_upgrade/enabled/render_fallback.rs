@@ -58,7 +58,7 @@ impl Streaming {
             }else{i+=1;}
         }Ok(())
     }
-    pub(super) fn publish_collision_before_image(&mut self,physics:&mut Physics,renderer:&mut Renderer,pending:&mut Pending)->Result<bool>{
+    pub(super) fn publish_collision_before_image(&mut self,physics:&mut Physics,renderer:&mut Renderer,pending:&mut Pending,continuation:Option<(u64,u64)>)->Result<bool>{
         if !pending.key.scene||pending.charged||pending.uploaded!=0||pending.gpu_owner.is_some(){return Ok(false);}
         let old=pending.key.replacement.old();let next=pending.key.replacement.next();
         // Keep the existing atomic image+Scene publication when it is funded.
@@ -84,7 +84,7 @@ impl Streaming {
         let mut candidate=pending.candidate.take().unwrap();
         let mut commit=self.cache.prepare_reserved_replacement(&pending.key.replacement,candidate.tile.cpu_budget_bytes,0,&mut candidate._permit)?;
         let (_,backing)=commit.staging();
-        let scene=physics::install(physics,pending.key.epoch,next,candidate.cooked.take(),backing)?;
+        let scene=physics::install(physics,pending.key.epoch,next,candidate.cooked.take(),backing,continuation)?;
         if let Some(scene)=scene{scene.publish();}
         let (tile,cpu,gpu)=commit.publish_collision_retaining_render(candidate.tile);
         retained.tile=Some(tile);retained.cpu=Some(cpu);retained.gpu=Some(gpu);

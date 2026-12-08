@@ -547,6 +547,14 @@ impl Scene {
         Ok((self.epoch,r.last_step.ok_or(Error::ForeignSource)?))
     }
     pub fn r2_acknowledged(&self,epoch:u64)->Result<bool,Error>{self.check_epoch(epoch)?;Ok(!self.fault&&self.r2.as_ref().is_none_or(|r|!r.pending))}
+    /// A held Source tail can need a previously absent static query tile before
+    /// consuming its solved contacts. It may add that source, never replace an
+    /// installed collider owner or acknowledge/advance the pending rigid step.
+    pub fn r2_additive_source_current(&self,scope:(u64,u64),tile:TileId)->Result<bool,Error>{
+        self.check_epoch(scope.0)?;
+        if self.fault||scope.1==0||self.steps!=scope.1||self.r2_contacts_stamp()?!=scope{return Err(Error::ForeignSource);}
+        Ok(!self.chunks.iter().any(|c|c.ticket.tile==tile))
+    }
     pub fn r2_pending_contacts(&self) -> bool {
         self.r2.as_ref().is_some_and(|r| r.pending)
     }
