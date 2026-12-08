@@ -2,6 +2,11 @@
 
 ## Current critical path and owners, R200
 
+The production pair and affected runs have closed. Main has integrated the
+checked retained-manual-donor repair20d19b5a6 and is collecting the actual contact
+and Source-support fixes into the next compatible build, rather than rebuilding
+for this one Native helper. The same-binary contact diagnostic is complete.
+
 1. Main batches integrated Native paid quality intent/fresh moving probe interest
    and shared sleeping-body mover enumeration into one Native/Wasm production
    pair. Reuse component strict checks, six actual App lifecycle cases and the

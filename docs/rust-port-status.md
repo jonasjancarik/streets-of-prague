@@ -1,5 +1,36 @@
 # Rust engine port: remaining-stage ledger
 
+## R200 affected acceptance and next compatible batch
+
+The combined sourcefeb85204a builds Native292.577s and Wasm181.417s, frozen as
+b9f2ada6 and hosted521da47c. Existing R195 full High local gameplay acceptance is
+reused. The new F11 run149.271s admits the manual request but times out before
+publication; all80 prepared pages publish and the probe Queue has drained. Its
+retained manual canvas intentionally makes live presentation unavailable, but
+the following interest sync clears its own donor anchor. Integrated20d19b5a6
+retains the actual camera point with a Weak map identity, authenticated against
+paused epoch/device/physical viewport/current canvas. Publication and cancellation
+ACK guards remain strict. Native/default24.424/14.377s and the focused actual-map
+CPU case pass; live qualification belongs to the next compatible candidate.
+
+Owned-Hatch54.941s still fails Motion(DormantContact). The sleeping-zero repair
+does not close this incident. One observer-only logger correction5dab8ad35 adds
+sop_app=error; the same immutable executable repeats the failure54.819s with full
+App context available to the actor/collider owner. No production rebuild or
+collision-guard waiver was used. Both failed receipts remain preserved.
+
+The genuine browser176 replay145.709s stops on Source support ground/roof/Shell
+incomplete, with Graph32385363/33554432B at the captured hold. This differs from
+the prior GraphLimit refusal and is assigned to the bus/streaming owner before
+any payer change. Native actor/collider and browser support fixes are being
+batched with the returned quality repair, with focused checks before handoff.
+
+Available platforms clarified by the user: only local WSL2 for Linux and a LAN
+MacBook Air M5 with SSH not yet configured. Recorded Linux package/headless proof
+remains bounded evidence; actual Linux GUI/audio/GPU/controller and macOS release/
+device checks remain open. No unavailable machine or completed device gate is
+inferred. The hard25GiB disk guard remains active; latest free space39.98GiB.
+
 ## R200 combined Native intent and sleeping-contact repair
 
 Integratedfa5b5e6b1 admits legitimate manual/Auto quality intent into the existing
