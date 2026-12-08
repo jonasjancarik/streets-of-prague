@@ -78,7 +78,10 @@ pub struct Candidate {
     _staging: Option<TemporaryCpu>,
 }
 impl Candidate {
-    pub(crate) fn initial_traffic(&mut self,traffic:&mut native_traffic::NativeTraffic,at:[f64;2])->Result<()> {
+    pub(crate) fn initial_traffic(&mut self,traffic:&mut native_traffic::NativeTraffic,budget:&GraphBudget,at:[f64;2])->Result<()> {
+        // Cold/menu Traffic is a separate owner from the live service bank.
+        // Pay its complete snapshot before freezing or publishing any rail circles.
+        traffic.prepare_trams(budget)?;
         self.owner.freeze_bodies(at,430.)?;traffic.set_trams(self.owner.obstacles(),&self.owner.ride)?;Ok(())
     }
 }

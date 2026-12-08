@@ -300,7 +300,7 @@ fn bootstrap(crowd:&mut native_crowd::NativeCrowd,traffic:&mut native_traffic::N
         if !traffic.signal_status().requested{traffic.require_signals();}
         if !traffic.signal_status().ready{traffic.install_signals(signals.clone(),stream.index())?;}
         traffic.set_signal_time(progress.clock.t)?;
-        if let Some(trams)=trams{trams.initial_traffic(traffic,at)?;}
+        if let Some(trams)=trams{trams.initial_traffic(traffic,graph.budget(),at)?;}
         let mut nearby=sop_world::streaming::NearbyTiles::new(128)?;
         let _edges=graph.budget().reserve_memory(graph.budget().limits().candidates*std::mem::size_of::<Arc<sop_core::network::DriveEdge>>()+64)?;
         let edges=match stream.navigation.traffic_edges(&stream.coverage,at,&mut nearby){Ok(e)=>e,Err(sop_core::network::NetworkError::Invalid("traffic graph receipts unavailable"))=>return Ok(false),Err(e)=>return Err(e.into())};

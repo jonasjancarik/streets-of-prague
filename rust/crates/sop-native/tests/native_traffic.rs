@@ -3,6 +3,8 @@
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+// Use the genuine shared foreground proof required by the production module.
+mod native_player_vehicle { pub use sop_app::road_player::OriginalRetired; }
 use native_traffic::*;
 use sop_core::{
     city_identity::CityIds,
@@ -171,7 +173,7 @@ fn held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_pub
     assert!(foreign.check_population_picture(&population,f.dt).is_err());
     let before_calls=Cell::new(0);let mut before=|_:&CityLife,actual:&mut sop_core::traffic::Traffic,_:&mut dyn FnMut()->f64,_:usize|{before_calls.set(before_calls.get()+1);assert!(actual.agents().iter().any(|a|a.vehicle().id()==retired),"pavement phase precedes actual Source retirement");Ok(true)};
     let callbacks=Cell::new(0);
-    let mut life=|_:&CityLife,_:&mut dyn FnMut()->f64|{callbacks.set(callbacks.get()+1);Ok(false)};
+    let mut life=|_:&CityLife,_:&mut dyn FnMut()->f64,_:&mut NativeTraffic|{callbacks.set(callbacks.get()+1);Ok(false)};
     let population=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut life,None,&mut |v|{drop(v);Ok(())},&mut Some(&mut before)).unwrap().unwrap();
     assert!(traffic.vehicle(retired).is_none());assert!(!ids.is_live(retired));
     assert!(traffic.vehicle(patrol).is_some());assert!(ids.is_live(patrol));
@@ -184,7 +186,7 @@ fn held_population_keeps_the_accepted_picture_until_actual_retire_and_patrol_pub
         assert_eq!(draws.get(),held_draws);
         assert_eq!(serde_json::to_value(traffic.poses()).unwrap(),picture);
     }
-    let completed=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut |_,_|Ok(true),None,&mut |v|{drop(v);Ok(())},&mut Some(&mut before)).unwrap();
+    let completed=traffic.finish_population_polling(population,&graph,&world,&mut f,&mut random,admission,&mut |_|true,&mut |_,_,_|Ok(true),None,&mut |v|{drop(v);Ok(())},&mut Some(&mut before)).unwrap();
     assert!(completed.is_none());assert_eq!(callbacks.get(),1);assert_eq!(before_calls.get(),1,"held later Crowd phase must not replay pavement cadence or selection");
     assert_eq!(draws.get(),held_draws,"resume must not repeat retire, patrol construction or RNG");
     traffic.refresh_poses(&world).unwrap();
@@ -1430,11 +1432,39 @@ fn actual_cycle_candidate_resumes_with_real_kind_without_a_visual_person_slot() 
 #[test]
 fn actual_rail_snapshot_is_bounded_atomic_and_never_uses_city_ids(){
     use sop_core::{traffic::{Obstacle,ObstacleKind},trams::Ride};
-    let (graph,_batch,ids)=setup();let mut traffic=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();let world=Flat{ready:true};let mut game=Game::default();game.refresh_support(&world);
+    let (graph,_batch,ids)=setup();let baseline=graph.budget().usage().bytes;let mut traffic=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();let world=Flat{ready:true};let mut game=Game::default();game.refresh_support(&world);
     let obstacles=std::array::from_fn::<_,21,_>(|i|Obstacle{x:i as f64,y:0.,z:None,r:1.25,vx:5.,vy:0.,kind:ObstacleKind::Tram,car_key:None,piece_key:None});
-    assert!(traffic.set_trams(&obstacles,&Ride::default()).is_err());traffic.prepare_trams(graph.budget()).unwrap();let free=ids.available();traffic.set_trams(&obstacles,&Ride::default()).unwrap();
+    assert!(traffic.set_trams(&obstacles,&Ride::default()).is_err());
+    let before=graph.budget().usage().bytes;
+    let bank_bytes=sop_core::trams::MAX_TRAMS*21*std::mem::size_of::<Obstacle>();
+    traffic.prepare_trams(graph.budget()).unwrap();
+    assert_eq!(graph.budget().usage().bytes,before+bank_bytes);
+    traffic.prepare_trams(graph.budget()).unwrap();
+    assert_eq!(graph.budget().usage().bytes,before+bank_bytes);
+    let free=ids.available();
+    traffic.set_trams(&obstacles,&Ride::default()).unwrap();
+    // A cold/menu candidate cannot borrow the already-paid live snapshot bank.
+    let mut candidate=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();
+    let candidate_before=graph.budget().usage().bytes;
+    let block=graph.budget().reserve_memory(graph.budget().limits().bytes-candidate_before).unwrap();
+    assert!(candidate.prepare_trams(graph.budget()).is_err());
+    assert!(candidate.set_trams(&obstacles,&Ride::default()).is_err());
+    assert_eq!(graph.budget().usage().bytes,graph.budget().limits().bytes);
+    drop(block);
+    assert_eq!(graph.budget().usage().bytes,candidate_before);
+    candidate.prepare_trams(graph.budget()).unwrap();
+    assert_eq!(graph.budget().usage().bytes,candidate_before+bank_bytes);
+    let complete=vec![obstacles[0];sop_core::trams::MAX_TRAMS*21];
+    candidate.set_trams(&complete,&Ride::default()).unwrap();
+    assert!(candidate.set_trams(&vec![obstacles[0];complete.len()+21],&Ride::default()).is_err());
+    assert_eq!(ids.available(),free);
+    drop(candidate);
+    assert_eq!(graph.budget().usage().bytes,before+bank_bytes);
+    // Only the genuine local 21-circle source snapshot enters the local solver.
+
     let mut invalid=obstacles;invalid[20].x=f64::NAN;assert!(traffic.set_trams(&invalid,&Ride::default()).is_err());assert!(traffic.set_trams(&obstacles[..20],&Ride::default()).is_err());
     let mut off=|_,_|false;let mut f=frame(&game,&[],&mut off);f.density.quiet=true;traffic.initialize(&graph,&world,&mut f,&mut||panic!("zero density has no constructor"),&mut|_|true).unwrap();
     traffic.step(&graph,&world,&mut f,&mut||panic!("snapshot consumes no RNG"),&mut|_|true).unwrap();
     let mut seen=Vec::new();traffic.frozen_obstacles([10.,0.],50.,&mut|o|{if o.kind==ObstacleKind::Tram{seen.push(o);}Ok(())}).unwrap();assert_eq!(seen.len(),21);assert_eq!(seen.iter().map(|o|o.x).collect::<Vec<_>>(),(0..21).map(f64::from).collect::<Vec<_>>());assert!(seen.iter().all(|o|o.z.is_none()&&o.car_key.is_none()&&o.piece_key.is_none()));assert_eq!(ids.available(),free);
+    drop(traffic);assert_eq!(graph.budget().usage().bytes,baseline);
 }
