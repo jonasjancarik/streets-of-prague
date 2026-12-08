@@ -4,11 +4,15 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {SOURCE_STOP,scheduledBusR2} from './rust-bus-passenger-check.mjs';
 const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
-// Exact canonical Praha Source projection inverse of the existing authentic
-// Native176 pavement approach. Ordinary linked startup still chooses its real
-// nearest street/foot position; this never writes a runtime pose.
+// Start north of the berth: Source's ordinary Hatch constructor at the old
+// platform start left its body beside the departing 176. Keep that real car and
+// walk the authored pavements instead. No runtime pose or actor writes.
 export const SOURCE_BUS_PLATFORM=[-4364.590744043468,2114.220962140086];
-export const SOURCE_BUS_START='14.404623917047145,50.07864156945004';
+export const SOURCE_BUS_START='14.404623460936065,50.079001182573684';
+// Source WalkGraph edges 1550175767>1550175774>0,
+// 1550175767>4738909589>0, 4738909589>13094795414>0. Go around
+// the roundabout, not through its middle. The projected path is 55.521m.
+const PLATFORM_APPROACH=[[-4372.753458914278,2157.9576736534505],[-4376.72,2151.33],[-4379.81,2145.24],[-4383.84,2137.06],[-4384.27,2134.94],[-4384.23,2132.82],[-4382.88,2129.1],[-4378.42,2124.78],[-4365.56,2114.83],SOURCE_BUS_PLATFORM];
 const read=page=>page.evaluate(()=>({s:__rust.status(),b:__rust.bus()}));
 export function passenger(x,id){
  const r=x.b.runtime,a=r.actors.find(a=>same(a.id,id));
@@ -34,11 +38,19 @@ export async function observeBus(page,out,record,{backend}){
  const check=()=>{assert(Date.now()<deadline,'bounded actual scheduled Bus journey');assert(!x.s.streaming.scheduled_buses?.error,'actual bus preparation failed');};
  const step=async(count,input={})=>{check();await page.evaluate(({count,input})=>__rust.step(count,input),{count,input});x=await read(page);assert(await page.locator('#graphics').isHidden(),await page.locator('#message').textContent());return x;};
  const toward=async(goal)=>{const w=x.s.game.walker,heading=Math.atan2(goal[1]-w.y,goal[0]-w.x);await page.evaluate(turn=>__rust.orbit(turn,0),Math.atan2(Math.sin(heading-w.h),Math.cos(heading-w.h)));await step(5,{throttle:.65});};
- // Same pavement-side approach as the accepted Native practical journey.
- const goal=SOURCE_BUS_PLATFORM;let stalled=0,last=[x.s.game.walker.x,x.s.game.walker.y];
- for(let n=0;n<900&&x.b.runtime.stop?.name!==SOURCE_STOP.name;n+=5){
+ const stock=x.s.streaming.traffic.startup_stock;
+ assert(stock?.ready&&!stock.omitted,'the real Source Original must remain present');
+ // An explicit --start keeps its existing direct approach. The default's
+ // ~56m authored footpath needs ~24s at the ordinary .65 walking input;
+ // 1675 nominal frames includes endpoint/turn margin, without accelerating time.
+ const goal=SOURCE_BUS_PLATFORM,w=x.s.game.walker;
+ const approach=Math.hypot(w.x-PLATFORM_APPROACH[0][0],w.y-PLATFORM_APPROACH[0][1])<5?PLATFORM_APPROACH:[goal];
+ const approachFrames=approach===PLATFORM_APPROACH?1675:900;
+ let waypoint=0,stalled=0,last=[w.x,w.y];
+ for(let n=0;n<approachFrames&&x.b.runtime.stop?.name!==SOURCE_STOP.name;n+=5){
   assert(Math.hypot(goal[0]-x.s.game.walker.x,goal[1]-x.s.game.walker.y)<80,'use the genuine linked bus start');
-  await toward(goal);const p=[x.s.game.walker.x,x.s.game.walker.y];stalled=Math.hypot(p[0]-last[0],p[1]-last[1])<.005?stalled+5:0;last=p;assert(stalled<180,'actual platform approach is obstructed');
+  while(waypoint<approach.length-1&&Math.hypot(x.s.game.walker.x-approach[waypoint][0],x.s.game.walker.y-approach[waypoint][1])<.65)waypoint++;
+  await toward(approach[waypoint]);const p=[x.s.game.walker.x,x.s.game.walker.y];stalled=Math.hypot(p[0]-last[0],p[1]-last[1])<.005?stalled+5:0;last=p;assert(stalled<180,'actual platform approach is obstructed');
  }
  assert.equal(x.b.runtime.stop?.name,SOURCE_STOP.name);assert(x.b.runtime.stop.placed);record('Bus176-real-platform',x.s);
  let actor,wait=0;
