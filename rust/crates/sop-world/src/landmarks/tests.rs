@@ -27,6 +27,53 @@ fn ready<F: Future>(f: F) -> F::Output {
     }
 }
 #[test]
+fn actual_native_bank_duplicate_interests_keep_complete_landmark_family() {
+    use crate::streaming::{Budget, Cache, Coverage, Demand};
+    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let files = Files(data);
+    let index = MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap();
+    let sources = ready(crate::tile_sources::TileSources::fetch(&files)).unwrap();
+    let coverage = Coverage::new(&index);
+    // R218's genuine accepted Narodni Foot and actual third-person camera.
+    let point = [-3640.4741134079554, 2419.6526843992638];
+    let eye = [-3640.1241134079555, 2416.052684399264];
+    let mut demands = coverage.demand(point, eye, point, 2).unwrap();
+    assert_eq!((demands.len(), demands.iter().map(|d| d.tile).collect::<std::collections::BTreeSet<_>>().len()), (43, 25));
+    // Same repeated 3x3 player/prediction/camera interests used by Native.
+    for p in [point, point, eye] {
+        for x in [-8., 0., 8.] { for y in [-8., 0., 8.] {
+            let tile = coverage.at([p[0] + x, p[1] + y]).unwrap();
+            demands.push(Demand { tile, priority: 0, required: true, cpu_required: false, gpu_requested: true });
+        }}
+    }
+    let tyn = sources.all_landmark_entries().unwrap().find(|e| e.name == "tyn").unwrap();
+    assert_eq!(tyn.tiles, [TileId(56,64), TileId(57,64)]);
+    // A genuine independent Source home interest exercises its coupled donor;
+    // this is not a claim that the failed packet recorded its triggering family.
+    demands.push(Demand { tile: tyn.home.unwrap(), priority: 17, required: false, cpu_required: true, gpu_requested: true });
+    let capacity = demands.capacity();
+    assert!(demands.len() > 49);
+    super::source_demands(sources.all_landmark_entries().unwrap(), &mut demands, |_| Ok(false)).unwrap();
+    assert_eq!(demands.len(), 27);
+    assert_eq!(demands.capacity(), capacity, "existing private demand allocation covers the complete family");
+    for tile in &tyn.tiles {
+        let row = demands.iter().find(|r| r.tile == *tile).unwrap();
+        assert!(row.cpu_required && row.gpu_requested);
+    }
+    let mut cache = Cache::<()>::new(Budget { tiles:49, cpu_bytes:2*1024*1024*1024, ..Default::default() }).unwrap();
+    let retained = cache.reserve_temporary_cpu(1024).unwrap();
+    cache.reconcile(demands).unwrap();
+    assert_eq!(cache.counts().wanted, 27);
+    assert_eq!(retained.bytes(), 1024);
+    let before = cache.residents().map(|r|r.ticket).collect::<Vec<_>>();
+    let mut full = index.tile_ids().filter(|id|!tyn.tiles.contains(id)).take(48).map(|tile|Demand { tile,priority:0,required:true,cpu_required:true,gpu_requested:true }).collect::<Vec<_>>();
+    full.push(Demand {tile:tyn.home.unwrap(),priority:0,required:true,cpu_required:true,gpu_requested:true});
+    assert!(super::source_demands(sources.all_landmark_entries().unwrap(), &mut full, |_| Ok(false)).is_err(), "real unique mandatory overflow remains a refusal");
+    assert_eq!(cache.residents().map(|r|r.ticket).collect::<Vec<_>>(), before, "private refusal cannot retire current owners");
+    drop(retained);
+    assert_eq!(cache.counts().cpu_bytes, 0);
+}
+#[test]
 fn actual_final_two_material_banks_publish_whole_source_geometry_and_context() {
     let public = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public");
     let files = Files(public.join("data/praha_now"));

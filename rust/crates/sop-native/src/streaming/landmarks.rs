@@ -211,38 +211,6 @@ impl Streaming {
         let Some(sources) = self.sources.as_ref() else {
             return Ok(());
         };
-        // Snapshot only the original view/body interests; newly added source
-        // donors must not recursively keep one another resident forever.
-        let base = demand
-            .iter()
-            .map(|d| d.tile)
-            .collect::<std::collections::BTreeSet<_>>();
-        for entry in sources
-            .all_landmark_entries()?
-            .filter(|e| sop_world::landmarks::coupled_neighbor(e).is_some())
-        {
-            let supported = self.landmark_supports(entry, physics, walker)?;
-            let viewed = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.gpu_requested || d.required));
-            let cpu = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.cpu_required || d.required));
-            if !cpu && !viewed && !supported {
-                continue;
-            }
-            for &tile in &entry.tiles {
-                if let Some(row) = demand.iter_mut().find(|d| d.tile == tile) {
-                    row.required |= supported;
-                    row.cpu_required |= cpu;
-                    row.gpu_requested |= viewed;
-                    row.priority = row.priority.min(if supported { 0 } else { 100 });
-                } else {
-                    ensure!(demand.len() < 49, "whole authored Source family residency limit");
-                    demand.push(Demand { cpu_required: cpu, gpu_requested: viewed,
-                        tile,
-                        priority: if supported { 0 } else { 100 },
-                        required: supported,
-                    });
-                }
-            }
-        }
-        Ok(())
+        sop_world::landmarks::source_demands(sources.all_landmark_entries()?, demand, |entry| self.landmark_supports(entry, physics, walker))
     }
 }

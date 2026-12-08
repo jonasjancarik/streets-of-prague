@@ -22,6 +22,47 @@ pub const MAX_REPLACEMENTS: usize = 19;
 /// Two authored and three survey Source homes share the exact single-home
 /// collision/render plus authenticated neighboring base-grid contract.
 pub const COUPLED_HOMES: usize = 5;
+/// Complete the existing authored two-tile owners after joining repeated actor
+/// interests. A demand row is not a resident: player, prediction and camera
+/// footprints intentionally repeat the same tile before Cache reconciliation.
+pub fn source_demands<'a>(
+    entries: impl Iterator<Item = &'a LandmarkEntry>,
+    demand: &mut Vec<crate::streaming::Demand>,
+    supported: impl Fn(&LandmarkEntry) -> Result<bool>,
+) -> Result<()> {
+    demand.sort_unstable_by_key(|row| row.tile);
+    demand.dedup_by(|next, kept| {
+        if next.tile != kept.tile { return false; }
+        kept.required |= next.required;
+        kept.cpu_required |= next.cpu_required;
+        kept.gpu_requested |= next.gpu_requested;
+        kept.priority = kept.priority.min(next.priority);
+        true
+    });
+    // Donors added below never recursively create another family's interest.
+    let base = demand.iter().map(|d| d.tile).collect::<std::collections::BTreeSet<_>>();
+    for entry in entries.filter(|e| coupled_neighbor(e).is_some()) {
+        let support = supported(entry)?;
+        let viewed = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.gpu_requested || d.required));
+        let cpu = demand.iter().any(|d| base.contains(&d.tile) && entry.tiles.contains(&d.tile) && (d.cpu_required || d.required));
+        if !cpu && !viewed && !support { continue; }
+        for &tile in &entry.tiles {
+            if let Some(row) = demand.iter_mut().find(|d| d.tile == tile) {
+                row.required |= support;
+                row.cpu_required |= cpu;
+                row.gpu_requested |= viewed;
+                row.priority = row.priority.min(if support { 0 } else { 100 });
+            } else {
+                ensure!(demand.len() < 49, "whole authored Source family residency limit");
+                demand.push(crate::streaming::Demand {
+                    tile, priority: if support { 0 } else { 100 }, required: support,
+                    cpu_required: cpu, gpu_requested: viewed,
+                });
+            }
+        }
+    }
+    Ok(())
+}
 pub fn coupled_neighbor(entry: &LandmarkEntry) -> Option<TileId> {
     match (entry.name.as_str(), entry.home, entry.tiles.as_slice()) {
         ("tyn", Some(TileId(56, 64)), [TileId(56, 64), TileId(57, 64)]) => Some(TileId(57, 64)),
