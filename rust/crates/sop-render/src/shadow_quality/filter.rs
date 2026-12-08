@@ -18,7 +18,19 @@ pub(super) struct Candidate {
     #[cfg(not(target_arch="wasm32"))]
     probe: Option<crate::car_probe::FilterPipelines>,
 }
+/// Publication readiness is deliberately stronger than an intent invoice.
+/// A paid manual request can hold the accepted canvas while this fence drains.
 pub(super) fn quote(r: &Renderer, soft: bool) -> Result<usize> {
+    let bytes=resource_quote(r,soft)?;
+    #[cfg(not(target_arch="wasm32"))]
+    if soft!=r.shadow_quality.soft && let Some(probe)=&r.car_probe {
+        ensure!(probe.queue_ready(r)?,"pending Source probe capture; current filter kept");
+    }
+    Ok(bytes)
+}
+/// Exact installed-family/capability/CPU invoice, including actual probe owner.
+/// This does not claim that a previous capture has finished or permit a swap.
+pub(super) fn resource_quote(r: &Renderer, soft: bool) -> Result<usize> {
     if soft == r.shadow_quality.soft {
         return Ok(0);
     }
@@ -46,10 +58,6 @@ pub(super) fn quote(r: &Renderer, soft: bool) -> Result<usize> {
     #[cfg(not(target_arch="wasm32"))]
     if let Some(probe) = &r.car_probe {
         probe.check(r)?;
-        ensure!(
-            probe.queue_ready(r)?,
-            "pending Source probe capture; current filter kept"
-        );
     }
     #[cfg(not(target_arch="wasm32"))]
     let probe_bytes=if r.car_probe.is_some(){size_of::<crate::car_probe::FilterPipelines>()+crate::car_probe::filter_scratch_bytes()}else{0};

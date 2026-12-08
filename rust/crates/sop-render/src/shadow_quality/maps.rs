@@ -103,7 +103,7 @@ impl Renderer {
     pub(crate) fn retain_owned_shadow_maps(&mut self,ready:Prepared)->Retired{Publication{renderer:self,ready}.retaining()}
     pub fn shadow_replacement_bytes(&self, q: Quality) -> Result<u64> {
         q.validate()?;
-        super::filter::quote(self,q.soft)?;
+        super::filter::resource_quote(self,q.soft)?;
         ensure!(q.sun_size<=self.device.limits().max_texture_dimension_2d&&q.lamp_size<=self.device.limits().max_texture_dimension_2d&&(q.lamp_level<3||6144<=self.device.limits().max_texture_dimension_2d),"requested Source shadow size exceeds the accepted device; current kept");
         let a = self
             .shared_atmosphere
@@ -130,7 +130,7 @@ impl Renderer {
     pub fn shadow_replacement_cpu_bytes(&self,q:Quality)->Result<usize>{
         q.validate()?;
         let bytes=std::mem::size_of::<Prepared>()+std::mem::size_of::<Retired>()+std::mem::size_of::<RawMaps>()+std::mem::size_of::<MapBindings>();
-        let bytes=bytes+super::filter::quote(self,q.soft)?;
+        let bytes=bytes+super::filter::resource_quote(self,q.soft)?;
         // Native already holds this frame inside SHADER_CPU_BYTES. The browser
         // now stages this same map transaction too, so its temporary descriptors
         // are quoted before the first view/bind allocation.
@@ -144,14 +144,18 @@ impl Renderer {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) fn quality_shadow_maps_cpu_bytes(&self,q:Quality)->Result<usize>{
-        self.shadow_replacement_cpu_bytes(q)?.checked_sub(super::filter::quote(self,q.soft)?).context("shadow map-only CPU invoice")
+        self.shadow_replacement_cpu_bytes(q)?.checked_sub(super::filter::resource_quote(self,q.soft)?).context("shadow map-only CPU invoice")
     }
     #[cfg(not(target_arch="wasm32"))]
     pub(crate) async fn prepare_quality_shadow_maps<T>(&self,q:Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu)->Result<Prepared>{
         self.prepare_shadow_maps_with_filter(q,cache,cpu,false).await
     }
     async fn prepare_shadow_maps_with_filter<T>(&self,q:Quality,cache:&sop_world::streaming::Cache<T>,cpu:&sop_world::streaming::TemporaryCpu,with_filter:bool)->Result<Prepared>{
-        let bytes=self.shadow_replacement_cpu_bytes(q)?-if with_filter{0}else{super::filter::quote(self,q.soft)?};
+        // Direct map/filter edits still require the real capture fence BEFORE
+        // allocating maps. Whole Quality owns a paid request and checks the
+        // same fence before its all-family AA preparation/publication.
+        if with_filter {super::filter::quote(self,q.soft)?;}
+        let bytes=self.shadow_replacement_cpu_bytes(q)?-if with_filter{0}else{super::filter::resource_quote(self,q.soft)?};
         ensure!(cache.owns_temporary_cpu(cpu)&&cpu.bytes()>=bytes,"same-cache complete shadow candidate CPU quote");
         let allocated_bytes = self.shadow_replacement_bytes(q)?;
         let a = self.shared_atmosphere.as_ref().unwrap();
