@@ -128,7 +128,8 @@ function actualOwnedContacts(s,id){return(s.physics.r2.contacts??[]).filter(c=>s
 // Low-speed observer reverse, rechecked against actual CURRENT owners each step.
 export function parkedReverseClearance(s,target,initial,clear,left){
  const b=s.physics?.r2?.owned_four_wheel,m=b?.readback?.motion;
- const support=same(b?.id,target.id)&&m?.owner===s.physics.epoch&&m.sequence===s.physics.scene.steps&&m.wheel_count===4&&m.wheel_contact?.length===4&&m.wheel_contact.every(Boolean);
+ assert(same(b?.id,target.id)&&m?.owner===s.physics.epoch&&m.sequence===s.physics.scene.steps&&m.wheel_count===4&&m.wheel_contact?.length===4&&m.wheel_contact.every(v=>typeof v==='boolean'),'actual reverse current fullID/body/epoch/readback unavailable');
+ const support=m.wheel_contact.every(Boolean);
  const frontFloor=initial.front===null?-.25:Math.min(-.25,initial.front-.25);
  if(!support||!clear.logical_complete||clear.unknown.length||clear.people.length||clear.rear!==null&&clear.rear<=left+.25||clear.front!==null&&clear.front<frontFloor){
   const detail={id:target.id,epoch:s.physics.epoch,step:s.physics.scene.steps,left,initial_front:initial.front,clearance:clear,wheel_contact:m?.wheel_contact};
