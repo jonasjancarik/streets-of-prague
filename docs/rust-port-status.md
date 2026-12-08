@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## R227 short native continuation batch; camera transition accepted, 8 December
+
+R226 source d4ce6dbd0 builds195.006s, frozen3b08749f. Actual full startup
+1796756455184-10352 crosses the Refuse hold: first Start and Continue each complete
+a real step. New reaches its genuine map/place choice, Night/Cloudy/Overhead and
+Start. It then exposes Unready because Overhead attempts unpublished SELF
+extraction before its real ground arrives. The authenticated held-start path
+now keeps the retained canvas and frame-unready state until that ground exists;
+live, restore and actual invalid-ready-geometry errors remain. Captured actual
+retarget/body extraction case passes0.01s. Overall63.832s failed receipt remains.
+
+Third/Overhead/Third1796756570494-33536 passes29.281s, with all three views
+reviewed. Wall1101 is genuinely exposed as current typed base geometry before
+the complete eleven-wall fine cohort returns; device, paused physical actors,
+Scene, clock and RNG stay held. Source intentionally uses base layer54 versus
+close layer58 at the audited points. Limb differences follow Source controller
+release/reclaim, with all eight full-ID Source poses/actions unchanged; no paused
+clip-clock advance or extra material defect is established. Reuse this result.
+
+Radio runtime validation also rejects the attempted render-rate selector before
+the GPU0.792s; the earlier CLI-only preflight was insufficient. Its actual fix
+uses the existing explicit Step count1 input to select the existing structured
+receipt path. Omitted-count legacy behavior, multi-step mute restriction,
+default budget, fixed timestep and physical readiness remain unchanged. Radio
+sends count1 and refuses render-rate/budget flags before launch. Three production
+helper cases, captured zero-progress/partial-clock/pause replay and JS syntax
+pass; affected Native strict34.675s passes. Do not claim that check included the
+independent later cold-preview guard; their combined production build follows.
+
+No additional broad strict or lifecycle replay is requested. One optimized
+candidate combines both actual blockers, then only ordinary New/startup and
+short radio continuation need affected device checks before the real district
+route. The accepted camera, parking, flight, Swan and weather evidence is reused.
+
 ## R226 actual birth-demand lifetime and test throughput, 8 December
 
 R225 optimized source8954d2aee builds227.919s after strict61.674s, frozen6345c749.
