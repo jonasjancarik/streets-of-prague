@@ -37,6 +37,40 @@ const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,v){const text=JSON.stringify(v,null,2);assert(Buffer.byteLength(text)<16*1024*1024);writeFileSync(p,text);}
+// Keep the first scenario failure independently of later shutdown/receipt I/O.
+// A secondary artifact failure must never replace that original exception.
+export function recordSmokeFailure(out,name,error,original){
+  try{json(join(out,name+'.json'),{error:error?.stack??String(error)});}catch(writeError){console.error(`Could not preserve ${name}: ${writeError.message}`);}
+  return original??error;
+}
+export function storeOwnedTracePhysics(out,index,physics){
+  assert(Number.isInteger(index)&&index>=0&&index<80,'existing owned trace bound');
+  // The existing fare carrier permits80 marks. Preserve the shared writer's
+  // 64-file segment limit without enlarging records or discarding later marks.
+  const segment=Math.floor(index/64),directory=segment?join(out,'trace-'+segment):out;
+  if(segment)mkdirSync(directory,{recursive:true});
+  const record=storeTracePhysics(directory,index%64,physics);
+  return segment&&record?{...record,file:'trace-'+segment+'/'+record.file}:record;
+}
+export function ownedPlayerReceipt(out,index,player,capture){
+  assert(Number.isInteger(index)&&index>=0&&index<80,'existing owned trace bound');
+  if(player===undefined)return {};
+  let record;
+  if(capture){
+    assert(/^[a-z0-9-]+\.json$/.test(capture),'local immutable capture record required');
+    const raw=read(join(out,capture),16*1024*1024);
+    assert.deepEqual(JSON.parse(raw).player_vehicle,player,'capture does not contain this actual player owner');
+    record={file:capture,bytes:raw.length,sha256:hash(raw),field:'player_vehicle'};
+  }else{
+    const file='trace-player-'+String(index).padStart(2,'0')+'.json',raw=JSON.stringify(player,null,2);
+    assert(Buffer.byteLength(raw)<16*1024*1024,'bounded actual player owner');writeFileSync(join(out,file),raw,{flag:'wx'});
+    record={file,bytes:Buffer.byteLength(raw),sha256:hash(raw)};
+  }
+  // Keep the readable active owner, with the COMPLETE growing cabin roster in
+  // its immutable record. The roster is evidence, not repeated report payload.
+  const {loose_cabins,...summary}=player;
+  return {player_vehicle:{...summary,loose_cabins_count:loose_cabins?.length??0},player_vehicle_record:record};
+}
 const SOURCE_PROFILES=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles;
 export function sourceVariant(vehicle,name=SOURCE_NAMES[vehicle]){
  if(heavyRoad(vehicle)){assert.equal(name,null);return heavyProfile(vehicle);}
@@ -342,7 +376,7 @@ async function main(){
   async function call(command){bounded();assert(active?.confirmed&&!active.exited,'only confirmed owned child may receive commands');const s=await send(command,active.port);if(s.game)last=s;return s;}
   function valid(s,checkMission=true){bounded();if(constructorChoice&&sourceName===null&&s.player_vehicle?.phase==='Seated'){sourceName=s.game.car.variant?.name;assert(typeof sourceName==='string','Source constructor must choose a real named variant');sourceVariant(vehicle,sourceName);}if(r2Check&&s.physics?.r2){if(nearbyEpoch!==s.physics.epoch){if(nearbyEpoch!==null)nearbyScenes.push(nearby.summary());nearby=ordinaryCollector();nearbyEpoch=s.physics.epoch;}nearby.inspect(s);}assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length);assert(s.detailed_avatar.gpu_ready&&s.shared_lighting.hdr_samples===4);if(s.player_vehicle?.phase==='Seated')validateSeated(s,vehicle,sourceName);if(taxiMissionCheck&&checkMission)taxiMission(s);if(r2Check){ownedR2Identity=ownedRoadIdentity(s,ownedR2Identity);validateOwnedCarR2(s,vehicle,ownedR2Identity.id);}if(startupCheck)validateStartupStock(s,startupPlan);return s;}
   // Hatch contributes at most27 markers:12 captures,4 readiness,4 saves,2 entry results,5 actions. District adds8 checkpoints+10 views;45 stays below the existing external trace writer's64-slot bound.
-  function mark(label,s=last){assert(trace.length<(districtCheck?27+district.additional_trace_marks:taxiFareCheck?80:56));trace.push({label,run:active.number,physics:r2Check?(districtCheck?storeTracePhysics(out,trace.length,s.physics):s.physics):undefined,startup_stock:startupCheck?s.startup_stock:undefined,game:s.game,player_vehicle:s.player_vehicle,clock:s.progress.clock,graphics:s.graphics,save:s.save,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,crowd:taxiMissionCheck?s.crowd:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined});}
+  function mark(label,s=last,capturedPlayer){assert(trace.length<(districtCheck?27+district.additional_trace_marks:taxiFareCheck?80:56));trace.push({label,run:active.number,physics:r2Check?storeOwnedTracePhysics(out,trace.length,s.physics):undefined,startup_stock:startupCheck?s.startup_stock:undefined,game:s.game,...(capturedPlayer??ownedPlayerReceipt(out,trace.length,s.player_vehicle)),clock:s.progress.clock,graphics:s.graphics,save:s.save,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,crowd:taxiMissionCheck?s.crowd:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined});}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   // Scripted traffic initializes on the first ordinary step, not status polling.
   // Preserve the exact cold save clock here; every stepped state checks full readiness.
@@ -368,7 +402,7 @@ async function main(){
     if(!preserveView){await call({op:'view',view});await call({op:'orbit',yaw:aim?.yaw??0,pitch:aim?.pitch??0});}else assert(!aim,'dialog capture must preserve current actual view');let s=await step({},24);
     const expected={epoch:s.physics?.epoch,id:structuredClone(s.player_vehicle.id),view:s.game.view,vehicle,sourceName,seated};let accepted=false;
     for(let attempt=0;attempt<4;attempt++){
-      const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=districtCheck?readCaptureStatus(join(out,`${label}.json`)):JSON.parse(read(join(out,`${label}.json`),4*1024*1024));
+      const status=await call({op:'capture',path:join(out,`${label}.png`)}),m=readCaptureStatus(join(out,`${label}.json`));
       const pending=r2Check?captureMetadataHold(status,m,expected):null;
       if(pending){
         const name=label+'-metadata-preparing-'+attempt;for(const extension of['.png','.json']){const target=join(out,name+extension);assert(!existsSync(target));renameSync(join(out,label+extension),target);}
@@ -393,7 +427,8 @@ async function main(){
     if(heavyRoad(vehicle)){heavyCapture(s,vehicle,view,seated);if(seated)validateSeated(s,vehicle,sourceName);}
     else if(seated)association=validateSeatedCapture(s,vehicle,view,sourceName);
     else {assert(!s.game.driving&&!s.player_vehicle.controlled);assert(view==='eye'||(formedCheck&&vehicle==='coupe'),'extra foot views are scoped to formed Coupe review');if(view==='eye'){const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}}
-    assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,packet_association:association,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',player_vehicle:s.player_vehicle,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,camera:s.camera,walker:seated?undefined:s.game.walker,expected_registration:plateGeometry?(seated?s.player_vehicle.presentation.registration:registrationExpected):undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined,draw:d});mark(label,s);return s;
+    const capturedPlayer=ownedPlayerReceipt(out,trace.length,s.player_vehicle,label+'.json');
+    assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);captures.push({label,run:active.number,view,packet_association:association,eye_policy:seated&&view==='eye'?'ordinary current driving camera':'actual requested view',...capturedPlayer,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,camera:s.camera,walker:seated?undefined:s.game.walker,expected_registration:plateGeometry?(seated?s.player_vehicle.presentation.registration:registrationExpected):undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined,draw:d});mark(label,s,capturedPlayer);return s;
   }
   function cabin(s,id){return s.player_vehicle?.loose_cabins?.find(c=>key(c.id)===id);}
   async function waitFoot(id,label){let s=last;for(let n=0;n<360&&(s.game.driving||s.player_vehicle.id);n+=6)s=await step({},6);valid(s);assert(!s.game.driving&&!s.game.boarding.play&&!s.player_vehicle.id,'actual timed exit did not return body');assert.equal(s.game.car.class,'hatch');assert.equal(s.player_vehicle.key,s.pause_menu.scene_epoch*2**32+2);assert.equal(s.player_vehicle.restored_station_for_active_body,null,'original Hatch inherited the other body station');const c=cabin(s,id);assert(c?.empty&&c.car?.class===vehicle,'same genuinely empty leased four-wheel body missing');mark(label,s);return s;}
@@ -463,7 +498,7 @@ async function main(){
     s=await call({op:'pause_menu',action:'toggle'});const frozen={car:s.game.car,clock:s.progress.clock,id:s.player_vehicle.id};s=await step({throttle:1},120);assert.deepEqual({car:s.game.car,clock:s.progress.clock,id:s.player_vehicle.id},frozen,'pause changed retained body/clock');await call({op:'pause_menu',action:'close'});mark('pause-retained',s);
     const saved=await save();if(vehicle!=='sedan')assert(!('ram'in JSON.parse(saved.raw).car),'native non-Sedan capture added an optional field absent from source');s=await menuLoad(saved);if(taxiFareCheck)assertFarePersisted(s,taxiOfferEvidence.expected);await shot('menu-reloaded-third','third');s=await call({op:'status'});const gen=s.graphics.generation,kept={car:s.game.car,id:s.player_vehicle.id,parked:s.player_vehicle.parked,clock:s.progress.clock,registration:s.player_vehicle.presentation.registration};await call({op:'gpu_destroy'});s=await ready('gpu-recreated');if(taxiFareCheck)assertFarePersisted(s,taxiOfferEvidence.expected);assert(s.graphics.generation>gen&&s.graphics.last_fault.callback.reason==='Destroyed');assert.deepEqual({car:s.game.car,id:s.player_vehicle.id,parked:s.player_vehicle.parked,clock:s.progress.clock,registration:s.player_vehicle.presentation.registration},kept,'GPU reset changed CPU owner/visual history');await shot('gpu-recreated-third','third');await retire();
     s=await startChild(saved.slot,'fresh-source-quick-seat');if(taxiFareCheck)assertFarePersisted(s,taxiOfferEvidence.expected);assert.equal(s.progress.clock,saved.data.clock);assert(!s.game.boarding.play);assert.equal(s.player_vehicle.paint,saved.data.car.paint);assert(Math.hypot(...local(saved.data).map((v,i)=>v-[s.game.car.x,s.game.car.y][i]))<.003);await shot('fresh-third','third');await shot('fresh-eye','eye');await shot('fresh-top','overhead');await retire();assert.equal(hash(read(savePath(profile,'hand:1'),1024*1024)),derivedHash);assert.equal(hash(read(savePath(profile,saved.slot),1024*1024)),saved.sha256);passed=true;
-  }catch(e){error=e;}
+  }catch(e){error=recordSmokeFailure(out,'original-error',e);}
   finally{
     try{
       for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);}}
@@ -471,7 +506,8 @@ async function main(){
       if(hash(read(savePath(seedProfile,seedSlot),1024*1024))!==seedHash){error??=Error('supplied seed profile changed');passed=false;}
       passed=passed&&!error&&!aborted&&runs.every(a=>a.exited);for(const a of runs)writeFileSync(join(out,`native-${a.number}.log`),a.log);json(join(out,'last.json'),{last,trace});
       json(join(out,'result.json'),{passed,vehicle,district:districtReceipt,district_check:districtCheck,district_helper_sha256:districtCheck?hash(read(new URL('./rust-district-route-check.mjs',import.meta.url),64*1024)):undefined,source_constructor:constructorChoice,source_variant:sourceName,nearby_ordinary:[...nearbyScenes,nearby.summary()],startup_stock_check:startupCheck,startup_plans:startupPlans,rapier_r2_check:r2Check,r2_scope:r2Check?'genuine Source-admitted '+vehicle+' and parked original, one Scene; ordinary E/entry/cancel/remount/short drive/pause/GPU/logical save/menu/fresh; geographic startup qualified only with explicit source proof':undefined,cockpit_check:cockpitCheck,formed_check:formedCheck,formed_profile:formedCheck?'NativeSunHemi':null,correctness_only:true,performance_qualified:false,audio_output_checked:false,visual_review_required:true,taxi_mission_check:taxiOfferCheck,taxi_fare_check:taxiFareCheck,taxi_offer_checkpoint:taxiOfferEvidence,taxi_directions:taxiMissionCheck?routeRecords:undefined,taxi_offer_helper_sha256:taxiMissionCheck?hash(read(new URL('./rust-taxi-offer-check.mjs',import.meta.url),64*1024)):undefined,taxi_route_helper_sha256:taxiMissionCheck?hash(read(new URL('./rust-taxi-route-check.mjs',import.meta.url),64*1024)):undefined,driving_controls_sha256:taxiMissionCheck?hash(read(new URL('./rust-driving-controls.mjs',import.meta.url),64*1024)):undefined,taxi_fare_helper_sha256:taxiFareCheck?hash(read(new URL('./rust-taxi-fare-check.mjs',import.meta.url),64*1024)):undefined,taxi_mission_qualified:false,scope:'source-valid actual owned four-wheel restore, genuine vacancy and ordinary timed E/cancel/same-ID remount, short Physical drive, source save/menu/fresh and GPU; complete coachwork/glazing required only with formed_check; aggregate draws plus actual packet identity, no per-ID GPU visibility claim; no theft/NPC vacancy/forced constructor selection',binary,binary_sha256:binaryHash,near_cache:near,near_sha256:nearHash,formed_cache:coupeCache,formed_cache_sha256:coupeHash,registration_geometry:plateGeometry,registration_review:plateGeometry?'actual source glyph anchors; front/rear eye plus third/normal top PNGs require human readability review':null,facade_cache_proof:facadeProof,facade_auth_helper_sha256:facadeProof?hash(read(new URL('./rust-facade-cache-auth.mjs',import.meta.url),64*1024)):undefined,data,data_area:index.area,data_built:index.built,data_inputs:dataInputs,data_manifest_sha256:hash(JSON.stringify(dataInputs)),projection,initial_local:initial,index_sha256:hash(indexRaw),seed_reference_index_sha256:hash(referenceRaw),harness_sha256:hash(read(new URL(import.meta.url),128*1024)),save_source_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,derived_sha256:derivedHash,patched_fields:['car','heading'],fixed_steps:fixed.stats,preparing_captures:preparingCaptures,captures,trace,runs:runs.map(a=>({number:a.number,pid:a.child.pid,args:a.args,cleanup_observed:a.exited})),interrupted:aborted,error:error?.stack??null});
-    }finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
+    }catch(artifactError){passed=false;error=recordSmokeFailure(out,'artifact-error',artifactError,error);}
+    finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}
   }
   if(error)throw error;assert(passed,'owned child cleanup incomplete');console.log(`Passed source native ${vehicle} lifecycle smoke: ${out}`);
 }
