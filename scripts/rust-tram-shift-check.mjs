@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const job=s=>{const m=s.taxi_mission?.runtime;assert(s.taxi_mission?.ready&&m&&!m.fault,'actual mission host required');return m;};
 export async function beginTramShift({call,step,mark,shot}){
  let s=await call({op:'status'}),m=job(s);
- const before={money:s.progress.money,done:m.progress.tram_done,earned:m.progress.earned,failed:m.progress.failed,standing:structuredClone(s.taxi_mission.progress)};
+ const before={money:s.progress.money,done:m.progress.tram_done,taxi_done:m.progress.done,earned:m.progress.earned,failed:m.progress.failed,standing:structuredClone(s.taxi_mission.progress)};
  assert(Number.isFinite(before.done),'actual Source tram counter unavailable');
  if(m.state==='idle'){s=await call({op:'mission',action:'job'});m=job(s);}
  assert(m.state==='offer'&&m.id==='tram','ordinary driven Tram must select Tram shift');
@@ -18,12 +18,25 @@ export async function beginTramShift({call,step,mark,shot}){
 export function observeTramShift(state,s){
  const m=job(s),done=m.progress.tram_done===state.before.done+1,served=done?5:m.tram_shift?.served;
  assert.equal(m.progress.failed,state.before.failed,'ordinary shift failed');
+ assert.equal(m.progress.done,state.before.taxi_done,'Tram shift must not increment the Taxi counter');
+ assert.equal(m.progress.tram_done,state.before.done+(done?1:0),'one completed Source Tram shift');
  if(served>state.stops.length){assert.equal(served,state.stops.length+1,'observe every actual door-close boundary');
-  const p=s.trams.runtime.passengers;assert(!p.doors);const pay=60+6*(p.on+p.off);state.paid+=pay;state.stops.push({name:p.at,on:p.on,off:p.off,pay,clock:s.progress.clock});
+  const p=s.trams.runtime.passengers;assert(!p.doors);assert(typeof p.at==='string'&&p.at.length&&p.at!==state.stops.at(-1)?.name,'Source shift needs a distinct next named stop');assert([p.on,p.off].every(v=>Number.isSafeInteger(v)&&v>=0),'actual closed-wave passenger counts');const pay=60+6*(p.on+p.off);state.paid+=pay;state.stops.push({name:p.at,on:p.on,off:p.off,pay,clock:s.progress.clock,left:m.left});
  }
- if(!done){assert.equal(m.id,'tram');assert.equal(m.run,state.run);assert.equal(m.pay,state.paid);assert.equal(s.progress.money,state.before.money);}
+ if(!done){assert.equal(m.id,'tram');assert.equal(m.run,state.run);assert.equal(m.pay,state.paid);assert.equal(s.progress.money,state.before.money);assert.equal(m.progress.earned,state.before.earned);}
  else{assert.equal(s.progress.money,state.before.money+state.paid);assert.equal(m.progress.earned,state.before.earned+state.paid);for(const field of['taxis','couriers','pubs'])assert.equal(s.taxi_mission.progress[field],state.before.standing[field]);}
  return done;
+}
+export function selfTestShift(){
+ const state={before:{money:9954,done:0,taxi_done:2,earned:100,failed:1,standing:{taxis:0,couriers:1,pubs:2}},stops:[],paid:0,run:7};
+ const s={progress:{money:9954,clock:43200},taxi_mission:{ready:true,progress:{taxis:0,couriers:1,pubs:2},runtime:{id:'tram',run:7,pay:0,left:240,tram_shift:{served:0},progress:{tram_done:0,done:2,earned:100,failed:1}}},trams:{runtime:{passengers:{doors:false,at:'first',on:3,off:2}}}};
+ for(let n=0;n<5;n++){s.trams.runtime.passengers.at=`stop${n}`;s.taxi_mission.runtime.tram_shift.served=n+1;s.taxi_mission.runtime.pay=90*(n+1);if(n===4){s.taxi_mission.runtime.progress.tram_done++;s.taxi_mission.runtime.progress.earned+=450;s.progress.money+=450;}assert.equal(observeTramShift(state,s),n===4);}
+ assert.equal(state.paid,450);assert.equal(state.stops.length,5);
+ const wrong=structuredClone(s);wrong.taxi_mission.runtime.progress.done++;assert.throws(()=>observeTramShift(state,wrong),/Taxi counter/);
+ const extra=structuredClone(s);extra.taxi_mission.runtime.progress.tram_done++;assert.throws(()=>observeTramShift(state,extra),/one completed Source/);
+ const pending={...state,before:{...state.before,done:1,money:s.progress.money,earned:s.taxi_mission.runtime.progress.earned},stops:[],paid:0};
+ const open=structuredClone(s);open.taxi_mission.runtime.progress.tram_done=1;open.taxi_mission.runtime.tram_shift.served=1;open.taxi_mission.runtime.pay=90;open.trams.runtime.passengers.doors=true;assert.throws(()=>observeTramShift(pending,open));
+ const repeated=structuredClone(open);repeated.trams.runtime.passengers.doors=false;repeated.taxi_mission.runtime.tram_shift.served=2;assert.throws(()=>observeTramShift({...pending,stops:[{name:repeated.trams.runtime.passengers.at}]},repeated),/distinct next named stop/);
 }
 export async function finishTramShift(context,state,id){
  const{call,step,mark,shot}=context;let s=await call({op:'status'}),ticks=0;
@@ -45,5 +58,5 @@ export async function finishTramShift(context,state,id){
   s=await step({throttle},count);ticks+=count;
  }
  assert.equal(state.stops.length,5);mark('tram-shift-source-done',s);await shot('tram-shift-complete-eye','eye');await shot('tram-shift-complete-top','overhead');
- return{s,receipt:{completed:true,run:state.run,stops:state.stops,paid:state.paid,done:job(s).progress.tram_done,continuation_steps:ticks,active_job_persisted:false}};
+ return{s,receipt:{completed:true,run:state.run,stops:state.stops,paid:state.paid,done:job(s).progress.tram_done,earned:job(s).progress.earned,taxi_done:job(s).progress.done,continuation_steps:ticks,active_job_persisted:false}};
 }
