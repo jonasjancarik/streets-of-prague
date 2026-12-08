@@ -381,3 +381,45 @@ fn actual_52_61_same_source_quality_transfer_keeps_taken_lease_and_empty_slot() 
     drop((taken,others,capacity));assert_eq!(pool.active(),0);assert_eq!(cache.counts().cpu_bytes,0);
     eprintln!("actual52_61 Source2/8→4/16 opaque same-Cache transfer:3488:g1 remains unlinked/same pose/damage; no new cohort, pending/foreign/cancel refuse, real tile drop stays distinct");Ok(())
 }
+
+#[test]
+fn actual_swan_live_parking_birth_interest_survives_unchanged_lowest_view() -> Result<()> {
+    use sop_world::{ground_quality::Spacing, ground_work::Profile, parking_inputs::context::{Home, Page}, streaming::{Coverage, NearbyTiles}, tile_job::physics_budget::WorkerBudget};
+    struct Files(std::path::PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self,p:&str)->Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(public.join("data/praha_now"));let index=Arc::new(MapIndex::decode(&immediate(files.read("index.json"))?)?);
+    let coverage=Coverage::new(&index);
+    // R223 actual last: current accepted250m view, no candidate, target on Foot.
+    let camera=[-3987.1419150723395,2273.6575542232713];
+    let accepted=[-3987.1344773643154,2273.539470248563];
+    let target=[-3987.118640701182,2273.3583219815555];
+    let protected=[TileId(51,59),TileId(52,60),TileId(52,61),TileId(52,62),TileId(53,60),TileId(53,61),TileId(53,62),TileId(54,60),TileId(54,61),TileId(54,62)];
+    let birth_only=[TileId(52,63),TileId(53,63),TileId(54,59),TileId(54,63),TileId(55,60),TileId(55,61),TileId(55,62)];
+    let old_keep=|tile|->Result<bool>{Ok(protected.contains(&tile)||coverage.source_keeps_tile(tile,camera,250.)?||coverage.source_keeps_tile(tile,accepted,250.)?)};
+    for tile in birth_only {assert!(coverage.source_keeps_tile(tile,target,380.)?);assert!(!old_keep(tile)?);}
+    let mut around=NearbyTiles::new(49)?;coverage.around(target,380.+index.tile*0.5,&mut around)?;
+    assert!(around.entries().len()<=49,"same complete existing Source home envelope");
+    let tile=birth_only[0];let sources=Arc::new(immediate(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let mut cache=Cache::new(Budget{cpu_bytes:768*1024*1024,..Default::default()})?;
+    cache.reconcile([Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false}])?;
+    let ticket=cache.requests()[0];let worker=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();
+    let prepared=immediate(TileBytes::fetch(&files,&index,tile))?.with_ground_work(Profile::NativeFullCityCache49).with_source_ground().with_standing_request(sop_world::standing_trees::Request::Requested).with_ground_spacing(Spacing{fine:4.,flat:8.})?.build_r1(index.clone(),Some(sources),None,||false)?;
+    // EXACT Cohort::new accepted_world + Page authentication, not an invented World.
+    assert!(prepared.world.source_ground&&prepared.world.standing_request==sop_world::standing_trees::Request::Requested&&prepared.world.standing.is_some());
+    Page::from_prepared(&index,ticket,&prepared)?;
+    let bytes=prepared.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((prepared,bytes))));drop(worker);
+    let prepared=cache.resident(tile).unwrap().payload.as_ref().unwrap();let weak=Arc::downgrade(&prepared.world);
+    let invoice=Home::pin_bytes(prepared)?;assert!(Home::pin(&index,ticket,prepared,invoice-1).is_err());
+    let credit=cache.reserve_temporary_cpu(invoice).unwrap();let home=Home::pin(&index,ticket,prepared,credit.bytes())?;let mut stamp=home.stamp()?;
+    assert!(stamp.owns_payload(&index,ticket,prepared));assert!(!old_keep(tile)?,"old live policy would immediately call onDrop after admitting this home");
+    for _ in 0..8 {assert!(old_keep(tile)?||coverage.source_keeps_tile(tile,target,380.)?);assert!(stamp.owns_payload(&index,ticket,cache.resident(tile).unwrap().payload.as_ref().unwrap()));}
+    let current=cache.counts().cpu_bytes;let cancelled=cache.begin_replacement(ticket,0).unwrap();assert!(cache.cancel_replacement(&cancelled));assert!(stamp.follow_published(&index,&cache,&cancelled).is_err());assert_eq!(cache.counts().cpu_bytes,current);
+    assert!(!coverage.source_keeps_tile(tile,[3.05,-187.6],380.)?,"genuine relocated interest still permits Source onDrop");
+    cache.reconcile([])?;assert!(cache.resident(tile).is_none());assert!(weak.upgrade().is_some(),"actual private worker pin survives Cache removal");
+    drop((home,credit,stamp));assert!(weak.upgrade().is_none());assert_eq!(cache.counts().cpu_bytes,0);
+    eprintln!("R223 exact seven birth-only rows; actual52_63 passes full Source parking admission, same380m interest keeps unchanged home, true onDrop/cancel/pin refusal and last-drop refund preserved");Ok(())
+}

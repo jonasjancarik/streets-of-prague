@@ -212,12 +212,23 @@ impl App {
         Ok(Some(keep))
     }
     #[cfg(feature="rapier-physics")]
+    fn live_parking_target(&self)->[f64;2]{
+        self.player_air.current().map_or_else(||if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]},|(_,s)|s.point)
+    }
+    #[cfg(feature="rapier-physics")]
     pub(super) fn retire_parking_tiles(&mut self)->Result<bool>{
         // Observe an acknowledged same-Source publication before considering
         // any home stale, including recovery after a later stream update error.
         if let Some(stream)=&self.streaming{self.parking.follow_published(stream)?;}
         if self.city_continuation.is_some()||self.contact_prefix.is_some(){return Ok(false);}
-        let Some(keep)=self.parking_semantic_keep(None)?else{return Ok(true);};
+        // Adding the live target below must not turn additive construction's
+        // stopped-picture permission into permission to retire its old owners.
+        if let Some(stream)=&self.streaming&&self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),Some(stream.index()))?{return Ok(true);}
+        // Live creation includes the actual380m actor target, independently of
+        // a smaller Auto view. Retire against that SAME interest: otherwise a
+        // just-published accepted home is dropped and constructed again before
+        // the next fixed step, although neither actor nor view has moved.
+        let Some(keep)=self.parking_semantic_keep(Some(self.live_parking_target()))?else{return Ok(true);};
         let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
         let (Some(stream),Some((motion,bridge)),Some(traffic))=(&self.streaming,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking retirement actual scene owners");};
         anyhow::ensure!(registry.owns(stream.index(),self.scene_epoch),"parking retirement actual map/epoch");
@@ -269,7 +280,7 @@ impl App {
         if self.parking.live.is_none(){return Ok(true);}
         let census=self.parking.live.as_ref().unwrap().census();
         if !self.prepare_parking_picture_census(census)?{return Ok(false);}
-        let target=self.player_air.current().map_or_else(||if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]},|(_,s)|s.point);
+        let target=self.live_parking_target();
         self.poll_parking_work(self.scene_epoch,target,self.progress.clock.night(),true)
     }
     fn poll_parking_work(&mut self,epoch:u32,target:[f64;2],night:bool,live:bool)->Result<bool>{
