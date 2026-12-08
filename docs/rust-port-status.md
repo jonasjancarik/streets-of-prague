@@ -41,6 +41,18 @@ These three independent real fixes form one next Native candidate. Reuse the
 accepted29.281s camera transition, vehicle, flight, Swan and weather evidence;
 retain every failed receipt and unfinished native/browser/platform gate.
 
+All three returns are integrated for R228. The resident-install case executes
+the real twelve-page union:208,524,360B live with7,197,768B same-Cache supplement,
+and219,982,048B unbacked replacement peak. Completed cooks remain retained during
+temporary funding pressure; cancel/stale/reset and real-handle last-drop refund
+remain guarded. Native release strict25.329s passes. Dense2_2 uses the same
+96MiB packet/384MiB worker caps; the cache identity/geometry/cancel/escaped-IR
+case passes9.68s. Extra metadata attempts were stopped, not recorded as passes;
+the combined production build is the required gate. Police reuses the existing
+authenticated pre-tail picture hold and retains strict actual-pose lookup after
+release; its production ownership case passes0.02s. No per-helper Native rebuild,
+full lifecycle or precision corpus is added.
+
 ## R227 short native continuation batch; camera transition accepted, 8 December
 
 R226 source d4ce6dbd0 builds195.006s, frozen3b08749f. Actual full startup

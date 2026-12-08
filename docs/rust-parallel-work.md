@@ -1,21 +1,21 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R224 — reuse accepted scenarios
+## Current critical path and owners, R228 — batch actual Native blockers
 
-1. ground_cold owns the actual full-product startup fatal, `unsupported city car
-   class`, including dispatch, application wiring and a focused CPU case. The
-   first R224 run stopped after26.802s; this is a game failure, not a reason to
-   increase RPC timeouts. Main integrates the complete fix into the next batch.
-2. bus_recovery owns full-traffic radio Warm/linger/retirement qualification,
-   using existing current full IDs, timers and a read-only status projection.
-   Reuse accepted stream/decoder/save evidence; no separate audio framework.
-3. lighting_recovery owns camera-mode fine-detail readiness after overhead,
-   separately from the already-passing same-Third GPU recovery. Diagnose actual
-   demand/ownership before changing retained geometry or shaders.
-4. Main reviews complete returns, batches the optimized build and serializes
-   affected device checks. Original Hatch departure, normal flight, bailout,
-   weather and the accepted Swan ride/save tail are reused. The real district
-   route remains required; no more repeated tight0.8m/s parking setup.
+1. ground_cold owns direct resident collider installation: connect existing
+   same-Cache funding to the actual cook-completion path, retain completed work
+   during pressure, preserve current tickets and old/candidate/last-drop guards.
+2. bus_recovery owns Police picture publication through authenticated Source
+   continuations. New logical patrols must wait for actual Traffic poses without
+   inventing a pose or weakening the normal completed-frame requirement.
+3. lighting_recovery owns actual dense2_2 packet lifetime: seal complete IR and
+   drop its temporary vertex index before later phases under the same limits.
+4. Main integrates these complete compatible returns in one Native candidate.
+   Reuse the accepted camera coarse/fine transition, Hatch departure, flight,
+   bailout, weather and Swan ride/save tail. Short startup/radio checks exercise
+   their actual blockers; the full district route remains required. Its failed
+   moving prefix reached normal road speeds and a real install limit, rather
+   than justifying another long replay or a larger timeout.
 
 Full-world correctness runs remain slower than real time. Existing fixed-step
 batches preserve1/60s physics; no10x execution or clean-FPS gain is established.
