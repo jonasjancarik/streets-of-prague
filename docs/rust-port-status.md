@@ -1,5 +1,33 @@
 # Rust engine port: remaining-stage ledger
 
+## R210 cacheless restored Hatch admission
+
+R209 frozenf9904ea0 builds164.451s and proves actual paused light recovery:
+vehicle-night-recreated-third is captured with complete current static/dynamic
+pools and unchanged body/clock. The128.928s scene then reaches fresh source-save
+restore and exposes a separate actual_owned_vehicle_picture hold atScene2step0.
+The dedicated Hatch model/state/binding for1:g1 is ready, but the guard requires
+the absent generic near-car bank. All three native children exit0; the failed
+receipt and partial captures remain. Full night/fresh lifecycle stays open.
+
+The integrated dedicated path checks exact epoch/fullID, retained formed model
+identity, actual supports_car and ready renderer-bound ID. Incomplete/stale/
+orphan dedicated owners cannot borrow generic readiness; specialized cycle,
+service and generic paths remain. Actual saved Car/genuine model CPU case passes,
+foreign model/Coupe and seven stale policy cases refuse, Native17.94/default7.50s
+strict checks pass. No state storage, Scene, physics, observer or resource change.
+One Native-only R210 build and complete affected night scene follow; R208 Wasm,
+manual/local lifecycles and bounded liveAuto evidence remain reusable.
+
+The safer browser fixture still encounters actual resource pressure: atScene7039
+required52_59 needs8301836B with5979886B available; CPU support reports final raw
+owner overlap. Owner is separating real camera/foreground render demand from
+off-view physical support through authenticated Collision Source providers, with
+conservative secondary-view handling. Separately, actual48_59 red→green proves
+the raw mesh was charged in retained World and again as finish input; taking that
+same allocation before the census restores exact-once payment under176MiB.
+Browser admission remains an independent unfinished gate; no limit/content cut.
+
 ## R209 complete light composition; live Auto accepted on R208
 
 R208 samea2bf60e5 passes the scoped moving-Auto run234.170s after sampler-only
