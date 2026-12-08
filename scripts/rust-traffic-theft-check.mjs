@@ -1,5 +1,6 @@
 // Ordinary controls over the existing Praha runner and real Source Traffic.
 import assert from 'node:assert/strict';
+import {acceptedRenderSamples} from './rust-first-person-check.mjs';
 import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -213,6 +214,21 @@ export function parkedAutoSample(s,previous=null){
  assert(Buffer.byteLength(JSON.stringify(sample))<=8192,'bounded two-sample Auto receipt');
  return sample;
 }
+// Optional live-Auto proof uses full real Status only at two completed moving
+// callback points. Inactive/warmup/held facts never become an admitted sample.
+export function movingAutoSample(s,previous=null){
+ const g=s.settings?.graphics,t=g?.auto_frame_timing,a=g?.automatic;
+ if(!a?.enabled||a.pending||a.retiring_old_frames||!t?.active||!t.latest||t.sample_count<=0)return null;
+ const sample=parkedAutoSample(s,previous);if(!sample)return null;
+ assert.equal(g.last_error,null,'live Auto has a real resource/consumer refusal');
+ assert.equal(g.source_input_error,null);
+ assert(Number.isSafeInteger(s.frames)&&s.frames>0&&s.player_vehicle?.id,'moving Auto full Source frame/vehicle absent');
+ assert(Number.isSafeInteger(t.completed)&&t.completed>0&&Number.isSafeInteger(t.current_capture_frame)&&t.current_capture_frame>0,'no actual completed Auto submission');
+ if(previous&&(t.completed<=previous.timing.completed||t.current_capture_frame<=previous.timing.current_capture_frame||s.frames<=previous.frames))return null;
+ const physical=acceptedRenderSamples(s);
+ if(previous){assert.equal(s.graphics.generation,previous.graphics_generation,'moving Auto sample crossed a device recovery');assert(same(s.player_vehicle.id,previous.vehicle),'moving Auto full vehicle identity changed');}
+ return{...sample,accepted_render_samples:physical,hdr:{samples:s.shared_lighting.hdr_samples,extent:s.shared_lighting.hdr_extent,bytes:s.shared_lighting.hdr_target_bytes},vehicle:structuredClone(s.player_vehicle.id)};
+}
 export async function selfTest(){
  // Protocol-only observations: retain real fields without filtering an
  // inactive/pending policy into a fictional ready result, or issuing a call.
@@ -227,6 +243,19 @@ export async function selfTest(){
  const foreignAuto=structuredClone(advancedAuto);foreignAuto.settings.graphics.automatic.accepted='low';assert.throws(()=>parkedAutoSample(foreignAuto),/accepted Auto session/);
  const excessAuto=structuredClone(advancedAuto);excessAuto.settings.graphics.auto_frame_timing.pending_callbacks=121;assert.throws(()=>parkedAutoSample(excessAuto),/callback ownership/);
  assert.equal(firstAuto.point[0],1,'retained first sample must not alias later reply mutation');
+ // Protocol-only current-owner authentication; values here are deliberately
+ // small CPU fixtures, never claimed as device measurements.
+ const live=structuredClone(advancedAuto);live.frames=140;live.graphics={generation:2};live.player_vehicle={id:{slot:3488,generation:1}};
+ const lg=live.settings.graphics;lg.last_error=null;lg.source_input_error=null;lg.source_inputs.samples=4;lg.view.choice='auto';
+ lg.antialiasing={source_samples:4,physical_samples:4};lg.resolution={viewport_matches_window:true,render_extent:[960,640],target_owned_gpu_bytes:1000,current_credit:[16,1000]};
+ lg.auto_frame_timing.sample_count=4;lg.auto_frame_timing.completed=4;
+ live.shared_lighting={active:true,ready:true,hdr_samples:4,hdr_extent:[960,640],hdr_target_bytes:500};
+ const activeFirst=movingAutoSample(live);assert.equal(activeFirst.accepted_render_samples,4);
+ const later=structuredClone(live);later.frames++;later.game.elapsed++;later.game.car.x++;later.physics.scene.steps+=60;later.settings.graphics.auto_frame_timing.completed++;later.settings.graphics.auto_frame_timing.current_capture_frame++;
+ assert(movingAutoSample(later,activeFirst));assert.equal(movingAutoSample(live,activeFirst),null);
+ for(const change of[s=>s.game.paused=true,s=>s.settings.graphics.automatic.enabled=false,s=>s.settings.graphics.automatic.pending=true,s=>s.settings.graphics.auto_frame_timing.active=false]){const bad=structuredClone(later);change(bad);assert.equal(movingAutoSample(bad),null);}
+ for(const change of[s=>s.shared_lighting.hdr_samples=1,s=>s.settings.graphics.resolution.current_credit[1]++,s=>s.settings.graphics.automatic.accepted='lowest',s=>s.graphics.generation++,s=>s.player_vehicle.id.generation++]){const bad=structuredClone(later);change(bad);assert.throws(()=>movingAutoSample(bad,activeFirst));}
+
  const long={walkLength:61.219,id:'forward'},short={walkLength:25,id:'reverse'},tie={walkLength:25,id:'later'};
  assert.equal(shortestParkedApproach([long,short,tie]),short);assert.equal(shortestParkedApproach([]),undefined);assert.throws(()=>shortestParkedApproach(Array(5).fill(long)));
  // Protocol assertions only: an absent projection is never a retirement proof.
@@ -429,6 +458,26 @@ async function adjacentSurface(call,s,from,to){
 export async function observeParked(c,validator){
  const{call,step,mark,shot,ready,profile}=c;let s=await call({op:'status'});check(s);
  const driveStep=c.ownedDriveStep??step;
+ const liveAuto=c.movingAutoCheck?{events:[],samples:[],full_status_reads:0,last_attempt_completed:null,last_key:null}:null;
+ function autoEvent(state){
+  if(!liveAuto)return;
+  assert(!state.game.paused&&state.game.driving,'Auto must not pause ordinary moving controls');
+  const g=state.settings.graphics,a=g.automatic;
+  assert.equal(g.stored.choice,'auto','ordinary moving route lost canonical Auto selection');
+  assert.equal(g.last_error,null,'live Auto resource/consumer refusal');
+  const key=JSON.stringify([a.enabled,a.accepted,a.requested,a.pending,a.retiring_old_frames]);
+  if(key!==liveAuto.last_key){assert(liveAuto.events.length<16,'bounded natural Auto event receipt');liveAuto.events.push({elapsed:state.game.elapsed,steps:state.physics.scene.steps,frames:state.frames,enabled:a.enabled,accepted:a.accepted,requested:a.requested,pending:a.pending,retiring:a.retiring_old_frames});liveAuto.last_key=key;}
+ }
+ async function sampleAuto(state){
+  if(!liveAuto)return state;autoEvent(state);
+  const t=state.settings.graphics.auto_frame_timing,previous=liveAuto.samples.at(-1);
+  if(liveAuto.samples.length>=2||!t?.active||t.completed===liveAuto.last_attempt_completed||previous&&state.physics.scene.steps<previous.scene_steps+60)return state;
+  assert(liveAuto.full_status_reads<8,'bounded full moving-Auto samples did not admit two completed callbacks');
+  liveAuto.full_status_reads++;liveAuto.last_attempt_completed=t.completed;
+  const full=await call({op:'status'});owned(full,id,body);autoEvent(full);
+  const sample=movingAutoSample(full,previous);if(sample)liveAuto.samples.push(sample);
+  return full;
+ }
  assert(s.parking?.live?.accepted>0&&!s.parking.error,'actual accepted Source parked cohort absent');
  const census=structuredClone(s.parking.live);mark('source-parked-accepted-census',s);
  s=await parkedFootState(s,call,step);const queries=[],approaches=[];
@@ -493,9 +542,16 @@ export async function observeParked(c,validator){
  const routes=medicalDriveTargets(c.data,c.index,s);let way;for(const target of routes.targets){let q;for(let n=0;n<120;n++){q=await call({op:'drive_route',x:target.point[0],y:target.point[1]});if(['ready','no_route'].includes(q.drive_route.state))break;s=await step({handbrake:true},1);}if(q.drive_route.state==='ready'&&q.drive_route.reached&&q.drive_route.gap<=3&&q.drive_route.length>=20&&q.drive_route.length<=180){way=usableWay(q,target.point,3);routes.selected=target;routes.record=c.recordRoute?.(q.drive_route);break;}}
  assert(way,'no actual local Source road for empty parked car');let segment=1,driven=0;const anchor=[s.game.car.x,s.game.car.y],driveControls=[];let lastProgress=0,best=Infinity;const driveProof={anchor,routes,points:way.points.length,first:way.points.slice(0,4),controls:driveControls,last:null,initial_device_generation:s.graphics?.generation??null,auto_samples:[]};
  mark('source-parked-actual-road-plan',{...s,parked_drive:driveProof});
- while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;best=Infinity;lastProgress=driven;continue;}const count=parkedCruiseSteps(s,id,way.points[segment],control.input,Math.min(6,3600-driven));if(driveControls.length<8&&driven%60<count)driveControls.push({steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],target:way.points[segment]});s=await driveStep(control.input,count);owned(s,id,body);if(driveProof.auto_samples.length<2){const sample=parkedAutoSample(s,driveProof.auto_samples.at(-1));if(sample)driveProof.auto_samples.push(sample);}driven+=count;assert(Number.isFinite(s.game.car.damage),'actual driven car damage invalid');const remaining=Math.hypot(s.game.car.x-way.points[segment][0],s.game.car.y-way.points[segment][1]);driveProof.last={steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],segment,remaining};if(remaining<best-.25){best=remaining;lastProgress=driven;}assert(driven-lastProgress<300,'ordinary parked road drive is physically obstructed: '+JSON.stringify({id,segment,point:[s.game.car.x,s.game.car.y],target:way.points[segment],egress:parkedEgress(s,{...s.game.car,id})}));}
+ while(segment<way.points.length&&driven<3600){const control=pursuit(s,segment,anchor,way.points,{wheelbase:selected.source.axles.front-selected.source.axles.rear,radius:selected.source.spec.radius,cruise:4,turnSpeed:1.2,arrival:2.5,earlyCornerBrake:true});if(control.reached){segment++;best=Infinity;lastProgress=driven;continue;}const count=parkedCruiseSteps(s,id,way.points[segment],control.input,Math.min(6,3600-driven));if(driveControls.length<8&&driven%60<count)driveControls.push({steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],target:way.points[segment]});s=await driveStep(control.input,count);owned(s,id,body);if(liveAuto)s=await sampleAuto(s);if(driveProof.auto_samples.length<2){const sample=parkedAutoSample(s,driveProof.auto_samples.at(-1));if(sample)driveProof.auto_samples.push(sample);}driven+=count;assert(Number.isFinite(s.game.car.damage),'actual driven car damage invalid');const remaining=Math.hypot(s.game.car.x-way.points[segment][0],s.game.car.y-way.points[segment][1]);driveProof.last={steps:driven,count,input:control.input,point:[s.game.car.x,s.game.car.y],segment,remaining};if(remaining<best-.25){best=remaining;lastProgress=driven;}assert(driven-lastProgress<300,'ordinary parked road drive is physically obstructed: '+JSON.stringify({id,segment,point:[s.game.car.x,s.game.car.y],target:way.points[segment],egress:parkedEgress(s,{...s.game.car,id})}));}
  assert(segment===way.points.length&&Math.hypot(s.game.car.x-anchor[0],s.game.car.y-anchor[1])>10);for(let n=0;speed(s)>.1&&n<360;n++)s=await step({handbrake:true},1);assert(speed(s)<.1);
  for(const view of['third','eye','overhead']){s=await shot('source-parked-owned-'+view,view);owned(s,id,body);if(view==='eye')assert.equal(s.cockpit.refusal,null);}
+ if(liveAuto){
+  assert.equal(liveAuto.samples.length,2,'two admitted moving Source Auto callback/resource samples were not observed: '+JSON.stringify(liveAuto));
+  const publications=liveAuto.events.filter((e,i)=>i>0&&e.accepted!==liveAuto.events[i-1].accepted);
+  s=await call({op:'status'});owned(s,id,body);acceptedRenderSamples(s);
+  mark('source-live-auto-complete',{...s,parked_drive:{...driveProof,live_auto:liveAuto}});
+  return{completed:true,branch:'live_unpaused_auto',census,vehicle:id,body_handle:body,cancelled_entry:true,egress:{steps:egressSteps,start:egressStart,proof:egress,controls:egressControls},routes,driven_steps:driven,drive_controls:driveControls,live_auto:liveAuto,natural_publications:publications,selection_and_live_samples_qualified:true,async_transition_qualified:liveAuto.samples[0].automatic.accepted!==liveAuto.samples[1].automatic.accepted,auto_cancellation_qualified:false,final_auto:structuredClone(s.settings.graphics.automatic),final_source:{epoch:s.physics.epoch,steps:s.physics.scene.steps,elapsed:s.game.elapsed,paused:s.game.paused,driving:s.game.driving},performance_qualified:false,scope:'same authentic E/cancel/remount, reverse and guarded Source-road drive; actual unpaused Auto callbacks/current resources. Natural transitions only if observed; accepted full manual/save/recovery lifecycle reused, not repeated.'};
+ }
  await call({op:'pause',value:true});s=await call({op:'status'});const held=ownershipSnapshot(s);await call({op:'gpu_destroy'});s=await ready('source-parked-device-recovery');assert.deepEqual(ownershipSnapshot(s),held);await call({op:'pause',value:false});
  const slot='hand:2',completed=s.save.completed;s=await call({op:'save',slot});const until=Date.now()+15000;while(s.save.busy||s.save.completed===completed){assert(Date.now()<until,'actual parked Source save did not finish');await new Promise(r=>setTimeout(r,20));s=await call({op:'status'});}
  const data=validator.upgrade(JSON.parse(readFileSync(join(profile,'kv-'+Buffer.from('save:'+slot).toString('hex')+'.json'))));assert(data&&data.car?.type===selected.source.class);assert.equal(data.car.damage,s.game.car.damage);assert.equal(data.car.paint,s.player_vehicle.paint);for(const field of['id','driver','cabin','external_stop','stopped_import'])assert(!(field in data.car),'runtime authority leaked into Source record');
