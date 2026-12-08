@@ -1,5 +1,49 @@
 # Rust engine port: remaining-stage ledger
 
+## R196 frozen Native reuse and R197 passage candidate
+
+R196 sourcec1c9e3c53 builds Native301.744s and Wasm186.392s, frozen as873c7bd6
+and hostedb32a5d25. Subsequent Root observer-only commits5d696/03307/683b/da213
+reuse the exact Native executable; no repeated Native production/unit graph.
+Original F11 and Hatch failures remain unchanged. Actual SourceHatch1:g1 uses
+ReadyHatch.secondary, not the generic controlled picture; its captured image and
+same-ID binding/pose proof pass focused CPU replay and negatives. The observer
+also follows the same Source lease through occupied/rise/nearby roles instead of
+guessing Van. Eight real captured phases pass; live owned menu/fresh remains open.
+
+The F11 observer now distinguishes publication from later Auto requests and
+requires a coherent RPC/FileStorage observation. Auto really publishes Ultra,
+with active probe298 completed and six donors ready, before the next actual
+readiness hold. R196 reuse3 takes137.622s and reaches the unchanged90s Source-page
+deadline:25 coarse/collision,10 fine, required54_60 g104→g129. Candidate99787764B
+plus current288633956B exceeds349363456B by39058264B. The same acknowledged Mánes
+bank89494384B is being duplicated for ground/clutter replacement. Quality owns
+exact immutable-bank reuse with one same-Cache current/candidate/last-ACK lease;
+no content/profile cut or completed fix is claimed.
+
+Hatch reuse4 takes21.798s and stops at capture-time broader readiness: actual
+finite floor, four contacts and Physics/R2 remain ready, but freshly published
+navigation metadata invalidates country-density preparation. World owner owns
+bounded existing preparing-capture handling; actual missing support still fails.
+The optional district journey remains unrun. R195 complete local High lifecycle
+and its clean menu/fresh reload remain accepted and are not repeated for helpers.
+
+R196 genuine176 advances beyond its old completed-Population hold, then rejects
+required51_62 gen24 because Web lacks the existing passage-material kit consumer
+(150.309s). Whole01c13e69c, reconciled8a1e30f14, funds both authenticated atlases,
+prepares/ACKs the existing kit before cold/recovered pages and opts actual packets
+into it. Added retained CPU8388656B Native/8388632B Wasm and GPU11184968B are paid;
+actual decode peak195049450B stays within unchanged234657838B cold credit. Existing
+real-material restore case1PASS4.21s and strictWasm21.297s pass. No future full-cache
+fit or complete176 claim is made.
+
+Main builds this browser-only adapter candidate in the persistent gameplay slot
+while keeping Root Native observer reuse unchanged. First production build in
+that slot takes600.195s (now warm), hosted227b0667 is frozen from exact8a1e30f14,
+and the existing genuine176 scenario runs in exact-source QA. No Native CG was
+needed. The reviewed passage slice is queued for the next compatible Root runtime
+batch; preserve the immutable worktree candidate while its device check is active.
+
 ## R196 completed-Population authority repaired
 
 Wholef8e7a8878 (Root6ae3f1f18) fixes the actual later176 hold. R195 passed the

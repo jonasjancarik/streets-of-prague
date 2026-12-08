@@ -1,5 +1,27 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R197
+
+1. Main keeps frozen873c7bd6 for Native observer-only replays. R195 full High
+   local lifecycle stays accepted. R197 passage-kit candidate227b0667 runs the
+   genuine176 scenario from immutable gameplay8a1e30f14/QA; one first cold Wasm
+   production build in that persistent target is complete, with no Native CG.
+   Queue reviewed passage01c13 with the next compatible Root runtime return.
+2. lighting_recovery owns the actual accepted-Auto54_60 GPU overlap: same complete
+   Mánes bank is duplicated. Reuse only exact acknowledged device/map/digest/model/
+   bindings with one funded same-Cache lease through the last Queue ACK. All new
+   ground/clutter remains. Deliver complete Render/Native/current-required wiring
+   and one coherent actual-model/ownership case, not a profile increase.
+3. ground_cold owns Hatch capture/readiness and same-lease role observer debt.
+   Reuse bounded preparing-capture handling only for the actual density-metadata
+   hold, retaining failed images; missing floor or terminal error still fails.
+   Owned-Hatch menu/fresh and the prepared5.512km bridge/tunnel district route
+   remain live gates, using the same Native binary for JS-only corrections.
+4. bus_recovery holds gameplay8a1e30f14 unchanged through the R197 device run and
+   remains on call for actual176 incidents. Full WebTram preflight has genuine
+   event-bank/CPU/GPU admission blockers; no enabling an unfunded full bank or
+   actor cut. Preserve all remaining Native/browser/platform scope.
+
 ## Current critical path and owners, R196
 
 1. Main integrates whole parked provenance, quality probe-fence retention,
