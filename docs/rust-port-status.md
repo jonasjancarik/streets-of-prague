@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## Native motion-blur evidence review, 8 December
+
+Existing R221 `1796747619379-13336` already proves bounded positive Third-view
+blur at 6.7608m/s in a real resumed wet-night Hatch, with TPV image reviewed;
+its scope and non-qualification of audio, FPS and wider behavior remain. Native
+post/frame wiring is unchanged since that evidence. No new production defect
+was established. Observer-only `119c29638` prepares the distinct Eye positive
+and Overhead suppression checks at the same real moving state, retaining the
+clock, owner, collision and Source save guards. Its observer self-test passes;
+actual captures, visual review and acceptance remain queued behind the
+throughput investigation and serialized device owner.
+
 ## R234 paired start matches; moving population diverges, 8 December
 
 R234 built in 189.198s, frozen `0aad449f`. The short single
