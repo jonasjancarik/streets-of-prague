@@ -774,6 +774,11 @@ impl Renderer {
     pub fn detailed_avatar_active(&self) -> bool {
         self.detailed_avatar.is_some()
     }
+    /// Current prepared SELF claim, including Eye/cockpit fragment hiding.
+    /// Overhead/transit release it through the same actual pose publication.
+    pub fn detailed_avatar_claimed(&self) -> bool {
+        self.detailed_avatar_visible && self.detailed_avatar.is_some()
+    }
     pub fn retained_detailed_avatar_buffer_bytes(&self) -> u64 {
         self.detailed_avatar
             .as_ref()

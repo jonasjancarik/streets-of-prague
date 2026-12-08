@@ -6804,6 +6804,7 @@ impl App {
         serde_json::json!({
             "prepared": self.mvp.as_ref().is_some_and(|m|m.detailed_avatar.is_some()),
             "gpu_ready": self.gpu.as_ref().is_some_and(|g|g.renderer.detailed_avatar_active()),
+            "foreground_claimed": self.gpu.as_ref().is_some_and(|g|g.renderer.detailed_avatar_claimed()),
             "street_view": self.game.view != View::Overhead,
             "cpu_bytes": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.retained_bytes()),
             "cpu_texture_bytes": self.mvp.as_ref().and_then(|m|m.detailed_avatar.as_ref()).map(|p|p.texture_bytes()),
@@ -8751,7 +8752,13 @@ impl App {
             )
             .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
         view.set_natural_inspector(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref().filter(|i|i.owns(&v.prepared)&&i.ready(&gpu.renderer))).and_then(|i|i.offer()));
-        view.set_natural_foreground(self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some()));
+        // Full Source population has no legacy single-M013 preview. Count the
+        // current SELF claim before its civilian/role offers, including Eye
+        // fragment hiding; the historical preview path keeps its own slot.
+        let foreground=if self.city_crowd.as_ref().is_some_and(|c|c.source_population_enabled()){
+            gpu.renderer.detailed_avatar_claimed()
+        }else{self.crowd_visuals.as_ref().is_some_and(|v|v.instance().is_some())};
+        view.set_natural_foreground(foreground);
         view.plan_claims_with_life_size(
             bridge.merged_cycle_poses(traffic).copied().chain(self.parking.live.iter().flat_map(|r|r.cycle_poses())),
             native_cycle_view::Input {
