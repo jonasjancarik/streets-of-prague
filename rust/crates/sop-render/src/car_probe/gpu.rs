@@ -206,6 +206,18 @@ impl Sampling {
         })
     }
 }
+// Candidate colour handles drop before their same-Cache temporary loan. This
+// slot also retains uncertain preparation until actual GPU retirement.
+struct FamilyJoin {
+    pipelines: recipes::Pipelines,
+    _credit: TemporaryCpu,
+}
+const FAMILY_JOIN_CPU:usize=size_of::<recipes::Pipelines>()+recipes::FILTER_SCRATCH_BYTES
+    +size_of::<TemporaryCpu>()+size_of::<wgpu::RenderPipelineDescriptor<'static>>();
+fn reserve_family_join<T>(cache:&Cache<T>,sampling:&Credit,capture:&Credit)->Result<Option<TemporaryCpu>>{
+    ensure!(sampling.owns(cache)&&capture.owns(cache),"Source probe family requires its exact current Cache");
+    Ok(cache.reserve_temporary_cpu(FAMILY_JOIN_CPU))
+}
 pub(crate) struct Ready {
     pub faces: [wgpu::TextureView; 18],
     _depth: wgpu::Texture,
@@ -220,6 +232,7 @@ pub(crate) struct Ready {
     pub state: Mutex<frame::State>,
     pub uploaded: Mutex<frame::Uniform>,
     pub pending: Mutex<Option<wgpu::SubmissionIndex>>,
+    family_join: Option<FamilyJoin>,
     // Keep this last image-owner pin until all face views and bindings are gone.
     pub sampling: Arc<Sampling>,
     credit: Arc<Mutex<Credit>>,
@@ -300,11 +313,16 @@ impl Ready {
             Err(e) => Err(e.into()),
         }
     }
-    pub fn check(&self, r: &Renderer) -> Result<()> {
+    fn check_owner(&self,r:&Renderer)->Result<()> {
         ensure!(
             Arc::ptr_eq(&self.owner, &r.lighting_owner) && self.generation == r.source_generation,
             "Source probe renderer generation changed"
         );
+        Ok(())
+    }
+    pub fn check(&self,r:&Renderer)->Result<()>{
+        self.check_owner(r)?;
+        ensure!(self.family_join.is_none(),"Source probe family preparation awaits acknowledgement/recovery");
         self.pipelines.check(r)
     }
 }
@@ -330,6 +348,7 @@ impl CacheHandoff {
                 capture: None,
             });
         };
+        ensure!(ready.family_join.is_none(),"pending Source probe family retains its exact Cache");
         ensure!(
             ready.queue_ready(r)?,
             "pending Source probe submission retains its old Cache"
@@ -363,6 +382,45 @@ impl CacheHandoff {
     }
 }
 impl Renderer {
+    /// Join only newly installed MIRROR families. Existing pipelines and the
+    /// accepted cube/role state stay intact; no second image bank is allocated.
+    pub async fn join_car_probe_families<T>(&mut self,cache:&Cache<T>)->Result<bool>{
+        ensure!(self.car_probe_failed.is_none(),"Source probe preparation needs GPU recovery");
+        let Some(current)=self.car_probe.as_ref() else{return Ok(true);};
+        current.check_owner(self)?;
+        ensure!(current.family_join.is_none(),"Source probe family acknowledgement needs GPU recovery");
+        if !current.pipelines.join_required(self)?{return Ok(true);}
+        let credit={
+            let sampling=current.sampling.credit.as_ref().context("Source probe real sampling credit absent")?.lock().unwrap();
+            let capture=current.credit.lock().unwrap();
+            reserve_family_join(cache,&sampling,&capture)?
+        };
+        let Some(credit)=credit else{return Ok(false);};
+        if !current.queue_ready(self)?{return Ok(false);}
+        self.device_loss.poll_and_check(&self.device,&self.lighting_owner)?;
+        let oom=self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation=self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let built=current.pipelines.prepare_join(self);
+        let validation=validation.pop();let oom=oom.pop();
+        // Both candidate handles and their temporary construction loan survive
+        // an uncertain ACK. Publication never occurs on timeout/device loss.
+        if let Ok(pipelines)=built.as_ref(){
+            self.car_probe.as_mut().unwrap().family_join=Some(FamilyJoin{pipelines:pipelines.clone(),_credit:credit});
+        }
+        let submit=self.queue.submit([]);
+        crate::gpu_ready::wait(&self.device,&self.queue,submit,&self.device_loss,&self.lighting_owner,
+            Duration::from_secs(30),"Source probe newly installed MIRROR families").await?;
+        let validation=validation.await;let oom=oom.await;
+        ensure!(validation.is_none()&&oom.is_none(),"Source probe family GPU preparation refused: {validation:?} {oom:?}");
+        drop(built?);
+        let current=self.car_probe.as_ref().unwrap();current.check_owner(self)?;
+        current.family_join.as_ref().context("Source probe family candidate absent")?.pipelines.check(self)?;
+        let current=self.car_probe.as_mut().unwrap();
+        let FamilyJoin{pipelines,_credit}=current.family_join.take().unwrap();
+        let previous=std::mem::replace(&mut current.pipelines,pipelines);
+        drop(previous);drop(_credit);
+        Ok(true)
+    }
     /// Owned same-Cache reservations precede every allocation. On an uncertain
     /// ACK, the failed reservation remains with this GPU until real teardown.
     pub async fn prepare_car_probe(&mut self, reservation: Reservation) -> Result<()> {
@@ -500,6 +558,7 @@ impl Renderer {
                 state: Mutex::default(),
                 uploaded: Mutex::default(),
                 pending: Mutex::default(),
+                family_join: None,
                 credit: Arc::clone(&reservation.capture),
             };
             Ok((ready, environment, near, police, sedan, coupe))
@@ -564,7 +623,7 @@ impl Renderer {
             active: state.is_some_and(|s| s.uniform.at[3] > 0.5),
             mix: state.map_or(1., |s| s.uniform.fade[0]),
             queue_pending: ready.is_some_and(|r| r.pending.lock().unwrap().is_some()),
-            uncertain: self.car_probe_failed.is_some(),
+            uncertain: self.car_probe_failed.is_some() || ready.is_some_and(|p|p.family_join.is_some()),
             retained_cpu_bytes: ready.map_or(0, |_| SAMPLING_CPU + CAPTURE_CPU),
             cold_cpu_bytes: SAMPLING_CPU + CAPTURE_CPU + COLD_SCRATCH,
             reserved_gpu_bytes: ready.map_or(0, |_| SAMPLING_GPU + CAPTURE_GPU),
@@ -597,6 +656,7 @@ impl Renderer {
             self.car_probe_failed.is_none(),
             "Source probe preparation needs GPU recovery"
         );
+        if let Some(p)=&self.car_probe {ensure!(p.family_join.is_none(),"Source probe family acknowledgement needs GPU recovery");}
         self.car_probe
             .as_ref()
             .map_or(Ok(true), |p| p.queue_ready(self))

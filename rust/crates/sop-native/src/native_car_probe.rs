@@ -23,6 +23,11 @@ impl State {
     }
 }
 impl App {
+    /// Called after late native family preparation, before any complete frame.
+    pub(super) fn join_probe_families(&mut self)->Result<bool>{
+        let (Some(stream),Some(gpu))=(&self.streaming,&mut self.gpu)else{return Ok(true);};
+        self.runtime.block_on(gpu.renderer.join_car_probe_families(&stream.cache))
+    }
     pub(super) fn preflight_probe_extent(&self,requested:bool)->Result<()>{
         if !requested{return Ok(());}
         let point=self.street_lamps.view.context("actual Source probe anchor unavailable")?.point;
@@ -58,6 +63,7 @@ impl App {
             gpu.renderer.car_probe_supported(),
             "actual adapter cannot prepare Source CubeArray probe"
         );
+        if !self.runtime.block_on(gpu.renderer.join_car_probe_families(&stream.cache))?{return Ok(false);}
         if !gpu.renderer.car_probe_ready() {
             let credit = sop_render::car_probe::Reservation::reserve(&stream.cache)?;
             self.runtime

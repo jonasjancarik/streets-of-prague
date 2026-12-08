@@ -7858,6 +7858,10 @@ impl App {
         if let Err(error)=self.prepare_ferries(){self.ferries.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_boats(){self.boats.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_funicular(){self.funicular.error=Some(format!("{error:#}"));}
+        match self.join_probe_families(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{
+            if self.recover_observed_device_loss(){return;}
+            self.failure=Some(format!("Source probe family publication: {error:#}"));return;
+        }}
         match self.prepare_civilian_donors(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.cycle_error=Some(format!("actual donor preparation: {error:#}"));if self.crowd_visuals.as_ref().is_some_and(|view|view.donors.is_some()){return;}}}
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}

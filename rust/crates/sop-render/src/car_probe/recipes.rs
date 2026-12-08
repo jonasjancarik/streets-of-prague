@@ -17,21 +17,16 @@ fn prepare<const N: usize>(device: &wgpu::Device, source: [&Pipeline; N],soft:Op
     }
     Ok(ready.map(|p| p.expect("every Source capture colour prepared")))
 }
-fn check<const N: usize>(
-    ready: &Option<[Colour; N]>,
-    source: Option<[&Pipeline; N]>,
-) -> Result<()> {
-    match (ready, source) {
-        (None, None) => Ok(()),
-        (Some(a), Some(b)) => {
-            ensure!(
-                a.iter().zip(b).all(|(a, b)| b.same_raw(&a.source)),
-                "Source probe material colour owner changed"
-            );
-            Ok(())
-        }
-        _ => anyhow::bail!("Source probe MIRROR family owner changed"),
+fn join_required<const N: usize>(ready:&Option<[Colour;N]>,source:Option<[&Pipeline;N]>)->Result<bool>{
+    match (ready,source) {
+        (None,None)=>Ok(false),
+        (None,Some(_))=>Ok(true),
+        (Some(a),Some(b))=>{ensure!(a.iter().zip(b).all(|(a,b)|b.same_raw(&a.source)),"Source probe material colour owner changed");Ok(false)},
+        (Some(_),None)=>anyhow::bail!("Source probe MIRROR family owner retired"),
     }
+}
+fn join<const N:usize>(device:&wgpu::Device,ready:&Option<[Colour;N]>,source:Option<[&Pipeline;N]>)->Result<Option<[Colour;N]>>{
+    if join_required(ready,source)? {Ok(Some(prepare(device,source.unwrap(),None)?))} else {Ok(ready.clone())}
 }
 // Extra two temporary Option<Colour> rows during exact single-sample preparation.
 pub(crate) const CUE_SCRATCH_BYTES:usize=2*std::mem::size_of::<Option<Colour>>();
@@ -143,61 +138,81 @@ impl Pipelines {
                 .transpose()?,
         })
     }
-    pub fn check(&self, r: &Renderer) -> Result<()> {
+    pub fn join_required(&self, r: &Renderer) -> Result<bool> {
         ensure!(
             r.source_scene
                 .as_ref()
                 .is_some_and(|p| p.probe_world_recipe().same_raw(&self.world.source)),
             "Source probe world colour owner changed"
         );
-        check(
+        let mut changed=false;
+        changed |= join_required(
             &self.stone,
             r.native_stone.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.display,
             r.native_display.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.windows,
             r.native_windows.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.masonry,
             r.native_masonry.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.metals,
             r.native_metals.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.finish,
             r.native_finish.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.paint,
             r.native_paint.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.shops,
             r.native_shop_signs.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.trees,
             r.standing_trees.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.lamps,
             r.street_lamps.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.trams,
             r.tram_service.as_ref().map(|p| p.probe_recipes()),
         )?;
-        check(
+        changed |= join_required(
             &self.signals,
             r.signal_heads.as_ref().map(|p| p.probe_recipes()),
-        )
+        )?;
+        Ok(changed)
+    }
+    pub fn check(&self,r:&Renderer)->Result<()>{ensure!(!self.join_required(r)?,"Source probe MIRROR family needs paid publication");Ok(())}
+    pub fn prepare_join(&self,r:&Renderer)->Result<Self>{
+        self.join_required(r)?;
+        let d=&r.device;
+        Ok(Self{world:self.world.clone(),
+            stone:join(d,&self.stone,r.native_stone.as_ref().map(|p|p.probe_recipes()))?,
+            display:join(d,&self.display,r.native_display.as_ref().map(|p|p.probe_recipes()))?,
+            windows:join(d,&self.windows,r.native_windows.as_ref().map(|p|p.probe_recipes()))?,
+            masonry:join(d,&self.masonry,r.native_masonry.as_ref().map(|p|p.probe_recipes()))?,
+            metals:join(d,&self.metals,r.native_metals.as_ref().map(|p|p.probe_recipes()))?,
+            finish:join(d,&self.finish,r.native_finish.as_ref().map(|p|p.probe_recipes()))?,
+            paint:join(d,&self.paint,r.native_paint.as_ref().map(|p|p.probe_recipes()))?,
+            shops:join(d,&self.shops,r.native_shop_signs.as_ref().map(|p|p.probe_recipes()))?,
+            trees:join(d,&self.trees,r.standing_trees.as_ref().map(|p|p.probe_recipes()))?,
+            lamps:join(d,&self.lamps,r.street_lamps.as_ref().map(|p|p.probe_recipes()))?,
+            trams:join(d,&self.trams,r.tram_service.as_ref().map(|p|p.probe_recipes()))?,
+            signals:join(d,&self.signals,r.signal_heads.as_ref().map(|p|p.probe_recipes()))?})
     }
     pub fn visit_keys_mut(&mut self, visit: &mut dyn FnMut(&mut wgpu::RenderPipeline)) {
         visit(&mut self.world.source);
