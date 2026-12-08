@@ -26,19 +26,27 @@ export function usableWalk(s,goal,endpointGap=10,goalLevel=null){
 }
 // The final goal can lie beside a long genuine Source detour. Batch only on
 // the current straight segment; corners/arrival keep single-step steering.
-export function walkingCruiseSteps(s,point){
+export function walkingCruiseSteps(s,point,{goal=point,stalled=0}={}){
   const p=s.game.walker,d=Math.hypot(point[0]-p.x,point[1]-p.y),turn=wrap(Math.atan2(point[1]-p.y,point[0]-p.x)-p.h);
-  return Number.isFinite(d)&&Number.isFinite(turn)&&d>=3&&Math.abs(turn)<.08?6:1;
+  if(!Number.isFinite(d)||!Number.isFinite(turn)||d<3||Math.abs(turn)>=.08)return 1;
+  const physics=s.physics,speed=Math.max(7.5,Math.hypot(p.vx,p.vy));
+  // Source player.rs admits at most7.5m/s. Retain two metres before THIS
+  // segment's end and short feedback at turns, obstructions and final arrival.
+  if(!Number.isFinite(speed)||stalled||distance(s,goal)<=14||Math.abs(turn)>=.02||physics?.ready!==true||physics.error||physics.scene?.fault
+    ||physics.held_source_prefix||physics.r2_consumer_wait||!(physics.r2_requested===false||physics.r2_ready===true)
+    ||s.blocked||p.flight||p.down>0)return 6;
+  return Math.max(1,Math.min(60,Math.floor((d-2)/speed*60)));
 }
 export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=>{}},{goal,label,arrived,guard,endpointGap=10,qualifyWay=()=>{},goalLevel=null,onObstruction=null,stepAllowance=null,interrupted=()=>null,waypointRadius=.2,pace='walk'}){
   assert(Number.isFinite(waypointRadius)&&waypointRadius>=.2&&waypointRadius<=1,'bounded ordinary intermediate-node steering radius');
   assert(['walk','run'].includes(pace),'ordinary walking or running controls required');
   let s=await call({op:'status'}),way,index=0,steps=0,queries=0,readyPaths=0,stalled=0,best=Infinity,obstructionTried=false;
-  let lastControl=null,allowance={profile:'default_courier',max_steps:7200},allowanceSet=false;const detours=[];
-  const start=Date.now(),records=[],controls=[],wait={polls:0,steps:0,wall_ms:0};
+  let lastControl=null,allowance={profile:'default_courier',max_steps:7200},allowanceSet=false,oriented=false;const detours=[];
+  const start=Date.now(),elapsedStart=s.game.elapsed,records=[],controls=[],wait={polls:0,steps:0,wall_ms:0},batching={steps:0,batches:0,max_batch:0,orbit_requests:0,straight_reused_heading:0};
   const check=()=>{assert(Date.now()-start<120000&&steps<allowance.max_steps,'bounded ordinary walking approach exhausted');
     assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused&&s.game.walker.flight==null,'walking lost actual foot control');guard(s);};
   async function advance(input,count){if(stepAllowance){count=Math.min(count,allowance.max_steps-steps);assert(count>0,'bounded ordinary walking approach exhausted');}const before=s;s=await step(input,count);steps+=count;onStep(before,s,count);
+    batching.steps+=count;batching.batches++;batching.max_batch=Math.max(batching.max_batch,count);
     const contact=s.crowd?.person_contacts;
     lastControl={steps,count,index,input,target:way?.points[index],before:[before.game.walker.x,before.game.walker.y],after:[s.game.walker.x,s.game.walker.y],heading:s.game.walker.h,velocity:[s.game.walker.vx,s.game.walker.vy],clock:s.progress.clock,mutations:contact?.mutation_records?.slice(0,2)};
     if(controls.length<64&&(steps%30<count||contact?.mutations>0))controls.push(lastControl);
@@ -75,8 +83,9 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       const point=way.points[index],d=distance(s,point);
       if(d<(index+1<way.points.length?waypointRadius:.2)){index++;best=Infinity;stalled=0;obstructionTried=false;if(index===way.points.length)await advance({},1);continue;}
       const p=s.game.walker,dx=point[0]-p.x,dy=point[1]-p.y;
-      await call({op:'orbit',yaw:wrap(Math.atan2(dy,dx)-p.h),pitch:0});
-      const count=walkingCruiseSteps(s,point);
+      const yaw=wrap(Math.atan2(dy,dx)-p.h);
+      if(!oriented||Math.abs(yaw)>1e-4){s=await call({op:'orbit',yaw,pitch:0});oriented=true;batching.orbit_requests++;check();}else batching.straight_reused_heading++;
+      const count=walkingCruiseSteps(s,point,{goal,stalled});
       await advance(pace==='run'?{throttle:1,run:true}:{throttle:d<1?.4:.8,run:d>3&&distance(s,goal)>14},count);
       if(d<best-.05){best=d;stalled=0;}else stalled+=count;
       if(onObstruction&&!obstructionTried&&stalled>=90){
@@ -89,8 +98,9 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       assert(stalled<240,'actual walking route is obstructed');
     }
     mark(`courier-${label}-ordinary-foot-arrival`,s);
-  }finally{mark(`courier-${label}-walk-summary`,{...s,courier_walk:{label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,controls,last_control:lastControl,detours,waypoint_index:index,target:way?.points[index],way_revision:way?.revision}});}
-  return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,detours,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock};
+  }finally{batching.wall_ms=Date.now()-start;batching.game_elapsed_delta_s=Number.isFinite(elapsedStart)&&Number.isFinite(s.game.elapsed)?s.game.elapsed-elapsedStart:null;batching.simulation_to_wall_ratio=batching.wall_ms&&batching.game_elapsed_delta_s!==null?batching.game_elapsed_delta_s*1000/batching.wall_ms:null;
+    mark(`courier-${label}-walk-summary`,{...s,courier_walk:{label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,controls,last_control:lastControl,detours,batching,waypoint_index:index,target:way?.points[index],way_revision:way?.revision}});}
+  return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,detours,batching,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock};
 }
 export async function selfTest(){
   const s={game:{walker:{x:0,y:0,h:0},walker_support:{level:0}},navigation:{revision:1},walk_route:{state:'ready',profile:'native_known_foot',revision:1,from:{x:0,y:0,level:0},goal:{x:50,y:0,level:null},start_access:true,start_gap:2,reached:true,nearest_path:false,gap:0,length:48,points:[[2,0],[50,0]],stations:[0,48]}};
@@ -99,6 +109,12 @@ export async function selfTest(){
   assert.equal(walkingCruiseSteps(s,[2,0]),1);
   assert.equal(walkingCruiseSteps(s,[0,25]),1);
   assert.equal(walkingCruiseSteps({...s,game:{...s.game,walker:{...s.game.walker,h:NaN}}},[25,0]),1);
+  const ready={...s,physics:{ready:true,r2_requested:true,r2_ready:true},game:{...s.game,walker:{...s.game.walker,vx:0,vy:0}}};
+  assert.equal(walkingCruiseSteps(ready,[25,0],{goal:[100,0]}),60);
+  for(const d of [3,4,8,25]){const n=walkingCruiseSteps(ready,[d,0],{goal:[100,0]});assert(n*7.5/60<=d-2&&n<=60,'straight input cannot consume the next corner');}
+  for(const patch of [{r2_ready:false},{held_source_prefix:true},{r2_consumer_wait:'actual_source_tile_parking'},{ready:false}])assert.equal(walkingCruiseSteps({...ready,physics:{...ready.physics,...patch}},[25,0],{goal:[100,0]}),6);
+  assert.equal(walkingCruiseSteps(ready,[25,0],{goal:[10,0]}),6);assert.equal(walkingCruiseSteps(ready,[25,0],{goal:[100,0],stalled:6}),6);
+  const fast={...ready,game:{...ready.game,walker:{...ready.game.walker,vx:20}}};assert.equal(walkingCruiseSteps(fast,[3,0],{goal:[100,0]}),3,'actual overspeed also bounds the same input');
   const authored=structuredClone(s);authored.walk_route.goal.level=-1;assert.equal(usableWalk(authored,[50,0],10,-1),authored.walk_route);
   assert.throws(()=>usableWalk(authored,[50,0]));
   const nearest=structuredClone(s);nearest.walk_route={...nearest.walk_route,reached:false,nearest_path:true,gap:9,length:39,points:[[2,0],[41,0]],stations:[0,39]};assert.equal(usableWalk(nearest,[50,0]),nearest.walk_route);

@@ -57,11 +57,11 @@ export async function main(argv){
   for(const s of signals)for(const l of process.listeners(s))if(!prior.get(s).includes(l))process.removeListener(s,l);
   const interrupt=()=>{interrupted=true;child?.process.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive game lock; no game started'});lease.out();process.exit(130);}};for(const s of signals)process.on(s,interrupt);
   function bound(){assert(!interrupted&&Date.now()<deadline,'whole boat observer deadline/interruption');assert(!child?.overflow,'bounded native log exceeded');}
-  async function call(command){bound();assert(child?.confirmed&&!child.exited,'only confirmed owned child may receive commands');const s=await send(command,child.port);if(s.game)last=s;return s;}
+  async function call(command){bound();assert(child?.confirmed&&!child.exited,'only confirmed owned child may receive commands');const s=await send(command,child.port);if(s.game&&!s.brief_wait)last=s;return s;}
   function valid(s){bound();assert.equal(s.handling,'physical');assert(s.ground_ready&&(s.boat?.active||!s.blocked)&&Number.isFinite(s.ground),'actual player support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));
     if(s.motion)assert.equal(s.motion.fault,null);if(s.traffic?.state)assert.equal(s.traffic.state.fault,null);if(s.crowd?.state)assert.equal(s.crowd.state.fault,null);assert(s.police?.requested);if(s.police.runtime)assert.equal(s.police.runtime.fault,null);if(s.police.arrest)assert.equal(s.police.arrest.fault,null);return s;}
   function mark(label,s=last){assert(trace.length<96,'bounded boat trace');trace.push({label,run:child?.number,game:s.game,progress:s.progress,player_vehicle:s.player_vehicle,police:s.police,boat:s.boat,courier_walk:s.courier_walk,boat_quay_refusal:s.boat_quay_refusal,boat_approach:s.boat_approach,graphics:s.graphics});}
-  const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
+  const fixed=fixedStepper({call,validate:valid,fast:true,briefWhenWaiting:true}),step=fixed.step;
   async function ready(label,generation=-1){const until=Date.now()+90000;while(Date.now()<until){assert(!child.exited,child.log);const s=await call({op:'status'});assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert(!s.police?.error&&!s.police?.gpu_error,JSON.stringify(s.police));
     // Resources prepare on render/event turns. Optional distant scenery is
     // allowed to remain budget-refused; actual support/readiness is mandatory.
@@ -99,7 +99,7 @@ export async function main(argv){
     assert(saved);await menuLoad();await shot('boat-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'boat-fresh-source-resume'));await shot('boat-fresh-eye','eye');await shot('boat-fresh-top','overhead');await retire();
     // Source renderRiverMirror: the hulls meet their reflections on the river (default 'lights').
     assert(captures.some(c=>c.river.passes===1&&c.river.boats>0),'no street picture on the river reflected a boat hull');passed=true;
-  }catch(e){error=e;}finally{try{
+  }catch(e){error=e;if(child?.confirmed&&!child.exited)try{await call({op:'status'});}catch{/* Keep the original error and last full owner picture. */}}finally{try{
     for(const a of runs)clearTimeout(a.timer);if(child&&!child.exited){if(child.confirmed)try{await send({op:'shutdown'},child.port);}catch{}await Promise.race([child.done,sleep(3000)]);if(!child.exited){child.process.kill();await Promise.race([child.done,sleep(3000)]);}}
     for(const a of runs)if(a.exited)a.cleanup??={exited:true,exit:a.exit??null};
     try{assert.equal(hash(read(savePath(seedProfile,sourceSeedSlot),1024*1024)),sourceSeedHash);assert.equal(hash(read(savePath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);assert.equal(hash(read(modelCache,4*1024*1024)),modelHash);assert.equal(hash(read(ferryCache,4*1024*1024)),ferryHash);

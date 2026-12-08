@@ -2,6 +2,15 @@
 // Rendering/IO get bounded event turns; an unready step is never counted/skipped.
 import assert from 'node:assert/strict';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+export function validateReadinessFaults(reply){
+  const s=reply.brief_wait?reply.validation:reply;
+  assert(s&&typeof s==='object','actual readiness validation absent');
+  const fail=(path,value)=>assert(!value,`native readiness failure ${path}: ${String(value)}`);
+  for(const [path,value]of [['error',reply.error],['failure',reply.failure],['presentation_error',s.presentation_error],['physics.error',s.physics?.error],['physics.scene.fault',s.physics?.scene?.fault],['physics.io.upgrade.error',s.physics?.io?.upgrade?.error],['motion.fault',s.motion?.fault],['traffic.state.fault',s.traffic?.state?.fault],['crowd.state.fault',s.crowd?.state?.fault]])fail(path,value);
+  for(const name of ['police','fire','medical','refuse','boat','ferry','funicular','buses','trams','player_air']){const f=s[name];fail(name+'.error',f?.error);fail(name+'.gpu_error',f?.gpu_error);fail(name+'.runtime.fault',f?.runtime?.fault);}
+  for(const [path,value]of [['tile_errors',s.tile_errors],['navigation.errors',s.navigation?.errors],['navigation.metadata.errors',s.navigation?.metadata?.errors]])if(value!==undefined){assert(Array.isArray(value),`invalid ${path}`);assert.equal(value.length,0,`native readiness failure ${path}: ${JSON.stringify(value)}`);}
+  return reply;
+}
 export function validateBriefWait(s) {
   assert.equal(s.brief_wait,true);
   assert.equal(s.validation_scope,'praha_r1_r2_v1');
@@ -13,6 +22,7 @@ export function validateBriefWait(s) {
   assert.equal(s.batch.simulation_seconds,0);
   assert.equal(typeof s.game?.paused,'boolean');
   assert(s.validation&&s.validation.brief_wait===undefined,'invalid compact validation projection');
+  validateReadinessFaults(s);
   return s;
 }
 export function validateBriefOwnedDrive(s){
@@ -32,11 +42,12 @@ export function validateBriefOwnedDrive(s){
   return s;
 }
 export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) {
-  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,readiness_yields:0,brief_wait_replies:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0}]))};
+  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,step_wall_ms:0,readiness_sleep_ms:0,readiness_yields:0,brief_wait_replies:0,wait_reasons:[],wait_reason_overflow:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0}]))};
   async function step(input={},count=1,{briefOwnedDrive=false,onReply=null}={}){
     assert(onReply===null||typeof onReply==='function','optional fixed-step reply observer');
     assert(Number.isInteger(count)&&count>0&&count<=100000,'bounded fixed-step count');
-    let remaining=count,last;const until=Date.now()+90000;
+    let remaining=count,last,waitStreak=0;const until=Date.now()+90000,stepAt=performance.now();
+    try{
     while(remaining){
       assert(Date.now()<until,'fixed steps timed out waiting for actual world readiness');
       const requested=fast?Math.min(remaining,120):1;
@@ -44,6 +55,7 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
       last=await call({op:'step',dt:1/60,input,...(fast?{count:requested}:{}),...(briefWhenWaiting?{brief_when_waiting:true}:{}),...(briefOwnedDrive?{brief_owned_drive:true}:{})});
       if(last.brief_owned_drive){assert(briefOwnedDrive,'unexpected compact owned drive');validateBriefOwnedDrive(last);stats.brief_owned_drive_replies=(stats.brief_owned_drive_replies??0)+1;}
       if(last.brief_wait){assert(briefWhenWaiting,'unexpected compact wait');validateBriefWait(last);stats.brief_wait_replies++;}
+      else if(['ground','preparing'].includes(last.batch?.reason))validateReadinessFaults(last);
       // Observes genuine intermediate readiness receipts without changing any step.
       onReply?.(last.brief_wait?last.validation:last);
       const clientWall=performance.now()-at;stats.command_wall_ms+=clientWall;stats.requests++;
@@ -55,11 +67,22 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
       remaining-=completed;stats.completed+=completed;
       stats.simulated_seconds+=last.batch?.simulation_seconds??(last.game.paused?0:1/60);
       const waiting=['ground','preparing'].includes(last.batch?.reason);
-      if(waiting){stats.readiness_yields++;await sleep(2);continue;}
+      if(waiting){
+        stats.readiness_yields++;
+        const p=(last.brief_wait?last.validation:last).physics??{},epoch=Number.isSafeInteger(p.epoch)?p.epoch:null;
+        const entry=[['r2_consumer_wait',p.r2_consumer_wait],['r2_unsupported_trunk',p.r2_unsupported_trunk],['upgrade.wait',p.io?.upgrade?.wait]].find(([,v])=>typeof v==='string'&&v.length<=96),label=entry?entry.join(':'):last.batch.reason;
+        let tally=stats.wait_reasons.find(r=>r.epoch===epoch&&r.label===label);
+        if(!tally&&stats.wait_reasons.length<16){tally={epoch,label,requests:0};stats.wait_reasons.push(tally);}
+        if(tally)tally.requests++;else stats.wait_reason_overflow++;
+        if(completed)waitStreak=0;
+        const delay=Math.min(25,8*2**Math.min(waitStreak++,2));stats.readiness_sleep_ms+=delay;await sleep(delay);continue;
+      }
+      waitStreak=0;
       assert(completed>0,'native batch made no progress without a readiness hold');
       validate(last);
     }
     return validate(last);
+    }finally{stats.step_wall_ms+=performance.now()-stepAt;stats.simulation_to_step_wall_ratio=stats.step_wall_ms?stats.simulated_seconds*1000/stats.step_wall_ms:null;}
   }
   return {step,stats};
 }
@@ -78,6 +101,12 @@ export async function selfTest(){
   await baseline.step({},1);
   assert.throws(()=>validateBriefWait({...full(1),brief_wait:true,validation_scope:'praha_r1_r2_v1',validation}));
   assert.throws(()=>validateBriefWait({brief_wait:true,validation_scope:'other'}));
+  for(const patch of [{physics:{error:'actual support refusal'}},{physics:{scene:{fault:true}}},{presentation_error:'actual picture fault'},{tile_errors:['actual required tile']},{police:{gpu_error:'actual GPU failure'}},{boat:{error:'actual bank input failure'}}]){
+    const bad={...validation,...patch};assert.throws(()=>validateReadinessFaults(bad),/native readiness failure/);
+    assert.throws(()=>validateBriefWait({brief_wait:true,validation_scope:'praha_r1_r2_v1',game:{paused:false},validation:bad,batch:{requested:1,completed:0,reason:'preparing',dt:1/60,simulation_seconds:0}}),/native readiness failure/);
+  }
+  let partialCalls=0;const sameInput={throttle:.4},partial=fixedStepper({fast:true,call:async c=>{partialCalls++;assert.deepEqual(c.input,sameInput);return partialCalls===1?{...full(6),physics:{epoch:3,r2_consumer_wait:'actual_source_tile_parking'},batch:{...full(6).batch,completed:2,reason:'preparing',simulation_seconds:2/60}}:full(c.count);},validate:s=>s});
+  await partial.step(sameInput,6);assert.equal(partial.stats.completed,6);assert.equal(partial.stats.simulated_seconds,6/60);assert.deepEqual(partial.stats.wait_reasons,[{epoch:3,label:'r2_consumer_wait:actual_source_tile_parking',requests:1}]);assert.equal(partial.stats.readiness_sleep_ms,8);
   const timed=fixedStepper({fast:true,call:async c=>({...full(c.count),batch:{...full(c.count).batch,work_wall_ms:12,status_wall_ms:7}}),validate:s=>s});
   await timed.step({},3);assert.equal(timed.stats.by_reason.complete.completed,3);assert.equal(timed.stats.by_reason.complete.timed_replies,1);assert.equal(timed.stats.by_reason.complete.work_wall_ms,12);assert.equal(timed.stats.by_reason.complete.status_wall_ms,7);assert.equal(old.stats.by_reason.complete.timed_replies,0);
   const id={slot:3488,generation:1},input={throttle:.4,steer:.1};
