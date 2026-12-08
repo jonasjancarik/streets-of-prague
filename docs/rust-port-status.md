@@ -1,5 +1,32 @@
 # Rust engine port: remaining-stage ledger
 
+## R210 complete wet-night, paused recovery and fresh-save pass
+
+Frozenc13a2372/sourcebda982a1b passes the complete existing combined scene38.278s:
+ordinary entry/drive/braking, High post, AO2, Full wet mirror, rain/headlights,
+paused GPU recovery, manual Source save, fresh dedicated Hatch1:g1 and ordinary
+exit. All three native children exit0/cleanup, no Native ERROR. Owner explicitly
+reviews all nine Eye/TPV/top/weather/recovery/fresh captures and existing receipts.
+Exact current target bill is44289760 GPU/3744 CPU; High AA4/HDR/current credit,
+13 post passes+AO2 and eight wet Full mirror/ground reads authenticate. Paused
+recovery restores68 CPU/GPU pools including3 vehicle pools with identical clock
+and pose. Rain is3500 street/13000 overhead. Actual scene and review receipts:
+docs/evidence/rust-street-lamp-smoke/1796718075338-10896/result.json and
+.codex-attachments/cargo-slots/physics/receipts/r210-night-post-review/review.json.
+
+This is bounded Shadow0/night/fitted-Hatch Vulkan acceptance, not whole Stage8.
+Motion blur remains off (max1.859m/s below6m/s threshold), so positive blur is not
+qualified. Ultra/posed3/probes/positive reflected driver, audio, browser/GLES,
+all families and clean performance remain open. Bulky cowl/dash and jagged lower
+edge remain visible; no cleanup or precision-parity claim is made.
+
+The separate Original district288.262s remains failed: measured reverse succeeds,
+but its forward lane merge contacts3491 with no streaming/job/error shortage.
+Stop tuning that fixture. Reuse the already-passing real3488 reverse/36.267m
+departure, then the existing authenticated district route and lifecycle. Actual
+Source graph preflight from that lane pose gives2542.018m outward and2885.301m
+return through both bridges/tunnel, under the retained5512.076m allowance.
+
 ## R210 cacheless restored Hatch admission
 
 R209 frozenf9904ea0 builds164.451s and proves actual paused light recovery:
