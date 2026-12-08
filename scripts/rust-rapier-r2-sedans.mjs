@@ -25,7 +25,7 @@ export function roadState(s,node,profile,previous=null){
  assert(m.wheel_contact.length===4&&m.wheel_contact.every(v=>typeof v==='boolean'));
  assert(m.model.length===4&&m.model.every(v=>v.length===4&&v.every(Number.isFinite)));
  const pose=[...(s.traffic?.poses??[]),...(s.motion?.poses??[])].find(v=>same(v.id,node.id)),player=s.player_vehicle;
- let pictureOwner='motion_or_traffic';
+ let pictureOwner='motion_or_traffic',retirementSequence=null;
  if(same(player?.id,node.id)){
   // GetIn moves the actual Car/lease into Game BEFORE driving becomes true.
   // The same finite controller can still be in the nearby slot until the next
@@ -48,6 +48,16 @@ export function roadState(s,node,profile,previous=null){
    const v=player.presentation;assert(v?.packet_ready&&same(v.id,node.id)&&v.epoch===p.epoch&&v.role===phase.toLowerCase()&&!v.pending_return,'actual controlled road-car picture missing');
    assert(v.external_wheels?.length===4&&v.external_wheels.every(w=>w.length===4&&w.every(Number.isFinite)),'actual controlled external wheel picture missing');pictureOwner='controlled_player';
   }
+ }else if(!pose&&s.traffic?.state?.retired_source_ids?.some(id=>same(id,node.id))){
+  // Source removes a gone Agent AFTER this frame's finite-body readback.
+  // The next R2 prepare consumes this exact production retirement witness.
+  // It is not a missing-picture exemption for a still-live or unknown actor.
+  assert(p.ready&&p.r2_ready&&!p.error&&p.scene.epoch===p.epoch&&r.pending_contacts===false,'retired road car is not a completed actual Scene frame');
+  assert(s.traffic.state.steps===m.sequence&&s.motion?.loose_life?.sequence===m.sequence,'Source retirement has another completed frame');
+  assert(previous&&same(previous.id,node.id)&&previous.readback.owner===m.owner&&previous.readback.sequence<=m.sequence&&previous.body_handle.every((v,i)=>v===node.body_handle[i]),'retirement lacks its previous actual finite body');
+  assert(!s.traffic.state.profiles?.some(v=>same(v.id,node.id))&&!player?.loose_cabins?.some(v=>same(v.id,node.id))&&!same(player?.presentation?.id,node.id)&&!same(s.source_hatch?.id,node.id),'retired road car still has a live logical or picture owner');
+  if(previous.picture_owner==='source_retired_pending_physics')assert(previous.source_retirement_sequence===m.sequence,'retired finite body survived another physics step');
+  pictureOwner='source_retired_pending_physics';retirementSequence=m.sequence;
  }else{
   assert(pose?.class===profile.class,'genuine finite road-car picture/owner missing');
   assert(Math.hypot(pose.x-m.model[3][0],pose.y+m.model[3][2])<1e-7,'AI or loose update moved solved road car');
@@ -68,7 +78,7 @@ export function roadState(s,node,profile,previous=null){
    `same full ID replaced its finite body without a new Source handback: ${JSON.stringify({id:node.id,epoch:p.epoch,previous,current:node,source_parked_handback:handback})}`);
   }
  }
- return {...structuredClone(node),picture_owner:pictureOwner,source_parked_handback:structuredClone(handback)};
+ return {...structuredClone(node),picture_owner:pictureOwner,source_retirement_sequence:retirementSequence,source_parked_handback:structuredClone(handback)};
 }
 export function sedanCollector(){return roadCollector('sedan');}
 export function hatchCollector(){return roadCollector('hatch');}
@@ -125,6 +135,11 @@ export function selfTest(){
  const m={kind:'sedan',owner:7,sequence:9,wheel_count:4,mass:profile.spec.mass,linear_velocity:[1,0,0],angular_velocity:[0,0,0],wheel_rotation:[1,2,3,4],wheel_steering:[0,0,0,0],suspension_length:[.2,.2,.2,.2],wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[1,2,-3,1]]};
  const node={id,body_handle:[4,1],readback:m},s={physics:{epoch:7,scene:{steps:9},r2:{local_envelope:{scope:'local_road_police_inspector',road_peers:32,global_city_union:'required_open'},nearby_sedans:[node],proxies:[],contacts:[],npc_prop_impacts:{intrinsic:[]}}},traffic:{state:{profiles:[{id,variant:profile.variant}]},poses:[{id,class:'sedan',x:1,y:3,wheel_picture:{physical:false,external:m}}]}};
  const previous=sedanState(s,node,profile);sedanState(s,node,profile,previous);
+ const gone=structuredClone(s);gone.physics.ready=true;gone.physics.r2_ready=true;gone.physics.scene.epoch=7;gone.physics.r2.pending_contacts=false;gone.traffic.poses=[];gone.traffic.state={steps:9,profiles:[],retired_source_ids:[id]};gone.motion={poses:[],loose_life:{sequence:9}};
+ const retiring=sedanState(gone,gone.physics.r2.nearby_sedans[0],profile,previous);assert.equal(retiring.picture_owner,'source_retired_pending_physics');sedanState(gone,gone.physics.r2.nearby_sedans[0],profile,retiring);
+ for(const change of [s=>s.traffic.state.retired_source_ids[0]={slot:id.slot,generation:2},s=>s.traffic.state.steps--,s=>s.motion.loose_life.sequence--,s=>s.physics.scene.epoch++,s=>s.physics.r2.pending_contacts=true,s=>s.player_vehicle={loose_cabins:[{id}]},s=>s.traffic.state.profiles=[{id}],s=>s.player_vehicle={presentation:{id}}]){const bad=structuredClone(gone);change(bad);assert.throws(()=>sedanState(bad,bad.physics.r2.nearby_sedans[0],profile,previous));}
+ assert.throws(()=>sedanState(gone,gone.physics.r2.nearby_sedans[0],profile),'retired unknown body has no prior actual owner');
+ const lingering=structuredClone(gone);lingering.physics.scene.steps++;lingering.traffic.state.steps++;lingering.motion.loose_life.sequence++;lingering.physics.r2.nearby_sedans[0].readback.sequence++;assert.throws(()=>sedanState(lingering,lingering.physics.r2.nearby_sedans[0],profile,retiring),/survived another physics step/);
  const returned=structuredClone(s),rn=returned.physics.r2.nearby_sedans[0];rn.body_handle=[8,3];rn.readback.sequence=11;returned.physics.scene.steps=11;
  returned.player_vehicle={loose_cabins:[{id:{...id},car:{class:'sedan',variant:profile.variant},source_parked_handback:{epoch:7,sequence:9}}]};
  const accepted=sedanState(returned,rn,profile,previous);assert.deepEqual(accepted.source_parked_handback,{epoch:7,sequence:9});
