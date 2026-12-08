@@ -267,6 +267,8 @@ pub(crate) struct State {
     pub(crate) sources: Arc<TileSources>,
     scene: Arc<()>,
     base: String,
+    /// Authored landmark root; map-survey assets keep the separate data root.
+    landmark_assets: String,
     active: Option<(Key, Cancel)>,
     /// The same-cache loan the active job holds (moved into the job; named
     /// here for the CPU ledger only).
@@ -362,13 +364,13 @@ impl State {
     pub(crate) fn density_error(&self)->Option<&String>{self.density_error.as_ref()}
     pub async fn load(
         base: String,
-        assets: &impl AssetSource,
+        assets: &crate::browser::FetchAssets,
         materials:bool,
         foreground:sop_app::mvp::ForegroundRequest,
         physics_requested:bool,
         start:Option<&str>,
     ) -> Result<(Self, sop_app::mvp::Mvp)> {
-        ensure!(base.len()<=2048,"Source data URL exceeds bounded host metadata");
+        ensure!(base.len()<=2048&&assets.0.len()<=2048,"Source data/asset URL exceeds bounded host metadata");
         ensure!(start.is_none_or(|s|s.len()<=80),"Source start coordinate length");
         let mut cache = Cache::new(Budget {
             tiles: 9,
@@ -441,6 +443,8 @@ impl State {
             + std::mem::size_of::<[f64;2]>() // accepted start retained by this Source owner
             + std::mem::size_of::<Option<SourceResult>>()
             + std::mem::size_of::<SourceJob>()
+            // One retained authored-root String and its one active worker copy.
+            + std::mem::size_of::<String>()+2*2048
             + std::mem::size_of::<sop_render::render_resolution::Resolution>()
             +std::mem::size_of::<sop_render::shadow_quality::Quality>() /* accepted recovery request */
             + sop_render::texture_resolution::POLICY_CPU_BYTES + crate::textures::PAGE_CPU_BYTES
@@ -489,6 +493,7 @@ impl State {
                 sources,
                 scene: Arc::new(()),
                 base,
+                landmark_assets:assets.0.clone(),
                 active: None,
                 active_loan: 0,
                 upload: None,
@@ -1188,6 +1193,7 @@ impl State {
         self.active_loan=permit.bytes();
         Ok(Some(SourceJob{ticket,index:self.index.clone(),sources:self.sources.clone(),scene:Arc::downgrade(&self.scene),flag,
             data:Data{base:crate::browser::FetchAssets(self.base.clone()),signal:Some(signal)},
+            landmark_assets:crate::browser::FetchAssets(self.landmark_assets.clone()),
             materials:self.materials_requested,epoch:self.job_epoch(ticket),work,scope:self._retained.clone(),permit:match self.physics.as_ref(){Some(physics)=>physics.worker_credit(permit),None=>crate::rapier::WorkerCredit::new(permit,None)}}))
     }
     pub fn finish(&mut self,mut r:SourceResult,renderer:Option<&mut sop_render::Renderer>)->Result<()> {

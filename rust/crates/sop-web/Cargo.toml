@@ -12,7 +12,7 @@ crate-type = ["cdylib", "rlib"]
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 sop-physics.workspace = true
 sop-app.workspace = true
-sop-world.workspace = true
+sop-world = { workspace = true, features = ["landmark-assets"] }
 sop-core.workspace = true
 sop-render.workspace = true
 wgpu.workspace = true

@@ -141,12 +141,13 @@ impl TileBytes {
     /// Chunks. The caller retains the exact SourceSupport worker loan.
     pub fn build_source_support_world(mut self,index:Arc<MapIndex>,sources:Arc<crate::tile_sources::TileSources>,cancelled:impl Fn()->bool)->Result<SupportWorld>{
         ensure!(self.shell_requested,"support World requires actual Shell request");
+        let id=self.id;
         self.source_ground_requested=true;self.support_world_only=true;
         self.worker_budget=physics_budget::WorkerBudget::SourceSupport;
         let packet=self.build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources),&[],None,false,&cancelled)?;
         ensure!(!cancelled()&&packet.chunks.is_empty()&&packet.physics.as_ref().is_ok_and(Option::is_none),"support World has render/Collision publication or cancellation");
         let shell=packet.shell.as_ref().map_err(|e|anyhow::anyhow!("Source support Shell: {e}"))?.as_ref().context("Source support Shell absent")?;
-        ensure!(shell.owns(&index)&&packet.world.source_ground&&packet.world.source_roof_readiness().is_ready(),"Source support ground/roof/Shell incomplete");
+        ensure!(shell.owns(&index)&&packet.world.source_ground&&packet.world.source_roof_readiness().is_ready(),"Source support ground/roof/Shell incomplete: tile={id:?}, shell_owned={}, source_ground={}, roof={:?}",shell.owns(&index),packet.world.source_ground,packet.world.source_roof_readiness());
         let world=Arc::clone(&packet.world);let source_digest=packet.source_digest;
         drop(packet); // Transient packet fields die before the escaping World.
         Ok(SupportWorld{world,source_digest})

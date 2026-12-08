@@ -62,6 +62,26 @@ impl Finished {
         bytes.checked_add(std::mem::size_of::<SourceResult>()).and_then(|n|n.checked_add(cooked)).context("completed capturing page live invoice")
     }
 }
+/// Bounded authenticated landmark IO inside the existing worker/cancellation scope.
+struct LandmarkAssets<'a,F>{base:&'a crate::browser::FetchAssets,data:&'a Data,index:&'a MapIndex,sources:&'a TileSources,cancelled:&'a F}
+impl<F:Fn()->bool> AssetSource for LandmarkAssets<'_,F>{
+    async fn read(&self,path:&str)->Result<Vec<u8>>{
+        ensure!(!(self.cancelled)(),"Source landmark IO cancelled");
+        if path.starts_with("tiles/")||path=="index.json"{return self.data.read(path).await;}
+        let projection=self.index.projection()?;
+        let mut authored=false;
+        for entry in self.sources.all_landmark_entries()?{
+            authored|=sop_world::landmark_roofs::custom_placement(&entry.name,&projection,self.index.reference())?.is_some_and(|(file,_)|file==path);
+        }
+        let base=if authored{self.base}else{ensure!(sop_world::landmarks::authenticated_data_asset(self.sources,path)?,"Source landmark asset outside authenticated catalogue");&self.data.base};
+        // Same16MiB aggregate encoded category enforced again by Inputs.
+        let bytes=base.read_limited(path,self.data.signal.as_ref(),16*1024*1024,false).await?.context("required Source landmark absent")?;
+        ensure!(!(self.cancelled)(),"Source landmark IO cancelled");Ok(bytes)
+    }
+    async fn read_optional(&self,path:&str)->Result<Option<Vec<u8>>>{
+        ensure!(!(self.cancelled)(),"Source landmark IO cancelled");self.data.read_optional(path).await
+    }
+}
 #[wasm_bindgen]
 pub struct SourceJob {
     pub(super) ticket: Key,
@@ -70,6 +90,7 @@ pub struct SourceJob {
     pub(super) scene: Weak<()>,
     pub(super) flag: Arc<AtomicBool>,
     pub(super) data: Data,
+    pub(super) landmark_assets: crate::browser::FetchAssets,
     pub(super) materials: bool,
     pub(super) epoch: Option<u64>,
     pub(super) work: Work,
@@ -102,6 +123,7 @@ impl SourceJob {
             scene,
             flag,
             data,
+            landmark_assets,
             materials,
             epoch,
             work,
@@ -136,6 +158,11 @@ impl SourceJob {
                     let mut bytes=TileBytes::fetch(&data,&index,ticket.tile()?).await?;
                     bytes.fetch_shell(&data,&index,sop_world::building_shell::Request::Requested).await;
                     ensure!(!cancelled(),"traffic donor cancelled");
+                    // SAME paid SourceSupport worker; complete authored roofs
+                    // need their genuine opaque parent replacement, never a GPU bank.
+                    let assets=LandmarkAssets{base:&landmark_assets,data:&data,index:&index,sources:&sources,cancelled:&cancelled};
+                    bytes.fetch_landmarks_with_neighbors(&assets,&assets,&index,&sources,&[],&[]).await?;
+                    ensure!(!cancelled(),"traffic landmark donor cancelled");
                     let support=bytes.build_source_support_world(index,sources,cancelled)?;
                     let input=support.source_digest;
                     let world=support.world;

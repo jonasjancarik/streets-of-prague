@@ -46,21 +46,27 @@ fn ready<F: Future>(f: F) -> F::Output {
 #[ignore = "requires SOP_SOURCE_DATA pointing at genuine Ujezd data; Root batches this coupled support case"]
 fn actual_source_support_world_omits_only_unused_render_publication() -> Result<()> {
     let files=Files(PathBuf::from(std::env::var("SOP_SOURCE_DATA")?));
+    let assets=Files(PathBuf::from(std::env::var("SOP_NATIVE_PUBLIC")?));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources=Arc::new(ready(TileSources::fetch(&files))?);
+    let selected=std::env::var("SOP_SOURCE_TILE").ok().map(|s|->Result<Vec<TileId>>{s.split(',').map(|s|{let(i,j)=s.split_once('_').context("actual support i_j")?;let id=TileId(i.parse()?,j.parse()?);ensure!(index.contains_tile(id),"actual support tile outside map");Ok(id)}).collect()}).transpose()?;
     assert_eq!(WorkerBudget::SourceSupport.bytes(),176*1024*1024);
     let cache=Cache::<PreparedTile>::new(Budget{cpu_bytes:768*1024*1024,..Budget::default()})?;
     // Frozen546.86m failure: all actual existing owners remain paid.
     let baseline=cache.reserve_temporary_cpu(cache.cpu_headroom()-305_060_484).context("actual retained owner census")?;
     assert!(cache.reserve_temporary_cpu(WorkerBudget::SourceGround.bytes()).is_none());
     let cold=cache.reserve_temporary_cpu(WorkerBudget::SourceSupport.bytes()).context("support-only same Cache worker")?;
-    let prepared=|id|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?;ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));Ok(b)};
-    for id in index.tile_ids(){
+    let prepared=|id|->Result<TileBytes>{let mut b=ready(TileBytes::fetch(&files,&index,id))?;ready(b.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));ready(b.fetch_landmarks_with_neighbors(&assets,&files,&index,&sources,&[],&[]))?;Ok(b)};
+    for id in index.tile_ids().filter(|id|selected.as_ref().is_none_or(|wanted|wanted.contains(id))){
         // The reference is sequential and does not borrow the tested worker;
         // it supplies exact original semantic results, not a second model.
-        let reference=prepared(id)?.with_source_ground().with_worker_budget(WorkerBudget::SourceGround)
-            .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,false,||false)?;
         let support=prepared(id)?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+        // The selected full-Praha render reference uses its existing qualified
+        // Native partition invoice. The browser SupportWorld above retains
+        // Shared policy and the exact176MiB worker under test.
+        let profile=if selected.is_some(){sop_world::ground_work::Profile::NativeFullCityCache49}else{sop_world::ground_work::Profile::Shared};
+        let reference=prepared(id)?.with_source_ground().with_worker_budget(WorkerBudget::SourceGround).with_ground_work(profile)
+            .build_with_sources_and_coverage_and_bins_and_physics(index.clone(),Some(sources.clone()),&[],None,false,||false)?;
         assert_eq!(reference.source_digest,support.source_digest);
         let a=&reference.world;let b=&support.world;
         assert_eq!(a.source_roof_readiness(),b.source_roof_readiness());assert!(b.source_roof_readiness().is_ready());
@@ -79,13 +85,14 @@ fn actual_source_support_world_omits_only_unused_render_publication() -> Result<
             }
         }}
         assert!(b.mesh.vertices.is_empty());
-        println!("actual support {id:?}: world={}B, old drawChunks={}B, loan={}B",b.retained_bytes()?,reference.ground_chunks_pin_bytes(),cold.bytes());
+        println!("actual support {id:?}: world={}B, old drawChunks={}B, loan={}B, landmarkCPU={}B, landmarkChild={}B, rgb={}B",b.retained_bytes()?,reference.ground_chunks_pin_bytes(),cold.bytes(),b.landmarks.replacements.iter().map(|p|p.model.retained_bytes()).sum::<usize>(),b.landmarks.replacements.iter().map(|p|p.model.preparation_bytes).max().unwrap_or(0),b.landmarks.replacements.iter().flat_map(|p|p.model.textures.iter()).map(|t|t.rgb8.as_ref().map_or(0,Vec::capacity)).sum::<usize>());
     }
     let before=cache.counts().cpu_bytes;
-    assert!(prepared(TileId(0,0))?.build_source_support_world(index.clone(),sources.clone(),||true).is_err());
+    let home=selected.as_ref().map_or(TileId(0,0),|tiles|tiles[0]);
+    assert!(prepared(home)?.build_source_support_world(index.clone(),sources.clone(),||true).is_err());
     assert_eq!(cache.counts().cpu_bytes,before);
     // Actual escaping donor World, not a page or Collision ticket.
-    let support=prepared(TileId(0,0))?.build_source_support_world(index,sources,||false)?;
+    let support=prepared(home)?.build_source_support_world(index,sources,||false)?;
     let bytes=support.world.retained_bytes()?+2*std::mem::size_of::<usize>();
     let mut loan=cold;loan.shrink_to(bytes)?;
     assert_eq!(cache.counts().cpu_bytes,baseline.bytes()+bytes);
