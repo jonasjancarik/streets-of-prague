@@ -1,5 +1,6 @@
 // Root runs the real native/GPU scenario. --self-test launches nothing.
 import assert from 'node:assert/strict';
+import {acceptedRenderSamples} from './rust-first-person-check.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
@@ -157,7 +158,7 @@ export async function main(argv){
   async function retire(){const a=active;await call({op:'shutdown'});const until=Date.now()+20000;while(!a.exited&&Date.now()<until)await sleep(30);assert(a.exited,'source quit/final-save timeout');const ended=await a.done;assert.equal(ended.code,0,a.log);assert(!a.timeout&&!/panicked|uncaptured GPU error/i.test(a.log));clearTimeout(a.timer);a.cleanup={exited:true,exit:ended};active=null;}
   async function shot(label,view,{yaw=0,pitch=0}={}){await call({op:'view',view});await call({op:'orbit',yaw,pitch});await step({handbrake:last.game.driving},24);
     const status=await call({op:'capture',path:join(out,`${label}.png`)}),draw=JSON.parse(read(join(out,`${label}.json`),4*1024*1024));valid(status);assert.deepEqual(draw.game,status.game,'capture is not bound to current actual actors');
-    const s={...status,...draw};assert(s.capture_draw&&s.capture_samples===4);assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);
+    const s={...status,...draw};assert(s.capture_draw);assert.equal(s.capture_samples,acceptedRenderSamples(s));assert(read(join(out,`${label}.png`),8*1024*1024).length>1000);
     if(pedestrian&&evidence?.completed){idleFootState(s);assert.equal(s.capture_draw.carried_bag_instances,0,'completed parcel picture survived lifecycle');}
     captures.push({label,view,clock:s.progress.clock,game:s.game,mission:s.taxi_mission,draw:s.capture_draw,primary_hdr:s.capture_primary_hdr??null});mark(label,s);return s;
   }

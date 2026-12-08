@@ -21,7 +21,7 @@ export function observeTramShift(state,s){
  assert.equal(m.progress.done,state.before.taxi_done,'Tram shift must not increment the Taxi counter');
  assert.equal(m.progress.tram_done,state.before.done+(done?1:0),'one completed Source Tram shift');
  if(served>state.stops.length){assert.equal(served,state.stops.length+1,'observe every actual door-close boundary');
-  const p=s.trams.runtime.passengers;assert(!p.doors);assert(typeof p.at==='string'&&p.at.length&&p.at!==state.stops.at(-1)?.name,'Source shift needs a distinct next named stop');assert([p.on,p.off].every(v=>Number.isSafeInteger(v)&&v>=0),'actual closed-wave passenger counts');const pay=60+6*(p.on+p.off);state.paid+=pay;state.stops.push({name:p.at,on:p.on,off:p.off,pay,clock:s.progress.clock,left:m.left});
+  const p=s.trams.runtime.passengers;assert(!p.doors);assert(typeof p.at==='string'&&p.at.length&&!state.stops.some(stop=>stop.name===p.at),'Source shift needs a distinct next named stop');assert([p.on,p.off].every(v=>Number.isSafeInteger(v)&&v>=0),'actual closed-wave passenger counts');const pay=60+6*(p.on+p.off);state.paid+=pay;state.stops.push({name:p.at,on:p.on,off:p.off,pay,clock:s.progress.clock,left:m.left});
  }
  if(!done){assert.equal(m.id,'tram');assert.equal(m.run,state.run);assert.equal(m.pay,state.paid);assert.equal(s.progress.money,state.before.money);assert.equal(m.progress.earned,state.before.earned);}
  else{assert.equal(s.progress.money,state.before.money+state.paid);assert.equal(m.progress.earned,state.before.earned+state.paid);for(const field of['taxis','couriers','pubs'])assert.equal(s.taxi_mission.progress[field],state.before.standing[field]);}
@@ -37,6 +37,7 @@ export function selfTestShift(){
  const pending={...state,before:{...state.before,done:1,money:s.progress.money,earned:s.taxi_mission.runtime.progress.earned},stops:[],paid:0};
  const open=structuredClone(s);open.taxi_mission.runtime.progress.tram_done=1;open.taxi_mission.runtime.tram_shift.served=1;open.taxi_mission.runtime.pay=90;open.trams.runtime.passengers.doors=true;assert.throws(()=>observeTramShift(pending,open));
  const repeated=structuredClone(open);repeated.trams.runtime.passengers.doors=false;repeated.taxi_mission.runtime.tram_shift.served=2;assert.throws(()=>observeTramShift({...pending,stops:[{name:repeated.trams.runtime.passengers.at}]},repeated),/distinct next named stop/);
+ const revisited=structuredClone(repeated);revisited.taxi_mission.runtime.tram_shift.served=3;assert.throws(()=>observeTramShift({...pending,stops:[{name:revisited.trams.runtime.passengers.at},{name:'another real stop'}]},revisited),/distinct next named stop/);
 }
 export async function finishTramShift(context,state,id){
  const{call,step,mark,shot}=context;let s=await call({op:'status'}),ticks=0;

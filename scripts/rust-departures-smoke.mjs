@@ -2,6 +2,7 @@
 // --departures=DIR --stop-sign-cache=FILE --seed-profile=DIR [--binary=FILE]
 // Copies only authentic hand:1/hand:2; no clock/place/spawn/ETA test commands.
 import assert from 'node:assert/strict';
+import {acceptedRenderSamples} from './rust-first-person-check.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync, mkdirSync, readFileSync, statSync, writeFileSync} from 'node:fs';
@@ -132,7 +133,7 @@ async function main(){
     assert.deepEqual(drawRecord.game,status.game,'capture/status actor pose mismatch');
     const s={...status,...drawRecord};checkRows(s,lines);
     checkPlacement(s);const r=s.departures.sign_render,draw=s.capture_draw;
-    assert.equal(s.capture_samples,4);assert(r?.visible>0&&r.keys.includes(signKey),'actual key70 sign not in prepared frame');
+    assert.equal(s.capture_samples,acceptedRenderSamples(s));assert(r?.visible>0&&r.keys.includes(signKey),'actual key70 sign not in prepared frame');
     assert(draw.stop_sign_instances>0&&draw.stop_sign_draws>0,'actual sign was not submitted');
     if(view==='overhead'){assert(!r.street&&r.printed===0);assert(draw.stop_sign_transparent_draws>0,'source overhead bus symbol missing');}
     else {assert(r.street&&r.printed>0);assert(draw.stop_sign_printed_instances>0,'real Czech print was not drawn');assert.equal(draw.stop_sign_transparent_draws,0);}

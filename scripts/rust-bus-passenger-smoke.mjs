@@ -1,6 +1,7 @@
 import {checkLocalR2,localR2Evidence} from './rust-rapier-r2-local.mjs';
 // Real native/GPU execution is owned by Root. --self-test launches nothing.
 import assert from 'node:assert/strict';
+import {acceptedRenderSamples} from './rust-first-person-check.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
@@ -80,7 +81,7 @@ export async function main(argv){
       if(!rapier||(s.physics.ready&&s.physics.r2_ready)||attempt===2)break;
       mark(captureLabel+'-preserved-preparing',s);await sleep(30);
     }
-    if(rapier)checkLocalR2(s,{ready:true});assert.deepEqual(draw.game,s.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,captureLabel+'.png'),8*1024*1024).length>1000);
+    if(rapier)checkLocalR2(s,{ready:true});assert.deepEqual(draw.game,s.game);assert.equal(draw.capture_samples,acceptedRenderSamples(draw));assert.equal(acceptedRenderSamples(s),draw.capture_samples);assert(draw.capture_draw);assert(read(join(out,captureLabel+'.png'),8*1024*1024).length>1000);
     assert.deepEqual(draw.buses?.runtime?.vehicle,s.buses.runtime.vehicle);assert.deepEqual(draw.buses.runtime.actors,s.buses.runtime.actors,'capture changed actual scheduled actors');assert(draw.buses.render);captures.push({label,captureLabel,view,camera:s.camera,police:s.police,draw:draw.capture_draw});mark(label,s);return s;}
   function record(list,prefix,reply){assert(list.length<256);const raw=JSON.stringify(reply);assert(Buffer.byteLength(raw)<=2*1024*1024);const file=`${prefix}-${list.length}.json`;writeFileSync(join(out,file),raw,{flag:'wx'});const r={file,bytes:Buffer.byteLength(raw),sha256:hash(raw),...routeSummary(reply)};list.push(r);return r;}
   async function recover(s){const held=structuredClone({clock:s.progress.clock,money:s.progress.money,car:heldBody(s.game.car),walker:s.game.walker,ride:s.buses.runtime.vehicle,destination:s.buses.runtime.destination,actors:s.buses.runtime.actors.map(a=>({id:a.id,along:a.along,dwell:a.dwell,speed:a.speed})),pid:s.buses.pid,grace:s.buses.grace,...(waitingOn?{waiting:s.stop_waiting}: {})});s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);

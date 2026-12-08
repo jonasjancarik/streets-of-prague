@@ -1,5 +1,6 @@
 // Ordinary controls only. Root runs the serialized GPU check; --self-test is CPU-only.
 import assert from 'node:assert/strict';
+import {acceptedRenderSamples} from './rust-first-person-check.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
@@ -162,7 +163,7 @@ async function main(){
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
   function mark(label,s=last){assert(trace.length<160,'trace cap');trace.push({label,elapsed:s.game.elapsed,game:s.game,profiles:s.traffic.state?.profiles??null,held:s.traffic.state?.held_actors??null,motion:s.motion,player_vehicle:s.player_vehicle});}
   async function ready(label,generation=0){const until=Date.now()+90000;while(Date.now()<until){const s=await call({op:'status'});if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&s.graphics.generation>=generation&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.coarse_ready===s.streaming.wanted){valid(s);mark(label,s);return s;}await sleep(30);}throw Error(`readiness timeout: ${label}`);}
-  async function shot(label,view){await call({op:'view',view});const s=await step({},1);await call({op:'capture',path:join(out,`${label}.png`)});const m=JSON.parse(read(join(out,`${label}.json`),16*1024*1024));assert.equal(m.capture_samples,4);captures.push({label,view,camera:m.camera,id:s.player_vehicle.id});return s;}
+  async function shot(label,view){await call({op:'view',view});const s=await step({},1);await call({op:'capture',path:join(out,`${label}.png`)});const m=JSON.parse(read(join(out,`${label}.json`),16*1024*1024));assert.equal(m.capture_samples,acceptedRenderSamples(m));captures.push({label,view,camera:m.camera,id:s.player_vehicle.id});return s;}
   function actor(s){return s.traffic.poses.find(p=>key(p.id)===key(target.id))??s.motion?.poses?.find(p=>key(p.id)===key(target.id));}
   async function drive(input){const before=last,s=await step(input,1),r=observeRelease(before,s,target);if(r){assert(!release,'release replay');release=r;mark('actual-target-contact-release',s);}else if(!release){assert.equal(s.game.collisions,before.game.collisions,'unqualified contact/wall collision before target release');assert(actor(s),'pinned target retired/disappeared');const p=s.traffic.state.profiles.find(p=>key(p.id)===key(target.id));assert.deepEqual(p,target.profile,'pinned actual profile changed');if(Math.hypot(actor(s).x-s.game.car.x,actor(s).y-s.game.car.y)<40)assert(!s.traffic.state.held_actors.some(id=>key(id)===key(target.id)),'near target terrain unavailable');}return s;}
   async function walkTo(point){await call({op:'view',view:'third'});let s=last;for(let i=0;i<1800;i++){const dx=point[0]-s.game.walker.x,dy=point[1]-s.game.walker.y,d=Math.hypot(dx,dy);if(d<.25)return s;await call({op:'orbit',yaw:wrap(Math.atan2(dy,dx)-s.game.walker.h),pitch:0});s=await step({throttle:clamp(d,0,.7)},1);assert(!s.game.driving);assert(actor(s),'released target retired while walking');}throw Error('ordinary walking could not reach actual target door');}
