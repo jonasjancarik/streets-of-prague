@@ -26,8 +26,18 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const savePath=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,value){const raw=JSON.stringify(value,null,2);assert(Buffer.byteLength(raw)<=16*1024*1024,'evidence bound');writeFileSync(p,raw);}
+export function boatPictureHold(s){
+ const p=s.physics;assert(!s.error&&!s.failure&&!p?.error&&!p?.scene?.fault&&!s.tile_errors?.length,'boat picture owner fault');
+ assert(!s.boat?.error&&!s.boat?.gpu_error&&!s.motion?.fault&&!s.traffic?.state?.fault&&!s.crowd?.state?.fault&&!s.police?.error&&!s.police?.gpu_error&&!s.police?.runtime?.fault&&!s.police?.arrest?.fault,'boat picture Source fault');
+ if(p?.r2_requested)assert(p.requested&&p.compiled&&p.r2?.active&&p.scene?.epoch===p.epoch&&!p.r2.pending_contacts,'current boat R2 Scene/contact owner');
+ return{game:s.game,progress:s.progress,camera:s.camera,device:s.graphics?.generation,epoch:p?.epoch,scene:p?.scene?{epoch:p.scene.epoch,steps:p.scene.steps}:null,body:p?.r2?.body_handle,
+  boat:{epoch:s.boat?.epoch,active:s.boat?.active,rider:s.boat?.rider,boats:s.boat?.boats,rng:s.boat?.rng}};
+}
+export function boatViewSupportReady(s){
+ return Boolean(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&(s.boat?.active||!s.blocked)&&Number.isFinite(s.ground)&&s.streaming?.required_missing===0&&s.physics?.ready&&(!s.physics.r2_requested||s.physics.r2_ready&&s.physics.r2?.active&&!s.physics.held_source_prefix)&&s.presentation_frame_ready);
+}
 export function boatCapture(s,draw,label){
-  assert.deepEqual(draw.game,s.game);assert(draw.capture_draw,'actual main capture draw receipt required');if(draw.boat?.active)assert(draw.capture_draw.boat_draws>0,'actual occupied boat hulls must reach the main capture');
+  assert.deepEqual(draw.game,s.game);for(const key of ['eye','target','fov','near'])assert.deepEqual(draw.camera?.[key],s.camera?.[key],'drawn boat camera differs: '+key);assert.equal(draw.physics?.epoch,s.physics?.epoch,'drawn boat epoch differs');assert.deepEqual(draw.physics?.scene&&[draw.physics.scene.epoch,draw.physics.scene.steps],s.physics?.scene&&[s.physics.scene.epoch,s.physics.scene.steps],'drawn boat Scene differs');assert.equal(draw.boat?.epoch,s.boat.epoch);assert.equal(draw.boat?.active,s.boat.active);assert.equal(draw.boat?.rng,s.boat.rng);assert(draw.capture_draw,'actual main capture draw receipt required');if(draw.boat?.active)assert(draw.capture_draw.boat_draws>0,'actual occupied boat hulls must reach the main capture');
   const samples=acceptedRenderSamples(draw),memory=sourceGpuProfile(draw.physics?.io?.cpu_admission);
   assert.equal(draw.capture_samples,samples,'capture must use the current accepted Source AA owner');assert.equal(acceptedRenderSamples(s),samples);assert.deepEqual(sourceGpuProfile(s.physics?.io?.cpu_admission),memory);
   assert.equal(draw.boat?.rider,s.boat.rider);assert.deepEqual(draw.boat.boats,s.boat.boats,'capture changed actual boat clock poses');assert(draw.boat.render);
@@ -83,11 +93,11 @@ export async function main(argv){
     if(s.motion)assert.equal(s.motion.fault,null);if(s.traffic?.state)assert.equal(s.traffic.state.fault,null);if(s.crowd?.state)assert.equal(s.crowd.state.fault,null);assert(s.police?.requested);if(s.police.runtime)assert.equal(s.police.runtime.fault,null);if(s.police.arrest)assert.equal(s.police.arrest.fault,null);return s;}
   function mark(label,s=last){assert(trace.length<96,'bounded boat trace');trace.push({label,run:child?.number,game:s.game,progress:s.progress,player_vehicle:s.player_vehicle,police:s.police,boat:s.boat,courier_walk:s.courier_walk,boat_quay_refusal:s.boat_quay_refusal,boat_approach:s.boat_approach,graphics:s.graphics});}
   const fixed=fixedStepper({call,validate:valid,fast:true,briefWhenWaiting:true}),step=fixed.step;
-  async function ready(label,generation=-1){const until=Date.now()+90000;while(Date.now()<until){assert(!child.exited,child.log);const s=await call({op:'status'});assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert(!s.police?.error&&!s.police?.gpu_error,JSON.stringify(s.police));
+  async function ready(label,generation=-1,picture=null){const until=Date.now()+90000;while(Date.now()<until){assert(!child.exited,child.log);const s=await call({op:'status'});assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert(!s.police?.error&&!s.police?.gpu_error,JSON.stringify(s.police));if(picture)try{assert.deepEqual(boatPictureHold(s),picture,'read-only boat view support changed Game/boat/Clock/Scene/camera/device');}catch(error){json(join(out,label+'-rejected-status.json'),s);throw error;}
     // Resources prepare on render/event turns. Optional distant scenery is
     // allowed to remain budget-refused; actual support/readiness is mandatory.
     assert(!s.boat?.error&&!s.boat?.gpu_error ,JSON.stringify(s.boat));
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&(!newStart||s.physics?.r2_ready)&&!s.save.busy){valid(s);if(s.boat?.ready&&s.boat.render){assert.equal(s.boat.profile,'actual_source_boats');mark(label,s);return s;}}await sleep(30);
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&s.police?.assets_ready&&s.police.gpu_ready&&s.graphics.generation>generation&&!s.restoring&&s.ground_ready&&(picture||!s.streaming.pending_jobs)&&s.streaming.required_missing===0&&(!picture||boatViewSupportReady(s))&&(!newStart||s.physics?.r2_ready)&&!s.save.busy){valid(s);if(s.boat?.ready&&s.boat.render){assert.equal(s.boat.profile,'actual_source_boats');if(picture)json(join(out,label+'-status.json'),s);mark(label,s);return s;}}await sleep(30);
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
@@ -99,8 +109,13 @@ export async function main(argv){
   }
   async function retire(){const a=child;await call({op:'shutdown'});const until=Date.now()+20000;while(!a.exited&&Date.now()<until)await sleep(30);assert(a.exited,'ordinary quit/final-save timeout');assert.equal((await a.done).code,0,a.log);assert(!a.timeout&&!/panicked|uncaptured GPU error/i.test(a.log));clearTimeout(a.timer);a.cleanup={exited:true,exit:a.exit};child=null;}
   async function shot(label,view,{yaw=0,pitch=0,run=false}={}){await call({op:'view',view});await call({op:'orbit',yaw,pitch});await step({handbrake:last.game.driving,run},24);
-    const s=await call({op:'capture',path:join(out,label+'.png')}),draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));valid(s);const picture=boatCapture(s,draw,label);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);
-    captures.push({label,view,camera:s.camera,draw:draw.capture_draw,...picture});mark(label,s);return s;}
+    const before=await call({op:'status'});json(join(out,label+'-pre-view-status.json'),before);const held=boatPictureHold(before);
+    await ready(label+'-current-view-support',-1,held);
+    const captured=await call({op:'capture',path:join(out,label+'.png')});json(join(out,label+'-capture-reply.json'),captured);
+    const draw=JSON.parse(read(join(out,label+'.json'),4*1024*1024));assert.deepEqual(boatPictureHold(captured),held,'Capture changed the actual boat/view owner');
+    const picture=boatCapture(captured,draw,label),publicationPending=!boatViewSupportReady(captured);
+    const s=publicationPending?await ready(label+'-post-capture-support',-1,held):captured;valid(s);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);
+    captures.push({label,view,camera:captured.camera,draw:draw.capture_draw,...picture,view_support:{pre_capture_ready:true,capture_reply_ready:!publicationPending,post_capture_publication_join:publicationPending,capture_reply:label+'-capture-reply.json',ready_status:publicationPending?label+'-post-capture-support-status.json':label+'-capture-reply.json',held}});mark(label,s);return s;}
 
   function record(list,prefix,reply){assert(list.length<256);const raw=JSON.stringify(reply);assert(Buffer.byteLength(raw)<=2*1024*1024);const file=`${prefix}-${list.length}.json`;writeFileSync(join(out,file),raw,{flag:'wx'});const r={file,bytes:Buffer.byteLength(raw),sha256:hash(raw),...routeSummary(reply)};list.push(r);return r;}
   async function recover(s){const state=s=>({clock:s.progress.clock,money:s.progress.money,car:heldBody(s.game.car),walker:s.game.walker,ride:s.boat.rider,boats:s.boat.boats,rng:s.boat.rng});const held=structuredClone(state(s));s=await call({op:'pause_menu',action:'toggle'});assert(s.game.paused);const check=s=>assert.deepEqual(state(s),held,'pause/recovery changed actual boat/deck/Clock/Wallet');s=await step({},120);check(s);const generation=s.graphics.generation;await call({op:'gpu_destroy'});s=await ready('boat-paused-device-recreated',generation);assert.equal(s.graphics.last_fault.callback.reason,'Destroyed');check(s);await shot('boat-paused-recovered','overhead');check(last);s=await call({op:'pause_menu',action:'close'});mark('boat-pause-gpu-same-owner',s);return s;}
