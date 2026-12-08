@@ -175,7 +175,8 @@ impl Credit {
     pub fn acknowledged(&mut self, actual: u64) -> Result<()> {
         ensure!(
             actual <= self.resident.bytes() as u64,
-            "actual service picture exceeds prepaid current loan"
+            "actual service picture {actual}B exceeds prepaid current loan {}B",
+            self.resident.bytes()
         );
         self.upload = None;
         self.pending_device = None;

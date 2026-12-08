@@ -53,6 +53,14 @@ struct Packed {
     blows:crate::city_cars::near::dents::Dents,
 }
 const _: () = assert!(size_of::<Packed>() == POSE_BYTES);
+fn buffer_bytes(source: &PreparedFire) -> u64 {
+    (source.indices(false).len()
+        + source.indices(true).len()
+        + source.vertices(false).len()
+        + source.vertices(true).len()
+        + CAPACITY * 2 * size_of::<Packed>()
+        + size_of::<Mounts>()) as u64
+}
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Mounts {
@@ -366,7 +374,7 @@ impl Renderer {
         let (w,h)=reader.into_dimensions()?;
         ensure!(w>0&&h>0&&w<=4096&&h<=4096&&u64::from(w)*u64::from(h)<=2_097_152,"actual service livery quote dimensions");
         let textures=self.picture_quote([w,h],true)?.texture_bytes;
-        let buffers=(source.vertices(false).len()+source.vertices(true).len()+CAPACITY*2*size_of::<Packed>()+size_of::<Mounts>())as u64;
+        let buffers=buffer_bytes(source);
         ensure!(buffers+textures<=GPU_BYTES,"actual service retained family ceiling");
         Ok(crate::avatar::AvatarGpuBytes{buffers,textures})
     }
@@ -406,12 +414,7 @@ impl Renderer {
         let image_quote=picture.quote;
         let mip_levels = w.max(h).ilog2() + 1;
         let textures = image_quote.texture_bytes;
-        let buffers = (source.indices(false).len()
-            + source.indices(true).len()
-            + source.vertices(false).len()
-            + source.vertices(true).len()
-            + CAPACITY * 2 * size_of::<Packed>()
-            + size_of::<Mounts>()) as u64;
+        let buffers = buffer_bytes(source);
         let retained = self.fire_service.as_ref().map_or(0, |p| p.buffers + p.textures);
         let upload = (if image_quote.size==[w,h]{textures}else{image_quote.queue_bytes}).max(source.vertices(false).len().max(source.vertices(true).len()) as u64);
         ensure!(
@@ -740,5 +743,21 @@ impl Renderer {
                     .map(|g| g.capacity() * size_of::<(Range<u32>, usize)>())
                     .sum::<usize>(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_source_fire_prepaid_buffers_include_both_index_pages() {
+        let source = PreparedFire::prepare().unwrap();
+        assert_eq!((source.indices(false).len(), source.indices(true).len()), (36_864, 330_552));
+        let meshes = [false, true].map(|street| source.vertices(street).len() + source.indices(street).len());
+        let invoice = meshes.into_iter().sum::<usize>() + CAPACITY * 2 * size_of::<Packed>() + size_of::<Mounts>();
+        assert_eq!(invoice, 5_544_696, "actual R217 retained engine buffer status");
+        assert_eq!(buffer_bytes(&source), invoice as u64);
+        assert_eq!(source.indices(false).len() + source.indices(true).len(), 367_416, "previously omitted retained index ownership");
+        assert!(buffer_bytes(&source) < GPU_BYTES);
     }
 }
