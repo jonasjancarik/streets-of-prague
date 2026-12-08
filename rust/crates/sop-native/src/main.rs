@@ -11363,11 +11363,16 @@ impl ApplicationHandler<Event> for App {
             });
         if rendering {
             if let Some(hz) = self.options.test_render_hz {
-                let settled = self.started.is_some()
-                    && self.streaming.as_ref().is_none_or(|s| {
-                        let c = s.cache.counts();
-                        c.pending_jobs == 0 && c.coarse_ready == c.wanted
-                    });
+                // Optional detail work must not turn a scripted presentation
+                // limit into FIFO rendering. Actual required pages/lifecycle
+                // retain the fast pump; explicit preparation redraws and the
+                // Source simple Queue ACK poll above remain independent.
+                let settled = native_scripted_batch::presentation_settled(
+                    self.started.is_some(),
+                    self.initializing || self.menu_loading || self.pending_restore.is_some()
+                        || self.cold_startup.is_some(),
+                    self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing),
+                );
                 if settled {
                     let period = Duration::from_secs_f64(1. / hz);
                     let due = self.last_redraw.map_or(Instant::now(), |at| at + period);
