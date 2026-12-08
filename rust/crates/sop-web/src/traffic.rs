@@ -1,6 +1,6 @@
 //! Browser adapter to the exact shared Native traffic implementation.
 //! No constructor, controller, vehicle selection or population policy is copied.
-use anyhow::{Result,ensure};
+use anyhow::{Context,Result,ensure};
 use sop_core::{city_identity::CityIds,network::DriveGraph,play::Ground,random::SessionRandom,traffic::VehicleNeed};
 // Native-only service entry points remain available to their current owner;
 // the browser uses the same complete module rather than maintaining a fork.
@@ -139,13 +139,13 @@ impl City{
         let anchor=if self.ready(){self.at}else{self.stock.metadata_target(self.at)};
         if let Some(police)=self.wanted.police_mut()&&let Some(metadata)=police.metadata.as_mut(){
             let index=self.roads.index()?;
-            let tiles=metadata.reconcile(&index,&self.roads,coverage,self.epoch,anchor,&police.owner)?;
+            let tiles=metadata.reconcile(&index,&self.roads,coverage,self.epoch,anchor,&police.owner).context("Source topology Police query current/candidate room")?;
             let bus=self.buses.as_ref().map(|b|b.owner.metadata_tiles()).unwrap_or(&[]);
-            self.roads.set_domain(tiles.iter().copied().chain(bus.iter().copied()))?;
+            self.roads.set_domain(tiles.iter().copied().chain(bus.iter().copied())).context("Source topology complete interest current/candidate room")?;
         }else{self.roads.cold_domain(coverage,anchor)?;}
         if self.roads.retirement_pending&&!self.topology_sealed(){
-            self.roads.retire_unborrowed()?;
-            self.crowd.sync_graph(&self.roads.walk,self.roads.revision())?;
+            self.roads.retire_unborrowed().context("Source topology unborrowed receipt retirement")?;
+            self.crowd.sync_graph(&self.roads.walk,self.roads.revision()).context("Source topology Crowd index after retirement")?;
         }
         let bus_next=self.buses.as_ref().map(|b|b.owner.metadata_tiles()).unwrap_or(&[]).iter().copied().find(|tile|!self.roads.tile_ready(*tile));
         let next=if bus_next.is_some(){bus_next}else if self.arrival.ready{self.roads.missing_police_domain()?}else{self.roads.missing_radius(coverage,anchor,380.)?};

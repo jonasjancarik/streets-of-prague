@@ -210,7 +210,7 @@ impl WebGame {
             volume.release_resident_proofs(crate::mist_volume::Sources{cache:&s.cache,index:&s.index,coverage:&s.coverage,inputs:&s.sources,traffic:s.grounds.as_ref(),weather:s.weather_grounds.as_ref()});
         }
         if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}
-        self.source.as_mut().map_or(Ok(None),|s|s.job(hold,self.gpu.as_ref().map(|g|&g.renderer))).map_err(js_error)
+        self.source.as_mut().map_or(Ok(None),|s|s.job(hold,self.gpu.as_ref().map(|g|&g.renderer))).context("Source owned job admission phase").map_err(js_error)
     }
     /// Preparation port for the later scheduled-Tram host. This requests only
     /// immutable definitions; it neither enables nor claims a runnable tram.
@@ -218,7 +218,7 @@ impl WebGame {
         self.source.as_mut().ok_or_else(||js_error("actual Source profile absent"))?.request_tram_catalogue().map_err(js_error)
     }
     pub fn source_finish(&mut self,result:crate::source::SourceResult)->Result<(),JsValue> {
-        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).map_err(js_error)?;
+        self.source.as_mut().ok_or_else(||js_error("Source profile absent"))?.finish(result,self.gpu.as_mut().map(|g|&mut g.renderer)).context("Source owned job completion phase").map_err(js_error)?;
         if let (Some(source),Some(gpu))=(self.source.as_mut(),self.gpu.as_mut()){source.upload_bus_captions(&mut gpu.renderer).map_err(js_error)?;}Ok(())
     }
 
@@ -1838,7 +1838,7 @@ impl WebGame {
         for ordinal in 0..count{
             self.frame_control.begin_call(self.steps,self.accumulator);
             let before=self.frame_control.completed();
-            result=self.advance(dt,throttle,steer,brake,run,strafe,ordinal+1==count,ordinal==0);
+            result=self.advance(dt,throttle,steer,brake,run,strafe,ordinal+1==count,ordinal==0).context("Source nominal frame world/picture phase");
             self.frame_control.end_call(self.steps,self.accumulator);
             if result.is_err()||self.frame_control.pending()||self.frame_control.completed()==before{break;}
         }
@@ -1982,7 +1982,7 @@ impl WebGame {
                             }
                             _=>controls,
                         };
-                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress,&gpu.renderer,&mut self.audio)?{source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());}
+                        if !source.traffic_step(&self.mvp,&mut self.game,traffic,self.van.as_ref().context("actual road bank")?,controls,road,scope,&mut self.session.random,&mut self.session.progress,&gpu.renderer,&mut self.audio).context("Source actual sole-step/city phase")?{source.holds+=1;if !self.frame_control.pending(){self.accumulator=0.;}return Ok(());}
                         // AUDIO ONLY (Source Traffic.onHonk -> Sound.toot): this
                         // accepted step's own ordered events and pre-controller
                         // origins, borrowed before the next step replaces them,
@@ -2320,7 +2320,7 @@ impl WebGame {
             let car_conditions=self.session.progress.weather.conditions();
             let car_weather=sop_render::formed_sedan::Weather::new(car_conditions.wet as f32,car_conditions.cover as f32)?;
             if let Some(city)=city.as_deref_mut(){
-                if !city.picture(owner,&self.mvp,self.traffic_assets.as_ref().context("actual traffic assets")?,&mut self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night(),self.session.progress.clock.t,weather.as_deref().context("actual Police visual clock")?.time,view_time,post_sky.as_ref().context("actual Police shared sky")?,car_weather,&mut gpu.renderer,self.umbrellas.as_ref().map(|current|crate::umbrellas::Input{current,cover:weather.as_deref().expect("material Source weather checked"),rain:input.weather.rain,pending:umbrella_pending}))?{return Ok(());}
+                if !city.picture(owner,&self.mvp,self.traffic_assets.as_ref().context("actual traffic assets")?,&mut self.game,&ground,camera,gpu.config.width as f32/gpu.config.height as f32,self.session.progress.clock.night(),self.session.progress.clock.t,weather.as_deref().context("actual Police visual clock")?.time,view_time,post_sky.as_ref().context("actual Police shared sky")?,car_weather,&mut gpu.renderer,self.umbrellas.as_ref().map(|current|crate::umbrellas::Input{current,cover:weather.as_deref().expect("material Source weather checked"),rain:input.weather.rain,pending:umbrella_pending})).context("Source actual city picture phase")?{return Ok(());}
             }else{owner.publish(assets,&self.game,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer,car_weather)?;}
         }else if let Some(state)=self.detailed.as_mut(){state.publish(&self.mvp,&self.game,&mut gpu.renderer)?;}
         if !umbrella_pending&&let Some(umbrellas)=self.umbrellas.as_mut()&&let Some(city)=city.as_deref(){

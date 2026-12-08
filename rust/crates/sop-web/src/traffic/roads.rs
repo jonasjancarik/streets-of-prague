@@ -371,7 +371,8 @@ impl Roads {
         for tile in tiles {
             ensure!(map.contains_tile(tile),"Source topology interest outside actual map");
             if next.contains_key(&tile){continue;}
-            let memory=self.drive.budget().reserve_memory(size_of::<Interest>()+2*size_of::<usize>()+table_key_bytes::<Arc<Interest>>())?;
+            let bytes=size_of::<Interest>()+2*size_of::<usize>()+table_key_bytes::<Arc<Interest>>();
+            let memory=self.drive.budget().reserve_memory(bytes).with_context(||format!("Source topology interest {tile:?} old={} prepared={} next_row_bytes={bytes} graph_used={}",self.interest.len(),next.len(),self.drive.budget().usage().bytes))?;
             next.insert(tile,Arc::new(Interest{order:next.len(),_memory:memory}));
         }
         self.interest=next;self.retirement_pending=true;Ok(())
@@ -389,7 +390,8 @@ impl Roads {
             let count=row.drive.edges().len().checked_add(row.walk.edges().len()).context("Source topology release references")?;
             // Existing release produces a Vec of removed Arcs and a serial
             // HashSet while all original rows/edges remain paid.
-            let _release=self.drive.budget().reserve_memory(128+count.checked_mul(96).context("Source topology release staging")?)?;
+            let bytes=128+count.checked_mul(96).context("Source topology release staging")?;
+            let _release=self.drive.budget().reserve_memory(bytes).with_context(||format!("Source topology retirement {tile:?} references={count} scratch={bytes} graph_used={}",self.drive.budget().usage().bytes))?;
             let revision=self.revision.checked_add(1).context("Source topology revision overflow")?;
             let row=Arc::try_unwrap(self.rows.remove(&tile).expect("actual owned row")).map_err(|_|anyhow::anyhow!("Source metadata receipt still borrowed"))?;
             drop(self.drive.release(row.drive).map_err(|_|anyhow::anyhow!("Source drive receipt release"))?);
