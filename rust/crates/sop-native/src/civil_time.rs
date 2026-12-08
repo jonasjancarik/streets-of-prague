@@ -36,8 +36,7 @@ impl PragueClock {
             season_day: (BEFORE[z.month() as usize - 1] + z.day() as u16).min(365),
         })
     }
-    #[cfg(test)]
-    fn at_millis(&self, millis: i64) -> Result<PragueNow> {
+    pub fn at_millis(&self, millis: i64) -> Result<PragueNow> {
         self.at(Timestamp::from_millisecond(millis)?)
     }
 }

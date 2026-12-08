@@ -544,6 +544,9 @@ struct Options {
     /// Silent scripted correctness only: bounded event-turn budget, never dt/count.
     #[arg(long, requires_all=["scripted","mute"], value_parser=clap::value_parser!(u16).range(25..=250))]
     test_step_budget_ms: Option<u16>,
+    /// Reproduce a recorded first-start instant in silent scripted runs only.
+    #[arg(long, requires_all=["scripted","mute"])]
+    test_initial_time_ms: Option<i64>,
     #[arg(long)]
     mute: bool,
     /// Opt-in native save profile. Diagnostics never touch a user's saves by default.
@@ -11820,7 +11823,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         let _ = loader_proxy.send_event(event);
     });
     let civil_clock = civil_time::PragueClock::new()?;
-    let civil_now = civil_clock.now()?;
+    let civil_now = if let Some(ms)=options.test_initial_time_ms { civil_clock.at_millis(ms)? } else { civil_clock.now()? };
     let progress =
         sop_app::progress::Progress::new(civil_now.time, f64::from(civil_now.season_day))?;
     let saves = saves::Session::new(if source_anywhere{None}else{options.save_dir.clone()});
@@ -12221,8 +12224,11 @@ mod startup_tests {
     #[test]
     fn silent_scripted_batch_cli_is_explicit_and_bounded(){
         let ordinary=Options::try_parse_from(["sop-native"]).unwrap();assert_eq!(ordinary.test_step_budget_ms,None);
+        assert_eq!(ordinary.test_initial_time_ms,None);
         let selected=Options::try_parse_from(["sop-native","--scripted","--mute","--test-step-budget-ms","250"]).unwrap();assert_eq!(selected.test_step_budget_ms,Some(250));
         for args in [vec!["sop-native","--scripted","--test-step-budget-ms","250"],vec!["sop-native","--mute","--test-step-budget-ms","250"],vec!["sop-native","--scripted","--mute","--test-step-budget-ms","251"]]{assert!(Options::try_parse_from(args).is_err());}
+        assert_eq!(Options::try_parse_from(["sop-native","--scripted","--mute","--test-initial-time-ms","1796764525000"]).unwrap().test_initial_time_ms,Some(1796764525000));
+        for args in [vec!["sop-native","--scripted","--test-initial-time-ms","1796764525000"],vec!["sop-native","--mute","--test-initial-time-ms","1796764525000"]]{assert!(Options::try_parse_from(args).is_err());}
     }
     #[test]
     fn source_default_uses_r2_before_planning_and_preserves_explicit_qualification(){

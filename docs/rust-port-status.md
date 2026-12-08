@@ -1,5 +1,32 @@
 # Rust engine port: remaining-stage ledger
 
+## R231 short product runs, 8 December
+
+The combined correction built optimized in 181.764s and froze as `393a0ede`.
+Short first-Start runs `1796764525485-15348` (single) and
+`1796764625589-34276` (guarded batch) each completed warm 120, neutral 120,
+and authored walk 178 fixed ticks. The prior bus error and R230 readiness hold
+did not recur in these bounded runs. Neither is a full lifecycle acceptance.
+
+Comparison is **not matched**: content and logical controls match, but actual
+first-Start Prague clocks differ by 90 seconds; start, warm, final and eventual
+population hashes fail comparison. Preserve both receipts and do not claim a
+speedup. The actual wall-clock initialization must be controlled honestly for
+the paired first-Start workload, while leaving ordinary play and every actor,
+phase and guard intact.
+
+For diagnosis only, the single run's neutral+walk completed 298 ticks / 4.967s
+simulation in 29.338s step wall across 474 Step requests. Tick time was 4.350s,
+refresh 2.143s, inner status 3.588s, outer enrichment 5.901s, explicit
+readiness sleep 2.771s, and replies totalled 423.1MB including checkpoint
+status. Connection setup was 0.319s and Node decode/parse 1.633s; these are
+subsets of client elapsed, not additive independent wall time. Actual Rapier
+solve increased 137.174ms across those 298 ticks. Large per-request status
+construction and response work are material; tick includes gameplay and queries,
+not pure Rapier. Batched neutral+walk completed the same tick counts with 144
+Step requests in 13.657s step wall, but the state drift forbids a matched
+speedup claim. Neither run measures rendering FPS or audio qualification.
+
 ## Successor integration, R230, 8 December
 
 The new main owns integration on `codex/rust-engine-completion`. Existing
