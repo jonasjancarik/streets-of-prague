@@ -10894,6 +10894,8 @@ impl ApplicationHandler<Event> for App {
                 #[cfg(not(feature="rapier-physics"))]
                 let source_continuation=None;
                 #[cfg(feature="rapier-physics")]
+                if let Err(error)=self.prepare_refuse_birth_source(source_continuation){self.fail(event_loop,format!("Refuse birth Source demand: {error:#}"));return;}
+                #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2&&self.physics.epoch()==u64::from(self.scene_epoch)&&self.parking.live.is_some(){
                     let ready=match self.retire_parking_tiles(){Ok(ready)=>ready,Err(error)=>{self.fail(event_loop,format!("Source parking semantic lifetime: {error:#}"));return;}};
                     if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(ready);}

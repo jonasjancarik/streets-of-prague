@@ -631,6 +631,21 @@ impl State {
 }
 
 impl App {
+    /// The unpublished birth already owns its Source choice, crew credit and
+    /// exact solved prefix. Re-publish its missing collider query AFTER normal
+    /// actor-demand refresh, before Streaming plans required Source work.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn prepare_refuse_birth_source(&mut self,continuation:Option<(u64,u64)>)->Result<()> {
+        if !self.options.rapier_r2{return Ok(());}
+        let Some(held)=self.city_continuation.filter(|c|c.phase==crate::native_city_continuation::Phase::Refuse)else{return Ok(());};
+        let Some(bounds)=self.refuse.waits.borrow().scene else{return Ok(());};
+        let prefix=self.refuse.credit.context("Refuse retained birth Source prefix absent")?;
+        ensure!(held.epoch==self.scene_epoch&&prefix.epoch==held.epoch&&prefix.dt==held.dt
+            &&continuation==Some(prefix.scope)&&self.refuse.navigation_scope==Some(prefix.scope)
+            &&self.refuse.owner.as_ref().is_some_and(|o|o.has_birth()),"Refuse actual held birth/query owner");
+        self.physics.prepare_sealed_car_placement(prefix.scope,bounds)?;
+        Ok(())
+    }
     pub(crate) fn refresh_refuse_view(&mut self) -> Result<bool> {
         if !self.options.refuse{return Ok(true);}
         if self.held_start_preview() && self.refuse.owner.is_none() {

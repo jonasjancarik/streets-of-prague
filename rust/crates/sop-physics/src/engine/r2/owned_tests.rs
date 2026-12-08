@@ -1153,6 +1153,33 @@ fn actual_home_sealed_placement_keeps_pending_receipt_and_swept_peers(){
  eprintln!("actual Home Source2_1 geometry; occupied/clear/swept +3read-only queries +epoch/sequence/ack reuse rejection PASS");
 }
 
+#[test]
+fn actual_r225_refuse_birth_region_needs_new_source_during_same_sealed_step(){
+ let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+ let files=Files(public.join("data/praha_now"));let map=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+ let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+ let tiles=[TileId(52,61),TileId(52,60),TileId(52,59)];let mut worlds=Vec::new();
+ for tile in tiles {worlds.push(ready(TileBytes::fetch(&files,&map,tile)).unwrap().with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49).with_source_ground().build_r1(map.clone(),Some(context.clone()),None,||false).unwrap());}
+ let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+ let limits=Limits{chunks:49,props:super::super::NATIVE_R2_PROP_CAPACITY,shape_bytes:super::super::NATIVE_R2_SHAPE_BYTES,..Default::default()};
+ let mut scene=Scene::new_with_memory_profile(2,map,assets,limits,super::super::SceneMemoryProfile::NativeFullCityCache49).unwrap();scene.configure_r2_budget().unwrap();
+ for i in 0..2 {let ticket=Ticket{tile:tiles[i],generation:1};scene.expect(2,ticket).unwrap();scene.install(2,ticket,Cooked::prepare(worlds[i].physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap()).unwrap();}
+ let mut car=Car::new(-4198.7807628849705,2246.692694554898,-1.5352215425071594);let mut support=Support::default();support.track(&*worlds[0].world,car.x,car.y);let input=Inputs::default();
+ scene.prepare_r2(2,&car,pose(&car,&support,&worlds[0].world),&input).unwrap();scene.run_r2(2,&mut car,None,&input,Default::default()).unwrap();let scope=scene.r2_contacts_stamp().unwrap();assert_eq!(scope,(2,1));
+ let bounds=[[-4253.332641276197,1914.9995220679725],[-4237.332641276197,1930.9995220679725]];
+ assert_eq!(scene.sealed_placement(scope).unwrap().region(bounds),Err(Error::Support(tiles[2])),"captured unpublished Refuse34:g2 requires its genuine52_59 collider, not more waiting on ready GPU pages");
+ let before=(scene.steps(),scene.r2_status()["body_handle"].clone(),car.origin,car.axes,car.external_motion);
+ assert!(scene.r2_additive_source_current(scope,tiles[2]).unwrap());assert!(scene.r2_additive_source_current((2,2),tiles[2]).is_err());assert!(scene.r2_additive_source_current((3,1),tiles[2]).is_err());assert!(!scene.r2_additive_source_current(scope,tiles[0]).unwrap());
+ let ticket=Ticket{tile:tiles[2],generation:1};scene.expect(2,ticket).unwrap();let cooked=Cooked::prepare(worlds[2].physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();
+ drop(scene.prepare_install(2,ticket,cooked).unwrap());assert!(matches!(scene.sealed_placement(scope).unwrap().region(bounds),Err(Error::Support(_))),"cancelled cook cannot fabricate the required Scene source");
+ let cooked=Cooked::prepare(worlds[2].physics.as_ref().unwrap().as_ref().unwrap(),CookLimits::default(),||false).unwrap();scene.prepare_install(2,ticket,cooked).unwrap().publish();
+ assert!(scene.sealed_placement(scope).unwrap().region(bounds).is_ok());assert_eq!(scene.r2_contacts_stamp().unwrap(),scope);assert!(scene.r2_pending_contacts());
+ assert_eq!((scene.steps(),scene.r2_status()["body_handle"].clone(),car.origin,car.axes,car.external_motion),before,"fresh Source publication preserves the real solve/body/readback");
+ scene.take_r2_prop_impacts(2).unwrap();scene.take_r2_npc_prop_impacts(2).unwrap();scene.acknowledge_r2(2).unwrap();assert!(scene.sealed_placement(scope).is_err());
+ assert!(scene.status().owned_bytes<super::super::R2_OWNER_RECORD_BYTES);assert!(scene.status().shape_reservation_bytes<=scene.status().shape_limit_bytes);
+ eprintln!("actual R225 Refuse query52_59+52_60: missing->cancel still missing->real cooked publication ready under same(2,1), oldbody/Source readback/ACK strict");
+}
+
 // Extends the existing authenticated Home case; no second map/reference corpus.
 fn real_home_parked_handback(scene:&mut Scene,tile:&sop_world::tile_job::PreparedTile,trees:&Arc<sop_world::models::standing_trees::PreparedTrees>){
     use sop_core::traffic::ParkedCar;
