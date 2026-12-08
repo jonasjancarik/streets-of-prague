@@ -1,17 +1,37 @@
 // Real Source moorings + ordinary walking/pedalling. No actor/boat pose commands.
 import assert from 'node:assert/strict';
 import {sourceDetailPolicy,detailShots} from './rust-source-detail-reach.mjs';
-import {walkSourceRoute} from './rust-courier-walk.mjs';
+import {walkSourceRoute,walkingCruiseSteps} from './rust-courier-walk.mjs';
 import {trafficDetours} from './rust-bus-traffic-walk.mjs';
 import {treeDetours} from './rust-rapier-underpass-tree-walk.mjs';
 export const BOAT_START=[-4011.4125089311196,1735.1710945044194];
 const distance=(s,p)=>Math.hypot(s.game.walker.x-p[0],s.game.walker.y-p[1]);
 export function boat(s){const b=s.boat;assert(b?.requested&&b.ready&&!b.error&&!b.gpu_error,JSON.stringify({error:b?.error,gpu_error:b?.gpu_error,hold:b?.hold}));assert.equal(b.profile,'actual_source_boats');assert.equal(b.epoch,s.pause_menu.scene_epoch);assert.equal(b.boats.length,13);assert.equal(b.boats.filter(b=>b.kind==='cruise').length,4);assert(b.render&&b.render.bytes<=8*1024*1024);assert(!s.game.driving&&!s.game.boarding.play);return b;}
 function seated(s,id){const b=boat(s);assert(b.active&&b.rider===id);const p=b.boats[id];assert(p.live&&p.kind!=='cruise'&&Number.isFinite(p.z));assert.equal(s.game.walker.x,p.x);assert.equal(s.game.walker.y,p.y);assert.equal(s.game.walker.h,p.h);assert.equal(s.game.walker.vx,0);assert.equal(s.game.walker.vy,0);return p;}
-export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,recordWalkRoute,routeTrees,kinds=['pedal','swan']}){
+// Same ordinary Source Shift/W controls; the measured dry segment remains the
+// authority. Near corners retain the original one-tick/.04m settling policy.
+export function quayControl(s,goal,stalled=0){
+ const d=distance(s,goal);assert(Number.isFinite(d)&&d>=0&&goal.length===2&&goal.every(Number.isFinite));
+ const run=d>3&&stalled===0;
+ return{input:{throttle:run?1:Math.min(.4,d*1.5/3.6),run},count:d>3?walkingCruiseSteps(s,goal,{stalled}):1};
+}
+// Read-only Source nearestWalkable ring-zero proof. Dry/nonblocked alone is
+// insufficient: a nonzero cell may restore to a different bank on cold load.
+export function bankCheckpoint(s,id,bank,probes){
+ boat(s);assert(!s.boat.active&&s.boat.near===id&&s.boat.boats[id]?.kind==='swan');
+ assert(!s.game.paused&&!s.game.walker.flight&&s.game.walker_support.level===0);
+ const p=s.physics,w=s.game.walker;
+ assert(s.ready&&s.ground_ready&&!s.blocked&&Number.isFinite(s.ground)&&p?.ready&&p.r2_ready&&!p.error&&!p.held_source_prefix&&!p.r2_consumer_wait&&p.epoch===s.pause_menu.scene_epoch,'bank checkpoint requires actual current Foot/R2 support');
+ assert(Number.isInteger(p.scene?.steps)&&[w.x,w.y,w.h,w.vx,w.vy,s.progress.clock,s.progress.money,s.progress.health].every(Number.isFinite));
+ assert(bank.length===2&&bank.every(Number.isFinite)&&Math.hypot(w.x-bank[0],w.y-bank[1])<=4.5,'bank checkpoint is not the current reachable Source landing');assert.deepEqual(s.boat.moorings.find(m=>m.id===id)?.bank,bank,'bank checkpoint names another actual mooring');
+ const offsets=[[0,0],[1,0],[-1,0],[0,1],[0,-1]];assert.equal(probes.length,offsets.length);
+ for(let n=0;n<offsets.length;n++){const q=probes[n],g=q.surface;assert.deepEqual(q.point,[w.x+offsets[n][0],w.y+offsets[n][1]]);assert(g.ready&&typeof g.water==='boolean'&&Number.isFinite(g.height)&&Number.isInteger(g.cell)&&g.cell>=0&&g.cell<=255,'bank checkpoint Source probe unready');if(n===0)assert(g.water===false&&g.cell!==255,'bank checkpoint lacks real dry Source support');}
+ return{kind:'ordinary Native Foot save before E',id,epoch:p.epoch,scene_step:p.scene.steps,point:[w.x,w.y],bank:[...bank],clock:s.progress.clock,money:s.progress.money,health:s.progress.health,source_nearest_walkable_ring0:probes.every(q=>q.surface.cell===0&&q.surface.water===false),probes};
+}
+export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,saveBankCheckpoint,recordWalkRoute,routeTrees,kinds=['pedal','swan']}){
  assert(kinds.length>0&&kinds.length<=2&&new Set(kinds).size===kinds.length&&kinds.every(k=>k==='pedal'||k==='swan'));
  shot=detailShots(shot,'boat',50,undefined);
- let s=await call({op:'status'});boat(s);sourceDetailPolicy(s,'boat',50,undefined);const money=s.progress.money,completed=[];let quayRefusal=null;const trafficBypass=trafficDetours({controlBatch:3});
+ let s=await call({op:'status'});boat(s);sourceDetailPolicy(s,'boat',50,undefined);const money=s.progress.money,health=s.progress.health,completed=[];let quayRefusal=null;const trafficBypass=trafficDetours({controlBatch:3});
  // Authenticated existing footway points and dry lower-quay corridors. The
  // nearest graph endpoint is ABOVE a real retaining wall; it is not a landing.
  // SAME live standing trees and bench receipts are included in these paths.
@@ -26,11 +46,11 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
   }return queries;
  }
  async function localWalk(points,label,{board=null,optionalStart=false}={}){
-  await call({op:'view',view:'eye'});let steps=0,queries=0;const from=[s.game.walker.x,s.game.walker.y];
+  s=await call({op:'view',view:'eye'});let steps=0,queries=0,orbits=0,batches=0,maxBatch=0;const from=[s.game.walker.x,s.game.walker.y];
   for(const goal of points){if(board!==null&&s.boat.near===board)break;const start=[s.game.walker.x,s.game.walker.y],d=distance(s,goal);const proof=await clearSegment(start,goal);if(proof===null&&optionalStart&&steps===0)return false;assert(proof!==null,'actual quay corridor changed or is obstructed: '+JSON.stringify(quayRefusal));queries+=proof;
    const maxSteps=Math.ceil((d/1.44*1.5+4)*60);let segmentSteps=0,best=Infinity,stalled=0;
-   while(distance(s,goal)>.04&&(board===null||s.boat.near!==board)){assert(segmentSteps<maxSteps&&stalled<180,'actual local quay approach obstructed');boat(s);assert(!s.boat.active&&!s.game.driving&&!s.game.paused&&!s.game.boarding.play&&!s.game.walker.flight&&s.game.walker_support.level===0);const before=distance(s,goal),w=s.game.walker,h=Math.atan2(goal[1]-w.y,goal[0]-w.x)-w.h;await call({op:'orbit',yaw:Math.atan2(Math.sin(h),Math.cos(h)),pitch:0});const count=Math.min(before>3?6:1,maxSteps-segmentSteps);s=await step({throttle:Math.min(.4,before*1.5/3.6)},count);steps+=count;segmentSteps+=count;if(before<best-.02){best=before;stalled=0;}else stalled+=count;}
-  }mark(label,{...s,courier_walk:{kind:'ordinary controls on current GroundView dry-bank connector; no WalkingWay edge',from,points,surface_queries:queries,steps}});return true;
+   while(distance(s,goal)>.04&&(board===null||s.boat.near!==board)){assert(segmentSteps<maxSteps&&stalled<180,'actual local quay approach obstructed');boat(s);assert(!s.boat.active&&!s.game.driving&&!s.game.paused&&!s.game.boarding.play&&!s.game.walker.flight&&s.game.walker_support.level===0);const before=distance(s,goal),w=s.game.walker,h=Math.atan2(goal[1]-w.y,goal[0]-w.x)-w.h,yaw=Math.atan2(Math.sin(h),Math.cos(h));if(Math.abs(yaw)>1e-4){s=await call({op:'orbit',yaw,pitch:0});orbits++;}const control=quayControl(s,goal,stalled),count=Math.min(control.count,maxSteps-segmentSteps);s=await step(control.input,count);assert.equal(s.progress.money,money);assert.equal(s.progress.health,health,'ordinary bank approach changed health');steps+=count;segmentSteps+=count;batches++;maxBatch=Math.max(maxBatch,count);if(before<best-.02){best=before;stalled=0;}else stalled+=count;}
+  }mark(label,{...s,courier_walk:{kind:'ordinary controls on current GroundView dry-bank connector; no WalkingWay edge',from,points,surface_queries:queries,steps,batches,max_batch:maxBatch,orbit_requests:orbits,pace:"ordinary Source Shift/W on dry straight; original slow corner settling"}});return true;
  }
  async function approach(id,bank,label){
   let proof;const epoch=s.pause_menu.scene_epoch,clock=s.progress.clock;for(let attempt=0;attempt<32;attempt++){const before={clock:s.progress.clock,money:s.progress.money,rng:s.boat.rng,boats:structuredClone(s.boat.boats)};s=await call({op:'boat_approach',id,epoch});assert(!s.error,s.error);assert.deepEqual({clock:s.progress.clock,money:s.progress.money,rng:s.boat.rng,boats:s.boat.boats},before,'read-only boat approach advanced Source world/boat/RNG');const receipt=s.boat_approach;assert(receipt&&receipt.epoch===epoch&&receipt.id===id);proof=receipt.query;if(proof.state==='ready')break;assert(['missing','unready'].includes(proof.state),'actual boat approach refused: '+JSON.stringify(proof));mark('boat-current-bank-support',{...s,boat_approach:receipt});s=await step({},1);}assert.equal(proof?.state,'ready','bounded current boat bank support did not settle');assert.equal(proof.revision,s.navigation.revision);const actual=boat(s).moorings.find(m=>m.id===id);assert(actual&&Math.hypot(...proof.bank.map((v,i)=>v-actual.bank[i]))<.05);const points=proof.points,entry=points[0];assert(points.length>=2&&points.length<=8192&&Math.hypot(...points.at(-1).map((v,i)=>v-proof.bank[i]))<1e-8);mark(label+'-actual-access',{...s,boat_approach:{...s.boat_approach,started_clock:clock}});
@@ -38,7 +58,7 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
   // short current dry corridor; do not walk back to a distant graph entrance.
   const localStart=[s.game.walker.x,s.game.walker.y];
   if(distance(s,bank)<=12&&(s.boat.near===id||await localWalk([bank],label+'-nearby-dry-bank',{board:id,optionalStart:true}))){assert.equal(s.boat.near,id,'actual nearby bank is not boardable');await call({op:'boat_approach',epoch});return[localStart,bank];}
-  if(distance(s,entry)>.25){let treeBypass;await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:entry,goalLevel:0,label:label+'-real-footway',endpointGap:.5,arrived:s=>distance(s,entry)<=.25,guard:s=>{boat(s);assert(!s.boat.active);},
+  if(distance(s,entry)>.25){let treeBypass;await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:entry,goalLevel:0,label:label+'-real-footway',endpointGap:.5,pace:'run',arrived:s=>distance(s,entry)<=.25,guard:s=>{boat(s);assert(!s.boat.active);},
    qualifyWay:(_s,way)=>{treeBypass??=treeDetours({authoredTrees:routeTrees?routeTrees(way):null});},
    onObstruction:async context=>(await trafficBypass.onObstruction(context))||(await treeBypass.onObstruction(context)),
    stepAllowance:way=>({profile:'actual_boat_footway_length',max_steps:Math.max(7200,Math.ceil((way.length/3.6*1.5+30)*60))})});s=await call({op:'status'});}
@@ -52,6 +72,7 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
   while(!(target=boat(s).moorings?.filter(m=>m.kind===kind).sort((a,b)=>distance(s,a.bank)-distance(s,b.bank))[0])){assert(waited<3600,'Source mooring not available in the actual loaded neighborhood');s=await step({},6);waited+=6;}
   if(kind==='pedal'){assert(boat(s).boats.some(b=>b.kind==='cruise'&&b.live),'actual wide fairway must admit ambient cruises');mark('boat-source-ambient-courses',s);await shot('boat-ambient-shore-top','overhead');s=await call({op:'status'});}
   const id=target.id;assert(id>=4&&id<13);const corridor=await approach(id,target.bank,`boat-${kind}-ordinary-bank`);
+  if(kind==='swan'){assert.equal(typeof saveBankCheckpoint,'function','genuine land save hook required before Swan boarding');await saveBankCheckpoint({money,id,bank:target.bank});s=await call({op:'status'});boat(s);assert(!s.boat.active&&s.boat.near===id,'land save lost the current boardable Swan');}
   s=await call({op:'boat',key:'interact'});assert(s.boat.active&&s.boat.rider===id);s=await step({},1);let p=seated(s,id);assert.equal(s.progress.money,money,'pedal boats have no invented fare');
   await shot(`boat-${kind}-eye`,'eye');await shot(`boat-${kind}-third`,'third');await shot(`boat-${kind}-top`,'overhead');s=await call({op:'status'});p=seated(s,id);
   const origin=[p.x,p.y],clock=s.progress.clock,phase=p.phase;let forward=0;
@@ -73,4 +94,15 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
  const liveCruises=boat(s).boats.filter(b=>b.kind==='cruise'&&b.live).length;
  return{completed:true,boats:completed,expected_money:money,logical_boats:13,cruises:4,cruises_nonboardable:true,live_cruises:liveCruises,ambient_cruise_policy:"Source fairway/cut/loading admission; no forced placement",cruise_rendering_qualified:false,mid_ride_source_save:true,source_restore_uses_nearest_walkable_150m:true,performance_qualified:false,audio_output_checked:false};
 }
-export function selfTest(){assert.equal(typeof trafficDetours({controlBatch:3}).onObstruction,"function");const s={boat:{requested:true,ready:true,profile:'actual_source_boats',epoch:2,boats:Array.from({length:13},(_,i)=>({kind:i<4?'cruise':'pedal'})),render:{bytes:7e6}},pause_menu:{scene_epoch:2},game:{driving:false,boarding:{play:null}}};assert.equal(boat(s).boats.length,13);assert.throws(()=>boat({...s,game:{...s.game,driving:true}}));assert.throws(()=>boat({...s,boat:{...s.boat,error:'unavailable actual model'}}));}
+export function selfTest(){assert.equal(typeof trafficDetours({controlBatch:3}).onObstruction,"function");const s={boat:{requested:true,ready:true,profile:'actual_source_boats',epoch:2,boats:Array.from({length:13},(_,i)=>({kind:i<4?'cruise':'pedal'})),render:{bytes:7e6}},pause_menu:{scene_epoch:2},game:{driving:false,boarding:{play:null}}};assert.equal(boat(s).boats.length,13);assert.throws(()=>boat({...s,game:{...s.game,driving:true}}));assert.throws(()=>boat({...s,boat:{...s.boat,error:'unavailable actual model'}}));
+ const ready={...s,ready:true,ground_ready:true,ground:6.63,blocked:false,physics:{ready:true,r2_ready:true,error:null,held_source_prefix:false,r2_consumer_wait:null,epoch:2,scene:{steps:5395}},progress:{clock:145961,money:10000,health:100},game:{...s.game,paused:false,walker:{x:0,y:0,h:0,vx:0,vy:0,down:0,flight:null},walker_support:{level:0}},boat:{...s.boat,active:false,near:6,moorings:[{id:6,bank:[3,0]}],boats:s.boat.boats.map((b,n)=>n===6?{...b,kind:'swan'}:b)}};
+ assert.deepEqual(quayControl(ready,[30,0]),{input:{throttle:1,run:true},count:60});
+ for(const d of [3.01,4,8,25]){const n=quayControl(ready,[d,0]).count;assert(n<=60&&n*7.5/60<=d-.2);}
+ assert.equal(quayControl(ready,[3,0]).count,1);assert.equal(quayControl(ready,[3,0]).input.run,false);
+ assert.equal(quayControl(ready,[30,0],1).count,1);assert.equal(quayControl({...ready,physics:{...ready.physics,r2_ready:false}},[30,0]).count,1);
+ const probes=[[0,0],[1,0],[-1,0],[0,1],[0,-1]].map(point=>({point,surface:{ready:true,water:false,cell:0,height:6.63}}));
+ assert.equal(bankCheckpoint(ready,6,[3,0],probes).source_nearest_walkable_ring0,true);
+ const bankEdge=structuredClone(probes);bankEdge[1].surface.water=true;bankEdge[1].surface.cell=255;assert.equal(bankCheckpoint(ready,6,[3,0],bankEdge).source_nearest_walkable_ring0,false,'a genuine land save is not assumed cold-restore fit beside water');
+ for(const edit of [q=>q.boat.active=true,q=>q.boat.near=7,q=>q.physics.epoch=3,q=>q.physics.r2_ready=false,q=>q.game.walker_support.level=1]){const bad=structuredClone(ready);edit(bad);assert.throws(()=>bankCheckpoint(bad,6,[3,0],probes));}
+ const wet=structuredClone(probes);wet[0].surface.water=true;assert.throws(()=>bankCheckpoint(ready,6,[3,0],wet));
+}
