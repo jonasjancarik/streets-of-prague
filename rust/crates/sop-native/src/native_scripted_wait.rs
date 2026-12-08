@@ -43,6 +43,7 @@ pub fn validation(value: &mut Value) -> Value {
             "settings",
             "cycles",
             "police",
+            "player_air",
             "fire",
             "medical",
             "refuse",
@@ -122,8 +123,9 @@ pub fn validation(value: &mut Value) -> Value {
         &["role_lod", "body_presence", "error", "gpu_error", "runtime"],
     );
     keep_at(&mut result, "/police/runtime", &["fault"]);
+    keep_at(&mut result, "/player_air", &["source_detail_policy", "requested", "error"]);
     for family in ["/fire", "/medical", "/refuse"] {
-        keep_at(&mut result, family, &["role_lod"]);
+        keep_at(&mut result, family, &["role_lod", "error", "gpu_error"]);
     }
     keep_at(&mut result, "/crowd", &["state"]);
     keep_at(&mut result, "/crowd/state", &["poses", "fault"]);
@@ -322,6 +324,13 @@ mod tests {
             projected["police"]["role_lod"], role,
             "all full/coarse counts and keys remain, not just selected rows"
         );
+        let air=json!({"source_detail_policy":{"few_reach":1.25,"enter_m":75.,"keep_m":86.25},"requested":true,"error":null,"entries":[]});
+        let mut full=json!({"player_air":air,"fire":{"role_lod":role,"error":"actual Source effects refusal","gpu_error":"actual GPU refusal"}});
+        let projected=validation(&mut full);
+        for field in ["source_detail_policy","requested","error"]{assert_eq!(projected["player_air"][field],air[field]);}
+        assert!(projected["player_air"].get("entries").is_none(),"waiting validation does not copy an unused aircraft roster");
+        assert_eq!(projected["fire"]["error"],"actual Source effects refusal");
+        assert_eq!(projected["fire"]["gpu_error"],"actual GPU refusal");
     }
     #[test]
     fn only_opted_in_zero_step_clean_waits_are_projected() {
