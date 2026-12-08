@@ -1,5 +1,31 @@
 # Rust engine port: remaining-stage ledger
 
+## Native standing aggregate whole integrated, 8 December
+
+Complete062ba9/7f12369 is integrated978b675: NativeCache49 now funds the original
+base32 plus the three existing32 post families. Each family and original Shared32
+bound remains. Retirement masks, actual pre-solve motion, source support pins,
+base-only semantic receipts and bin render projection use the complete aggregate.
+Exact record19,464,372B remains below19,922,944B, with prop-vector delta40,704B
+prepaid before Scene construction. Shape allowance192MiB is unchanged.
+
+Actual two52_61 bins plus32 authentic52_59 signs publish34 bodies, execute one
+Rapier step and project exactly two bins; cancellation, foreign epoch,33rd-family
+refusal, pinned retirement refusal, actual retirement and full Cache refund pass
+in the existing case0.60s. Existing real sign/lamp/pole cases also pass. Native
+strict35.344s/shared Wasm strict23.628s pass. No Native unit graph or worker GPU.
+The next district run must establish actual prefix progression and the full route;
+this is not an exact reconstruction of the omitted failing next sign.
+Receipt: `.codex-attachments/cargo-slots/claude/receipts/r212-standing-props/handoff.json`.
+
+The independent browser page diagnostic fits real50_60 into190,914,498B with
+complete content/equality/cancellation/old-owner checks, but only after an isolated
+constructor-floor bypass. That bypass is restored and is not production work.
+Current source floor is208MiB, not the initially carried-forward240MiB; corrected
+shortfall27,189,310B. Early-allocation proof and faithful production admission
+remain required before the next compatible combined build. No page readiness,
+actor, memory cap or renderer feature is waived.
+
 ## R211 runtime progress and R212 complete owners, 8 December
 
 Both combined builds pass: Native298.670s, frozen28ac6874; Wasm198.065s,
