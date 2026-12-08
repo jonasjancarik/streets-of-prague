@@ -1,0 +1,51 @@
+{
+  "schema": "sop-ash-vulkan-source-notices/1",
+  "ash": {
+    "package": "ash@0.38.0+1.3.281",
+    "repository": "https://github.com/ash-rs/ash",
+    "commit": "b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf",
+    "archiveSha256": "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f",
+    "vcsPath": "ash",
+    "vcsDirty": null
+  },
+  "vulkanHeaders": {
+    "repository": "https://github.com/KhronosGroup/Vulkan-Headers",
+    "commit": "38899bf60605f0a2c50f7968e5c4c9826a824683",
+    "gitlink": {
+      "path": "generator/Vulkan-Headers",
+      "mode": "160000"
+    },
+    "ashTreeUrl": "https://api.github.com/repos/ash-rs/ash/git/trees/b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf?recursive=1",
+    "ashTreeSha256": "93692de77f453fec7fa35a9d1f0799843bd4557421315b01687cdaa5eeade1a5"
+  },
+  "files": [
+    {
+      "path": "source-headers/LICENSE.md",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/LICENSE.md",
+      "sourceBytes": 458,
+      "sourceSha256": "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc",
+      "byteStart": 0,
+      "byteEnd": 458,
+      "sha256": "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc"
+    },
+    {
+      "path": "source-headers/vk.xml.header.txt",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/registry/vk.xml",
+      "sourceBytes": 2475620,
+      "sourceSha256": "96e57e5d5713be1384eb6aa1fe41e1539512217507af182367810c8988cc719a",
+      "byteStart": 0,
+      "byteEnd": 165,
+      "sha256": "2332cf3bd5a52ec4638926689479e04a84475b75c4a0f066b93acd20c54a0a5f"
+    },
+    {
+      "path": "source-headers/vulkan_core.h.header.txt",
+      "url": "https://raw.githubusercontent.com/KhronosGroup/Vulkan-Headers/38899bf60605f0a2c50f7968e5c4c9826a824683/include/vulkan/vulkan_core.h",
+      "sourceBytes": 1000538,
+      "sourceSha256": "ac75ebf921dd2a212c7394b953387d2af67f693167ed5de9b91833be4aa3d4e1",
+      "byteStart": 0,
+      "byteEnd": 339,
+      "sha256": "2d9c7883bf9401efc2da9989f11dee690233cc48607f8dd27b6c12ea8d267199"
+    }
+  ],
+  "scope": "Exact reviewed public source notices; generator origin is observed, actual derived/link contents, generated-output obligations, full notice inventory and legal release review remain separate."
+}

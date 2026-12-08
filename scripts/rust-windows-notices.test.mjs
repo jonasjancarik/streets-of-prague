@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import {NAGA,NAGA_LICENSES,NAGA_EVIDENCE} from './rust-vendored-naga.mjs';
 import { closure, LIMITS, lockChecksums, planNotices, writeNotices,renderNoticeIndex } from './rust-windows-notices.mjs';
-import {supplementProof,archiveVcs,extractEglHeader,SUPPLEMENT_DIAGNOSTIC,SUPPLEMENT_GAP} from './rust-upstream-notices.mjs';
+import {supplementProof,archiveVcs,extractEglHeader,ashSourceHeaders,SUPPLEMENT_DIAGNOSTIC,SUPPLEMENT_GAP} from './rust-upstream-notices.mjs';
 import {gzipSync} from 'node:zlib';
 import { parseFeatureSelection } from './cargo-feature-selection.mjs';
 import { dependencyNoticesIdentity } from './rust-package-windows.mjs';
@@ -301,4 +301,24 @@ test('reviewed EGL header reaches real notice output and reimports with exact pr
   const legacy={...plan,manifest:structuredClone(plan.manifest)};legacy.files=plan.files.filter(f=>!f.path.startsWith(prefix));legacy.manifest.upstream_supplements[0].files=legacy.manifest.upstream_supplements[0].files.filter(f=>!f.path.startsWith(prefix));
   legacy.manifest.totals.copied_files-=paths.length;legacy.manifest.totals.copied_bytes-=paths.reduce((n,f)=>n+f.bytes,0);legacy.index=renderNoticeIndex(legacy.manifest);
   assert(dependencyNoticesIdentity(packagedFiles(legacy,f.lock)).upstreamSupplements.length>0);
+});
+
+test('pinned Ash/Vulkan short notices refuse changed text, provenance and linked directories',t=>{
+  const f=fixture(t),actual=resolve(import.meta.dirname,'../rust/third_party/ash-vulkan'),copy=join(f.root,'reviewed-ash');cpSync(actual,copy,{recursive:true});
+  const rows=ashSourceHeaders(copy);assert.equal(rows.length,4);assert(rows.find(f=>f.relative==='source-headers/vk.xml.header.txt').data.includes(Buffer.from('SPDX-License-Identifier: Apache-2.0 OR MIT')));
+  assert(rows.find(f=>f.relative==='source-headers/vulkan_core.h.header.txt').data.includes(Buffer.from('SPDX-License-Identifier: Apache-2.0')));
+  for(const row of rows){const p=join(copy,row.relative);writeFileSync(p,Buffer.concat([row.data,Buffer.from('x')]));assert.throws(()=>ashSourceHeaders(copy),/Pinned Ash\/Vulkan/);writeFileSync(p,row.data);}
+  const moved=join(f.root,'original-ash-headers');renameSync(join(copy,'source-headers'),moved);symlinkSync(moved,join(copy,'source-headers'),process.platform==='win32'?'junction':'dir');assert.throws(()=>ashSourceHeaders(copy),/Linked Ash source-header/);
+});
+test('actual Ash archive and Git provenance reach offline notice output and all host package imports',{skip:!process.env.SOP_ASH_MANIFEST},t=>{
+  const f=fixture(t);f.shared.name='ash';f.shared.version='0.38.0+1.3.281';f.shared.license='MIT OR Apache-2.0';f.shared.manifest_path=process.env.SOP_ASH_MANIFEST;
+  const checksum='0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f';f.lock=Buffer.concat([f.lock,Buffer.from('\n[[package]]\nname = "ash"\nversion = "0.38.0+1.3.281"\nsource = "'+registry+'"\nchecksum = "'+checksum+'"\n')]);
+  const workspace=resolve(import.meta.dirname,'../rust'),plan=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,null,workspace),rows=plan.files.filter(p=>p.path.startsWith('upstream/ash-vulkan/source-headers/'));
+  assert.equal(rows.length,4);assert(plan.manifest.third_party_crates.find(p=>p.name==='ash').texts.length===2,'installed root notices stay included');
+  const output=join(f.root,'ash-notices');writeNotices(plan,output);for(const row of rows)assert.deepEqual(readFileSync(join(output,row.path)),row.data);
+  const identity=()=>dependencyNoticesIdentity(packagedFiles(plan,f.lock));assert.equal(identity().upstreamSupplements[0].id,'ash-vulkan');
+  for(const target of ['x86_64-unknown-linux-gnu','aarch64-apple-darwin']){const host=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,null,workspace,target);assert.equal(dependencyNoticesIdentity(packagedFiles(host,f.lock),target).target,target);}
+  for(const row of rows){const before=row.data,m=plan.manifest.upstream_supplements[0].files.find(f=>f.path===row.path),hash=m.sha256;row.data=Buffer.from(before);row.data[0]^=1;m.sha256=createHash('sha256').update(row.data).digest('hex');assert.throws(identity,/Pinned Ash\/Vulkan/);row.data=before;m.sha256=hash;}
+  const before=plan.files;plan.files=plan.files.filter(f=>f!==rows[0]);assert.throws(identity,/absent|size\/hash/);plan.files=before;
+  assert(plan.manifest.release_gaps.includes(SUPPLEMENT_GAP));
 });

@@ -378,3 +378,29 @@ network request: set `SOP_KHRONOS_SOURCE` to the canonical registry
 `node --test --test-name-pattern "reviewed EGL header" scripts/rust-windows-notices.test.mjs`.
 It checks actual extraction, collector output, Windows/Linux/macOS package import
 and modified/truncated source/header/provenance refusal.
+
+## Reviewed Ash / Vulkan-Headers source notices
+
+For `ash@0.38.0+1.3.281`, the offline collector also retains a small
+`upstream/ash-vulkan` supplement. It binds the actual published archive checksum
+and Cargo VCS commit `b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf` to the reviewed
+`generator/Vulkan-Headers` Gitlink at
+`38899bf60605f0a2c50f7968e5c4c9826a824683`. The tracked exact fragments are the
+458-byte upstream `LICENSE.md`, the first 165 bytes of `registry/vk.xml` and
+the first 339 bytes of `include/vulkan/vulkan_core.h`. They preserve the distinct
+Khronos copyright and each file's SPDX expression: the XML says Apache-2.0 OR MIT;
+the C header says Apache-2.0. Ash's installed root notices remain included.
+
+Only these reviewed short texts and fixed provenance are needed at package time;
+there is no network fetch, ignored audit-file dependency, full registry or new
+licence reconstruction. Collection and package import verify their pinned bytes
+and provenance; the public full-file hashes and half-open byte ranges remain
+recorded as review evidence. Existing frozen packages retain their original
+explicit gaps. The observed generator origin does not establish exact linked
+contents, which native headers were selected, generated-output obligations, a
+complete notice inventory or legal release completeness. Those limits stay open.
+
+To exercise the existing actual archive/output/import case, set
+`SOP_ASH_MANIFEST` to the canonical installed public crate
+`ash-0.38.0+1.3.281/Cargo.toml` and run the existing notices test suite. No Rust
+code generation or game launch is needed.

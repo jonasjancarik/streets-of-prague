@@ -7,6 +7,7 @@ import {gunzipSync} from 'node:zlib';
 import {createPinnedNoticeRecord} from './pinned-notice-record.mjs';
 
 export const SUPPLEMENT_PINS=Object.freeze({
+  'ash-vulkan':'f993c7fbb504b0585999852c7dc9a408a5539ec4a696765868ffc107437407a9',
   'dasp-sample':'a9ff2ab3d61b6cffc5fbd861136c60c6b08eba2cc56f33b28c59aea96bf91314',
   gilrs:'99f04ff4ef98f8b5b97a4044e1e288d278ebc29761eb242500a7aa7df7a9eef5',
   'gl-generator':'bc0c1572e79c13fb4938a9eb04ea0cd9f23a20b763286400abf9fa465c4ef6b4',
@@ -101,6 +102,38 @@ function eglFiles(pkg){
   for(const path of [join(root,'api_egl'),join(root,'api_egl','api')])check(!lstatSync(path).isSymbolicLink()&&lstatSync(path).isDirectory(),'Linked EGL source directory refused');
   return extractEglHeader(readNoticeFile(join(root,EGL_HEADER.sourcePath),EGL_HEADER.sourceBytes));
 }
+// Reviewed Vulkan-Headers fragments from Ash's exact published Git submodule.
+// These tiny pinned assets keep collection offline; no full registry is shipped.
+const ASH_VULKAN_FILES=Object.freeze([
+  {
+    "path": "source-headers/LICENSE.md",
+    "bytes": 458,
+    "sha256": "ac24e5ea920e4318e4d02c4086ae51f53cfb03feed06c18df1019e7ada1ec7bc"
+  },
+  {
+    "path": "source-headers/vk.xml.header.txt",
+    "bytes": 165,
+    "sha256": "2332cf3bd5a52ec4638926689479e04a84475b75c4a0f066b93acd20c54a0a5f"
+  },
+  {
+    "path": "source-headers/vulkan_core.h.header.txt",
+    "bytes": 339,
+    "sha256": "2d9c7883bf9401efc2da9989f11dee690233cc48607f8dd27b6c12ea8d267199"
+  },
+  {
+    "path": "source-headers/PROVENANCE.json",
+    "bytes": 2359,
+    "sha256": "914143a1fddb7378b5e5de5adcee2d28c39a99e304991225eef3edf63eabad34"
+  }
+]);
+export function ashSourceHeaders(dir){
+  const nested=join(dir,'source-headers');check(!lstatSync(nested).isSymbolicLink()&&lstatSync(nested).isDirectory(),'Linked Ash source-header directory refused');
+  const map=new Map(ASH_VULKAN_FILES.map(f=>[f.path,readNoticeFile(join(dir,f.path))]));
+  verifyAshHeaders(map,'');return ASH_VULKAN_FILES.map(f=>({relative:f.path,data:map.get(f.path)}));
+}
+function verifyAshHeaders(map,prefix){
+  for(const f of ASH_VULKAN_FILES){const b=map.get(prefix+f.path);check(Buffer.isBuffer(b)&&b.length===f.bytes&&sha(b)===f.sha256,'Pinned Ash/Vulkan source-header text/provenance differs');}
+}
 function cachedArchive(pkg){
   const root=dirname(pkg.manifest_path);check(!lstatSync(root).isSymbolicLink(),'Linked registry crate root refused');
   const canonical=realpathSync(root),registry=dirname(canonical);
@@ -135,7 +168,8 @@ export function collectSupplements(packages,locked,workspaceRoot,supplementRoot=
     const proof=supplementProof(id,record,texts,vcs,locked);
     const files=[{relative:'PROVENANCE.json',data:record},...r.files.map(f=>({relative:f.path,data:texts.get(f.path)})),
       ...r.packages.map(p=>({relative:`archives/${p.name}-${p.version}.cargo-vcs.json`,data:vcs.get(identity(p))})),
-      ...(id==='khronos-api'?eglFiles(selected.get(EGL_HEADER.package)):[])];
+      ...(id==='khronos-api'?eglFiles(selected.get(EGL_HEADER.package)):[]),
+      ...(id==='ash-vulkan'?ashSourceHeaders(dir):[])];
     for(const p of r.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package supplement');byPackage.set(identity(p),id);}
     rows.push({id,proof,files});
   }
@@ -152,7 +186,7 @@ export function importSupplements(rows,map,locked){
     // Frozen legacy packages remain verifiable under their explicit source-file
     // gap. Newly collected packages always carry the exact authenticated pair.
     const egl=s.id==='khronos-api'&&(Array.isArray(s.files)&&s.files.some(f=>f.path===prefix+EGL_PATH||f.path===prefix+EGL_PROOF)||map.has(prefix+EGL_PATH)||map.has(prefix+EGL_PROOF));
-    const paths=['PROVENANCE.json',...r.files.map(f=>f.path),...r.packages.map(p=>`archives/${p.name}-${p.version}.cargo-vcs.json`),...(egl?[EGL_PATH,EGL_PROOF]:[])];
+    const paths=['PROVENANCE.json',...r.files.map(f=>f.path),...r.packages.map(p=>`archives/${p.name}-${p.version}.cargo-vcs.json`),...(egl?[EGL_PATH,EGL_PROOF]:[]),...(s.id==='ash-vulkan'?ASH_VULKAN_FILES.map(f=>f.path):[])];
     check(Array.isArray(s.files)&&s.files.length===paths.length,'Upstream supplement file count differs');
     for(let i=0;i<paths.length;i++){
       const f=s.files[i],path=prefix+paths[i];
@@ -163,6 +197,7 @@ export function importSupplements(rows,map,locked){
     const vcs=new Map(r.packages.map(p=>[identity(p),map.get(prefix+`archives/${p.name}-${p.version}.cargo-vcs.json`)]));
     const proof=supplementProof(s.id,recordBytes,texts,vcs,locked);
     if(egl)verifyEglHeader(map,prefix);
+    if(s.id==='ash-vulkan')verifyAshHeaders(map,prefix);
     check(s.repository===proof.repository&&s.commit===proof.commit,'Upstream supplement identity differs');
     for(const p of proof.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package proof');byPackage.set(identity(p),s.id);}
   }

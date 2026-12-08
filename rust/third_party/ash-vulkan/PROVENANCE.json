@@ -1,0 +1,28 @@
+{
+  "repository": "https://github.com/ash-rs/ash",
+  "commit": "b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf",
+  "packages": [
+    {
+      "name": "ash",
+      "version": "0.38.0+1.3.281",
+      "lockedArchiveSha256": "0bb44936d800fea8f016d7f2311c6a4f97aebd5dc86f09906139ec848cf3a46f",
+      "pathInVcs": "ash",
+      "vcsDirty": null
+    }
+  ],
+  "files": [
+    {
+      "path": "LICENSE-MIT",
+      "bytes": 1047,
+      "sha256": "c733ccf8ab25df175a63d9d844677b98e3a5ab8f8de1c1616087e6868a7f948e",
+      "url": "https://raw.githubusercontent.com/ash-rs/ash/b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf/LICENSE-MIT"
+    },
+    {
+      "path": "LICENSE-APACHE",
+      "bytes": 9691,
+      "sha256": "0e8a410375e1ee5c75c6198b08b534fec6e5edef766cf971bab4a404542636ab",
+      "url": "https://raw.githubusercontent.com/ash-rs/ash/b724b78dac8d83879ed7a1aad2b91bb9f2beb5cf/LICENSE-APACHE"
+    }
+  ],
+  "schema": "sop-upstream-notice-supplement/1"
+}

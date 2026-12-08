@@ -55,3 +55,6 @@ rust/browser/vendor/meshoptimizer-LICENSE.md text eol=lf
 
 # Actual PMTiles immutable chunk authentication, independent of checkout line endings.
 rust/assets/countryside-archive-v1.json text eol=lf
+
+# Reviewed Ash/Vulkan notice fragments and fixed provenance retain exact bytes.
+rust/third_party/ash-vulkan/** -text
