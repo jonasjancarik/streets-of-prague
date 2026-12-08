@@ -1,5 +1,34 @@
 # Rust engine port: remaining-stage ledger
 
+## Controlled coordinator handoff, 8 December
+
+At the user's request this coordinator is checkpointing without another
+feature/build/scenario cycle. The unfinished objective remains all Stages4–10
+and the later browser/platform track, native first. The successor's first task
+is the blocked short warmed throughput comparison, not another long district.
+Authoritative checkpoint: `.codex-attachments/native-main-handoff-20261208.md`
+and sibling readiness JSON. Bus timing13e36b36f is private and unmerged; the
+strongly causal Bus59 birth-placement diagnosis has no implemented correction.
+No warmed baseline or speedup is claimed. Existing receipts and protected user
+plan/architecture files remain unchanged.
+
+## Throughput diagnosis checkpoint, R229, 8 December
+
+R229 source5640274af builds191.408s, frozen517c8b12. The short complete-world
+single-request workload1796762038159-13620 fails during warm-up on a real
+`R2 car consumer: Invalid`; its new Bus59:g1 reports158.25m/s. No warmed baseline
+or matched speedup exists yet. The first successful sample is tick20.156ms,
+refresh7.159ms, inner status7.057ms, outer status13.982ms, client65.356ms.
+Exact offline1,422,933B full-reply serialization median5.686ms and Node
+framing/parse5.098ms do not alone explain the earlier0.185x execution. Root
+reclaimed14.500GiB of inactive debug incremental data after exact-path,
+no-reparse and inactive-owner checks; release caches/evidence/worktrees remain.
+No expensive district replay precedes a concrete measured correction. Ground
+owns the real bus fault; Bus adds only aggregate opt-in Rapier solve timing to
+the same corrective batch. The existing observer compares logical controls,
+actual starting state/population and cold/warm phases; drift blocks a matched
+claim. Native stages and the later browser/platform gates remain required.
+
 ## R229 focused radio works; acknowledged-tail cleanup, 8 December
 
 R228 sourceaf7596272 builds356.426s (renderer dependencies rebuilt), frozen
