@@ -1,5 +1,42 @@
 # Rust engine port: remaining-stage ledger
 
+## R219 complete resource joins and practical bottleneck, 8 December
+
+R218 normal optimized build passes218.468s, sourcefeeab54d2/frozenec1e9247.
+The held first-start preview now publishes a complete frame and Fire.error is
+null. Startup then exits on Source probe MIRROR family ownership: the real Tram
+bank installs after the cold probe recipes. Avatar is not a MIRROR recipe family;
+its install immediately precedes the failure but is not its cause. Lighting's
+complete append-only join727721e33 prepays the same-Cache candidate/scratch,
+keeps the existing cube/roles, acknowledges actual GPU preparation and preserves
+the old owner through uncertainty. CPU identity/credit cases2 pass; affected
+Native/default declarations pass. Full Start/Continue/New remains device-open.
+
+The nearer genuine Swan run fails15.858s before any Step on authored-family
+residency, not on acceleration. World fix60115d32d joins duplicate TileId roles
+before complete family expansion: actual Foot coverage43raw/25unique, three
+Native footprints make70raw requests. The49-unique-owner limit, all role bits,
+priority, family contents and current Cache credit remain strict. Actual data
+case passes0.42s, Native strict61.566s, affected shared World Wasm36.321s. This is
+not browser delivery. Original parking controller1510a08c3 now proves real full
+body entry onto its authenticated Source street instead of circling a passed
+0.209m setup endpoint. Captured frame and14 negatives pass; device proof stays open.
+
+Safe walking batches/brief waits39bba85e4 are integrated without a binary rebuild.
+Useful combined weather advances5206ticks/84.567s simulation in114.203s step wall,
+ratio0.7405: still slower than real time, not the requested10x. Of479 holds,431
+name actual_source_tile_parking. Existing batch receipts now separate tick,
+refresh and audio durations to locate the positive-step cost without extra RPCs
+or a profiling framework. No physics dt, actors or readiness guards change.
+
+Weather run1796740337236-34200 reaches standing TPV/Eye/top, rain views, paused
+rain GPU recovery and snow Third, then refuses Snow Eye on the same named Source
+metadata hold. The general capture wait now shares its bounded strict admission
+join; prior captures/recovery are reused, not replayed per predicate. Eye/top and
+rain/snow captures were reviewed: severe cream-facade shadow striping persists,
+so the earlier nonnegative clamp is not a complete appearance fix. Lighting owns
+that visible defect next. All failures and incomplete Snow Eye remain explicit.
+
 ## R217 ordinary results and practical wall-time correction, 8 December
 
 One normal optimized Native build passes191.749s, source5fff3e995/frozen5702d381.
