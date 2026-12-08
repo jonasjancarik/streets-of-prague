@@ -8,6 +8,19 @@ export const BOAT_START=[-4011.4125089311196,1735.1710945044194];
 const distance=(s,p)=>Math.hypot(s.game.walker.x-p[0],s.game.walker.y-p[1]);
 export function boat(s){const b=s.boat;assert(b?.requested&&b.ready&&!b.error&&!b.gpu_error,JSON.stringify({error:b?.error,gpu_error:b?.gpu_error,hold:b?.hold}));assert.equal(b.profile,'actual_source_boats');assert.equal(b.epoch,s.pause_menu.scene_epoch);assert.equal(b.boats.length,13);assert.equal(b.boats.filter(b=>b.kind==='cruise').length,4);assert(b.render&&b.render.bytes<=8*1024*1024);assert(!s.game.driving&&!s.game.boarding.play);return b;}
 function seated(s,id){const b=boat(s);assert(b.active&&b.rider===id);const p=b.boats[id];assert(p.live&&p.kind!=='cruise'&&Number.isFinite(p.z));assert.equal(s.game.walker.x,p.x);assert.equal(s.game.walker.y,p.y);assert.equal(s.game.walker.h,p.h);assert.equal(s.game.walker.vx,0);assert.equal(s.game.walker.vy,0);return p;}
+const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+// Only this genuine Source Swan6 mooring has the measured reverse/turn corridor.
+export function swanMooringStart(s,id,bank){
+ const p=boat(s).boats[id];assert(id===6&&p.kind==='swan'&&p.live&&p.moored&&!s.boat.active&&s.boat.near===id,'measured departure requires the actual boardable moored Swan6');
+ assert(Math.hypot(p.x+3988.0035384769685,p.y-2238.98492311576)<.003&&Math.abs(wrap(p.h-Math.PI/2))<1e-8&&p.v===0&&p.w===0,'another Swan pose has no measured departure');
+ assert(Math.hypot(bank[0]+3984.5535384769687,bank[1]-2238.98492311576)<.003,'another Swan bank has no measured departure');
+ return{epoch:s.boat.epoch,id,point:[p.x,p.y],heading:p.h,bank:[...bank]};
+}
+export function swanHullProbes(point,h){
+ assert(point.length===2&&point.every(Number.isFinite)&&Number.isFinite(h));const c=Math.cos(h),s=Math.sin(h);
+ // Exact Source SPECS.swan (3.4x1.9) and boats.ts fits seven-probe footprint.
+ return[[2.7,0],[-2.7,1.45],[-2.7,-1.45],[0,1.45],[0,-1.45],[1.62,.87],[1.62,-.87]].map(([f,r])=>[point[0]+c*f+s*r,point[1]+s*f-c*r]);
+}
 // Same ordinary Source Shift/W controls; the measured dry segment remains the
 // authority. Near corners retain the original one-tick/.04m settling policy.
 export function quayControl(s,goal,stalled=0){
@@ -73,10 +86,24 @@ export async function observeBoats({call,step,mark,shot,pauseResume,saveMidRide,
   if(kind==='pedal'){assert(boat(s).boats.some(b=>b.kind==='cruise'&&b.live),'actual wide fairway must admit ambient cruises');mark('boat-source-ambient-courses',s);await shot('boat-ambient-shore-top','overhead');s=await call({op:'status'});}
   const id=target.id;assert(id>=4&&id<13);const corridor=await approach(id,target.bank,`boat-${kind}-ordinary-bank`);
   if(kind==='swan'){assert.equal(typeof saveBankCheckpoint,'function','genuine land save hook required before Swan boarding');await saveBankCheckpoint({money,id,bank:target.bank});s=await call({op:'status'});boat(s);assert(!s.boat.active&&s.boat.near===id,'land save lost the current boardable Swan');}
+  const departure=kind==='swan'?swanMooringStart(s,id,target.bank):null;
   s=await call({op:'boat',key:'interact'});assert(s.boat.active&&s.boat.rider===id);s=await step({},1);let p=seated(s,id);assert.equal(s.progress.money,money,'pedal boats have no invented fare');
   await shot(`boat-${kind}-eye`,'eye');await shot(`boat-${kind}-third`,'third');await shot(`boat-${kind}-top`,'overhead');s=await call({op:'status'});p=seated(s,id);
+  if(departure){
+   assert(s.boat.epoch===departure.epoch&&Math.hypot(p.x-departure.point[0],p.y-departure.point[1])<.003&&Math.abs(wrap(p.h-departure.heading))<1e-8&&p.v===0&&p.w===0,'capturing changed the authenticated mooring');
+   const clock=s.progress.clock,phase=p.phase;let reverse=0,turn=0;
+   async function move(input,count){s=await step(input,count);p=seated(s,id);assert.equal(s.boat.epoch,departure.epoch);assert.equal(s.progress.money,money);assert.equal(s.progress.health,health);assert(Math.abs((p.phase-phase)-(s.progress.clock-clock))<1e-6,'departure must use the sole Source boat/world clock');}
+   async function wetHull(label){const point=[p.x,p.y],heading=p.h,at=s.progress.clock,probes=[];for(const q of swanHullProbes(point,heading)){const g=await call({op:'surface',x:q[0],y:q[1]});assert(g.ready&&g.water===true,'current Source Swan hull is outside loaded open water');probes.push(q);}s=await call({op:'status'});p=seated(s,id);assert.equal(s.progress.clock,at);assert.deepEqual([p.x,p.y,p.h],[...point,heading],'read-only hull queries moved the boat');mark(label,{...s,boat_departure:{...departure,probes}});}
+   async function settle(){let ticks=0;while(Math.abs(p.v)>=.02||Math.abs(p.w)>=.02){assert(ticks<120,'ordinary neutral boat settling failed');await move({},6);ticks+=6;}}
+   await wetHull('boat-swan-moored-hull');let best=0,stalled=0;
+   while(Math.hypot(p.x-departure.point[0],p.y-departure.point[1])<4){assert(reverse<600&&stalled<90,'ordinary S departure has no actual water progress');await move({throttle:-1},6);reverse+=6;const d=Math.hypot(p.x-departure.point[0],p.y-departure.point[1]);if(d>best+.01){best=d;stalled=0;}else stalled+=6;}
+   await settle();await wetHull('boat-swan-reversed-turning-room');best=Infinity;stalled=0;
+   while(Math.abs(wrap(Math.PI-p.h))>.01||Math.abs(p.w)>=.02){assert(turn<600&&stalled<90,'ordinary quarter-turn has no actual water progress');const e=wrap(Math.PI-p.h);await move({steer:Math.max(-1,Math.min(1,4*e-1.5*p.w))},6);turn+=6;const left=Math.abs(wrap(Math.PI-p.h));if(left<best-.0001){best=left;stalled=0;}else stalled+=6;}
+   await settle();await wetHull('boat-swan-westward-hull');mark('boat-swan-ordinary-departure',{...s,boat_departure:{...departure,reverse_ticks:reverse,turn_ticks:turn,point:[p.x,p.y],heading:p.h}});
+  }
   const origin=[p.x,p.y],clock=s.progress.clock,phase=p.phase;let forward=0;
-  while(distance(s,origin)<8){assert(forward<1800,'ordinary W pedalling blocked by actual bank/water');s=await step({throttle:1},6);forward+=6;seated(s,id);}
+  let bestForward=0,forwardStalled=0;
+  while(distance(s,origin)<8){assert(forward<1800&&forwardStalled<90,'ordinary W pedalling blocked by actual bank/water');s=await step({throttle:1},6);forward+=6;seated(s,id);const d=distance(s,origin);if(d>bestForward+.01){bestForward=d;forwardStalled=0;}else forwardStalled+=6;}
   for(let n=0;n<120;n+=6)s=await step({},6);p=seated(s,id);assert(p.v>=0&&p.v<.02);assert(Math.abs((p.phase-phase)-(s.progress.clock-clock))<1e-6,'boat must update once on the shared Source world clock');
   const beforeTurn=p.h;let turnSign=null;
   for(const sign of [1,-1]){s=await step({steer:sign*.25},4);const dh=Math.atan2(Math.sin(seated(s,id).h-beforeTurn),Math.cos(seated(s,id).h-beforeTurn));if(Math.abs(dh)>.001){turnSign=sign;break;}}
@@ -104,5 +131,8 @@ export function selfTest(){assert.equal(typeof trafficDetours({controlBatch:3}).
  assert.equal(bankCheckpoint(ready,6,[3,0],probes).source_nearest_walkable_ring0,true);
  const bankEdge=structuredClone(probes);bankEdge[1].surface.water=true;bankEdge[1].surface.cell=255;assert.equal(bankCheckpoint(ready,6,[3,0],bankEdge).source_nearest_walkable_ring0,false,'a genuine land save is not assumed cold-restore fit beside water');
  for(const edit of [q=>q.boat.active=true,q=>q.boat.near=7,q=>q.physics.epoch=3,q=>q.physics.r2_ready=false,q=>q.game.walker_support.level=1]){const bad=structuredClone(ready);edit(bad);assert.throws(()=>bankCheckpoint(bad,6,[3,0],probes));}
+ const moored=structuredClone(ready);moored.boat.boats[6]={kind:'swan',live:true,moored:true,x:-3988.0035384769685,y:2238.98492311576,h:Math.PI/2,v:0,w:0};
+ const bank=[-3984.5535384769687,2238.98492311576];assert.equal(swanMooringStart(moored,6,bank).id,6);assert.equal(swanHullProbes([0,0],0).length,7);
+ for(const edit of [q=>q.boat.boats[6].moored=false,q=>q.boat.boats[6].x+=.1,q=>q.boat.boats[6].h+=.1,q=>q.boat.active=true,q=>q.boat.near=7]){const bad=structuredClone(moored);edit(bad);assert.throws(()=>swanMooringStart(bad,6,bank));}assert.throws(()=>swanMooringStart(moored,6,[bank[0]+1,bank[1]]));
  const wet=structuredClone(probes);wet[0].surface.water=true;assert.throws(()=>bankCheckpoint(ready,6,[3,0],wet));
 }
