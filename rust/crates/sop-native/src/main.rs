@@ -8918,7 +8918,7 @@ impl App {
             value["trams"] = self.tram_status();
             value["buses"] = self.bus_status();
             value["tram_audio"]["live_producer"]=self.tram_service.owner.is_some().into();value["traffic_take"]=self.traffic_take.status();value["cycle_take"]=self.cycle_take.status();
-            value["metro_trip"] = self.metro_trip_status();value["police"]=self.police_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["heavy_roads"]=self.heavy_road_status();value["fire"]=self.fire_status();
+            value["metro_trip"] = self.metro_trip_status();value["police"]=self.police_status();value["player_air"]=self.player_air_status();value["medical"]=self.medical_status();value["refuse"]=self.refuse_status();value["heavy_roads"]=self.heavy_road_status();value["fire"]=self.fire_status();
             value["lane_assist"] = self.lane_assist.status();
             value["gamepad"] = serde_json::json!({"using":self.pad.using_pad(),"connected":self.pad.connected(),
                 "device_reader":self.pad_device.enabled(),"error":self.pad_device.error(),"event_backpressure":self.pad_device.saturated,
