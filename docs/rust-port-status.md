@@ -1,5 +1,35 @@
 # Rust engine port: remaining-stage ledger
 
+## R206 actual outcomes and next compatible repairs
+
+Sourceaf344346d builds Native295.160/Wasm202.792s and freezes761da98a/b6f5e76c.
+The district crosses the old Scene2869 legacy wait and reaches3725. Parking-prefix
+labels are transient while real steps progress. Its repeated initial4m straight
+probe has driven player1:g1 into parked3617:g3, visibly across the nose with a real
+solved contact. Slow creep repeatedly resets the observer's0.25m progress test.
+Main stops only verified owned child33960/parent34144 after1102.350s, preserving
+the original failed receipt and classifying blocked initial observer egress.
+The owner removes that redundant accepted probe only from district mode and uses
+ordinary mapped-lane clearance with bounded contact/progress guards; no actors
+are removed. Full new-district traversal remains unqualified.
+
+The browser196.701s attempt stops earlier atScene6301 on pre-solve
+actual_police_sight_support. Donor51_61 needs184549376B against172501779B Cache
+headroom while57166440B of actual unused shapes exist. TrafficGround omits the
+existing authenticated ordinary stopped Scene worker loan used by Page jobs.
+The owner reuses that exact phase/identity/restore protocol; no cap or readiness
+waiver. Receipt: .codex-attachments/r206-playable-batch/scenario-wasm-attempt-1.json.
+
+Observer-only14705dce8 pins the combined night/post scene to canonical High and
+accepted target samples, without a game rebuild. Same761 moving-Auto72.485s
+fails before timing samples: actual3488:g1 reverses into front car4067:g4 and
+climbs it; a clear rear alone did not establish swept clearance. Owners coordinate
+the narrow front/support guard. Night/post6.650s then exposes a real startup
+failure, `street vegetation picture: vegetation actual fence query: mapped fences
+staging limit`; ECONNREFUSED is the subsequent observer symptom. The presentation
+owner reproduces the actual query/funding before a correction. Both reuse receipts
+and native logs are preserved. No new visual/Auto/full-route pass is claimed.
+
 ## R206 complete support fixes and moving Auto candidate
 
 Integratedc114314c9 retains the exact Source effect envelopes of current finite
