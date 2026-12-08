@@ -8,6 +8,14 @@ import {join} from 'node:path';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const RADIO_BUS = 7;
 
+export function validateLiveRadioArguments(argv) {
+  if(!argv.includes('--radio-check')&&!argv.includes('--radio-traffic-check'))return;
+  assert(!argv.some(a=>/^--test-step-budget-ms(?:=|$)/.test(a)),
+    'live radio cannot use --test-step-budget-ms: Native requires --mute; keep the ordinary audio-enabled constructor');
+  assert(!argv.includes('--fast')&&!argv.includes('--mute'),
+    'live radio requires the ordinary audio-enabled constructor, without --fast or --mute');
+}
+
 export async function zeroRadioGain(call) {
   let state=await call({op:'audio_settings',action:'toggle'});
   assert(state.audio_settings.open&&state.game.paused,'ordinary F10 must own its actual pause');
@@ -115,6 +123,10 @@ export async function checkTrafficRadio({call,step,shot,mark,walkTo,retirement=f
 }
 
 export function selfTestTrafficRadio() {
+  validateLiveRadioArguments(['--radio-traffic-check','--near-traffic-cache=actual.bin']);
+  validateLiveRadioArguments(['--radio-check']);
+  for(const flag of ['--test-step-budget-ms=250','--test-step-budget-ms','--fast','--mute'])
+    assert.throws(()=>validateLiveRadioArguments(['--radio-traffic-check',flag]));
   const s={traffic:{requested:true,state:{initialized:true,active:3,fault:null}},audio:{device:true},
     audio_context:{present:true},audio_preferences:{radio_available:true,radio_error:null,radio:{
       native_gate:null,failed_station:null,warm:true,warm_away:0,owner_key:4294967298,

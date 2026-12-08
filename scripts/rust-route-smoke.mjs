@@ -33,7 +33,7 @@ import {auditPavement,checkPavement,checkPavementCapture,waitForPavement} from '
 import{auditPavedGround,checkPavedGround,checkPavedGroundCapture,waitForPavedGround}from'./rust-paved-ground-check.mjs';
 import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-check.mjs';
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
-import {checkRadio,checkTrafficRadio,zeroRadioGain,selfTestTrafficRadio} from './rust-smoke-radio.mjs';
+import {checkRadio,checkTrafficRadio,zeroRadioGain,validateLiveRadioArguments,selfTestTrafficRadio} from './rust-smoke-radio.mjs';
 import {acceptedRenderSamples,checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance,checkManualQuality} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
@@ -44,6 +44,7 @@ import {padStepper,observePadFoot,observePadDriving} from './rust-gamepad-check.
 import {observe as observeR1,audit as auditR1,selfTest as selfTestR1,checkFacadeCapture} from './rust-rapier-r1-check.mjs';
 
 const root = resolve(import.meta.dirname, '..');
+validateLiveRadioArguments(process.argv.slice(2)); // Before binary IO, evidence, lock or child.
 // CPU-only source/observer checks must not read a binary, acquire a game lock or spawn.
 if(process.argv.includes('--self-test-radio-traffic')){selfTestTrafficRadio();process.exit(0);}
 if(process.argv.includes('--self-test-utility-covers')){console.log(JSON.stringify(auditUtilityCovers(root),null,2));process.exit(0);}
@@ -80,8 +81,6 @@ const radioRetirementTail=process.argv.includes('--radio-retirement-tail');
 assert(!radioRetirementTail||radioTrafficCheck,'--radio-retirement-tail extends only --radio-traffic-check');
 const radioCheck = process.argv.includes('--radio-check')||radioTrafficCheck;
 const radioTrafficCache=option('near-traffic-cache');
-const radioStepBudget=option('test-step-budget-ms');
-assert(!radioStepBudget||radioTrafficCheck&&/^\d+$/.test(radioStepBudget)&&Number(radioStepBudget)>=25&&Number(radioStepBudget)<=1000,'bounded Radio traffic step allowance only');
 assert(!radioTrafficCheck||radioTrafficCache,'--radio-traffic-check requires the authentic --near-traffic-cache');
 assert(!radioTrafficCache||radioTrafficCheck,'this carrier uses --near-traffic-cache only for --radio-traffic-check');
 if(radioTrafficCache)assert(statSync(resolve(root,radioTrafficCache)).size<=32*1024*1024,'bounded authentic Source car bank');
@@ -410,7 +409,6 @@ async function start(extra = []) {
   const args = ['--stream', '--source-atmosphere', '--scripted', ...(fast?['--mute','--test-render-hz','5']:[]), '--diagnostics', 'basic',
     '--data', join(root, 'public/data/ujezd_now'), '--assets', join(root, 'public'),
     ...(radioTrafficCheck?['--traffic','--near-traffic-cache',resolve(root,radioTrafficCache)]:[]),
-    ...(radioStepBudget?['--test-step-budget-ms',radioStepBudget]:[]),
     ...((utilityCoversCheck||sportsGroundCheck||zebraCheck||roadPaintCheck)?['--rapier-r1','--rapier-r2']:rapierCheck?['--rapier-r1']:[]),
     '--save-dir', profile, '--test-port', String(port), '--width', viewportWidth, '--height', viewportHeight,
     ...(facadeCache ? ['--facade-cache', resolve(root, facadeCache)] : []),

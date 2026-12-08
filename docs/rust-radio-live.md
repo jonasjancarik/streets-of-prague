@@ -198,8 +198,11 @@ remains a device gate; the connected receipt above qualifies the earlier MVP.
 The focused full-traffic adapter check is
 `node scripts/rust-route-smoke.mjs --radio-traffic-check --binary=PATH
 --near-traffic-cache=.codex-attachments/cache/near-traffic-v1.bin
---facade-cache=.codex-attachments/cache/facade-directed-route
---test-step-budget-ms=250`. It retains the ordinary audio-enabled constructor
+--facade-cache=.codex-attachments/cache/facade-directed-route`.
+Do not pass `--test-step-budget-ms`: Native requires `--mute` for that option,
+which conflicts with this live constructor check. The observer rejects it
+before binary IO or acquiring the game lock. Its non-fast fixed stepper issues
+one native step per request. It retains the ordinary audio-enabled constructor
 and real output device, sets Radio gain to zero through F10 immediately after
 construction and before the first scripted frame,
 and checks actual controller Warm/away/owner/linger status. Its default focused
