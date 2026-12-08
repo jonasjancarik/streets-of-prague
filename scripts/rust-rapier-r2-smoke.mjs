@@ -8,7 +8,7 @@ import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {nearestFrontDoor} from './rust-courier-smoke.mjs';
 import {originalHatch} from './rust-courier-route.mjs';
 import {walkSourceRoute} from './rust-courier-walk.mjs';
-import {checkLocalR2} from './rust-rapier-r2-local.mjs';
+import {checkLocalR2,scenePropCounts} from './rust-rapier-r2-local.mjs';
 import {facadeSnapshot} from './rust-rapier-r1-check.mjs';
 import {observeWeather,checkTires,selfTest as tireTest} from './rust-rapier-r2-weather.mjs';
 import {observeProps,selfTest as propTest} from './rust-rapier-r2-props.mjs';
@@ -40,8 +40,8 @@ export function check(s){
  validate(s);const p=s.physics;
  assert(p?.requested&&p.compiled&&p.r2_requested&&p.profile===profile&&p.ready&&p.r2_ready&&!p.error&&!p.scene?.fault,'real R2 owner/readiness unavailable');
  sceneBudget(p);
- const managed=(p.boards?.active?.length??0)+(p.benches?.active?.length??0);
- assert(p.home_rows.length+managed<=32&&p.scene.props===p.home_rows.length+managed&&p.poses.length===p.home_rows.length);
+ const props=scenePropCounts(p);
+ assert(p.home_rows.length+props.boards+props.benches<=32&&p.scene.props===p.home_rows.length+props.boards+props.benches+props.posts&&p.poses.length===p.home_rows.length);
  assert.deepEqual(p.poses.map(x=>x.row),p.home_rows);assert(p.required.some(t=>same(t,p.home)),'same Scene lost genuine source support');
  if(!p.scene.steps){assert(p.r2===null||p.r2.active);return p;}
  if(s.player_vehicle?.original_present===false&&!s.game.driving){
