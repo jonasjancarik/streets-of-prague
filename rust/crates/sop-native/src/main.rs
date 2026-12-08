@@ -3702,6 +3702,13 @@ impl App {
             let affected=crowd.horn_scare(pulse.point,pulse.radius,&mut||self.random.draw())?;
             self.horn_gameplay.affected(affected);
         }
+        // A resumed Population tail completes the SAME solved frame; it does
+        // not run the next prepare_r2_tick that normally clears consumer waits.
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2&&self.city_continuation.is_none()&&self.contact_prefix.is_none()&&self.r2_prefix.is_none()
+            &&let Some(traffic)=&self.city_traffic {
+            self.physics.finish_source_crowd_place_wait((u64::from(self.scene_epoch),traffic.step_sequence()))?;
+        }
         Ok(true)
     }
     // Resume and presentation authenticate the same retained Source payload.

@@ -242,14 +242,25 @@ fn r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowled
         "undrained contact effects cannot be acknowledged");
     assert!(state.scene.as_ref().unwrap().r2_pending_contacts(),
         "a refused receipt must remain resumable independently of the pre-solve anchor");
+    state.r2_consumer_wait(Some("actual_source_crowd_place"));
+    assert!(state.finish_source_crowd_place_wait((3,1)).is_err(),"pending contact authority still owns the wait");
+    assert_eq!(state.r2_consumer_wait,Some("actual_source_crowd_place"));
     state.take_r2_prop_impacts(3).unwrap();
     state.take_r2_npc_prop_impacts(3).unwrap();
-    state.r2_consumer_wait(None);
     assert!(state.finish_r2_anchor(3, DT, anchor).unwrap());
     assert!(!state.finish_r2_anchor(3, DT, anchor).unwrap());
     assert!(state.before.is_none());
     assert!(!state.scene.as_ref().unwrap().r2_pending_contacts());
     assert_eq!(state.scene.as_ref().unwrap().steps(), 1);
+    assert!(state.finish_source_crowd_place_wait((4,1)).is_err());
+    assert!(state.finish_source_crowd_place_wait((3,2)).is_err());
+    assert_eq!(state.r2_consumer_wait,Some("actual_source_crowd_place"));
+    state.finish_source_crowd_place_wait((3,1)).unwrap();
+    assert_eq!(state.r2_consumer_wait,None);
+    state.r2_consumer_wait(Some("actual_source_tile_parking"));
+    state.finish_source_crowd_place_wait((3,1)).unwrap();
+    assert_eq!(state.r2_consumer_wait,Some("actual_source_tile_parking"),"another current consumer retains its own hold");
+    state.r2_consumer_wait(None);
     assert!(state.begin_r2_anchor(3, DT, anchor, &cache).unwrap());
     assert!(state.prepare_r2_pair(3, &game.car, anchor, &inputs, None, None).unwrap(),
         "next real Source preflight must not inherit pending contacts");

@@ -484,6 +484,17 @@ impl State {
         self.scene.as_deref_mut().context("R2 NPC prop Scene absent")?.take_r2_npc_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 NPC prop receipt: {e:?}"))
     }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
+    /// Only the completed Population consumer may release its own wait. The
+    /// physical/support readiness and all other consumer holds remain intact.
+    pub fn finish_source_crowd_place_wait(&mut self,scope:(u64,u64))->Result<()> {
+        if self.r2_consumer_wait!=Some("actual_source_crowd_place"){return Ok(());}
+        ensure!(self.r2_requested&&scope.0==self.epoch&&scope.1>0&&self.before.is_none(),"completed Source population actual epoch/phase");
+        let scene=self.scene.as_deref().context("completed Source population Scene absent")?;
+        ensure!(scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("completed Source population stamp: {e:?}"))?==scope
+            &&scene.r2_acknowledged(scope.0).map_err(|e|anyhow::anyhow!("completed Source population ACK: {e:?}"))?,"completed Source population contact acknowledgement");
+        self.r2_consumer_wait=None;
+        Ok(())
+    }
     pub fn r2_contacts_stamp(&self)->Result<(u64,u64)>{self.scene.as_deref().context("R2 Scene absent")?.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("R2 actual contact stamp: {e:?}"))}
     pub fn r2_next_sequence(&self)->Result<u64>{self.scene.as_deref().context("R2 Scene absent")?.steps().checked_add(1).context("R2 sequence exhausted")}
     pub fn r2_contacts(&self)->impl Iterator<Item=&crate::native_physics::actors::Contact>{self.scene.as_deref().into_iter().flat_map(|s|s.r2_contacts())}
