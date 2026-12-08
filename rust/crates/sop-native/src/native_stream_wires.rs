@@ -562,7 +562,12 @@ impl State {
         out
     }
     pub fn plan(&self,cache:&Cache<PreparedTile>)->Result<Option<Plan>,Error>{self.plan_selected(cache,None)}
-    pub fn plan_for_parking(&self,cache:&Cache<PreparedTile>,home:Ticket)->Result<Option<Plan>,Error>{self.plan_selected(cache,Some(home))}
+    pub fn plan_for_parking(&self,cache:&Cache<PreparedTile>,home:Ticket)->Result<Option<Plan>,Error>{
+        // A genuine current receipt completes ONLY this worker prerequisite.
+        // Parking retains its home/recipe/publication claim, but must not keep
+        // unrelated physical pole homes from obtaining their missing neighbor.
+        if self.receipt(cache,home).is_some(){self.plan(cache)}else{self.plan_selected(cache,Some(home))}
+    }
     fn plan_selected(&self, cache: &Cache<PreparedTile>,home:Option<Ticket>) -> Result<Option<Plan>, Error> {
         if self.pending.is_some() || cache.counts().pending_jobs >= 2 {
             return Ok(None);

@@ -71,6 +71,39 @@ fn cache() -> Cache<PreparedTile> {
     .unwrap()
 }
 #[test]
+fn actual_completed_parking_home_allows_required_pole_neighbor_retry() {
+    let a=Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&immediate(a.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(immediate(TileSources::fetch(&a)).unwrap());
+    let mut cache=cache();let mut state=State::new().unwrap();
+    let pole=TileId(54,61);let neighbor=TileId(54,62);let parking=TileId(55,60);
+    populate(&mut cache,&a,&index,&sources,&[pole,parking]);state.reconcile(&cache).unwrap();
+    let parked=cache.resident(parking).unwrap().ticket;
+    let parked_receipt=state.receipt(&cache,parked).expect("actual completed55_60 parking prerequisite").clone();
+    assert!(state.neighbor_demands(&cache).iter().any(|d|d.tile==neighbor));
+    assert!(state.plan_for_parking(&cache,parked).unwrap().is_none(),"missing actual neighbor is still a hold");
+    populate(&mut cache,&a,&index,&sources,&[pole,neighbor,parking]);state.reconcile(&cache).unwrap();
+    let old_home=cache.resident(pole).unwrap().ticket;
+    let before=cache.counts().cpu_bytes;
+    let plan=state.plan_for_parking(&cache,parked).unwrap().expect("completed parking prerequisite releases worker priority");
+    assert_eq!(plan.ticket(),old_home);
+    assert!(state.plan_for_parking(&cache,sop_world::streaming::Ticket{generation:parked.generation+1,..parked}).unwrap().is_none(),"a stale parking identity cannot authorize fallback");
+    let permit=cache.reserve_temporary_cpu(plan.temporary_bytes()).unwrap();let paid=permit.bytes();
+    let work=state.start(&cache,plan,permit).unwrap();
+    assert!(state.plan_for_parking(&cache,parked).unwrap().is_none(),"real current worker retains its sole slot");
+    let bytes=immediate(TileBytes::fetch(&a,&index,pole)).unwrap();
+    let mut candidate=state.complete(&cache,work.prepare(bytes));
+    let receipt=candidate.receipt().expect("actual54_61 wire retry completed with54_62");
+    assert!(receipt.neighbors().iter().any(|p|p.ticket.tile==neighbor));
+    assert!(!receipt.geometry.standing.is_empty());
+    assert!(cache.counts().cpu_bytes>=before+paid);
+    candidate.release_reservation();assert_eq!(cache.counts().cpu_bytes,before,"joined worker credit refunds without touching current owners");
+    assert!(cache.add_fine_cpu_bytes(old_home,candidate.bytes()));state.publish(&cache,candidate).unwrap();
+    assert!(state.receipt(&cache,old_home).unwrap().owns_world(&cache.resident(pole).unwrap().payload.as_ref().unwrap().world));
+    assert!(Arc::ptr_eq(&parked_receipt,state.receipt(&cache,parked).unwrap()),"parking's genuine receipt/home is retained through the independent retry");
+    assert_eq!(cache.resident(parking).unwrap().ticket,parked);
+}
+#[test]
 fn real_optional_neighbor_fine_job_publishes_same_home_and_gpu_reset_keeps_cpu() {
     let (a, index, sources) = inputs();
     let mut cache = cache();
