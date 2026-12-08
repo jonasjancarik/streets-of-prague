@@ -402,6 +402,7 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
     );
     // Real Route/Scratch, with the historical full65536 semantic bound. Empty
     // backing arrays no longer consume11MiB; refusal precedes any allocation.
+    let unchanged=snapshot(&traffic.agents[0]);
     let work=traffic.controller.as_mut().unwrap();
     assert_eq!(work.limits.lane_pieces,65_536);assert_eq!(work.lane_bytes,0);
     assert_eq!((work.lane.capacity(),work.pieces.capacity()),(0,0));
@@ -410,6 +411,7 @@ fn controller_preparation_input_caps_errors_and_tracking_are_explicit_and_budget
     assert!(prepare_lane(&traffic.agents[0],12.,work).is_err());
     assert_eq!((work.lane.capacity(),work.pieces.capacity(),work.lane_bytes),(0,0,0));
     assert_eq!(budget.usage().bytes,budget.limits().bytes);drop(blocker);
+    compare(&snapshot(&traffic.agents[0]),&unchanged,"lane credit refusal before this agent movement/events");
     let mut original=Vec::new();let agent=&traffic.agents[0];
     let count=agent.route.ahead(agent.vehicle.car.dimensions().length/2.+3.,16.,&mut original).unwrap();
     assert_eq!(prepare_lane(agent,12.,work).unwrap()[0],count as f64);
