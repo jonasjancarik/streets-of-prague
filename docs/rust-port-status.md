@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R221 live startup progress and positive wet driving, 8 December
+
+Combined production build2105beca9 passes341.694s; immutable02b8634c is89,149,440B.
+Ordinary first Start now reaches the live world and completes its real fixed step
+(1796747089732-19640). The continuing menu observer incorrectly assumes Random
+street under the canonical --at launch; linked-location/menu/map expectations
+are being corrected together. Earlier compact-request wrapper failure is fixed
+in2dbadf028 without rebuilding. Full Start/Continue/New remains open.
+
+Flight1796746975121-11116 crosses the prior DTO namespace refusal, then fails
+at step32: Population continuation repeats an already-completed Fire prefix.
+The strict consumed-prefix guard is correct. Ground owns the actual phase fix;
+its focused real Crowd/Fires replay reproduces the old error and passes with
+Population excluded from the completed Fire phase. Native strict passes; the
+next combined runtime candidate must still prove the application behaviour.
+
+Focused wet driving1796747619379-13336 passes12.887s on the same frozen binary:
+unchanged genuine R210 hand:2, ordinary throttle to6.76081m/s over5.073m,
+89 acceleration ticks,104 braking ticks, normal Source hand:3. Full car/body
+identity, four-wheel support, zero damage/collisions and wallet10000 persist.
+Capture proves real speed-gated blur (share0.013689, one pass) and a current
+8-live-drop spray ring drawn from its4096-slot bank with acknowledged upload.
+TPV capture reviewed; this does not establish broad spray visibility or FPS.
+The accepted R210 rain/entry/recovery/fresh lifecycle is reused. The initial
+failed9.365s observer run remains preserved: retained lights can lag live physics
+by2mm;6d2356b48 keeps per-step physical checks and exact light matching at capture.
+
+The Swan forward obstruction is reproduced by actual Source boats/river code:
+the next W tick after3.61m fails the same shoreline hull probes. A clear ordinary
+reverse/turn departure is being wired from the genuine dry land save; no physics
+or save fields are changed. Authored Source facade layer80 also contains the
+sampled shutter slats; no causal Native-only defect was established there.
+Further speculative shadow tuning is stopped. Whole appearance remains open.
+
+Next runtime batch combines the Fire phase repair, proven compact zero-progress
+waits and any causally established test-only presentation pacing correction.
+The real captured wait shrinks1,057,370B to17,113B with faults preserved; no
+elapsed-time multiplier is claimed before runtime measurement. Free disk28.84GiB;
+hard25GiB guard retained. Both failed startup attempts and the flight failure are
+classified separately as observer versus CPU logic; all receipts stay immutable.
+
 ## R221 combined startup and namespace repair; practical time efficiency, 8 December
 
 R220 optimized source945187031/frozenf1e204e7 builds260.899s. The real wire
