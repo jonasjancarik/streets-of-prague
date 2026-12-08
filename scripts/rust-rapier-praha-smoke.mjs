@@ -27,9 +27,9 @@ import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {sceneBudget} from './rust-physics-scene-budget.mjs';
 import {linkedNewStart,linkedStartArguments,startupStockPlan,checkStartupInputs,validateNewFoot} from './rust-startup-stock-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
-export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false){
-  if(s.brief_wait){assert(briefWhenWaiting,'compact wait was not requested');validateBriefWait(s);validatePrahaReply(s.validation,scenarioValidate);return s;}
-  if(s.brief_owned_drive){assert(briefOwnedDrive,'compact owned drive was not requested');validateBriefOwnedDrive(s);}
+export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false,command=null){
+  if(s.brief_wait){assert(briefWhenWaiting&&(!command||command.op==='step'&&command.brief_when_waiting===true),'compact wait was not requested');validateBriefWait(s);validatePrahaReply(s.validation,scenarioValidate);return s;}
+  if(s.brief_owned_drive){assert(briefOwnedDrive&&(!command||command.op==='step'&&command.brief_owned_drive===true),'compact owned drive was not requested');validateBriefOwnedDrive(s);}
   assert.equal(s.handling,'physical');assert(!s.physics?.error&&!s.physics?.scene?.fault&&!s.physics?.io?.upgrade?.error,JSON.stringify(s.physics));assert(!s.tile_errors?.length,JSON.stringify(s.tile_errors));assert.equal(s.presentation_error,null);scenarioValidate?.(s);return s;
 }
 const hash=b=>createHash('sha256').update(b).digest('hex'),wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
@@ -57,7 +57,7 @@ export function initializingStatus(s){
   assert.equal(s.ready,false,'unexpected pre-game status; initializing native replies ready:false');
   return true;
 }
-function readinessSelfTest(){
+async function readinessSelfTest(){
   assert(initializingStatus({ready:false}));
   assert(!initializingStatus({ready:false,game:{elapsed:0}}));
   for(const s of [{},{ready:true},{ready:false,error:'real IO error'},{ready:false,failure:'real initialization failure'},
@@ -67,6 +67,15 @@ function readinessSelfTest(){
   const brief={brief_wait:true,validation_scope:'praha_r1_r2_v1',batch,game:{paused:false},validation};
   let observed=0;assert.equal(validatePrahaReply(brief,s=>{assert.equal(s,validation);observed++;},true),brief);assert.equal(observed,1);
   assert.throws(()=>validatePrahaReply(brief,null),/compact wait was not requested/);
+  const request={op:'step',dt:1/60,input:{},count:1,brief_when_waiting:true};
+  assert.equal(validatePrahaReply(brief,null,true,false,request),brief);
+  for(const command of [{op:'status'},{...request,brief_when_waiting:false}])assert.throws(()=>validatePrahaReply(brief,null,true,false,command),/compact wait was not requested/);
+  // Product Start's actual call wrapper has no scenario; preserve its explicit
+  // request opt-in through the SAME fixedStepper zero-completed retry pipeline.
+  let requests=0;const complete={...validation,game:{paused:false},batch:{...batch,completed:1,reason:'complete',simulation_seconds:1/60}};
+  const product=fixedStepper({fast:true,briefWhenWaiting:true,call:async command=>validatePrahaReply(requests++===0?brief:complete,null,true,false,command),validate:s=>validatePrahaReply(s,null,true)});
+  assert.equal(await product.step({},1),complete);assert.equal(requests,2);assert.equal(product.stats.brief_wait_replies,1);assert.equal(product.stats.completed,1);
+
   for(const bad of [{...validation,presentation_error:'actual renderer refusal'},{...validation,tile_errors:['actual tile refusal']},{...validation,physics:{error:'actual physics refusal'}}]){
     assert.throws(()=>validatePrahaReply(bad));assert.throws(()=>validatePrahaReply({...brief,validation:bad},null,true));
   }
@@ -132,7 +141,7 @@ export function sourcePlan(index,reference,mapped,tile){
     walking_point:project([78,-211]),
     route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
 }
-export async function selfTest(projectRoot=root){const root=resolve(projectRoot);selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+export async function selfTest(projectRoot=root){const root=resolve(projectRoot);selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();await readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point,p.contact_reverse_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert.throws(()=>sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),{drive:[]}));
@@ -258,7 +267,7 @@ export async function main(argv,scenario=null){
   const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
-  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(productStartCheck&&s.game)validatePrahaReply(s,null);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
+  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
   function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
   // Main owns desktop UI automation. Retain one authenticated child identity,
   // notifying each blocked admission while actual WindowEvent focus is awaited.
