@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## R228 real admission failures; preserve practical progress, 8 December
+
+R227 sourcecf879866b builds194.109s, frozenbc1a8f8b. District
+1796757506476-35660 completes the real Taken departure and enters the outbound
+way, with normal road motion observed28.5km/h. The same3488:g1 remains controlled
+across the moving prefix. It then fails567.313s with `R1 cook publication: R1
+install: Limit`, before bridge/tunnel coverage. All eleven installed chunks are
+actually required; the direct resident-cook path omits the paid same-Cache
+supplementation used elsewhere. Ground owns that actual admission correction.
+Keep the whole result failed and the unexercised route gates open.
+
+Its6061 completed steps advance101.017s simulation in545.265s step wall,
+ratio0.185x. No10x acceleration or clean-FPS gain is established. The authentic
+Taken departure's first8m now uses existing conservative batches up to6 where
+the same current body, contact, steering and near-point guards permit. Targets
+stay1.2m/s straight/.8turn, physics1/60s and all Source guards remain. This is
+reduced request overhead, with no measured wall-time claim. The long route is
+not replayed while its concrete blocker is being fixed.
+
+New-game1796757346181-26984 reaches live after map/ground preparation but its
+catalogue-only bin expectation includes two rows inside actual IPR solids. The
+Source geometry helper now derives all five placed52_63 rows; real production
+preparation and current bank/Scene replay pass, without a whitelist or omitted
+row guard. Script-only reuse1796758625220-33660 instead exposes a distinct
+Police Traffic-pose error during Continue43.968s. A new patrol is logically
+admitted while the real Refuse Source continuation still holds old traffic
+poses; Bus owns the existing authenticated picture-hold integration.
+
+Radio1796757298343-18636 crosses its earlier control/setup blockers, then fails
+16.210s on `chimney remaining actual R1 packet`. Stream resolves real R1/R2
+automatically. Pending1_0 is not the failed tile: the error is sticky between
+jobs. The actual captured dense2_2 reproduces the failure under the full Native
+profile. Sealing the complete IR before later phases drops its real4MiB vertex
+dedup index; the same2_2 then fits99,804,305B under the unchanged100,663,296B
+packet limit. Lighting owns the complete lifetime/ownership correction and
+affected cache checks. No content or quota cut is justified.
+
+These three independent real fixes form one next Native candidate. Reuse the
+accepted29.281s camera transition, vehicle, flight, Swan and weather evidence;
+retain every failed receipt and unfinished native/browser/platform gate.
+
 ## R227 short native continuation batch; camera transition accepted, 8 December
 
 R226 source d4ce6dbd0 builds195.006s, frozen3b08749f. Actual full startup
