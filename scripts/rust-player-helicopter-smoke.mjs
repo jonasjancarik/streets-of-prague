@@ -64,7 +64,7 @@ export const scenario={
     await shot('player-air-parked-eye','eye');await shot('player-air-parked-top','overhead');
     s=await call({op:'interact'});const key=s.player_air.active?.key;assert(key,'ordinary E did not board the real pad aircraft');
     const initial=s.player_air.active.state,hidden=structuredClone(s.game.walker);
-    const refused=await call({op:'save',slot:'hand:99'});assert.match(refused.error,/helicopter/i,'Source forbids save even aboard a landed aircraft');
+    await assert.rejects(call({op:'save',slot:'hand:99'}),{message:'Get out of the helicopter before saving'},'Source forbids save even aboard a landed aircraft');
     for(let n=0;n<600&&s.player_air.active.state.z<initial.z+8;n++)s=await step({handbrake:true},1);
     assert.deepEqual(s.player_air.active.key,key);assert(s.player_air.active.state.spin>.85&&s.player_air.active.state.z>initial.z+7);
     assert.deepEqual(s.game.walker,hidden,'boarding Walker must not become a second moving aircraft');
