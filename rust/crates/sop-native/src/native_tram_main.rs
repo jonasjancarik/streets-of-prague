@@ -843,7 +843,7 @@ impl App {
             return Ok(());
         }
         let startup_pending = self.startup_pending();
-        let Some(stream) = &self.streaming else {
+        let Some(stream) = &mut self.streaming else {
             return Ok(());
         };
         if let Some(work) = self.tram_service.request(
@@ -883,11 +883,23 @@ impl App {
                 .as_ref()
                 .is_some_and(|s| s.current(&gpu.renderer))
         {
+            if gpu.service_candidate_credit[3].is_none(){
+                let quote=native_service_gpu::Quote::trams(&gpu.renderer,&prepared.models)?;
+                let Some(credit)=native_service_gpu::Credit::reserve(&mut stream.actor_funding(),quote)? else{return Ok(());};
+                gpu.service_candidate_credit[3]=Some(credit);
+            }
+            gpu.service_candidate_credit[3].as_mut().expect("actual funded Tram candidate").begin(&gpu.renderer.device);
             self.tram_service.gpu_attempt = Some(gpu.renderer.owner_stamp());
             let result = self.runtime.block_on(async {
                 let bank = gpu.renderer.prepare_trams(&prepared.models).await?;
                 gpu.renderer.install_trams(bank, &prepared.models)
             });
+            if result.is_ok(){
+                self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
+                let actual=gpu.renderer.retained_tram_buffer_bytes()+gpu.renderer.retained_tram_texture_bytes();
+                gpu.service_candidate_credit[3].as_mut().expect("actual funded Tram candidate").acknowledged(actual)?;
+                gpu.service_credit[3]=gpu.service_candidate_credit[3].take();
+            }
             self.tram_service.gpu_error = result.err().map(|e| format!("{e:#}"));
         }
         for row in &mut self.tram_service.rows {

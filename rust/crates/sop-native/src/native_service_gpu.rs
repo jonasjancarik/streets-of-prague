@@ -19,6 +19,10 @@ pub struct Credit {
     pending_device: Option<wgpu::Device>,
 }
 impl Quote {
+    pub fn trams(r:&Renderer,source:&sop_world::models::tram_service::PreparedTrams)->Result<Self>{
+        let q=r.tram_preparation_quote(source)?;
+        Ok(Self{cpu:q.cpu_bytes,resident:usize::try_from(q.resident_gpu)?,recurring:usize::try_from(q.recurring_gpu)?,upload:usize::try_from(q.upload_gpu)?})
+    }
     pub fn foreground(
         r: &Renderer,
         source: &sop_world::models::avatar::PreparedAvatar,
@@ -199,8 +203,8 @@ impl Drop for Credit {
 
 pub(super) struct CacheHandoff {
     owner: Option<sop_render::RendererOwner>,
-    current: [Option<Transfer>; 3],
-    candidate: [Option<Transfer>; 3],
+    current: [Option<Transfer>; 4],
+    candidate: [Option<Transfer>; 4],
     foreground: [Option<Transfer>; 2],
 }
 struct Transfer {

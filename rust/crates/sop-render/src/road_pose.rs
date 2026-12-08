@@ -252,6 +252,13 @@ fn typed_loader(name: &str, kind: &str, stride: usize, fields: Vec<String>) -> S
         fields.join(",")
     )
 }
+pub(crate) fn tram(mut s:String,mode:Mode)->Result<String>{
+    if mode==Mode::Storage{return Ok(s);}
+    replace_one(&mut s,"@group(1) @binding(0) var<storage,read> tram_poses:array<TramPose>;","@group(1) @binding(0) var road_tram_texture:texture_2d<u32>;")?;
+    replace_one(&mut s,"tram_poses[i]","road_tram(i)")?;
+    s.push_str(&typed_loader("road_tram","TramPose",6,vec![matrix("road_tram"),load("road_tram",4),load("road_tram",5)]));
+    Ok(s)
+}
 fn dent_reads(s: &mut String, prefix: &str, name: &str) -> Result<()> {
     for (row, expected) in [("1", 2), ("i*2u", 1), ("i*2u+1u", 1)] {
         let old = format!("{prefix}.rows[{row}]");
@@ -459,11 +466,12 @@ mod tests {
             .unwrap(),
             sedan(crate::formed_sedan::shader(profile), Mode::UintTexture).unwrap(),
             bus(crate::bus_service::shader().unwrap(), Mode::UintTexture).unwrap(),
+            tram(crate::tram_service::shader().unwrap(),Mode::UintTexture).unwrap(),
             crate::mist_sheets::WGSL.to_owned(),
             crate::precipitation::seed_shader(true).unwrap(),
             avatar::shader(crate::city_avatars::shader(Some(profile)).unwrap(),Mode::UintTexture).unwrap(),
         ];
-        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "mist sheets", "rain snow", "M013"].into_iter().zip(sources).chain([
+        for (family, source) in ["near legacy", "near atmosphere", "formed Coupe", "formed Sedan", "Bus", "Tram", "mist sheets", "rain snow", "M013"].into_iter().zip(sources).chain([
             #[cfg(not(target_arch="wasm32"))]
             ("uniform figures",crate::simple_people::role::shader_for(Some(profile),Mode::UintTexture).unwrap()),
             ("Police aircraft",air(crate::police_air::shader().unwrap(),Mode::UintTexture,false).unwrap()),

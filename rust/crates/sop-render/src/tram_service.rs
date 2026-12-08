@@ -52,6 +52,30 @@ struct Packed {
     control: [f32; 4],
     text: [f32; 4],
 }
+const _:()=assert!(size_of::<Packed>()==96);
+const POSE_BYTES:u64=(MAX_INSTANCES*size_of::<Packed>())as u64;
+/// Same actual resident assembly and the two genuine upload lifetimes. No
+/// gameplay/model/cache ownership is inferred from this allocation-free quote.
+#[derive(Clone,Copy,Debug)]
+pub struct PreparationQuote {
+    pub cpu_bytes:usize,
+    pub resident_gpu:u64,
+    pub recurring_gpu:u64,
+    pub upload_gpu:u64,
+}
+fn quote(source:&PreparedTrams,mode:crate::road_pose::Mode)->Result<PreparationQuote>{
+    let vertices=source.vertices.len().checked_mul(size_of::<sop_world::models::tram_service::Vertex>()).context("tram actual vertices invoice")? as u64;
+    let pose=crate::road_pose::Bank::padded_bytes(POSE_BYTES,mode)?;
+    let upload=vertices.checked_add(texture_bytes(source.images.len())).context("tram actual upload invoice")?;
+    let resident=upload.checked_add(pose).context("tram actual resident invoice")?;
+    ensure!(resident<=GPU_LIMIT,"tram GPU family byte bound");
+    Ok(PreparationQuote{
+        // Frame rows/input and actual ReadyTrams/Bank headers before allocation;
+        // padding/current-next mip Vecs coexist only in the cold factory.
+        cpu_bytes:size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>())+448*72*4+224*36*4,
+        resident_gpu:resident,recurring_gpu:POSE_BYTES,upload_gpu:upload,
+    })
+}
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
     pub instances: usize,
@@ -189,7 +213,7 @@ pub struct ReadyTrams {
     scene: Arc<()>,
     samples: u32,
     vertices: wgpu::Buffer,
-    poses: wgpu::Buffer,
+    poses: crate::road_pose::Bank,
     bind: wgpu::BindGroup,
     empty: wgpu::BindGroup,
     _texture: wgpu::Texture,
@@ -343,6 +367,12 @@ pub fn shader() -> Result<String> {
         include_str!("tram_service.wgsl")
     ))
 }
+fn shader_for(mode:crate::road_pose::Mode)->Result<String>{crate::road_pose::tram(shader()?,mode)}
+pub(crate) fn pose_layout_entries(mode:crate::road_pose::Mode)->[wgpu::BindGroupLayoutEntry;3]{
+    [mode.entry(0,POSE_BYTES),
+     wgpu::BindGroupLayoutEntry{binding:1,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Texture{sample_type:wgpu::TextureSampleType::Float{filterable:true},view_dimension:wgpu::TextureViewDimension::D2Array,multisampled:false},count:None},
+     wgpu::BindGroupLayoutEntry{binding:2,visibility:wgpu::ShaderStages::FRAGMENT,ty:wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),count:None}]
+}
 fn downsample(src: &[u8], w: u32, h: u32) -> Vec<u8> {
     let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = vec![0; (nw * nh * 4) as usize];
@@ -440,6 +470,20 @@ fn pipeline(
         })
 }
 impl Renderer {
+    pub fn tram_preparation_quote(&self,source:&PreparedTrams)->Result<PreparationQuote>{
+        let mode=crate::road_pose::Mode::for_renderer(self);let q=quote(source,mode)?;
+        let l=self.device.limits();
+        ensure!(l.max_inter_stage_shader_variables>=10,"tram actual vertex/fragment interface");
+        if mode==crate::road_pose::Mode::Storage{
+            ensure!(l.max_storage_buffers_per_shader_stage>=1&&l.max_storage_buffer_binding_size>=POSE_BYTES&&l.max_buffer_size>=POSE_BYTES,"tram storage pose limits");
+        }else{
+            ensure!(l.max_texture_dimension_2d>=crate::road_pose::WIDTH&&q.resident_gpu>=q.upload_gpu&&(q.resident_gpu-q.upload_gpu)/4096<=u64::from(l.max_texture_dimension_2d),"tram Uint pose texture limits");
+            let frame=pose_layout_entries(mode);let camera=crate::camera_layout_entries();let portable=crate::shared_atmosphere::layout_entries_portable();let storage=crate::shared_atmosphere::layout_entries();
+            let atmosphere=if crate::shadow_quality::portable::needed(&self.device){&portable[..]}else{&storage[..]};
+            crate::shadow_quality::portable::layout_limits(&l,&[&camera,&frame,&[],atmosphere])?;
+        }
+        Ok(q)
+    }
     pub async fn prepare_trams(&self, source: &PreparedTrams) -> Result<ReadyTrams> {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -454,12 +498,8 @@ impl Renderer {
                 && source.images.len() <= sop_world::models::tram_service::MAX_TEXTURES,
             "tram actual coherent scene/Source labels"
         );
-        ensure!(
-            (source.vertices.len() * 60 + MAX_INSTANCES * size_of::<Packed>()) as u64
-                + texture_bytes(source.images.len())
-                <= GPU_LIMIT,
-            "tram GPU family byte bound"
-        );
+        let quote=self.tram_preparation_quote(source)?;
+        let mode=crate::road_pose::Mode::for_renderer(self);
         ensure!(
             source.images.len() <= self.device.limits().max_texture_array_layers as usize
                 && 448 <= self.device.limits().max_texture_dimension_2d,
@@ -479,12 +519,7 @@ impl Renderer {
                 contents: bytemuck::cast_slice(&source.vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
-        let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("retained actual tram poses"),
-            size: (MAX_INSTANCES * size_of::<Packed>()) as u64,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let poses=crate::road_pose::Bank::new_padded(&self.device,"retained actual tram poses",POSE_BYTES,mode)?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("actual Source Canvas tram labels"),
             size: wgpu::Extent3d {
@@ -560,36 +595,7 @@ impl Renderer {
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("Source tram pose/label layout"),
-                entries: &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::VERTEX,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(
-                                (MAX_INSTANCES * size_of::<Packed>()) as u64,
-                            ),
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Texture {
-                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                            view_dimension: wgpu::TextureViewDimension::D2Array,
-                            multisampled: false,
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 2,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
-                ],
+                entries: &pose_layout_entries(mode),
             });
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("retained Source tram bindings"),
@@ -597,7 +603,7 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: poses.as_entire_binding(),
+                    resource: poses.binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -634,7 +640,7 @@ impl Renderer {
             });
         let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram moving parts/materials"),
-                source: wgpu::ShaderSource::Wgsl(shader()?.into()),
+                source: wgpu::ShaderSource::Wgsl(shader_for(mode)?.into()),
             },self.shadow_quality());
         let opaque = pipeline(self, &module, &layout, scene.sample_count(), false, false);
         let glass = pipeline(self, &module, &layout, scene.sample_count(), true, false);
@@ -652,8 +658,9 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         let mut frame = Frame::new();
-        frame.status.buffer_bytes = vertices.size() + poses.size();
-        frame.status.texture_bytes = texture_bytes(source.images.len());
+        frame.status.buffer_bytes = vertices.size() + poses.buffer_bytes();
+        frame.status.texture_bytes = texture_bytes(source.images.len())+poses.texture_bytes();
+        ensure!(frame.status.buffer_bytes+frame.status.texture_bytes==quote.resident_gpu,"actual tram retained quote changed");
         Ok(ReadyTrams {
             asset: source.identity(),
             renderer: self.hatch_owner.clone(),
@@ -701,11 +708,11 @@ impl Renderer {
         let b = self.tram_service.as_mut().unwrap();
         if b.frame.prepare(source, input)? && !b.frame.rows.is_empty() {
             let bytes = bytemuck::cast_slice(&b.frame.rows);
-            self.queue.write_buffer(&b.poses, 0, bytes);
+            let calls=b.poses.write(&self.queue,bytes);
             if self.profiling {
                 let mut u = self.uploads.lock().unwrap();
                 u.0 += bytes.len() as u64;
-                u.1 += 1;
+                u.1 += calls;
             }
         }
         Ok(())

@@ -86,7 +86,7 @@ mod tests {
     fn actual_tram_anchor_current_picture_and_compact_fallback() -> Result<()> {
         let path = std::env::var("SOP_TRAM_LIGHT_CACHE")
             .context("set actual canonical tram cache path")?;
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+        let root = std::env::var_os("SOP_NATIVE_PUBLIC_ROOT").map(std::path::PathBuf::from).unwrap_or_else(||std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
         let cache = std::fs::read(path)?;
         ensure!(
             cache.len() <= sop_world::models::tram_service::MAX_CACHE_BYTES,
@@ -97,6 +97,33 @@ mod tests {
             &std::fs::read(root.join("trams.glb"))?,
             &std::fs::read(root.join("car-drivers.glb"))?,
         )?;
+        assert_eq!((source.metadata.labels.len(),source.images.len(),MAX_INSTANCES),(37,184,442*32));
+        let storage=quote(&source,crate::road_pose::Mode::Storage)?;
+        let portable=quote(&source,crate::road_pose::Mode::UintTexture)?;
+        assert_eq!((storage.resident_gpu,portable.resident_gpu),(64_605_580,64_607_628));
+        assert_eq!((storage.recurring_gpu,portable.recurring_gpu),(1_357_824,1_357_824));
+        assert_eq!((storage.upload_gpu,portable.upload_gpu),(63_247_756,63_247_756));
+        assert!(storage.cpu_bytes>=size_of::<ReadyTrams>()+MAX_INSTANCES*(size_of::<Packed>()+size_of::<Instance>()));
+        assert_eq!(storage.cpu_bytes,portable.cpu_bytes);
+        let layout=pose_layout_entries(crate::road_pose::Mode::UintTexture);
+        let camera=crate::camera_layout_entries();let atmosphere=crate::shared_atmosphere::layout_entries_portable();
+        let limits=wgpu::Limits::downlevel_webgl2_defaults();
+        crate::shadow_quality::portable::layout_limits(&limits,&[&camera,&layout,&[],&atmosphere])?;
+        // Full current stays paid beside every candidate resident and upload.
+        // These are actual Cache tokens/typed quotes, not renderer/device claims.
+        let cache=sop_world::streaming::Cache::<()>::new(sop_world::streaming::Budget{cpu_bytes:2*portable.cpu_bytes,gpu_bytes:(storage.resident_gpu+storage.recurring_gpu+portable.resident_gpu+portable.recurring_gpu+portable.upload_gpu)as usize,..Default::default()})?;
+        let old_cpu=cache.reserve_temporary_cpu(storage.cpu_bytes).unwrap();
+        let old_gpu=cache.reserve_temporary_gpu((storage.resident_gpu+storage.recurring_gpu)as usize).unwrap();
+        let candidate_cpu=cache.reserve_temporary_cpu(portable.cpu_bytes).unwrap();
+        let mut candidate_gpu=cache.reserve_temporary_gpu((portable.resident_gpu+portable.recurring_gpu+portable.upload_gpu)as usize).unwrap();
+        assert!(cache.reserve_temporary_cpu(1).is_none()&&cache.reserve_temporary_gpu(1).is_none());
+        let upload=candidate_gpu.split_owned(portable.upload_gpu as usize)?;
+        assert_eq!(cache.counts().external_gpu_bytes,cache.gpu_capacity());
+        drop(upload); // Only the simulated ACK portion; no device claim.
+        drop((candidate_cpu,candidate_gpu));
+        assert_eq!(cache.counts().cpu_bytes,old_cpu.bytes());assert_eq!(cache.counts().external_gpu_bytes,old_gpu.bytes());
+        drop((old_cpu,old_gpu));assert_eq!((cache.counts().cpu_bytes,cache.counts().external_gpu_bytes),(0,0));
+        eprintln!("actual37routes/184layers/14144rows: storage={storage:?},portable={portable:?}; same96B and complete old/current+candidate+Queue invoice");
         let mut frame = Frame::new();
         for (kind, k) in source.metadata.kinds.iter().enumerate() {
             let matrix = glam::DMat4::from_translation(glam::dvec3(3., 5., -7.))

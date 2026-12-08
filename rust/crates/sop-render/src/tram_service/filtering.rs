@@ -16,7 +16,7 @@ impl ReadyTrams {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: self.poses.as_entire_binding(),
+                    resource: self.poses.binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
