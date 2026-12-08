@@ -146,7 +146,7 @@ fn actual_sleeping_parked_readback_is_not_a_legacy_mover_but_contacts_still_run_
  // the frozen failure did not identify its thrown pair, so this is not that claim.
  for (sleeping,linear,angular,expect_active) in [(true,[0.;3],[0.;3],false),(false,[0.;3],[0.;3],true),(true,[1e-8,0.,0.],[0.;3],true),(true,[0.;3],[0.,1e-8,0.],true)]{
   let graph=DriveGraph::default();let ids=CityIds::new_with_parked_pool(graph.budget(),8,1,2).unwrap();let pool=ids.parked_pool().unwrap();let mut room=pool.reserve_capacity(2).unwrap();
-  let make=|class,name,point:[f64;2],heading,room:&mut _|ParkedCar::from_prepared(&pool,room,Car::from_profile(vehicle::profile(class,Some(name)).unwrap(),point[0],point[1],heading).unwrap(),Support::default(),"#123456").unwrap();
+  let make=|class,name,point:[f64;2],heading,room:&mut _|{let car=Car::from_profile(vehicle::profile(class,Some(name)).unwrap(),point[0],point[1],heading).unwrap();let mut support=Support::default();support.track(&Flat,car.x,car.y);ParkedCar::from_prepared(&pool,room,car,support,"#123456").unwrap()};
   let mut a=make(FourWheelClass::Sedan,"Schade|Regia|2.0 T",[-4192.136836468716,2240.7588303204534],-0.062318787974713574,&mut room);a.publish_source_loose().unwrap();let id=a.id();
   let b=make(FourWheelClass::Hatch,"Hanbit|Dalia|1.4",[-4189.955582437952,2238.828299085592],-0.05717939982919919,&mut room);let other=b.id();let before_b=serde_json::to_value(b.car()).unwrap();
   assert!(body_contact::touching(&a.car().collision_circles().unwrap(),&b.car().collision_circles().unwrap()),"actual captured Source circle overlap");
@@ -165,12 +165,29 @@ fn actual_sleeping_parked_readback_is_not_a_legacy_mover_but_contacts_still_run_
   if expect_active{assert_eq!(outcome,Err(Error::DormantContact),"awake/nonzero owner still requires real dormant promotion");}else{outcome.unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut query,&Flat).unwrap();assert!(!motion.frame_pending());assert!(motion.fatal().is_none());}
   assert_eq!(serde_json::to_value(&motion.vehicle(id).unwrap().car).unwrap(),before_a,"no second solver or altered wheel/velocity receipt");assert_eq!(serde_json::to_value(query.car.car()).unwrap(),before_b);assert_eq!(serde_json::to_value(&game.car).unwrap(),before_game);assert!(pool.is_live(id)&&pool.is_live(other));assert_eq!(pool.source_loose_scope().unwrap().position(motion.vehicle(id).unwrap().car.source_loose()).unwrap(),ordinal);
   if !expect_active{
-   // The SAME retained sleeping owner wakes on its next actual Scene receipt.
-   // It must rejoin the ordinary admission requirement, never inherit an
-   // inactive exemption from last frame or acquire a second mutable authority.
-   let awake=ExternalMotion{sequence:854,sleeping:false,..external};motion.vehicle_mut(id).unwrap().car.external_motion=Some(awake);game.car.external_motion=Some(awake);
+   // Pre-solve853 must protect this exact canonical overlap even while its
+   // retained finite source is asleep. No allocation, wake or broad sweep.
+   let used=graph.budget().usage().bytes;let counters=(motion.counters().queries,motion.counters().candidates,motion.counters().pairs,motion.counters().standing_work);
+   assert!(motion.sleeping_parked_contact_relevant(2,&query.car,&pool).unwrap());
+   assert_eq!(graph.budget().usage().bytes,used);assert_eq!((motion.counters().queries,motion.counters().candidates,motion.counters().pairs,motion.counters().standing_work),counters);
+   let x=query.car.car().x;query.car.car_mut().x=x+7.;assert!(!motion.sleeping_parked_contact_relevant(2,&query.car,&pool).unwrap());query.car.car_mut().x=x;
+   let height=motion.vehicle(id).unwrap().support.height;motion.vehicle_mut(id).unwrap().support.height=Some(4.);assert!(!motion.sleeping_parked_contact_relevant(2,&query.car,&pool).unwrap());motion.vehicle_mut(id).unwrap().support.height=height;
+   assert_eq!(motion.sleeping_parked_contact_relevant(3,&query.car,&pool),Err(Error::Sequence));
+   let foreign=CityIds::new_with_parked_pool(graph.budget(),8,1,2).unwrap();assert_eq!(motion.sleeping_parked_contact_relevant(2,&query.car,&foreign.parked_pool().unwrap()),Err(Error::Provider));
+   // Existing prepaid proof cannot activate another generation of the same
+   // numeric slot. Rejection retains the new owner and refunds old credit.
+   {let start=graph.budget().usage().bytes;let generations=CityIds::new_with_parked_pool(graph.budget(),1,0,1).unwrap();let p=generations.parked_pool().unwrap();let mut room=p.reserve_capacity(1).unwrap();let source=ParkedCar::from_prepared(&p,&mut room,query.car.car().clone(),Support::default(),"#123456").unwrap();let old=source.id();let stale=source.prepare_activation(graph.budget()).unwrap();drop(source);let mut next=p.reserve_capacity(1).unwrap();let source=ParkedCar::from_prepared(&p,&mut next,query.car.car().clone(),Support::default(),"#123456").unwrap();assert_eq!(source.id().slot(),old.slot());assert_ne!(source.id().generation(),old.generation());assert!(!source.activation_matches(&stale));let rejected=source.activate(stale).err().unwrap();assert!(p.is_live(rejected.car.id()));drop(rejected);drop(next);drop(room);drop(p);drop(generations);assert_eq!(graph.budget().usage().bytes,start);}
+   // The Native Registry performs these same existing prepay/publish steps
+   // BEFORE the sole854 solve; it never mutates a dormant query as a fallback.
+   motion.source_parked_ready(2,&query.car,&pool,&Flat).unwrap();let credit=graph.budget().usage().bytes;let cancelled=query.car.prepare_activation(graph.budget()).unwrap();drop(cancelled);assert_eq!(graph.budget().usage().bytes,credit);assert!(pool.is_live(other));assert!(motion.sleeping_parked_contact_relevant(2,&query.car,&pool).unwrap(),"same callback can plan again after genuine cancellation");
+   let proof=query.car.prepare_activation(graph.budget()).unwrap();let b=query.car.activate(proof).ok().unwrap();assert_eq!(b.id(),other);assert_eq!(serde_json::to_value(&b.car).unwrap(),before_b);motion.insert_source_parked(2,b,&pool,&Flat).unwrap();
+   struct ActiveQueries{keys:[CityActorId;2]}
+   impl TrafficAccess for ActiveQueries{fn candidates(&self,_:[f64;2],_:f64,out:&mut Candidates)->Result<(),Error>{for id in self.keys{out.push(Key::City(id))?;}Ok(())}fn vehicle(&self,_:CityActorId)->Option<&CityVehicle>{None}fn vehicle_mut(&mut self,_:CityActorId)->Option<&mut CityVehicle>{None}fn take_for_shunt(&mut self,_:CityActorId)->Option<CityVehicle>{None}}
+   impl StandingTrafficAccess for ActiveQueries{fn traffic_actors(&self,_:&mut Candidates)->Result<(),Error>{Ok(())}fn resting_circles(&self,_:[f64;2],_:f64,_:&mut StandingCircles)->Result<(),Error>{Ok(())}}
+   let mut active=ActiveQueries{keys:[id,other]};let awake=ExternalMotion{sequence:854,sleeping:false,..external};motion.vehicle_mut(id).unwrap().car.external_motion=Some(awake);motion.vehicle_mut(other).unwrap().car.external_motion=Some(ExternalMotion{sequence:854,..external});game.car.external_motion=Some(awake);
+   let before=motion.loose().iter().map(|v|serde_json::to_value(&v.vehicle().car).unwrap()).collect::<Vec<_>>();
    motion.queue_car_contacts_iter(2,854,std::iter::empty()).unwrap();motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();assert!(motion.loose()[0].active_this_step());assert!(!motion.loose()[0].settled());
-   assert_eq!(motion.collide_owned_without_cycles(&mut game,&mut query,&Flat),Err(Error::DormantContact));assert!(motion.events().is_empty());assert_eq!(serde_json::to_value(query.car.car()).unwrap(),before_b);assert!(pool.is_live(id)&&pool.is_live(other));
+   motion.collide_owned_without_cycles(&mut game,&mut active,&Flat).unwrap();motion.collide_standing_owned_without_cycles(&mut game,&mut active,&Flat).unwrap();assert!(!motion.frame_pending());assert!(motion.fatal().is_none());assert!(motion.events().is_empty());assert_eq!(motion.loose().iter().map(|v|serde_json::to_value(&v.vehicle().car).unwrap()).collect::<Vec<_>>(),before);assert_eq!(motion.loose().iter().map(|v|v.vehicle().id()).collect::<Vec<_>>(),vec![id,other]);assert!(pool.is_live(id)&&pool.is_live(other));
   }
  }
 }
