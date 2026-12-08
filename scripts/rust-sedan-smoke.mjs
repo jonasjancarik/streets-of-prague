@@ -22,6 +22,7 @@ import {ordinaryCollector,sourceRoadProfile} from './rust-rapier-r2-sedans.mjs';
 import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {districtPlan,observeDistrict,selfTest as districtSelfTest} from './rust-district-route-check.mjs';
 import {storeTracePhysics,readCaptureStatus} from './rust-rapier-praha-smoke.mjs';
+import {manualQualitySourceRows} from './rust-first-person-check.mjs';
 const root=resolve(import.meta.dirname,'..');
 export const NAME='Schade|Avanta|1.4 T';
 export const SOURCE_NAMES=Object.freeze({hatch:'Nordwerk|Vento|1.6',sedan:NAME,van:null,suv:'Schade|Vexa|1.5 T',estate:'Schade|Avanta Kombi|1.4 T',coupe:'Kronberg|Silhouette|3.0 S',pickup:'Prairie|Rancher|5.0 V8',taxi:'Schade|Avanta|1.5 T',truck:null,artic:null,garbage:null});
@@ -72,6 +73,32 @@ export function ownedPlayerReceipt(out,index,player,capture){
   return {player_vehicle:{...summary,loose_cabins_count:loose_cabins?.length??0},player_vehicle_record:record};
 }
 const SOURCE_PROFILES=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles;
+const SOURCE_QUALITY=manualQualitySourceRows(readFileSync(new URL('../src/graphics.ts',import.meta.url),'utf8'));
+// Auto can genuinely publish Source Medium/Low (samples0). Authenticate the
+// accepted intent and CURRENT paid GPU targets, not a hard-coded startup4.
+export function acceptedRenderSamples(s){
+  const g=s.settings?.graphics,i=g?.source_inputs,a=g?.antialiasing,l=s.shared_lighting,r=g?.resolution;
+  assert(i&&a&&l?.active&&l.ready&&!g.source_input_error,'accepted Source lighting/AA intent unavailable');
+  assert(i.samples===0||i.samples===4,'unrecognized Source AA intent');
+  assert.equal(a.source_samples,i.samples,'AA intent differs from accepted Source inputs');
+  const samples=i.samples===0?1:4;
+  assert.equal(a.physical_samples,samples,'current AA owner differs from accepted Source intent');
+  assert.equal(l.hdr_samples,samples,'current HDR differs from accepted Source AA');
+  const choice=g.view?.choice;assert(['auto','custom',...Object.keys(SOURCE_QUALITY)].includes(choice),'actual selected Source quality unavailable');
+  if(choice==='auto'){
+    assert(g.automatic?.enabled&&g.automatic.accepted===i.tier&&g.view.auto_tier===i.tier,'Auto has another accepted Source tier');
+    assert.equal(i.samples,SOURCE_QUALITY[i.tier]?.samples,'Auto AA differs from canonical Source tier');
+  }else if(choice!=='custom'){
+    assert.equal(i.tier,choice);assert.equal(i.samples,SOURCE_QUALITY[choice].samples,'manual AA differs from canonical Source tier');
+  }
+  assert(r?.viewport_matches_window&&r.render_extent?.length===2&&r.render_extent.every(v=>Number.isSafeInteger(v)&&v>0),'current paid render extent unavailable');
+  assert.deepEqual(l.hdr_extent,r.render_extent,'HDR extent belongs to another current target');
+  assert(Number.isSafeInteger(r.target_owned_gpu_bytes)&&r.target_owned_gpu_bytes>0&&r.current_credit?.[0]>0&&r.current_credit[1]===r.target_owned_gpu_bytes,'actual current target credit mismatch');
+  assert(Number.isSafeInteger(l.hdr_target_bytes)&&l.hdr_target_bytes>0&&l.hdr_target_bytes<=r.target_owned_gpu_bytes,'current HDR target is not covered by its owner');
+  if(l.stone_samples!==undefined)assert.equal(l.stone_samples,samples,'current stone pipeline AA mismatch');
+  if(l.post?.renderer?.samples!==undefined)assert.equal(l.post.renderer.samples,samples,'current post pipeline AA mismatch');
+  return samples;
+}
 export function sourceVariant(vehicle,name=SOURCE_NAMES[vehicle]){
  if(heavyRoad(vehicle)){assert.equal(name,null);return heavyProfile(vehicle);}
  const p=SOURCE_PROFILES.find(p=>p.class===vehicle&&p.body_style==='default'&&(name===null?p.variant===null:p.variant?.name===name));assert(p&&sourceRoadProfile(p),'requested Source profile is not admitted');return p;
@@ -146,7 +173,7 @@ export function validateSeatedCapture(s,vehicle,view,sourceName=SOURCE_NAMES[veh
     if(Object.hasOwn(h,'picture_id'))assert(h.picture_id&&key(h.picture_id)===key(p.id),'Source Hatch renderer picture differs from its lease');
     assert(s.hatch_active&&s.hatch_pose_ready,'actual formed Hatch/Original resources unavailable');
     assert(!v?.packet_ready&&v?.id===null&&v?.role===null,'Source Hatch also has a generic controlled picture owner');
-    assert.equal(s.capture_samples,4);assert(d?.actor_draws>=(view==='eye'?1:2)&&d.triangles>0,'actual formed Source actor draw report missing');
+    assert.equal(s.capture_samples,acceptedRenderSamples(s));assert(d?.actor_draws>=(view==='eye'?1:2)&&d.triangles>0,'actual formed Source actor draw report missing');
     assert(owned.readback.model.flat().every(Number.isFinite));
     const c=s.cockpit;assert(c&&!c.refusal&&!c.render.original_hatch,'Source Hatch selected another cabin owner');
     if(view==='eye')assert(c.profile==='NativeCockpit'&&key(c.render.city)===key(p.id)&&c.render.self_hidden&&c.hide_self&&c.hide_own_glazing,'Source Hatch eye view lacks its exact cabin mask');
@@ -171,14 +198,14 @@ export function captureMetadataHold(status,frame,expected){
   assert(status.navigation?.revision>=0&&!status.navigation.errors?.length,'actual metadata revision failed');
   assert.equal(p.epoch,expected.epoch);assert.deepEqual(status.player_vehicle.id,expected.id);assert.equal(status.game.view,expected.view);assert.deepEqual(frame.game,status.game);
   assert(frame.physics?.epoch===p.epoch&&frame.physics.scene.steps===p.scene.steps&&frame.physics.ready&&frame.physics.r2_ready&&frame.presentation_frame_ready,'actual draw and physics frame differ');
-  assert(frame.capture_samples===4&&frame.capture_draw?.actor_draws>0,'actual preparing frame was not drawn');
+  assert(frame.capture_samples===acceptedRenderSamples(frame)&&frame.capture_draw?.actor_draws>0,'actual preparing frame was not drawn with its accepted Source AA');
   if(expected.seated){if(heavyRoad(expected.vehicle))heavyCapture({...status,...frame},expected.vehicle,expected.view,true);else validateSeatedCapture({...status,...frame},expected.vehicle,expected.view,expected.sourceName);}
   const b=r?.owned_four_wheel?.readback??r?.readback;assert(b?.motion.owner===p.epoch&&b.motion.sequence===p.scene.steps&&b.motion.wheel_contact.length===4&&b.motion.wheel_contact.every(Boolean),'actual capture wheel support is absent');
   const required=p.io.cpu_admission.required_render_gpu;assert(required.ready&&required.current_packets_ready&&!required.unknown_packets&&!required.scene_cpu_pending,'actual required render/support packets are unavailable');
   return{reason:'source_building_area_metadata_revision',epoch:p.epoch,sequence:p.scene.steps,revision:status.navigation.revision,id:expected.id,view:expected.view};
 }
 // Aggregate family observations, never a per-ID GPU visibility proof.
-export function validateFormedCapture(s,vehicle,view){
+export function validateFormedCapture(s,vehicle,view,expectedSamples=4){
   assert(['sedan','coupe'].includes(vehicle),'no formed observer for this family');
   const f=s.near_traffic?.[`formed_${vehicle}`],d=s.capture_draw;
   assert(f?.ready&&f.owns_source&&!f.gpu_error&&!f.cache_error,`complete formed ${vehicle} family not ready`);
@@ -192,7 +219,7 @@ export function validateFormedCapture(s,vehicle,view){
   assert(Number.isSafeInteger(f.prepared_cpu_bytes)&&f.prepared_cpu_bytes>0&&f.prepared_cpu_bytes<=16*1024*1024);
   assert(Number.isSafeInteger(f.renderer_cpu_bytes)&&f.renderer_cpu_bytes>0);
   const r=f.status;assert(r&&Number.isInteger(f.instances)&&f.instances>=0&&f.instances<=1024);
-  assert.equal(r.instances,f.instances);assert.equal(r.samples,4);assert.equal(r.profile,'NativeSunHemi');
+  assert.equal(r.instances,f.instances);assert([1,4].includes(expectedSamples));assert.equal(r.samples,expectedSamples);assert.equal(r.profile,'NativeSunHemi');
   assert.equal(r.source_profile,'BaseLightingAtmosphereNoPost');assert(r.shared_registration_bytes>0);
   if(view==='overhead'){
     assert.equal(r.active,false);assert.equal(f.instances,0);assert.equal(d.formed_coupe_draws,0);assert.equal(d.formed_coupe_instances,0);
@@ -374,7 +401,7 @@ async function main(){
   for(const signal of signals)process.on(signal,interrupt);
   function bounded(){assert(!aborted,'owned smoke interrupted');assert(Date.now()<deadline,'whole smoke deadline');assert(!active?.overflow,'owned log exceeded4MiB');}
   async function call(command){bounded();assert(active?.confirmed&&!active.exited,'only confirmed owned child may receive commands');const s=await send(command,active.port);if(s.game)last=s;return s;}
-  function valid(s,checkMission=true){bounded();if(constructorChoice&&sourceName===null&&s.player_vehicle?.phase==='Seated'){sourceName=s.game.car.variant?.name;assert(typeof sourceName==='string','Source constructor must choose a real named variant');sourceVariant(vehicle,sourceName);}if(r2Check&&s.physics?.r2){if(nearbyEpoch!==s.physics.epoch){if(nearbyEpoch!==null)nearbyScenes.push(nearby.summary());nearby=ordinaryCollector();nearbyEpoch=s.physics.epoch;}nearby.inspect(s);}assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length);assert(s.detailed_avatar.gpu_ready&&s.shared_lighting.hdr_samples===4);if(s.player_vehicle?.phase==='Seated')validateSeated(s,vehicle,sourceName);if(taxiMissionCheck&&checkMission)taxiMission(s);if(r2Check){ownedR2Identity=ownedRoadIdentity(s,ownedR2Identity);validateOwnedCarR2(s,vehicle,ownedR2Identity.id);}if(startupCheck)validateStartupStock(s,startupPlan);return s;}
+  function valid(s,checkMission=true){bounded();if(constructorChoice&&sourceName===null&&s.player_vehicle?.phase==='Seated'){sourceName=s.game.car.variant?.name;assert(typeof sourceName==='string','Source constructor must choose a real named variant');sourceVariant(vehicle,sourceName);}if(r2Check&&s.physics?.r2){if(nearbyEpoch!==s.physics.epoch){if(nearbyEpoch!==null)nearbyScenes.push(nearby.summary());nearby=ordinaryCollector();nearbyEpoch=s.physics.epoch;}nearby.inspect(s);}assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length);assert(s.detailed_avatar.gpu_ready);acceptedRenderSamples(s);if(s.player_vehicle?.phase==='Seated')validateSeated(s,vehicle,sourceName);if(taxiMissionCheck&&checkMission)taxiMission(s);if(r2Check){ownedR2Identity=ownedRoadIdentity(s,ownedR2Identity);validateOwnedCarR2(s,vehicle,ownedR2Identity.id);}if(startupCheck)validateStartupStock(s,startupPlan);return s;}
   // Hatch contributes at most27 markers:12 captures,4 readiness,4 saves,2 entry results,5 actions. District adds8 checkpoints+10 views;45 stays below the existing external trace writer's64-slot bound.
   function mark(label,s=last,capturedPlayer){assert(trace.length<(districtCheck?27+district.additional_trace_marks:taxiFareCheck?80:56));trace.push({label,run:active.number,physics:r2Check?storeOwnedTracePhysics(out,trace.length,s.physics):undefined,startup_stock:startupCheck?s.startup_stock:undefined,game:s.game,...(capturedPlayer??ownedPlayerReceipt(out,trace.length,s.player_vehicle)),clock:s.progress.clock,graphics:s.graphics,save:s.save,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,crowd:taxiMissionCheck?s.crowd:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined});}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
@@ -413,7 +440,7 @@ async function main(){
       valid(status);assert.deepEqual(m.game,status.game);const owner=p=>{const{presentation,...owned}=p;return owned;};assert.deepEqual(owner(m.player_vehicle),owner(status.player_vehicle));s={...status,...m};accepted=true;break;
     }
     assert(accepted,'actual Source capture never became ready');
-    assert.equal(s.capture_samples,4);const d=s.capture_draw;assert(d&&s.near_traffic.ready,'actual source body display unavailable');let association=null;
+    assert.equal(s.capture_samples,acceptedRenderSamples(s));const d=s.capture_draw;assert(d&&s.near_traffic.ready,'actual source body display unavailable');let association=null;
 
     if(cockpitCheck){
       const active=seated&&view==='eye',c=s.cockpit;
@@ -423,7 +450,7 @@ async function main(){
       if(active){if(heavyRoad(vehicle))assert.equal(c.render.heavy,s.player_vehicle.id.generation*4294967296+s.player_vehicle.id.slot+3);else assert.equal(key(c.render.city),key(s.player_vehicle.id));assert.equal(s.camera.fov,55);assert.equal(s.camera.near,.055);assert(c.hide_self&&c.hide_own_glazing&&!c.refusal);assert(c.local_eye.every((v,i)=>Math.abs(v-expectedEye[i])<1e-6),'actual Source VR-seat anchor changed');}
       else assert.equal(c.render.city,null,'city cockpit mask survived another view or exit');
     }
-    if(formedCheck)validateFormedCapture(s,vehicle,view);
+    if(formedCheck)validateFormedCapture(s,vehicle,view,acceptedRenderSamples(s));
     if(heavyRoad(vehicle)){heavyCapture(s,vehicle,view,seated);if(seated)validateSeated(s,vehicle,sourceName);}
     else if(seated)association=validateSeatedCapture(s,vehicle,view,sourceName);
     else {assert(!s.game.driving&&!s.player_vehicle.controlled);assert(view==='eye'||(formedCheck&&vehicle==='coupe'),'extra foot views are scoped to formed Coupe review');if(view==='eye'){const h=s.camera.eye[1]-s.game.walker_support.gz;assert(h>=1.45&&h<=1.95,'not actual pedestrian eye height');}}
