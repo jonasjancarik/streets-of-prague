@@ -1,11 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## R203 Native publication, resumed-tail and visible cockpit batch
+
+R202 sourcead6f92743 builds Native299.802/Wasm196.549s, frozen6bb039a2 and hosted
+c3447d1c. Real F11 accepts Ultra sun4096/lamp2048, clearing the capacity refusal;
+its60.552s failure is the next preset's premature probe-idle resource quote.
+Integrateddc1a81bd3 separates resource/capability invoicing from direct-edit and
+actual preparation/publication fences. Existing CPU3 cases, Native33.03/default
+14.51/Wasm Render35.09s checks pass. No resource or deadline is changed.
+
+District61.040s reaches a real completed resumed Source frame but stale
+actual_source_crowd_place keeps R2 readiness false. Integrated4428ab0de clears
+only that wait after the same epoch/positive Traffic/contact stamp is acknowledged
+and no continuation/contact/R2 prefix remains. It never forces readiness or
+clears another consumer. Actual captured preflight and unchanged collector case
+pass; Native64.229/default31.452s checks pass. The extended existing Native Scene
+unit case is explicitly unrun; no Native unit codegen was added for this slice.
+
+Integratedc79c68764 fixes visible Hatch cowl depth ordering using the existing
+composed clip matrix; world positions, normals, geometry, material, camera,
+uniform layouts and physics stay unchanged. Actual Source geometry/captured
+camera regression plus current WGSL/GLES/layout checks pass. GPU visual acceptance
+and the matrix-ALU tradeoff remain unmeasured. Changing plates after reload is
+Source-faithful first-seen-position hashing; no plate save field is invented.
+
+Browser281.948s advances beyond Graph refusal through passenger recovery/views;
+Graph20755695B is healthy. It stops on separate CPU/support and GPU staging-window
+admission, with no error. Bus owner traces exact duplicate-donor and upload-window
+lifetimes; full176 remains open. These Native/Render returns form one R203 pair
+without waiting for browser repair. Reuse accepted R201 owned-Hatch/R195 routes.
+
 ## R202 bounded capacity and district continuation batch
 
 Integrated5191613b1 selects the explicit1280MiB Native Full City GPU profile for
 the existing R2 constructor; historical Native1GiB and browser/shared budgets stay
 unchanged. Actual fixed carve124339780B leaves Cache1217837500B. The retained
-R201 cohort plus all six measured Source-tier transitions peaks1048682732B,
+R201 cohort plus a conservative six-state Source-tier census peaks1048682732B,
 including128B camera/uniform, leaving169154768B. No proved double charge or safe
 optional retirement solved the old final-fit deficit. Existing current/candidate/
 Queue prepay/refusal remains strict. Profile survives with its Cache through

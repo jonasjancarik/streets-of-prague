@@ -1,5 +1,14 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R203
+
+Main batches the integrated filter-intent quote, acknowledged resumed-tail
+cleanup and visible Hatch clip fix into one Native/Wasm pair; affected F11 and
+district runs lead. lighting_recovery owns actual manual publication, ground_cold
+owns district/actor continuity and cockpit acceptance. bus_recovery independently
+owns real browser support/upload admission after the Graph repair; full WebTram
+follows bus readiness. Native progress does not wait for that browser slice.
+
 ## Current critical path and owners, R202
 
 1. Main builds one combined Native/Wasm pair for named Native capacity, shared
