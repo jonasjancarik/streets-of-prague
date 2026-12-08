@@ -56,11 +56,11 @@ impl State {
         // Constructor membership stays fixed if Graph credit suspends it.
         // Its missing queries are solid; initial scatter requests real support.
         if constructing || self.parking_epoch.is_some() && self.cold.is_none() {
-            if let Some(replacement)=stream.crowd_constructor_replacement(){pins.follow_published(&stream.cache,replacement)?;}
+            if let Some(replacement)=stream.crowd_constructor_replacement().filter(|r|pins.tickets().iter().any(|t|*t==r.old()||*t==r.next())){pins.follow_published(&stream.cache,replacement)?;}
             pins.capture(&stream.cache,&stream.coverage,None)?;
             return Ok(pins.tickets());
         }
-        if let Some(replacement) = stream.crowd_constructor_replacement() {
+        if let Some(replacement) = stream.crowd_constructor_replacement().filter(|r|pins.tickets().iter().any(|t|*t==r.old()||*t==r.next())) {
             pins.follow_published(&stream.cache, replacement)?;
         }
         pins.capture(&stream.cache, &stream.coverage, region)?;

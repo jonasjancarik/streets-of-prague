@@ -93,8 +93,8 @@ impl Streaming {
         // Semantic consumers must observe the new ticket/World. The old render
         // resources continue solely under their original page and paid owners.
         self.navigation.retire(old);self.navigation.queue(next);self.uploads.remove(&old);
-        let mut protected=false;for ticket in &mut self.constructor_tickets{if *ticket==Some(old){*ticket=Some(next);protected=true;}}
-        if protected&&self.constructor_required{self.constructor_replacement=Some(pending.key.replacement.clone());}
+        for ticket in &mut self.constructor_tickets{if *ticket==Some(old){*ticket=Some(next);}}
+        self.constructor_replacement=Some(pending.key.replacement.clone());
         drop(candidate._permit);
         self.geometry_changed();self.upgrades.published+=1;self.upgrades.error=None;self.upgrades.wait=None;
         Ok(true)

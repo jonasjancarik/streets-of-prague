@@ -78,7 +78,10 @@ impl State {
     }
     pub fn support_region(&self)->Option<[[f64;2];2]>{self.needed.or_else(||self.live.as_ref().and_then(|r|r.demand()))}
     pub fn follow_published(&mut self,stream:&Streaming)->Result<()>{
-        if let Some(replacement)=stream.crowd_constructor_replacement(){
+        // A page may genuinely leave demand later in the same update. Only a
+        // still-published transfer preserves its semantic home; actual onDrop
+        // remains responsible for a retired page.
+        if let Some(replacement)=stream.crowd_constructor_replacement().filter(|r|stream.cache.replacement_published(r)){
             if let Some(cold)=&mut self.cold{cold.follow_published(&stream.cache,replacement)?;}
             if let Some(c)=&mut self.candidate{c.registry.follow_published(stream.index(),&stream.cache,replacement)?;}
             if let Some(live)=&mut self.live{live.follow_published(stream.index(),&stream.cache,replacement)?;}
@@ -210,6 +213,9 @@ impl App {
     }
     #[cfg(feature="rapier-physics")]
     pub(super) fn retire_parking_tiles(&mut self)->Result<bool>{
+        // Observe an acknowledged same-Source publication before considering
+        // any home stale, including recovery after a later stream update error.
+        if let Some(stream)=&self.streaming{self.parking.follow_published(stream)?;}
         if self.city_continuation.is_some()||self.contact_prefix.is_some(){return Ok(false);}
         let Some(keep)=self.parking_semantic_keep(None)?else{return Ok(true);};
         let Some(registry)=self.parking.live.as_mut()else{return Ok(true);};
@@ -307,7 +313,7 @@ impl App {
         let cohort = self.parking.cold.as_mut().unwrap();
         stream.set_parking_source_homes(cohort.tickets())?;
         if stream.parking_should_yield(){cohort.yield_required_world();stream.clear_parking_source_claims();self.parking.wait=Some("actual required World worker before parking");return Ok(false);}
-        if let Some(replacement) = stream.crowd_constructor_replacement() { cohort.follow_published(&stream.cache, replacement)?; }
+        if let Some(replacement) = stream.crowd_constructor_replacement().filter(|r|stream.cache.replacement_published(r)) { cohort.follow_published(&stream.cache, replacement)?; }
         if let Some(done) = cohort.waiting_publication() {
             let current = parking_posts_current(&self.street_lamps, source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?;
             cohort.retry_publication(stream.index(), &stream.cache, current)?;

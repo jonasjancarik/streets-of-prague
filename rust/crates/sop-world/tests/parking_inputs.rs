@@ -345,3 +345,39 @@ fn accepted_recipe_witness_does_not_keep_retired_world_or_retarget_replacement()
     assert!(!stamp.owns_payload(&index, replacement, prepared));
     assert!(!stamp.matches(&index, ticket, prepared));
 }
+
+#[test]
+fn actual_52_61_same_source_quality_transfer_keeps_taken_lease_and_empty_slot() -> Result<()> {
+    use sop_world::{parking_inputs::context::Home,ground_quality::Spacing,ground_work::Profile,tile_job::physics_budget::WorkerBudget};
+    use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,traffic::ParkedCar,driving::Car,vehicle::{self,FourWheelClass}};
+    struct Files(std::path::PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self,p:&str)->Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let files=Files(public.join("data/praha_now"));let index=Arc::new(MapIndex::decode(&immediate(files.read("index.json"))?)?);
+    let sources=Arc::new(immediate(sop_world::tile_sources::TileSources::fetch(&files))?);let tile=TileId(52,61);
+    let page=|spacing|->Result<sop_world::tile_job::PreparedTile>{immediate(TileBytes::fetch(&files,&index,tile))?.with_ground_work(Profile::NativeFullCityCache49).with_source_ground().with_standing_request(sop_world::standing_trees::Request::Requested).with_ground_spacing(spacing)?.build_r1(index.clone(),Some(sources.clone()),None,||false)};
+    let mut cache=Cache::new(Budget{cpu_bytes:768*1024*1024,..Default::default()})?;
+    let demand=Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false};cache.reconcile([demand])?;let old=cache.requests()[0];
+    let worker=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();let prepared=page(Spacing{fine:2.,flat:8.})?;let bytes=prepared.cpu_budget_bytes;assert!(cache.finish(old,Ok((prepared,bytes))));drop(worker);
+    let prepared=cache.resident(tile).unwrap().payload.as_ref().unwrap();let loan=cache.reserve_temporary_cpu(Home::pin_bytes(prepared)?).unwrap();let home=Home::pin(&index,old,prepared,loan.bytes())?;let mut stamp=home.stamp()?;
+    let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new_with_parked_pool(&graph,1024,2416,249)?;let pool=ids.parked_pool().unwrap();let others=(0..48).map(|_|pool.allocate().unwrap()).collect::<Vec<_>>();let mut capacity=pool.reserve_capacity(1)?;
+    let car=Car::from_profile(vehicle::profile(FourWheelClass::Estate,Some("Schade|Regia Kombi|2.0 D")).unwrap(),-4190.361480165295,2248.6325971525225,-0.6311358957965167).unwrap();
+    let mut support=Support::default();support.level=Some(0);support.height=Some(prepared.world.raw_level_height(car.x,car.y,0));
+    let mut parked=ParkedCar::from_prepared(&pool,&mut capacity,car,support,"#123456")?;parked.publish_source_loose()?;let id=parked.id();assert_eq!((id.slot(),id.generation()),(3488,1));
+    let activation=parked.prepare_activation(&graph)?;let mut taken=parked.activate(activation).ok().unwrap();taken.car.remove_source_loose();assert!(!taken.car.source_loose().is_member());let count=pool.active();let state=(taken.car.x,taken.car.y,taken.car.h,taken.car.damage);
+    drop(home);drop(loan);
+    let replacement=cache.begin_replacement(old,0).unwrap();assert!(stamp.follow_published(&index,&cache,&replacement).is_err(),"pending publication cannot retarget semantic owners");
+    let foreign=Cache::<sop_world::tile_job::PreparedTile>::new(Budget::default())?;assert!(stamp.follow_published(&index,&foreign,&replacement).is_err());
+    let worker=cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).unwrap();let next=page(Spacing{fine:4.,flat:16.})?;let bytes=next.cpu_budget_bytes;
+    let discarded=cache.prepare_replacement(&replacement,bytes,0)?.publish(next);drop(discarded);drop(worker);
+    let prepared=cache.resident(tile).unwrap().payload.as_ref().unwrap();assert!(!stamp.owns_payload(&index,replacement.next(),prepared),"old host ordering would call onDrop here");
+    assert!(stamp.follow_published(&index,&cache,&replacement)?);assert!(stamp.owns_payload(&index,replacement.next(),prepared));assert!(stamp.follow_published(&index,&cache,&replacement)?,"every semantic consumer may see the same transfer idempotently");
+    assert_eq!(pool.active(),count,"same-Source transfer must not allocate another parked cohort");assert!(pool.is_live(id));assert!(!taken.car.source_loose().is_member());assert_eq!((taken.car.x,taken.car.y,taken.car.h,taken.car.damage),state);
+    let cancelled=cache.begin_replacement(replacement.next(),0).unwrap();assert!(cache.cancel_replacement(&cancelled));assert!(stamp.follow_published(&index,&cache,&cancelled).is_err());assert!(stamp.owns_payload(&index,replacement.next(),cache.resident(tile).unwrap().payload.as_ref().unwrap()));
+    cache.reconcile([])?;assert!(cache.resident(tile).is_none());assert!(pool.is_live(id),"genuine onDrop does not own the unlinked taken lease");
+    drop((taken,others,capacity));assert_eq!(pool.active(),0);assert_eq!(cache.counts().cpu_bytes,0);
+    eprintln!("actual52_61 Source2/8→4/16 opaque same-Cache transfer:3488:g1 remains unlinked/same pose/damage; no new cohort, pending/foreign/cancel refuse, real tile drop stays distinct");Ok(())
+}

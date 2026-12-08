@@ -657,16 +657,12 @@ impl Streaming {
                 let cpu=pending.retirement_cpu.take().expect("charged replacement retirement CPU prepaid");
                 retire_after_submission(renderer,retired,cpu);
             }else{cache.publish(candidate.tile);}
-            let mut protected = false;
             for ticket in &mut self.constructor_tickets {
-                if *ticket == Some(old) {
-                    *ticket = Some(next);
-                    protected = true;
-                }
+                if *ticket == Some(old) { *ticket = Some(next); }
             }
-            if protected && self.constructor_required {
-                self.constructor_replacement = Some(pending.key.replacement.clone());
-            }
+            // Live semantic parking homes need the same actual transfer even
+            // after cold Crowd construction has released its ticket pins.
+            self.constructor_replacement = Some(pending.key.replacement.clone());
             drop(candidate._permit);
             self.navigation.queue(next);
             self.geometry_changed();
