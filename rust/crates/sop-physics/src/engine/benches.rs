@@ -243,7 +243,7 @@ pub struct Prepared<'a> {
     bank: Bank,
     new: Vec<New>,
     wanted: Vec<Arc<Bench>>,
-    retire: [bool; 32],
+    retire: [bool; NATIVE_R2_PROP_CAPACITY],
     _work: Work<'a>,
 }
 impl Prepared<'_> {
@@ -318,7 +318,7 @@ impl Scene {
     /// shapes plus the currently decoded recipe and Parry construction scratch.
     pub fn bench_preparation_bytes(&self,epoch:u64,sources:&[Source<'_>],wanted:&[Arc<Bench>],model:&PreparedBenches)->Result<usize,Error>{
         self.check_epoch(epoch)?;
-        if sources.len()>self.limits.chunks||wanted.len()>self.limits.props{return Err(Error::Limit);}
+        if sources.len()>self.limits.chunks||wanted.len()>self.bench_capacity(){return Err(Error::Limit);}
         let mut bytes=self.bench_cold_metadata_bytes();
         for (i,input) in sources.iter().enumerate(){
             if input.ticket.generation==0||sources[..i].iter().any(|s|s.ticket.tile==input.ticket.tile)||!input.receipt.owns(input.world,input.receipt.catalogue())||!self.chunks.iter().any(|c|c.ticket==input.ticket&&c.digest==input.receipt.source_digest()&&Arc::ptr_eq(&c.world,input.world)){return Err(Error::ForeignSource);}
@@ -374,12 +374,8 @@ impl Scene {
                 })
     }
     pub fn bench_capacity(&self) -> usize {
-        self.limits.props
-            - self
-                .props
-                .iter()
-                .filter(|p| !matches!(p.source, PropSource::Bench(_)))
-                .count()
+        (self.base_prop_capacity()-self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)|PropSource::Bench(_))).count()).min(self.limits.props
+            - self.props.iter().filter(|p| !matches!(p.source, PropSource::Bench(_))).count())
     }
     pub fn benches_current(&self) -> bool {
         self.chunks.iter().all(|c| {
@@ -447,6 +443,7 @@ impl Scene {
         self.validate_step_sources()?;
         if !self.actor_bank_ready()
             || sources.len() > self.limits.chunks
+            || wanted.len() > self.bench_capacity()
             || wanted.len()
                 + self
                     .props
@@ -473,7 +470,7 @@ impl Scene {
                 return Err(Error::ForeignSource);
             }
         }
-        let mut retire = [false; 32];
+        let mut retire = [false; NATIVE_R2_PROP_CAPACITY];
         for (i, p) in self.props.iter().enumerate() {
             if let Some(b) = of(p)
                 && !wanted.iter().any(|w| same(w, &b))

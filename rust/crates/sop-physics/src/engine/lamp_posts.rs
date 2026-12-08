@@ -146,7 +146,7 @@ struct New {
 pub struct Prepared<'a> {
     scene: &'a mut Scene,
     wanted: &'a [Arc<Lamp>],
-    retire: [bool; 32],
+    retire: [bool; NATIVE_R2_PROP_CAPACITY],
     new: Vec<New>,
 }
 impl Prepared<'_> {
@@ -216,12 +216,12 @@ impl Scene {
             })
     }
     pub fn lamp_post_capacity(&self) -> usize {
-        self.limits.props
+        CAPACITY.min(self.limits.props
             - self
                 .props
                 .iter()
                 .filter(|p| !matches!(p.source, PropSource::Lamp(..)))
-                .count()
+                .count())
     }
     pub fn retains_lamp_post(&self, lamp: &Lamp) -> bool {
         self.props.iter().filter_map(of).any(|p| p.same_actor(lamp))
@@ -320,7 +320,7 @@ impl Scene {
         {
             return Err(Error::Limit);
         }
-        let mut retire = [false; 32];
+        let mut retire = [false; NATIVE_R2_PROP_CAPACITY];
         for (i, p) in self.props.iter().enumerate() {
             if let Some(old) = of(p)
                 && !wanted.iter().any(|w| old.same_actor(w))

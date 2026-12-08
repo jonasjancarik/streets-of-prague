@@ -56,6 +56,10 @@ pub const R2_SHAPE_BYTES:usize=125*1024*1024;
 pub const NATIVE_R2_SHAPE_BYTES:usize=192*1024*1024;
 /// Same finite Native page-owner ceiling; item room does not grant shape bytes.
 pub const NATIVE_R2_SOURCE_CHUNKS:usize=49;
+/// Original bin/board/bench bank and the three already admitted32-post families.
+/// Aggregate storage, not a larger per-family or Shared admission cap.
+pub const BASE_PROP_CAPACITY:usize=32;
+pub const NATIVE_R2_PROP_CAPACITY:usize=BASE_PROP_CAPACITY+wire_poles::CAPACITY+lamp_posts::CAPACITY+sign_posts::CAPACITY;
 /// A finite host memory contract, independent of solver/actor/source rules.
 /// Scene::new always selects Shared; only an explicitly funded host opts in.
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
@@ -63,6 +67,7 @@ pub const NATIVE_R2_SOURCE_CHUNKS:usize=49;
 pub enum SceneMemoryProfile { Shared, NativeFullCity, NativeFullCityCache49 }
 impl SceneMemoryProfile {
     const fn chunk_limit(self)->usize{match self{Self::Shared=>64,Self::NativeFullCity=>9,Self::NativeFullCityCache49=>NATIVE_R2_SOURCE_CHUNKS}}
+    const fn prop_limit(self)->usize{match self{Self::NativeFullCityCache49=>NATIVE_R2_PROP_CAPACITY,_=>BASE_PROP_CAPACITY}}
     const fn shape_limit(self)->usize{match self{Self::Shared=>R2_SHAPE_BYTES,Self::NativeFullCity|Self::NativeFullCityCache49=>NATIVE_R2_SHAPE_BYTES}}
 }
 /// Same shared32 props and baseline R1 proxy, independent of R2 actor cuboids.
@@ -434,7 +439,7 @@ impl Scene {
         if limits.chunks == 0
             || limits.chunks > memory_profile.chunk_limit()
             || limits.props == 0
-            || limits.props > 32
+            || limits.props > memory_profile.prop_limit()
             || limits.colliders == 0
             || limits.colliders > 64
             || limits.shape_bytes == 0
@@ -710,6 +715,13 @@ impl Scene {
                     && Arc::ptr_eq(&c.world, source.world())
             })
     }
+    fn base_prop_count(&self)->usize{self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..))).count()}
+    fn base_prop_capacity(&self)->usize{BASE_PROP_CAPACITY.min(self.limits.props)}
+    /// Real allocated vectors; host prepays the Native-only delta before construction.
+    pub fn prop_record_capacity_bytes(props:usize)->Result<usize,Error>{
+        if props==0||props>NATIVE_R2_PROP_CAPACITY{return Err(Error::Limit);}
+        Ok(props*(std::mem::size_of::<Prop>()+std::mem::size_of::<Pose>()+std::mem::size_of::<Knock>()))
+    }
     pub fn add_bin(&mut self, epoch: u64, seed: bins::Seed) -> Result<(), Error> {
         self.check_epoch(epoch)?;
         if !Arc::ptr_eq(&self.map, seed.map()) {
@@ -719,7 +731,7 @@ impl Scene {
         if self.props.iter().any(|p| p.row == Some(seed.row())) {
             return Err(Error::DuplicateProp);
         }
-        if self.props.len() == self.limits.props {
+        if self.props.len() == self.limits.props || self.base_prop_count() == self.base_prop_capacity() {
             return Err(Error::Limit);
         }
         let receipt = seed.receipt();
@@ -912,7 +924,7 @@ impl Scene {
         consume: impl FnOnce(&[sop_world::native_bins::RigidPose<'_>]) -> T,
     ) -> Result<T, Error> {
         let mut bins=self.props.iter().filter(|p|p.bin().is_some());
-        if self.props.len()>32 || bins.clone().count()!=self.poses.len() {return Err(Error::Backend);}
+        if self.props.len()>self.limits.props || self.poses.len()>BASE_PROP_CAPACITY || bins.clone().count()!=self.poses.len() {return Err(Error::Backend);}
         let Some(first)=bins.next() else{return Ok(consume(&[]));};
         let first=first.bin().ok_or(Error::ForeignSource)?.pose(self.poses[0].model).map_err(|_|Error::Backend)?;
         let mut output=[first;32];

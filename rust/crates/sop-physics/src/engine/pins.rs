@@ -29,7 +29,7 @@ pub struct Pins {
 }
 impl Pins {
     pub fn new(map: Arc<MapIndex>, limit: usize, bodies: usize) -> Result<Self, Error> {
-        if limit == 0 || limit > 64 || bodies == 0 || bodies > super::actors::contact_capacity::FOOTPRINTS {
+        if limit == 0 || limit > 64 || bodies == 0 || bodies > super::NATIVE_R2_PROP_CAPACITY + 5 + super::actors::PROXY_CAPACITY {
             return Err(Error::Limit);
         }
         // Keep only the actual built city's dense membership. Countryside

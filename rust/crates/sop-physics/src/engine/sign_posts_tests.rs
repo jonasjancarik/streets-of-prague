@@ -241,3 +241,70 @@ fn actual_home_sign_same_body_knock_grid_release_and_retirement() {
         Scene::sign_post_record_capacity_bytes()
     );
 }
+
+#[test]
+#[ignore = "requires actual Praha sign/furniture Source; focused Native union qualification"]
+fn actual_praha_standing_union_preserves_base32_and_each_post_family() {
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+    let limits=Limits{props:NATIVE_R2_PROP_CAPACITY,chunks:NATIVE_R2_SOURCE_CHUNKS,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()};
+    assert_eq!(NATIVE_R2_PROP_CAPACITY,BASE_PROP_CAPACITY+wire_poles::CAPACITY+lamp_posts::CAPACITY+CAPACITY);
+    assert!(matches!(Scene::new(2,index.clone(),assets.clone(),limits),Err(Error::Limit)),"Shared32 stays unchanged");
+    assert!(matches!(Scene::new_with_memory_profile(2,index.clone(),assets.clone(),Limits{props:NATIVE_R2_PROP_CAPACITY+1,..limits},SceneMemoryProfile::NativeFullCityCache49),Err(Error::Limit)));
+    let mut scene=Scene::new_with_memory_profile(2,index.clone(),assets.clone(),limits,SceneMemoryProfile::NativeFullCityCache49).unwrap();scene.configure_r2_budget().unwrap();
+    let mut cache=Cache::new(Budget{cpu_bytes:2*1024*1024*1024,..Default::default()}).unwrap();
+    let scope=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
+    let source_credit=cache.reserve_temporary_cpu(index.retained_bytes().unwrap()+context.retained_bytes()+catalogue.retained_bytes()+assets.source_bytes()).unwrap();
+    cache.reconcile([TileId(52,59),TileId(52,61)].map(|tile|Demand{cpu_required:false,gpu_requested:true,tile,priority:0,required:true})).unwrap();
+    for ticket in cache.requests(){
+        let mut bytes=ready(TileBytes::fetch(&files,&index,ticket.tile)).unwrap().with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49);
+        ready(bytes.fetch_traffic_signs(&files,&index,&context,Default::default(),&||false)).unwrap();
+        let tile=bytes.build_r1(index.clone(),Some(context.clone()),Some(catalogue.clone()),||false).unwrap();
+        let source=tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let construction=cache.reserve_temporary_cpu(Cooked::conversion_bytes(source).unwrap()+CookLimits::for_source(source).reservation_bytes).unwrap();
+        let cooked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();
+        scene.expect(2,ticket).unwrap();scene.prepare_install(2,ticket,cooked).unwrap().publish();drop(construction);
+        let n=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,n))));
+    }
+    let home=cache.resident(TileId(52,61)).unwrap().payload.as_ref().unwrap();let bins=home.bins.as_ref().unwrap().as_ref().unwrap();
+    assert!(bins.instances().len()>=2);
+    for row in bins.instances().iter().take(2){scene.add_bin(2,bins::Seed::from_receipt(bins.clone(),row.row,&assets).unwrap()).unwrap();}
+    let resident=cache.resident(TileId(52,59)).unwrap();let ticket=resident.ticket;let tile=resident.payload.as_ref().unwrap();let receipt=tile.world.traffic_signs.get().unwrap();
+    let mut wanted=Vec::new();let mut descriptor_credit=Vec::new();
+    for group in 0..receipt.worker().groups.len(){
+        let part=sop_world::traffic_signs::post::Part::Knock(group as u32);let credit=cache.reserve_temporary_cpu(Lamp::reservation_bytes(receipt,part).unwrap()).unwrap();
+        let post=Lamp::prepare(ticket,&tile.world,receipt,tile.source_digest,part,credit.bytes()).unwrap();let root=post.root();
+        if [scene.pins.at([root[0]-1.,-root[2]-1.]),scene.pins.at([root[0]+1.,-root[2]+1.])]!=[Some(ticket.tile);2]{continue;}
+        wanted.push(post);descriptor_credit.push(credit);if wanted.len()==CAPACITY{break;}
+    }
+    assert_eq!(wanted.len(),CAPACITY,"actual52_59 complete32 sign-family envelope");
+    let sources:Vec<_>=wanted.iter().map(|descriptor|LiveSource{ticket,world:&tile.world,descriptor}).collect();
+    let scratch=cache.reserve_temporary_cpu(Scene::sign_post_construction_bytes()).unwrap();
+    let before=scene.status();
+    {let _cancel=scene.prepare_sign_posts(2,&sources,&wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap();}
+    assert_eq!(scene.status().props,2,"cancel keeps both real bins and installs nothing");
+    scene.prepare_sign_posts(2,&sources,&wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+    assert_eq!(scene.status().props,34);assert_eq!(scene.sign_post_capacity(),32);assert_eq!(scene.wire_pole_capacity(),32);assert_eq!(scene.lamp_post_capacity(),32);
+    assert_eq!(scene.base_prop_count(),2);assert_eq!(scene.status().shape_reservation_bytes,before.shape_reservation_bytes+32*2048);
+    scene.refresh_poses().unwrap();assert_eq!(scene.with_render_poses(|p|p.len()).unwrap(),2,"bin renderer sees genuine bin subset");
+    // Existing exact current authority refuses a foreign epoch and an oversized family.
+    assert!(matches!(scene.prepare_sign_posts(3,&sources,&wanted,None,Work::prepare(&cache,&scope,&scratch).unwrap()),Err(Error::Epoch)));
+    let mut excessive=wanted.clone();excessive.push(wanted[0].clone());
+    assert!(matches!(scene.prepare_sign_posts(2,&sources,&excessive,None,Work::prepare(&cache,&scope,&scratch).unwrap()),Err(Error::Limit)));assert_eq!(scene.status().props,34);
+    let body=scene.props.last().unwrap().body;let last=wanted.last().unwrap();let(c,_)=scene.backend.pose(body);
+    assert!(!scene.can_retire_sign_post(2,last,Some([c[0],-c[2]])).unwrap());
+    assert!(matches!(scene.prepare_sign_posts(2,&sources,&wanted[..31],Some([c[0],-c[2]]),Work::prepare(&cache,&scope,&scratch).unwrap()),Err(Error::Pinned(_))));
+    assert_eq!(scene.props.last().unwrap().body.body,body.body);
+    // A real sole-Scene fixed step exercises the complete >32 presolve/readback path.
+    let root=wanted[0].root();let mut car=sop_core::driving::Car::new(root[0]+8.,-root[2],0.);let mut support=sop_core::support::Support::default();support.track(&*tile.world,car.x,car.y);
+    let matrix=sop_core::presentation::car_transform(&car,&support,&*tile.world).unwrap().render_matrix_f64().to_cols_array_2d();let inputs=actors::Inputs::default();
+    scene.prepare_r2(2,&car,matrix,&inputs).unwrap();scene.run_r2(2,&mut car,Some(Default::default()),&inputs,Default::default()).unwrap();
+    scene.take_sign_post_knocks(2).unwrap();scene.take_r2_prop_impacts(2).unwrap();scene.acknowledge_r2(2).unwrap();
+    scene.prepare_sign_posts(2,&sources,&[],None,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();assert_eq!(scene.status().props,2);
+    let status=scene.status();assert!(status.owned_bytes<=R2_OWNER_RECORD_BYTES);assert!(status.shape_reservation_bytes<=NATIVE_R2_SHAPE_BYTES);
+    eprintln!("Native aggregate={} base32+pole32+lamp32+sign32, actual union34; records={} recordLimit={} sourcePropDelta={} shape={} preserved2bins/32posts/oneStep/cancel/pinnedRetirement",NATIVE_R2_PROP_CAPACITY,status.owned_bytes,R2_OWNER_RECORD_BYTES,Scene::prop_record_capacity_bytes(NATIVE_R2_PROP_CAPACITY).unwrap()-Scene::prop_record_capacity_bytes(BASE_PROP_CAPACITY).unwrap(),status.shape_reservation_bytes);
+    drop(scene);drop(scratch);drop(sources);drop(wanted);drop(descriptor_credit);drop(source_credit);drop(scope);cache.reconcile([]).unwrap();assert_eq!(cache.counts().cpu_bytes,0);
+}

@@ -81,7 +81,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + 2 * actors::contact_capacity::HOST_CAR_PAIRS * actors::contact_capacity::HOST_CONTACT_RECORD_BYTES
         + 2 * std::mem::size_of::<super::prop_impacts::Batch>()
         + super::npc_prop_impacts::drained_capacity_bytes()
-        + 32 * std::mem::size_of::<super::prop_impacts::Motion>()
+        + NATIVE_R2_PROP_CAPACITY * std::mem::size_of::<super::prop_impacts::Motion>()
         + std::mem::size_of::<Option<u64>>() // fixed original prop audio sequence guard
         + (super::ridden::CAPACITY+3)*(std::mem::size_of::<rapier3d_f64::prelude::MassProperties>()+2*std::mem::size_of::<usize>()) // actual custom collider mass boxes + one sequential sealed-transition overlap
         + rider_capacity::retained_capacity_bytes()
@@ -885,7 +885,7 @@ impl Scene {
                 collider: v.hatch.collider(),
             });
             let mut props =
-                [super::prop_impacts::Motion::default(); super::prop_impacts::PROP_CAPACITY];
+                [super::prop_impacts::Motion::default(); NATIVE_R2_PROP_CAPACITY];
             let mut bound=chassis.map(|c|super::prop_impacts::Motion::sample(&self.backend,c).map(|m|m.bound(8.))).transpose()?.unwrap_or(8.);
             if let Some(p) = peer {
                 bound = bound.max(super::prop_impacts::Motion::sample(&self.backend, p)?.bound(8.));
@@ -895,12 +895,15 @@ impl Scene {
                 bound = bound.max(props[i].bound(8.));
             }
             for p in ridden.iter().flatten(){let body=r.riders.bodies().find(|(id,_)|*id==p.vehicle.id()).ok_or(Error::ForeignSource)?.1;bound=bound.max(super::prop_impacts::Motion::sample(&self.backend,body)?.bound(8.));}
-            if let Some((car,_))=original.as_ref(){r.prop_effects.preflight(car,self.props.len()*if owned.is_some(){2}else{1},bound*2.)?;}
+            // Posts/boards have separate receipts; bins/benches consume the
+            // original32-base semantic bank, independently of standing posts.
+            let semantic_props=self.props.iter().filter(|p|matches!(p.source,PropSource::Bin(_)|PropSource::Bench(_))).count();
+            if let Some((car,_))=original.as_ref(){r.prop_effects.preflight(car,semantic_props*if owned.is_some(){2}else{1},bound*2.)?;}
             if let Some((_, c, _)) = owned.as_ref() {
                 r.prop_effects
-                    .preflight(c, self.props.len() * 2, bound * 2.)?;
+                    .preflight(c, semantic_props * 2, bound * 2.)?;
             }
-            for p in ridden.iter().flatten(){r.npc_prop_effects.preflight(&p.vehicle.car,self.props.len(),bound*2.)?;}
+            for p in ridden.iter().flatten(){r.npc_prop_effects.preflight(&p.vehicle.car,semantic_props,bound*2.)?;}
             if ridden.iter().flatten().count()>super::npc_prop_impacts::ACTORS{return Err(Error::Limit);}
             r.proxies.before(&mut self.backend, input)?;
             let before=original.as_ref().map(|(car,_)|[car.x,car.y]);
@@ -1063,7 +1066,7 @@ impl Scene {
         before: [f64; 2],
         chassis: Body,
         am: super::prop_impacts::Motion,
-        props: &[super::prop_impacts::Motion; super::prop_impacts::PROP_CAPACITY],
+        props: &[super::prop_impacts::Motion; NATIVE_R2_PROP_CAPACITY],
         velocity: Vector,
         omega: Vector,
     ) -> Result<native_car::Step, Error> {

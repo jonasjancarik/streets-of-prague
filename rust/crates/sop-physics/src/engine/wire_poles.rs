@@ -141,7 +141,7 @@ struct New {
 pub struct Prepared<'a> {
     scene: &'a mut Scene,
     wanted: &'a [Arc<Pole>],
-    retire: [bool; 32],
+    retire: [bool; NATIVE_R2_PROP_CAPACITY],
     new: Vec<New>,
 }
 impl Prepared<'_> {
@@ -263,12 +263,12 @@ impl Scene {
         self.post_body_interest(bounds, None)
     }
     pub fn wire_pole_capacity(&self) -> usize {
-        self.limits.props
+        CAPACITY.min(self.limits.props
             - self
                 .props
                 .iter()
                 .filter(|p| !matches!(p.source, PropSource::Pole(..)))
-                .count()
+                .count())
     }
     pub fn retains_wire_pole(&self, pole: &Pole) -> bool {
         self.props
@@ -380,7 +380,7 @@ impl Scene {
         {
             return Err(Error::Limit);
         }
-        let mut retire = [false; 32];
+        let mut retire = [false; NATIVE_R2_PROP_CAPACITY];
         for (i, p) in self.props.iter().enumerate() {
             if let Some(old) = of(p)
                 && !wanted.iter().any(|w| old.same_source(w))

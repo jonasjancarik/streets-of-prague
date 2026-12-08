@@ -101,7 +101,7 @@ fn of(prop: &Prop) -> Option<Arc<Board>> {
 /// No body or Source owner mutates until the adjacent publish after stair admission.
 pub(super) struct Prepared {
     wanted: [Option<Arc<Board>>; CAPACITY],
-    retire: [bool; 32],
+    retire: [bool; NATIVE_R2_PROP_CAPACITY],
 }
 impl Scene {
     pub fn actor_bank_ready(&self) -> bool {
@@ -115,7 +115,7 @@ impl Scene {
     pub fn board_status(&self) -> serde_json::Value {
         serde_json::json!({"capacity":CAPACITY,"same_prop_pool":32,"body_mass":MASS,"tough":TOUGH,"give":GIVE,"records_bytes":Self::board_record_capacity_bytes(),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":{"ticket":b.key().ticket,"wall":b.key().wall,"bay":b.ordinal(),"digest":b.key().digest},"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
     }
-    pub fn remaining_board_capacity(&self)->usize{self.limits.props-self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count()}
+    pub fn remaining_board_capacity(&self)->usize{CAPACITY.min(self.base_prop_capacity()-self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)|PropSource::Board(_))).count()).min(self.limits.props-self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count())}
     pub fn board_count(&self) -> usize {
         self.props.iter().filter(|p|matches!(p.source,PropSource::Board(_))).count()
     }
@@ -213,7 +213,7 @@ impl Scene {
         if !self.actor_bank_ready() {
             return Err(Error::ForeignSource);
         }
-        if wanted.len() > CAPACITY
+        if wanted.len() > self.remaining_board_capacity()
             || wanted.len() + self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count()
                 > self.limits.props
         {
@@ -260,7 +260,7 @@ impl Scene {
                 }
             }
         }
-        let mut retire = [false; 32];
+        let mut retire = [false; NATIVE_R2_PROP_CAPACITY];
         for (i, p) in self.props.iter().enumerate() {
             if !matches!(p.source,PropSource::Board(_)) {
                 continue;
