@@ -10,6 +10,7 @@ pub struct Prepared {
     pub asphalt: crate::native_asphalt::assets::Prepared,
     pub pavement: crate::pavement_assets::Prepared,
     pub setts: crate::native_setts::assets::Prepared,
+    pub passages: crate::native_passages::assets::Prepared,
 }
 pub const META_CPU_BYTES: usize = 4 * 1024 * 1024;
 pub const GPU_PREPARATION_CPU_BYTES: usize = 32 * 1024 * 1024;
@@ -71,6 +72,12 @@ impl Prepared {
         let setts = crate::native_setts::assets::Prepared::decode(
             &assets.read("street-setts.webp").await?,
         )?;
+        // Last: both authenticated atlases fit below the earlier facade decode
+        // peak, with every preceding family's pixels still retained and paid.
+        let passages = crate::native_passages::assets::Prepared::decode(
+            &assets.read("passage-finishes.webp").await?,
+            &assets.read("shop-displays.webp").await?,
+        )?;
         Ok(Self {
             sky,
             plaster,
@@ -79,6 +86,7 @@ impl Prepared {
             asphalt,
             pavement,
             setts,
+            passages,
         })
     }
     pub fn retained_bytes(&self) -> usize {
@@ -96,6 +104,7 @@ impl Prepared {
             - std::mem::size_of_val(&self.pavement)
             + self.setts.retained_bytes()
             - std::mem::size_of_val(&self.setts)
+            + self.passages.retained_bytes()
     }
     /// Actual canonical atlas/reader invoice plus preceding retained pixels;
     /// the historical256MiB atlas and384MiB worker categories stay unchanged.
@@ -125,6 +134,7 @@ impl Prepared {
             + crate::shelter_chips::BUFFER_BYTES
             + TUNNEL_GPU_BYTES
             + CANOPY_GPU_BYTES
+            + crate::native_passages::assets::GPU_BYTES
             + crate::source_mirror::GROUND_RETAINED_BYTES
     }
     pub fn upload_overlap_bound() -> u64 {

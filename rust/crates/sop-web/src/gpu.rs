@@ -140,6 +140,7 @@ impl BrowserGpu {
         self.renderer.prepare_native_asphalt(&pixels.asphalt,1).await?;
         self.renderer.prepare_native_pavement(&pixels.pavement,1).await?;
         self.renderer.prepare_native_setts(&pixels.setts,1).await?;
+        self.renderer.prepare_native_passages(&pixels.passages,1).await?;
         let [wall,soffit]=mvp.tunnel_finishes.as_ref().context("Source tunnel inputs absent")?;
         self.renderer.prepare_tunnel_finishes(wall,soffit).await?;
         self.renderer.prepare_canopy().await?;
@@ -212,7 +213,7 @@ impl BrowserGpu {
         let mut packet=sop_render::source_host::facade_frame(sky,camera,target.extent(),input.weather.wet as f32)?
             .with_native_roof_snow(input.weather.snow)?
             .with_native_asphalt(sop_render::native_asphalt::Input::from_source(input.weather.wet,input.weather.cover,input.weather.cleared,input.weather.rain,input.clock,input.street)?.with_visual_time(input.phase)?)?
-            .with_native_pavement()?.with_native_setts()?;
+            .with_native_pavement()?.with_native_setts()?.with_native_passages()?;
         if let Some(precipitation)=precipitation{packet=packet.with_precipitation(precipitation)?;}
         packet=packet.with_metro_ride(metro).with_screen_fade(fade)?.with_post(post,post_scene,camera,target.extent())?;
         let format=match self.config.format.remove_srgb_suffix(){wgpu::TextureFormat::Rgba8Unorm=>sop_render::source_scene::OutputFormat::Rgba8Unorm,wgpu::TextureFormat::Bgra8Unorm=>sop_render::source_scene::OutputFormat::Bgra8Unorm,_=>bail!("Source output format")};
