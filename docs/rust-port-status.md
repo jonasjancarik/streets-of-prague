@@ -1,5 +1,25 @@
 # Rust engine port: remaining-stage ledger
 
+## Separate cold preparation from warmed measurements — 9 December
+
+R234's queued/loading GPU-requested tiles and rising ticket/stale counters show
+ongoing preparation during its nominal warm/neutral phases. The existing short
+observer now attempts ordinary Status-only load settling before warm-up, within
+the remaining deadline of the preceding 120-second readiness call. It advances
+no simulation and retains the original scenario deadline. It requires current
+payloads, idle preparation lanes, requested GPU promotions complete and stable
+content/work hashes across an actual redraw. CPU-only Collision rows remain
+valid; Coarse/Fine counts need not equal all wanted support tiles.
+
+Cold Status command counts, requested/actual sleeps, wall time and final live
+roster are recorded separately from all measured fixed-step phases. If the
+profile cannot settle, the receipt fails explicitly with no matched throughput
+claim. Convergence under the actual profile is unproven until the combined
+native run. The fixed stepper also separates actual readiness sleep wall time
+from its existing requested-delay total; old totals remain requested delays.
+Thirty-one CPU-only census/comparison/idle-counter checks and existing observer
+self-tests pass. Idle-counter fixtures alone are not product-health evidence.
+
 ## Scripted intermediate producer failures retained — 9 December
 
 `e6eebce30` adds a fixed1024-byte UTF-8 first-fault witness for scripted runs.
@@ -22,6 +42,14 @@ with warnings denied in22.485s. These are witness/declaration checks, not actual
 State ownership, runtime or throughput qualification. Receipts:
 `.codex-attachments/scripted-producer-fault-r235/result.json` and
 `.codex-attachments/r235-fault-dev-playable-batch/result.json`.
+
+Follow-up `85a2c39e8` borrows that same caller-owned witness into Streaming
+immediately after R1 publication and before same-update demand reconciliation.
+A newly published failed packet can therefore remain observable even if that
+update evicts it. Independent read-only review approves the precise hook;
+native feature Clippy passes in 22.368s. No extra retained Streaming owner,
+diagnostic JSON or live-game behavior was added. Receipt:
+`.codex-attachments/r235-publication-dev-playable-batch/result.json`.
 
 ## Water packet repair integrated, R235 preparation — 8 December
 
