@@ -24,8 +24,15 @@ const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const savePath=(profile,slot)=>join(profile,`kv-${Buffer.from(`save:${slot}`).toString('hex')}.json`);
 function read(p,max){const s=statSync(p);assert(s.isFile()&&s.size<=max,`bounded input missing/too large: ${p}`);return readFileSync(p);}
 function json(p,value){const raw=JSON.stringify(value,null,2);assert(Buffer.byteLength(raw)<=16*1024*1024,'evidence bound');writeFileSync(p,raw);}
+export function stepBudgetArguments(argv){
+  const options=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(options.length<=1,'one explicit scripted batch budget');
+  if(!options.length)return[];const value=Number(options[0].split('=')[1]);
+  assert(Number.isInteger(value)&&value>=25&&value<=250,'scripted batch budget25..250ms');
+  return['--test-step-budget-ms',String(value)];
+}
 export async function main(argv){
-  assert(argv.every(a=>a==='--rapier-r2'||a==='--swan-only'||/^--(?:binary|data|near-traffic-cache|boat-model-cache|ferry-model-cache|seed-profile|seed-slot)=.+$/.test(a)),'unsupported boat passenger option; this is silent fixed1/60 correctness');
+  assert(argv.every(a=>a==='--rapier-r2'||a==='--swan-only'||/^--(?:binary|data|near-traffic-cache|boat-model-cache|ferry-model-cache|seed-profile|seed-slot|test-step-budget-ms)=.+$/.test(a)),'unsupported boat passenger option; this is silent fixed1/60 correctness');
+  const budgetArguments=stepBudgetArguments(argv);
   const rapierR2=argv.includes('--rapier-r2'),rapierR1=rapierR2,swanOnly=argv.includes('--swan-only');
   const option=k=>argv.find(a=>a.startsWith(`--${k}=`))?.slice(k.length+3);
   assert(option('near-traffic-cache'),'--near-traffic-cache=FILE required');
@@ -63,7 +70,7 @@ export async function main(argv){
   }throw Error(`owned readiness timeout: ${label}`);}
   async function start(slot,label){bound();assert(!child);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);
     const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise((r,j)=>server.close(e=>e?j(e):r()));
-    const args=[...(rapierR1?['--rapier-r1']:[]),...(rapierR2?['--rapier-r2']:[]),'--stream','--traffic','--crowd','--cycles','--police','--boats','--ferries','--ferry-model-cache',ferryCache,'--boat-model-cache',modelCache,'--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5','--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
+    const args=[...(rapierR1?['--rapier-r1']:[]),...(rapierR2?['--rapier-r2']:[]),'--stream','--traffic','--crowd','--cycles','--police','--boats','--ferries','--ferry-model-cache',ferryCache,'--boat-model-cache',modelCache,'--near-traffic-cache',near,'--source-atmosphere','--scripted','--mute','--test-render-hz','5',...budgetArguments,'--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640'];
     const process=spawn(binary,args,{cwd:root,windowsHide:true,env:{...globalThis.process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,wgpu_core=warn,wgpu_hal=warn'}}),a=child={process,args,port,number:runs.length,exited:false,confirmed:false,log:''};runs.push(a);
     a.done=new Promise(r=>{process.once('error',e=>{a.exited=true;r({error:String(e)});});process.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
     for(const stream of [process.stdout,process.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;process.kill();}else a.log+=b;});a.timer=setTimeout(()=>{a.timeout=true;process.kill();},480000);
