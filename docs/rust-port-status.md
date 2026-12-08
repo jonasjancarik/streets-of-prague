@@ -1,5 +1,50 @@
 # Rust engine port: remaining-stage ledger
 
+## R214 combined native candidate and remaining live blocker, 8 December
+
+Integrated complete collider funding10d313: exact same-Cache credit follows the
+candidate through PreparedInstall to the Scene's last owner, then contracts only
+after real collider retirement. Cold/reset and future configured R2 primitives
+retain their paid ownership. Shared profiles and the inclusive2GiB Native bound
+remain unchanged. Real twelve-tile ownership/refusal/cancel/overlap/retirement
+case passes7.46s; Native strict25.798s, no-Physics33.028s, three actual projection
+checks and current packet/validator checks pass. Earlier setup failures remain.
+
+One Native-only correctness build passes177.473s, frozen117fdebc/source10d313.
+No Wasm production/package or browser runtime was run. Free disk31.16GiB after
+the affected checks; hard25GiB guard retained. Timing receipts are under
+`.codex-attachments/r214a-playable-batch`; timing-correction.json explicitly
+discards the approximate worker-return timestamp instead of deriving a duration.
+
+The actual district run publishes all twelve required tiles at step5887 with
+shape209,848,184B and exact8,521,592B supplementary credit: the prior shape install
+failure is crossed. The716.130s run then times out on lamp_posts_wait alone.
+World jobs and GPU outstanding are zero, required packets current, no error;
+shape reservation equals its limit. ground_cold owns the complete remaining
+post/body admission and readiness repair. Full district/bridge/tunnel acceptance
+is still open. Receipt: scenario-native-attempt-2.json and actual
+`docs/evidence/rust-rapier-r2-smoke/1796731223709-32520/last.json`.
+
+Combined posed weather reaches actual held-umbrella rain views and paused GPU
+recovery. Snow reaches1, rain0 and current chimney2250 puffs, but the observer
+chases a rendered timestamp by continuing simulation;289.854s attempt1 fails
+its original simulation bound. A script-only correction now separates weather
+convergence from current frame readiness, preserving exact capture checks and
+the original limits. Images also expose visible facade striping. The presentation
+owner finds and corrects Source's missing nonnegative posed-light clamp in both
+native receiver copies; shader checks pass, production merge/device review pending.
+No full snow/posed appearance pass is claimed. Failed result and images remain at
+`docs/evidence/rust-lamp-posts/1796730875207-20792`.
+
+The Swan observer now admits only unique authored obstacles beside its actual
+route; all surface/collision/deadline guards remain. Both it and the focused
+original-Hatch departure use existing250ms fixed-step controls. The latter follows
+its swept two-arc preview, correcting an observer/control mismatch without changing
+parking or physics. Live Swan/departure remain pending; accepted lifecycles are reused.
+The full product's canonical18-family inputs exist; ground_cold also owns minimal
+ordinary Start/Continue/New wiring using the existing launcher and screen checker.
+Browser work stays preserved and deferred until full native completion.
+
 ## R213 native district result and R214 priorities, 8 December
 
 Native query closure is crossed in the real district run. Attempt 2 ends after
