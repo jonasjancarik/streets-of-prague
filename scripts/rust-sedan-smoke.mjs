@@ -20,7 +20,7 @@ import {assertPersisted as assertFarePersisted,assertSaved as assertFareSaved} f
 import {sourceRestoreData} from './rust-ferry-check.mjs';
 import {ordinaryCollector,sourceRoadProfile,roadState} from './rust-rapier-r2-sedans.mjs';
 import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
-import {districtPlan,observeDistrict,selfTest as districtSelfTest} from './rust-district-route-check.mjs';
+import {districtPlan,observeDistrict,converged as districtSourcesReady,selfTest as districtSelfTest} from './rust-district-route-check.mjs';
 import {storeTracePhysics,readCaptureStatus} from './rust-rapier-praha-smoke.mjs';
 import {acceptedRenderSamples} from './rust-first-person-check.mjs';
 export {acceptedRenderSamples} from './rust-first-person-check.mjs';
@@ -443,7 +443,7 @@ async function main(){
   // Optional distant tiles can remain budget-refused on the full Prague map.
   // Required support, ownership and the actual R2 readiness are checked here
   // and by valid(); waiting for every wanted tile would prevent the first tick.
-  async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});if(r2Check)assert(!s.physics?.error&&!s.physics?.scene?.fault,'actual physics preparation failed');if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&(!r2Check||s.physics?.ready)&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy&&(!taxiMissionCheck||s.taxi_mission?.available===true)){valid(s,false);validateSeated(s,vehicle,sourceName);mark(label,s);return s;}await sleep(30);}throw Error(`owned readiness timeout: ${label}`);}
+  async function ready(label,{requiredSource=false}={}){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});if(r2Check)assert(!s.physics?.error&&!s.physics?.scene?.fault,'actual physics preparation failed');if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&(!r2Check||s.physics?.ready)&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy&&(!taxiMissionCheck||s.taxi_mission?.available===true)&&(!requiredSource||districtSourcesReady(s))){valid(s,false);validateSeated(s,vehicle,sourceName);mark(label,s);return s;}await sleep(30);}throw Error(`owned readiness timeout: ${label}`);}
   async function startChild(slot,label){
     ownedR2Identity=null;
     if(startupCheck){const d=validator.upgrade(JSON.parse(read(savePath(profile,slot),1024*1024)));assert(d&&d.car,'actual Source occupied save required');await startupForSaved(d,label);}
@@ -548,7 +548,7 @@ async function main(){
     let s=await startChild('hand:1','source-quick-cold-seat');assert(!s.game.boarding.play,'cold source resume was wrongly timed');assert.equal(s.progress.clock,derived.clock);assert.equal(s.player_vehicle.restored_radio?.station,3,'actual restored logical radio field absent');assert(Math.hypot(s.game.car.x-initial[0],s.game.car.y-initial[1])<.003);const id=key(s.player_vehicle.id),parked=structuredClone(s.player_vehicle.parked.car);if(plateGeometry){registrationExpected=s.player_vehicle.presentation.registration;assert(Number.isInteger(registrationExpected)&&registrationExpected>=100000&&registrationExpected<=999999,'actual registration identity unavailable');}
     if(constructorChoice){const selected=validator.upgrade(JSON.parse(read(savePath(profile,'auto'),1024*1024)));assert(selected&&selected.car.variant===null,'selected-load auto must retain the original Source constructor request');mark('source-constructor-actual-choice-original-auto',s);}
     if(departureCheck){
-     try{districtReceipt=await observeDistrict({call,step,shot,mark,valid,recordRoute,plan:district,departureOnly:true});}catch(error){districtReceipt=error.district??null;throw error;}
+     try{districtReceipt=await observeDistrict({call,step,shot,mark,valid,recordRoute,plan:district,departureOnly:true,readySource:()=>ready('original-departure-support-ready',{requiredSource:true})});}catch(error){districtReceipt=error.district??null;throw error;}
      await shot('original-departure-third','third');await shot('original-departure-top','overhead');await retire();passed=true;
     }else{
     await shot('cold-third','third');await shot('cold-eye','eye');if(cockpitCheck)await shot('dashboard-eye','eye',{aim:{yaw:0,pitch:-.45}});await shot('cold-top','overhead');await call({op:'view',view:'third'});

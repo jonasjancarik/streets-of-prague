@@ -52,7 +52,7 @@ function cacheBill(s){
  assert(c.wanted<=49&&c.pending_jobs<=2&&p.chunks<=p.chunk_limit&&p.shape_reservation_bytes<=p.shape_limit_bytes&&!p.fault,'unbounded or faulted actual Scene');
  return{cpu:c.cpu_bytes,gpu:c.gpu_bytes,external_gpu:c.external_gpu_bytes,cpu_limit:a.limit_bytes,gpu_limit:a.gpu_limit_bytes,source_gpu_profile:profile.tag,source_gpu_limit:profile.bytes,wanted:c.wanted,pending_jobs:c.pending_jobs,required_missing:c.required_missing,chunks:p.chunks,shapes:p.shape_reservation_bytes,shape_limit:p.shape_limit_bytes};
 }
-function converged(s){const r=s.physics.io.cpu_admission.required_render_gpu;return s.streaming.required_missing===0&&s.physics.ready&&s.physics.r2_ready&&!s.physics.held_source_prefix&&r?.ready===true&&r.current_packets_ready===true&&!r.scene_cpu_pending&&!r.unknown_packets;}
+export function converged(s){const r=s.physics.io.cpu_admission.required_render_gpu;return s.streaming.required_missing===0&&s.physics.ready&&s.physics.r2_ready&&!s.physics.held_source_prefix&&r?.ready===true&&r.current_packets_ready===true&&!r.scene_cpu_pending&&!r.unknown_packets;}
 function nearestSegment(s,way,segment){
  const p=point(s);let best={segment,d:Infinity};
  for(let i=segment;i<Math.min(way.points.length,segment+32);i++){if(way.levels[i-1]!==s.game.car_support.level)continue;const a=way.points[i-1],b=way.points[i],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy)));const d=Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);if(d<best.d)best={segment:i,d};}
@@ -184,10 +184,13 @@ export async function districtMapAdmission(s,{call,guard,focusWindow,sleep=ms=>n
  }
  throw refused('real OS focus/map admission did not arrive within bounded setup');
 }
-export async function prepareDepartureBody({call,step,valid},initial=null){
- let s=initial??await call({op:'status'});valid(s);
+export async function prepareDepartureBody({call,step,valid,readySource},initial=null){
+ let s=initial??await call({op:'status'});
  const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,money=s.progress.money;
  assert(s.physics.r2_requested,'original departure requires actual requested R2');
+ // A fresh footprint can still be publishing after the original cold ready
+ // reply. Reuse the carrier's Source/GPU wait before full movement validation.
+ if(readySource)s=await readySource();
  for(let steps=0;;steps++){
   valid(s);assert(s.game.driving&&!s.game.paused&&!s.game.boarding.play&&same(s.player_vehicle.id,id)&&s.physics.epoch===epoch,'cold departure lost its actual seated Source owner');
   assert.equal(s.progress.money,money,'unrequested cold departure money mutation');
@@ -201,9 +204,9 @@ export async function prepareDepartureBody({call,step,valid},initial=null){
   s=await step({handbrake:true},1);
  }
 }
-export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure,focusWindow,departureOnly=false}){
- let s=await call({op:'status'});valid(s);const preparation=departureOnly?await prepareDepartureBody({call,step,valid},s):null;
- if(preparation)s=preparation.state;
+export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure,focusWindow,departureOnly=false,readySource}){
+ let s=await call({op:'status'});const preparation=departureOnly?await prepareDepartureBody({call,step,valid,readySource},s):null;
+ if(preparation)s=preparation.state;else valid(s);
  const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
  const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],egress:null,checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],map_admissions:[],correctness_only:true,performance_qualified:false};
  if(preparation)receipt.cold_preparation_steps=preparation.steps;
