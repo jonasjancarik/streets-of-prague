@@ -13,6 +13,26 @@ visible coverage and ownership cause are under investigation. Therefore the
 R234 timings describe the recorded workload, not full-world health or product
 acceptance. No compact Step path may silently omit these diagnostics; preserve
 the full snapshots and existing receipts until their meaning is established.
+The identical affected rows persist across warm, neutral and walking in both
+R234 runs: water tiles are not ready/uploaded and lack their pair, the affected
+tram layer has no prepared parts, and rail projection rows are not ready or
+uploaded. Global material-ready flags do not certify these tile packets. This
+is missing prepared content, so even the exact neutral timing is not a
+full-content performance qualification. Visual impact and fallback appearance
+are not yet established; do not infer them without reviewing actual views.
+Water and static-tram/rail investigation now have separate native owners and
+Cargo slots; main retains integration and device ownership. Water's exact pair
+exceeds the existing 1MiB output envelope on `53_61` and `53_59`; the `50_61`
+top-level message needs its underlying error chain. The static-tram producer
+refuses a remaining packet and rail shade preparation reports uncovered areas;
+no quota waiver or blanket numerical tolerance is authorized.
+
+The status owner stopped its early-return projection because it would omit
+these real late-built errors. Its five-file uncommitted prototype remains in
+`.claude/worktrees/rust-script-status` on `codex/rust-script-status`; it is
+unsafe as written and must not be merged or deleted. JS syntax/diff and a CPU
+validator probe passed, but the native test compile was stopped and is not a
+pass. Offline Node gzip probing alone is not a server or throughput result.
 
 ## Native motion-blur evidence review, 8 December
 
