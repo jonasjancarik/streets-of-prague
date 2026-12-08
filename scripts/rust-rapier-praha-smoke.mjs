@@ -19,7 +19,7 @@ import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {westernPlan,observeWestern,westernWalkingAllowance} from './rust-rapier-underpass-check.mjs';
 import {selfTest as treeWalkTest} from './rust-rapier-underpass-tree-walk.mjs';
 import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
-import {checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation,selfTestManualQualityPublication} from './rust-first-person-check.mjs';
+import {acceptedRenderSamples,checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation,selfTestManualQualityPublication} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false){
@@ -74,6 +74,12 @@ const evidenceInputLimit=p=>p==='rust/tests/fixtures/vehicles.json'?8*1024*1024:
 // Asset/source inputs retain their separate, smaller authenticated read limits.
 export const STATUS_JSON_LIMIT=16*1024*1024;
 export function readCaptureStatus(p){return JSON.parse(read(p,STATUS_JSON_LIMIT));}
+// The capture owns its accepted HDR/AA/target receipt, including Source0 ->1.
+export function validateCaptureSamples(s){
+  assert.equal(s.capture_samples,acceptedRenderSamples(s));
+  assert(s.capture_draw,'actual Source capture draw report missing');
+  return s.capture_samples;
+}
 // Rare observation marks retain the COMPLETE physics record in immutable files,
 // rather than duplicating growing rosters up to64times inside last.json.
 export function storeTracePhysics(out,index,physics){
@@ -193,7 +199,7 @@ export async function main(argv,scenario=null){
   const facadeProof=facade?authenticateInitialFacadeCache({directory:facade,data,indexRaw,point:initial}):null;
   const binary=resolve(root,option('binary')??'rust/target/release/sop-native.exe'),binaryHash=hash(read(binary,512*1024*1024));
   const inputs=Object.fromEntries(['index.json','street-furniture.json','lamps.bin.gz','tiles/52_61.json','tiles/52_61.height.bin.gz','tiles/52_61.tin.bin.gz','tiles/52_61.levels.bin.gz','tiles/52_61.ipr.bin.gz',...(source.western?['tiles/51_61.json','tiles/51_61.height.bin.gz','tiles/51_61.tin.bin.gz','tiles/51_61.levels.bin.gz','tiles/51_61.ipr.bin.gz']:[])].map(p=>{const b=read(join(data,p),2*1024*1024);return[p,{bytes:b.length,sha256:hash(b)}];}));
-  const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-physics/src/engine/mod.rs','rust/crates/sop-physics/src/engine/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-physics/src/engine/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),evidenceInputLimit(p)))]));
+  const sourceHashes=Object.fromEntries(['rust/Cargo.lock','rust/crates/sop-native/src/main.rs','rust/crates/sop-native/src/native_physics/mod.rs','rust/crates/sop-physics/src/engine/mod.rs','rust/crates/sop-physics/src/engine/backend.rs','rust/crates/sop-native/src/native_physics_main/enabled.rs','rust/crates/sop-native/src/native_physics_main/map_scope.rs','rust/crates/sop-native/src/native_physics_host.rs','rust/crates/sop-native/src/streaming.rs','rust/crates/sop-world/src/native_bins.rs','rust/crates/sop-world/src/tin.rs','rust/crates/sop-world/src/tin/capture.rs','rust/crates/sop-world/src/tin/delaunay.rs','rust/crates/sop-world/src/bounded/tunnels.rs','rust/crates/sop-world/src/tunnel_interior.rs','rust/crates/sop-world/src/tunnel_earth.rs','rust/crates/sop-physics/src/engine/cook.rs','rust/crates/sop-world/src/tile_job.rs','src/looseFurniture.ts','src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-rapier-praha-smoke.mjs','scripts/rust-rapier-r1-check.mjs','scripts/rust-rapier-underpass-check.mjs','scripts/rust-courier-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-driving-controls.mjs','scripts/rust-fixed-steps.mjs','scripts/game-lock.mjs','public/data/ujezd_now/index.json',...(scenario?.source_paths??[])].map(p=>[p,hash(read(join(root,p),evidenceInputLimit(p)))]));
   if(briefOwnedDrive)for(const p of ['rust/crates/sop-native/src/native_scripted_wait.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   const out=join(root,scenario?'docs/evidence/rust-rapier-r2-smoke':'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
   const graphicsInputProof=writeGraphicsInput(profile,fixedGraphics);
@@ -265,7 +271,7 @@ export async function main(argv,scenario=null){
     if(scenario?.weatherCheck){const s=await call({op:'status'});weatherKind=s.weather_fx.kind;if(view!=='overhead'&&!s.game.paused){await call({op:'pause',value:true});resume=true;}}
     try{for(let attempt=0;attempt<4;attempt++){
       if(weatherKind!==null&&view!=='overhead')await waitWeather({call},weatherKind);
-      const status=await call({op:'capture',path:join(out,label+'.png')}),draw=readCaptureStatus(join(out,label+'.json'));assert.deepEqual(draw.game,status.game);assert(draw.capture_samples===4&&draw.capture_draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});
+      const status=await call({op:'capture',path:join(out,label+'.png')}),draw=readCaptureStatus(join(out,label+'.json'));assert.deepEqual(draw.game,status.game);validateCaptureSamples(draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);const captured=valid({...status,...draw});
       if(scenario?.profile==='r2'&&!captured.physics.ready){
         assert(attempt<3&&preparingCaptures.length<32,'actual capture physics readiness did not converge');
         const name=label+'-physics-preparing-'+attempt;

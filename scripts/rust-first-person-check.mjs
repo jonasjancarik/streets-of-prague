@@ -5,6 +5,33 @@ import {existsSync,readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {pointer} from './rust-ui-pointer-check.mjs';
 
+const SOURCE_QUALITY=manualQualitySourceRows(readFileSync(new URL('../src/graphics.ts',import.meta.url),'utf8'));
+// Auto can genuinely publish Source Medium/Low (samples0). Authenticate the
+// accepted intent and CURRENT paid GPU targets, not a hard-coded startup4.
+export function acceptedRenderSamples(s){
+  const g=s.settings?.graphics,i=g?.source_inputs,a=g?.antialiasing,l=s.shared_lighting,r=g?.resolution;
+  assert(i&&a&&l?.active&&l.ready&&!g.source_input_error,'accepted Source lighting/AA intent unavailable');
+  assert(i.samples===0||i.samples===4,'unrecognized Source AA intent');
+  assert.equal(a.source_samples,i.samples,'AA intent differs from accepted Source inputs');
+  const samples=i.samples===0?1:4;
+  assert.equal(a.physical_samples,samples,'current AA owner differs from accepted Source intent');
+  assert.equal(l.hdr_samples,samples,'current HDR differs from accepted Source AA');
+  const choice=g.view?.choice;assert(['auto','custom',...Object.keys(SOURCE_QUALITY)].includes(choice),'actual selected Source quality unavailable');
+  if(choice==='auto'){
+    assert(g.automatic?.enabled&&g.automatic.accepted===i.tier&&g.view.auto_tier===i.tier,'Auto has another accepted Source tier');
+    assert.equal(i.samples,SOURCE_QUALITY[i.tier]?.samples,'Auto AA differs from canonical Source tier');
+  }else if(choice!=='custom'){
+    assert.equal(i.tier,choice);assert.equal(i.samples,SOURCE_QUALITY[choice].samples,'manual AA differs from canonical Source tier');
+  }
+  assert(r?.viewport_matches_window&&r.render_extent?.length===2&&r.render_extent.every(v=>Number.isSafeInteger(v)&&v>0),'current paid render extent unavailable');
+  assert.deepEqual(l.hdr_extent,r.render_extent,'HDR extent belongs to another current target');
+  assert(Number.isSafeInteger(r.target_owned_gpu_bytes)&&r.target_owned_gpu_bytes>0&&r.current_credit?.[0]>0&&r.current_credit[1]===r.target_owned_gpu_bytes,'actual current target credit mismatch');
+  assert(Number.isSafeInteger(l.hdr_target_bytes)&&l.hdr_target_bytes>0&&l.hdr_target_bytes<=r.target_owned_gpu_bytes,'current HDR target is not covered by its owner');
+  if(l.stone_samples!==undefined)assert.equal(l.stone_samples,samples,'current stone pipeline AA mismatch');
+  if(l.post?.renderer?.samples!==undefined)assert.equal(l.post.renderer.samples,samples,'current post pipeline AA mismatch');
+  return samples;
+}
+
 const key = 'firstPersonOptions';
 const keyFile = (profile,name) => join(profile, `kv-${Buffer.from(name).toString('hex')}.json`);
 const file = profile => keyFile(profile,key);
