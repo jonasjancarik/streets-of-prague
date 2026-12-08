@@ -383,3 +383,21 @@ fn layout_is_bounded_and_draws_only_resident_pictures() {
     p.layout(&moved, (36, 22), 1920, 1080, &mut out);
     assert!(!out.iter().any(|q| q.fill == Fill::Large));
 }
+
+#[test]
+fn captured_960_picker_compact_source_rows_draw_all_heads_and_keep_pointer_identity(){
+    use sop_app::persistence::preferences::Lang;
+    let mut p=Portraits::<()>::default();p.set_prepared(Ok(()));let open=picker(Some(8));resident(&mut p,&open);
+    for lang in [Lang::En,Lang::Cs]{
+        let mut rows: [String;6]=std::array::from_fn(|_|String::with_capacity(36*4));open.write_poster_rows(lang,&mut rows,36);
+        assert!(!rows[0].is_empty()&&!rows[1].is_empty()&&!rows[3].is_empty()&&!rows[5].is_empty());
+        let columns=rows.iter().map(|r|r.chars().count()).max().unwrap();let mut quads=Vec::new();p.layout(&open,(columns,rows.len()),960,640,&mut quads);
+        assert!(p.status(Some(&open))["tile"].as_f64().unwrap()>=40.);
+        assert_eq!(quads.iter().filter(|q|matches!(q.fill,Fill::Head(_))).count(),14);assert_eq!(quads.iter().filter(|q|q.fill==Fill::Large).count(),1);assert!(quads.len()<=pictures::MAX_QUADS);
+        let mut packed=Vec::new();pictures::pack(&quads,960,640,&mut packed).unwrap();
+        let text_bottom=10.+(rows.len()as f32*10.+3.)*2.;
+        for q in quads.iter().filter(|q|matches!(q.fill,Fill::Head(_))){assert!(q.rect[1]>=text_bottom&&q.rect[0]>=0.&&q.rect[2]<=960.&&q.rect[3]<=640.);}
+        p.pointer_presented(false);assert_eq!(p.pointer_tile(20.,20.),None);p.pointer_presented(true);
+        for (i,rect) in p.pointer_rects().into_iter().enumerate(){let [x0,y0,x1,y1]=rect.unwrap();assert_eq!(p.pointer_tile(f64::from((x0+x1)/2.),f64::from((y0+y1)/2.)),Some(i));}
+    }
+}

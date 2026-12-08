@@ -626,3 +626,16 @@ fn random_start_filters_to_the_map_and_draws_like_math_random() {
     assert_eq!(none.start, None);
     assert_eq!([none.lon, none.lat], [15.1, 49.1]);
 }
+
+#[test]
+fn portrait_rows_keep_the_picker_grid_caption_cache_and_exact_pointer_actions(){
+    let mut s=open(found(),ALL);select(&mut s,Item::Character);s.input(Key::Activate,TODAY);
+    assert_eq!(s.portrait_rows(true).len(),6);assert_eq!(s.portrait_rows(true).len(),6,"cached frame must not restore the full22-row roster");
+    assert_eq!(s.pointer_item(3),Some(character::COUNT+1));assert_eq!(s.pointer_item(4),None);assert_eq!(s.pointer_footer(5),Some("ESC CLOSE"));
+    assert_eq!(s.items(true).picker.unwrap().tiles.len(),15);
+    assert!(s.pointer_focus(9));assert_eq!(s.portrait_rows(true)[1],character::look(Lang::En,8));
+    assert!(s.pointer_focus(character::COUNT+1));assert!(s.portrait_rows(true)[3].starts_with(" - "));
+    assert!(s.rows(true).len()>6,"original accessible full text roster remains available");assert_eq!(s.pointer_item(3),Some(0));
+    assert_eq!(s.portrait_rows(true).len(),6);assert_eq!(s.pointer_item(3),Some(character::COUNT+1));
+    s.input(Key::Back,TODAY);assert!(!s.picker_open());assert!(s.portrait_rows(true).len()>6);
+}

@@ -8467,7 +8467,7 @@ impl App {
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.start.screen.is_open() {
             let ready = self.mvp.is_some() && self.started.is_some();
-            let rows = self.start.screen.rows(ready);
+            let rows = self.start.screen.portrait_rows(ready);
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
         } else if self.controls_help.is_open() {

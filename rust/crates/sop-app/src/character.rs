@@ -205,6 +205,19 @@ impl Picker {
         push(&mut lines[n - 3], t("UP DOWN SELECT - ENTER CHOOSE"), width);
         push(&mut lines[n - 2], t("ESC CLOSE"), width);
     }
+    /// The graphical Source poster already shows every selectable head. Keep
+    /// its caption and controls in the SAME retained HUD rows, without a second
+    /// full-height text roster occupying the grid's screen space.
+    pub fn write_poster_rows(&self,lang:Lang,lines:&mut [String],width:usize){
+        if lines.len()<6{return;}
+        let t=|en|text(lang,en);
+        push(&mut lines[0],t("Who do you want to be?"),width);
+        push(&mut lines[1],&self.shown_label(lang),width);
+        lines[3].push_str(if self.focus==CHOOSE{" - "}else{"   "});
+        push(&mut lines[3],t("Choose"),width);
+        push(&mut lines[4],t("UP DOWN SELECT - ENTER CHOOSE"),width);
+        push(&mut lines[5],t("ESC CLOSE"),width);
+    }
     fn shown_label(&self, lang: Lang) -> String {
         tile_label(lang, self.shown)
     }

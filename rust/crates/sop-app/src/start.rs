@@ -244,6 +244,7 @@ struct DisplayKey {
     lang: Lang,
     selected: u8,
     ready: bool,
+    poster: bool,
     revision: u64,
 }
 
@@ -361,7 +362,7 @@ impl Screen {
     }
     /// Shortcuts are hit only on the exact footer written by this panel.
     pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&self.phase==Phase::Choosing&&self.cache.is_some()&&(row==ROWS-2||row==ROWS-1)).then(||self.lines[row].as_str())
+        (self.open&&self.phase==Phase::Choosing&&self.cache.is_some()&&if self.picker.is_open()&&self.cache.is_some_and(|k|k.poster){row==5}else{row==ROWS-2||row==ROWS-1}).then(||self.lines[row].as_str())
     }
     pub fn pointer_identity(&self,item:usize)->Option<u64>{
         if self.picker.is_open(){return (item<=character::COUNT+1).then_some(64+item as u64);}
@@ -369,7 +370,7 @@ impl Screen {
     }
     pub fn pointer_item(&self,row:usize)->Option<usize>{
         if !self.open||self.phase!=Phase::Choosing||self.cache.is_none(){return None;}
-        if self.picker.is_open(){return row.checked_sub(3).filter(|i|*i<=character::COUNT+1);}
+        if self.picker.is_open(){return if self.cache.is_some_and(|k|k.poster){(row==3).then_some(character::COUNT+1)}else{row.checked_sub(3).filter(|i|*i<=character::COUNT+1)};}
         row.checked_sub(ITEM_ROW).filter(|i|*i<self.items_visible().1)
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
@@ -840,15 +841,22 @@ impl Screen {
     }
     /// Retained HUD text rows (glyph-safe forms of the same strings). Unchanged
     /// state returns the same storage without formatting.
-    pub fn rows(&mut self, ready: bool) -> &[String] {
+    pub fn rows(&mut self, ready: bool) -> &[String] {self.rows_mode(ready,false)}
+    /// Native graphical picker uses its portraits as the complete radio grid.
+    /// The original full text roster remains available through rows().
+    pub fn portrait_rows(&mut self,ready:bool)->&[String]{self.rows_mode(ready,true)}
+    fn rows_mode(&mut self,ready:bool,poster:bool)->&[String]{
+        let picker_rows=poster&&self.phase==Phase::Choosing&&self.picker.is_open();
+        let count=if picker_rows{6}else{ROWS};
         let key = DisplayKey {
             lang: self.lang,
             selected: self.selected,
             ready,
+            poster,
             revision: self.state,
         };
         if self.cache == Some(key) {
-            return &self.lines;
+            return &self.lines[..count];
         }
         self.cache = Some(key);
         self.revision = self.revision.saturating_add(1);
@@ -858,10 +866,11 @@ impl Screen {
         }
         let t = |en| text(self.lang, en);
         if self.phase == Phase::Choosing && self.picker.is_open() {
-            self.picker.write_rows(self.lang, &mut lines, WIDTH);
+            if picker_rows{self.picker.write_poster_rows(self.lang,&mut lines,WIDTH);}
+            else{self.picker.write_rows(self.lang, &mut lines, WIDTH);}
             debug_assert!(lines.iter().all(|l| l.chars().count() <= WIDTH));
             self.lines = lines;
-            return &self.lines;
+            return &self.lines[..count];
         }
         if let Some(card) = self.card() {
             for (line, text) in lines.iter_mut().zip(&card) {
