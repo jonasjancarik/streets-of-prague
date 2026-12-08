@@ -22,6 +22,7 @@ pub(super) struct Pending {
     inspector:bool,
     scope: Scope,
     population: Option<shared::Population>,
+    population_frame:Option<PopulationFrame>,
     contacts: bool,
     vehicle_contacts:bool,
     player_prepared:bool,
@@ -30,6 +31,12 @@ pub(super) struct Pending {
     /// post-contact Population consumers both read; captured once.
     traffic: f64,
 }
+/// Two distinct authorities captured together after the sole solve and actual
+/// deferred Source head. Their numeric sequences are deliberately not equated.
+struct PopulationFrame{source:crate::native_motion::SourceFrame,physical_sequence:u64}
+// This module is browser-only. The enclosing City's actual sizeof(Self)
+// Cache prepayment includes this inline receipt before allocating the City.
+const _:()=assert!(std::mem::size_of::<Option<PopulationFrame>>()==24);
 /// Private authority for one current canonical birth-IR request. No caller
 /// boolean can turn an arbitrary solved tail into a worker credit boundary.
 pub(crate) struct BirthWorkerScope{
@@ -45,7 +52,7 @@ pub(crate) struct PopulationGroundScope {
 impl PopulationGroundScope {
     pub(crate) fn matches(&self,scene:&sop_physics::Scene,epoch:u64,key:crate::source::grounds::Key)->bool {
         self.key==key&&key.epoch==epoch
-            &&crate::rapier::population_contact_current(scene,epoch,self.stamp,Some(self.stamp.1))
+            &&crate::rapier::population_contact_current(scene,epoch,self.stamp)
             &&self.map.upgrade().is_some_and(|map|scene.owns_index(&map))
     }
 }
@@ -67,8 +74,13 @@ impl City {
         if self.wait!=Some("actual_source_population")||self.epoch!=physics.epoch||key.epoch!=self.epoch
             ||!physics.credit_ready()||!physics.scene.owns_index(index)
             ||!self.pending.as_ref().is_some_and(|p|p.scope.epoch==self.epoch&&p.started&&p.contacts&&p.vehicle_contacts&&p.population.is_some()) {return Ok(None);}
-        let stamp=physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Population support actual Scene stamp: {e:?}"))?;
-        if physics.owner.as_ref().and_then(|o|o.motion.source_frame_stamp())!=Some(stamp.1){return Ok(None);}
+        let pending=self.pending.as_ref().expect("authenticated retained Population");
+        let Some(frame)=pending.population_frame.as_ref()else{return Ok(None);};
+        let Some(owner)=physics.owner.as_ref()else{return Ok(None);};
+        let epoch=u32::try_from(self.epoch).context("Population Source frame epoch")?;
+        if owner.motion.completed_source_frame(&frame.source,epoch).is_err(){return Ok(None);}
+        self.runtime.traffic.check_population_picture(pending.population.as_ref().expect("authenticated actual Population token"),1./60.)?;
+        let stamp=(self.epoch,frame.physical_sequence);
         let scope=PopulationGroundScope{stamp,key,map:std::sync::Arc::downgrade(index)};
         Ok(scope.matches(&physics.scene,physics.epoch,key).then_some(scope))
     }
@@ -346,6 +358,7 @@ impl City {
             self.pending = Some(Pending {
                 scope,
                 population: None,
+                population_frame:None,
                 contacts: false,
                 vehicle_contacts:false,player_prepared:false,
                 updated: false,
@@ -484,6 +497,15 @@ impl City {
                 .as_mut()
                 .expect("actual solved-before-Source credit");
             pending.population = deferred.take_population();
+            if pending.population.is_some(){
+                // This head follows solve_with_player_policy above. Contacts
+                // still belong to THIS exact Scene step, while Source Motion
+                // is active until the next real collision/standing tail.
+                let stamp=physics.scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Population retained physical contact step: {e:?}"))?;
+                ensure!(stamp.0==pending.scope.epoch&&physics.scene.r2_pending_contacts(),"Population actual post-solve contact authority");
+                let source=owner.motion.retain_source_frame(self.epoch.try_into()?).map_err(|e|anyhow::anyhow!("Population retained Source frame: {e:?}"))?;
+                pending.population_frame=Some(PopulationFrame{source,physical_sequence:stamp.1});
+            }
             pending.updated = receipt.updated;
             pending.started = true;
         }
@@ -686,7 +708,7 @@ fn finish_cycle_exit(owner:&mut crate::van::Owner,game:&mut Game,world:&impl Gro
 #[cfg(test)]
 mod birth_credit_phase_tests{
     use super::*;
-    fn held()->Pending{Pending{scope:Scope{epoch:1,clock:0.,camera:Camera{eye:[0.,2.,0.],target:[0.,0.,1.],up:[0.,1.,0.],fov:60.,near:0.1},radius:100.,wardrobe:Default::default(),foot_before:[0.,0.],dim:1.,guns:Default::default()},started:false,loose:true,police:false,inspector:false,population:None,contacts:false,vehicle_contacts:false,player_prepared:true,updated:false,traffic:1.}}
+    fn held()->Pending{Pending{scope:Scope{epoch:1,clock:0.,camera:Camera{eye:[0.,2.,0.],target:[0.,0.,1.],up:[0.,1.,0.],fov:60.,near:0.1},radius:100.,wardrobe:Default::default(),foot_before:[0.,0.],dim:1.,guns:Default::default()},started:false,loose:true,police:false,inspector:false,population:None,population_frame:None,contacts:false,vehicle_contacts:false,player_prepared:true,updated:false,traffic:1.}}
     #[test]
     fn shape_credit_boundary_is_only_the_retained_pre_contact_police_phase(){
         assert!(held().sealed_police_birth());

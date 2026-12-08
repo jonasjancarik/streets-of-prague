@@ -81,7 +81,12 @@ mod tests{
         let credit=motion.retained_credit_bytes();let capacity=motion.seen.capacity();
         motion.queue_car_contacts_iter(11,7,std::iter::empty()).unwrap();
         motion.advance_loose(&Flat,1./60.,false).unwrap();
+        let frame=motion.retain_source_frame(11).unwrap();
+        assert_eq!(motion.active_source_frame(&frame,11).unwrap(),1);
+        assert!(motion.completed_source_frame(&frame,11).is_err());
         motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+        assert_eq!(motion.source_frame_stamp(),None,"real contacts consume active Motion authority before Population");
+        assert!(motion.completed_source_frame(&frame,11).is_err(),"standing tail is still unfinished");
         // Actual Source freezes A's circles for this outer actor; this bounded
         // pile-up executes the real pair kernel and produces >4m separation.
         // Source still checks the current strict7m centre box before each
@@ -90,6 +95,12 @@ mod tests{
         assert!(game.car.physical.as_ref().unwrap().handoff(&game.car).is_err());
         assert_eq!(motion.reconcile_completed_source_contacts(&mut game,&mut traffic,&ids),Err(Error::Sequence));
         motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+        assert_eq!(motion.completed_source_frame(&frame,11).unwrap(),1);
+        assert!(motion.completed_source_frame(&frame,12).is_err());
+        assert_ne!(motion.completed_source_frame(&frame,11).unwrap(),7,"Source generation and physical contact sequence are distinct authorities");
+        let mut foreign=NativeMotion::with_graph(Default::default(),&budget).unwrap();
+        foreign.advance_loose(&Flat,1./60.,false).unwrap();foreign.finish_frame_without_contacts().unwrap();
+        assert!(foreign.completed_source_frame(&frame,11).is_err(),"equal generation cannot impersonate the actual Motion owner");
         let pose=(game.car.x,game.car.y,game.car.h,game.car.vx,game.car.vy,game.car.w,game.car.origin,game.car.axes,game.elapsed);
         let touched:std::collections::HashSet<_>=motion.events.iter().flat_map(|e|[e.a,e.b]).filter_map(|key|match key{Key::City(id)=>Some(id),Key::Foreground=>None}).collect();
         let bad_id=motion.events.iter().find_map(|e|if e.a==Key::Foreground{if let Key::City(id)=e.b{Some(id)}else{None}}else{None}).expect("actual touched peer after Original in the event stream");
@@ -120,5 +131,7 @@ mod tests{
         // A later unknown translation cannot inherit the consumed contact grant.
         game.car.x+=5.;assert!(game.car.physical.as_ref().unwrap().handoff(&game.car).is_err());
         assert_eq!(motion.reconcile_completed_source_contacts(&mut game,&mut traffic,&ids),Err(Error::Sequence));
+        motion.advance_loose(&Flat,1./60.,false).unwrap();motion.finish_frame_without_contacts().unwrap();
+        assert!(motion.completed_source_frame(&frame,11).is_err(),"a later Source head invalidates the retained completed witness");
     }
 }

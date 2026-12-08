@@ -21,9 +21,9 @@ impl SceneAccess {
 }
 /// Read-only physical half of the private Population authority. The City must
 /// additionally authenticate its retained phase, current key and Motion owner.
-pub(crate) fn population_contact_current(scene:&sop_physics::Scene,epoch:u64,stamp:(u64,u64),motion:Option<u64>)->bool {
+pub(crate) fn population_contact_current(scene:&sop_physics::Scene,epoch:u64,stamp:(u64,u64))->bool {
     let status=scene.status();
-    stamp.0==epoch&&stamp.1>0&&motion==Some(stamp.1)&&!status.fault
+    stamp.0==epoch&&stamp.1>0&&!status.fault
         &&status.epoch==epoch&&status.steps==stamp.1&&scene.r2_pending_contacts()
         &&scene.r2_contacts_stamp()==Ok(stamp)
 }

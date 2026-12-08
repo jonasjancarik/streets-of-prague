@@ -57,8 +57,8 @@ fn actual_r194_population_support_keeps_pending_contacts_and_restores_before_wor
     scene.run_r2_without_original(1,None,&inputs,Default::default(),&mut Vec::new()).unwrap();
     let stamp=scene.r2_contacts_stamp().unwrap();assert_eq!(stamp,(1,1));assert!(scene.r2_pending_contacts());
     assert!(!scene.external_stop_epoch_ready(1).unwrap());
-    assert!(browser_scene_credit::population_contact_current(&scene,1,stamp,Some(1)));
-    for (epoch,s,motion) in [(2,stamp,Some(1)),(1,(1,2),Some(2)),(1,stamp,None),(1,stamp,Some(2))] {assert!(!browser_scene_credit::population_contact_current(&scene,epoch,s,motion));}
+    assert!(browser_scene_credit::population_contact_current(&scene,1,stamp));
+    for (epoch,s) in [(2,stamp),(1,(1,2)),(1,(1,0))] {assert!(!browser_scene_credit::population_contact_current(&scene,epoch,s));}
     let full=152_124_960;let charge=cache.reserve_temporary_cpu(full).unwrap();
     let credit=Arc::new(Mutex::new(browser_scene_credit::SceneCredit{charge,full}));
     let mut scene=browser_scene_credit::SceneAccess{inner:scene,credit:credit.clone()};
@@ -78,7 +78,7 @@ fn actual_r194_population_support_keeps_pending_contacts_and_restores_before_wor
     drop(worker);assert!(scene.checked_mut().is_ok());assert!(scene.r2_pending_contacts());assert_eq!(scene.steps(),1);
     let mut permit=cache.reserve_temporary_cpu(base).unwrap();credit.lock().unwrap().charge.move_bytes_to(&mut permit,gap)?;
     worker=browser_scene_credit::WorkerCredit::new(permit,Some(credit.clone()));
-    let support=input(TileId(52,62))?.build_source_support_world(index.clone(),sources,||false)?;
+    let support=input(TileId(52,62))?.build_source_support_world(index.clone(),sources.clone(),||false)?;
     let live=support.world.retained_bytes()?+2*std::mem::size_of::<usize>();
     // Full production SourceResult uses sizeof(SourceResult); a64KiB envelope
     // here is stricter and includes every actual escaping header before restore.
@@ -88,11 +88,28 @@ fn actual_r194_population_support_keeps_pending_contacts_and_restores_before_wor
     let mut loan=worker.into_inner();loan.shrink_to(live)?;
     let escaped=Donor{world:support.world,_loan:loan};assert!(escaped.world.source_roof_readiness().is_ready());
     assert!(donors.iter().all(|d|Arc::strong_count(&d.world)==1));
+    // R195 passed52_62 and later needed genuine51_58. Replay ALL newly retained
+    // current bills, without dropping any of the real Worlds above or borrowing
+    // shapes already in use. The Scene still owns its unacknowledged step.
+    let later=cache.reserve_temporary_cpu(644_217_904-cache.counts().cpu_bytes).unwrap();
+    assert_eq!(cache.cpu_headroom(),161_088_464);
+    let later_base=cache.cpu_headroom();let later_gap=cold-later_base;
+    assert_eq!(later_gap,23_460_912);assert!(later_gap<=sop_physics::R2_SHAPE_BYTES-73_905_560);
+    let mut permit=cache.reserve_temporary_cpu(later_base).unwrap();credit.lock().unwrap().charge.move_bytes_to(&mut permit,later_gap)?;
+    let mut worker=browser_scene_credit::WorkerCredit::new(permit,Some(credit.clone()));
+    assert!(scene.checked_mut().is_err()&&scene.r2_pending_contacts());
+    let next=input(TileId(51,58))?.build_source_support_world(index.clone(),sources.clone(),||false)?;
+    let next_live=next.world.retained_bytes()?+2*std::mem::size_of::<usize>();
+    assert!(worker.restore(next_live+64*1024)?);assert_eq!(credit.lock().unwrap().charge.bytes(),full);
+    assert_eq!(scene.r2_contacts_stamp().unwrap(),stamp);assert!(scene.r2_pending_contacts());
+    let mut loan=worker.into_inner();loan.shrink_to(next_live)?;
+    let next=Donor{world:next.world,_loan:loan};assert!(next.world.source_roof_readiness().is_ready());
     scene.checked_mut()?.take_r2_prop_impacts(1).unwrap();scene.checked_mut()?.acknowledge_r2(1).unwrap();
     assert!(!scene.r2_pending_contacts());assert_eq!(scene.steps(),1);
-    assert!(!browser_scene_credit::population_contact_current(&scene,1,stamp,Some(1)));
+    assert!(!browser_scene_credit::population_contact_current(&scene,1,stamp));
     eprintln!("actual R194 six donors={},base={base},gap={gap},support52_62={live},headerEnvelope=65536,fullScene={full},pending contacts preserved through cancel/restore and ACK exactly once",donors.iter().map(|d|d._loan.bytes()).sum::<usize>());
-    drop((escaped,donors,scene,credit,baseline,page,resident));assert_eq!(cache.counts().cpu_bytes,0);Ok(())
+    eprintln!("actual R195 current644217904/head{later_base}/unused57166440: gap{later_gap},full176MiB51_58support={next_live},fullScene restored before World escape; physical stamp unchanged");
+    drop((next,later,escaped,donors,scene,credit,baseline,page,resident));assert_eq!(cache.counts().cpu_bytes,0);Ok(())
 }
 
 #[test]
