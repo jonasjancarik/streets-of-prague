@@ -184,9 +184,29 @@ export async function districtMapAdmission(s,{call,guard,focusWindow,sleep=ms=>n
  }
  throw refused('real OS focus/map admission did not arrive within bounded setup');
 }
+export async function prepareDepartureBody({call,step,valid},initial=null){
+ let s=initial??await call({op:'status'});valid(s);
+ const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,money=s.progress.money;
+ assert(s.physics.r2_requested,'original departure requires actual requested R2');
+ for(let steps=0;;steps++){
+  valid(s);assert(s.game.driving&&!s.game.paused&&!s.game.boarding.play&&same(s.player_vehicle.id,id)&&s.physics.epoch===epoch,'cold departure lost its actual seated Source owner');
+  assert.equal(s.progress.money,money,'unrequested cold departure money mutation');
+  const b=s.physics.r2?.owned_four_wheel,m=b?.readback?.motion;
+  if(b){assert(same(b.id,id),'cold departure acquired a foreign body');
+   if(s.physics.ready&&s.physics.r2_ready&&s.physics.r2.active&&!s.physics.held_source_prefix&&m?.owner===epoch&&m.sequence===s.physics.scene.steps&&m.wheel_count===4&&m.wheel_contact?.length===4&&m.wheel_contact.every(Boolean))return{state:s,steps};
+  }
+  assert(steps<120,'cold departure body/wheel support did not finish ordinary preparation');
+  // The normal cold captures already supply these ordinary steps. The focused
+  // branch must do so explicitly before reading the not-yet-created R2 body.
+  s=await step({handbrake:true},1);
+ }
+}
 export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan,departure,focusWindow,departureOnly=false}){
- let s=await call({op:'status'});valid(s);const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
+ let s=await call({op:'status'});valid(s);const preparation=departureOnly?await prepareDepartureBody({call,step,valid},s):null;
+ if(preparation)s=preparation.state;
+ const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
  const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],egress:null,checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],map_admissions:[],correctness_only:true,performance_qualified:false};
+ if(preparation)receipt.cold_preparation_steps=preparation.steps;
  const began=Date.now(),visited=new Set(),departed=departure?admittedDeparture(s,departure,plan):null;
  function guard(v){valid(v);assert(v.game.driving&&!v.game.paused&&!v.game.boarding.play&&same(v.player_vehicle.id,id)&&v.physics.epoch===epoch,'district journey lost actual seated Source owner');assert.deepEqual(v.physics.r2.owned_four_wheel.body_handle,body,'controlled same-lease body changed');assert.equal(v.progress.money,money,'unrequested district journey money mutation');const bill=cacheBill(v);receipt.max_cpu=Math.max(receipt.max_cpu,bill.cpu);receipt.max_gpu=Math.max(receipt.max_gpu,bill.gpu+bill.external_gpu);receipt.max_shapes=Math.max(receipt.max_shapes,bill.shapes);assert(Date.now()-began<plan.wall_allowance_ms&&receipt.steps<=plan.max_steps,'finite actual-length district allowance exhausted');return bill;}
  async function advance(input={},count=1){s=await step(input,count);receipt.steps+=count;guard(s);return s;}
