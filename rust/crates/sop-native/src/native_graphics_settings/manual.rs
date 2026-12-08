@@ -7,6 +7,8 @@ use sop_app::persistence::graphics::{Choice,GraphicsPrefs,ManualBoundary};
 use sop_render::{manual_quality, render_resolution::Resolution, source_scene::RetainedSourceDisplay};
 use sop_world::{ground_quality::Spacing,streaming::TemporaryCpu};
 use std::mem::size_of;
+mod probe_anchor;
+use probe_anchor::ProbeAnchor;
 
 #[derive(Default)]
 pub(super) struct State { pub(super) request:Option<Request>, device_failed:bool }
@@ -14,7 +16,7 @@ impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std
 pub(super) struct Request {
     prefs:GraphicsPrefs, inputs:Effective, previous:Option<Spacing>, clutter:bool,
     epoch:u32, generation:u64, pub(super) display:RetainedSourceDisplay,
-    boundary:ManualBoundary,
+    boundary:ManualBoundary, probe_anchor:Option<ProbeAnchor>,
     rollback:bool, cancel:bool, resume:bool, _cpu:TemporaryCpu,
 }
 // The preference decoder already bounds Custom to64KiB. Hold old/candidate
@@ -104,6 +106,12 @@ impl App {
         if self.manual_quality_pending(){self.graphics_settings.manual.cancel();true}else{false}
     }
     pub(crate) fn manual_quality_display(&self)->Option<&RetainedSourceDisplay>{self.graphics_settings.manual.request.as_ref().map(|r|&r.display)}
+    pub(crate) fn manual_quality_probe_point(&self)->Option<[f64;2]>{
+        let r=self.graphics_settings.manual.request.as_ref()?;let anchor=r.probe_anchor.as_ref()?;
+        let (Some(stream),Some(gpu))=(&self.streaming,&self.gpu)else{return None;};
+        let viewport=self.window.as_ref().map(|w|{let s=w.inner_size();[s.width,s.height]}).unwrap_or([gpu.config.width,gpu.config.height]);
+        anchor.point(stream.index(),r.boundary,ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport},self.game.paused,self.manual_quality_canvas_current())
+    }
     pub(crate) fn manual_quality_canvas_current(&self)->bool{
         match(self.manual_quality_display(),self.gpu.as_ref().and_then(|g|g.source_target.as_ref()),self.gpu.as_ref()){
             (Some(held),Some(target),Some(gpu))=>gpu.renderer.check_retained_source_display(target,held).is_ok(),
@@ -122,6 +130,7 @@ impl App {
             let inputs=prefs.effective().map_err(anyhow::Error::msg)?;
             sop_app::ground_controls::from_effective(&inputs)?;
             self.preflight_probe_extent(inputs.probe)?;
+            let probe_anchor=if inputs.probe||self.graphics_settings.inputs().probe{Some(ProbeAnchor::new(stream.index(),self.street_lamps.view.context("manual Quality accepted probe camera absent")?.point).context("manual Quality finite accepted probe camera")?)}else{None};
             let gpu=self.gpu.as_ref().context("manual Quality device absent")?;
             let target=gpu.source_target.as_ref().context("manual Quality accepted canvas absent")?;
             let post=self.post.settings();
@@ -132,7 +141,7 @@ impl App {
             gpu.renderer.manual_quality_invoice(self.manual_quality_gpu_request(inputs)?)?;
             Ok(Request{prefs,inputs,previous:stream.ground_spacing_target(),clutter:stream.roof_clutter_target(),epoch:self.scene_epoch,generation:self.generation,
                 boundary:ManualBoundary{epoch:self.scene_epoch,device:self.generation,viewport:[gpu.config.width,gpu.config.height]},
-                display,rollback:false,cancel:false,resume:false,_cpu:cpu})
+                probe_anchor,display,rollback:false,cancel:false,resume:false,_cpu:cpu})
         })();
         match candidate{
             Ok(r)=>{
@@ -220,7 +229,7 @@ impl App {
         if let Some(error)=stream.view_distance_failure(&gpu.renderer){anyhow::bail!("{error}");}
         if !stream.view_distance_ready(&gpu.renderer)?||!stream.manual_quality_pages_ready(&gpu.renderer){return Ok(false);}
         if inputs.probe{
-            let point=self.street_lamps.view.context("manual Quality actual probe camera absent")?.point;
+            let point=self.manual_quality_probe_point().context("manual Quality retained probe camera owner changed")?;
             if !stream.probe_interest_ready(self.scene_epoch,point,gpu.renderer.car_probe_capture_anchor(),&gpu.renderer)?{return Ok(false);}
         }
         if !self.prepare_manual_standing_picture(inputs)?{return Ok(false);}
