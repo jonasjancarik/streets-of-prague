@@ -79,7 +79,8 @@ impl State {
             let p = match s.prepare_sign_posts(epoch, sources, wanted, walker, work) {
                 Ok(p) => p,
                 Err(
-                    crate::native_physics::Error::Support(_)
+                    crate::native_physics::Error::Funding
+                    | crate::native_physics::Error::Support(_)
                     | crate::native_physics::Error::Pinned(_),
                 ) => return Ok(false),
                 Err(e) => anyhow::bail!("complete Source post admission: {e:?}"),

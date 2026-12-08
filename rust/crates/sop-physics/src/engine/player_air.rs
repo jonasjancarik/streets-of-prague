@@ -216,6 +216,9 @@ impl Scene {
         source: &PreparedPoliceAir,
         body: &BodySource,
     ) -> Result<(), Error> {
+        self.prepare_player_air_body_funded(epoch,source,body,None)
+    }
+    pub fn prepare_player_air_body_funded(&mut self,epoch:u64,source:&PreparedPoliceAir,body:&BodySource,funding:super::ShapeFunding<'_>)->Result<(),Error>{
         self.check_epoch(epoch)?;
         if let Some(old) = &self.player_air_hull {
             return if source.owns(&old.owner) && body.owned_by(source) {
@@ -228,15 +231,19 @@ impl Scene {
             return Err(Error::ForeignSource);
         }
         let hull = Hull::prepare(source, body)?;
+        let target=self.status().shape_reservation_bytes.checked_add(hull.bytes).ok_or(Error::Limit)?;
+        let shape_credit=if let Some((cache,scope))=funding{self.pending_shape_credit(cache,scope,target)?}else{None};
         if self
             .status()
             .shape_reservation_bytes
             .checked_add(hull.bytes)
-            .is_none_or(|n| n > self.limits.shape_bytes)
+            .is_none_or(|n| n > self.limits.shape_bytes+shape_credit.as_ref().map_or(0,|p|p.bytes()))
         {
             return Err(Error::Limit);
         }
+        self.retain_shape_credit(shape_credit);
         self.player_air_hull = Some(Box::new(hull));
+        self.trim_shape_credit();
         Ok(())
     }
     pub fn cast_player_air(

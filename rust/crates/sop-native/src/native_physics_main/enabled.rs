@@ -262,7 +262,7 @@ impl State {
         if scene.r2_pending_contacts(){return Ok(false);}
         ensure!(self._charge.as_ref().is_some_and(|p|cache.owns_temporary_cpu(p)),"player aircraft same-cache prepaid Scene");
         let Some(_staging)=cache.reserve_temporary_cpu(Scene::player_air_cook_bytes())else{return Ok(false);};
-        scene.prepare_player_air_body(self.epoch,source,body).map_err(|e|anyhow::anyhow!("actual aircraft body hull: {e:?}"))?;
+        match scene.prepare_player_air_body_funded(self.epoch,source,body,Some((cache,self._charge.as_deref().unwrap()))){Ok(())=>{},Err(crate::native_physics::Error::Funding)=>return Ok(false),Err(e)=>anyhow::bail!("actual aircraft body hull: {e:?}")};
         Ok(true)
     }
     pub fn player_air_relevant(&self,key:sop_core::helicopter::Key,point:[f64;2])->Result<bool>{
@@ -400,10 +400,10 @@ impl State {
     }
     #[allow(clippy::too_many_arguments,reason="Actual optional body and Walker support stay separate from the sole Scene step")]
     pub fn prepare_r2_original(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,anchor:[[f64;4];4],walker:Option<([f64;2],[f64;2])>,input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>])->Result<bool>{
-        self.prepare_r2_original_with_previous(epoch,original,anchor,walker,input,trees,owned,ridden,retired,None)
+        self.prepare_r2_original_with_previous(epoch,original,anchor,walker,input,trees,owned,ridden,retired,None,None)
     }
     #[allow(clippy::too_many_arguments,reason="Same exact current and previous owned leases, no additional simulation phase")]
-    pub fn prepare_r2_original_with_previous(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,anchor:[[f64;4];4],walker:Option<([f64;2],[f64;2])>,input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>],previous:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>)->Result<bool>{
+    pub fn prepare_r2_original_with_previous(&mut self,epoch:u64,original:Option<(&Car,[[f64;4];4])>,anchor:[[f64;4];4],walker:Option<([f64;2],[f64;2])>,input:&crate::native_physics::actors::Inputs,trees:Option<&Arc<sop_world::models::standing_trees::PreparedTrees>>,owned:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,ridden:&crate::native_physics::ridden::PreparedInputs<'_>,retired:&[Option<sop_core::city_identity::CityActorId>],previous:Option<(sop_core::city_identity::CityActorId,&Car,[[f64;4];4])>,cache:Option<&Cache<PreparedTile>>)->Result<bool>{
         ensure!(self.r2_requested&&self.ready()&&epoch==self.epoch,"R2 source/epoch not ready");
         let scene=self.scene.as_deref_mut().context("R2 Scene absent")?;
         scene.set_r2_rail_footprints(input).map_err(|e|anyhow::anyhow!("R2 actual rail support footprint: {e:?}"))?;
@@ -414,7 +414,8 @@ impl State {
             Err(crate::native_physics::Error::Support(_))=>{self.refresh_demands(anchor)?;self.hold_support();return Ok(false);},
             Err(e)=>anyhow::bail!("R2 actual complete support admission: {e:?}"),
         }
-        self.r2_hold=scene.prepare_r2_trunks_original(epoch,trees,original,input,owned.map(|(_,c,m)|(c,m)),ridden).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
+        let funding=if let Some(cache)=cache{Some((cache,self._charge.as_deref().context("actual retained Scene shape scope")?))}else{None};
+        self.r2_hold=scene.prepare_r2_trunks_original_funded(epoch,trees,original,input,owned.map(|(_,c,m)|(c,m)),ridden,funding).map_err(|e|anyhow::anyhow!("R2 canonical standing-contact preflight: {e:?}"))?;
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
         scene.prepare_r2_original(epoch,original,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
         if let Some((id,c,m))=owned{scene.prepare_r2_owned_original_with_previous(epoch,id,c,m,original,previous).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
@@ -629,10 +630,11 @@ impl State {
         }
         for tile in wanted.into_iter().flatten(){self.add_demand(tile)?;}
         if !source_ready{self.step_wait=Some("source_preparing");self.ready=false;return Ok(false);}
-        match self.scene.as_deref_mut().unwrap().prepare_close(epoch,flights,boards,walker){
+        match self.scene.as_deref_mut().unwrap().prepare_close_funded(epoch,flights,boards,walker,Some((cache,self._charge.as_deref().context("actual doorway Scene shape scope")?))){
             Ok(())=>{self.step_wait=None;Ok(true)},
             Err(crate::native_physics::Error::Support(tile))=>{if !self.step_required.contains(&Some(tile)){let slot=self.step_required.iter_mut().find(|t|t.is_none()).context("complete close support demand capacity")?;*slot=Some(tile);}self.add_demand(tile)?;self.step_wait=Some("physics_source_preparing");self.ready=false;Ok(false)},
             Err(crate::native_physics::Error::Pinned(_))=>{self.step_wait=Some("actual_actor_support_retains_sidecar");Ok(false)},
+            Err(crate::native_physics::Error::Funding)=>{self.step_wait=Some("actual_scene_shape_credit");Ok(false)},
             Err(e)=>anyhow::bail!("complete Source doorway cluster refused: {e:?}"),
         }
     }
@@ -696,7 +698,7 @@ impl State {
         if s.bench_plan_current(sources,wanted){publish();return Ok(true)}
         let scratch=scratch.context("bench actual cold construction credit absent")?;
         let work=crate::native_physics::benches::Work::prepare(cache,scope,scratch).map_err(|e|anyhow::anyhow!("bench same-cache work: {e:?}"))?;
-        let p=s.prepare_benches(epoch,sources,wanted,model,work).map_err(|e|anyhow::anyhow!("complete bench transaction refused: {e:?}"))?;p.publish();publish();Ok(true)
+        let p=match s.prepare_benches(epoch,sources,wanted,model,work){Ok(p)=>p,Err(crate::native_physics::Error::Funding)=>return Ok(false),Err(e)=>anyhow::bail!("complete bench transaction refused: {e:?}")};p.publish();publish();Ok(true)
     }
     pub fn board_capacity(&self)->usize {if !self.requested{0}else{self.scene.as_deref().map_or(0,|s|s.remaining_board_capacity()).min(16)}}
     pub fn can_retire_board(&self,epoch:u64,board:&sop_world::building_close::Board,walker:Option<[f64;2]>)->Result<bool>{

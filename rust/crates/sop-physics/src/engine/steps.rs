@@ -325,7 +325,8 @@ impl Scene {
         epoch: u64,
         flights: &[Arc<Flight>],
         walker: Option<[f64; 2]>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Error> {self.prepare_steps_funded(epoch,flights,walker,None)}
+    pub fn prepare_steps_funded(&mut self,epoch:u64,flights:&[Arc<Flight>],walker:Option<[f64;2]>,funding:super::ShapeFunding<'_>)->Result<(),Error>{
         self.check_epoch(epoch)?;
         self.validate_step_sources()?;
         if self.fault || self.r2.as_ref().is_some_and(|r| r.pending) {
@@ -394,12 +395,14 @@ impl Scene {
             + self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count());
         // Both prior and candidate shapes/records coexist through the cold
         // transaction. The existing reservations cover that actual peak.
+        let target=self.status().shape_reservation_bytes.checked_add(new_bytes).ok_or(Error::Limit)?;
+        let shape_credit=if let Some((cache,scope))=funding{self.pending_shape_credit(cache,scope,target)?}else{None};
         if static_count + flights.len() > self.limits.colliders
             || self
                 .status()
                 .shape_reservation_bytes
                 .checked_add(new_bytes)
-                .is_none_or(|b| b > self.limits.shape_bytes)
+                .is_none_or(|b| b > self.limits.shape_bytes+shape_credit.as_ref().map_or(0,|p|p.bytes()))
             || self
                 .status()
                 .owned_bytes
@@ -426,6 +429,7 @@ impl Scene {
                 cooked.push(cook(f)?);
             }
         }
+        self.retain_shape_credit(shape_credit);
         let mut bank = self.doorsteps.take().map(|b| *b).unwrap_or_default();
         for s in &mut bank.slots {
             if s.as_ref()
@@ -483,6 +487,7 @@ impl Scene {
             bank.installed += 1;
         }
         self.doorsteps = Some(Box::new(bank));
+        self.trim_shape_credit();
         Ok(())
     }
     pub fn step_status(&self) -> serde_json::Value {

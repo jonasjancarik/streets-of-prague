@@ -622,7 +622,7 @@ impl Scene {
                 || self
                     .status()
                     .shape_reservation_bytes
-                    .checked_add(SHAPE_CAPACITY_BYTES)
+                    .checked_add(SHAPE_CAPACITY_BYTES.saturating_sub(self.reserved_r2_shapes()))
                     .is_none_or(|n| n > self.limits.shape_bytes)
             {
                 return Err(Error::Limit);

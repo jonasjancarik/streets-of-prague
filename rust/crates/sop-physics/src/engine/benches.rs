@@ -242,12 +242,14 @@ pub struct Prepared<'a> {
     scene: &'a mut Scene,
     bank: Bank,
     new: Vec<New>,
+    shape_credit:Option<sop_world::streaming::TemporaryCpu>,
     wanted: Vec<Arc<Bench>>,
     retire: [bool; NATIVE_R2_PROP_CAPACITY],
     _work: Work<'a>,
 }
 impl Prepared<'_> {
     pub fn publish(mut self) {
+        self.scene.retain_shape_credit(self.shape_credit.take());
         let s = &mut self.scene;
         let old = s.benches.take();
         for n in self.new {
@@ -304,6 +306,7 @@ impl Prepared<'_> {
             });
         }
         s.benches = Some(Box::new(self.bank));
+        self.scene.trim_shape_credit();
     }
 }
 impl Scene {
@@ -441,6 +444,7 @@ impl Scene {
     ) -> Result<Prepared<'a>, Error> {
         self.check_epoch(epoch)?;
         self.validate_step_sources()?;
+        self.check_shape_scope(work.cache,work._scope)?;
         if !self.actor_bank_ready()
             || sources.len() > self.limits.chunks
             || wanted.len() > self.bench_capacity()
@@ -451,7 +455,7 @@ impl Scene {
                     .filter(|p| !matches!(p.source, PropSource::Bench(_)))
                     .count()
                 > self.limits.props
-            || work._scope.bytes() < self.limits.shape_bytes + self.record_limit()
+
         {
             return Err(Error::Limit);
         }
@@ -621,12 +625,14 @@ impl Scene {
             + self.trunks.as_ref().map_or(0, |t| t.count())
             + self.doorsteps.as_ref().map_or(0, |s| s.count())
             + self.benches.as_ref().map_or(0, |b| b.count());
+        let target=self.status().shape_reservation_bytes.checked_add(new_bytes).ok_or(Error::Limit)?;
+        let shape_credit=self.pending_shape_credit(work.cache,work._scope,target)?;
         if count + new_count > self.limits.colliders
             || self
                 .status()
                 .shape_reservation_bytes
                 .checked_add(new_bytes)
-                .is_none_or(|b| b > self.limits.shape_bytes)
+                .is_none_or(|b| b > self.limits.shape_bytes+shape_credit.as_ref().map_or(0,|p|p.bytes()))
             || self
                 .status()
                 .owned_bytes
@@ -639,6 +645,7 @@ impl Scene {
             scene: self,
             bank,
             new,
+            shape_credit,
             wanted: wanted.to_vec(),
             retire,
             _work: work,

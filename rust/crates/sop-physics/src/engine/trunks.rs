@@ -1393,7 +1393,9 @@ impl Scene {
     )->Result<Option<(TileId,usize)>,Error>{
         self.prepare_r2_trunks_original(epoch,source,Some((car,matrix)),input,owned,ridden)
     }
-    pub fn prepare_r2_trunks_original(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,original:Option<(&sop_core::driving::Car,[[f64;4];4])>,input:&actors::Inputs,owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,ridden:&super::ridden::PreparedInputs<'_>)->Result<Option<(TileId,usize)>,Error>{
+    pub fn prepare_r2_trunks_original(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,original:Option<(&sop_core::driving::Car,[[f64;4];4])>,input:&actors::Inputs,owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,ridden:&super::ridden::PreparedInputs<'_>)->Result<Option<(TileId,usize)>,Error>{self.prepare_r2_trunks_original_funded(epoch,source,original,input,owned,ridden,None)}
+    #[allow(clippy::too_many_arguments,reason="Actual borrowed Source bodies and existing Cache/Scene shape payer remain distinct")]
+    pub fn prepare_r2_trunks_original_funded(&mut self,epoch:u64,source:Option<&Arc<PreparedTrees>>,original:Option<(&sop_core::driving::Car,[[f64;4];4])>,input:&actors::Inputs,owned:Option<(&sop_core::driving::Car,[[f64;4];4])>,ridden:&super::ridden::PreparedInputs<'_>,funding:super::ShapeFunding<'_>)->Result<Option<(TileId,usize)>,Error>{
         let mut refusal=Refusal{stage:"epoch/source",tile:None,ordinal:None,bodies:0,max_sweep:0.};
         let mut work=0;
         let result=(||{
@@ -1623,9 +1625,11 @@ impl Scene {
         live_bank.large_query_reported|=report_large;
         live_bank.selection=[needed,new_count,refusal.bodies,work.saturating_add(cold_work),peak];
         let work_hold = work.checked_add(cold_work).is_none_or(|n| n > 65536);
+        let shape_credit=if !work_hold&&colliders<=self.limits.colliders{if let Some((cache,scope))=funding{match self.pending_shape_credit(cache,scope,shape.max(peak)){Ok(p)=>p,Err(Error::Limit|Error::Funding)=>None,Err(e)=>return Err(e)}}else{None}}else{None};
+        let shape_limit=self.limits.shape_bytes+shape_credit.as_ref().map_or(0,|p|p.bytes());
         if work_hold
-            || shape > self.limits.shape_bytes
-            || peak > self.limits.shape_bytes
+            || shape > shape_limit
+            || peak > shape_limit
             || colliders > self.limits.colliders
         {
             if self.trunks.is_none() {
@@ -1640,6 +1644,7 @@ impl Scene {
         if self.trunks.is_none() {
             self.trunks = cold.take();
         }
+        self.retain_shape_credit(shape_credit);
         let bank = self.trunks.as_mut().unwrap();
         bank.wait = None;
         let mut cooked: [Option<(Candidate, Collider)>; STORAGE_CAPACITY] = std::array::from_fn(|_| None);
@@ -1720,6 +1725,7 @@ impl Scene {
         }
         Ok(None)
         })();
+        self.trim_shape_credit();
         if let Err(error)=&result{tracing::error!(target:"sop_physics::standing",?error,stage=refusal.stage,work,tile=?refusal.tile,ordinal=?refusal.ordinal,body_count=refusal.bodies,max_sweep=refusal.max_sweep,"standing complete preflight refused");}
         result
     }

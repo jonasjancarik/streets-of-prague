@@ -48,6 +48,8 @@ use sop_world::{
 use std::sync::Arc;
 
 pub const DT: f64 = backend::DT;
+/// Borrowed existing Cache/baseline owner for an actual private shape phase.
+pub type ShapeFunding<'a>=Option<(&'a sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,&'a sop_world::streaming::TemporaryCpu)>;
 /// Shared/browser R2 keeps its125MiB shapes+19MiB records partition.
 /// A Native full-city host explicitly prepays its separate192+19MiB profile.
 pub const OWNER_RECORD_BYTES:usize=2*1024*1024;
@@ -85,6 +87,8 @@ pub enum Error {
     DuplicateProp,
     Invalid,
     Limit,
+    /// A valid private shape intent could not debit its real Cache credit.
+    Funding,
     Support(TileId),
     Outside([f64; 2]),
     Pinned(TileId),
@@ -136,11 +140,7 @@ pub struct PreparedInstall<'a> {
 }
 impl PreparedInstall<'_> {
     pub fn publish(mut self) {
-        if let Some(mut credit)=self.shape_credit.take(){
-            if let Some(current)=self.scene.shape_credit.as_mut(){let bytes=credit.bytes();credit.move_bytes_to(current,bytes).expect("checked same-Cache Scene shape credit");}
-            else{self.scene.shape_credit=Some(credit);}
-            self.scene.limits.shape_bytes=NATIVE_R2_SHAPE_BYTES+self.scene.shape_credit.as_ref().unwrap().bytes();
-        }
+        self.scene.retain_shape_credit(self.shape_credit.take());
         self.scene
             .commit_install(self.ticket, self.cooked, self.old);
         self.scene.trim_shape_credit();
@@ -559,6 +559,7 @@ impl Scene {
     }
     pub fn can_install_staged_funded(&self,epoch:u64,ticket:Ticket,cooked:&Cooked,
         backing:&sop_world::streaming::ReplacementBacking<'_,sop_world::tile_job::PreparedTile>,credit:Option<&sop_world::streaming::TemporaryCpu>)->Result<(),Error>{
+        if self.shape_credit.as_ref().is_some_and(|p|!backing.same_cache_as(p)){return Err(Error::ForeignSource);}
         let extra=credit.map_or(0,|c|c.bytes());
         if credit.is_some()&&(self.memory_profile!=SceneMemoryProfile::NativeFullCityCache49
             ||!backing.same_cache_as(credit.unwrap())
@@ -571,6 +572,24 @@ impl Scene {
         self.can_install_staged_funded(epoch,ticket,&cooked,&backing,credit.as_ref())?;
         let old=self.chunks.iter().position(|c|c.ticket.tile==ticket.tile);
         Ok(PreparedInstall{scene:self,ticket,cooked,old,shape_credit:credit,_backing:Some(backing)})
+    }
+    /// Existing baseline and the Scene's own same-Cache supplement jointly
+    /// fund live shapes. A work scope cannot refund or impersonate either one.
+    fn check_shape_scope(&self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu)->Result<(),Error>{
+        if !cache.owns_temporary_cpu(scope)||self.shape_credit.as_ref().is_some_and(|p|!cache.owns_temporary_cpu(p)||!p.same_cache_as(scope)){return Err(Error::ForeignSource);}
+        if scope.bytes().checked_add(self.supplementary_shape_bytes()).is_none_or(|b|b<self.limits.shape_bytes+self.record_limit()){return Err(Error::Limit);}Ok(())
+    }
+    fn pending_shape_credit(&self,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,scope:&sop_world::streaming::TemporaryCpu,target:usize)->Result<Option<sop_world::streaming::TemporaryCpu>,Error>{
+        self.check_shape_scope(cache,scope)?;
+        if target<=self.limits.shape_bytes{return Ok(None);}
+        if self.memory_profile!=SceneMemoryProfile::NativeFullCityCache49||self.limits.shape_bytes!=NATIVE_R2_SHAPE_BYTES+self.supplementary_shape_bytes()||target>NATIVE_R2_FUNDED_SHAPE_BYTES{return Err(Error::Limit);}
+        cache.reserve_temporary_cpu(target-self.limits.shape_bytes).map(Some).ok_or(Error::Funding)
+    }
+    fn retain_shape_credit(&mut self,credit:Option<sop_world::streaming::TemporaryCpu>){
+        if let Some(mut credit)=credit{
+            if let Some(current)=self.shape_credit.as_mut(){let bytes=credit.bytes();credit.move_bytes_to(current,bytes).expect("checked same-Cache Scene shape credit");}else{self.shape_credit=Some(credit);}
+            self.limits.shape_bytes=NATIVE_R2_SHAPE_BYTES+self.supplementary_shape_bytes();
+        }
     }
     fn reserved_r2_shapes(&self)->usize{
         if self.r2.is_some()||self.memory_profile==SceneMemoryProfile::NativeFullCityCache49&&self.r2_budget{r2::SHAPE_CAPACITY_BYTES}else{0}

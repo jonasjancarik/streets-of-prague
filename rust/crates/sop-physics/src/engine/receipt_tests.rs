@@ -808,7 +808,7 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
         let tile=bytes.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let source=tile.physics.as_ref().unwrap().as_ref().unwrap().clone();let limits=CookLimits::for_source(&source);
         assert!(matches!(Cooked::prepare(&source,limits,||true),Err(CookError::Cancelled)));
         let mut cooked=Cooked::prepare(&source,limits,||false).unwrap();sum+=cooked.shape_bytes;eprintln!("district real {id:?}: {:?}; accumulated shapes={sum}",cooked.stats());
-        let key=cache.begin_replacement(old,0).unwrap();let next=key.next();
+        let key=cache.begin_replacement(old,0).unwrap();let next=key.next();scene.expect(2,next).unwrap();
         let mut token=cache.prepare_reserved_replacement(&key,tile.cpu_budget_bytes,0,&mut worker).unwrap();let (view,backing)=token.staging();
         let need=scene.staged_shape_supplement(2,next,&cooked,&backing).unwrap();
         if need>0{
@@ -840,9 +840,31 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
     assert!(matches!(scene.can_install(2,next,&cooked),Err(Error::Limit)),"unbacked old+candidate physical overlap still refuses");
     let old_handles=scene.chunks.iter().find(|c|c.ticket==old).unwrap().colliders.clone();let shapes=scene.status().shape_reservation_bytes;let supplement=scene.supplementary_shape_bytes();
     let mut token=cache.prepare_reserved_replacement(&key,tile.cpu_budget_bytes,0,&mut worker).unwrap();let (_,backing)=token.staging();assert_eq!(scene.staged_shape_supplement(2,next,&cooked,&backing).unwrap(),0);
+    // Deliberately substitute a REAL foreign Cache receipt; keep the genuine
+    // old receipt alive locally so no live geometry is ever refunded early.
+    let foreign=Cache::<sop_world::tile_job::PreparedTile>::new(Budget{cpu_bytes:supplement,..Default::default()}).unwrap();let valid=scene.shape_credit.replace(foreign.reserve_temporary_cpu(supplement).unwrap()).unwrap();
+    assert!(matches!(scene.can_install_staged_funded(2,next,&cooked,&backing,None),Err(Error::ForeignSource)),"retained supplement issuer is checked even with no incoming credit");drop(scene.shape_credit.replace(valid));
+
     assert!(old_handles.iter().all(|h|scene.backend.world.colliders.contains(*h)));assert_eq!(scene.status().shape_reservation_bytes,shapes);
     scene.prepare_install_staged_funded(2,next,cooked,backing,None).unwrap().publish();token.publish(tile);*published.last_mut().unwrap()=next;
     assert_eq!(scene.supplementary_shape_bytes(),supplement);assert!(old_handles.iter().all(|h|!scene.backend.world.colliders.contains(*h)),"old colliders genuinely removed at publication");
+    // R214a crossed installation then waited forever at the same exact limit.
+    // Real configured R2 birth consumes its ALREADY reserved primitive bank.
+    let before_birth=scene.status().shape_reservation_bytes;scene.prepare_r2_original(2,None,&actors::Inputs::default()).unwrap();assert_eq!(scene.status().shape_reservation_bytes,before_birth);
+    // The genuine frozen Home survey row keeps actual map/World/source identity.
+    let home=cache.resident(TileId(52,61)).unwrap();let lamp_ticket=home.ticket;let world=home.payload.as_ref().unwrap().world.clone();let digest=home.payload.as_ref().unwrap().source_digest;
+    let survey=sop_world::street_lamps::Source::decode(&index,&ready(files.read("lamps.bin.gz")).unwrap(),&sop_core::network::GraphBudget::new(Default::default())).unwrap();let row=*survey.rows().iter().find(|r|r.id==137762).unwrap();
+    let models=Arc::new(sop_world::models::street_lamps::Prepared::prepare().unwrap());let ground=world.lamp_deck(row.point[0],row.point[1]).unwrap().unwrap_or_else(||world.lamp_terrain(row.point[0],row.point[1]).unwrap());
+    let mut facing=None;let mut best=30.;for resident in cache.residents(){for road in &resident.payload.as_ref().unwrap().world.tiles[0].metadata.drive{if road.tunnel{continue;}for line in road.pts.windows(2){let ex=line[1][0]-line[0][0];let ey=line[1][1]-line[0][1];let d=ex*ex+ey*ey;let t=(((row.point[0]-line[0][0])*ex+(row.point[1]-line[0][1])*ey)/if d==0.{1.}else{d}).clamp(0.,1.);let dx=line[0][0]+ex*t-row.point[0];let dy=line[0][1]+ey*t-row.point[1];if dx.hypot(dy)<best{best=dx.hypot(dy);facing=Some(dy.atan2(dx));}}}}
+    let model=match row.kind{0=>0,2=>1,3=>4,_=>panic!("actual supported frozen lamp")};
+    let lamp=crate::native_lamp_post_source::Lamp::survey(&survey,row,crate::native_lamp_post_source::Owner{ticket:lamp_ticket,world:&world,digest},&models,crate::native_lamp_post_source::Style{ground,angle:facing.unwrap(),model}).unwrap();
+    let descriptor=cache.reserve_temporary_cpu(lamp.retained_bytes()).unwrap();let scratch=cache.reserve_temporary_cpu(Scene::lamp_post_construction_bytes()).unwrap();let wanted=[lamp.clone()];let sources=[lamp_posts::LiveSource{ticket:lamp_ticket,world:&world,descriptor:&lamp}];let shape_before=scene.status().shape_reservation_bytes;let credit_before=scene.supplementary_shape_bytes();let cpu_before=cache.cpu_headroom();
+    assert_eq!(shape_before,scene.status().shape_limit_bytes,"real exact-limit post-install boundary");assert!(scene_credit.bytes()<scene.status().shape_limit_bytes+R2_OWNER_RECORD_BYTES,"old single-scope check would refuse genuine paid supplement");
+    let obstruction=cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();assert!(matches!(scene.prepare_lamp_posts(2,&sources,&wanted,None,lamp_posts::Work::prepare(&cache,&scene_credit,&scratch).unwrap()),Err(Error::Funding)));drop(obstruction);assert_eq!(cache.cpu_headroom(),cpu_before);assert_eq!(scene.supplementary_shape_bytes(),credit_before);
+    drop(scene.prepare_lamp_posts(2,&sources,&wanted,None,lamp_posts::Work::prepare(&cache,&scene_credit,&scratch).unwrap()).unwrap());assert_eq!(cache.cpu_headroom(),cpu_before,"cancelled physical post candidate refunds its own256B loan");assert_eq!(scene.supplementary_shape_bytes(),credit_before);assert!(scene.lamp_post_status()["active"].as_array().unwrap().is_empty());
+    scene.prepare_lamp_posts(2,&sources,&wanted,None,lamp_posts::Work::prepare(&cache,&scene_credit,&scratch).unwrap()).unwrap().publish();assert_eq!(scene.status().shape_reservation_bytes,shape_before+128);assert_eq!(scene.supplementary_shape_bytes(),credit_before+128);assert_eq!(cache.cpu_headroom(),cpu_before-128);assert_eq!(scene.lamp_post_status()["active"].as_array().unwrap().len(),1);
+    scene.prepare_lamp_posts(2,&[],&[],None,lamp_posts::Work::prepare(&cache,&scene_credit,&scratch).unwrap()).unwrap().publish();assert_eq!(scene.supplementary_shape_bytes(),credit_before);assert_eq!(cache.cpu_headroom(),cpu_before,"authentic withdrawal removes backend shape before refund");
+    drop(wanted);drop(lamp);drop(world);drop(models);drop(survey);drop(descriptor);drop(scratch);
     let before=cache.cpu_headroom();let old_supplement=scene.supplementary_shape_bytes();
     let reset_credit=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
     let reset_scene=Scene::new_with_memory_profile(3,index,scene.assets.clone(),Limits{chunks:49,props:NATIVE_R2_PROP_CAPACITY,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();

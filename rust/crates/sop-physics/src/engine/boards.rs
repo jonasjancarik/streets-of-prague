@@ -317,8 +317,11 @@ impl Scene {
         boards: &[Arc<Board>],
         walker: Option<[f64; 2]>,
     ) -> Result<(), Error> {
+        self.prepare_close_funded(epoch,flights,boards,walker,None)
+    }
+    pub fn prepare_close_funded(&mut self,epoch:u64,flights:&[Arc<sop_world::building_close::Flight>],boards:&[Arc<Board>],walker:Option<[f64;2]>,funding:super::ShapeFunding<'_>)->Result<(),Error>{
         let prepared = self.check_boards(epoch, boards, walker)?;
-        self.prepare_steps(epoch, flights, walker)?;
+        self.prepare_steps_funded(epoch, flights, walker,funding)?;
         self.publish_boards(prepared);
         Ok(())
     }

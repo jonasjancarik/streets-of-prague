@@ -148,11 +148,13 @@ pub struct Prepared<'a> {
     wanted: &'a [Arc<Lamp>],
     retire: [bool; NATIVE_R2_PROP_CAPACITY],
     new: Vec<New>,
+    shape_credit:Option<sop_world::streaming::TemporaryCpu>,
 }
 impl Prepared<'_> {
     /// GPU/static Source readiness is checked before this infallible publication.
     /// No await, render frame or fixed step separates this and the native kept bank.
     pub fn publish(mut self) {
+        self.scene.retain_shape_credit(self.shape_credit.take());
         for i in (0..self.scene.props.len()).rev() {
             if self.retire[i] {
                 let p = self.scene.props.remove(i);
@@ -189,6 +191,7 @@ impl Prepared<'_> {
                 source: PropSource::Lamp(Arc::downgrade(&new.source), Some(new.fallen)),
             });
         }
+        self.scene.trim_shape_credit();
     }
 }
 impl Scene {
@@ -311,12 +314,13 @@ impl Scene {
     ) -> Result<Prepared<'a>, Error> {
         self.check_epoch(epoch)?;
         self.validate_step_sources()?;
+        self.check_shape_scope(work.cache,work._scope)?;
         if !self.r2_budget
             || !self.actor_bank_ready()
             || wanted.len() > self.lamp_post_capacity()
             || wanted.len() > CAPACITY
             || work.scratch.bytes() < Self::lamp_post_construction_bytes()
-            || work._scope.bytes() < self.limits.shape_bytes + self.record_limit()
+
         {
             return Err(Error::Limit);
         }
@@ -332,14 +336,8 @@ impl Scene {
             }
         }
         let additions = wanted.iter().filter(|p| !self.retains_lamp_post(p)).count();
-        if self
-            .status()
-            .shape_reservation_bytes
-            .checked_add(additions * 256)
-            .is_none_or(|n| n > self.limits.shape_bytes)
-        {
-            return Err(Error::Limit);
-        }
+        let target=self.status().shape_reservation_bytes.checked_add(additions*256).ok_or(Error::Limit)?;
+        let shape_credit=self.pending_shape_credit(work.cache,work._scope,target)?;
         let mut new = Vec::with_capacity(wanted.len());
         for (i, lamp) in wanted.iter().enumerate() {
             if !lamp.owns_map(&self.map) || wanted[..i].iter().any(|old| old.same_actor(lamp)) {
@@ -433,6 +431,7 @@ impl Scene {
             wanted,
             retire,
             new,
+            shape_credit,
         })
     }
     pub fn take_lamp_post_knocks(&mut self, epoch: u64) -> Result<Batch, Error> {
