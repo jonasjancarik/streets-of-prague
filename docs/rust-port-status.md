@@ -1,5 +1,36 @@
 # Rust engine port: remaining-stage ledger
 
+## Captured/default rail preparation integrated; ordinary/quality open — 9 December
+
+Reviewed return `13caefe12` is integrated as `c0679e9d3`. All four failing rail
+homes now preserve their complete Source footprints on captured default R1
+receivers within the original work, preparation and shared auxiliary limits.
+Exact pre-f32 lineage proves only genuine adjacent cast wedges; absent or
+ambiguous provenance, unsupported gaps and unequal-height joins remain refused.
+No support geometry or physics authority changes. Inclusive source-face AABB
+queries, bounded median selection and covered-cell hidden-overlap elision avoid
+unnecessary receiver work and subdivisions, preserving original winner order,
+planes and Source alpha. Default no-proof record/allocation sizes remain intact.
+
+Compact banks including Arc headers are 558,776B (`52_61`), 604,760B (`53_61`),
+825,732B (`54_61`) and 465,788B (`51_61`), below the shared 1MiB cap. These homes
+have no level0 Trambed source faces; this is not positive bed-family coverage.
+The tightest total work is 9,788,269 under10M, and preparation peak3,570,653B
+under8MiB. Seven guard tests, a real-cohort native ownership/cancellation/retry
+test and strict World Clippy pass. Root native feature Clippy also passes in
+51.696s. Receipts: `.codex-attachments/r235-tram-repair/rail-r1-result.json` and
+`.codex-attachments/r235-rail-prep-dev-playable-batch/result.json`.
+
+This remains preparation. Actual current receivers mix seven captured tiles
+with ordinary GPU tiles that have no physics IR. ManualHigh also requests
+8m/2m render spacing, whose actual triangles can differ from default physical
+capture. Main owns the contract: a distinct compact pre-cast render witness
+inside immutable World, billed by its normal retained/pin accounting, with no
+World backlink, extra physics capture or cooking. `water_recovery` owns this
+producer/wiring on `codex/rust-render-ground-witness`; `tram_recovery` owns its
+Ground adapter and actual mixed/default/quality regression. No production
+candidate, native runtime health or matched throughput pass is claimed yet.
+
 ## Separate cold preparation from warmed measurements — 9 December
 
 R234's queued/loading GPU-requested tiles and rising ticket/stale counters show
