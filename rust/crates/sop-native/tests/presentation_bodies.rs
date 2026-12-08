@@ -77,6 +77,31 @@ fn ordinary_body_context_preserves_existing_frame_and_hatch_inputs_exactly() {
 }
 
 #[test]
+fn captured_retargeted_start_requires_actual_self_ground_before_preview() {
+    let mut game=if let Some(path)=std::env::var_os("SOP_NATIVE_START_PACKET"){
+        let value:serde_json::Value=serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        serde_json::from_value(value["last"]["game"].clone()).unwrap()
+    }else{Game::default()};
+    game.paused=true;game.driving=false;game.view=sop_core::play::View::Overhead;
+    let point=[game.walker.x,game.walker.y];let before=serde_json::to_value(&game).unwrap();
+    struct Page {point:[f64;2],ready:bool,height:f64}
+    impl Ground for Page {
+        fn ready(&self,x:f64,y:f64)->bool{assert_eq!([x,y],self.point);self.ready}
+        fn height(&self,x:f64,y:f64)->f64{assert!(self.ready,"missing Source page must not supply a fallback height");assert_eq!([x,y],self.point);self.height}
+        fn solid(&self,_:f64,_:f64)->bool{panic!("SELF extraction must not query a provisional Original/collision body")}
+    }
+    let missing=Page{point,ready:false,height:12.446802421686249};
+    assert!(presentation::BodyFrame::unpublished_start(&game,&missing).is_err(),"actual missing SELF page refuses a drawable frame");
+    assert_eq!(serde_json::to_value(&game).unwrap(),before);
+    let ready=Page{ready:true,..missing};let frame=presentation::BodyFrame::unpublished_start(&game,&ready).unwrap();
+    assert!(frame.frame.actors[0].visible);assert!(!frame.frame.actors[1].visible);assert!(frame.frame.paused);assert!(frame.controlled.is_none());
+    assert_eq!(serde_json::to_value(&game).unwrap(),before,"real page arrival does not advance or publish gameplay");
+    assert!(presentation::BodyFrame::unpublished_start(&game,&Page{height:f64::NAN,..ready}).is_err(),"invalid ready Source geometry remains an error");
+    game.paused=false;assert!(presentation::BodyFrame::unpublished_start(&game,&ready).is_err(),"live extraction cannot acquire preview permission");
+    game.paused=true;game.driving=true;assert!(presentation::BodyFrame::unpublished_start(&game,&ready).is_err(),"controlled body cannot use unpublished preview");
+}
+
+#[test]
 fn carried_picture_uses_unscaled_actual_body_and_hides_in_the_occupied_car() {
     use sop_core::driving::cycle::bags::{BagColour, Carried};
     let mut game = Game::default();

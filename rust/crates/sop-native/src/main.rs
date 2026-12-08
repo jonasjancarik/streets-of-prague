@@ -7931,6 +7931,11 @@ impl App {
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         self.presentation_error = None;
+        // A re-aimed unpublished start can switch to Overhead before its
+        // genuine SELF page arrives. Keep the retained canvas, just as Third's
+        // camera does, rather than asking live extraction for a provisional
+        // Original/SELF pose. This does not admit a frame or release the start.
+        if self.held_start_preview()&&!world.ready(self.game.walker.x,self.game.walker.y){return;}
         if self.metro_trip.trip.is_some() && !world.ready(self.game.walker.x,self.game.walker.y) {
             let dt=if self.game.paused||self.suspended||self.occluded {0.}else{dt};
             if let Err(e)=self.refresh_metro_picture(true,dt){self.metro_trip.gpu_error=Some(format!("{e:#}"));}
