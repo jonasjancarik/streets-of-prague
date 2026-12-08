@@ -19,6 +19,20 @@ function guard(s){
   assert(s.player_air?.requested&&!s.player_air.error,'actual player aircraft prerequisite fault');
   assert(!s.fire?.error&&!s.fire?.gpu_error,'actual shared Source effects prerequisite fault');
 }
+// The normal demo is the authored dry ground pad, not a roof/deck/water landing.
+// Occupied Source helicopters keep resting=false even after touching down.
+export function playerAirGroundLanded(active,g){
+ const h=active?.state;assert(h&&h.point.length===2&&[...h.point,h.z,h.vz,h.damage].every(Number.isFinite),'actual aircraft snapshot required');
+ if(!g.ready)return false;
+ assert(g.level===0&&Number.isFinite(g.terrain)&&g.water===false&&g.base_cell===0&&g.cell===0&&Array.isArray(g.layers)&&g.layers.every(l=>Number.isInteger(l.level)&&Number.isFinite(l.height)&&(l.level<=0||l.height<=g.terrain||l.height>h.z+1.5))&&(g.rooftop===null||Number.isFinite(g.rooftop)&&g.rooftop>h.z+.6),'normal pad requires current dry level-zero support without a selected roof/deck');
+ return !h.wrecked&&h.damage<100&&Math.abs(h.vz)<=1.5&&h.z-g.terrain<.6;
+}
+export function playerAirEyeSubject(s,key,point){
+ const air=s.player_air?.entries?.find(e=>e.key.epoch===key.epoch&&e.key.serial===key.serial);assert(air?.detailed&&s.player_air.hull_ready&&!s.player_air.active&&s.game.view==='eye'&&!s.game.walker.flight,'actual unoccupied aircraft and ordinary Foot Eye required');
+ const c=s.camera,delta=point.map((v,i)=>v-c.eye[i]),forward=c.target.map((v,i)=>v-c.eye[i]),distance=Math.hypot(...delta),dot=delta.reduce((a,v,i)=>a+v*forward[i],0)/(distance*Math.hypot(...forward));
+ assert(distance>=1.5&&distance<=12&&dot>.95,'parked helicopter subject must be outside the Eye and in its actual forward cone');assert(Math.hypot(air.state.point[0]-point[0],air.state.point[1]+point[2])<.05,'Eye target belongs to another aircraft pose');
+ return{key,point,camera:c,distance,forward_dot:dot,visual_review_required:true};
+}
 export function approach(tile,pad){
   const choices=[];
   for(const edge of tile.walk)for(let i=1;i<edge.pts.length;i++){
@@ -46,7 +60,10 @@ export const scenario={
     const tile=JSON.parse(readFileSync(join(data,'tiles/54_57.json'),'utf8')),way=approach(tile,pad);
     // Continue the unchanged genuine Source Foot save; no unrelated car trip.
     assert(!s.game.driving&&!s.game.boarding.play&&!s.game.walker.flight);
-    const walking=await walkSourceRoute(context,{goal:way.point,label:'authored-helipad',endpointGap:1,
+    // An unchanged genuine Foot save can already be beside this fixed authored
+    // pad. It still proves the same current dry connector and real E entry.
+    const nearPad=distance([s.game.walker.x,s.game.walker.y],pad)<3.5;
+    const walking=nearPad?{reused_prefix:true,kind:'genuine Foot already within ordinary authored-pad boarding radius',point:[s.game.walker.x,s.game.walker.y],pad,steps:0}:await walkSourceRoute(context,{goal:way.point,label:'authored-helipad',endpointGap:1,pace:'run',
       guard,arrived:s=>distance([s.game.walker.x,s.game.walker.y],way.point)<1,
       stepAllowance:w=>({profile:'actual_helipad_walking_way',max_steps:Math.min(36000,Math.max(7200,Math.ceil(w.length*60/2.5)+2400))})});
     s=await call({op:'status'});
@@ -56,10 +73,12 @@ export const scenario={
       const point=from.map((v,k)=>v+(pad[k]-v)*i/n),surface=await call({op:'surface',x:point[0],y:point[1],level:0});
       assert(surface.ready&&surface.cell===0&&surface.level===0&&Number.isFinite(surface.height),'actual pad connector is obstructed');
     }
-    s=await walkTo(pad,'authored-pad-foot-arrival');
+    if(distance([s.game.walker.x,s.game.walker.y],pad)>=1)s=await walkTo(pad,'authored-pad-foot-arrival');
     for(let n=0;n<120&&!s.player_air.entries?.some(e=>distance(e.state.point,pad)<1);n++)s=await step({},1);
     assert(s.player_air.hull_ready&&s.player_air.entries.some(e=>distance(e.state.point,pad)<1),'authored pad aircraft did not admit');
-    await shot('player-air-parked-eye','eye');await shot('player-air-parked-top','overhead');
+    // At pad centre the Foot Eye can be inside the hull. Inspect it from the
+    // genuine ordinary exit later; this overhead is the initial parked picture.
+    await shot('player-air-parked-top','overhead');
     s=await call({op:'interact'});const key=s.player_air.active?.key;assert(key,'ordinary E did not board the real pad aircraft');
     const initial=s.player_air.active.state,hidden=structuredClone(s.game.walker);
     await assert.rejects(call({op:'save',slot:'hand:99'}),{message:'Get out of the helicopter before saving'},'Source forbids save even aboard a landed aircraft');
@@ -99,11 +118,18 @@ export const scenario={
       assert(!s.player_air.active&&!s.game.walker.flight&&!s.game.driving,'Source Foot reload retained an aircraft/parachute association');
       departure={bailout:true,canopy:true,saved_while_flight:savedFlight,landed,boarding_fallback:[jump.from_x,jump.from_y]};
     }else{
-      for(let n=0;n<900&&!s.player_air.active.state.resting;n++)s=await step({run:true},1);
-      assert(s.player_air.active.state.resting&&!s.player_air.active.state.wrecked,'ordinary descent did not land');
+      let landing=null;
+      for(let n=0;n<=900;n+=6){
+        const active=s.player_air.active;assert(active&&active.key.epoch===key.epoch&&active.key.serial===key.serial&&!active.state.wrecked);
+        if(active.state.z<=initial.z+.6){const surface=await call({op:'surface',x:active.state.point[0],y:active.state.point[1],level:0});if(playerAirGroundLanded(active,surface)){landing={key,clock:s.progress.clock,scene_step:s.physics.scene.steps,state:active.state,surface};break;}}
+        assert(n<900,'ordinary descent did not reach actual Source pad support');s=await step({run:true},6);
+      }
+      assert(landing,'ordinary descent did not land');mark('player-air-landed-source-support',{...s,player_air_landing:landing});
       s=await call({op:'interact'});assert.equal(s.player_air.active,null);assert(s.game.walker.flight===null);
-      await shot('player-air-landed-exit-eye','eye');s=await saved('hand:1');s=await menuReload('player-air-landed-source-menu');
-      departure={landed_exit:true};
+      await call({op:'view',view:'eye'});s=await step({},12);const target=s.player_air.entries.find(e=>e.key.epoch===key.epoch&&e.key.serial===key.serial);assert(target,'landed exit must retain the actual aircraft');
+      const point=[target.state.point[0],target.state.z+1,-target.state.point[1]],w=s.game.walker,e=s.camera.eye,aim={yaw:Math.atan2(Math.sin(Math.atan2(-point[2]-w.y,point[0]-w.x)-w.h),Math.cos(Math.atan2(-point[2]-w.y,point[0]-w.x)-w.h)),pitch:Math.atan2(point[1]-e[1],Math.hypot(point[0]-e[0],point[2]-e[2]))};
+      const eye=await shot('player-air-landed-exit-eye','eye',{aim});const eyeProof=playerAirEyeSubject(eye,key,point);mark('player-air-landed-eye-subject',{...eye,player_air_eye:eyeProof});s=await saved('hand:1');s=await menuReload('player-air-landed-source-menu');
+      departure={landed_exit:true,landing,eye_subject:eyeProof};
     }
     assert.equal(s.progress.money,money,'ordinary aircraft lifecycle changed the saved Foot wallet');
     mark('player-air-lifecycle-complete',s);

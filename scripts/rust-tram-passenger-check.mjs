@@ -38,7 +38,7 @@ export function rideSample(s,goal){return goal?.point?.every(Number.isFinite)&&M
 export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,allServices=false,manualDriving=false,tramShift=false,saveWhileDriving}){
  shot=detailShots(shot,'trams',57,68);
  let s=await call({op:'status'});tram(s);sourceDetailPolicy(s,'trams',57,68);if(allServices){assert.equal(s.trams.profile,'native_known_all_source_tram_services');assert.equal(s.trams.runtime.lines.length,37);assert.equal(s.trams.runtime.population_capacity,442);assert.equal(s.trams.runtime.constructor_draws,37+2*s.trams.runtime.constructor_population);}const initial={clock:s.progress.clock,money:s.progress.money,original:s.police.body_presence.original};assert(!s.game.driving&&initial.original);
- await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform',endpointGap:10,arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});
+ await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform',endpointGap:10,pace:'run',arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});
  s=await call({op:'status'});let ticks=0;const waiting=[],encounters=new Map(),doorAttempts=[];
  // Multi-route passenger acceptance is reused by the manual scenario. Its
  // setup needs one genuine supported arrival, not a second timetable demo.
@@ -54,10 +54,10 @@ export async function observeTram({call,step,mark,shot,recover,recordWalkRoute,a
    if(a?.pictured&&a.dwell>0){
      assert(doorAttempts.length<6,'bounded genuine arrival attempts exhausted');
      const spot=boardingPoint(a,[s.game.walker.x,s.game.walker.y]),attempt={id:a.id,route:a.line,kind:a.kind,start_clock:s.progress.clock,dwell:a.dwell,from:[s.game.walker.x,s.game.walker.y],...spot};doorAttempts.push(attempt);
-     const walked=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:spot.goal,label:'tram-door',endpointGap:3,arrived:s=>s.trams.boardable!==null,interrupted:s=>doorInterrupted(s,a.id),guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=walked.steps;
+     const walked=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:spot.goal,label:'tram-door',endpointGap:3,pace:'run',arrived:s=>s.trams.boardable!==null,interrupted:s=>doorInterrupted(s,a.id),guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=walked.steps;
      s=await step({},1);ticks++;Object.assign(attempt,{outcome:walked.interrupted??'source_boardable',end_clock:s.progress.clock,at:[s.game.walker.x,s.game.walker.y],boardable:s.trams.boardable,actual_dwell:s.trams.runtime.actors.find(v=>v.id===a.id)?.dwell??null});
      mark('actual-tram-door-attempt',{...s,tram_wait:{attempt}});
-     if(walked.interrupted&&Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])>=10){const back=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform-return',endpointGap:10,arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=back.steps;s=await call({op:'status'});}
+     if(walked.interrupted&&Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])>=10){const back=await walkSourceRoute({call,step,mark,recordWalkRoute},{goal:STOP,label:'tram-platform-return',endpointGap:10,pace:'run',arrived:s=>Math.hypot(s.game.walker.x-STOP[0],s.game.walker.y-STOP[1])<10,guard:s=>{tram(s);assert(!s.trams.runtime.active);}});ticks+=back.steps;s=await call({op:'status'});}
    }else{s=await step({handbrake:true},6);ticks+=6;}
    if(allServices){s=await step({handbrake:true},6);ticks+=6;}
    if(waiting.length<64&&ticks%120===0)waiting.push({ticks,clock:s.progress.clock,board:s.trams.runtime.board,time:s.trams.time});
