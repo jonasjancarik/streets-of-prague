@@ -1,5 +1,26 @@
 # Rust engine port: remaining-stage ledger
 
+## R211 combined production candidate, 8 December
+
+The actual district crash is repaired byc334b54: physical-wheel frame storage
+derived from the existing1024 admitted cycle instances replaces the obsolete41
+subset. All allocation and CPU/GPU/Queue quotes follow the same bound; actor caps,
+Source density and legacy one-Bike path are unchanged. Existing actual20-model
+case exercises42 and1024 physical packets with zero per-frame allocations,
+overflow preserving accepted draws, cancellation and full credit refund:1PASS
+0.06s after16.195s focused Render compilation. Complete simultaneous current,
+candidate, immutable upload and Queue10,696,480B fits the existing16MiB payer;
+frameCPU852,968B fits paid859,096B quote. Native strict66.612s and shared Wasm
+strict49.502s pass. No Native unit graph or worker GPU run was added.
+
+Main now builds one compatible Native/Wasm production pair for this correction,
+the integrated exact-once World raw-mesh invoice and browser Overhead/support
+separation. Reuse unchanged worker checks and complete R210 night/fresh/manual
+evidence. The next expensive runs answer actual district continuity and complete
+176 bus travel; neither is declared passed by CPU checks. Native practical opt1
+is correctness-only, with performance still unqualified. Independent Web tram and
+inactive-resource owners continue in fixed slots without changing this candidate.
+
 ## R211 integrated browser support; actual district Bike crash, 8 December
 
 The complete R210 wet-night/fresh scene remains accepted and is reused. The new
