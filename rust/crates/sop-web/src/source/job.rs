@@ -89,6 +89,9 @@ pub struct SourceResult {
     pub(super) scope: Arc<TemporaryCpu>,
     pub(super) permit: crate::rapier::WorkerCredit,
 }
+// The host-neutral real-data restoration case uses this stricter envelope;
+// publication above still invoices the actual target-sized header exactly.
+const _:()=assert!(std::mem::size_of::<SourceResult>()<=64*1024);
 #[wasm_bindgen]
 impl SourceJob {
     pub async fn run(self) -> SourceResult {
