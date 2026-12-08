@@ -1,5 +1,52 @@
 # Rust engine port: remaining-stage ledger
 
+## R221 combined startup and namespace repair; practical time efficiency, 8 December
+
+R220 optimized source945187031/frozenf1e204e7 builds260.899s. The real wire
+dependency is crossed: ordinary walking reaches and boards Swan6. The first
+held product menu also renders; ordinary Start then exposes an unpaid tram
+snapshot on its separate cold candidate. Integrated80adda7b1 prepays that actual
+candidate with its existing GraphBudget before publication. Its full snapshot,
+refusal, cancellation and last-drop case passes; Native strict passes36.531s.
+Aircraft passes the real policy/constructor checks, then refuses semantic DTO
+growth following live parked-namespace expansion. Integratedeb636934a prepays
+the exact future DTO bank on the same Graph and Cache before IDs mutate. Core
+case passes19.242s; Native strict65.282s. The extended Native unit case was not
+executed. Both runtime fixes share the next production build and affected checks.
+
+Practical check1796746258671-24828 reuses the immutable R220 executable with
+ordinary running and safe batches frombd2ba99d7. The graph approach takes676
+ticks/18.270s, versus1210ticks/75.039s previously; the dry-bank connector takes
+1026ticks rather than4094. A genuine ordinary Foot hand save before E is now
+captured with unchanged Source bytes and authenticated ring-zero dry support,
+so later checks can start at the actual bank instead of repeating the approach.
+All three occupied Swan views capture. The overall run remains FAILED: ordinary
+forward pedalling stops after about3.62m at actual bank/water, before the8m
+observer target. Owner is classifying the route versus production movement;
+no fabricated save, actor relocation or movement pass is claimed.
+
+That check takes192.258s overall:60.7s of simulation in151.851s of step wall
+time, ratio0.400x, not10x. Recorded work includes47.986s tick,27.309s refresh,
+11.504s status and16.055s readiness sleeps;733 replies report readiness waits.
+These are correctness timings, not clean FPS. Existing cold/support ownership
+guards remain intact. The3km/h original parking manoeuvre is its explicit
+0.8m/s observer target; the district route already uses the proven faster taken
+car departure, while the original owned departure stays separately required.
+
+Paused Lamp3-to2 and Sun2048-to512 comparisons reproduce the same facade
+stripes without advancing actors or clock. Diagnostic protocols pass; appearance
+does not. Lighting traces actual facade/shell ownership and current bindings.
+No speculative bias change or repeated full weather lifecycle is justified.
+Full Start/Continue/New, flight, complete boat lifecycle, district traversal,
+native performance/platform and subsequent browser gates remain open.
+
+Batch timing: tram commit16:52CET, DTO commit17:04CET, controller commit17:08CET;
+integration completed approximately17:14CET. Exact Git and scenario timestamps
+remain in their existing receipts; message delivery times were not measured.
+Free disk29.02GiB before the combined build, with the hard25GiB guard retained.
+R220 reuse6 was a setup-only sandbox lock-file refusal before gameplay; reuse7
+is the actual movement failure above. Neither is relabelled as a pass.
+
 ## R220 complete startup and active wire dependency repair, 8 December
 
 R219 normal optimized build passes349.462s, sourceadfb2570f/frozenf0f5144f.

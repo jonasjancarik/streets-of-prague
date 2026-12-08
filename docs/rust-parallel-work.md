@@ -1,5 +1,27 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R221 — reduce setup and execution time
+
+1. Main integrates DTO and cold-tram prepayment into one optimized Native build,
+   then runs full ordinary Start/Continue/New and flight. Reuse accepted recovery,
+   ferry and night evidence. No per-helper builds or browser-specific queue work.
+2. bus_recovery owns actual fixed-step elapsed-time diagnosis and the Swan
+   forward bank obstruction end to end. Use the genuine before-E land checkpoint
+   from1796746258671-24828, not another long approach or edited Source save.
+3. ground_cold owns current required-page/collider/actor readiness. The captured
+   Crowd wait is a genuine missing demanded page and retained continuation;
+   no stale-completion waiver or new solver work is justified. Cold/menu tram
+   snapshot prepayment is integrated; remain responsible for actual startup
+   readiness failures on the combined candidate.
+4. lighting_recovery owns the visible facade stripes, actual producer/binding
+   diagnosis and a complete reviewed fix. Lamp-level and Sun-size comparisons
+   are already sufficient to reject resolution-only tuning as the next task.
+
+The dry-bank script now uses ordinary running with bounded batches and saves
+before boarding. Actual timing improved, but simulation remains slower than
+real time. Measure rather than claim acceleration. Tight original parking stays
+a focused0.8m/s case; district traversal uses its proven faster departure.
+
 ## Current critical path and owners, R220 — native completion first
 
 1. Main integrates complete returns into one Native candidate, then serializes
