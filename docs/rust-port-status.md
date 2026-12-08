@@ -1,5 +1,34 @@
 # Rust engine port: remaining-stage ledger
 
+## Full-checkpoint producer fault audit, R235 preparation — 8 December
+
+A recursive audit of the actual R234 neutral full status finds 13 nonempty
+current error/fault paths, all instances/aggregates of the known water and tram
+failures. The full-product checkpoint now checks current producer fault keys
+throughout the full reply as well as requiring the named water/tram diagnostic
+arrays. This scan runs at full checkpoints, outside inner tick loops; historical
+`last_*` diagnostics keep their separate meaning. Focused checks reject the
+captured failure, missing diagnostics and injected other-family current faults
+while preserving historical-only records. No runtime health pass is claimed.
+
+## Static-tram packet storage integrated, R235 preparation — 8 December
+
+Reviewed return `d11d017e9` is integrated as `93c0a849c`. Actual `53_59`
+ordinary, R1 and direct preparation now retain the complete 13-part static-tram
+bank in 1,692,064B under the unchanged 2,097,152B cap (previous refusal
+2,214,280B). The existing per-part 32768-vertex bound allows exact u16 indices;
+GPU invoices include four-byte buffer padding and projected overlays retain
+their u32 format. No triangle, vertex attribute, paint field or Charles prefix
+is removed. All three affected Charles tiles, gauge/direction and renderer
+release Clippy pass in the isolated owner target. Development tests used
+sop-world opt0 for correctness only. The failed sort/dedup experiment is
+preserved and its ineffective runtime sorting was removed.
+
+Receipt `.codex-attachments/r235-tram-repair/packet-result.json` records exact
+index checks, 5,049,488B preparation peak under 32MiB and 6,717,504 work under
+10M. Native integration/device qualification is pending the combined candidate.
+The four rail projection failures remain open and are a separate required fix.
+
 ## Submitted queue polling, R235 preparation — 8 December
 
 R234's recorded presentation counts exceed its requested 5Hz preview: the

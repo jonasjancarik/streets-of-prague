@@ -331,6 +331,15 @@ export function validateProductPackets(s){
   for(const [name,rows] of [['mapped water',water],['static tram',tram]])for(const row of rows)assert(!row.error,`${name} tile failure: ${JSON.stringify({ticket:row.ticket,error:row.error})}`);
   assert.equal(rails.length,0,`static tram rail projection failures: ${JSON.stringify(rails)}`);
   assert.equal(bed.length,0,`static tram bed projection failures: ${JSON.stringify(bed)}`);
+  // This runs only at full product checkpoints, outside inner tick loops.
+  // Preserve visibility of current producer faults beyond the named families;
+  // historical last_* diagnostics retain their separate meaning.
+  const pending=[[s,'']];
+  while(pending.length){const [value,path]=pending.pop();for(const [key,item] of Object.entries(value)){
+    const at=path?path+'.'+key:key;
+    if(/^(error|errors|fault|failure|gpu_error|load_error|input_error)$/.test(key)&&item!==null&&item!==false&&item!==0&&item!==''&&(!Array.isArray(item)||item.length))assert.fail(`full product producer failure ${at}: ${JSON.stringify(item).slice(0,2000)}`);
+    if(item&&typeof item==='object')pending.push([item,at]);
+  }}
   return s;
 }
 function productFamilies(s){
