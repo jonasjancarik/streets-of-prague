@@ -1,5 +1,33 @@
 # Rust engine port: remaining-stage ledger
 
+## Successor integration, R230, 8 December
+
+The new main owns integration on `codex/rust-engine-completion`. Existing
+native camera/radio/flight and other bounded evidence remains accepted only at
+its recorded scope; all unfinished native and later browser/platform gates stay
+open. Protected user files match the handoff. No predecessor worker is active.
+
+Commit `25db32b7a` initializes newly constructed route-driven buses and generic
+heavy traffic at the controller's actual body centre, and adds opt-in scripted
+Rapier solve timing. The scheduled-bus and actual heavy-constructor focused tests
+pass. Optimized R230 built in 316.905s and froze as `76593cc1`; this is not a
+performance qualification. The original bus fault is not yet verified in the
+full world.
+
+The first scenario attempt was blocked by sandbox access to the shared lock;
+its receipt is preserved. Two subsequent R230 full-product attempts
+`1796763773712-29168` and `1796763869659-29872` each stopped before any
+completed tick on the same held `51_61` replacement and
+`replacement_retained_cook_headroom`. The joined candidate and a separately
+restored idle worker each own 385,875,968 bytes. The working correction releases
+only an unshared idle owner and repeats the existing room check, with old-image
+retained CPU included for collision-first publication. Its actual worker-pool
+ownership test passes, including a live loan refusal; an initial test fixture
+failed because its old tile had not reached eligible resident state, then passed
+after the fixture was corrected. The existing collision-first fallback test also
+passes. The rebuilt runtime remains pending. Neither failed run is a warmed baseline;
+there is no measured speedup. Do not start the long district replay yet.
+
 ## Controlled coordinator handoff, 8 December
 
 At the user's request this coordinator is checkpointing without another

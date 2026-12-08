@@ -1,6 +1,6 @@
 //! One bounded source-preparation lane. Required physics wins over optional
 //! close work; no unused 384 MiB credit can block the restore that configures it.
-use sop_world::streaming::{Cache, TemporaryCpu};
+use sop_world::streaming::{Cache, Replacement, TemporaryCpu};
 use std::sync::{Arc, Weak};
 const PHYSICS_BYTES: usize = sop_world::tile_job::physics_budget::WORKER_BYTES;
 
@@ -80,6 +80,14 @@ impl SourceWorkerPool {
             }
         }
     }
+    /// An already joined replacement owns its own worker permit. If an idle
+    /// next-worker reservation was restored meanwhile, release that exact
+    /// unshared owner before testing whether the next worker can be funded.
+    pub(crate) fn replacement_room<T>(&mut self, cache: &Cache<T>, key: &Replacement, bytes: usize, permit: &TemporaryCpu, room: usize) -> bool {
+        if cache.replacement_leaves_temporary_room(key, bytes, permit, room) { return true; }
+        drop(self.take());
+        cache.replacement_leaves_temporary_room(key, bytes, permit, room)
+    }
     pub(crate) fn give_back(&mut self, permit: TemporaryCpu) {
         debug_assert!(self.idle.is_none());
         self.idle = Some(Arc::new(permit));
@@ -150,6 +158,28 @@ mod tests {
             gpu_bytes: 1,
         })
         .unwrap()
+    }
+    #[test]
+    fn joined_replacement_releases_only_unshared_duplicate_worker_credit() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let worker = WorkerBudget::Generated.bytes();
+        let mut cache = Cache::new(Budget { tiles: 1, jobs: 1, cpu_bytes: worker * 2 + 64, gpu_bytes: 1 }).unwrap();
+        cache.reconcile([Demand { tile: TileId(0,0), priority: 0, required: true, cpu_required: true, gpu_requested: true }]).unwrap();
+        let old = cache.requests()[0];
+        assert!(cache.finish(old, Ok(((), 32))));
+        assert!(cache.coarse_ready(old, 0));
+        let key = cache.begin_replacement(old, 0).unwrap();
+        let candidate = cache.reserve_temporary_cpu(worker).unwrap();
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(true, false, false);
+        pool.restore_with_budget(&cache, false, WorkerBudget::Generated);
+        let loan = pool.credit().unwrap().clone();
+        assert!(!pool.replacement_room(&cache, &key, 48, &candidate, worker + 32));
+        assert_eq!(pool.lent_bytes(), worker, "a live owner cannot be refunded");
+        drop(loan);
+        assert!(pool.replacement_room(&cache, &key, 48, &candidate, worker + 32));
+        assert_eq!(pool.idle_bytes(), 0);
+        assert!(cache.replacement_leaves_temporary_room(&key, 48, &candidate, worker + 32), "includes retained old picture");
     }
     #[test]
     fn actual_bus_plain_credit_fits_and_old_loan_survives_recipe_change() {

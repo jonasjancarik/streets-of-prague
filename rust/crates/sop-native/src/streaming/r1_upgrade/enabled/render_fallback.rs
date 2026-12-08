@@ -58,7 +58,7 @@ impl Streaming {
             }else{i+=1;}
         }Ok(())
     }
-    pub(super) fn publish_collision_before_image(&mut self,physics:&mut Physics,renderer:&mut Renderer,pending:&mut Pending,continuation:Option<(u64,u64)>)->Result<bool>{
+    pub(super) fn publish_collision_before_image(&mut self,physics:&mut Physics,renderer:&mut Renderer,pending:&mut Pending,continuation:Option<(u64,u64)>,next_room:usize)->Result<bool>{
         if !pending.key.scene||pending.charged||pending.uploaded!=0||pending.gpu_owner.is_some(){return Ok(false);}
         let old=pending.key.replacement.old();let next=pending.key.replacement.next();
         // Keep the existing atomic image+Scene publication when it is funded.
@@ -78,6 +78,10 @@ impl Streaming {
         let mut retained=Box::new(Retained{tile:None,cpu:None,gpu:None,_headers:self._cpu_admission_charge.clone(),_map_scope:candidate._map_scope.clone()});
         let world=Arc::downgrade(&candidate.tile.world);let old_world=Arc::downgrade(&prior.world);let digest=candidate.tile.source_digest;
         let cpu_bytes=self.cache.resident(old.tile).unwrap().cpu_bytes;let gpu_bytes=self.cache.resident(old.tile).unwrap().gpu_bytes;
+        // The fallback keeps the old CPU owner as well as the new resident.
+        // Do not promise the next cook using the old owner's future refund.
+        let Some(room)=next_room.checked_add(cpu_bytes) else{return Ok(false);};
+        if !self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,room){return Ok(false);}
         let probe_ready=prior.facade_error.is_none()&&prior.shell.is_ok()&&prior.world.source_roof_readiness().is_ready();
         let owner=renderer.owner_stamp();let page=renderer.prepare_tile_fallback(old)?;
         physics::expect(physics,pending.key.epoch,next,true)?;pending.scene_expected=true;

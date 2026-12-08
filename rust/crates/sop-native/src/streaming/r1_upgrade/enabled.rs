@@ -486,8 +486,8 @@ impl Streaming {
                     candidate.shape_credit.as_ref(),
                 )?
             };
-            if !self.cache.replacement_leaves_temporary_room(
-                &pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
+            if !self.worker_pool.replacement_room(
+                &self.cache,&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
                 next_room,
             ) {
                 let growth=candidate.tile.cpu_budget_bytes.saturating_sub(self.cache.resident(old.tile).unwrap().cpu_bytes);
@@ -497,7 +497,7 @@ impl Streaming {
                     return Ok(true);
                 }
             }
-            if render && self.publish_collision_before_image(physics,renderer,&mut pending,continuation)?{return Ok(false);}
+            if render && self.publish_collision_before_image(physics,renderer,&mut pending,continuation,next_room)?{return Ok(false);}
             let candidate = pending.candidate.as_mut().unwrap();
             let normal = candidate.tile.chunks.len();
             let typed = candidate.tile.facade_chunks.len();
