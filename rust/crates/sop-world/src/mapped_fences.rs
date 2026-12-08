@@ -395,8 +395,8 @@ mod tests {
                 _ => panic!("immediate actual source"),
             }
         }
-        let data =
-            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+        let data = Files(std::env::var_os("SOP_TEST_UJEZD_DATA").map(PathBuf::from).unwrap_or_else(||
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now")));
         let cache = Files(
             std::env::var_os("SOP_R1_FACADE_CACHE")
                 .expect("explicit genuine cache")
@@ -413,18 +413,28 @@ mod tests {
             .unwrap(),
         );
         let mut previous: Option<Box<Prepared>> = None;
-        for (id, capture, sections, counts) in [
-            (TileId(2, 1), true, 196, [2352, 0, 0, 0, 0]),
-            (TileId(2, 2), true, 96, [1152, 0, 0, 0, 0]),
-            (TileId(1, 1), true, 242, [2808, 1152, 0, 0, 0]),
-            (TileId(2, 1), false, 196, [2352, 0, 0, 0, 0]),
-            (TileId(2, 2), false, 96, [1152, 0, 0, 0, 0]),
+        for (id, capture, full_seed, sections, counts) in [
+            (TileId(2, 1), true, true, 196, [2352, 0, 0, 0, 0]),
+            (TileId(2, 1), true, false, 196, [2352, 0, 0, 0, 0]),
+            (TileId(2, 2), true, false, 96, [1152, 0, 0, 0, 0]),
+            (TileId(1, 1), true, false, 242, [2808, 1152, 0, 0, 0]),
+            (TileId(2, 1), false, false, 196, [2352, 0, 0, 0, 0]),
+            (TileId(2, 2), false, false, 96, [1152, 0, 0, 0, 0]),
         ] {
             let mut input = ready(TileBytes::fetch(&data, &index, id))
                 .unwrap()
                 .with_standing_request(crate::standing_trees::Request::Requested)
                 .with_land_use_request(crate::land_use::Request::Requested)
                 .with_mapped_fences_request(Request::Requested);
+            if full_seed {
+                // Exact Native cold seed: all mapped families coexist with
+                // shell/relief/signs, facades, bins and captured collision IR.
+                input=input.with_static_tram_request(crate::static_tram::Request::Requested);
+                ready(input.fetch_traffic_signs(&data,&index,&sources,Default::default(),&||false)).unwrap();
+                ready(input.fetch_shell(&data,&index,crate::building_shell::Request::Requested));
+                input=input.with_ground_relief_request(crate::ground_relief::Request::Requested);
+                ready(input.fetch_ground_relief(&data,&index));
+            }
             if id != TileId(1, 1) {
                 ready(input.fetch_facades(&cache, &data));
             }
@@ -454,6 +464,17 @@ mod tests {
             let p = std::mem::replace(&mut tile.mapped_fences, Ok(None))
                 .unwrap()
                 .unwrap();
+            if full_seed {
+                let dropped_staging=tile.wires.as_ref().unwrap().staging_bytes()
+                    +tile.bins.as_ref().unwrap().as_ref().unwrap().staging_bytes()
+                    +tile.benches.as_ref().unwrap().as_ref().unwrap().staging_bytes();
+                assert!(dropped_staging>0);
+                assert!(tile.cpu_budget_bytes<=crate::tile_job::physics_budget::RETAINED_BYTES);
+                assert!(tile.cpu_budget_bytes+dropped_staging>crate::tile_job::physics_budget::RETAINED_BYTES,
+                    "charging retired sequential scratch reproduces the cold-seed refusal");
+                eprintln!("Native full seed actual retained={} retired_staging={} fence_retained={} fence_peak={}",
+                    tile.cpu_budget_bytes,dropped_staging,p.retained_bytes(),p.stats.preparation_peak);
+            }
             let budget = Budget {
                 preparation_bytes: PREPARATION_BYTES,
                 retained_bytes: if capture {
