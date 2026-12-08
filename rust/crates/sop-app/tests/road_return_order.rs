@@ -173,4 +173,4 @@ fn actual_sleeping_parked_readback_is_not_a_legacy_mover_but_contacts_still_run_
    assert_eq!(motion.collide_owned_without_cycles(&mut game,&mut query,&Flat),Err(Error::DormantContact));assert!(motion.events().is_empty());assert_eq!(serde_json::to_value(query.car.car()).unwrap(),before_b);assert!(pool.is_live(id)&&pool.is_live(other));
   }
  }
-}\n
+}
