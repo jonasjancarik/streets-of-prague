@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {heavyRoad,heavyProfile,heavyEye,heavyCapture,selfTestHeavy} from './rust-heavy-road-check.mjs';
 import {startupStockPlan,validateStartupStock,checkStartupInputs,selfTest as startupStockSelfTest} from './rust-startup-stock-check.mjs';
-import {validateOwnedCarR2,selfTest as vanR2SelfTest} from './rust-rapier-r2-van-check.mjs';
+import {validateOwnedCarR2,ownedRoadIdentity,selfTest as vanR2SelfTest} from './rust-rapier-r2-van-check.mjs';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {existsSync,mkdirSync,readFileSync,statSync,writeFileSync} from 'node:fs';
@@ -271,7 +271,7 @@ export async function selfTest(){vanR2SelfTest();await startupStockSelfTest();
 }
 async function main(){
   const vehicle=option('vehicle')??'sedan';assert(Object.hasOwn(SOURCE_NAMES,vehicle));
-  const constructorChoice=process.argv.includes('--source-constructor');assert(!constructorChoice||!option('source-variant'),'choose named OR Source constructor');let sourceName=constructorChoice?null:option('source-variant')??SOURCE_NAMES[vehicle];if(!constructorChoice)sourceVariant(vehicle,sourceName);let nearby=ordinaryCollector(),nearbyEpoch=null;const nearbyScenes=[];
+  const constructorChoice=process.argv.includes('--source-constructor');assert(!constructorChoice||!option('source-variant'),'choose named OR Source constructor');let sourceName=constructorChoice?null:option('source-variant')??SOURCE_NAMES[vehicle];if(!constructorChoice)sourceVariant(vehicle,sourceName);let nearby=ordinaryCollector(),nearbyEpoch=null,ownedR2Identity=null;const nearbyScenes=[];
   const districtCheck=process.argv.includes('--district-check');let districtReceipt=null;
   const r2Check=process.argv.includes('--rapier-r2-check');assert(!r2Check||Object.hasOwn(SOURCE_NAMES,vehicle),'actual admitted owned road vehicle required');
   assert(!districtCheck||(r2Check&&vehicle==='hatch'),'district journey uses the existing real R2 owned Hatch');
@@ -320,7 +320,7 @@ async function main(){
   for(const signal of signals)process.on(signal,interrupt);
   function bounded(){assert(!aborted,'owned smoke interrupted');assert(Date.now()<deadline,'whole smoke deadline');assert(!active?.overflow,'owned log exceeded4MiB');}
   async function call(command){bounded();assert(active?.confirmed&&!active.exited,'only confirmed owned child may receive commands');const s=await send(command,active.port);if(s.game)last=s;return s;}
-  function valid(s,checkMission=true){bounded();if(constructorChoice&&sourceName===null&&s.player_vehicle?.phase==='Seated'){sourceName=s.game.car.variant?.name;assert(typeof sourceName==='string','Source constructor must choose a real named variant');sourceVariant(vehicle,sourceName);}if(r2Check&&s.physics?.r2){if(nearbyEpoch!==s.physics.epoch){if(nearbyEpoch!==null)nearbyScenes.push(nearby.summary());nearby=ordinaryCollector();nearbyEpoch=s.physics.epoch;}nearby.inspect(s);}assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length);assert(s.detailed_avatar.gpu_ready&&s.shared_lighting.hdr_samples===4);if(s.player_vehicle?.phase==='Seated')validateSeated(s,vehicle,sourceName);if(taxiMissionCheck&&checkMission)taxiMission(s);if(r2Check)validateOwnedCarR2(s,vehicle);if(startupCheck)validateStartupStock(s,startupPlan);return s;}
+  function valid(s,checkMission=true){bounded();if(constructorChoice&&sourceName===null&&s.player_vehicle?.phase==='Seated'){sourceName=s.game.car.variant?.name;assert(typeof sourceName==='string','Source constructor must choose a real named variant');sourceVariant(vehicle,sourceName);}if(r2Check&&s.physics?.r2){if(nearbyEpoch!==s.physics.epoch){if(nearbyEpoch!==null)nearbyScenes.push(nearby.summary());nearby=ordinaryCollector();nearbyEpoch=s.physics.epoch;}nearby.inspect(s);}assert.equal(s.handling,'physical');assert(s.ground_ready&&!s.blocked&&Number.isFinite(s.ground),'actual support unavailable');assert(!s.camera_blocked&&s.follow_camera?.error===null);assert.equal(s.presentation_error,null);assert(!s.tile_errors?.length);assert(s.detailed_avatar.gpu_ready&&s.shared_lighting.hdr_samples===4);if(s.player_vehicle?.phase==='Seated')validateSeated(s,vehicle,sourceName);if(taxiMissionCheck&&checkMission)taxiMission(s);if(r2Check){ownedR2Identity=ownedRoadIdentity(s,ownedR2Identity);validateOwnedCarR2(s,vehicle,ownedR2Identity.id);}if(startupCheck)validateStartupStock(s,startupPlan);return s;}
   // Hatch contributes at most27 markers:12 captures,4 readiness,4 saves,2 entry results,5 actions. District adds8 checkpoints+10 views;45 stays below the existing external trace writer's64-slot bound.
   function mark(label,s=last){assert(trace.length<(districtCheck?27+district.additional_trace_marks:taxiFareCheck?80:56));trace.push({label,run:active.number,physics:r2Check?(districtCheck?storeTracePhysics(out,trace.length,s.physics):s.physics):undefined,startup_stock:startupCheck?s.startup_stock:undefined,game:s.game,player_vehicle:s.player_vehicle,clock:s.progress.clock,graphics:s.graphics,save:s.save,formed:formedCheck?s.near_traffic?.[`formed_${vehicle}`]:undefined,taxi_mission:taxiMissionCheck?s.taxi_mission:undefined,crowd:taxiMissionCheck?s.crowd:undefined,extra_people:taxiMissionCheck?s.extra_people:undefined});}
   const fixed=fixedStepper({call,validate:valid,fast:true}),step=fixed.step;
@@ -331,6 +331,7 @@ async function main(){
   // and by valid(); waiting for every wanted tile would prevent the first tick.
   async function ready(label){const until=Date.now()+90000;while(Date.now()<until){assert(!active.exited,active.log);const s=await call({op:'status'});if(r2Check)assert(!s.physics?.error&&!s.physics?.scene?.fault,'actual physics preparation failed');if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&(!r2Check||s.physics?.ready)&&!s.streaming.pending_jobs&&s.streaming.required_missing===0&&!s.save.busy&&(!taxiMissionCheck||s.taxi_mission?.available===true)){valid(s,false);validateSeated(s,vehicle,sourceName);mark(label,s);return s;}await sleep(30);}throw Error(`owned readiness timeout: ${label}`);}
   async function startChild(slot,label){
+    ownedR2Identity=null;
     if(startupCheck){const d=validator.upgrade(JSON.parse(read(savePath(profile,slot),1024*1024)));assert(d&&d.car,'actual Source occupied save required');await startupForSaved(d,label);}
     if(facadeProof)assert.deepEqual(authenticateInitialFacadeCache({directory:facadeCache,data,indexRaw,point:initial}),facadeProof,'authenticated facade inputs/cache changed before launch');
     bounded();assert(!active);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);assert.equal(hash(read(near,32*1024*1024)),nearHash);if(coupeCache)assert.equal(hash(read(coupeCache,16*1024*1024)),coupeHash);
