@@ -92,12 +92,20 @@ export function routeRole(s,way,segment,plan){
 export function districtEgress(s,plan){
  const target={...s.game.car,id:s.player_vehicle.id},street=parkedStreet(plan.data,plan.index,target),proof=parkedEgress(s,target,street);
  if(!proof.logical_complete||proof.unknown.length||proof.people.length)throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof});
- // This is one-step ordinary movement, not a promise of the helper's full4m
- // corridor. Keep its actual geometry/census and a braking margin throughout.
- if(street.forward>=-.2&&(proof.front===null||proof.front>.75))return{direction:'forward',street,proof,reverse:0};
- const reverse=Math.min(4,proof.rear===null?4:proof.rear-.5);
- if(reverse<.75)throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof});
- return{direction:'reverse',street,proof,reverse};
+ // A lateral merge needs turning room, not merely a clear first .75m.
+ // Preview the actual Source minimum-radius arc to the mapped lane centre,
+ // enclosing the rotated body with its own half-diagonal. This only chooses
+ // the ordinary maneuver; every moving step still checks real current bodies.
+ const c=s.game.car,g=c.interaction_geometry,radius=c.physical_spec.radius;
+ assert(g&&[g.length,g.width,radius].every(v=>Number.isFinite(v)&&v>0),'actual district turn geometry absent');
+ const dx=street.point[0]-c.x,dy=street.point[1]-c.y,lateral=Math.abs(-dx*Math.sin(c.h)+dy*Math.cos(c.h));
+ const offset=Math.min(radius,lateral),merge={lateral,radius,forward:Math.sqrt(Math.max(0,2*radius*offset-offset*offset))+Math.hypot(g.length,g.width)/2-g.length/2};
+ const turnBlocked=proof.front!==null&&lateral>g.width/2&&proof.front<merge.forward;
+ if(street.forward>=-.2&&!turnBlocked&&(proof.front===null||proof.front>.75))return{direction:'forward',street,proof,merge,reverse:0};
+ const budget=Math.min(4,proof.rear===null?4:proof.rear-.5);
+ const reverse=turnBlocked?Math.min(budget,Math.max(.75,merge.forward-proof.front+.5)):budget;
+ if(reverse<.75)throw obstructed(s,null,null,{phase:'initial-egress',clearance:proof,merge});
+ return{direction:'reverse',street,proof,merge,reverse};
 }
 export function districtProgress(window,s,station,count,input,clearance=0){
  window.steps+=count;window.best=Math.max(window.best,station);window.clearance=Math.max(window.clearance??0,clearance);
