@@ -322,9 +322,14 @@ struct MaterialDraw {
     bind: wgpu::BindGroup,
     indices: Range<u32>,
 }
+#[cfg(not(target_arch="wasm32"))]
+#[path="avatar/replacement.rs"]
+mod replacement;
 pub struct ReadyAvatar {
     owner: ModelIdentity,
     renderer: Arc<()>,
+    #[cfg(not(target_arch="wasm32"))]
+    replacement: Option<replacement::Scope>,
     body: Streams,
     phone: Streams,
     pose: wgpu::Buffer,
@@ -451,6 +456,9 @@ impl Renderer {
     }
 
     pub async fn prepare_avatar(&self, source: &PreparedAvatar) -> Result<ReadyAvatar> {
+        self.prepare_avatar_with_layouts(source,None).await
+    }
+    async fn prepare_avatar_with_layouts(&self,source:&PreparedAvatar,compatible:Option<&ReadyAvatar>)->Result<ReadyAvatar>{
         let bytes = validate_source(source, &self.device.limits())?;
         for format in [
             wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -467,7 +475,7 @@ impl Renderer {
         }
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pose_layout = self
+        let pose_layout = if let Some(current)=compatible{current.pose_layout.clone()}else{self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("complete80 avatar pose layout"),
@@ -481,8 +489,8 @@ impl Renderer {
                     },
                     count: None,
                 }],
-            });
-        let material_layout =
+            })};
+        let material_layout = if let Some(current)=compatible{current.material_layout.clone()}else{
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                     label: Some("source avatar material layout"),
@@ -524,7 +532,7 @@ impl Renderer {
                             count: None,
                         },
                     ],
-                });
+                })};
         let s = &source.source;
         #[cfg(not(target_arch="wasm32"))]
         let aliases=if let Some(pool)=&self.avatar_immutable{pool.check(self)?;if pool.complete(source){Some(pool.assets(source)?)}else{None}}else{None};
@@ -696,6 +704,8 @@ impl Renderer {
         let ready = ReadyAvatar {
             owner: s.identity(),
             renderer: self.hatch_owner.clone(),
+            #[cfg(not(target_arch="wasm32"))]
+            replacement:None,
             body,
             phone,
             pose,
@@ -721,6 +731,8 @@ impl Renderer {
         source: &AvatarSource,
         initial: &AvatarDrawPacket,
     ) -> Result<()> {
+        #[cfg(not(target_arch="wasm32"))]
+        ensure!(ready.replacement.is_none(),"compatible SELF candidate requires live Source publication");
         let generation = self.next_source_generation()?;
         ensure!(
             Arc::ptr_eq(&self.hatch_owner, &ready.renderer)

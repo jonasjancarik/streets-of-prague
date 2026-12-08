@@ -176,20 +176,32 @@ impl App {
                 gpu.foreground_candidate_credit=Some(native_service_gpu::Credit::reserve_cache(&stream.cache,native_service_gpu::Quote::foreground(&gpu.renderer,&avatar)?)?);
                 gpu.foreground_candidate_credit.as_mut().unwrap().begin(&gpu.renderer.device);
             }
-            // Fallible preparation first: nothing visible changes if it fails.
-            let ready = self
-                .runtime
-                .block_on(gpu.renderer.prepare_avatar(&avatar))?;
-            self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
+            // A live Source scene keeps its exact layouts/generation and every
+            // other material owner. Its compatible candidate includes the real
+            // initial-pose ACK before the visible body/controller publication.
+            let compatible=gpu.renderer.source_scene().is_some();
+            let ready=if compatible {
+                self.runtime.block_on(gpu.renderer.prepare_avatar_replacement(&avatar,&packet))?
+            }else{
+                let ready=self.runtime.block_on(gpu.renderer.prepare_avatar(&avatar))?;
+                self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
+                ready
+            };
             let actual=ready.retained_bytes();
             anyhow::ensure!(
                 self.mvp.as_mut().is_some_and(|m| Arc::get_mut(m).is_some()),
                 "Mvp shared during character install"
             );
-            gpu.renderer
-                .install_avatar(ready, &avatar.source, &packet)?;
-            self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
-            if let Some(credit)=&mut gpu.foreground_candidate_credit{credit.acknowledged(actual)?;}
+            if compatible {
+                // Contracting acknowledged upload credit can still refuse; do
+                // it while both old body and new candidate remain untouched.
+                if let Some(credit)=&mut gpu.foreground_candidate_credit{credit.acknowledged(actual)?;}
+                gpu.renderer.install_avatar_replacement(ready,&avatar.source)?;
+            }else{
+                gpu.renderer.install_avatar(ready,&avatar.source,&packet)?;
+                self.runtime.block_on(gpu.renderer.wait_source_preparation())?;
+                if let Some(credit)=&mut gpu.foreground_candidate_credit{credit.acknowledged(actual)?;}
+            }
             if self.streaming.is_some(){gpu.foreground_credit=gpu.foreground_candidate_credit.take();}
         }
         let mvp = Arc::get_mut(self.mvp.as_mut().context("Mvp absent")?)
