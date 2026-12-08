@@ -1,5 +1,30 @@
 # Rust engine port: remaining-stage ledger
 
+## R213 complete aggregate queries integrated, 8 December
+
+Whole56f431/2ae188 is reviewed and integrated9a9d020: the Native rail-near query
+borrows actual retained prop centres instead of copying into32 slots. Person
+queries reserve the actual32/128 profile and keep car/prop/Walker subcounts;
+detached-prop tree scratch covers the complete declared aggregate and is paid by
+the existing named reservation. Native footprint reporting reflects actual Pins,
+with matching existing validator expectations included in this same return.
+Shared/base/family bounds, Source movement and physics authority remain intact.
+
+Three focused cases pass: genuine34-prop centre/person query plus Rapier step,
+cancel/epoch/refund0.61s; full1026-car/128-prop/Walker query/refusal boundary; and
+full1154-body tree scratch/refusal. Exact captured aggregate19,738,044B remains
+below the unchanged19,922,944B limit. Native strict58.992s/Wasm45.232s pass;
+no Native unit graph or worker GPU. Independent read-only review found the tree
+dependency before another runtime attempt. All prior failed receipts remain.
+
+Main builds one compatible Native/Wasm pair with these fixes and the already
+integrated actual bus-controller/lane diagnostic. The short browser continuation
+runs first to supply missing causal state, followed by the longer Native district
+journey. No unsupported collider/tolerance change or timeout extension is made.
+Reuse accepted complete night/manual/local evidence; full district, boarding/ride,
+expanded performance and all remaining plan/platform/browser gates stay open.
+Current free disk32.43GiB; hard25GiB guard retained.
+
 ## R212 actual runtime and complete query closure, 8 December
 
 Both R212 builds pass: Native293.754s/frozen25c57880 and Wasm188.470s/

@@ -1,5 +1,20 @@
 # Rust parallel implementation
 
+## Current critical path and owners, R213
+
+1. Main integrates the complete centre/person/tree query closure and real bus
+   controller diagnostic, then builds one Native/Wasm pair. Serialize the short
+   browser continuation and long district journey; reuse accepted night/quality.
+2. ground_cold owns the complete Native aggregate query repair, now returned and
+   integrated with matching profile/count/footprint validators. Remain on call
+   for genuine runtime issues; no additional corpus or helper-only builds.
+3. lighting_recovery owns ordinary Bus176 berth/boarding diagnosis. Real opposite
+   buses contact before the berth; current Agent intent/lane data is in the next
+   candidate. No collider, tolerance, time or actor changes without causal proof.
+4. bus_recovery owns complete browser tram integration: shared Service/contacts,
+   controls, HUD/audio, Source saves/recovery and bounded model/row memory. Private
+   WIP is not a handoff and does not delay the current Native admission candidate.
+
 ## Current critical path and owners, R211
 
 1. ground_cold owns the actual district Native Bike wheel extraction crash:
