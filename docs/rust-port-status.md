@@ -1,5 +1,41 @@
 # Rust engine port: remaining-stage ledger
 
+## R220 complete startup and active wire dependency repair, 8 December
+
+R219 normal optimized build passes349.462s, sourceadfb2570f/frozenf0f5144f.
+The probe-family failure is crossed. Held-start Capture then refuses physical
+sign preparation before any live Scene exists. Complete startup sliceaff6d58b2
+audits the whole chain: signs, benches and wire standing pages retain their real
+Source render/credit owners; their physical owners and readiness stay unpublished
+under the exact paused no-Scene preview. Native/default and focused captured
+scope/observer checks pass. Full Start/Continue/New remains a device gate.
+
+Genuine linked-New-Game carrier16c5602da uses --at and an empty profile, with the
+ordinary Source street/stock constructor, default10000 wallet, health100 and
+actual civil clock. Swan's real route is76.117m, not the former431m/803m approach.
+Run1796742292707-35660 crosses the unique-family residency failure and the actual
+constructor checks, advances974ticks/16.233s, then times out on a single90s
+readiness wait. Complete receipt152.477s remains failed. Earlier parking labels
+were stale: terminal physics.ready=false, wire_poles_wait=true, and physical
+poles need authenticated neighbour height. Do not attribute this terminal wait
+to parking credit or ordinary walking speed.
+
+The actual dependency cycle is proven: parking55_60g125 already has its current
+wire receipt but keeps exclusive worker priority; normal planning cannot retry
+pole54_61g129 after neighbouring54_62g131 becomes ready. Repair ebb632351 releases
+only that completed exclusive prerequisite, retaining the home, receipt, credit
+and publication claim. Real three-tile paid-work/publication/refund case passes
+0.64s; Native strict53.296s. No actor, collision or capacity waiver. Runtime
+Swan progress remains unqualified until the combined candidate.
+
+Independent aircraft attempt1796742558107-32660 fails20.103s because ordinary
+replies omit player_air despite Capture using the real existing provider. Hook
+412e7c1fa exposes that same state; compact validation must retain the actual guard
+fields too. No fabricated JS status or relaxed Source detail policy. Air flight
+remains open. Batching lowers RPC overhead but does not establish10x acceleration;
+the new actual timing receipt locates tick and refresh cost separately. Source
+shadow striping and the unexecuted exact Native unit gate also remain explicit.
+
 ## R219 complete resource joins and practical bottleneck, 8 December
 
 R218 normal optimized build passes218.468s, sourcefeeab54d2/frozenec1e9247.

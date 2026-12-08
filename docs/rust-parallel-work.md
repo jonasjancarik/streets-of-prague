@@ -1,6 +1,32 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R217 — native completion first
+## Current critical path and owners, R220 — native completion first
+
+1. Main integrates complete returns into one Native candidate, then serializes
+   full-product startup, real Swan/aircraft use and the district route. Reuse
+   accepted night/recovery/ferry/manual evidence; no per-helper lifecycle builds.
+2. ground_cold owns required Source/physics/actor readiness. The real Swan stall
+   is physical wire neighbour height, hidden behind a stale earlier parking label.
+   A completed parking-wire prerequisite must release its exclusive worker lane
+   while retaining the home, receipt and credit. Actual three-tile proof passes;
+   full progress on the76m ordinary route remains the next observable behaviour.
+3. lighting_recovery owns complete startup and visible shadow defects. Signs,
+   benches and wires now render authentic standing previews only before any
+   Scene exists, without claiming physical readiness. The full capture chain was
+   audited together. Next: ordinary Start/Continue/New, then the short same-pose
+   posed-shadow comparison; do not replay all weather for each predicate.
+4. bus_recovery owns complete air/water/Tram-shift controls, UI, saves and practical
+   scenarios. Genuine linked New Games use the ordinary street/stock constructor
+   and default wallet, reducing incidental approaches. Actual player-air state
+   must reach full and compact replies through the existing provider. Finish
+   bounded near-waypoint batching without changing1/60physics or arrival ranges.
+
+All browser work and unfinished gates stay preserved and deferred until full
+native completion. Actual platform and complete-scene performance gates remain
+open. The private Claude shader review was rejected before launch; no data was
+sent or action retried, and Codex continues the native diagnosis.
+
+## Historical critical path and owners, R217 — native completion first
 
 1. Main reviews complete returns and builds one optimized Native candidate for
    ordinary Start/Continue/New, original-owned Hatch departure, combined weather
