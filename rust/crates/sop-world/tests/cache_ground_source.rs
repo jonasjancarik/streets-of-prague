@@ -766,6 +766,19 @@ fn actual_r208_overhead_separates_six_physical_owners_from_page_images()->Result
         let cpu=p.cpu_budget_bytes;assert!(cache.finish_prepared(ticket,Ok((p,cpu)),loan));
         if ticket.tile!=TileId(52,59){assert!(cache.coarse_ready(ticket,resident));}
     }
+    // The production host takes this PURE current Game camera, rather than
+    // reusing the slightly older accepted picture above. No simulation tick.
+    let g=CacheGround{cache:&cache,index:&index,coverage:&coverage};
+    let mut game=Game::default();game.view=sop_core::play::View::Overhead;
+    game.walker.x=-4647.741998269133;game.walker.y=1969.5791072237844;game.walker.h=-2.344679479920212;game.elapsed=117.31666666666129;
+    game.walker_support.track(&g,game.walker.x,game.walker.y);
+    let before=(game.elapsed,game.walker.x,game.walker.y,game.walker.h,game.collisions);
+    let current=game.camera(&g,0.);
+    assert_eq!((game.elapsed,game.walker.x,game.walker.y,game.walker.h,game.collisions),before);
+    assert_eq!((current.eye[0],current.target[0]),(game.walker.x,game.walker.x));assert_eq!(current.eye[1]-current.target[1],100.);
+    let current=render_demand::View::overhead(current,1.5,1)?;
+    for r in cache.residents(){assert_eq!(current.visible(r.payload.as_ref().unwrap(),&index),view.visible(r.payload.as_ref().unwrap(),&index));}
+    let view=current;
     // Keep ALL other frozen R208 CPU owners paid beside the actual target-sized
     // six prepared pages; do not turn a render-role change into a CPU refund.
     let other=cache.reserve_temporary_cpu(547_979_238).context("captured complete other CPU-owner bill")?;
