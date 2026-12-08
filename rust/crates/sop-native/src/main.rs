@@ -9064,6 +9064,7 @@ impl App {
                 let budget=match native_scripted_batch::budget(self.options.test_step_budget_ms,self.options.scripted,self.options.mute){Ok(v)=>v,Err(error)=>return serde_json::json!({"error":error})};
                 let at = Instant::now();
                 let elapsed_before = self.game.elapsed;
+                let (mut tick_wall,mut refresh_wall,mut audio_wall)=(Duration::ZERO,Duration::ZERO,Duration::ZERO);
                 let mut completed = 0;
                 let mut reason = "complete";
                 for _ in 0..count {
@@ -9085,7 +9086,8 @@ impl App {
                     if pad.is_none() {
                         self.input = if self.photo.active(){Controls::default()}else{input};
                     }
-                    match self.tick_game(dt) {
+                    let phase_at=Instant::now();let tick=self.tick_game(dt);tick_wall+=phase_at.elapsed();
+                    match tick {
                         Err(e) => {
                             error = Some(format!("{e:#}"));
                             break;
@@ -9098,8 +9100,8 @@ impl App {
                     }
                     self.input.jump = false;
                     self.maybe_autosave();
-                    self.refresh(dt);
-                    self.update_audio_frame(dt);
+                    let phase_at=Instant::now();self.refresh(dt);refresh_wall+=phase_at.elapsed();
+                    let phase_at=Instant::now();self.update_audio_frame(dt);audio_wall+=phase_at.elapsed();
                     completed += 1;
                     if self.follow_error.is_some() || self.presentation_error.is_some() {
                         error = Some("batched source presentation lost ready support".into());
@@ -9125,7 +9127,8 @@ impl App {
                 let mut result = self.execute_command(Command::Status, event_loop);
                 let status_wall_ms=status_at.elapsed().as_secs_f64()*1000.;
                 result["batch"] = serde_json::json!({"requested":count,"completed":completed,"reason":reason,
-                    "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.,"budget_ms":budget.as_millis(),"work_wall_ms":work_wall_ms,"status_wall_ms":status_wall_ms});
+                    "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.,"budget_ms":budget.as_millis(),"work_wall_ms":work_wall_ms,"status_wall_ms":status_wall_ms,
+                    "tick_wall_ms":tick_wall.as_secs_f64()*1000.,"refresh_wall_ms":refresh_wall.as_secs_f64()*1000.,"audio_wall_ms":audio_wall.as_secs_f64()*1000.});
                 if let Some(error) = error {
                     result["error"] = error.into();
                 }

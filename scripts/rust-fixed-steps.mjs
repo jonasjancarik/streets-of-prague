@@ -42,7 +42,7 @@ export function validateBriefOwnedDrive(s){
   return s;
 }
 export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) {
-  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,step_wall_ms:0,readiness_sleep_ms:0,readiness_yields:0,brief_wait_replies:0,wait_reasons:[],wait_reason_overflow:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0}]))};
+  const stats={requests:0,completed:0,simulated_seconds:0,command_wall_ms:0,step_wall_ms:0,readiness_sleep_ms:0,readiness_yields:0,brief_wait_replies:0,wait_reasons:[],wait_reason_overflow:0,by_reason:Object.fromEntries(["complete","yield","ground","preparing","lifecycle","other"].map(k=>[k,{requests:0,requested:0,completed:0,client_wall_ms:0,timed_replies:0,work_wall_ms:0,status_wall_ms:0,phase_timed_replies:0,tick_wall_ms:0,refresh_wall_ms:0,audio_wall_ms:0}]))};
   async function step(input={},count=1,{briefOwnedDrive=false,onReply=null}={}){
     assert(onReply===null||typeof onReply==='function','optional fixed-step reply observer');
     assert(Number.isInteger(count)&&count>0&&count<=100000,'bounded fixed-step count');
@@ -64,6 +64,8 @@ export function fixedStepper({call,validate,fast=false,briefWhenWaiting=false}) 
       const row=stats.by_reason[Object.hasOwn(stats.by_reason,last.batch?.reason)?last.batch.reason:'other'];
       row.requests++;row.requested+=requested;row.completed+=completed;row.client_wall_ms+=clientWall;
       if(Number.isFinite(last.batch?.work_wall_ms)&&Number.isFinite(last.batch?.status_wall_ms)){row.timed_replies++;row.work_wall_ms+=last.batch.work_wall_ms;row.status_wall_ms+=last.batch.status_wall_ms;}
+      const phases=['tick_wall_ms','refresh_wall_ms','audio_wall_ms'];
+      if(phases.every(k=>Number.isFinite(last.batch?.[k])&&last.batch[k]>=0)){row.phase_timed_replies++;for(const k of phases)row[k]+=last.batch[k];}
       remaining-=completed;stats.completed+=completed;
       stats.simulated_seconds+=last.batch?.simulation_seconds??(last.game.paused?0:1/60);
       const waiting=['ground','preparing'].includes(last.batch?.reason);
@@ -107,8 +109,8 @@ export async function selfTest(){
   }
   let partialCalls=0;const sameInput={throttle:.4},partial=fixedStepper({fast:true,call:async c=>{partialCalls++;assert.deepEqual(c.input,sameInput);return partialCalls===1?{...full(6),physics:{epoch:3,r2_consumer_wait:'actual_source_tile_parking'},batch:{...full(6).batch,completed:2,reason:'preparing',simulation_seconds:2/60}}:full(c.count);},validate:s=>s});
   await partial.step(sameInput,6);assert.equal(partial.stats.completed,6);assert.equal(partial.stats.simulated_seconds,6/60);assert.deepEqual(partial.stats.wait_reasons,[{epoch:3,label:'r2_consumer_wait:actual_source_tile_parking',requests:1}]);assert.equal(partial.stats.readiness_sleep_ms,8);
-  const timed=fixedStepper({fast:true,call:async c=>({...full(c.count),batch:{...full(c.count).batch,work_wall_ms:12,status_wall_ms:7}}),validate:s=>s});
-  await timed.step({},3);assert.equal(timed.stats.by_reason.complete.completed,3);assert.equal(timed.stats.by_reason.complete.timed_replies,1);assert.equal(timed.stats.by_reason.complete.work_wall_ms,12);assert.equal(timed.stats.by_reason.complete.status_wall_ms,7);assert.equal(old.stats.by_reason.complete.timed_replies,0);
+  const timed=fixedStepper({fast:true,call:async c=>({...full(c.count),batch:{...full(c.count).batch,work_wall_ms:12,status_wall_ms:7,tick_wall_ms:8,refresh_wall_ms:3,audio_wall_ms:1}}),validate:s=>s});
+  await timed.step({},3);assert.equal(timed.stats.by_reason.complete.completed,3);assert.equal(timed.stats.by_reason.complete.timed_replies,1);assert.equal(timed.stats.by_reason.complete.work_wall_ms,12);assert.equal(timed.stats.by_reason.complete.status_wall_ms,7);assert.equal(old.stats.by_reason.complete.timed_replies,0);assert.equal(timed.stats.by_reason.complete.phase_timed_replies,1);assert.deepEqual(['tick_wall_ms','refresh_wall_ms','audio_wall_ms'].map(k=>timed.stats.by_reason.complete[k]),[8,3,1]);assert.equal(old.stats.by_reason.complete.phase_timed_replies,0);
   const id={slot:3488,generation:1},input={throttle:.4,steer:.1};
   const drive=count=>({...full(count),brief_owned_drive:true,validation_scope:'praha_parked_owned_drive_v1',game:{paused:false,driving:true,boarding:{play:null}},player_vehicle:{controlled:true,phase:'Seated',id},physics:{ready:true,r2_ready:true,held_source_prefix:false,r2:{owned_four_wheel:{id}}}});
   const sent=[];let driveCalls=0;
