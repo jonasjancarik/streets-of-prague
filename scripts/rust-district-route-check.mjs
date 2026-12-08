@@ -1,0 +1,137 @@
+// Optional actual-Praha journey in the existing owned-car carrier. Inputs only.
+import assert from 'node:assert/strict';
+import {readFileSync,statSync} from 'node:fs';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {pursuit} from './rust-driving-controls.mjs';
+import {usableWay,routeReadiness} from './rust-taxi-route-check.mjs';
+import {parkedCruiseSteps} from './rust-traffic-theft-check.mjs';
+const same=(a,b)=>a?.slot===b?.slot&&a?.generation===b?.generation;
+const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+const point=s=>[s.game.car.x,s.game.car.y],speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
+const tunnel='31792935>31792934>0',backTunnel='31792934>31792935>0';
+const palacky='4696829350>4696829349>0',jirasek='1826645321>1434602894>0';
+export function districtPlan(data,index){
+ assert.equal(index.area,'praha');assert.equal(index.tile,250);
+ const goal=[-3382.15,210.66],inputs=[],edges=new Map();
+ // The authenticated Source preflight bounds both directed ways and their
+ // possible same-graph endpoint approaches; this is metadata, not loaded World.
+ const box=[-4948.7808,-609.8306,-2730.0100,2998.0278];
+ for(let i=Math.floor((box[0]+index.origin[0])/250);i<=Math.floor((box[2]+index.origin[0])/250);i++)for(let j=Math.floor((box[1]+index.origin[1])/250);j<=Math.floor((box[3]+index.origin[1])/250);j++){
+  const key=i+'_'+j,path=join(data,'tiles',key+'.json');assert(statSync(path).size<=512*1024);const raw=readFileSync(path),tile=JSON.parse(raw);
+  inputs.push({key,bytes:raw.length,sha256:createHash('sha256').update(raw).digest('hex')});
+  for(const edge of tile.drive){const known=edges.get(edge.id);if(known){assert.deepEqual(known.pts,edge.pts,'same Source edge changed its geometry');for(const field of['u','v','bridge','tunnel','level'])assert.equal(known[field],edge[field],'same Source edge changed its topology/layer');}else edges.set(edge.id,edge);}
+ }
+ assert(inputs.length<=192&&edges.size<=4096,'bounded genuine district metadata');
+ for(const [id,kind,level]of[[palacky,'bridge',1],[jirasek,'bridge',1],[tunnel,'tunnel',-1],[backTunnel,'tunnel',-1]]){const e=edges.get(id);assert(e?.[kind]&&e.level===level,'actual district bridge/tunnel source changed');}
+ const portal=JSON.parse(readFileSync(join(data,'tiles/55_54.json'))),wall=portal.stepLines.find(line=>line.pts.some(p=>Math.hypot(p[0]+3558,p[1]-440)<15)&&line.pts.some(p=>Math.abs(p[2]-p[3])>1));
+ assert(wall&&portal.structures.some(s=>s.kind==='tunnel'&&s.level===-1),'genuine surveyed portal retaining wall absent');
+ for(const key of ['53_58','54_58','55_53','55_54'])for(const suffix of ['height.bin.gz','tin.bin.gz','levels.bin.gz','ipr.bin.gz'])assert(statSync(join(data,'tiles',key+'.'+suffix)).size>0,'actual bridge/tunnel payload missing');
+ return{goal,edges,index,inputs,wall:{tile:[55,54],line:wall},reference_metres:5512.075861523652,additional_trace_marks:18,
+  max_steps:Math.ceil(5512.075861523652/2*60)+3600,wall_allowance_ms:Math.ceil((5512.075861523652/2+180)*1000)};
+}
+export function mapPixel(frame,goal){
+ assert(frame&&[...frame.centre,frame.half_height,frame.width,frame.height,frame.dpr,...goal].every(Number.isFinite));
+ assert(frame.width>=320&&frame.height>=240&&frame.dpr>=.5&&frame.dpr<=2&&frame.half_height>=80&&frame.half_height<=3000,'actual map frame bounds');
+ const dpr=Math.min(frame.dpr,Math.max(.5,frame.height/320)),rect={x:20*dpr,y:150*dpr,width:frame.width-40*dpr,height:frame.height-170*dpr},scale=rect.height/(2*frame.half_height);
+ const pixel=[rect.x+rect.width/2+(goal[0]-frame.centre[0])*scale,rect.y+rect.height/2-(goal[1]-frame.centre[1])*scale];
+ return{pixel,inside:pixel[0]>rect.x+4&&pixel[0]<rect.x+rect.width-4&&pixel[1]>rect.y+4&&pixel[1]<rect.y+rect.height-4};
+}
+export function admittedWay(s,goal,plan,leg){
+ const way=usableWay(s,goal,25);assert(way.edges.length<=128&&way.length>1500&&way.length<4500,'actual directed district way outside preflight');
+ for(let i=0;i<way.edges.length;i++){const edge=plan.edges.get(way.edges[i].id);assert(edge,'route left authenticated district metadata');if(i)assert.equal(plan.edges.get(way.edges[i-1].id).v,edge.u,'actual directed Source route is disconnected');}
+ const must=leg==='out'?[palacky,tunnel]:[backTunnel,jirasek];for(const id of must)assert(way.edges.some(e=>e.id===id),'actual directed way omitted required bridge/tunnel: '+id);
+ assert(way.levels.includes(1)&&way.levels.includes(-1),'actual directed route has no bridge/tunnel levels');return way;
+}
+function cacheBill(s){
+ const c=s.streaming,a=s.physics?.io?.cpu_admission,p=s.physics?.scene;
+ assert(c&&a&&p&&a.limit_bytes>0&&a.gpu_limit_bytes>0&&a.source_gpu_profile_bytes>0,'actual Cache/Scene capacity not reported');
+ assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual Cache invoice exceeded its capacity');
+ assert(c.wanted<=49&&c.pending_jobs<=2&&p.chunks<=p.chunk_limit&&p.shape_reservation_bytes<=p.shape_limit_bytes&&!p.fault,'unbounded or faulted actual Scene');
+ return{cpu:c.cpu_bytes,gpu:c.gpu_bytes,external_gpu:c.external_gpu_bytes,cpu_limit:a.limit_bytes,gpu_limit:a.gpu_limit_bytes,source_gpu_limit:a.source_gpu_profile_bytes,wanted:c.wanted,pending_jobs:c.pending_jobs,required_missing:c.required_missing,chunks:p.chunks,shapes:p.shape_reservation_bytes,shape_limit:p.shape_limit_bytes};
+}
+function converged(s){const r=s.physics.io.cpu_admission.required_render_gpu;return s.streaming.required_missing===0&&s.physics.ready&&s.physics.r2_ready&&!s.physics.held_source_prefix&&r?.ready===true&&r.current_packets_ready===true&&!r.scene_cpu_pending&&!r.unknown_packets;}
+function nearestSegment(s,way,segment){
+ const p=point(s);let best={segment,d:Infinity};
+ for(let i=segment;i<Math.min(way.points.length,segment+32);i++){if(way.levels[i-1]!==s.game.car_support.level)continue;const a=way.points[i-1],b=way.points[i],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(dx*dx+dy*dy)));const d=Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);if(d<best.d)best={segment:i,d};}
+ return best.d<5?best.segment:segment;
+}
+// Longer batches require a CURRENT real Source preference and a conservative
+// empty swept neighbourhood. Unknown ownership/support always uses short input.
+export function assistedBatch(s,way,segment,plan,goal,input){
+ const normal=()=>parkedCruiseSteps(s,s.player_vehicle.id,way.points[segment],{throttle:input.throttle,steer:input.steer??s.lane_assist?.output?.steer??0},6);
+ const assist=s.lane_assist,edge=plan.edges.get(assist?.edge?.id),c=s.game.car;
+ if(s.physics.r2.local_envelope?.global_city_union!=='required_open'||s.physics.r2.local_envelope?.road_peers!==1024)return normal();
+ if(!converged(s)||!assist?.active||!assist.satnav_preference||assist.hold!==null||assist.body!==s.player_vehicle.key||assist.controls?.filtered?.run!==true
+  ||s.satnav?.revision!==s.navigation.revision||s.satnav.hold!==null||s.satnav.reached!==true||distance(s.satnav.target?.point??[Infinity,Infinity],goal)>1e-6
+  ||!way.edges.some(e=>e.id===assist.edge.id)||!edge||edge.bridge||edge.tunnel||s.game.car_support.level!==0
+  ||Math.abs(assist.output?.steer??1)>.08||distance(point(s),goal)<70)return normal();
+ const m=s.physics.r2.owned_four_wheel?.readback;if(!m||m.owner!==s.physics.epoch||m.sequence!==s.physics.scene.steps||!m.wheel_contact.every(Boolean))return normal();
+ const v=speed(s),reach=Math.max(22,v*2+10),co=Math.cos(c.h),si=Math.sin(c.h);
+ // No long hold across a junction/curve even when the next Source action agrees.
+ let ahead=0;for(let i=segment;i<way.points.length&&ahead<reach;i++){const a=i===segment?point(s):way.points[i-1],b=way.points[i],h=Math.atan2(b[1]-a[1],b[0]-a[0]);if(Math.abs(Math.atan2(Math.sin(h-c.h),Math.cos(h-c.h)))>.12)return normal();ahead+=distance(a,b);}if(ahead<reach)return normal();
+ const peers=[...(s.physics.r2.nearby_four_wheel??[]),...(s.physics.r2.ridden_bikes??[])];
+ for(const row of peers){if(same(row.id,s.player_vehicle.id))continue;const r=row.readback,p=r?.model?.[3];if(!p||r.owner!==s.physics.epoch||r.sequence!==s.physics.scene.steps)return normal();const x=p[0]-c.x,y=-p[2]-c.y;if(Math.hypot(x,y)<reach+8)return normal();}
+ for(const row of [...(s.traffic?.poses??[]),...(s.motion?.poses??[]),...(s.crowd?.state?.poses??[]),...(s.traffic?.cycle_poses??[]),...(s.motion?.cycle_poses??[])]){if(same(row.id,s.player_vehicle.id))continue;if(![row.x,row.y].every(Number.isFinite))return normal();const x=row.x-c.x,y=row.y-c.y,forward=x*co+y*si,lateral=-x*si+y*co;if(forward>-8&&forward<reach+8&&Math.abs(lateral)<8)return normal();}
+ // Bodies without located presentation, or a full nearest16 logical sample,
+ // cannot certify that this long corridor is empty. Do not truncate actors.
+ if(Object.values(s.physics.r2_external_people??{}).some(r=>r?.ids?.some(id=>id!==null)))return normal();
+ const near=s.parking?.live?.nearby;if(!near||near.length>=16)return normal();
+ for(const row of near)if(!same(row.id,s.player_vehicle.id)&&distance([row.x,row.y],point(s))<reach+8)return normal();
+ return 120;
+}
+function edgePosition(p,edge){let station=0,best={distance:Infinity};for(let i=1;i<edge.pts.length;i++){const a=edge.pts[i-1],b=edge.pts[i],dx=b[0]-a[0],dy=b[1]-a[1],length=Math.hypot(dx,dy);if(!length)continue;const t=Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(length*length))),d=Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy);if(d<best.distance)best={distance:d,station:station+t*length};station+=length;}return{...best,length:station};}
+export function routeRole(s,way,segment,plan){
+ const level=way.levels[segment-1];
+ for(const row of way.edges){const edge=plan.edges.get(row.id);if(!(edge.bridge||edge.tunnel)||edge.level!==level)continue;const p=edgePosition(point(s),edge);if(p.station>Math.min(5,p.length*.2)&&p.station<p.length-Math.min(5,p.length*.2)&&p.distance<Math.min(8,edge.width/2+1)){
+  assert.equal(s.game.car_support.level,edge.level,'actual physical bridge/tunnel support layer differs from Source');const r=s.physics.r2.owned_four_wheel.readback;assert(r.owner===s.physics.epoch&&r.sequence===s.physics.scene.steps&&distance([r.model[3][0],-r.model[3][2]],point(s))<1e-7,'bridge/tunnel visit lacks the actual current finite-body readback');return edge;
+ }}return null;
+}
+function obstructed(s,way,segment){
+ const nearby=[...(s.physics.r2.nearby_four_wheel??[]),...(s.physics.r2.ridden_bikes??[])].filter(b=>!same(b.id,s.player_vehicle.id)).map(b=>({id:b.id,kind:b.readback?.kind,point:b.readback?.model?.[3]?.filter((_,i)=>i===0||i===2),sequence:b.readback?.sequence}));
+ nearby.sort((a,b)=>Math.hypot(a.point?.[0]-s.game.car.x,-a.point?.[1]-s.game.car.y)-Math.hypot(b.point?.[0]-s.game.car.x,-b.point?.[1]-s.game.car.y));
+ const detail={point:point(s),speed:speed(s),segment,target:way.points[segment],contacts:s.physics.r2.contacts?.length,nearby:nearby.slice(0,8),assist:s.lane_assist};
+ const error=new Error('ordinary district traffic/control obstruction: '+JSON.stringify(detail));error.classification='observer-traffic-or-control';error.obstruction=detail;return error;
+}
+export async function observeDistrict({call,step,shot,mark,valid,recordRoute,plan}){
+ let s=await call({op:'status'});valid(s);const id=structuredClone(s.player_vehicle.id),epoch=s.physics.epoch,body=structuredClone(s.physics.r2.owned_four_wheel.body_handle),home=point(s),money=s.progress.money;
+ const receipt={profile:'native_actual_praha_district_out_and_back',complete:false,reference_metres:plan.reference_metres,input_tiles:plan.inputs,wall:plan.wall,home,goal:plan.goal,epoch,id,body,legs:[],checkpoints:[],steps:0,batches_120:0,manual_batches:0,max_cpu:0,max_gpu:0,max_shapes:0,views:[],correctness_only:true,performance_qualified:false};
+ const began=Date.now(),visited=new Set();
+ function guard(v){valid(v);assert(v.game.driving&&!v.game.paused&&!v.game.boarding.play&&same(v.player_vehicle.id,id)&&v.physics.epoch===epoch,'district journey lost actual seated Source owner');assert.deepEqual(v.physics.r2.owned_four_wheel.body_handle,body,'controlled same-lease body changed');assert.equal(v.progress.money,money,'unrequested district journey money mutation');const bill=cacheBill(v);receipt.max_cpu=Math.max(receipt.max_cpu,bill.cpu);receipt.max_gpu=Math.max(receipt.max_gpu,bill.gpu+bill.external_gpu);receipt.max_shapes=Math.max(receipt.max_shapes,bill.shapes);assert(Date.now()-began<plan.wall_allowance_ms&&receipt.steps<=plan.max_steps,'finite actual-length district allowance exhausted');return bill;}
+ async function advance(input={},count=1){s=await step(input,count);receipt.steps+=count;guard(s);return s;}
+ async function brake(){for(let n=0;speed(s)>.1&&n<600;n++)await advance({handbrake:true});assert(speed(s)<.1,'ordinary district brake did not stop');}
+ async function settle(label){await brake();let stable=0;for(let n=0;n<7200&&stable<3;n+=6){await advance({handbrake:true},6);stable=converged(s)?stable+1:0;}assert(stable===3,'required district packets did not converge while stopped');const bill=guard(s);receipt.checkpoints.push({label,point:point(s),sequence:s.physics.scene.steps,...bill});mark('district-'+label,s);}
+ async function select(goal){s=await call({op:'map',action:'open'});for(let n=0;n<12;n++){assert(!s.error,'ordinary district map unavailable');if(!s.navigation_map?.frame){await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});continue;}const q=mapPixel(s.navigation_map.frame,goal);if(q.inside){s=await call({op:'map_pointer',x:q.pixel[0],y:q.pixel[1]});break;}s=await call({op:'map',action:'zoom_out'});}
+  assert(s.navigation_map.active,'ordinary map selection unexpectedly closed');let ready=false;for(let n=0;n<400;n++){assert(!s.error,'map refused actual district selection');if(s.navigation_map.selected&&distance(s.navigation_map.selected.point,goal)<.01){ready=true;break;}await new Promise(r=>setTimeout(r,10));s=await call({op:'status'});}assert(ready,'actual map target metadata unavailable');const picked=structuredClone(s.navigation_map.selected.point);s=await call({op:'map',action:'confirm'});assert(!s.navigation_map.active&&distance(s.satnav.target.point,picked)<1e-9&&!s.satnav.target.job,'ordinary map did not commit the actual destination');guard(s);return picked;
+ }
+ async function leg(goal,label){receipt.phase=label+'-map';const requested=goal;goal=await select(goal);receipt.phase=label+'-route';for(let n=0;n<1200&&routeReadiness(s,goal)==='pending';n++){await advance({handbrake:true},6);s=await call({op:'status'});}assert.notEqual(routeReadiness(s,goal),'pending','actual route metadata did not converge');s=await call({op:'drive_route',x:goal[0],y:goal[1]});guard(s);const way=admittedWay(s,goal,plan,label),record=recordRoute(way),start=point(s),run={label,requested,goal,metres:way.length,edges:way.edges.map(e=>e.id),...record,steps:0,visited:[]};receipt.legs.push(run);let segment=1,best=-Infinity,stalled=0;receipt.phase=label+'-drive';
+  while(distance(point(s),goal)>30){segment=nearestSegment(s,way,segment);const control=pursuit(s,segment,start,way.points,{wheelbase:s.game.car.axles.front-s.game.car.axles.rear,radius:s.game.car.physical_spec.radius,cruise:8,turnSpeed:2,arrival:3,earlyCornerBrake:true});if(control.reached&&segment<way.points.length-1){segment++;best=-Infinity;stalled=0;continue;}
+   const aid=s.lane_assist,routeMatch=aid?.active&&aid.satnav_preference&&!aid.hold&&way.edges.some(e=>e.id===aid.edge?.id)&&s.satnav.revision===s.navigation.revision&&distance(s.satnav.target?.point??[Infinity,Infinity],goal)<1e-6;
+   const useAssist=routeMatch&&Math.abs(control.input?.steer??0)<.3,nearGoal=distance(point(s),goal)<70;
+   const input=useAssist?{throttle:Math.max(-1,Math.min(1,((nearGoal?3:8)-speed(s))*.8)),run:true}:control.input??{handbrake:true};
+   // A one-step ordinary Shift request acquires preference; it never becomes a
+   // long batch until the reply authenticates the actual lane/body/support.
+   if(!routeMatch&&Math.abs(control.input?.steer??1)<.25&&!nearGoal){input.run=true;}
+   const count=useAssist&&!nearGoal?assistedBatch(s,way,segment,plan,goal,input):parkedCruiseSteps(s,id,way.points[segment],{throttle:input.throttle,steer:input.steer??s.lane_assist?.output?.steer??0},6);
+   const before=point(s);await advance(input,count);run.steps+=count;if(count===120)receipt.batches_120++;else receipt.manual_batches++;
+   // The genuine surveyed wall is beside the north portal. Review it before
+   // entering the vault, without leaving or moving the actual controlled car.
+   const wallPoint=plan.wall.line.pts[0].slice(0,2);if(label==='out'&&!visited.has('retaining-wall')&&distance(point(s),wallPoint)<45&&s.game.car_support.level===0){visited.add('retaining-wall');await settle('portal-retaining-wall');const yaw=Math.atan2(wallPoint[1]-s.game.car.y,wallPoint[0]-s.game.car.x)-s.game.car.h;for(const view of['eye','overhead']){s=await shot('district-retaining-wall-'+view,view,view==='eye'?{aim:{yaw:Math.atan2(Math.sin(yaw),Math.cos(yaw)),pitch:0}}:{});guard(s);receipt.views.push({label,role:'retaining-wall',view,point:point(s),source:plan.wall});}s=await call({op:'view',view:'third'});guard(s);}
+   const e=routeRole(s,way,segment,plan),role=e?.bridge?'bridge':e?.tunnel?'tunnel':null;
+   if(role&&distance(point(s),before)<30){assert.equal(s.game.car_support.level,e.level,'actual physical bridge/tunnel support layer differs from Source');const stamp={edge:e.id,level:e.level,point:point(s),sequence:s.physics.scene.steps};if(!run.visited.some(v=>v.edge===e.id))run.visited.push(stamp);const viewKey=label+':'+role;if(!visited.has(viewKey)){visited.add(viewKey);await settle(label+'-'+role);for(const view of['eye','overhead']){s=await shot('district-'+label+'-'+role+'-'+view,view);guard(s);assert.equal(s.game.car_support.level,e.level);receipt.views.push({label,role,view,edge:e.id,point:point(s),level:e.level});}s=await call({op:'view',view:'third'});guard(s);}}
+   const a=way.points[segment-1],b=way.points[segment],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((s.game.car.x-a[0])*dx+(s.game.car.y-a[1])*dy)/(dx*dx+dy*dy))),progress=way.stations[segment-1]+t*(way.stations[segment]-way.stations[segment-1]);if(progress>best+.25){best=progress;stalled=0;}else stalled+=count;if(stalled>=600)throw obstructed(s,way,segment);
+  }
+  assert(run.visited.some(v=>plan.edges.get(v.edge).bridge)&&run.visited.some(v=>plan.edges.get(v.edge).tunnel),'no actual physical bridge/tunnel traversal witness');await settle(label+'-arrival');
+ }
+ try{guard(s);await settle('start');await leg(plan.goal,'out');await leg(home,'back');assert(visited.has('retaining-wall'),'actual portal retaining-wall review was not reached');assert(distance(point(s),home)<=30,'district car did not return to its actual start');await call({op:'map',action:'open'});s=await call({op:'map',action:'stop'});guard(s);receipt.complete=true;receipt.phase='complete';receipt.final_bill=cacheBill(s);return receipt;}catch(error){receipt.failure={phase:receipt.phase,point:point(s),sequence:s.physics?.scene?.steps,classification:error.classification??'scenario-or-game-assertion',obstruction:error.obstruction,error:error.message};error.district=receipt;throw error;}
+}
+export function selfTest(){
+ const frame={centre:[10,20],half_height:300,width:960,height:640,dpr:1},goal=[60,80],q=mapPixel(frame,goal);assert(q.inside);const metres=600/470;assert(Math.abs(10+(q.pixel[0]-480)*metres-goal[0])<1e-9);assert(Math.abs(20-(q.pixel[1]-385)*metres-goal[1])<1e-9);assert(!mapPixel(frame,[5000,5000]).inside);assert.throws(()=>mapPixel({...frame,half_height:0},goal));
+ const id={slot:4,generation:1},readback={owner:7,sequence:9,wheel_contact:[true,true,true,true],model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,2,0,1]]};
+ const s={game:{driving:true,paused:false,boarding:{play:null},car:{x:0,y:0,h:0,vx:4,vy:0},car_support:{level:0}},player_vehicle:{id,key:11},navigation:{revision:3},satnav:{revision:3,hold:null,reached:true,target:{point:[200,0]}},lane_assist:{active:true,satnav_preference:true,hold:null,body:11,edge:{id:'ordinary'},output:{steer:0},controls:{filtered:{run:true}}},physics:{epoch:7,scene:{steps:9},ready:true,r2_ready:true,held_source_prefix:false,io:{cpu_admission:{required_render_gpu:{ready:true,current_packets_ready:true,scene_cpu_pending:false,unknown_packets:0}}},r2:{local_envelope:{road_peers:1024,global_city_union:'required_open'},owned_four_wheel:{id,readback},nearby_four_wheel:[],ridden_bikes:[],contacts:[]}},parking:{live:{nearby:[]}},streaming:{required_missing:0}};
+ const way={points:[[0,0],[200,0]],levels:[0,0],edges:[{id:'ordinary'}]},plan={edges:new Map([['ordinary',{pts:[[0,0],[200,0]],width:6}]])},input={throttle:.4,run:true};
+ assert.equal(assistedBatch(s,way,1,plan,[200,0],input),120);
+ for(const change of[s=>s.parking.live.nearby=Array(16).fill({x:1000,y:1000}),s=>s.lane_assist.satnav_preference=false,s=>s.navigation.revision++,s=>s.physics.r2.owned_four_wheel.readback.sequence--,s=>s.physics.ready=false,s=>s.physics.r2.nearby_four_wheel.push({id:{slot:5,generation:1},readback:{...readback,model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[12,2,0,1]]}}),s=>s.crowd={state:{poses:[{x:12,y:0}]}},s=>s.physics.r2_external_people={officers:{ids:[{slot:8,generation:1}]}}]){const bad=structuredClone(s);change(bad);assert.equal(assistedBatch(bad,way,1,plan,[200,0],input),6,'uncertified long hold must reuse ordinary short feedback');}
+ const turn=structuredClone(s);turn.lane_assist.output.steer=.7;assert.equal(assistedBatch(turn,way,1,plan,[200,0],input),1);
+ const bore={id:'bore',tunnel:true,level:-1,width:6,pts:[[-20,0],[20,0]]},tunnelWay={...way,levels:[-1,-1],edges:[{id:'bore'}]},borePlan={edges:new Map([['bore',bore]])},inside=structuredClone(s);inside.game.car_support.level=-1;inside.lane_assist.active=false;assert.equal(routeRole(inside,tunnelWay,1,borePlan),bore,'manual control must retain actual physical tunnel witness');assert.throws(()=>routeRole(s,tunnelWay,1,borePlan),/support layer/);inside.physics.r2.owned_four_wheel.readback.sequence--;assert.throws(()=>routeRole(inside,tunnelWay,1,borePlan),/readback/);
+}
