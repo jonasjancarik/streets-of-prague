@@ -93,7 +93,8 @@ impl App {
             &&self.source_crowd.cold.is_none()&&!self.source_crowd.constructing()
             &&(!self.options.traffic||self.city_traffic.as_ref().is_some_and(|t|t.population_edit_ready()))
             &&self.streaming.as_ref().zip(self.gpu.as_ref()).is_some_and(|(s,g)|s.manual_quality_pages_ready(&g.renderer))
-            &&self.gpu.as_ref().is_some_and(|g|g.renderer.car_probe_queue_ready().unwrap_or(false))
+            // A live probe flight delays publication, not this paid intent.
+            // Request owns the accepted canvas and drains it in try_publish.
     }
     pub(crate) fn hold_manual_quality_pause(&mut self){
         if let Some(r)=&mut self.graphics_settings.manual.request

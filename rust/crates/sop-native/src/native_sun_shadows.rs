@@ -14,7 +14,9 @@ impl App{
   let ground=if self.photo.active(){centre_terrain}else if let Some(stream)=&self.streaming{self.game.active_ground(stream).height(view.point[0],view.point[1])}else{self.game.active_ground(mvp.world.as_ref()).height(view.point[0],view.point[1])};
   anyhow::ensure!(ground.is_finite(),"sun shadow current actual support");
   let mut packet=packet;
-  if self.graphics_settings.inputs().probe&&let(Some(stream),Some(gpu))=(&self.streaming,&self.gpu){
+  // One paid Auto candidate drains prior probe work before bindings/publication.
+  // Retain accepted cubes and the ordinary live world; issue no new capture.
+  if self.graphics_settings.inputs().probe&&!self.auto_quality_pending()&&let(Some(stream),Some(gpu))=(&self.streaming,&self.gpu){
    let working=gpu.renderer.car_probe_capture_anchor();stream.set_probe_interest(self.scene_epoch,&mvp.world.index,Some(view.point),working)?;
    // Missing requested content holds accepted cubes and the warmup clock.
    if stream.probe_interest_ready(self.scene_epoch,view.point,working,&gpu.renderer).unwrap_or(false){packet=packet.with_car_probe(sop_render::car_probe::Input::from_source(view.point,ground,u64::from(self.scene_epoch),true)?);}

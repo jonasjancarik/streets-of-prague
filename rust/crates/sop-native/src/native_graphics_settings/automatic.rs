@@ -77,7 +77,7 @@ impl App {
             &&self.look_consumers_ready()&&self.graphics_view_reflections_ready()
             &&self.gpu.as_ref().zip(self.streaming.as_ref()).is_some_and(|(g,s)|g.auto_metrics.is_some()&&g.source_target.is_some()
                 &&g.target_failed_credit.is_none()&&g.aa_failed_credit.is_none()&&g.target_credit.as_ref().is_some_and(|c|c.owns(&s.cache))
-                &&s.manual_quality_pages_ready(&g.renderer)&&g.renderer.car_probe_queue_ready().unwrap_or(false)
+                &&s.manual_quality_pages_ready(&g.renderer)
                 &&(self.auto_top()==Tier::High||g.renderer.car_probe_supported())))
     }
     pub(crate) fn auto_quality_available(&self)->bool{
@@ -98,7 +98,7 @@ impl App {
             let prefs=self.audio_preferences.graphics();let session=Session::new(prefs,prefs.tier()).map_err(anyhow::Error::msg)?.with_active_images(self.image_quality.half());
             let selection=session.select(prefs,Choice::Auto,self.auto_top()).map_err(anyhow::Error::msg)?;
             let next=selection.session();let inputs=next.effective();self.preflight_manual_population(inputs)?;
-            if self.auto_top()==Tier::Ultra{ensure!(self.prepare_probe_kit()?,"actual Auto probe prewarm is preparing");}
+            if self.auto_top()==Tier::Ultra{ensure!(self.prepare_probe_kit_owner()?,"actual Auto probe prewarm is preparing");}
             ensure!(self.auto_quality_available(),"complete Source Auto owners are preparing or unsupported");
             if inputs==*self.graphics_settings.inputs(){
                 let mut session=next;let receipt=self.audio_preferences.select_auto_session(selection,&mut session);

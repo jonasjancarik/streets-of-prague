@@ -40,6 +40,12 @@ impl App {
                     .is_some_and(|g| g.renderer.car_probe_queue_ready().unwrap_or(false))
     }
     pub(super) fn prepare_probe_kit(&mut self) -> Result<bool> {
+        if !self.prepare_probe_kit_owner()? {return Ok(false);}
+        self.gpu.as_ref().unwrap().renderer.car_probe_queue_ready()
+    }
+    /// A paid quality intent can retain an existing in-flight probe. Actual
+    /// binding/publication still waits through prepare_probe_kit/Slot::take_if.
+    pub(super) fn prepare_probe_kit_owner(&mut self) -> Result<bool> {
         if self.initializing || self.suspended || self.gpu.is_none() {
             return Ok(false);
         }
@@ -57,7 +63,7 @@ impl App {
             self.runtime
                 .block_on(gpu.renderer.prepare_car_probe(credit))?;
         }
-        gpu.renderer.car_probe_queue_ready()
+        Ok(gpu.renderer.car_probe_ready())
     }
     pub(super) fn graphics_car_probe(&mut self, on: bool) -> Option<Persistence> {
         if !on && self.probe_request.pending() && !self.graphics_settings.inputs().probe {
