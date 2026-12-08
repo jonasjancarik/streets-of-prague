@@ -1,6 +1,25 @@
 # Rust parallel implementation
 
-## Current critical path and owners, R215 — native completion first
+## Current critical path and owners, R217 — native completion first
+
+1. Main reviews complete returns and builds one optimized Native candidate for
+   ordinary Start/Continue/New, original-owned Hatch departure, combined weather
+   views and the nearest genuine Swan bank lifecycle. Reuse unchanged lifecycles;
+   keep the unexecuted exact Native unit gate open, without repeated graph builds.
+2. lighting_recovery owns compatible live SELF replacement and remaining visible
+   weather defects end to end. Whole2d15dfcb5 is integrated74a70ab35; actual startup
+   and player-visible facade/snow acceptance remains required on the shared build.
+3. ground_cold owns current-view/Source/collider readiness and actor ownership.
+   Paid current-view walking adapter2f37b0da0 is integratedfcab611da. No actor cuts,
+   forged readiness or unowned resource supplements; stay available for the next
+   genuine required-page or physical ownership failure.
+4. bus_recovery owns aircraft, Swan and Tram-shift completion, including ordinary
+   setup, controls, money/save/recovery and wiring. Police completed-tail repair
+   3d8c9baf2 is integratede02a44e3f. Preflight ready native scenarios while Main
+   builds; no competing GPU or redundant compiler graph. Browser remains deferred
+   with all worktrees, WIP and unfinished release gates preserved.
+
+## Historical critical path and owners, R215 — native completion first
 
 1. Main integrates both complete readiness closures, builds one Native-only
    candidate and owns the serialized affected device queue. Reuse accepted

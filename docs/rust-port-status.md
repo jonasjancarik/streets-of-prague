@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## R217 compatible native gameplay batch, 8 December
+
+Native-first sequencing remains in force; browser work and all its unfinished
+gates are checkpointed until full native completion. R215 crossed the Swan cold
+Source-startup loop, then exhausted its incidental bank-approach bound. A genuine
+accepted Foot save now gives a shorter430.760m approach without changing boats,
+collision, money, route guards or controls. The original803m setup failure stays.
+
+The optimized R216 build passes342.616s, frozen c85e3d5b/source c4f9ec671,
+opt3/debug0. It is not a clean FPS qualification. Its original-Hatch departure
+crosses the earlier steering obstruction, then finds a completed Police Source
+continuation retaining a stale R2 wait. Exact acknowledged-tail cleanup e02a44e3f
+is integrated with the existing epoch/contact/presolve guards intact. Full-product
+startup exposed an actual incompatible avatar replacement;74a70ab35 now prepares
+and acknowledges a compatible SELF candidate within the current Source scene,
+retaining its generation, layouts and old resource owner until publication.
+Seven owner/model tests and both affected Native checks pass in worker receipts.
+
+Lamp walking's captured first rejection proves paid current-view pages are still
+publishing, while physical support is ready. fcab611da waits through the existing
+bounded readiness path; movement and collision guards are unchanged. Source lamp
+clamp, snow-frame convergence and authentic rear-axle departure geometry join the
+same candidate. a230a85f3 decodes each command response once, also preserving
+fragmented UTF-8; six focused framing checks pass. No frame-rate claim follows.
+
+Three bounded Native unit-codegen attempts executed ZERO tests. The first Main
+attempt caught two test declarations, repaired in2f69a094d without runtime or
+dependency changes. The subsequent120.253s codegen bound is preserved at
+`.codex-attachments/r217-main-tail-unit-2/result.json`; the exact real-Scene ACK
+test remains OPEN for the Native CI checkpoint. Do not label it passing or repeat
+this graph build per helper. One coherent optimized release and affected ordinary
+startup/departure/weather/Swan checks follow. Accepted local, wet-night, manual
+quality and ferry evidence is reused. Hard25GiB free-space guard remains active.
+
 ## R215 complete native readiness repairs integrated, 8 December
 
 Two complete runtime closures now form one Native-only candidate. Source initial
