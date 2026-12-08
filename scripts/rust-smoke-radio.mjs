@@ -4,9 +4,20 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {validateNewFoot} from './rust-startup-stock-check.mjs';
+import {originalHatch} from './rust-courier-route.mjs';
+import {nearestFrontDoor,originalCarGap} from './rust-courier-smoke.mjs';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const RADIO_BUS = 7;
+
+export function radioSourceStart(s,plan){
+  const constructor=validateNewFoot(s,plan),key=originalHatch(s,{occupied:false});
+  assert(s.player_vehicle.original_present,'authentic Source Original must remain present');
+  const door=nearestFrontDoor(s);
+  assert(door.length===2&&door.every(Number.isFinite));
+  return{constructor,key,door,foot_gap:originalCarGap(s)};
+}
 
 export function validateLiveRadioArguments(argv) {
   if(!argv.includes('--radio-check')&&!argv.includes('--radio-traffic-check'))return;
@@ -14,6 +25,8 @@ export function validateLiveRadioArguments(argv) {
     'live radio cannot use --test-step-budget-ms: Native requires --mute; keep the ordinary audio-enabled constructor');
   assert(!argv.includes('--fast')&&!argv.includes('--mute'),
     'live radio requires the ordinary audio-enabled constructor, without --fast or --mute');
+  if(argv.includes('--radio-traffic-check'))assert(!argv.some(a=>/^--seed-profile(?:=|$)/.test(a)),
+    'focused traffic radio authenticates the ordinary fresh Source start, not a restored Foot fixture');
 }
 
 export async function zeroRadioGain(call) {
@@ -127,6 +140,7 @@ export function selfTestTrafficRadio() {
   validateLiveRadioArguments(['--radio-check']);
   for(const flag of ['--test-step-budget-ms=250','--test-step-budget-ms','--fast','--mute'])
     assert.throws(()=>validateLiveRadioArguments(['--radio-traffic-check',flag]));
+  assert.throws(()=>validateLiveRadioArguments(['--radio-traffic-check','--seed-profile=somewhere']));
   const s={traffic:{requested:true,state:{initialized:true,active:3,fault:null}},audio:{device:true},
     audio_context:{present:true},audio_preferences:{radio_available:true,radio_error:null,radio:{
       native_gate:null,failed_station:null,warm:true,warm_away:0,owner_key:4294967298,

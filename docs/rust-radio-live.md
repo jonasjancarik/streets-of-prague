@@ -208,6 +208,11 @@ construction and before the first scripted frame,
 and checks actual controller Warm/away/owner/linger status. Its default focused
 path uses ordinary entry/exit, nearby Warm/linger and pause with the same fullID
 and remembered station. It stops on foot without another drive or reload.
+Its Újezd constructor is authenticated with the existing actual Source
+`streetNear`/`standAtStart` helper, including the selected Original and Foot;
+the link target is not treated as the resulting Walker pose. Entry uses the
+current real front door and Source capsule/E reach, without a minimum walking
+distance or the old MVP spawn literals.
 Unchanged 20s/60s controller timing reuses the existing CPU evidence. The explicit
 `--radio-retirement-tail` additionally walks on the existing Zborovská/Petřínská
 route and checks both completed-time retirements before returning to the car.

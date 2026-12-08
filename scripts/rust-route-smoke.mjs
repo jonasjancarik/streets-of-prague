@@ -5,7 +5,9 @@ import{auditSportsGround,checkSportsGround,sportsStatus,sportsCapture}from'./rus
 import{auditUtilityCovers,checkUtilityCovers,utilityStatus,utilityCapture}from'./rust-utility-covers-check.mjs';
 import{auditMappedFences,checkMappedFences,waitFences,fenceCapture}from'./rust-mapped-fences-check.mjs';
 import{auditStaticTram,checkStaticTram,staticTramCapture,waitStaticTram}from'./rust-static-tram-check.mjs';
-import{nearestFrontDoor}from'./rust-courier-smoke.mjs';
+import{nearestFrontDoor,originalCarGap}from'./rust-courier-smoke.mjs';
+import{originalHatch}from'./rust-courier-route.mjs';
+import{startupStockPlan,checkStartupInputs}from'./rust-startup-stock-check.mjs';
 import{checkWeather,checkRemainingWeather,weatherStatus,weatherCapture,waitWeather}from'./rust-weather-check.mjs';
 import{auditLandUse,landUseStatus,landUseCapture,waitLandUse,groundLandEye}from'./rust-land-use-check.mjs';
 // Playable native integration, not a performance or audible-loudness qualification.
@@ -33,7 +35,7 @@ import {auditPavement,checkPavement,checkPavementCapture,waitForPavement} from '
 import{auditPavedGround,checkPavedGround,checkPavedGroundCapture,waitForPavedGround}from'./rust-paved-ground-check.mjs';
 import {auditAsphalt,checkAsphalt,checkAsphaltCapture} from './rust-asphalt-check.mjs';
 import {auditFootShade,checkFootShade,checkFootShadeCapture,waitForFootShade} from './rust-foot-shade-check.mjs';
-import {checkRadio,checkTrafficRadio,zeroRadioGain,validateLiveRadioArguments,selfTestTrafficRadio} from './rust-smoke-radio.mjs';
+import {checkRadio,checkTrafficRadio,radioSourceStart,zeroRadioGain,validateLiveRadioArguments,selfTestTrafficRadio} from './rust-smoke-radio.mjs';
 import {acceptedRenderSamples,checkFirstPerson,retainedFirstPerson,checkGroundSpacing,checkStreetDistance,checkManualQuality} from './rust-first-person-check.mjs';
 import {checkStartScreen} from './rust-start-screen-check.mjs';
 import {checkPointerSettings} from './rust-ui-pointer-check.mjs';
@@ -220,6 +222,8 @@ if(seedProfile) {
   }
 }
 const index = JSON.parse(readFileSync(join(root, 'public/data/ujezd_now/index.json')));
+const radioStartupPlan=radioTrafficCheck?await startupStockPlan(join(root,'public/data/ujezd_now'),index,[2.7,-184]):null;
+let radioStartupReceipt=null;
 const tileAt = (x, y) => `${Math.floor((x + index.origin[0]) / index.tile)}_${Math.floor((y + index.origin[1]) / index.tile)}`;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const trace = [], tiles = new Set(), children = [];
@@ -401,6 +405,7 @@ function wireReady(s) {
 }
 async function start(extra = []) {
   assert(!active, 'old owned child must retire before reload');
+  if(radioStartupPlan)checkStartupInputs(radioStartupPlan,join(root,'public/data/ujezd_now'));
   assert.equal(createHash('sha256').update(readFileSync(binary)).digest('hex'), binaryHash, 'executable changed');
   const reservation = createServer();
   await new Promise((r, j) => { reservation.once('error', j); reservation.listen(0, '127.0.0.1', r); });
@@ -829,8 +834,9 @@ try {
     record('prepared-facades-ready', s);
   }
   assert(!s.game.driving && !s.game.paused);
-  assert.equal(tileAt(...actor(s)), '2_1', 'this route requires actual default Zborovska spawn');
-  assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');
+  if(radioTrafficCheck){radioStartupReceipt=radioSourceStart(s,radioStartupPlan);record('actual-source-radio-foot-start',s);}
+  else{assert.equal(tileAt(...actor(s)), '2_1', 'this route requires actual default Zborovska spawn');
+    assert(Math.hypot(s.game.walker.x - 2.7, s.game.walker.y + 184) < .01, 'default walker spawn changed');}
   const sourceStock=(seedProfile||radioTrafficCheck)&&s.startup_stock?.committed&&s.startup_stock.profile==='source_stand_at_start';
   if(sourceStock){const stock=s.startup_stock;if(seedProfile)assert.equal(stock.context,'saved_foot');assert(!stock.omitted&&stock.selected?.edge);const [x,y,h]=stock.selected.pose;assert(Math.hypot(s.game.car.x-x,s.game.car.y-y)<.003&&Math.abs(wrap(s.game.car.h-h))<1e-8,'Original Hatch does not match the actual Source street selection');record('actual-source-street-start',s);}
   else{const hatchStart=seedProfile?[s.game.walker.x-2,s.game.walker.y+5]:[1,-179];assert(Math.hypot(s.game.car.x-hatchStart[0],s.game.car.y-hatchStart[1])<.01,seedProfile?'on-foot restore starter Hatch placement changed':'default hatch spawn changed');}
@@ -899,7 +905,8 @@ try {
   await call({op: 'view', view: 'third'});
   s = await steps({}, 30);
   s = sourceStock?await walkBinsTo(nearestFrontDoor(s),'walked-to-actual-source-hatch-door'):await steps({throttle: 1}, 45);
-  assert(s.game.distance_walked > 1, 'ordinary walking did not move');
+  if(radioTrafficCheck){originalHatch(s,{occupied:false});assert(originalCarGap(s)<1.8,'actual Source Original remains outside ordinary E reach');}
+  else assert(s.game.distance_walked > 1, 'ordinary walking did not move');
   record('walked-to-hatch', s);
   await capture('walking-third');
   if(rapierCheck&&facadeCache) {
@@ -915,6 +922,7 @@ try {
     if (s.game.driving && !s.game.boarding.play) break;
   }
   assert(s.game.driving && !s.game.boarding.play, 'timed hatch entry did not complete');
+  if(radioTrafficCheck)assert.equal(originalHatch(s),radioStartupReceipt.key,'ordinary E selected another Source body');
   record('occupied-physical-hatch', s);
   if(gamepadCheck)s=await padFixed.step({});
   if (rapierCheck) {
@@ -953,11 +961,11 @@ try {
     console.log(`Passed native immediate occupied restore and ordinary timed exit: ${out}`);
   } else if(radioTrafficCheck){
     const result=await checkTrafficRadio({call,step:steps,shot:capture,mark:record,walkTo:walkBinsTo,retirement:radioRetirementTail});
-    s=result.state;await stop();
+    s=result.state;checkStartupInputs(radioStartupPlan,join(root,'public/data/ujezd_now'));await stop();
     writeFileSync(join(out,'result.json'),JSON.stringify({passed:true,correctness_only:true,
       performance_qualified:false,audible_output_qualified:false,binary,binary_sha256:binaryHash,
       scope:'full Source traffic Warm/linger fullID and pause; optional explicit completed-time retirement tail; real audio constructor with ordinary Radio gain0; no drive or repeated DSP/save lifecycle',
-      radio_traffic:result.receipt,near_traffic_input:radioTrafficInput,
+      radio_traffic:result.receipt,source_start:radioStartupReceipt,source_start_inputs:radioStartupPlan.inputs,near_traffic_input:radioTrafficInput,
       observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-smoke-radio.mjs',import.meta.url))).digest('hex'),fixed_steps:fixed.stats,trace},null,2));
     console.log(`Passed focused native full-traffic radio ownership: ${out}`);
   } else if (radioCheck) {
