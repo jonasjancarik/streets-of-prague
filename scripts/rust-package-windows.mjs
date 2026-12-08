@@ -490,7 +490,7 @@ function describeLauncher(launcher, included) {
   return { file: launcher.file, title: launcher.title, args: launcher.args, groups: launcher.groups,
     ...(launcher.prepared ? { prepared: launcher.prepared.filter((n) => included.has(n)) } : {}) };
 }
-function launcherPrepared(spec, launcher, included) {
+export function launcherPrepared(spec, launcher, included) {
   return (launcher.prepared ?? []).filter((n) => included.has(n))
     .filter((n) => PREPARATION_KINDS[spec.preparations[n].kind].flag !== null)
     .map((n) => ({ flag: PREPARATION_KINDS[spec.preparations[n].kind].flag, target: spec.preparations[n].target }));

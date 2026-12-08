@@ -57,9 +57,18 @@ const PLACE = {
 };
 const near = (a, b, m) => !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1]) <= m;
 
-export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false}) {
-  assert(existsSync(autoPath(profile)), 'the exit save wrote no Source auto slot');
-  const autoBefore = readFileSync(autoPath(profile), 'utf8');
+export async function startScreenFocus(s,{call,focusWindow,sleep:wait=sleep}){
+  const usable=s=>s.photo?.window_input&&!s.photo.window_input.occluded&&!s.photo.window_input.suspended&&!s.photo.window_input.exit_requested;
+  const refuse=reason=>{const e=new Error('ordinary Source start-map setup unavailable: '+reason);e.classification='observer-window-input';return e;};
+  if(!usable(s))throw refuse('owned native window is unavailable');
+  if(s.photo.window_input.focused===true)return s;
+  if(s.photo.window_input.focused!==false)throw refuse('actual focus state is unavailable');
+  if(typeof focusWindow!=='function')throw refuse('no owned-window focus callback');
+  try{await focusWindow();}catch(e){throw refuse(e.message);}const until=Date.now()+45000;
+  do{await wait(100);s=await call({op:'status'});if(!usable(s))throw refuse('owned window became unavailable');if(s.photo.window_input.focused===true)return s;}while(Date.now()<until);
+  throw refuse('real OS focus did not arrive within bounded setup');
+}
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false}) {
   const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
@@ -95,7 +104,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
       const t = s.start_screen;
       assert.notEqual(t.notice, 'unsupported', `${label}: ${JSON.stringify(t)}`);
       assert.notEqual(t.notice, 'read_failed', `${label}: ${JSON.stringify(t)}`);
-      if (!t.open && !s.restoring && s.ground_ready && !s.save.busy) return s;
+      if (!t.open && !s.restoring && s.ground_ready && !s.save.busy) return validateLive?await validateLive(label):s;
       await sleep(50);
     }
     throw Error(`start screen play timeout: ${label}`);
@@ -156,6 +165,20 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     }
   }
 
+  // Full-product first run: ordinary Source Start with no auto save. Reuse
+  // the same screen/actions/readiness and real exit auto writer below.
+  if(freshFirst){
+    assert(!existsSync(autoPath(profile)),'first product launch requires an absent auto slot');
+    await start(['--start-screen','on']);let s=await held('first-start-held');
+    assert.equal(s.start_screen.saved,'none');assert(!s.start_screen.resuming);assert.equal(s.start_screen.selected,'go');
+    receipt.first_start={saved:s.start_screen.saved,clock:s.progress.clock,capture:(await shot('start-screen-first-run')).capture_samples??null};
+    s=await act('activate');assert.equal(s.start_screen.phase,'starting');assert(!s.start_screen.pending?.resume);s=await live('first-started');
+    receipt.first_start.dressed=dressed(s,'first product start');
+    if(afterLive)receipt.first_start.actual_step=await afterLive('first-started',s);
+    exited=await call({op:'status'});await stop();
+  }
+  assert(existsSync(autoPath(profile)), 'the exit save wrote no Source auto slot');
+  const autoBefore = readFileSync(autoPath(profile), 'utf8');
   // 1. Continue.
   await start(['--start-screen', 'on']);
   let s = await held('continue-held');
@@ -305,6 +328,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     }
   }
   receipt.continued = {clock: s.progress.clock, walker: [s.game.walker.x, s.game.walker.y]};
+  if(afterLive)receipt.continued.actual_step=await afterLive('continued',s);
   await stop();
 
   // 2. A new game with Source choices: Night, Cloudy, From above.
@@ -353,6 +377,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     }
   }
   s = await select(s, 'place');
+  if(focusWindow)s=await startScreenFocus(s,{call,focusWindow});
   s = await act('activate');
   s = await map('open', 'map-open');
   assert(s.navigation_map.render?.visible !== false, 'the start map picture is not drawn');
@@ -362,6 +387,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   assert(!s.navigation_map.active, 'Esc left the map open');
   assert.equal(s.start_screen.place.place, 'random', 'Esc changed the place');
   assert.equal(s.start_screen.place.retargets, 0, 'Esc moved the held start');
+  if(focusWindow)s=await startScreenFocus(s,{call,focusWindow});
   s = await act('activate');
   s = await map('open', 'map-reopen');
   for (let i = 0; i < 3; i++) {
@@ -438,6 +464,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   }
   receipt.new_game = {seconds, weather: s.progress.weather.kind, view: s.game.view,
     capture_samples: (await shot('start-screen-new-game-overhead')).capture_samples ?? null};
+  if(afterLive)receipt.new_game.actual_step=await afterLive('new-game',s);
   await stop();
   return receipt;
 }

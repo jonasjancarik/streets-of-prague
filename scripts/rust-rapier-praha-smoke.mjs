@@ -19,8 +19,12 @@ import {authenticateInitialFacadeCache} from './rust-facade-cache-auth.mjs';
 import {westernPlan,observeWestern,westernWalkingAllowance} from './rust-rapier-underpass-check.mjs';
 import {selfTest as treeWalkTest} from './rust-rapier-underpass-tree-walk.mjs';
 import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
-import {acceptedRenderSamples,checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation,selfTestManualQualityPublication} from './rust-first-person-check.mjs';
+import {sourceGpuProfile,acceptedRenderSamples,checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation,selfTestManualQualityPublication} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
+import {checkStartScreen} from './rust-start-screen-check.mjs';
+import {validateSpec,launcherPrepared,launcherArguments,launchStart,fileIdentity} from './rust-package-windows.mjs';
+import {checkLocalR2} from './rust-rapier-r2-local.mjs';
+import {sceneBudget} from './rust-physics-scene-budget.mjs';
 const root=resolve(import.meta.dirname,'..'),sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false){
   if(s.brief_wait){assert(briefWhenWaiting,'compact wait was not requested');validateBriefWait(s);validatePrahaReply(s.validation,scenarioValidate);return s;}
@@ -127,7 +131,7 @@ export function sourcePlan(index,reference,mapped,tile){
     walking_point:project([78,-211]),
     route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
 }
-export async function selfTest(){selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+export async function selfTest(projectRoot=root){const root=resolve(projectRoot);selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point,p.contact_reverse_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert.throws(()=>sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),{drive:[]}));
@@ -167,11 +171,35 @@ export function verifyGraphicsInput(state,wanted){
  if(wanted!=='auto')assert.equal(state.settings.graphics.source_inputs.tier,wanted,'observer-setup: actual initial drawn tier differs from fixed input');
 }
 
+// The existing full-city product contract supplies its own18flags and model
+// inputs. This is path binding for the owned correctness child, not a preset.
+export function fullProductLaunch({project,index,point,profile,option}){
+  const spec=validateSpec(JSON.parse(read(join(project,'scripts/rust-windows-full-runtime-assets.json'),256*1024))),launcher=spec.launchers.find(l=>l.file==='play.cmd');
+  assert(launcher&&launcher.args.length===18);const included=new Set(spec.requiredPreparations),prepared=launcherPrepared(spec,launcher,included),paths=new Map(),inputs=[];
+  for(const p of prepared)assert(option(p.flag.slice(2)),'full product requires '+p.flag);const stop=option('stop-bank-cache');assert(stop,'full Praha product requires --stop-bank-cache');
+  const note=(path,expected)=>{const value=fileIdentity(path);if(expected){assert.equal(value.bytes,expected.bytes);assert.equal(value.sha256,expected.sha256);}inputs.push({path,...value});return path;};
+  for(const p of prepared){const input=option(p.flag.slice(2));assert(input,'full product requires '+p.flag);paths.set(p.target,note(resolve(project,input)));}
+  const near=paths.get(spec.preparations.nearTraffic.target);assert(near);
+  for(const name of ['formedSedan','formedCoupe']){const p=spec.preparations[name],file=p.target.split('/').at(-1);paths.set(p.target,note(join(near,'..',file)));}
+  for(const [rel,identity]of Object.entries(spec.assetIdentity))note(join(project,'public',rel),identity);
+  const stopPath=resolve(project,stop);for(const file of ['stop-bank-v2.json','stop-images-v2.bin'])note(join(stopPath,file));
+  for(const file of spec.dataRequired.files)note(join(project,'public/data/praha_now',file));
+  paths.set('assets/native/stop-bank-v2',stopPath);paths.set('public',join(project,'public'));paths.set('public/data/'+index.area,join(project,'public/data/praha_now'));paths.set('profile',profile);
+  const start=launchStart(index,point),canonical=launcherArguments(launcher,index.area,prepared,start.at,{departures:'public/data/'+index.area,stopBank:'assets/native/stop-bank-v2'});
+  const args=canonical.map(a=>{const key=a.replace(/^"|"$/g,'').replaceAll('\\','/');return paths.get(key)??key;});
+  assert.deepEqual(args.slice(0,18),launcher.args);assert(!args.includes('--resume')&&!args.includes('--mute'));
+  return{args,inputs,start,manifest_sha256:hash(read(join(project,'scripts/rust-windows-full-runtime-assets.json'),256*1024)),flags:launcher.args,required_banks:spec.requiredPreparations};
+}
+function productFamilies(s){
+  for(const name of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','player_air']){const row=s[name];assert.equal(row?.requested,true,'full product family not requested: '+name);assert(!row.error&&!row.gpu_error,'full product family fault: '+name+' '+JSON.stringify({error:row.error,gpu_error:row.gpu_error}));}
+  checkLocalR2(s,{ready:true});sceneBudget(s.physics);const c=s.streaming,a=s.physics.io.cpu_admission;sourceGpuProfile(a);assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual full product Cache credit exceeded');assert(c.wanted<=49&&c.pending_jobs<=2&&c.required_missing===0,'full product required Cache closure');return s;
+}
 export async function main(argv,scenario=null){
   assert(scenario===null||scenario.profile==='r2'&&typeof scenario.check==='function'&&typeof scenario.observe==='function','invalid owned observer extension');
   assert(!scenario?.initialFoot||scenario.profile==='r2'&&!scenario.ownedSeed,'initial Foot scenario must retain the authentic on-foot seed');
   const renderHz=scenario?.renderHz??5;assert(Number.isInteger(renderHz)&&renderHz>=1&&renderHz<=60,'bounded correctness redraw cadence');
-  const observerProfile=scenario?.profile??'r1',checkPhysics=scenario?.check??checkR1;
+  const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
+  const observerProfile=productStartCheck?'full_product_start':scenario?.profile??'r1',checkPhysics=productStartCheck?checkLocalR2:scenario?.check??checkR1;
   const helpCheck=argv.includes('--controls-help-check');
   const groundSpacingCheck=argv.includes('--ground-spacing-check'),lookCheck=argv.includes('--look-check'),roofCheck=argv.includes('--roof-quality-check'),canopyCheck=argv.includes('--canopy-check');
   const manualQualityCheck=argv.includes('--manual-quality-check');
@@ -183,8 +211,9 @@ export async function main(argv,scenario=null){
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||/^--(binary|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||/^--(binary|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);
+  if(!productStartCheck)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require --product-start-check');
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const district=scenario?.districtPlan?.(data,index)??null,scenarioAllowance=600000+(district?.wall_allowance_ms??0);
   const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
@@ -205,6 +234,8 @@ export async function main(argv,scenario=null){
   if(briefOwnedDrive)for(const p of ['rust/crates/sop-native/src/native_scripted_wait.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   const out=join(root,scenario?'docs/evidence/rust-rapier-r2-smoke':'docs/evidence/rust-rapier-praha-smoke',Date.now()+'-'+process.pid);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(slotPath(profile,seedSlot),seedRaw,{flag:'wx'});
   const graphicsInputProof=writeGraphicsInput(profile,fixedGraphics);
+  const productRuntime=productStartCheck?fullProductLaunch({project:root,index,point:initial,profile,option}):null;
+  if(productRuntime)for(const p of ['scripts/rust-start-screen-check.mjs','scripts/rust-package-windows.mjs','scripts/rust-windows-full-runtime-assets.json'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(canopyCheck)for(const p of ['src/graphics.ts','src/settings.ts','src/trees.ts','src/webgpu/trees.ts','rust/crates/sop-world/src/models/standing_trees.rs','rust/crates/sop-render/src/standing_trees.rs','rust/crates/sop-render/src/standing_trees/frame.rs','rust/crates/sop-render/src/standing_trees/fine_leaves.rs','rust/shaders/standing_trees.wgsl','rust/crates/sop-native/src/native_standing_trees.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-app/src/settings.rs','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(roofCheck)for(const p of ['src/shading.ts','src/map/roofClutter.ts','rust/crates/sop-world/src/building_shell/roof_surface.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/shaders/native_roof_clutter.wgsl','rust/shaders/native_landmarks.wgsl'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(groundSpacingCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/streaming/ground_spacing.rs','rust/crates/sop-native/src/streaming/r1_upgrade/enabled.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-world/src/bounded/physics/ground_render.rs','src/graphics.ts','src/tileWorker.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
@@ -218,14 +249,14 @@ export async function main(argv,scenario=null){
   const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
-  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
+  async function call(command){bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await send(command,active.port);if(productStartCheck&&s.game)validatePrahaReply(s,null);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
   function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
   // Main owns desktop UI automation. Retain one authenticated child identity,
   // notifying each blocked admission while actual WindowEvent focus is awaited.
   async function focusWindow(){
     bound();const a=active;assert(a?.confirmed&&!a.exited&&Number.isInteger(a.child.pid)&&a.child.pid>0,'only the confirmed owned native window may request focus');
     assert.equal(hash(read(binary,512*1024*1024)),binaryHash,'owned native executable changed');
-    if(!a.focus_request){a.focus_request={pid:a.child.pid,executable:binary,sha256:binaryHash,port:a.port,reason:'ordinary district map requires actual native window focus'};json(join(out,'window-focus-request-'+runs.indexOf(a)+'.json'),a.focus_request);}
+    if(!a.focus_request){a.focus_request={pid:a.child.pid,executable:binary,sha256:binaryHash,port:a.port,reason:productStartCheck?'ordinary Source start map requires actual native window focus':'ordinary district map requires actual native window focus'};json(join(out,'window-focus-request-'+runs.indexOf(a)+'.json'),a.focus_request);}
     const request={...a.focus_request,attempt:a.focus_attempts=(a.focus_attempts??0)+1};console.log('SOP_NATIVE_WINDOW_FOCUS '+JSON.stringify(request));return request;
   }
   // Semantic refusals are not pending IO: surface them on a held step too.
@@ -234,7 +265,7 @@ export async function main(argv,scenario=null){
   const ownedDriveStep=briefOwnedDrive?(input,count=1)=>fixed.step(input,count,{briefOwnedDrive:true}):step;
   function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics_record:storeTracePhysics(out,trace.length,s.physics),bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive,parked_approach:s.parked_approach,parked_setup:s.parked_setup});}
   async function ready(label){const until=Date.now()+120000;while(Date.now()<until){assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy){checkPhysics(s);
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&!s.save.busy&&(!productStartCheck||s.streaming?.required_missing===0&&s.physics.io?.cpu_admission?.required_render_gpu?.ready===true&&s.physics.io.cpu_admission.required_render_gpu.current_packets_ready===true&&!s.physics.io.cpu_admission.required_render_gpu.scene_cpu_pending&&!s.physics.io.cpu_admission.required_render_gpu.unknown_packets)){checkPhysics(s);
       let expected=sceneHomes.get(s.physics.epoch);
       if(!expected){
         assert.equal(s.physics.scene.steps,0,'new Scene home must be checked before its first step');
@@ -261,12 +292,12 @@ export async function main(argv,scenario=null){
     r2_consumer_wait:last?.physics?.r2_consumer_wait,
     crowd_error:last?.crowd?.source?.error,crowd_wait:last?.crowd?.source?.wait,
   }));}
-  async function start(slot){assert(!active);sceneHomes.clear();assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
-    const args=['--stream',...(scenario?.sourceDefaultR2?[]:['--rapier-r1']),...(scenario?.flags??[]),'--source-atmosphere','--scripted','--mute','--test-render-hz',String(renderHz),...(stepBudget===null?[]:['--test-step-budget-ms',String(stepBudget)]),'--diagnostics','basic','--data',data,'--assets',join(root,'public'),'--save-dir',profile,'--resume',slot,'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[])];
+  async function start(slot,extra=[]){if(Array.isArray(slot)){extra=slot;slot=null;}assert(!active);sceneHomes.clear();assert.equal(hash(read(binary,512*1024*1024)),binaryHash);const server=createServer();await new Promise((r,j)=>{server.once('error',j);server.listen(0,'127.0.0.1',r);});const port=server.address().port;await new Promise(r=>server.close(r));
+    const args=[...(productRuntime?productRuntime.args:['--stream',...(scenario?.sourceDefaultR2?[]:['--rapier-r1']),...(scenario?.flags??[]),'--source-atmosphere','--mute','--data',data,'--assets',join(root,'public'),'--save-dir',profile]),'--scripted','--test-render-hz',String(renderHz),...(stepBudget===null?[]:['--test-step-budget-ms',String(stepBudget)]),'--diagnostics','basic',...(slot?['--resume',slot]:[]),'--test-port',String(port),'--width','960','--height','640',...(facade?['--facade-cache',facade]:[]),...extra];
     const child=spawn(binary,args,{cwd:root,windowsHide:true,env:{...process.env,NO_COLOR:'1',RUST_LOG:'sop_native=info,sop_render=info,sop_physics=error,wgpu_core=warn,wgpu_hal=warn'}}),a=active={child,args,port,log:'',confirmed:false,exited:false};runs.push(a);
     a.done=new Promise(r=>{child.once('error',e=>{a.exited=true;r({error:String(e)});});child.once('exit',(code,signal)=>{a.exited=true;a.exit={code,signal};r(a.exit);});});
     for(const stream of [child.stdout,child.stderr])stream.on('data',b=>{if(Buffer.byteLength(a.log)+b.length>4*1024*1024){a.overflow=true;child.kill();}else a.log+=b;});a.timer=setTimeout(()=>child.kill(),scenarioAllowance);
-    const until=Date.now()+20000;while(Date.now()<until&&!a.confirmed){assert(!a.exited,a.log);a.confirmed=confirmsPort(a.log,port);if(!a.confirmed)await sleep(30);}assert(a.confirmed,'owned JSON port not confirmed');return ready('source-ready');
+    const until=Date.now()+20000;while(Date.now()<until&&!a.confirmed){assert(!a.exited,a.log);a.confirmed=confirmsPort(a.log,port);if(!a.confirmed)await sleep(30);}assert(a.confirmed,'owned JSON port not confirmed');if(extra.includes('--start-screen'))return call({op:'status'});return ready('source-ready');
   }
   function recordWalkRoute(way,kind='walk'){assert(['walk','drive'].includes(kind));const raw=JSON.stringify(way),i=walkDirections.length,bytes=Buffer.byteLength(raw);assert(i<4096&&bytes<=2*1024*1024);
     const file=i<4?'western-'+kind+'-directions-'+i+'.json':null;if(file)writeFileSync(join(out,file),raw,{flag:'wx'});
@@ -342,7 +373,14 @@ export async function main(argv,scenario=null){
   async function saved(slot){let s=await call({op:'status'});while(s.save.busy){await sleep(30);s=await call({op:'status'});}const count=s.save.completed;await call({op:'save',slot});const until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>count)break;await sleep(30);}while(Date.now()<until);assert(!s.save.busy&&s.save.completed>count&&s.save.last_slot===slot);savedRaw=read(slotPath(profile,slot),1024*1024);const saved=validator.upgrade(JSON.parse(savedRaw));assert(saved&&saved.car===null&&saved.clock===s.progress.clock);mark('source-f5',s);return s;}
   async function menuReload(label){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
   const helpPictures=[];
-  try{await lease.take();deadline=Date.now()+scenarioAllowance;let s=await start(seedSlot);verifyGraphicsInput(s,fixedGraphics);if(graphicsInputProof)graphicsInputProof.observed_choice=s.settings.graphics.stored.choice;assert.equal(s.progress.clock,seed.clock);assert.equal(s.game.driving,!!scenario?.ownedSeed);const actual=scenario?.ownedSeed?s.game.car:s.game.walker;assert(Math.hypot(actual.x-initial[0],actual.y-initial[1])<.003);await shot('r1-cold-third','third');await shot('r1-cold-top','overhead');
+  try{await lease.take();deadline=Date.now()+scenarioAllowance;
+    if(productStartCheck){
+      const completed=[];const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,focusWindow,
+        validateLive:async label=>{const state=productFamilies(await ready('full-product-'+label));verifyGraphicsInput(state,fixedGraphics);return state;},
+        afterLive:async label=>{await step({},1);const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock};completed.push(row);return row;}});
+      result={seed_resume_used:false,scope:'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed};passed=true;
+    }else{
+    let s=await start(seedSlot);verifyGraphicsInput(s,fixedGraphics);if(graphicsInputProof)graphicsInputProof.observed_choice=s.settings.graphics.stored.choice;assert.equal(s.progress.clock,seed.clock);assert.equal(s.game.driving,!!scenario?.ownedSeed);const actual=scenario?.ownedSeed?s.game.car:s.game.walker;assert(Math.hypot(actual.x-initial[0],actual.y-initial[1])<.003);await shot('r1-cold-third','third');await shot('r1-cold-top','overhead');
     if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'foot',{languages:true}));
     // The existing short resume carrier can also qualify the same offline UI
     // and paused recovery without replaying the unrelated full driving route.
@@ -367,6 +405,7 @@ export async function main(argv,scenario=null){
     const savedSnapshot=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,savedSnapshot.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
     }
     }
+    }
   }catch(e){error=e;
     // Compact waits never replace last's complete owner picture. Obtain the
     // actual FULL status even if the existing failure capture cannot publish.
@@ -375,7 +414,7 @@ export async function main(argv,scenario=null){
     // omits. Preserve the real held picture before shutting down a readiness failure.
     if(active?.confirmed&&!active.exited)try{await call({op:'capture',path:join(out,'failure-current.png')});}catch{/* Preserve the original gameplay failure. */}
   }finally{try{for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed)try{await send({op:'shutdown'},active.port);}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);assert(active.exited,'owned child failed bounded cleanup');}}
-    try{assert.equal(hash(read(slotPath(seedProfile,seedSlot),1024*1024)),seedHash);if(seedSlot!=='auto')assert.equal(hash(read(slotPath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),16*1024*1024)),b.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),evidenceInputLimit(p))),h);}catch(e){error??=e;passed=false;}
+    try{assert.equal(hash(read(slotPath(seedProfile,seedSlot),1024*1024)),seedHash);if(seedSlot!=='auto')assert.equal(hash(read(slotPath(profile,seedSlot),1024*1024)),seedHash);assert.equal(hash(read(binary,512*1024*1024)),binaryHash);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),16*1024*1024)),b.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),evidenceInputLimit(p))),h);if(productRuntime)for(const row of productRuntime.inputs){const now=fileIdentity(row.path);assert.equal(now.bytes,row.bytes);assert.equal(now.sha256,row.sha256);}}catch(e){error??=e;passed=false;}
     for(const [i,a]of runs.entries())writeFileSync(join(out,'native-'+i+'.log'),a.log);json(join(out,'last.json'),{last,trace});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_contact_qualified:false,visual_review_required:true,binary,binary_sha256:binaryHash,data,inputs,index_sha256:hash(indexRaw),source_hashes:sourceHashes,save_validator_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,graphics_input:fixedGraphics,graphics_input_proof:graphicsInputProof,patched_seed_fields:[],source,facades:facadeProof,profile:observerProfile,[observerProfile]:result,walk_directions:walkDirections,preparing_captures:preparingCaptures,weather_capture_pauses:scenario?.weatherCheck??false,fixed_steps:fixed.stats,runs:runs.map(a=>({pid:a.child.pid,args:a.args,window_focus_request:a.focus_request??null,cleanup:a.cleanup??{exited:a.exited,exit:a.exit}})),...(error?.district?{district:error.district}:{}),error:error?.stack??null});}finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}}
   if(error)throw error;assert(passed);console.log('Passed real Praha '+observerProfile+' correctness: '+out);
 }
