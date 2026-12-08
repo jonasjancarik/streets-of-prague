@@ -411,10 +411,16 @@ impl Streaming {
             let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
                     && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter))));
-            if !current {
+            let continuation_ineligible=if let Some(scope)=continuation{
+                !pending.key.scene||!physics.capture_required(pending.key.replacement.old().tile)
+                    ||!physics.continuation_source_current(scope,pending.key.replacement.old().tile)?
+            }else{false};
+            if !current||continuation_ineligible {
                 pending.cancel.store(true, Ordering::Release);
                 // Still-running workers retain their real shared slot/permit
-                // until completion. A ready CPU candidate can retire now.
+                // until completion. Only a PRIVATE, unpublished candidate is
+                // cancelled, including an upload begun before the held tail.
+                // The old Page/Scene owner stays accepted; GPU loans retire on ACK.
                 if pending.candidate.is_none() {
                     return Ok(true);
                 }
@@ -423,11 +429,6 @@ impl Streaming {
                 self.cancel_upgrade_scene(physics,&mut pending)?;
                 self.upgrades.cancelled += 1;
                 return Ok(false);
-            }
-            if let Some(scope)=continuation
-                &&(!pending.key.scene||!physics.continuation_source_current(scope,pending.key.replacement.old().tile)?){
-                    self.upgrades.wait=Some("held Source continuation requires additive capture");
-                    return Ok(true);
             }
             if pending.candidate.is_none() {
                 return Ok(true);

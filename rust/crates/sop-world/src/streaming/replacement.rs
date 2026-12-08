@@ -402,6 +402,28 @@ mod tests {
         (cache, ticket)
     }
     #[test]
+    fn cancelled_uploaded_candidate_frees_source_lane_and_keeps_current_ack_loans(){
+        let tile=TileId(2,2);let required=TileId(3,2);
+        let mut cache=Cache::new(Budget{tiles:2,jobs:1,cpu_bytes:256,gpu_bytes:128}).unwrap();
+        let demand=|tile|Demand{tile,priority:0,required:true,cpu_required:true,gpu_requested:true};
+        cache.reconcile([demand(tile)]).unwrap();let old=cache.requests()[0];
+        assert!(cache.finish(old,Ok(("accepted World/Scene",20))));assert!(cache.coarse_ready(old,12));
+        let key=cache.begin_replacement(old,0).unwrap();let worker=cache.reserve_temporary_cpu(64).unwrap();
+        assert!(cache.add_fine_gpu_bytes(old,16),"private candidate upload was really charged");
+        cache.reconcile([demand(tile),demand(required)]).unwrap();assert!(cache.requests().is_empty());
+        let ack=cache.retire_fine_gpu_bytes(old,16).unwrap();
+        assert!(cache.cancel_replacement(&key));drop(worker);
+        assert_eq!(cache.resident(tile).unwrap().payload,Some("accepted World/Scene"));
+        assert_eq!(cache.resident(tile).unwrap().ticket,old);assert!(cache.playable(tile));
+        assert_eq!(cache.counts().gpu_bytes,12);assert_eq!(ack.bytes(),16);
+        assert_eq!(cache.counts().external_gpu_bytes,16,"unacknowledged private upload cannot refund early");
+        let next=cache.requests();assert_eq!(next.len(),1);assert_eq!(next[0].tile,required);
+        assert!(cache.finish(next[0],Ok(("new required Source",24))));assert!(cache.coarse_ready(next[0],8));
+        assert!(!cache.cancel_replacement(&key),"stale private completion cannot cancel new work");
+        assert_eq!(cache.resident(tile).unwrap().payload,Some("accepted World/Scene"));
+        drop(ack);assert_eq!(cache.counts().external_gpu_bytes,0);assert_eq!(cache.counts().gpu_bytes,20);
+    }
+    #[test]
     fn collision_publication_keeps_old_render_payload_and_loans_until_real_retirement(){
         use std::sync::atomic::AtomicBool;
         struct Payload {id:u8,live:Arc<AtomicBool>}
