@@ -76,6 +76,14 @@ export async function waitForLampState(call,validate,test,label,observed=()=>{},
 }
 export function lampGraphicsInput(args){const choice=graphicsInput(args);assert(choice===null||choice==='high','lamp carrier fixed input is canonical High');return choice;}
 export function lampStepBudget(args){const values=args.filter(a=>a.startsWith('--test-step-budget-ms='));assert(values.length<=1,'one explicit scripted batch budget');const value=values.length?Number(values[0].split('=')[1]):null;assert(value===null||Number.isInteger(value)&&value>=25&&value<=250,'scripted batch budget25..250ms');return value===null?[]:['--test-step-budget-ms',String(value)];}
+export function lampWeatherRunningReady(s){
+ const p=s.physics;assert(p?.requested&&p.compiled&&p.r2_requested&&!p.error&&p.scene?.epoch===p.epoch&&!p.scene.fault,'healthy same-epoch Source R2 lamp Scene required');
+ return Boolean(p.r2?.active)&&lampFrameReady(s);
+}
+export async function beginLampWeatherFrame({call,step,waitFor}){
+ const s=await call({op:'status'});assert(!s.game.paused&&!s.game.driving&&!s.game.boarding.play,'first weather frame requires ordinary running Foot');
+ await step({},1);return waitFor(lampWeatherRunningReady,'first actual running R2 lamp contact/readback frame');
+}
 export function lampWeatherMoreInputs(profile,validator,index,point){
  const file=join(profile,'kv-'+Buffer.from('save:auto').toString('hex')+'.json'),raw=read(file,1024*1024),seed=validator.upgrade(JSON.parse(raw));
  assert(seed&&seed.area==='ujezd'&&seed.car===null&&seed.ticket===null&&[seed.lat,seed.lon,seed.heading,seed.clock,seed.season].every(Number.isFinite),'genuine Source Ujezd Foot auto required');
@@ -189,6 +197,7 @@ export async function main(args=process.argv.slice(2)){
   let s=await launchChild(receiver||weatherMore?'auto':undefined);
   if(weatherMore){
    assert(Math.abs(s.progress.clock-moreInputs.seed.clock)<.001,'cold resume changed genuine Source clock');assert(Math.hypot(s.game.walker.x-moreInputs.position[0],s.game.walker.y-moreInputs.position[1])<.01,'cold resume changed genuine Foot geography');
+   s=await beginLampWeatherFrame({call,step,waitFor});mark('actual-first-running-R2-lamp-frame',s);
    weatherMoreReceipt=await checkRemainingWeather({call,step,shot:(label,view='eye')=>shot(label,view,null),mark,stopWhenSettled:true,
     recreate:()=>waitFor(q=>q.ready&&q.graphics.ready&&!q.graphics.initializing&&q.physics.ready&&q.physics.r2_ready&&q.weather_fx.ready&&!q.weather_fx.pending&&lampFrameReady(q),'actual paused storm/light GPU reconstruction')});
    mark('actual-weather-more-complete',await call({op:'status'}));await stop();assert(!error&&!/panicked|uncaptured GPU error/i.test(log));passed=true;return;
