@@ -3,6 +3,7 @@ import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join,resolve} from 'node:path';
 import {nearestFrontDoor,originalCarGap} from './rust-courier-smoke.mjs';
+import {waitWeather} from './rust-weather-check.mjs';
 const root=resolve(import.meta.dirname,'..');
 const speed=s=>Math.hypot(s.game.car.vx,s.game.car.vy);
 export function auditHeadlights(){
@@ -58,6 +59,49 @@ export function headlightStock(s,source,seed=null){
   assert(Math.abs(Math.atan2(Math.sin(c.h-selected.pose[2]),Math.cos(c.h-selected.pose[2])))<.02,'cold Source stock placement heading');
  }
  return{key:s.player_vehicle.key,epoch:p.epoch,body:[...p.r2.body_handle],position:[c.x,c.y],heading:c.h,selected:structuredClone(selected),light};
+}
+
+export function wetMotionOwner(s,previous=null){
+ vehiclePicture(s,{street:true});const id=s.source_hatch?.id,p=s.physics,b=p?.r2?.owned_four_wheel,m=b?.readback?.motion,c=s.game.car;
+ assert(id&&s.player_vehicle.kind==='hatch'&&JSON.stringify(id)===JSON.stringify(b?.id),'actual restored Hatch full identity/body required');
+ assert(p.r2_requested&&p.r2.active&&p.ready&&p.r2_ready&&!p.error&&!p.scene.fault&&p.scene.epoch===p.epoch&&!p.r2.pending_contacts,'current healthy Source R2 required');
+ assert(m?.owner===p.epoch&&m.sequence===p.scene.steps&&m.wheel_count===4&&m.wheel_contact?.length===4&&m.wheel_contact.every(Boolean),'actual current four-wheel support');
+ assert.deepEqual(b.readback.position,[c.x,c.y]);assert.equal(b.readback.heading,c.h);
+ const same=x=>x?.slot===id.slot&&x?.generation===id.generation;
+ assert(!(p.r2.contacts??[]).some(t=>same(t.source)||same(t.key?.Car)),'ordinary positive drive reached a real contact');
+ const owner={id:structuredClone(id),key:s.player_vehicle.key,paint:s.player_vehicle.paint,body:b.body_handle??b.body,epoch:p.epoch,variant:c.variant,damage:c.damage,collisions:s.game.collisions,money:s.progress.money,health:s.progress.health};
+ assert(Array.isArray(owner.body)&&owner.body.length===2&&owner.body.every(Number.isSafeInteger),'actual body handle/generation missing');
+ assert.equal(owner.damage,0);assert.equal(owner.collisions,0);
+ if(previous)assert.deepEqual(owner,previous,'positive drive changed body identity/damage/money/health');return owner;
+}
+
+// Reuses the accepted wet-night save/constructor. No rain/E/recovery lifecycle,
+// actor mutation or new road planner is needed for this short positive sample.
+export async function observeWetMotion({call,step,shot,mark,save,positivePicture},source){
+ await call({op:'view',view:'third'});await call({op:'orbit',yaw:0,pitch:.1});let s=await step({handbrake:true},24);
+ const owner=wetMotionOwner(s),c=s.game.car,start=[c.x,c.y],heading=c.h,geometry=c.interaction_geometry;
+ assert(geometry&&Number.isFinite(geometry.length)&&Number.isFinite(geometry.width)&&geometry.length>0&&geometry.width>0);
+ assert.equal(s.game.car_support.level??0,0,'genuine same level0 road required');
+ const road=source.edge.pts,dir=[road[1][0]-road[0][0],road[1][1]-road[0][1]],length=Math.hypot(...dir);
+ assert((Math.cos(heading)*dir[0]+Math.sin(heading)*dir[1])/length>.95,'restored car must face the genuine straight Source road');
+ const corridor=[];
+ for(const along of [-geometry.length/2,0,3,6,9,12+geometry.length/2])for(const side of [-geometry.width/2,0,geometry.width/2]){
+  const x=start[0]+Math.cos(heading)*along-Math.sin(heading)*side,y=start[1]+Math.sin(heading)*along+Math.cos(heading)*side,q=await call({op:'surface',x,y,level:0});
+  assert(q.ready&&q.level===0&&q.cell===0&&Number.isFinite(q.height),'actual Source swept footprint is unknown or blocked');corridor.push({x,y,height:q.height,cell:q.cell});
+ }
+ mark('actual-wet-motion-source-corridor',await call({op:'status'}));
+ const elapsed=s.game.elapsed,clock=s.progress.clock,sceneSteps=s.physics.scene.steps,controls=[];let advanced=0,best=0,stalled=0;
+ const bound=q=>{wetMotionOwner(q,owner);const dx=q.game.car.x-start[0],dy=q.game.car.y-start[1],distance=Math.hypot(dx,dy);assert(distance<=12&&Math.abs(-Math.sin(heading)*dx+Math.cos(heading)*dy)<.8&&speed(q)<=8,'bounded actual wet-road drive');return distance;};
+ while(speed(s)<6.7){
+  assert(advanced<180,'ordinary wet-road car did not reach positive speed within3s');const input={throttle:1};s=await step(input,1);advanced++;const distance=bound(s);if(distance>best+.01){best=distance;stalled=0;}else stalled++;assert(stalled<45,'ordinary wet-road car has no bounded physical progress');if(controls.length<8&&advanced%15===0)controls.push({steps:advanced,input,point:[s.game.car.x,s.game.car.y],speed:speed(s)});
+ }
+ await waitWeather({call},'rain');const picture=await shot('vehicle-night-positive-blur-spray-third','third');bound(picture);const positive=positivePicture(picture,'vehicle-night-positive-blur-spray-third');
+ assert(Math.abs(picture.game.elapsed-elapsed-advanced/60)<1e-7&&Math.abs(picture.progress.clock-clock-advanced/60)<1e-5,'positive sample did not follow actual60Hz game/clock');
+ const sample={speed:speed(picture),distance:bound(picture),elapsed:picture.game.elapsed,scene_steps:picture.physics.scene.steps,positive};
+ let braking=0;while(speed(s)>.03){assert(braking<180,'ordinary positive-drive braking failed');s=await step({handbrake:true},1);braking++;bound(s);}
+ assert(speed(s)<.05);const saved=await save('hand:3');assert(saved.game.driving&&saved.source.car?.type==='hatch');assert.equal(saved.source.car.paint,owner.paint);assert.equal(saved.source.car.variant,owner.variant.name);assert.equal(saved.source.car.damage,0);assert.equal(saved.source.money,owner.money);assert.equal(saved.source.health,owner.health);
+ mark('actual-positive-blur-spray-braked-saved',s);
+ return{scope:'Genuine resumed R210 wet-night Hatch, ordinary full-throttle short straight Source corridor, real speed-gated positive post blur and live tyre spray, bounded brake and normal Source save; prior E/rain/recovery lifecycle reused, no audio/FPS/all-weather claim',owner,source_edge:source.edge.id,corridor,start,heading,scene_start:sceneSteps,controls,accelerating_steps:advanced,braking_steps:braking,sample,saved:{slot:'hand:3',sha256:saved.sha256,clock:saved.clock}};
 }
 export async function observeHeadlights({call,step,shot,mark,walk,ready,save,stop,launch,moving=null},source,seed){
  let s=await call({op:'status'});assert(seed,'actual pre-weather Original provenance required');

@@ -205,6 +205,20 @@ export function postPicture(s, label, ao = null) {
     wet: s.progress?.weather?.conditions?.wet ?? null};
 }
 
+// Positive ordinary-speed case, not --motion-blur=full or a fabricated ring.
+export function wetMotionPicture(s,label,ao=null){
+ const post=postPicture(s,label,ao),w=s.weather_fx,p=w?.spray,g=w?.spray_gpu,d=s.capture_draw;
+ assert(post.speed>=6.5&&post.speed<=8&&post.blur_share>.001&&post.motion_blur===1,'ordinary current-speed motion blur did not draw');
+ assert(!s.shared_lighting.post.settings.blur_full,'positive blur must follow real speed');
+ assert(w.ready&&!w.pending&&w.conditions.wet>.4&&w.conditions.rain>.9,'actual wet-road Source weather required');
+ assert(p?.current_owner&&p.epoch===s.physics.epoch&&!p.error&&p.emitted>0&&p.live>0&&p.emitters>0,'actual current live tyre-spray ring missing');
+ assert(p.cpu_bytes>0&&p.cpu_bytes<=p.cpu_credit+(p.logical_credit??0),'retained spray CPU owners not funded');
+ assert(g?.current_owner&&g.epoch===p.epoch&&g.sequence===p.sequence&&g.flushed===g.token,'spray current ring/render upload join');
+ assert(g.gpu_retained>0&&g.gpu_retained<=g.gpu_allowance&&g.count===4096,'bounded paid spray bank');
+ assert.equal(d.spray_draws,1);assert.equal(d.spray_drops,g.count,'complete actual Source particle bank draw');
+ return{post,spray:{epoch:p.epoch,time:p.time,sequence:p.sequence,emitted:p.emitted,live:p.live,rows_hash:p.rows_hash,cpu_bytes:p.cpu_bytes,cpu_credit:p.cpu_credit,logical_credit:p.logical_credit,gpu_retained:g.gpu_retained,gpu_allowance:g.gpu_allowance,token:g.token,flushed:g.flushed,draws:d.spray_draws,drops:d.spray_drops}};
+}
+
 // Ordinary rain through the pause menu, then wait for wet streets (Source weather.now.wet).
 export async function chooseRain({call, step, shot}) {
   let s = await call({op: 'status'});
