@@ -32,7 +32,7 @@ export function approach(tile,pad){
   return choices[0];
 }
 export const scenario={
-  profile:'r2',initialFoot:true,savedFootStart:true,flags:['--rapier-r2','--traffic','--crowd','--cycles','--player-helicopters'],
+  profile:'r2',initialFoot:true,savedFootStart:true,linkedNewFoot:true,flags:['--rapier-r2','--traffic','--crowd','--cycles','--player-helicopters'],
   source_paths:['src/streetQuality.ts','scripts/rust-source-detail-reach.mjs','src/helicopter.ts','src/helipads.ts','public/helicopters.glb',
     'rust/crates/sop-core/src/helicopter.rs','rust/crates/sop-native/src/native_player_air_main.rs',
     'rust/crates/sop-physics/src/engine/player_air.rs','rust/crates/sop-native/src/native_player_air_flight.rs','rust/crates/sop-core/src/flight.rs','src/people.ts','scripts/rust-player-helicopter-smoke.mjs'],

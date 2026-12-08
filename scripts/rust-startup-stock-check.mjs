@@ -43,20 +43,47 @@ export async function startupStockPlan(data,index,point){
 export function checkStartupInputs(plan,data){
  for(const[path,proof]of Object.entries(plan.inputs)){const raw=read(join(path.startsWith('src/')?root:data,path),path==='index.json'?4*1024*1024:1024*1024);assert.equal(raw.length,proof.bytes);assert.equal(hash(raw),proof.sha256,'startup input changed before launch: '+path);}
 }
-export function validateStartupStock(s,plan){
+export function linkedNewStart(argv,index){
+ const values=argv.filter(a=>a.startsWith('--new-at='));assert(values.length<=1,'one ordinary new-game link');if(!values.length)return null;
+ assert(!argv.some(a=>/^--(?:seed-profile|seed-slot)=/.test(a)||a==='--resume-check'||a==='--product-start-check'),'new-game link cannot also restore/short-check a saved game');
+ const raw=values[0].slice('--new-at='.length).split(',');assert(raw.length===2&&raw.every(v=>v.trim().length),'two finite east,north coordinates required');
+ const point=raw.map(Number);assert(point.every(Number.isFinite),'two finite east,north coordinates required');
+ const tile=point.map((v,k)=>Math.floor((v+index.origin[k])/index.tile));assert(index.tiles.some(t=>t[0]===tile[0]&&t[1]===tile[1]),'new-game link needs indexed Source ground');
+ return{point,tile};
+}
+export function linkedStartArguments(slot,link){return slot?['--resume',slot]:link?['--at='+link.point.join(',')]:[];}
+export function validateNewFoot(s,plan){
+ const stock=validateStartupStock(s,plan,{freshFoot:true}),p=s.physics;
+ assert(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.blocked&&!s.tile_errors?.length&&s.presentation_error===null,'new-game support/picture not ready');
+ assert.equal(stock.context,'fresh_foot');assert(!s.restoring&&!s.game.driving&&!s.game.boarding.play&&s.game.walker.flight===null&&!s.player_vehicle.controlled&&s.player_vehicle.id===null,'ordinary new-game Foot owner required');
+ assert(p.requested&&p.compiled&&p.r2_requested&&p.ready&&p.r2_ready&&!p.error&&!p.scene.fault&&p.epoch===s.pause_menu.scene_epoch&&s.streaming.required_missing===0,'new-game Scene/Source publication incomplete');
+ assert.equal(p.scene.steps,0,'new-game constructor must precede the first ordinary step');assert.equal(s.game.elapsed,0,'new-game clock must not have advanced');
+ assert(stock.foot?.length===2&&stock.foot.every(Number.isFinite)&&Math.hypot(s.game.walker.x-stock.foot[0],s.game.walker.y-stock.foot[1])<.003,'new-game Foot must be the genuine Source standAtStart result');
+ assert.equal(s.progress.money,10000);assert.equal(s.progress.health,100);assert.equal(s.progress.ticket,null);assert(Number.isFinite(s.progress.clock)&&s.progress.clock>=0&&s.progress.clock<604800,'actual Prague civil clock required');
+ return{link:plan.point,foot:stock.foot,epoch:p.epoch,clock:s.progress.clock,money:s.progress.money,stock_edge:stock.selected.edge};
+}
+export function validateStartupStock(s,plan,{freshFoot=false}={}){
  const stock=s.startup_stock;assert(stock?.profile==='source_stand_at_start'&&stock.committed&&stock.hold===null,'genuine geographic startup not committed');
  assert.equal(stock.epoch,s.pause_menu.scene_epoch);assert.equal(stock.omitted,null,'Source omitted stock; two-body R2 profile unavailable');
  assert.equal(stock.metadata_tiles,plan.tiles.length);assert.equal(stock.selected.edge,plan.edge);assert.equal(stock.selected.station,plan.station);assert.equal(stock.selected.samples,plan.samples);
  for(let k=0;k<2;k++)assert(Math.abs(stock.target[k]-plan.point[k])<.003,'startup selected another geographic site');
  for(let k=0;k<3;k++)assert(Math.abs(stock.selected.pose[k]-plan.pose[k])<1e-8,'native stock differs from actual Source placement');
- assert(!plan.owned_overlap,'Source resume would remove this stock');
+ if(!freshFoot)assert(!plan.owned_overlap,'Source resume would remove this stock');
  const original=s.player_vehicle.id?s.player_vehicle.parked?.car:s.game.car;assert.equal(original?.class,'hatch');
  if(s.physics.scene.steps===0){assert(Math.hypot(original.x-plan.pose[0],original.y-plan.pose[1])<1e-8,'cold Original not at genuine Source stock');}
  return stock;
 }
-export async function selfTest(){
- const data=join(root,'public/data/praha_now'),index=JSON.parse(read(join(data,'index.json'),4*1024*1024));
+export async function selfTest(projectRoot=root){
+ const data=join(projectRoot,'public/data/praha_now'),index=JSON.parse(read(join(data,'index.json'),4*1024*1024));
  const plan=await startupStockPlan(data,index,[-4191.7087,2248.0277]);assert.equal(plan.edge,'25674673>25674684>0');assert.equal(plan.station,30);assert.equal(plan.samples,5710);assert(!plan.owned_overlap);assert(plan.tiles.length===16);
  const s={startup_stock:{profile:'source_stand_at_start',committed:true,hold:null,omitted:null,epoch:2,target:plan.point,metadata_tiles:16,selected:{edge:plan.edge,station:30,samples:5710,pose:plan.pose}},pause_menu:{scene_epoch:2},physics:{scene:{steps:0}},player_vehicle:{id:{slot:0,generation:1},parked:{car:{class:'hatch',x:plan.pose[0],y:plan.pose[1]}}}};
  validateStartupStock(s,plan);for(const edit of[s=>s.startup_stock.omitted='source_owned_overlap',s=>s.startup_stock.selected.pose=[1,-179,0],s=>s.startup_stock.epoch++]){const bad=structuredClone(s);edit(bad);assert.throws(()=>validateStartupStock(bad,plan));}
+ assert.equal(linkedNewStart([],index),null);
+ const link=linkedNewStart(['--new-at='+plan.point.join(',')],index);assert.deepEqual(link.point,plan.point);
+ assert.deepEqual(linkedStartArguments(null,link),['--at='+plan.point.join(',')]);assert.deepEqual(linkedStartArguments('hand:1',link),['--resume','hand:1']);assert.deepEqual(linkedStartArguments(null,null),[]);
+ for(const argv of [['--new-at=NaN,2'],['--new-at=1,'],['--new-at=1,2,3'],['--new-at=1,2','--new-at=1,2'],['--new-at=1,2','--seed-slot=auto'],['--new-at=1,2','--seed-profile=somewhere'],['--new-at=1,2','--resume-check'],['--new-at=1,2','--product-start-check'],['--new-at=1000000000,1000000000']])assert.throws(()=>linkedNewStart(argv,index));
+ const fresh=structuredClone(s);Object.assign(fresh,{ready:true,graphics:{ready:true,initializing:false},restoring:false,ground_ready:true,blocked:false,tile_errors:[],presentation_error:null,game:{elapsed:0,driving:false,boarding:{play:null},walker:{x:1,y:2,flight:null},car:fresh.player_vehicle.parked.car},progress:{money:10000,health:100,ticket:null,clock:43200},streaming:{required_missing:0}});
+ Object.assign(fresh.startup_stock,{context:'fresh_foot',foot:[1,2]});fresh.player_vehicle={id:null,controlled:false};Object.assign(fresh.physics,{requested:true,compiled:true,r2_requested:true,ready:true,r2_ready:true,error:null,epoch:2});fresh.physics.scene.fault=null;
+ validateNewFoot(fresh,plan);
+ for(const edit of [s=>s.startup_stock.context='saved_foot',s=>s.game.walker.x++,s=>s.physics.scene.steps++,s=>s.game.elapsed++,s=>s.physics.scene.fault='fault',s=>s.physics.r2_ready=false,s=>s.streaming.required_missing++,s=>s.progress.money++,s=>s.progress.clock=NaN,s=>s.progress.ticket={},s=>s.player_vehicle.controlled=true,s=>s.ground_ready=false,s=>s.startup_stock.omitted='source_blocked']){const bad=structuredClone(fresh);edit(bad);assert.throws(()=>validateNewFoot(bad,plan));}
 }
