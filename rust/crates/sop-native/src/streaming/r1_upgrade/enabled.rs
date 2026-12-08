@@ -172,7 +172,7 @@ impl State {
     /// but its blocking CPU task has joined before candidate becomes Some.
     fn joined_optional_candidate(&self)->bool{
         self.pending.as_ref().is_some_and(|p|
-            p.candidate.is_some()&&!p.key.scene&&!p.key.capture&&!p.scene_expected&&!p.charged&&p.uploaded==0)
+            p.candidate.is_some()&&source_priority::optional_source(p.key.scene,p.key.capture)&&!p.scene_expected&&!p.charged&&p.uploaded==0)
     }
     fn joined_optional_gpu_wait(&self)->bool{
         self.wait==Some("primary_gpu_admission")&&self.joined_optional_candidate()
@@ -745,6 +745,7 @@ impl Streaming {
             .failed
             .retain(|(epoch, _, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)&&*spacing==self.ground_spacing&&*clutter==self.roof_clutter);
         let required_coarse=self.required_coarse_cpu();
+        let source_cpu_priority=physics.needs_cpu_preparation(&self.cache)||required_coarse||self.actor_gpu_waiting();
         let mut selected = None;
         let distance=|tile:TileId| {
             let x=(f64::from(tile.0)+0.5)*self.index.tile-self.index.origin[0]-eye[0];
@@ -755,6 +756,10 @@ impl Streaming {
         for r in self.cache.residents() {
             let Some(p)=r.payload.as_ref()else{continue;};
             let scene=physics.capture_required(r.ticket.tile);
+            let capture=scene||matches!(&p.physics,Ok(Some(_)));
+            // Match joined-candidate preemption: do not reclaim the sole lane
+            // for work that the next update must cancel for the same CPU need.
+            if !source_priority::prepare_source(source_cpu_priority,scene,capture){continue;}
             if let Some(scope)=continuation&&(!scene||!physics.continuation_source_current(scope,r.ticket.tile)?){continue;}
             if self.upgrades.fallback_ticket(&self.cache,r.ticket).is_some(){continue;}
             // Finish actual new required/actor/render packets before borrowing
@@ -781,7 +786,6 @@ impl Streaming {
             let usable=matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
                 ||r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0;
             if !usable||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
-            let capture=scene||matches!(&p.physics,Ok(Some(_)));
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
             if !ground_neighbors_ready(&self.cache,p,landmark_coupled)? && (requires_landmark_donor||p.world.source_ground&&!needs_ir&&!landmark_needed){self.upgrades.wait=Some("actual_source_neighbor_ground");continue;}

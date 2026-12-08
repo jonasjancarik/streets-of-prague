@@ -24,6 +24,7 @@ use std::{
 };
 use winit::event_loop::EventLoopProxy;
 mod r1_upgrade;
+mod source_priority;
 mod sun_shadows;
 mod probe_interest;
 mod local_mist;
@@ -905,7 +906,7 @@ impl Streaming {
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
         // reserve GPU bytes; refresh again after the actual demand publication.
-        self.sync_required_gpu(renderer,physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache)))?;
+        self.sync_required_gpu(renderer,physics.as_deref())?;
         if let Some(p)=physics.as_deref_mut() {
             #[cfg(feature="rapier-physics")]
             if continuation.is_none(){p.retire_unused()?;}
@@ -1211,16 +1212,24 @@ impl Streaming {
             let point=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
             if let Err(error)=self.country_places.start(self.index.clone(),self.source.clone(),self.navigation.drive.budget(),crate::native_country_places::Query{epoch:self.source_epoch,at:point},runtime,proxy){tracing::debug!(%error,"country place names await shared Graph credit");}
         }
-        self.sync_required_gpu(renderer,physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache)))?;
+        self.sync_required_gpu(renderer,physics.as_deref())?;
         let mut ready: Vec<_> = self
             .cache
             .residents()
             .filter(|e| e.readiness == Readiness::Collision && e.gpu_requested())
             .map(|e| e.ticket)
             .collect();
-        ready.sort_by_key(|t| (!self.required_gpu.protected(*t),!self.cache.resident(t.tile).unwrap().required(), *t));
+        ready.sort_by_key(|t| (!self.required_gpu.protected(*t),!self.initial_source_upload_required(physics.as_deref(),*t),!self.cache.resident(t.tile).unwrap().required(), *t));
         for ticket in ready {
-            if !self.required_gpu.protected(ticket)&&!self.required_gpu.complete{continue;}
+            let resident=self.cache.resident(ticket.tile).unwrap();
+            // A Scene-required resident may need its first Coarse publication
+            // before the existing captured replacement can start. Blocking it
+            // on Scene CPU readiness would block that very prerequisite. This
+            // adds no demand: only the already-requested, fully reserved normal
+            // upload below is eligible, with the same cursor/commit/ACK gates.
+            if !source_priority::initial_upload(resident.readiness==Readiness::Collision,resident.gpu_requested(),
+                self.required_gpu.protected(ticket),self.required_gpu.complete,
+                self.initial_source_upload_required(physics.as_deref(),ticket)){continue;}
             let tile = self
                 .cache
                 .resident(ticket.tile)
@@ -1301,7 +1310,7 @@ impl Streaming {
             }
         }
         self.retire_render_fallbacks(renderer)?;
-        self.sync_required_gpu(renderer,physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache)))?;
+        self.sync_required_gpu(renderer,physics.as_deref())?;
         // The exact mandatory actor claim is retried at the start of this
         // update. Optional fine banks must not race it while still refused;
         // all current geometry/CPU/physics owners stay retained and drawable.

@@ -250,7 +250,13 @@ impl Streaming {
         }
         Ok((tiles, credit))
     }
-    pub(super) fn sync_required_gpu(&mut self, renderer: &mut Renderer,scene_cpu_pending:bool) -> Result<()> {
+    pub(super) fn initial_source_upload_required(&self,physics:Option<&crate::native_physics_main::State>,ticket:Ticket)->bool{
+        self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket&&source_priority::initial_capture_prerequisite(
+            physics.is_some_and(|p|p.capture_required(ticket.tile)),r.gpu_requested(),
+            r.payload.as_ref().is_some_and(|p|matches!(&p.physics,Ok(None)))))
+    }
+    pub(super) fn sync_required_gpu(&mut self, renderer: &mut Renderer,physics:Option<&crate::native_physics_main::State>) -> Result<()> {
+        let scene_cpu_pending=physics.is_some_and(|p|p.needs_cpu_preparation(&self.cache));
         self.required_gpu.scene_cpu_pending=scene_cpu_pending;
         let tiles = match self.collect_render_union(renderer, None) {
             Ok(v) => v,
@@ -343,10 +349,12 @@ impl Streaming {
         }
         // Only genuinely optional pages can yield. In particular required=false
         // sun/fence casters, probe directions and accepted main images are kept.
+        // Keep the paid initial-image prerequisite until captured IR exists;
+        // thereafter CPU source/cook work no longer needs that GPU reservation.
         let victim = self
             .cache
             .residents()
-            .filter(|r| r.gpu_bytes != 0 && !tiles.contains(r.ticket.tile))
+            .filter(|r| r.gpu_bytes != 0 && !tiles.contains(r.ticket.tile)&&!self.initial_source_upload_required(physics,r.ticket))
             .max_by_key(|r| (r.priority(), r.ticket))
             .map(|r| r.ticket);
         let Some(ticket) = victim else {
