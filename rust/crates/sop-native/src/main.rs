@@ -11090,6 +11090,7 @@ impl ApplicationHandler<Event> for App {
                         Some(&mut self.physics),
                         source_continuation,
                         consumer_regions,
+                        self.options.scripted.then_some(&mut self.scripted_product_fault),
                     ) {
                         if self.recover_observed_device_loss(){return;}
                         self.fail(event_loop, format!("{e:#}"));

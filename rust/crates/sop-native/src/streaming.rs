@@ -850,7 +850,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
     ) -> Result<()> {
-        self.update_with_physics(game,view,city,options,renderer,runtime,proxy,None,None,[])
+        self.update_with_physics(game,view,city,options,renderer,runtime,proxy,None,None,[],None)
     }
     #[allow(clippy::too_many_arguments)]
     pub fn update_with_physics(
@@ -865,6 +865,7 @@ impl Streaming {
         mut physics: Option<&mut crate::native_physics_main::State>,
         continuation:Option<(u64,u64)>,
         consumer_regions:impl IntoIterator<Item=Result<Option<[[f64;2];2]>>>,
+        scripted_fault:Option<&mut crate::native_scripted_fault::Fault>,
     ) -> Result<()> {
         let density_ready=self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?;
         // A retired optional page can free credit while physical post readiness
@@ -914,6 +915,14 @@ impl Streaming {
             if self.source_retirement_ready||continuation.is_some() {self.update_r1_upgrade(p,renderer,&mut bytes_left,eye,continuation)?;}
             else {self.upgrades.hold_source_retirement();}
         }
+        // A newly published R1 packet can be evicted by this SAME update's
+        // demand reconciliation. Keep its failure in the caller's fixed witness
+        // before any ownership retirement; no diagnostic JSON or extra owner.
+        if let Some(witness)=scripted_fault
+            && witness.get().is_none()
+            && let Some(error)=self.cache.residents().find_map(|resident|
+                resident.payload.as_ref().and_then(|packet|packet.static_tram.as_ref().err()))
+        { witness.record("static tram packet",error); }
         // A completed final source/cook changes CPU priority at this SAME
         // boundary. Physics mode or a renderer hold cannot retain idle credit.
         let cpu_needed=physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache));
