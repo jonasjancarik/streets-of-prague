@@ -62,6 +62,31 @@ export function radioSourceStart(s,plan){
   return{constructor,key,door,foot_gap:originalCarGap(s)};
 }
 
+// Audio qualification needs ordinary entry, not the generic route's material
+// and camera inspection prefix. The caller retains its full readiness guard.
+export async function enterTrafficRadio({state,plan,call,step,walkTo,mark,validate}){
+  validate(state);
+  const start=radioSourceStart(state,plan),money=state.progress.money,clock=state.progress.clock,elapsed=state.game.elapsed;
+  mark('actual-source-radio-foot-start',state);
+  // The actual cold constructor can precede Traffic's first accepted snapshot.
+  // Pump its ordinary fixed steps, rather than borrowing time from screenshots.
+  for(let n=0;n<360&&(!state.traffic?.state?.initialized||state.traffic.state.active===0);n++)state=await step({handbrake:true},1);
+  trafficRadioState(state);
+  state=await walkTo(start.door,'walked-to-actual-source-hatch-door');
+  validate(state);
+  assert.equal(originalHatch(state,{occupied:false}),start.key);
+  assert(originalCarGap(state)<1.8,'actual Source Original remains outside ordinary E reach');
+  state=await call({op:'interact'});
+  assert(state.game.boarding.play?.kind==='in','ordinary interaction skipped timed boarding');
+  for(let n=0;n<360&&(!state.game.driving||state.game.boarding.play);n++)state=await step({handbrake:true},1);
+  validate(state);
+  assert.equal(originalHatch(state),start.key,'ordinary E selected another Source body');
+  assert.equal(state.progress.money,money,'ordinary radio entry changed money');
+  assert(state.progress.clock>=clock&&state.game.elapsed>=elapsed,'radio entry reversed the actual Source clock');
+  mark('occupied-physical-hatch',state);
+  return{state,start};
+}
+
 export function validateLiveRadioArguments(argv) {
   if(!argv.includes('--radio-check')&&!argv.includes('--radio-traffic-check'))return;
   assert(!argv.some(a=>/^--test-step-budget-ms(?:=|$)/.test(a)),
@@ -104,15 +129,20 @@ export function trafficRadioState(s) {
 
 // Focused ownership/geometry adapter qualification. Real audio construction is
 // retained, with ordinary F10 Radio gain0; no HTTP/PCM/loudness requalification.
-export async function checkTrafficRadio({call,step,shot,mark,walkTo,retirement=false}) {
+export async function checkTrafficRadio({call,step,shot,mark,walkTo,retirement=false,validate=s=>s}) {
   let state=await call({op:'status'});trafficRadioState(state);
+  validate(state);
+  const money=state.progress.money,clock=state.progress.clock,elapsed=state.game.elapsed;
   assert(state.game.driving&&!state.game.boarding.play&&!state.game.paused);
   const key=state.player_vehicle?.key;
   assert(Number.isSafeInteger(key)&&key>0,'current actual player radio key unavailable');
   const station=state.audio_preferences.radio_car_station,context=trafficRadioState(state).context;
   assert(Number.isInteger(station)&&station>=0,'real selected Source car station required');
   const records=[];
-  const record=label=>{assert(records.length<12);records.push({label,radio:trafficRadioState(state),
+  const record=label=>{validate(state);assert.equal(state.progress.money,money,'radio ownership query changed money');
+    assert(state.progress.clock>=clock&&state.game.elapsed>=elapsed,'radio query reversed the actual Source clock');
+    assert.equal(state.player_vehicle.key,key,'radio query changed the actual foreground body');
+    assert(records.length<12);records.push({label,radio:trafficRadioState(state),
     player_key:state.player_vehicle.key,point:[state.game.walker.x,state.game.walker.y],
     clock:state.progress.clock,elapsed:state.game.elapsed});mark(label,state);};
   assert.equal(state.audio_preferences.volumes[RADIO_BUS],0,'ordinary F10 zero gain must precede scripted frames');
