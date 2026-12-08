@@ -3,6 +3,35 @@
 import assert from 'node:assert/strict';
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+// Observer allowance only: authored tree centres beside THIS genuine route.
+// This does not certify a clear corridor; every encountered obstacle still
+// needs the ordinary five-probe maneuver below.
+export function authoredRouteTrees(index,way,load){
+ assert(index.origin?.length===2&&index.origin.every(Number.isFinite)&&Number.isFinite(index.tile)&&index.tile>0);
+ assert(way?.state==='ready'&&way.points?.length>=2&&way.points.length<=8192);
+ const points=way.points;assert(points.every(p=>p.length===2&&p.every(Number.isFinite)));
+ const lo=[0,1].map(k=>Math.min(...points.map(p=>p[k]))-2),hi=[0,1].map(k=>Math.max(...points.map(p=>p[k]))+2),trees=[];
+ const nearby=index.tiles.filter(t=>{const box=t.slice(0,2).map((v,k)=>v*index.tile-index.origin[k]);return box.every((v,k)=>v<=hi[k]&&v+index.tile>=lo[k]);});
+ assert(nearby.length<=64,'bounded actual bank-route tile inputs');
+ for(const [i,j]of nearby){
+  const d=load(i,j),box=[i*index.tile-index.origin[0],j*index.tile-index.origin[1]];
+  assert(d.i===i&&d.j===j&&d.box?.length===4&&d.box.every((v,k)=>Math.abs(v-(box[k%2]+(k>=2?index.tile:0)))<1e-6),'foreign route tree tile');
+  for(const p of d.trees??[]){
+   assert(p.length>=2&&p.slice(0,2).every(Number.isFinite),'invalid authored tree');
+   if(points.some((b,k)=>{if(!k)return false;const a=points[k-1],dx=b[0]-a[0],dy=b[1]-a[1],n=dx*dx+dy*dy,
+    t=n?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/n)):0;return Math.hypot(p[0]-a[0]-t*dx,p[1]-a[1]-t*dy)<=2;})){
+    if(!trees.some(t=>t.tile[0]===i&&t.tile[1]===j&&distance(t.point,p)===0))trees.push({tile:[i,j],point:p.slice(0,2)});
+   }
+  }
+ }
+ assert(trees.length<=64,'bounded unique authored bank-route trees');return trees;
+}
+export function claimAuthoredTree(trees,tree,claimed){
+ const i=trees.findIndex(t=>t.tile.every((v,k)=>v===tree.tile[k])&&tree.root?.length===3&&distance(t.point,[tree.root[0],tree.root[2]])<.002);
+ assert(i>=0,'standing obstacle is outside the actual authored route tree allowance');
+ assert(!claimed.has(i),'same authored standing tree obstructed again after its completed maneuver');
+ claimed.add(i);return i;
+}
 export function alternatives(from,previous,next,{reach=4}={}){
   assert(reach===4||reach===9,'fixed local tree/doorstep rejoin envelopes');
   const d=distance(from,next),length=distance(previous,next);
@@ -26,8 +55,9 @@ export function alternatives(from,previous,next,{reach=4}={}){
   return out;
 }
 export function doorstepDetours(){return treeDetours({doorsteps:true});}
-export function treeDetours({doorsteps=false}={}){
- const receipts=[];
+export function treeDetours({doorsteps=false,authoredTrees=null}={}){
+ assert(authoredTrees===null||(!doorsteps&&Array.isArray(authoredTrees)&&authoredTrees.length<=64));
+ const receipts=[],claimed=new Set(),identities=new Set();
  async function onObstruction({call,advance,status,check,mark,way,index}){
   let s=status();const w=s.game.walker,level=s.game.walker_support.level,
     from=[w.x,w.y],next=way.points[index],previous=index?way.points[index-1]:[way.from.x,way.from.y];
@@ -48,8 +78,12 @@ export function treeDetours({doorsteps=false}={}){
     }
     if(!blocked)return false;
   }
-  assert(receipts.length<4,'bounded Western local-tree detour count exhausted');
+  assert(receipts.length<(authoredTrees?.length??4),authoredTrees===null?'bounded Western local-tree detour count exhausted':'bounded authored bank-route tree allowance exhausted');
+  const sourceTree=authoredTrees===null?null:claimAuthoredTree(authoredTrees,tree,claimed);
+  const identity=tree&&`${tree.tile.join(',')}:${tree.ordinal}`;
+  if(authoredTrees!==null&&identity){assert(!identities.has(identity),'same standing tree identity obstructed again after its completed maneuver');identities.add(identity);}
   const receipt={kind:'ordinary local walking; not a WalkingWay/access certificate',...(flight?{source_step:structuredClone(flight)}:{tree:structuredClone(tree)}),
+    ...(sourceTree===null?{}:{authored_tree:authoredTrees[sourceTree],authored_tree_allowance:authoredTrees.length}),
     source_way:{revision:way.revision,index,previous,next},from,level,candidates:[],selected:null,
     surface_queries:0,steps:0,controls:[],finish:null};
   receipts.push(receipt);const until=Date.now()+30000;

@@ -17,6 +17,7 @@ import {routeSummary} from './rust-courier-route.mjs';
 import {observeBoats,selfTest,BOAT_START} from './rust-boat-check.mjs';
 import {checkStock,sourceRestoreData} from './rust-ferry-check.mjs';
 import {riverPicture} from './rust-post-check.mjs';
+import {authoredRouteTrees} from './rust-rapier-underpass-tree-walk.mjs';
 const heldBody=car=>{const {door,...body}=car;return body;};
 const root=resolve(import.meta.dirname,'..'),hash=b=>createHash('sha256').update(b).digest('hex');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -41,6 +42,7 @@ export async function main(argv){
   assert.equal(read(modelCache,4*1024*1024).subarray(0,8).toString(),'SOPBOAT1');
   assert(option('ferry-model-cache'),'--ferry-model-cache=FILE shared river owner required');const ferryCache=resolve(root,option('ferry-model-cache')),ferryHash=hash(read(ferryCache,4*1024*1024));
   const inputs=Object.fromEntries(['index.json','signals.json','river.json','tiles/53_61.json'].map(n=>{const b=read(join(data,n),4*1024*1024);return[n,{bytes:b.length,sha256:hash(b)}];}));
+  const routeTrees=way=>authoredRouteTrees(index,way,(i,j)=>{const name=`tiles/${i}_${j}.json`,raw=read(join(data,name),512*1024),sha256=hash(raw);if(inputs[name])assert.equal(inputs[name].sha256,sha256,'route tree input changed');else inputs[name]={bytes:raw.length,sha256};return JSON.parse(raw);});
   const sourceHashes=Object.fromEntries(['src/streetQuality.ts','scripts/rust-source-detail-reach.mjs','src/ferries.ts','src/boats.ts','src/river.ts','src/save.ts','src/main.ts','scripts/rust-boat-smoke.mjs','scripts/rust-boat-check.mjs','scripts/rust-bus-traffic-walk.mjs','scripts/rust-rapier-underpass-tree-walk.mjs','scripts/rust-courier-walk.mjs','scripts/rust-fixed-steps.mjs','scripts/rust-control.mjs','scripts/game-lock.mjs'].map(p=>[p,hash(read(join(root,p),1024*1024))]));
   const out=join(root,'docs/evidence/rust-boat-smoke',`${Date.now()}-${process.pid}`);assert(!existsSync(out));mkdirSync(out,{recursive:true});const profile=join(out,'profile');mkdirSync(profile);writeFileSync(savePath(profile,seedSlot),seedRaw,{flag:'wx'});
   const runs=[],trace=[],captures=[],directions=[],walks=[];let child,last,error,deadline,interrupted=false,passed=false,evidence,saved;
@@ -86,7 +88,7 @@ export async function main(argv){
     await call({op:'saved_games',action:'activate'});s=await call({op:'status'});assert(s.saved_games.state.confirming&&!s.restoring);await call({op:'saved_games',action:'activate'});s=await fresh(await ready('boat-menu-reloaded'));assert.equal(s.pause_menu.scene_epoch,epoch+1);const auto=validator.upgrade(JSON.parse(read(savePath(profile,'auto'),1024*1024)));sourceRestoreData(auto,saved.data);return s;
   }
   try{await lease.take();deadline=Date.now()+600000;let s=await start(seedSlot,'genuine-cold-foot');assert.equal(s.progress.clock,seed.clock);assert(Math.hypot(s.game.walker.x-initial[0],s.game.walker.y-initial[1])<.003);
-    evidence=await observeBoats({call,step,mark,shot,pauseResume:recover,saveMidRide:async money=>{assert(!saved);saved=await save(money);},recordWalkRoute:r=>record(walks,'walk',r),kinds:swanOnly?['swan']:['pedal','swan']});
+    evidence=await observeBoats({call,step,mark,shot,pauseResume:recover,saveMidRide:async money=>{assert(!saved);saved=await save(money);},recordWalkRoute:r=>record(walks,'walk',r),routeTrees,kinds:swanOnly?['swan']:['pedal','swan']});
     assert(saved);await menuLoad();await shot('boat-source-menu-third','third');await retire();s=await fresh(await start(saved.slot,'boat-fresh-source-resume'));await shot('boat-fresh-eye','eye');await shot('boat-fresh-top','overhead');await retire();
     // Source renderRiverMirror: the hulls meet their reflections on the river (default 'lights').
     assert(captures.some(c=>c.river.passes===1&&c.river.boats>0),'no street picture on the river reflected a boat hull');passed=true;
