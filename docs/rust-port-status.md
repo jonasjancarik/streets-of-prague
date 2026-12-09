@@ -1,5 +1,38 @@
 # Rust engine port: remaining-stage ledger
 
+## R241 guarded workload and actual recovery pass — 9 December
+
+Source403a5fadc passes combined strict23.112s (Cargo22.28s) and optimized build
+190.345s. Frozen91a0efd85e33d275b260b878ebc10f51a9aef329c614e14b84e44737ad07dfe6
+is89,493,504B. Single1796800704664-23880 and bounded1796800820277-41228 both pass
+all418 real ticks and all per-inner observations. Bounded actual destruction and
+recovery passes device0→1 with Destroyed callback, same Scene1/steps419/clock,
+full producer readiness and zero-extra-tick capture. Recovered top image reviewed.
+
+Bounded neutral120ticks/2simsec takes2,823.234ms/21Step commands (0.7084x), with
+12,962,549B payload. Work2,035.373ms includes tick1,775.256ms, refresh254.189ms,
+audio0.368ms. Inner Status64.238ms plus outer248.934ms totals313.172ms. Actual
+Rapier120solves42.333ms; guard3.154ms overlaps work. Thirteen readiness holds
+sleep296.537ms; client parse51.072ms/connect13.113ms remain separate. Single
+neutral measures7,408.979ms/165commands, refresh255.310ms, work1,997.483ms.
+Whole bounded scope:143Step requests,461attempts,418completed/refresh checks,
+143final Status checks,12.446ms guard observation. No actor/geometry/tick/phase
+or error/cancellation/resource check is cut.
+
+The immutable preparation correction removes constant-input hashing on current
+banks; descriptive refresh drops from the earlier R240863ms to254ms. Strict
+same-binary comparison still refuses a ratio: identity/start/observations match,
+but later real controls/content differ. No normalized or selected-retry gain,
+above-real-time/10x, clean FPS or audible/full-native qualification. The remaining
+largest measured cost is actual simulation/query wall1.775s per2simsec; further
+CPU work stays required while the ordered full Native product gates proceed.
+
+Main continues full ordinary Start/Continue/New product acceptance next; the short
+first-Start scope does not replace it. A bounded independent read-only audit uses
+the already sampled Plan/contact membership regions for the next legitimate CPU
+opportunity. Existing accepted camera/flight/Swan prefix/night scopes are reused;
+whole Swan/district/quality/positive Eye-top blur/audio/platform gates remain open.
+
 ## R241 immutable preparation correction integrated — 9 December
 
 Source302fa0310→484ad0653 gates only redundant per-role immutable preparation

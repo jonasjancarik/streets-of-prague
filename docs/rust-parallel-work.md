@@ -1,5 +1,19 @@
 # Rust parallel implementation
 
+## R241 actual correction/recovery accepted at bounded scope — 9 December
+
+Frozen91a0efd8 single and bounded short full-world scopes pass418ticks; actual
+device destruction/recovery keeps Scene/clock/steps and full producer readiness.
+Bounded neutral120ticks/21commands takes2.823s (0.7084x); tick1.775s now dominates,
+refresh254ms/status313ms/Rapier42ms. Strict later-control/content mismatch keeps
+ratio null. No real-time/FPS/full-port claim, actor cuts or long-route replay.
+
+Main owns integration/device queue and next ordinary full Start/Continue/New.
+Refresh review prepares the existing full product recipe read-only. Water recovery
+audits the already measured Plan/contact query membership costs read-only before
+any proposal. Tram sampler is complete/quiescent; no further tool building.
+No worker game/GPU/build; all deferred native/browser/platform scope is retained.
+
 ## R241 complete correction returned and integrated — 9 December
 
 Caller gate484ad0653 and test-only Navigation lifetime fixf7d53f807 are integrated.
