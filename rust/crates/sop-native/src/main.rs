@@ -7067,14 +7067,21 @@ impl App {
                     })
             });
         // Same standing catalogue rows are replaced once by the CPU rigid owner.
-        self.physics.with_render_poses(u64::from(self.scene_epoch), |rigid| gpu.renderer.update_furniture_bins_with_rigid(
+        let bin_picture=self.physics.with_render_poses(u64::from(self.scene_epoch), |rigid| gpu.renderer.update_furniture_bins_with_rigid(
             camera,
             gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
             self.photo.picture().map_or(self.game.view != View::Overhead,|p|p.detail()),
             1.,
             tiles,
             rigid,
-        ))??;
+        )).and_then(std::convert::identity);
+        // This core result contains actual epoch/owner/render faults. The
+        // surrounding signs/poles/benches aggregate also uses Err for loading
+        // and credit holds, so it must retain its existing retry semantics.
+        if self.options.scripted && let Err(error)=&bin_picture {
+            self.scripted_product_fault.record_error("bin rigid picture",error);
+        }
+        bin_picture?;
 
         #[cfg(feature="rapier-physics")]
         if !held_start_preview && let Some(stream)=&mut self.streaming{let result=stream.update_wire_poles(u64::from(self.scene_epoch),&mut self.physics,&mut gpu.renderer,pole_walker);if source_error.is_none(){source_error=result.err();}}
@@ -8721,6 +8728,9 @@ impl App {
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
         if let (Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){
             let result=stream.shelter_effects.refresh(self.scene_epoch,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer);
+            if self.options.scripted && let Err(error)=&result {
+                self.scripted_product_fault.record_error("shelter effects",error);
+            }
             stream.shelter_effects.error=result.err().map(|e|format!("{e:#}"));
         }
         self.signal_head_view_error = self

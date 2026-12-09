@@ -87,6 +87,9 @@ impl App {
             self.signal_head_instances.clear();
             gpu.renderer.clear_signal_heads();
         }
+        if self.options.scripted && let Err(error)=&result {
+            self.scripted_product_fault.record_error("signal heads",error);
+        }
         result
     }
 }

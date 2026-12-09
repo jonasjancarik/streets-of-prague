@@ -434,6 +434,7 @@ export function validateProductPackets(s){
   assert.equal(rails.length,0,`static tram rail projection failures: ${JSON.stringify(rails)}`);
   assert.equal(bed.length,0,`static tram bed projection failures: ${JSON.stringify(bed)}`);
   assert(!s.street_lamps?.view_error,`street lamp view failure: ${JSON.stringify(s.street_lamps?.view_error)}`);
+  for(const name of ['signal_heads','standing_trees'])assert(!s[name]?.view_error,`${name} view failure: ${JSON.stringify(s[name]?.view_error)}`);
   // This runs only at full product checkpoints, outside inner tick loops.
   // Preserve visibility of current producer faults beyond the named families;
   // historical last_* diagnostics retain their separate meaning.

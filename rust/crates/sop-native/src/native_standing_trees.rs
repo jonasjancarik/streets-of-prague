@@ -60,7 +60,11 @@ impl App {
     }
     /// The same accepted Source CUT as facades/decks, including the Eye exception.
     pub(super) fn update_standing_trees(&mut self, cut: Option<[f32; 4]>) -> Result<()> {
-        self.update_standing_tree_canopy(cut,self.graphics_settings.inputs().canopy,false)
+        let result=self.update_standing_tree_canopy(cut,self.graphics_settings.inputs().canopy,false);
+        if self.options.scripted && let Err(error)=&result {
+            self.scripted_product_fault.record_error("standing tree view",error);
+        }
+        result
     }
     pub(super) fn update_standing_tree_canopy(&mut self,cut:Option<[f32;4]>,canopy:bool,live_edit:bool)->Result<()> {
         let wood_detail = self.graphics_settings.inputs().street.tree_wood as f32;

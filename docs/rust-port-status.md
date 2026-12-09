@@ -1,5 +1,38 @@
 # Rust engine port: remaining-stage ledger
 
+## Native receiver demand correction integrated; R238 next — 9 December
+
+Reviewed b843b02ec is integrated as39ca4756a. The Native stream freezes real
+independent source homes, then retains exactly their one-hop Rail/Bed ground
+receivers as CPU demand. Added donors cannot seed another source halo. Current
+render owners and all genuine CPU-only source homes remain; no geometry, ground
+role, actor, tick, GPU requirement or resource cap is removed or raised. Exact
+ticket roles survive settled admission and reconcile promotion/demotion; an R1
+replacement replans in the same update, with a stale-role hold across refusal.
+Unchanged settled roles avoid redundant coordinator reconciliation.
+
+Full Native release Clippy passes137s. Two pure lifecycle guards pass; replay
+of the exact failed R237 snapshot passes0.02s:12 real source visits, six needed
+receivers,25→31 CPU wanted and unchanged25 GPU wanted. Existing real default
+mixed Source ownership/cancellation/lifetime passes1.02s. An incorrect Cargo
+test target selection also built an unused debug main binary; its8m47s build
+and outputs are preserved. Future focused builds use the exact test target.
+Receipts and source hashes: `.codex-attachments/r237-tram-closure/result.json`.
+
+The final bounded fault audit extends immediate scripted witnessing to genuine
+signal, normal standing-tree, shelter and core rigid-bin render errors before
+a Status refresh can clear them. Manual canopy/check preparation and the mixed
+sign/pole/bench bin readiness aggregate retain their prior semantics. Typed
+errors format their causal chain directly into the fixed1024B first witness;
+no per-tick JSON or extra normal-path allocation. Independent review, three
+witness tests, existing observer contracts and five snapshot checks pass.
+The first snapshot-check attempt had a test-key typo; its failed setup receipt
+is retained separately. Combined Native strict/runtime remains required.
+
+Main will build one optimized R238 candidate with the real closure and guards,
+then run the existing short full-world workload. No healthy warmed baseline,
+matched throughput gain, rendering FPS or whole-native acceptance is claimed.
+
 ## Receiver observer and transient lamp-fault guard prepared — 9 December
 
 Main's guard slice preserves the first genuine street-lamp ownership/resource

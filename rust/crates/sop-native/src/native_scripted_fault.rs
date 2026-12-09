@@ -8,8 +8,13 @@ impl Fault {
         (self.len!=0).then(||std::str::from_utf8(&self.bytes[..self.len]).expect("UTF-8 fault witness"))
     }
     pub fn record(&mut self,family:&str,message:&str) {
+        self.record_error(family,&message);
+    }
+    /// Alternate Display preserves the causal chain of typed producer errors
+    /// directly in the fixed witness, without allocating a diagnostic String.
+    pub fn record_error(&mut self,family:&str,error:&impl std::fmt::Display) {
         if self.len!=0 { return; }
-        let _=write!(self,"scripted {family}: {message}");
+        let _=write!(self,"scripted {family}: {error:#}");
     }
 }
 impl std::fmt::Write for Fault {
@@ -38,5 +43,17 @@ mod tests {
         let mut fault=Fault::default();fault.record("rail",&"ž🚋".repeat(500));
         let text=fault.get().unwrap();assert!(text.len()<=1024&&text.starts_with("scripted rail: ž🚋"));
         assert!(text.len()>1015);
+    }
+    #[test]
+    fn typed_error_keeps_causal_display_and_first_witness() {
+        struct ProducerError;
+        impl std::fmt::Display for ProducerError {
+            fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
+                f.write_str(if f.alternate(){"owner retired: original map replaced"}else{"owner retired"})
+            }
+        }
+        let mut fault=Fault::default();fault.record_error("signal heads",&ProducerError);
+        fault.record("water","later failure");
+        assert_eq!(fault.get(),Some("scripted signal heads: owner retired: original map replaced"));
     }
 }
