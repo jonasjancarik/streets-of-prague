@@ -1,5 +1,16 @@
 # Rust parallel implementation
 
+## R247 compatible startup and presentation changes ready — 9 December
+
+Root reviewed/integrated3d72484bd completion-only fixed constructor-pin
+retirement, with exact independent parking recipe claims/current payloads and
+unchanged later scatter support. Four focused lifetime cases/strict23.02s pass;
+actual full-world runtime is pending. Crew-shadow5ab9ab8a3 joins the same batch.
+All three owners returned clean/quiescent with jobs stopped. Root alone starts
+one combined Native strict/optimized build and one affected product check;
+source stays frozen through build/freeze/check. All original native-first and
+later browser/platform qualification obligations remain open.
+
 ## Refuse crew shadow slice returned — 9 December
 
 Root integrated `5ab9ab8a3`: missing Source walking Refuse crew now feeds the

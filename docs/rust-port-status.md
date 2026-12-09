@@ -1,5 +1,29 @@
 # Rust engine port: remaining-stage ledger
 
+## R247 constructor-pin retirement and crew-shadow candidate — 9 December
+
+The R246 terminal hold is a real owner-union refusal: chosen scatter needs
+three new tiles beyond47current owners (38constructor pins+9rail donors),
+exceeding the unchanged49guard. The old accepted plan remains ready while the
+chosen demand is refused. Completed parking has two independently claimed
+Source home tickets; its epoch field had prolonged the original fixed crowd
+constructor cohort until publication, preventing scatter from reaching it.
+
+The reviewed correction retires that original cohort only at
+`ready && was_constructing`. Before constructors run, the parking candidate
+must be complete, same epoch/map, and all real homes must match the independent
+claims, full current tickets and exact recipe payload witnesses. Only Crowd
+roster construction consumes the fixed ConstructorGround; later traffic births
+use live ground and accepted-region support. Later scatter pins remain strict.
+No rail donor, Source choice/RNG draw, actor, geometry, limit or timeout changes.
+SupportPins80B/prepaid864B are unchanged. Four lifetime/carrier checks0.02s and
+Native strict23.02s pass; actual full actor/RNG trace equivalence and runtime
+startup remain unqualified until the combined check.
+
+Root batches this correction from3d72484bd with the integrated walking Refuse
+crew shadow consumer for one R247 strict/optimized candidate and one affected
+product check. All owners are clean/quiescent; no helper-only build or broad suite.
+
 ## Walking Refuse crew lamp-shadow consumer integrated — 9 December
 
 `5ab9ab8a3` adds the genuine Source walking Refuse provider to the existing
