@@ -1,5 +1,18 @@
 # Rust engine port: remaining-stage ledger
 
+## Close-facade paid output handoff integrated — 9 December
+
+`46e09f65d` (worker `ea017ad81`) transfers the actual completed job's CPU
+credit into the current resident tile instead of paying its retained output
+twice. Checked same-cache/current-ticket/readiness and exclusive joined ownership
+remain required. Rejected output is destroyed before refund; no geometry, Source
+producer, Scene loan, job/city budget or fault guard changes. One focused actual
+Cache loan case passes (159s World build,0.00s body); final Native strict57.94s
+passes. This is ownership bookkeeping proof, not a city/runtime pass. The original
+R249 failure remains preserved. Root batches this with the useful IPR flat-roof
+feature; no correction-only production build or replay is queued.
+Receipt: `.codex-attachments/r249-close-paid-handoff/review.md`.
+
 ## R249 combined admission correction integrated — 9 December
 
 `a339a5b9d` preserves the actual 360,138,992B same-cache worker permit

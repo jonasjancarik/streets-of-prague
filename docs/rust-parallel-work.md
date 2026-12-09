@@ -1,5 +1,15 @@
 # Rust parallel implementation
 
+## Close-facade correction returned; IPR feature continues — 9 December
+
+Tram returned clean `ea017ad81`, integrated as `46e09f65d`: same-cache paid
+worker-to-resident output transfer, no geometry or Scene refunds. One actual
+Cache loan case and Native strict57.94s pass; all jobs closed. Water alone
+continues the genuine IPR flat-roof site/obstruction adapter using existing
+equipment planning and primary-visible roof pages. Its focused compiler slot is
+available. Root holds production/device work for the coherent combined batch;
+ordinary startup and later lifecycle runtime remain unqualified.
+
 ## R249 reviewed batch; workers quiescent — 9 December
 
 Root integrated Water `2cfb4474c` as `a339a5b9d`: actual surviving R1
