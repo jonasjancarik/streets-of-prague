@@ -1,5 +1,28 @@
 # Rust engine port: remaining-stage ledger
 
+## Actual startup rail cohort: bounded failures exposed — 9 December
+
+The authored curb prototype passes exact54_62 with four ordinary receivers:
+1340Rail source triangles, preparation3,294,377B, compact396,428B including Arc,
+work6,123,684. This initial actual check predates final review refinements; it
+is preparation only. Trambed source is absent, never positive family coverage.
+
+The expanded existing-harness run covers all18 rail owner homes explicitly
+listed by the actual R235 full error state (only52_61 captured at that snapshot).
+Final current run54.82s passes14Rail owners and all18 source-empty beds; strict
+refusals remain54_60 Uncovered at[-3643.2648427245686,-1977.1834960637327] plus
+compact limits54_61/54_58/53_58. No runtime, all-cohort or full native pass follows.
+Passing cells retain the original validator path; the new curb search is now
+restricted to real Uncovered results, preserving earlier collapsed/quantized
+acceptance and all caps. Source/feature ambiguity and empty split-half review
+findings are being corrected before final return.
+
+Tram owner is measuring the compact refusal stages before a lossless exact-word
+hash/remap correction and diagnosing54_60 with the same actual data. Expanded
+ordered triangle/attribute words, all geometry, old limits and failures must be
+preserved. These are CPU preparation checks answering the same startup failure;
+no additional production build or long route has been run.
+
 ## Captured quality headroom: actual geometric work measured — 9 December
 
 A bounded existing-fixture diagnosis reproduces54_61 capturedR1 plus explicit8/2
