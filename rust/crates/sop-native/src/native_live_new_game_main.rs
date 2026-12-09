@@ -12,6 +12,7 @@ pub(super) struct FreshHeldStart {
     pub memory: GraphMemory,
     pub open: native_start_screen_main::PreparedOpen,
     pub sources: Option<Box<native_fire_sources::Sources>>,
+    pub anyone: u32,
 }
 #[allow(
     clippy::large_enum_variant,
@@ -135,6 +136,7 @@ impl App {
             native_traffic::Limits::default().agents,
             None,
         )?;
+        let anyone = native_character::draw_anyone();
         let fresh = FreshHeldStart {
             game,
             progress,
@@ -148,6 +150,7 @@ impl App {
             memory,
             open,
             sources,
+            anyone,
         };
         self.menu_candidate = Some(Box::new(MenuCandidate {
             prepared: Session::FreshHeldStart(fresh),

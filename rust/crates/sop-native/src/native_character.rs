@@ -86,6 +86,16 @@ impl Host {
     pub fn begin(&mut self) {
         self.applies = true;
     }
+    /// Source reload draws a new `anyone`, retaining the saved preference.
+    /// The actual installed body and any serial/ACK still belong to their
+    /// original requests; a superseded result follows the normal Drop path.
+    pub fn fresh_launch(&mut self, chosen: Character, anyone: u32) {
+        self.anyone = anyone;
+        self.pick(chosen);
+        self.failed = None;
+        self.error = None;
+        self.deferred = 0;
+    }
     pub fn chosen(&self) -> Character {
         self.chosen
     }
@@ -215,6 +225,26 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fresh_launch_changes_random_without_reusing_worker_or_installed_body() {
+        let mut h=Host::new(None,1);h.begin();
+        let first=h.request().unwrap();h.prepared(first.serial,Ok(()));h.committed(first.serial);
+        h.fresh_launch(None,2);
+        assert_eq!(h.dressed(),1,"fresh intent cannot pretend its body is installed");
+        let second=h.request().unwrap();assert_eq!(second.body,2);assert!(second.serial>first.serial);
+        h.fresh_launch(None,3);
+        assert_eq!(h.request(),None,"the old worker still owns its outstanding serial");
+        assert_eq!(h.prepared(second.serial,Ok(())),Disposition::Drop);
+        let third=h.request().unwrap();assert_eq!(third.body,3);assert!(third.serial>second.serial);
+        assert_eq!(h.prepared(second.serial,Ok(())),Disposition::Drop,"a late duplicate cannot install in this launch");
+        h.prepared(third.serial,Ok(()));
+        h.fresh_launch(Some(8),4);
+        assert_eq!(h.awaiting(),Some(third),"prepared/ACK owner remains until normal abandon");
+        assert!(h.superseded());h.abandon(third.serial,None);
+        let saved=h.request().unwrap();assert_eq!(saved.body,8);assert!(saved.serial>third.serial);
+        h.prepared(saved.serial,Err("old launch failed".into()));assert!(h.settled());
+        h.fresh_launch(Some(8),5);assert!(h.request().is_some(),"a genuine fresh launch retries its own preference");
+    }
     #[test]
     fn direct_start_keeps_the_canonical_body() {
         let mut h = Host::new(Some(8), 3);

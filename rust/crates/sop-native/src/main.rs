@@ -2546,7 +2546,7 @@ impl App {
             native_live_new_game_main::Session::FreshHeldStart(p)=>{
                 anyhow::ensure!(p.cleared&&p.stamp.current(self.menu_load_serial,self.scene_epoch),"fresh held auto transaction changed");
                 self.saves.clear_source_baseline()?;
-                (p.game,p.progress,0.,None,Some((p.target,p.place,p.memory,p.open)))
+                (p.game,p.progress,0.,None,Some((p.target,p.place,p.memory,p.open,p.anyone)))
             }
         };
         let retired_parking=if held.is_some(){
@@ -2658,12 +2658,13 @@ impl App {
         if let Some(stream) = &mut self.streaming {
             stream.invalidate();
         }
-        if let Some((target,place,memory,open))=held {
+        if let Some((target,place,memory,open,anyone))=held {
             self.startup_stock=None;self.cold_startup=Some(target);
             self.random=Default::default();
             self.start.place.replace_prepared(place);
             self.start.released=false;self.start.pending=None;self.start.reading=None;
             self.start.fresh_credit=Some(memory);
+            self.start.character.fresh_launch(self.audio_preferences.character(),anyone);
             anyhow::ensure!(!self.physics.has_scene()&&self.city_traffic.is_none()&&self.city_motion.is_none()&&self.city_crowd.is_none()&&self.player_vehicle.city_id().is_none(),"fresh held scene retained an old actor authority");
             self.open_prepared_start_screen(open);
         }
