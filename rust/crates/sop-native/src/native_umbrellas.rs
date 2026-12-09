@@ -7,11 +7,12 @@ pub use crate::native_umbrella_picture::State;
 pub fn eligible(
     p: &crate::native_crowd::Pose,
     serial: u64,
+    guide_serial: Option<u64>,
     rain: f64,
     weather: &native_weather::State,
     street: bool,
 ) -> Result<bool> {
-    source::eligible(p.state,serial,rain,street,||weather.umbrella_sheltered(p.x,p.y,p.transform.origin[2]+1.8))
+    source::eligible_with_override(p.state,serial,guide_serial,rain,street,||weather.umbrella_sheltered(p.x,p.y,p.transform.origin[2]+1.8))
 }
 pub fn rig_target(
     crowd: &NativeCrowd,
@@ -29,7 +30,7 @@ pub fn rig_target(
     let serial = crowd
         .umbrella_serial(p.id)
         .context("actual rig umbrella serial absent")?;
-    Ok(eligible(p, serial, rain, weather, street)?.then_some(p.id))
+    Ok(eligible(p, serial, crowd.tour_umbrella_serial(p.id), rain, weather, street)?.then_some(p.id))
 }
 impl crate::App {
     pub(super) fn refresh_umbrella_picture(&mut self) -> Result<()> {

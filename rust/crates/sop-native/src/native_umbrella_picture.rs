@@ -91,14 +91,16 @@ impl State {
                 "umbrella exact Source population capacity"
             );
             self.ids.push(p.id.encoded());
-            let serial = crowd
+            let ordinary_serial = crowd
                 .umbrella_serial(p.id)
                 .context("umbrella actual full Crowd source lease absent")?;
-            if !source::eligible(p.state, serial, rain, life_size, || {
+            let guide_serial = crowd.tour_umbrella_serial(p.id);
+            if !source::eligible_with_override(p.state, ordinary_serial, guide_serial, rain, life_size, || {
                 sheltered(p.x, p.y, p.transform.origin[2] + 1.8)
             })? {
                 continue;
             }
+            let serial = guide_serial.unwrap_or(ordinary_serial);
             let at = p.transform.origin;
             let actual_hand = hand(p.id)?;
             let matrix = if let Some(hand) = actual_hand {
