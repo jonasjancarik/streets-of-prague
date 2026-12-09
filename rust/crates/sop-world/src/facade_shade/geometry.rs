@@ -49,6 +49,15 @@ pub struct Prepared {
     pub source_seam_cells: usize,
     pub source_seam_area: f64,
 }
+fn compact_hash(key: [u32; 4]) -> u64 {
+    let hash = key.into_iter().fold(0xcbf29ce484222325u64, |h, v| {
+        (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
+    });
+    // Float32 grid coordinates can share many low mantissa bits. Fold every
+    // high word into the masked low word before choosing a slot; exact key
+    // comparison still establishes identity. Shift+xor are charged below.
+    hash ^ (hash >> 32)
+}
 impl Prepared {
     /// Lossless final-f32 index compaction for retained surface projections.
     /// Triangle order and all position/coordinate bit patterns are preserved.
@@ -108,11 +117,9 @@ impl Prepared {
             };
             let mut unique = 0usize;
             for (i, v) in self.vertices.iter().enumerate() {
-                meter.tick(9)?;
+                meter.tick(11)?;
                 let k = key(v);
-                let hash = k.into_iter().fold(0xcbf29ce484222325u64, |h, v| {
-                    (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
-                });
+                let hash = compact_hash(k);
                 let mut at = hash as usize & (capacity - 1);
                 loop {
                     meter.tick(1)?;
@@ -1300,6 +1307,58 @@ mod tests {
             .collect()
     }
     #[test]
+    fn legal_flat_grid_compacts_with_bounded_work_against_legacy_sort() {
+        let vertices = (0..100)
+            .flat_map(|i| {
+                (0..100).map(move |j| Vertex {
+                    position: [4096. + i as f32, 0., 2048. + j as f32],
+                    alpha: 1.,
+                })
+            })
+            .collect::<Vec<_>>();
+        let p = compact_fixture(vertices, (0..9999).collect());
+        let expected = expanded_words(&p);
+        let mut entries = p
+            .vertices
+            .iter()
+            .enumerate()
+            .map(|(i, v)| {
+                (
+                    [
+                        v.position[0].to_bits(),
+                        v.position[1].to_bits(),
+                        v.position[2].to_bits(),
+                        v.alpha.to_bits(),
+                    ],
+                    i,
+                )
+            })
+            .collect::<Vec<_>>();
+        let comparisons = std::cell::Cell::new(0u64);
+        entries.sort_unstable_by(|a, b| {
+            comparisons.set(comparisons.get() + 1);
+            a.0.cmp(&b.0)
+        });
+        let legacy =
+            p.work + comparisons.get() + p.vertices.len() as u64 * 5 + p.indices.len() as u64;
+        let limits = Limits {
+            work: legacy * 4,
+            ..Limits::default()
+        };
+        let result = p.compact(limits, 0, &|| false);
+        eprintln!(
+            "COMPACT_FLAT_GRID vertices=10000 legacy_work={legacy} tested_work_cap={} result={:?}",
+            limits.work,
+            result
+                .as_ref()
+                .map(|p| p.work)
+                .map_err(|e| format!("{e:?}"))
+        );
+        let p = result.expect("legal flat grid must not approach quadratic probing");
+        assert_eq!(expanded_words(&p), expected);
+        assert_eq!(p.vertices.len(), 10000);
+    }
+    #[test]
     fn exact_compaction_preserves_signed_zero_alpha_order_and_repeated_remaps() {
         let a = Vertex {
             position: [0., 1., -0.],
@@ -1324,31 +1383,41 @@ mod tests {
     #[test]
     fn exact_compaction_counts_collisions_validates_indices_and_cancels_bounded_work() {
         let fixture = || {
-            compact_fixture(
-                (0..64)
-                    .map(|i| Vertex {
-                        position: [1., 2., 3.],
-                        alpha: f32::from_bits(0x3f000000 + i * 128),
-                    })
-                    .collect(),
-                (0..63).collect(),
-            )
-        };
-        // All64 keys deliberately have the same low7 FNV bits at capacity128.
-        let buckets = fixture()
-            .vertices
-            .iter()
-            .map(|v| {
-                [
+            let mut vertices = Vec::new();
+            for i in 0..100_000u32 {
+                let v = Vertex {
+                    position: [1., 2., 3.],
+                    alpha: f32::from_bits(0x3f000000 + i),
+                };
+                if compact_hash([
                     v.position[0].to_bits(),
                     v.position[1].to_bits(),
                     v.position[2].to_bits(),
                     v.alpha.to_bits(),
-                ]
-                .into_iter()
-                .fold(0xcbf29ce484222325u64, |h, v| {
-                    (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
-                }) & 127
+                ]) & 127
+                    == 0
+                {
+                    vertices.push(v);
+                }
+                if vertices.len() == 64 {
+                    break;
+                }
+            }
+            assert_eq!(vertices.len(), 64);
+            compact_fixture(vertices, (0..63).collect())
+        };
+        // All64 distinct legal keys deliberately collide AFTER the high-word
+        // fold as well. Distribution never excuses skipping exact comparisons.
+        let buckets = fixture()
+            .vertices
+            .iter()
+            .map(|v| {
+                compact_hash([
+                    v.position[0].to_bits(),
+                    v.position[1].to_bits(),
+                    v.position[2].to_bits(),
+                    v.alpha.to_bits(),
+                ]) & 127
             })
             .collect::<Vec<_>>();
         assert!(buckets.iter().all(|b| *b == buckets[0]));
