@@ -1,5 +1,43 @@
 # Rust engine port: remaining-stage ledger
 
+## Controller saves, stop appearance and fare notice integrated — 9 December
+
+The next Native build gives players controller focus for Load/Delete/Export/
+Refresh, using the existing confirmations and workers; mouse takeover restores
+the clickable footer. Stop weathering now follows the existing “Grime, leaves
+and weathering” preference. Custody HUD shows the actual fare-evasion fine paid,
+including partial or zero funds. These coherent slices are integrated as
+`de7e0f8a6`, `a53c613d2`, `a5ccc3f0c` and `2b3028068`; runtime/visual acceptance
+is pending. Source wallet, actor, save, input-order and resource rules remain.
+
+R242 source `5f87049eb` passes strict 59.124 s and optimized build 335.811 s;
+frozen `4e249510` is retained. Its single ordinary product check
+`1796805546998-47984` fails after 179.729 s: first Start and one real tick pass,
+Continue reaches the unchanged play deadline, New is not reached. Both owned
+processes exit zero. The exact Source junction fix remains CPU-qualified only.
+
+The ordinary Continue blocker is a worker-admission problem: actual missing
+constructor support has 378,050,335 B headroom, below the Generated worker's
+385,875,968 B; previous publication also retained that loan while admitting the
+16,728,261/18,206,494 B outputs. Integrated `0a79b5cde` scopes constructor
+priority and the existing 318,767,104 B SourceGround recipe to actual ordinary
+uncaptured support, with no facade cache/refinement/country override. Only the
+absent IR collector is excluded; every render family and conservative publication
+loan remains. Later R1 capture/refinement keeps its original recipe. Six focused
+credit/cancellation/handoff cases and Native declaration checks pass. Real Continue
+acceptance remains pending; no budget, timeout or actor/geometry cut.
+
+One combined R243 candidate follows. Its one existing product feature check adds
+real controller arm/cancel/Refresh and EN/CS captures, resident-stop Look off/on
+and exact Auto preference restoration, then ordinary female-adult-08 selection
+for Continue and New. Missing/invisible stop is explicitly unqualified. Physical
+controllers and natural-arrest visual qualification stay open. Broad suites,
+performance tuning and unusual fixtures remain deferred to stabilization.
+
+The requested append-only local work log is `.codex-attachments/native-work-log.txt`;
+Main alone records timestamped implementation, build/check outcomes and parallel
+worker activity from its actual start. It is not a new tracking framework.
+
 ## Feature-first native implementation — 9 December
 
 Players can use ordinary Start and Continue, real characters and Source saves.

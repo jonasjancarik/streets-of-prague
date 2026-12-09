@@ -1,5 +1,20 @@
 # Rust parallel implementation
 
+## Next coherent Native player-feature batch — 9 December
+
+Main has integrated all returned slices: controller saved-game actions/mouse
+takeover, stop weathering preference, actual custody fare notice, and the bounded
+ordinary Continue support-admission correction. Existing observer extension keeps
+one short product run with real UI/captures and original guards. All feature
+worktrees are clean/quiescent; no competing game/GPU/build ownership.
+
+R242 strict/build passed, but ordinary Continue timed out; its failed receipt and
+both clean exits are preserved. R243 will compile once and check this ordinary
+blocker together with the player features. Stop visibility, natural-arrest HUD,
+physical devices and all deferred stabilization obligations retain exact scope.
+No broad test expansion, benchmark, single-helper production build or new tracker.
+Main alone maintains the requested append-only `native-work-log.txt` working log.
+
 ## Feature-first phase and current owners — 9 December
 
 User instruction now prioritizes playable Native implementation with a small
