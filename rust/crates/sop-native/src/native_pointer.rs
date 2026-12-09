@@ -342,7 +342,8 @@ impl App {
                     x.is_finite() && y.is_finite(),
                     "pointer coordinates must be finite physical pixels"
                 );
-                if modal && self.pad.using_pad() {
+                let saved_changed = panel == Panel::Saves && self.saved_games.pointer_takeover();
+                if modal && (self.pad.using_pad() || saved_changed) {
                     self.pad.keyboard_used();
                     self.pointer.invalidate();
                 }
@@ -366,6 +367,9 @@ impl App {
                 if modal {
                     self.clear_play_input();
                     self.pad.keyboard_used();
+                    if panel == Panel::Saves && self.saved_games.pointer_takeover() {
+                        self.pointer.invalidate();
+                    }
                     self.audio_gesture();
                 }
                 if let Some([x, y]) = self.pointer.position

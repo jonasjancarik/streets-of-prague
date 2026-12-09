@@ -110,6 +110,40 @@ fn controller_focus_activates_existing_save_actions_and_keeps_guards() {
     );
 }
 #[test]
+fn mouse_takeover_same_entry_restores_footer_without_disarming_confirmation() {
+    let mut panel = Panel::default();
+    panel.open();
+    panel.install(catalog(1));
+    panel.controller_input(Key::Right, idle(), Duration::ZERO);
+    panel.controller_input(Key::Activate, idle(), Duration::ZERO);
+    assert!(panel.rows(idle(), Duration::ZERO)[13].contains("[DELETE]"));
+    assert!(panel.pointer_takeover());
+    assert!(
+        !panel.pointer_focus(0),
+        "hovering the same entry need not move selection"
+    );
+    assert!(
+        panel.status().confirming,
+        "input presentation must retain the real intent"
+    );
+    assert_eq!(panel.status().controller_control, None);
+    assert_eq!(
+        panel.rows(idle(), Duration::ZERO)[13],
+        "UP DOWN - ENTER LOAD - D DELETE - ESC BACK"
+    );
+    assert!(panel.pointer_footer(13).unwrap().contains("D DELETE"));
+    assert!(
+        !panel.pointer_takeover(),
+        "unchanged mouse input keeps cached rows"
+    );
+    assert_eq!(
+        panel.input(Key::Delete, idle(), Duration::from_secs(1)),
+        Action::Delete {
+            slot: "hand:0".into()
+        }
+    );
+}
+#[test]
 fn export_uses_selected_readable_slot_without_changing_indices_or_load_confirmation() {
     let mut panel = Panel::default();
     assert!(panel.export_selected(idle()).is_none());

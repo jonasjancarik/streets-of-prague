@@ -219,10 +219,15 @@ impl Panel {
         self.dirty = true;
         true
     }
+    /// Restore the existing mouse/keyboard footer before accepting a new hit.
+    /// Changing input presentation must not disarm the selected save intent.
+    pub fn pointer_takeover(&mut self) -> bool {
+        let changed = self.controller_control.take().is_some();
+        self.dirty |= changed;
+        changed
+    }
     pub fn input(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
-        if self.controller_control.take().is_some() {
-            self.dirty = true;
-        }
+        self.pointer_takeover();
         self.input_key(key, snapshot, now)
     }
     fn input_key(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
