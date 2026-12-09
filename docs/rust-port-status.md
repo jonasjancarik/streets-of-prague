@@ -1,5 +1,46 @@
 # Rust engine port: remaining-stage ledger
 
+## Measured repair slices integrated; shared R239 next — 9 December
+
+Source-empty facade4643072f4 is integratedfb08ca7d4. Both CURRENT Native-retained
+3428/4182 inputs were evaluated by the existing actual TypeScript producer and
+return None. A private weak-source/full-key proof distinguishes that outcome
+from every genuine error; matching text cannot forge it. Native retains coarse
+shell, parent links, row/quota and shade/flight/board policy. Actual full-native
+52_61 regression passes3.33s, eight guards pass, Native strict58.76s and cached
+shared World Wasm declaration18.60s pass. Source-lifetime empty-inventory and
+near-selection parity remains open; this bounded row outcome does not complete
+that larger policy. Main wires current genuine facade errors into the existing
+first-fault witness before retirement. Receipt: modeled-wall-r238-20261209/.
+
+Positive one-tick DTO4706cbfa4 is integrated04d318a7d. Defaultfalse opt-in runs
+every existing tick/callback/Source phase/refresh(dt)/Status refresh0/command
+validation, then skips unused JSON enrichment. Strict ready Foot/count1 only;
+unsupported/missing/fault/legacy/checkpoint responses stay full. Actual recorded
+owner projection is1,416,117→30,438B with an explicitly isolated protocol header,
+not a runtime Step pass. Eight production-module tests, two shared parser tests,
+unchanged JS validators/seven feedback cases, Native strict25.38s and cached App
+Wasm declarations26.54s pass. Main's explicit observer adoption preserves all
+per-step guards, full error/checkpoint state, phase reply counts and partial trace
+labels. Requested-but-unused projection refuses setup after warm-up. No Source
+actor or rendering producer is skipped. Receipt: r238-step-dto/.
+
+Private cold Candidate snapshotc42fa5f59 is integratedf053a2426. Exact-point
+memoization reuses identical unpublished bodies/obstacles, while every Traffic
+admission/validation/copy, graph/support constructor callback and all live freezes
+remain unchanged. Complete80B wrapper is funded before Source RNG, within the
+old16MiB bound. Actual Source tests preserve579 draws, four selected bodies/
+84circles and64 retry copies; invalidation, new owners, staging/credit and first
+live freeze pass. No mutable owner accessor, world/pose override or counter/hash
+normalization. Combined Native strict and actual determinism remain required.
+Receipt: cargo-slots/gameplay/receipts/r238-cold-tram-snapshot/.
+
+All three owners returned quiescent. Main reviews/integrates contracts and builds
+one optimized Native R239, then compares unchanged full single versus opted-in
+single on that SAME frozen binary. Complete warm/neutral/authored-run scope,
+strict version2 state/population/content/work/envelope checks, real ticks and all
+failed receipts remain. No runtime speedup,10x/FPS/full-port claim yet.
+
 ## Warmed timing measured; diagnostic reply cost leads — 9 December
 
 R238/census-v2 attempt2 (1796789177701-45124) settles before warm in19.745s and

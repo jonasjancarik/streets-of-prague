@@ -194,15 +194,15 @@ export function validateCaptureSamples(s){
   assert(s.capture_draw,'actual Source capture draw report missing');
   return s.capture_samples;
 }
-// Rare observation marks retain the COMPLETE physics record in immutable files,
-// rather than duplicating growing rosters up to64times inside last.json.
-export function storeTracePhysics(out,index,physics){
+// Retain the exact supplied physics record without duplicating growing rosters
+// inside last.json. A scoped validation projection is explicitly partial.
+export function storeTracePhysics(out,index,physics,validationScope=null){
   assert(Number.isInteger(index)&&index>=0&&index<64,'bounded trace mark index');
   if(physics===undefined)return undefined;
   const file='trace-physics-'+String(index).padStart(2,'0')+'.json',raw=JSON.stringify(physics,null,2),bytes=Buffer.byteLength(raw);
   assert(bytes<=STATUS_JSON_LIMIT,'bounded trace physics record');
   writeFileSync(join(out,file),raw,{flag:'wx'});
-  return{file,bytes,sha256:hash(raw)};
+  return{file,bytes,sha256:hash(raw),complete:validationScope===null,validation_scope:validationScope};
 }
 function json(p,v){const b=JSON.stringify(v,null,2);assert(Buffer.byteLength(b)<=STATUS_JSON_LIMIT);writeFileSync(p,b);}
 export function sourceSceneHome(index,mapped,car,tile,landmarks=[]){
@@ -330,6 +330,20 @@ export function throughputStep(mode,step,record=()=>{}){
   };
 }
 const THROUGHPUT_CENSUS_VERSION=2;
+export const PRODUCT_STEP_SCOPE='praha_full_product_foot_step_v1';
+export function productStepCommand(command,enabled){
+  return enabled&&command.op==='step'&&command.count===1?{...command,brief_product_step:true}:command;
+}
+export function validateProductStepReply(reply,enabled,command){
+  if(!Object.hasOwn(reply,'brief_product_step'))return reply;
+  assert.equal(reply.brief_product_step,true,'malformed product Step projection marker');
+  assert(enabled&&command?.op==='step'&&command.count===1&&command.brief_product_step===true,'unexpected product Step projection');
+  assert.equal(reply.validation_scope,PRODUCT_STEP_SCOPE,'unknown product Step validation scope');
+  assert(reply.batch?.requested===1&&reply.batch.completed===1&&reply.batch.reason==='complete'&&reply.batch.dt===1/60,'product Step projection is not a complete fixed tick');
+  const elapsed=reply.game?.elapsed,simulated=reply.batch.simulation_seconds;
+  assert(Number.isFinite(elapsed)&&elapsed>=0&&Number.isFinite(simulated)&&simulated>0&&Math.abs(simulated-1/60)<=8*Number.EPSILON*Math.max(1,Math.abs(elapsed)),'product Step projection simulation progress is not one real tick');
+  return reply;
+}
 export function compareThroughput(a,b){
   const digest=(x,y)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&x===y;
   const sameCheckpoint=(x,y)=>x?.content_census_version===THROUGHPUT_CENSUS_VERSION&&y?.content_census_version===THROUGHPUT_CENSUS_VERSION&&['state_sha256','population_sha256','prepared_content_sha256','resource_envelope_sha256','prepared_work_sha256'].every(k=>digest(x[k],y[k]));
@@ -468,6 +482,8 @@ export async function main(argv,scenario=null){
   const throughputOptions=argv.filter(a=>a.startsWith('--product-throughput='));assert(throughputOptions.length<=1);const throughputMode=throughputOptions[0]?.split('=')[1]??null;assert(throughputMode===null||['single','batched'].includes(throughputMode));
   const throughputCharacter=throughputMode?'male-adult-04':null;
   const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
+  const briefProductStep=argv.includes('--brief-product-step');assert(!briefProductStep||productStartCheck&&throughputMode==='single','product Step projection requires the complete single-tick throughput workload');
+  const productStepReplies={requested:0,projected:0,waiting:0,full:0};let lastProductStep=null;
   const queueRedrawBaseline=argv.includes('--product-throughput-queue-redraw');assert(!queueRedrawBaseline||throughputMode,'queue redraw baseline requires short throughput mode');
   assert(!throughputMode||productStartCheck&&argv.includes('--graphics=high')&&argv.includes('--brief-when-waiting')&&argv.includes('--test-step-budget-ms=250'),'short throughput uses complete product/manual High and existing brief/250ms batch contract');
   const observerProfile=productStartCheck?(throughputMode?'full_product_throughput_'+throughputMode:'full_product_start'):scenario?.profile??'r1',checkPhysics=productStartCheck?checkLocalR2:scenario?.check??checkR1;
@@ -482,7 +498,7 @@ export async function main(argv,scenario=null){
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);assert(!option('product-throughput-baseline')||throughputMode,'comparison input requires short throughput mode');
   const initialTime=option('product-throughput-start-ms');assert(!initialTime||throughputMode&&/^\d+$/.test(initialTime)&&Number.isSafeInteger(Number(initialTime)),'recorded initial instant requires short throughput mode');
   if(!productStartCheck)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require --product-start-check');
@@ -527,6 +543,7 @@ export async function main(argv,scenario=null){
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
   async function call(command){active?.commands.signal.throwIfAborted();bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');let s;
+    command=productStepCommand(command,briefProductStep);
     try{s=await ownedCommand(active,command,{onTiming:transportTiming});}catch(error){
       // The server forces a full reply on a sticky fault. Preserve that actual
       // response before rethrowing the original refusal; cleanup may fail too.
@@ -536,7 +553,10 @@ export async function main(argv,scenario=null){
       }}
       throw error;
     }
-    if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
+    if(Object.hasOwn(s,'brief_product_step'))lastProductStep=s;
+    validateProductStepReply(s,briefProductStep,command);
+    if(command.op==='step'&&command.brief_product_step===true){productStepReplies.requested++;if(s.brief_product_step){productStepReplies.projected++;lastProductStep=s;}else if(s.brief_wait)productStepReplies.waiting++;else productStepReplies.full++;}
+    if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&!s.brief_product_step&&(command.op==='status'||s.game))last=s;return s;}
   function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
   // Main owns desktop UI automation. Retain one authenticated child identity,
   // notifying each blocked admission while actual WindowEvent focus is awaited.
@@ -550,7 +570,7 @@ export async function main(argv,scenario=null){
   // Keep the generic fixed stepper's real ground/preparation retry policy.
   const fixed=fixedStepper({call:async command=>valid(await call(command)),validate:valid,fast:true,briefWhenWaiting}),step=fixed.step;
   const ownedDriveStep=briefOwnedDrive?(input,count=1)=>fixed.step(input,count,{briefOwnedDrive:true}):step;
-  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics_record:storeTracePhysics(out,trace.length,s.physics),bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive,parked_approach:s.parked_approach,parked_setup:s.parked_setup});}
+  function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics_record:storeTracePhysics(out,trace.length,s.physics,(s.brief_product_step||s.brief_owned_drive||s.brief_wait)?s.validation_scope:null),bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive,parked_approach:s.parked_approach,parked_setup:s.parked_setup});}
   let latestReadyUntil=0;
   async function ready(label){const until=latestReadyUntil=Date.now()+120000;while(Date.now()<until){active.commands.signal.throwIfAborted();assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
     if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&(productStartCheck?productSourceReady(s):!newStart||s.physics.r2_ready)&&!s.save.busy&&(!(productStartCheck||newStart)||s.streaming?.required_missing===0&&s.physics.io?.cpu_admission?.required_render_gpu?.ready===true&&s.physics.io.cpu_admission.required_render_gpu.current_packets_ready===true&&!s.physics.io.cpu_admission.required_render_gpu.scene_cpu_pending&&!s.physics.io.cpu_admission.required_render_gpu.unknown_packets)){checkPhysics(s);
@@ -658,7 +678,7 @@ export async function main(argv,scenario=null){
   async function menuReload(label){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
   async function shortProductThroughput(initial){
     assert.equal(initial.detailed_avatar.body,throughputCharacter,'ordinary stored Character did not reach actual first Start');
-    const receipt={mode:throughputMode,queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-before-and-after-warm-existing-ready-deadlines-census-v2'},phases:[],logical_controls:[],measured_wall_ms:0};
+    const receipt={mode:throughputMode,product_step_projection:{requested:briefProductStep,scope:briefProductStep?PRODUCT_STEP_SCOPE:null,replies:productStepReplies},queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-before-and-after-warm-existing-ready-deadlines-census-v2'},phases:[],logical_controls:[],measured_wall_ms:0};
     if(initialTime){const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(Number(initialTime))).map(p=>[p.type,p.value]));const day=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(fields.weekday);assert(day>=0);const expected=day*86400+Number(fields.hour)*3600+Number(fields.minute)*60+Number(fields.second);assert(Math.abs(initial.progress.clock-(expected+initial.game.elapsed))<1e-5,'recorded instant did not reach actual first Start');}
     const epoch=initial.physics.epoch,money=initial.progress.money,health=initial.progress.health,collisions=initial.game.collisions,body=initial.detailed_avatar.body;
     let total=0;
@@ -683,19 +703,20 @@ export async function main(argv,scenario=null){
       transportTiming=row=>{const key=row.op==='step'?'step':row.op==='status'?'status':'controller',r=io.by_op[key]??={requests:0,request_bytes:0,response_bytes:0,connect_wall_ms:0,first_byte_wall_ms:0,first_byte_samples:0,decode_parse_wall_ms:0,client_wall_ms:0};for(const target of[io,r]){target.requests++;for(const k of['request_bytes','response_bytes','connect_wall_ms','first_byte_wall_ms','decode_parse_wall_ms','client_wall_ms'])if(Number.isFinite(row[k]))target[k]+=row[k];if(Number.isFinite(row.first_byte_wall_ms))target.first_byte_samples++;}};
       const steps=fixedStepper({call,validate:guard,fast:true,briefWhenWaiting:true});
       const logical=throughputStep(throughputMode,(input,count)=>steps.step(input,count), (input,count)=>{assert(total+count<=600,'short workload completed-step envelope');total+=count;assert(receipt.logical_controls.length<600);receipt.logical_controls.push({phase:label,input:{...input},count});});
-      const row={label,stats:steps.stats,transport:io};receipt.phases.push(row);const began=performance.now();
+      const projectionBefore={...productStepReplies},row={label,stats:steps.stats,transport:io};receipt.phases.push(row);const began=performance.now();
       try{await work(logical);row.controller_wall_ms=performance.now()-began;const readyAt=performance.now(),current=await ready('throughput-'+label);row.post_ready_wall_ms=performance.now()-readyAt;row.total_wall_ms=performance.now()-began;transportTiming=undefined;row.end=checkpoint(label,current);if(Number.isSafeInteger(previousCheckpoint.presentation_frames)&&Number.isSafeInteger(row.end.presentation_frames)){row.presentation_frames=row.end.presentation_frames-previousCheckpoint.presentation_frames;assert(row.presentation_frames>=0);row.presentation_cadence_hz=row.presentation_frames/(row.total_wall_ms/1000);}previousCheckpoint=row.end;if(label!=='warm')receipt.measured_wall_ms+=row.total_wall_ms;return current;}
-      finally{transportTiming=undefined;row.controller_wall_ms??=performance.now()-began;}
+      finally{transportTiming=undefined;row.controller_wall_ms??=performance.now()-began;row.product_step_replies=Object.fromEntries(Object.keys(productStepReplies).map(k=>[k,productStepReplies[k]-projectionBefore[k]]));}
     }
     try{
       receipt.before_load=checkpoint('before-load',initial);
       initial=await settleLoad(initial,'before-warm');receipt.initial=checkpoint('initial',initial);previousCheckpoint=receipt.initial;
       const warmed=await phase('warm',step=>step({},120));
+      if(briefProductStep)assert(receipt.phases[0].product_step_replies.projected>0,'requested product Step projection was never applied during warm-up');
       const settled=await settleLoad(warmed,'after-warm');receipt.measured_start=checkpoint('measured-start',settled);previousCheckpoint=receipt.measured_start;
       await phase('neutral',step=>step({},120));
       const tile=JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)),edge=tile.walk.find(e=>e.id==='8916155336>8916155339>0');assert(edge&&!edge.bridge&&!edge.tunnel&&(edge.level??0)===0);const goal=edge.pts.at(-1);assert.deepEqual(goal,[-4202.32,2267.69]);receipt.authored={tile:[52,61],edge:edge.id,goal};
       await phase('run',step=>walkSourceRoute({call,step,mark,recordWalkRoute},{goal,goalLevel:0,label:'short-full-product-run',pace:'run',endpointGap:.25,arrived:v=>Math.hypot(v.game.walker.x-goal[0],v.game.walker.y-goal[1])<.25,guard}));
-      receipt.final=receipt.phases.at(-1).end;receipt.complete=true;
+      receipt.final=receipt.phases.at(-1).end;if(briefProductStep)assert(productStepReplies.projected>0,'requested product Step projection was never applied');receipt.complete=true;
     }catch(error){receipt.error=error.stack;throw error;}
     finally{transportTiming=undefined;receipt.logical_control_sha256=hash(JSON.stringify(receipt.logical_controls));try{receipt.comparison=option('product-throughput-baseline')?compareThroughput(JSON.parse(read(resolve(root,option('product-throughput-baseline')),STATUS_JSON_LIMIT)),receipt):{comparable:false,reason:'baseline not supplied; pair only after recorded state/input checks'};json(join(out,'throughput.json'),receipt);}catch(artifactError){if(!receipt.error)throw artifactError;console.error('secondary throughput artifact error: '+artifactError.message);}}
     return receipt;
@@ -735,9 +756,10 @@ export async function main(argv,scenario=null){
     }
     }
   }catch(e){error=e;
+    if(lastProductStep)try{json(join(out,'product-step-failure-observation.json'),lastProductStep);}catch{/* Preserve the original failure and then obtain full state. */}
     // Compact waits never replace last's complete owner picture. Obtain the
     // actual FULL status even if the existing failure capture cannot publish.
-    if((briefWhenWaiting||briefOwnedDrive)&&active?.confirmed&&!active.exited)try{await call({op:'status'});}catch{/* Preserve the original gameplay failure. */}
+    if((briefWhenWaiting||briefOwnedDrive||briefProductStep)&&active?.confirmed&&!active.exited)try{await call({op:'status'});}catch{/* Preserve the original gameplay failure. */}
     // The existing capture records parking/upgrade owners that ordinary status
     // omits. Preserve the real held picture before shutting down a readiness failure.
     if(active?.confirmed&&!active.exited)try{await call({op:'capture',path:join(out,'failure-current.png')});}catch{/* Preserve the original gameplay failure. */}

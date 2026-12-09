@@ -1,5 +1,20 @@
 # Rust parallel implementation
 
+## Current native integration, shared R239 — 9 December
+
+All three measured-repair owners returned clean tested commits. Source-empty
+facades are integratedfb08ca7d4, positive one-tick diagnostics04d318a7d and private
+cold Candidate snapshot reusef053a2426. Main owns observer adoption, current-fault
+witness wiring and one combined strict/optimized Native build, then the serialized
+same-binary full versus opted-in short workload. No feature owner owns a compiler,
+game or GPU now. Prior scoped CPU/Wasm receipts are reused, not repeated broadly.
+
+Body sequence remains inside the exact census; native constructor memoization
+does not yet prove whole-run determinism. Source-empty near-selection inventory
+parity remains required. Every remaining native/browser/platform stage stays open
+at its recorded scope. Owner histories below describe the completed slices and
+their persistent targets, not live writers or effort percentages.
+
 ## Current native owners, R238 measured repair — 9 December
 
 R238 immutable784d838d reaches a healthy warmed full world. The short run executes

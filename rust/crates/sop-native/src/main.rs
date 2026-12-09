@@ -9166,6 +9166,7 @@ impl App {
                 && let Err(error)=&packet.static_tram { return Some(("static tram packet",error)); }
         }
         for (family,error) in [
+            ("close facade",stream.close.first_error(&stream.cache)),
             ("water packet",stream.water.first_error(&stream.cache)),
             ("tram rail projection",stream.tram_rails.first_error(&stream.cache)),
             ("tram bed projection",stream.tram_bed.first_error(&stream.cache)),
