@@ -3,6 +3,8 @@
 use sop_app::persistence::preferences::Lang;
 pub const ROWS: usize = 15;
 pub use sop_app::controls_help::{Context,Mode};
+#[path="native_controls_help/emergency.rs"]
+mod emergency;
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page { Controls, Credits, Services, Updates }
 const _:()=assert!(std::mem::size_of::<Page>()==std::mem::size_of::<bool>());
@@ -10,6 +12,7 @@ pub struct Panel {
     open: bool,
     prior_pause: bool,
     page: Page,
+    beacon: bool,
     context: Option<Context>,
     lines: [String; ROWS],
 }
@@ -19,6 +22,7 @@ impl Default for Panel {
             open: false,
             prior_pause: false,
             page: Page::Controls,
+            beacon: false,
             context: None,
             lines: std::array::from_fn(|_| String::with_capacity(96)),
         }
@@ -28,10 +32,11 @@ impl Panel {
     pub fn is_open(&self) -> bool {
         self.open
     }
-    pub fn open(&mut self, paused: bool, context: Context) {
+    pub fn open(&mut self, paused: bool, context: Context, beacon:bool) {
         self.prior_pause = paused;
         self.page = Page::Controls;
         self.context = Some(context);
+        self.beacon=beacon;
         self.open = true;
         let t = |en, cs| if context.lang == Lang::Cs { cs } else { en };
         for line in &mut self.lines {
@@ -98,6 +103,9 @@ impl Panel {
                 "HOLD F WATER CANNON    X LIGHTS / SIREN",
                 "DRŽET F VODNÍ DĚLO    X MAJÁKY / SIRÉNA",
             ));
+        }
+        if let Some(row)=emergency::row(matches!(context.mode,Mode::Car),beacon,context.streaming,context.lang==Lang::Cs){
+            self.lines[5].clear();self.lines[5].push_str(row);
         }
         self.lines[6].push_str(t(
             "1 THIRD PERSON    2 OVERHEAD    3 FIRST PERSON",
@@ -189,7 +197,7 @@ impl Panel {
             return;
         };
         if self.page == Page::Credits {
-            self.open(self.prior_pause, context);
+            self.open(self.prior_pause, context, self.beacon);
             return;
         }
         self.page = Page::Credits;
@@ -209,11 +217,11 @@ impl Panel {
     }
     pub fn toggle_services(&mut self){
         let Some(context)=self.context else{return;};
-        if self.page==Page::Services {self.open(self.prior_pause,context);return;}
+        if self.page==Page::Services {self.open(self.prior_pause,context,self.beacon);return;}
         self.page=Page::Services;
         for (line,text) in self.lines.iter_mut().zip(crate::native_web_services::rows(context.lang)){line.clear();line.push_str(text);}
     }
-    pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context);}}
+    pub fn show_controls(&mut self){if let Some(context)=self.context{self.open(self.prior_pause,context,self.beacon);}}
     pub fn accepts_link(&self,destination:Option<sop_app::credits::Destination>)->bool {
         use sop_app::credits::Destination;
         match destination {Some(Destination::Newsletter|Destination::Feedback)=>self.services_open(),Some(Destination::PublishedGame)=>self.updates_open(),Some(Destination::Credits|Destination::Source|Destination::Audio)=>self.credits_open(),None=>false}
@@ -356,7 +364,14 @@ impl crate::App {
                     && self.game.car.two_wheel().is_none()
                     && self.radio.is_some(),
             };
-            self.controls_help.open(self.game.paused, context);
+            // Same actual owned/unburnt Source body predicates as the installed
+            // X handlers. None is a valid initial beacon state, not incapacity.
+            let beacon=self.game.driving&&self.player_vehicle.city_id().is_some()
+                &&self.game.car.burnt!=Some(true)
+                &&(sop_core::traffic::CityVehicle::supported_ambulance_body(&self.game.car)
+                    ||sop_core::traffic::CityVehicle::supported_police_body(&self.game.car)
+                    ||sop_core::traffic::CityVehicle::supported_fire_body(&self.game.car));
+            self.controls_help.open(self.game.paused, context,beacon);
             self.game.paused = true;
         } else {
             return Ok(());
@@ -374,7 +389,7 @@ mod service_tests {
     fn service_page_preserves_the_original_pause_and_owns_only_its_shortcuts(){
         for prior in [false,true] {for lang in [Lang::En,Lang::Cs] {
             let mut panel=Panel::default();
-            panel.open(prior,Context{mode:Mode::Foot,lang,streaming:true,photo:true,jobs:true,radio:false});
+            panel.open(prior,Context{mode:Mode::Foot,lang,streaming:true,photo:true,jobs:true,radio:false},false);
             let retained=panel.lines.iter().map(String::capacity).sum::<usize>();
             assert!(panel.pointer_footer(1).unwrap().contains("W "));
             panel.toggle_services();assert!(panel.services_open());assert!(!panel.credits_open());
