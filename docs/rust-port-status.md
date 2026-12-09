@@ -1,5 +1,40 @@
 # Rust engine port: remaining-stage ledger
 
+## Full-constructor compaction repair integrated; R237 next — 9 December
+
+Reviewed5f6660a79/084479f14 are integrated a8019546d/bb6cf9e42. Production change
+is compaction only: fund an exact final index buffer, check/remap/copy every old
+index once while original buffers remain immutable, final cancellation check,
+then replace both outputs. Real rewrite and shrink traversals are removed;
+all checks, old caps, expanded ordered XYZ/alpha words, indices and bounds remain.
+Overlay, HEIGHT_EPS and seam behavior are unchanged. The alternative elision
+experiment remains preserved and unmerged.
+
+The full native constructor now includes all eight real ground receiver roles,
+actual requests/fetches, seed Maximum/later Generated budgets and mandatory native
+comparison anchors. All18 Rail and18 source-emptyBed cohorts pass88.31s. Native
+54_61's exact111,792 input is retained: final work9,925,947/10M (74,053 margin),
+bank852,816B. Maximum combined bank967,736B including Arc/1MiB; preparation
+4,425,008/8MiB. Fourteen pure guards plus anchor refusal/actual checks, native
+World strict19.27s and shared Wasm library18.68s pass. Receipt:
+`.codex-attachments/r235-tram-repair/r236-review.md` and r236-result.json.
+
+A separate test-only water fidelity return535154440/596faa79d is integrated
+as a2d0b632e/faad3cf81. Earlier water evidence forced explicit8/2; the actual
+Native None-spacing/full-constructor preflight now passes all three known tiles
+in ordinary and capturedR1 variants,22.63s. Retained maxima834,652B/1MiB,
+work13,784,017/20M, preparation9,664,098B/32MiB. Actual part/kept/boundary counts
+are recorded; strict Native uploader metadata accounting remains required.
+No production water correction was needed. Original explicit8/2 evidence and
+unresolved private quality checkpoint ae4399937 remain separate; never merge
+that quality experiment as completed. Receipt:
+`.codex-attachments/water-native-fidelity-20261209/review.md`.
+
+Main will build one R237 Native strict/optimized candidate and retry the same
+short full-product workload. R236 native failure remains failed; no healthy
+warmed baseline, matched speedup, GPU recovery, audible output, clean FPS or
+whole-native completion is claimed. All later required scope remains intact.
+
 ## R236 native refusal exposes missing fixture receivers — 9 December
 
 R236 source9f0a733a8 passes Native strict51.551s and optimized production317.940s;
