@@ -1,5 +1,34 @@
 # Rust engine port: remaining-stage ledger
 
+## R237 cold load holds on six undemanded rail receivers — 9 December
+
+R237 immutable4d33cee1 with reviewed observer7b4d4f286 fails its second short
+full-product attempt at the original cold readiness deadline. Receipt
+1796785584516-39628 remains failed; child cleanup exits0. No warmed baseline
+or matched A/B exists. The only completed simulation is the genuine initial
+1/60s tick; the cold hold advances zero ticks. Before-warm makes1479 Status
+requests in119,934.362ms, including51,852.591ms actual deliberate sleeps. This
+is blocked loading, not measured simulation throughput or rendering FPS.
+
+Current cache is25wanted/coarse/collision/fine, no pending/failed/missing jobs,
+all captured upgrades published. Six retained rail source homes need actual
+neighbor ground absent from demand:51_58,55_62,51_64,54_64,55_60,54_58. No rail
+job is pending; preparation correctly waits for the real cohort. The Native
+stream demand composition lacks the corresponding dependency closure. Tram
+owner is active on bounded one-hop CPU receiver demand from retained render
+sources, durable donor classification and current lineage/retirement checks.
+Donors must not recursively become render sources or add GPU demand. All8
+ground roles, geometry,49-slot/2GiB/1280MiB limits and original readiness/deadline
+remain authoritative; no gate or packet failure is waived. Main owns integration
+and the idle serialized device queue.
+
+The same failed snapshot does establish bounded current water upload metadata:
+21ready/21uploaded, pending0, all tile errors null, max retained837,412B/1MiB
+including actual uploader metadata. Existing visual scopes remain accepted;
+no new draw, recovery, full-water or Stage8 acceptance follows. Source snapshots,
+failed receipts and `.codex-attachments/r237-cold-dependency-review.json` remain
+available. All later native, browser and platform requirements remain required.
+
 ## R237 reaches one fixed tick; cold observer corrected — 9 December
 
 R237 source40d63435f passes Native strict52.218s and optimized production320.022s;
