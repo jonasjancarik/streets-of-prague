@@ -799,7 +799,17 @@ export async function main(argv,scenario=null){
         // follow ALL sealed timing/census checkpoints and add no fixed tick.
         receipt.visual_checkpoints=[];
         const fixedState={elapsed:receipt.final.elapsed,clock:receipt.final.clock,steps:receipt.final.sequence};
-        for(const view of ['eye','overhead']){const label='throughput-final-'+view,captured=await shot(label,view);assert.deepEqual({elapsed:captured.game.elapsed,clock:captured.progress.clock,steps:captured.physics.scene.steps},fixedState,'post-workload capture advanced simulation');receipt.visual_checkpoints.push({view,image:label+'.png',status:label+'.json',sequence:captured.physics.scene.steps,overhead_zoom:captured.overhead_zoom});}
+        for(const view of ['eye','overhead']){
+          const label='throughput-final-'+view;
+          // shot() deliberately coasts24 ticks for route reviews. Here use
+          // the SAME capture/status validators with no additional Step.
+          await call({op:'view',view});
+          const status=await call({op:'capture',path:join(out,label+'.png')}),draw=readCaptureStatus(join(out,label+'.json'));
+          assert.deepEqual(draw.game,status.game);validateCaptureSamples(draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);
+          const captured=valid({...status,...draw});
+          assert.deepEqual({elapsed:captured.game.elapsed,clock:captured.progress.clock,steps:captured.physics.scene.steps},fixedState,'post-workload capture advanced simulation');
+          receipt.visual_checkpoints.push({view,image:label+'.png',status:label+'.json',sequence:captured.physics.scene.steps,overhead_zoom:captured.overhead_zoom});
+        }
         guard(await call({op:'status'}));
       }
       receipt.complete=true;
