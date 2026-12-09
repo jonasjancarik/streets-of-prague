@@ -39,8 +39,10 @@ observer now attempts ordinary Status-only load settling before warm-up, within
 the remaining deadline of the preceding 120-second readiness call. It advances
 no simulation and retains the original scenario deadline. It requires current
 payloads, idle preparation lanes, requested GPU promotions complete and stable
-content/work hashes across an actual redraw. CPU-only Collision rows remain
-valid; Coarse/Fine counts need not equal all wanted support tiles.
+content/work hashes across an actual redraw. Current visible water/tram packets
+must also be ready and uploaded; stable missing geometry is not settled content.
+CPU-only Collision rows remain valid and do not force new GPU demand;
+Coarse/Fine counts need not equal all wanted support tiles.
 
 Cold Status command counts, requested/actual sleeps, wall time and final live
 roster are recorded separately from all measured fixed-step phases. If the
@@ -48,7 +50,7 @@ profile cannot settle, the receipt fails explicitly with no matched throughput
 claim. Convergence under the actual profile is unproven until the combined
 native run. The fixed stepper also separates actual readiness sleep wall time
 from its existing requested-delay total; old totals remain requested delays.
-Thirty-one CPU-only census/comparison/idle-counter checks and existing observer
+Thirty-three CPU-only census/comparison/idle-counter checks and existing observer
 self-tests pass. Idle-counter fixtures alone are not product-health evidence.
 
 ## Scripted intermediate producer failures retained — 9 December

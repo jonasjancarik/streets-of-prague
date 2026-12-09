@@ -385,6 +385,12 @@ export function productLoadIdle(s){
   for(const path of counters)assert(Number.isSafeInteger(at(path))&&at(path)>=0,'full-product load counter absent: '+path);
   const admission=s.physics.io.cpu_admission;assert(Array.isArray(admission.pending_tiles)&&Array.isArray(admission.coarse_pending),'full-product pending rosters absent');
   for(const row of admission.coarse_pending)assert.equal(typeof row.gpu_requested,'boolean','coarse requested-GPU flag absent');
+  const ticketKey=ticket=>JSON.stringify([ticket?.tile,ticket?.generation]);
+  const cpuOnly=new Set(admission.coarse_pending.filter(row=>!row.gpu_requested).map(row=>ticketKey(row.ticket)));
+  for(const [path,picture] of [['mapped_water.cpu.tiles','uploaded'],['static_tram.layers','picture_ready'],['static_tram.projection.rails.tiles','uploaded'],['static_tram.projection.trambed.tiles','uploaded']]){
+    const rows=at(path);assert(Array.isArray(rows),'full-product packet roster absent: '+path);
+    if(rows.some(row=>!cpuOnly.has(ticketKey(row.ticket))&&(row.ready!==true||row[picture]!==true)))return false;
+  }
   return s.ready===true&&s.graphics?.ready===true&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready===true&&!s.save?.busy
     &&productSourceReady(s)&&s.streaming.required_missing===0&&admission.required_render_gpu.ready===true&&admission.required_render_gpu.current_packets_ready===true&&!admission.required_render_gpu.scene_cpu_pending&&!admission.required_render_gpu.unknown_packets
     &&s.physics.preparing===false&&s.physics.io.upgrade.preparing===false&&s.physics.io.upgrade.pending===null
