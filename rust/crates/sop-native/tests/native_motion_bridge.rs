@@ -13,6 +13,19 @@ mod native_player_vehicle;
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+#[allow(dead_code)]
+#[path = "../src/native_tram_candidate.rs"]
+mod native_tram_candidate;
+#[allow(dead_code)]
+#[path = "../src/native_tram_service.rs"]
+mod native_tram_service;
+#[allow(dead_code)]
+#[path = "../src/native_tram_picture.rs"]
+mod native_tram_picture;
+// Match production's one shared CPU Scene without embedding its unrelated
+// private unit-test inventory in this focused Source consumer carrier.
+#[cfg(feature = "rapier-physics")]
+use sop_physics as native_physics;
 use native_motion::NativeMotion;
 use native_motion_bridge::NativeMotionBridge;
 use native_traffic::{BodyKey, Candidates, Density, Frame, NativeTraffic, Profile};

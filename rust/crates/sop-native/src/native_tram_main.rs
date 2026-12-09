@@ -73,18 +73,9 @@ struct TransitFrame {
     next: usize,
     input: Controls,
 }
-pub struct Candidate {
-    owner: native_tram_service::State,
-    _staging: Option<TemporaryCpu>,
-}
-impl Candidate {
-    pub(crate) fn initial_traffic(&mut self,traffic:&mut native_traffic::NativeTraffic,budget:&GraphBudget,at:[f64;2])->Result<()> {
-        // Cold/menu Traffic is a separate owner from the live service bank.
-        // Pay its complete snapshot before freezing or publishing any rail circles.
-        traffic.prepare_trams(budget)?;
-        self.owner.freeze_bodies(at,430.)?;traffic.set_trams(self.owner.obstacles(),&self.owner.ride)?;Ok(())
-    }
-}
+#[path = "native_tram_candidate.rs"]
+mod candidate;
+pub use candidate::Candidate;
 pub struct State {
     driver_record_memory:Option<GraphMemory>,
     driver_record_budget:Option<GraphBudget>,
@@ -164,7 +155,10 @@ impl State {
     }
     pub fn publish_candidate(&mut self, candidate: Option<Candidate>) {
         let (owner, staging) = match candidate {
-            Some(c) => (Some(c.owner), c._staging),
+            Some(c) => {
+                let (owner, staging) = c.into_parts();
+                (Some(owner), staging)
+            }
             None => (None, None),
         };
         let old = std::mem::replace(&mut self.owner, owner);
@@ -1024,23 +1018,21 @@ impl App {
         } else {
             None
         };
-        let owner = native_tram_service::State::new(
-            epoch,
-            epoch.max(1),
-            p.service.clone(),
-            p.models.clone(),
+        Ok(Some(Candidate::new(
+            staging,
             stream.navigation.drive.budget(),
-            clock,
-            &mut || random.draw(),
-        )?;
-        anyhow::ensure!(
-            owner.retained_bytes() <= native_tram_service::RUNTIME_STAGING_BYTES,
-            "actual tram runtime exceeded staged bound"
-        );
-        Ok(Some(Candidate {
-            owner,
-            _staging: staging,
-        }))
+            || {
+                native_tram_service::State::new(
+                    epoch,
+                    epoch.max(1),
+                    p.service.clone(),
+                    p.models.clone(),
+                    stream.navigation.drive.budget(),
+                    clock,
+                    &mut || random.draw(),
+                )
+            },
+        )?))
     }
     pub(super) fn tram_status(&self) -> serde_json::Value {
         let mut status = self
