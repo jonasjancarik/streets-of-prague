@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## Saved Hatch setup also refuses tram shade preparation — 9 December
+
+The prepared positive Eye/overhead blur gate on unchanged `91a0efd8` fails before
+driving, in `rust-street-lamp-smoke/1796801604672-41048` (R241 reuse attempt 4).
+The existing genuine wet-night Hatch save is unchanged. The causal refusal is
+`scripted tram rail projection: contact shade preparation: MissingGround`.
+The owned child exits zero and the failed receipt is preserved. No new blur
+capture or acceptance is claimed; earlier bounded Third/night evidence stays
+at its recorded scope. Tram recovery investigates both this missing dependency
+and the distinct New-game Uncovered patch. Main will not retry either unchanged
+failure or bypass the ground/shade checks.
+
 ## Ordinary New game exposes a tram geometry failure — 9 December
 
 The full product gate on frozen `91a0efd8` fails in

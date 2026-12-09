@@ -1,5 +1,14 @@
 # Rust parallel implementation
 
+## Two actual tram shade failures now owned — 9 December
+
+The unchanged saved Hatch blur setup also fails before driving with MissingGround
+(`rust-street-lamp-smoke/1796801604672-41048`). Main's device queue is now idle.
+Tram recovery audits that dependency and the separate New-map Uncovered patch;
+no retries or shared-contract edits before review. Existing accepted scopes are
+preserved. Water's A+B1 pure query candidate and Refresh's remaining unit-gate
+review proceed independently without game/GPU/production builds.
+
 ## Ordinary product failure and next bounded slices — 9 December
 
 Main's full R241 Start/Continue/New gate passes first Start and Continue, then
