@@ -93,8 +93,9 @@ export function selfTestStartPlaces(){
  for(const edit of [q=>q.start_screen.place.held=[10,20],q=>q.start_screen.place.link=[3,4],q=>q.start_screen.screen.items[0].value='Random street',q=>q.start_screen.place.place='random']){const bad=structuredClone(linked);edit(bad);assert.throws(()=>initialStartPlace(bad,[1,2]));}
  assert.throws(()=>initialStartPlace(linked));linked.pause_menu.state.language='cs';linked.start_screen.screen.items[0].value='Místo z odkazu';assert.equal(initialStartPlace(linked,[1,2]).kind,'link');
 }
-export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false}) {
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false, continueCharacter = null}) {
   assert(!firstStartOnly||freshFirst&&typeof afterLive==='function','short throughput requires the real first Start');
+  assert(continueCharacter===null||freshFirst&&!firstStartOnly&&continueCharacter==='female-adult-08','Continue character must use the ordinary existing picker');
   const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
@@ -254,7 +255,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   s = await act('back');
   assert(s.start_screen.resuming && s.start_screen.selected === 'go');
   // Character: the Source picker over the start screen.
-  const target = s.start_screen.character.dressed === 'male-adult-04' ? 'female-adult-08' : 'male-adult-04';
+  const previousDressed = s.start_screen.character.dressed;
+  const target = continueCharacter ?? (s.start_screen.character.dressed === 'male-adult-04' ? 'female-adult-08' : 'male-adult-04');
   const storedBefore = stored(characterPath(profile));
   s = await select(s, 'character');
   // Nothing is allocated for pictures until the picker opens (Source builds
@@ -317,7 +319,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   // Dressed in the colourway Source gives the player for this body (non-zero
   // for both bodies used here, so the old outfit-0 preparation fails).
   dressed(s, 'picker install');
-  receipt.character = {target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps,
+  receipt.character = {target, requested_target:continueCharacter, previous_dressed:previousDressed, actual_body_change:previousDressed!==target, cpu_bytes: s.detailed_avatar.cpu_bytes, texture_gpu_bytes: s.detailed_avatar.texture_gpu_bytes, swaps: s.start_screen.character.swaps,
     outfit: s.detailed_avatar.outfit, source_outfit: SELF_OUTFIT[target]};
   s = await select(s, 'go');
   receipt.continue_capture = (await shot('start-screen-continue')).capture_samples ?? null;

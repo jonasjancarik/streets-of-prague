@@ -782,7 +782,8 @@ export async function checkGroundSpacing({call,shot,profile,expectTin=true}) {
 
 // Same ordinary saved-Foot/Settings route. All actions hit actual published HUD
 // rectangles; no preferences, clock, source picture or camera are injected.
-export async function checkGlobalLook({call,shot,profile}) {
+export async function checkGlobalLook({call,shot,profile,residentStopOnly=false}) {
+  if(residentStopOnly)return checkResidentStopLook({call,shot,profile});
   const sleep=ms=>new Promise(r=>setTimeout(r,ms)),ui=pointer(call);
   let s=await call({op:'status'});assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
   const held=freeze(s),physicsEpoch=s.physics.epoch;
@@ -825,6 +826,73 @@ export async function checkGlobalLook({call,shot,profile}) {
     same_body_clock:true,same_source_picture:true,gpu_recreated:true,whole_presets_qualified:false,browser_qualified:false};
   await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
   return receipt;
+}
+
+// Small affected-material slice of the same real Materials UI. It never walks
+// to an authored stop or recreates the device, and cannot qualify an absent one.
+async function checkResidentStopLook({call,shot,profile}) {
+  const ui=pointer(call);let s=await call({op:'status'});
+  assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+  assert.equal(s.settings.graphics.stored.choice,'auto','resident stop feature check restores canonical Auto through one UI action');
+  const view=s.game.view,orbit=[s.game.orbit_yaw,s.game.orbit_pitch],w=s.game.walker;
+  const candidates=(s.departures?.bank?.runtime?.placements??[]).map(p=>({...p,distance:Math.hypot(p.point[0]-w.x,p.point[1]-w.y)})).filter(p=>p.distance>0&&p.distance<=80).sort((a,b)=>a.distance-b.distance);
+  const scope='Current resident stop mapPole wear only, overhead/Eye MaterialLook off/on; Source frame/print unchanged. No moved actor, new data, GPU recovery, inspector notice or physical-device qualification.';
+  if(!candidates.length)return{qualified:false,scope,reason:'No actual resident stop within80m of the unchanged Foot position',placements:s.departures?.bank?.runtime?.placements??null};
+  const stop=candidates[0],held={...freeze(s),epoch:s.physics.epoch,sequence:s.physics.scene.steps,body:s.detailed_avatar.body,money:s.progress.money,health:s.progress.health};
+  const stable=v=>({...freeze(v),epoch:v.physics.epoch,sequence:v.physics.scene.steps,body:v.detailed_avatar.body,money:v.progress.money,health:v.progress.health});
+  let original=structuredClone(s.settings.graphics.source_inputs),start=original.look;
+  const receipt={qualified:true,qualification:'Software owner/draw checks only; visual review required',scope,stop,captures:[]};
+  const controls=()=>s.settings.graphics.material_controls;
+  const yaw=Math.atan2(Math.sin(Math.atan2(stop.point[1]-w.y,stop.point[0]-w.x)-w.h),Math.cos(Math.atan2(stop.point[1]-w.y,stop.point[0]-w.x)-w.h));
+  async function settled(on){const until=Date.now()+90000;for(;;){s=await call({op:'status'});assert.deepEqual(stable(s),held,'stop Look changed paused Scene/body/clock/money/health');assert.equal(s.settings.graphics.view.refused,null,s.settings.graphics.last_error);if(s.graphics.ready&&s.ground_ready&&s.physics.ready&&controls().global_look_consumers_ready){assert.equal(controls().look,on);assert.equal(JSON.parse(readSettings(profile,'graphicsCustom')).look,on);const changed=structuredClone(s.settings.graphics.source_inputs);changed.tier=original.tier;changed.look=original.look;assert.deepEqual(changed,original,'Look changed another Source consumer');return;}assert(Date.now()<until,'bounded current-stop Look readiness');await new Promise(r=>setTimeout(r,30));}}
+  async function picture(on,camera){
+    const label='product-stop-look-'+(on?'on':'off')+'-'+camera;
+    const c=await shot(label,camera,{aim:{yaw:camera==='eye'?yaw:0,pitch:0}});
+    assert.deepEqual(stable(c),held);assert.equal(c.settings.graphics.material_controls.look,on);
+    const render=c.departures.sign_render,bank=c.departures.bank.runtime;
+    const visible=!!(render?.visible>0&&render.keys.slice(0,Math.min(render.visible,8)).includes(stop.key)&&bank?.visible_keys.includes(stop.key)&&c.capture_draw.stop_sign_instances>0);
+    if(!visible){receipt.qualified=false;receipt.reason='Selected actual resident stop not visible in every affected capture';}
+    receipt.captures.push({label,view:camera,look:on,visible,stop_key:stop.key,source_inputs:c.settings.graphics.source_inputs,capture_samples:c.capture_samples,sign_source_ready:c.departures.sign_source_ready,sign_cpu_bytes:c.departures.sign_cpu_bytes,sign_render:render,placements:bank?.placements,map_signs:c.departures.bank.map_signs,metadata_bytes:c.departures.bank.metadata_bytes,draw:Object.fromEntries(['stop_sign_draws','stop_sign_transparent_draws','stop_sign_instances','stop_sign_printed_instances'].map(k=>[k,c.capture_draw[k]]))});
+  }
+  await call({op:'pause_menu',action:'toggle'});await ui.item('pause',5);await ui.item('settings',2);await ui.surfaces();s=await ui.ready('settings',(_,v)=>v.settings.page==='Materials');
+  assert(controls().global_look_consumers_ready&&controls().global_look_edit_ready,'actual Source Look owner unavailable');
+  // Auto may legitimately accept another tier while its UI opens. Freeze the
+  // actual coherent recipe at this edit boundary, not a stale earlier snapshot.
+  acceptedRenderSamples(s);original=structuredClone(s.settings.graphics.source_inputs);start=original.look;receipt.source_inputs=original;
+  let failure;
+  try{
+    for(const on of [false,true]){if(controls().look!==on){await ui.item('settings',0);await settled(on);}for(const camera of ['overhead','eye'])await picture(on,camera);}
+    for(const camera of ['overhead','eye']){const pair=receipt.captures.filter(p=>p.view===camera);assert.equal(pair.length,2);const immutable=p=>({sign_source_ready:p.sign_source_ready,sign_cpu_bytes:p.sign_cpu_bytes,sign_render:p.sign_render,placements:p.placements,map_signs:p.map_signs,metadata_bytes:p.metadata_bytes,draw:p.draw});assert.deepEqual(immutable(pair[0]),immutable(pair[1]),'Look changed Source stop frame/print/placement or draw roster');}
+    return receipt;
+  }catch(error){failure=error;throw error;
+  }finally{
+    try{
+      s=await call({op:'status'});if(controls().look!==start){await ui.item('settings',0);await settled(start);}
+      // Source Look creates Custom. Restore exact Look first, then the original
+      // Auto via its single existing Custom→Auto Activate, never a preset tour.
+      assert.equal(s.settings.graphics.stored.choice,'custom');
+      await ui.shortcut('settings','Escape');await call({op:'settings',action:'left'});s=await ui.ready('settings',(_,v)=>v.settings.page==='Quality');
+      assert.deepEqual(manualQualityAdvance('custom',true),{action:'activate',choice:'auto'});
+      let before={choice:'custom',raw:readSettings(profile,'graphics')};const custom=readSettings(profile,'graphicsCustom');
+      await call({op:'settings',action:'activate'});const until=Date.now()+90000;
+      for(;;){
+        const rawBeforeStatus=readSettings(profile,'graphics');s=await call({op:'status'});const g=s.settings.graphics;
+        assert.deepEqual(stable(s),held,'Auto restoration changed paused Scene/body/clock/money/health');assert.equal(g.last_error,null,g.last_error);assert.equal(readSettings(profile,'graphicsCustom'),custom,'Auto restoration rewrote Source Custom');
+        const phase=manualQualityPreferencePhase(g,'auto',before,readSettings(profile,'graphics'),rawBeforeStatus);if(phase==='accepted')before={choice:'auto',raw:'auto'};
+        if(phase==='accepted'&&manualQualityProgress(g,'auto')==='ready'){
+          acceptedRenderSamples(s);assert.equal(g.automatic.accepted,g.source_inputs.tier);assert.equal(g.view.auto_tier,g.source_inputs.tier);
+          assert(g.material_controls.ground_replacement.required_ready&&g.material_controls.ground_replacement.pages.filter(p=>p.required).every(p=>p.target_ready));
+          const q=SOURCE_QUALITY[g.source_inputs.tier];assert(q,'restored Auto Source tier');
+          for(const [a,b]of Object.entries({look:'look',maxRatio:'max_ratio',samples:'samples',shadowSize:'shadow_size',shadowBlur:'shadow_blur',sunEveryFrame:'sun_every_frame',roofs:'roofs',clutter:'clutter',crowd:'crowd',traffic:'traffic',cars:'cars',lights:'lights',lampMap:'lamp_map',view:'view',aniso:'aniso'}))assert.equal(g.source_inputs[b],q[a],'restored accepted Auto '+a);
+          assert.equal(g.source_inputs.people_simple,q.people==='simple');assert.equal(g.source_inputs.half_textures,q.textures==='half');assert.equal(g.source_inputs.soft_shadows,g.source_inputs.tier==='ultra');assert.equal(g.source_inputs.probe,g.source_inputs.tier==='ultra');assert.equal(g.texture_filtering.scale,g.source_inputs.aniso);assert.equal(g.current_shadow_quality.sun_size,g.source_inputs.shadow_size);assert.equal(g.current_shadow_quality.soft,g.source_inputs.soft_shadows);if(g.source_inputs.probe)assert(g.car_probe.content_ready);
+          receipt.restored={choice:g.stored.choice,look_before_auto:start,source_inputs:g.source_inputs,automatic:g.automatic,view:g.view};break;
+        }
+        assert(Date.now()<until,'bounded current-stop Auto restoration');await new Promise(r=>setTimeout(r,30));
+      }
+      await call({op:'view',view});await call({op:'orbit',yaw:orbit[0],pitch:orbit[1]});
+      await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.shortcut('settings','Escape');await ui.item('pause',0);
+    }catch(error){receipt.restore_error=error.stack;if(!failure)throw error;}
+  }
 }
 
 export async function checkRoofQuality({call,shot,profile}) {

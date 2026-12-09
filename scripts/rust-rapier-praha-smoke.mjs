@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync,mkdirSync,statSync,existsSync,renameSync} from 'node:fs';
+import {readFileSync,writeFileSync,mkdirSync,statSync,existsSync,renameSync,readdirSync} from 'node:fs';
 import {createServer} from 'node:net';
 import {join,resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -24,6 +24,7 @@ import {waitWeather,weatherCapture} from './rust-weather-check.mjs';
 import {sourceGpuProfile,acceptedRenderSamples,checkGroundSpacing,checkGlobalLook,checkRoofQuality,checkCanopyQuality,checkManualQuality,manualQualityProbeStation,selfTestManualQualityPublication} from './rust-first-person-check.mjs';
 import {checkControlsHelp} from './rust-controls-help-check.mjs';
 import {checkStartScreen,selfTestStartPlaces} from './rust-start-screen-check.mjs';
+import {padStepper} from './rust-gamepad-check.mjs';
 import {validateSpec,launcherPrepared,launcherArguments,launchStart,fileIdentity} from './rust-package-windows.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {sceneBudget} from './rust-physics-scene-budget.mjs';
@@ -548,6 +549,7 @@ export async function main(argv,scenario=null){
   const throughputOptions=argv.filter(a=>a.startsWith('--product-throughput='));assert(throughputOptions.length<=1);const throughputMode=throughputOptions[0]?.split('=')[1]??null;assert(throughputMode===null||['single','batched'].includes(throughputMode));
   const throughputCharacter=throughputMode?'male-adult-04':null;
   const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
+  const productFeatureCheck=argv.includes('--product-feature-check');assert(!productFeatureCheck||productStartCheck&&!throughputMode,'product feature check requires ordinary complete Start/Continue/New, no throughput');
   const briefProductStep=argv.includes('--brief-product-step');assert(!briefProductStep||productStartCheck&&throughputMode==='single','product Step projection requires the complete single-tick throughput workload');
   const productStepReplies={requested:0,projected:0,waiting:0,full:0};let lastProductStep=null;
   const throughputVisuals=argv.includes('--product-throughput-visuals');assert(!throughputVisuals||throughputMode,'post-workload visual checkpoints require short throughput mode');
@@ -565,11 +567,13 @@ export async function main(argv,scenario=null){
   const briefWhenWaiting=argv.includes('--brief-when-waiting');
   const briefOwnedDrive=argv.includes('--brief-owned-drive');assert(!briefOwnedDrive||scenario?.ownedDriveProjection===true,'compact owned drive requires the ordinary parked observer');
   const fixedGraphics=graphicsInput(argv);
+  assert(!productFeatureCheck||fixedGraphics==='auto','product feature check preserves canonical Source Auto; no manual preset tour');
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--product-throughput-recovery'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--product-start-check'||a==='--product-feature-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--product-throughput-recovery'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms|product-continue-character)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);assert(!option('product-throughput-baseline')||throughputMode,'comparison input requires short throughput mode');
+  const continueCharacter=option('product-continue-character')??null;assert(continueCharacter===null||productFeatureCheck&&continueCharacter==='female-adult-08','optional product Continue character uses the existing female-adult-08 UI picker');
   const initialTime=option('product-throughput-start-ms');assert(!initialTime||throughputMode&&/^\d+$/.test(initialTime)&&Number.isSafeInteger(Number(initialTime)),'recorded initial instant requires short throughput mode');
   if(!productStartCheck)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require --product-start-check');
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
@@ -602,7 +606,8 @@ export async function main(argv,scenario=null){
   if(canopyCheck)for(const p of ['src/graphics.ts','src/settings.ts','src/trees.ts','src/webgpu/trees.ts','rust/crates/sop-world/src/models/standing_trees.rs','rust/crates/sop-render/src/standing_trees.rs','rust/crates/sop-render/src/standing_trees/frame.rs','rust/crates/sop-render/src/standing_trees/fine_leaves.rs','rust/shaders/standing_trees.wgsl','rust/crates/sop-native/src/native_standing_trees.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-app/src/settings.rs','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(roofCheck)for(const p of ['src/shading.ts','src/map/roofClutter.ts','rust/crates/sop-world/src/building_shell/roof_surface.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/shaders/native_roof_clutter.wgsl','rust/shaders/native_landmarks.wgsl'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(groundSpacingCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/streaming/ground_spacing.rs','rust/crates/sop-native/src/streaming/r1_upgrade/enabled.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-world/src/bounded/physics/ground_render.rs','src/graphics.ts','src/tileWorker.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
-  if(lookCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-native/src/native_vehicle_lights.rs','rust/crates/sop-native/src/native_car_shade.rs','rust/crates/sop-core/src/presentation.rs','rust/crates/sop-render/src/source_wear.rs','rust/crates/sop-render/src/source_wear.wgsl','rust/crates/sop-render/src/car_shade.rs','rust/crates/sop-render/src/car_shade.wgsl','rust/crates/sop-render/src/standing_trees/fine_leaves.wgsl','src/graphics.ts','src/car.ts','src/webgpu/wear.ts','src/webgpu/trees.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
+  if(lookCheck||productFeatureCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-native/src/native_vehicle_lights.rs','rust/crates/sop-native/src/native_car_shade.rs','rust/crates/sop-core/src/presentation.rs','rust/crates/sop-render/src/source_wear.rs','rust/crates/sop-render/src/source_wear.wgsl','rust/crates/sop-render/src/car_shade.rs','rust/crates/sop-render/src/car_shade.wgsl','rust/crates/sop-render/src/standing_trees/fine_leaves.wgsl','src/graphics.ts','src/car.ts','src/webgpu/wear.ts','src/webgpu/trees.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
+  if(productFeatureCheck)for(const p of ['scripts/rust-gamepad-check.mjs','scripts/rust-start-screen-check.mjs','rust/crates/sop-native/src/native_saved_games.rs','rust/crates/sop-native/src/native_gamepad.rs','rust/crates/sop-app/src/gamepad.rs','rust/crates/sop-render/src/stop_signs/shader.rs','rust/shaders/stop_signs.wgsl'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(manualQualityCheck)for(const p of ['src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings/automatic.rs','rust/crates/sop-native/src/native_car_probe.rs','rust/crates/sop-native/src/streaming/probe_interest.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   const trace=[],runs=[],walkDirections=[],preparingCaptures=[],nativeErrors=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline,transportTiming;
@@ -829,13 +834,69 @@ export async function main(argv,scenario=null){
     finally{activeProductFootGuard=null;activeProductFootSequence=null;transportTiming=undefined;receipt.logical_control_sha256=hash(JSON.stringify(receipt.logical_controls));try{receipt.comparison=option('product-throughput-baseline')?compareThroughput(JSON.parse(read(resolve(root,option('product-throughput-baseline')),STATUS_JSON_LIMIT)),receipt):{comparable:false,reason:'baseline not supplied; pair only after recorded state/input checks'};json(join(out,'throughput.json'),receipt);}catch(artifactError){if(!receipt.error)throw artifactError;console.error('secondary throughput artifact error: '+artifactError.message);}}
     return receipt;
   }
+  async function productFeatures(){
+    let s=valid(await call({op:'status'}));assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
+    const receipt={complete:false,hardware_qualified:false,captures:[],observations:[]};json(join(out,'product-features.json'),receipt);
+    const originalLanguage=s.pause_menu.state.language;
+    const stable=v=>({epoch:v.physics.epoch,sequence:v.physics.scene.steps,body:v.detailed_avatar.body,clock:v.progress.clock,money:v.progress.money,health:v.progress.health,elapsed:v.game.elapsed,walker:v.game.walker,car:v.game.car});
+    const initial=stable(s),manualPrefix='kv-'+Buffer.from('save:hand:').toString('hex');
+    const manualFiles=()=>Object.fromEntries(readdirSync(profile).filter(n=>n.startsWith(manualPrefix)).sort().map(n=>[n,hash(read(join(profile,n),16*1024*1024))]));
+    async function waitFor(predicate,label){const until=Date.now()+15000;for(;;){s=valid(await call({op:'status'}));if(predicate(s))return s;assert(Date.now()<until,label);await sleep(30);}}
+    // Ordinary writer, never patched Source data. Keep this real save for the
+    // later Continue/New lifecycle; all following controls only arm/cancel.
+    const completed=s.save.completed;await call({op:'save'});
+    s=await waitFor(v=>!v.save.busy&&v.save.completed>completed,'feature manual save');
+    assert.deepEqual(stable(s),initial,'manual save advanced the current Scene/body/clock');
+    const slot=s.save.last_slot;assert(/^hand:\d+$/.test(slot));const files=manualFiles();
+    function unchanged(v){validateProductPackets(v);assert.deepEqual(stable(v),initial,'feature UI changed Scene/body/clock/money/health');assert.deepEqual(manualFiles(),files,'arm/cancel/Refresh changed manual saves');assert(!v.restoring&&!v.pause_menu.loading&&!v.save.busy);return v;}
+    function observe(label,v){unchanged(v);receipt.observations.push({label,state:v.saved_games,epoch:v.physics.epoch,sequence:v.physics.scene.steps,body:v.detailed_avatar.body,clock:v.progress.clock,money:v.progress.money,health:v.progress.health});}
+    const pad=padStepper({call:async command=>valid(await call(command)),validate:valid});
+    async function tap(button){unchanged(await pad.step({buttons:0},1));s=unchanged(await pad.step({buttons:1<<button},1));return s;}
+    async function openSaved(){
+      s=await call({op:'status'});if(!s.pause_menu.state.open)s=await call({op:'pause_menu',action:'toggle'});
+      for(let n=0;n<7&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});
+      assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});
+      s=await waitFor(v=>v.saved_games.state.open&&v.saved_games.operation==='Idle','feature Saved Games catalog');
+      for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!==slot;n++)s=await call({op:'saved_games',action:'down'});
+      assert.equal(s.saved_games.state.selected_slot,slot);assert(s.game.paused);unchanged(s);return s;
+    }
+    async function featurePicture(label){
+      const state=valid(await call({op:'capture',path:join(out,label+'.png')})),draw=readCaptureStatus(join(out,label+'.json'));
+      assert.deepEqual(draw.game,state.game);validateCaptureSamples(draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);
+      checkFacadeCapture({...state,...draw},state.game.view,label,facadeProof);unchanged(state);
+      receipt.captures.push({label,image:label+'.png',status:label+'.json',language:state.saved_games.state.language,control:state.saved_games.state.controller_control});return state;
+    }
+    try{
+      await call({op:'pause_menu',action:'toggle'});if(originalLanguage!=='en')await call({op:'pause_menu',action:'language'});
+      await openSaved();await tap(0);assert.equal(s.saved_games.state.controller_control,'Load');assert(s.saved_games.state.confirming);observe('controller-load-armed',s);
+      await tap(1);assert(!s.saved_games.state.open&&!s.saved_games.state.confirming&&s.pause_menu.state.open&&s.game.paused);
+      await openSaved();await tap(15);assert.equal(s.saved_games.state.controller_control,'Delete');await tap(0);assert(s.saved_games.state.confirming);observe('controller-delete-armed',s);
+      await tap(1);assert(!s.saved_games.state.open&&!s.saved_games.state.confirming&&s.pause_menu.state.open&&s.game.paused);
+      await openSaved();await tap(15);await tap(15);assert.equal(s.saved_games.state.controller_control,'Export');assert(!s.saved_games.state.confirming);observe('controller-export-focus-only',s);
+      await tap(15);assert.equal(s.saved_games.state.controller_control,'Refresh');await tap(0);
+      await waitFor(v=>v.saved_games.operation==='Idle','controller actual Refresh');assert.equal(s.saved_games.state.selected_slot,slot);assert.equal(s.saved_games.state.controller_control,'Refresh');observe('controller-refreshed',s);
+      s=await featurePicture('product-controller-en-refresh');assert.equal(s.saved_games.state.language,'en');
+      await tap(1);await call({op:'pause_menu',action:'language'});await openSaved();await tap(15);
+      assert.equal(s.saved_games.state.language,'cs');assert.equal(s.saved_games.state.controller_control,'Delete');await featurePicture('product-controller-cs-delete');
+      await tap(0);assert(s.saved_games.state.confirming);observe('controller-cs-delete-armed',s);await tap(1);
+      s=await call({op:'status'});if(s.pause_menu.state.language!==originalLanguage)await call({op:'pause_menu',action:'language'});
+      unchanged(await pad.step({buttons:0},1));s=unchanged(await call({op:'pause_menu',action:'close'}));assert(!s.pause_menu.state.open&&!s.game.paused);receipt.controller={complete:true,slot,manual_sha256:files,pad:pad.stats,destructive_actions:0};
+      receipt.material_look=await checkGlobalLook({call:async command=>validateProductPackets(valid(await call(command))),shot:async(...args)=>validateProductPackets(await shot(...args)),profile,residentStopOnly:true});
+      assert.deepEqual(manualFiles(),files,'MaterialLook changed manual saves');
+      receipt.complete=true;return receipt;
+    }catch(error){receipt.error=error.stack;throw error;}
+    finally{
+      let cleanupError;try{s=await call({op:'status'});if(s.saved_games.state.open)s=await call({op:'saved_games',action:'back'});if(s.pause_menu.state.open&&!s.settings.open){if(s.pause_menu.state.language!==originalLanguage)await call({op:'pause_menu',action:'language'});await call({op:'pause_menu',action:'close'});}}catch(error){receipt.cleanup_error=error.stack;cleanupError=error;}
+      json(join(out,'product-features.json'),receipt);if(cleanupError&&!receipt.error)throw cleanupError;
+    }
+  }
   const helpPictures=[];
   try{await lease.take();deadline=Date.now()+scenarioAllowance;
     if(productStartCheck){
-      const completed=[];let throughput;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,
+      const completed=[];let throughput,features;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,continueCharacter,
         validateLive:async label=>{const state=productFamilies(await ready('full-product-'+label));verifyGraphicsInput(state,fixedGraphics);return state;},
-        afterLive:async label=>{await step({},1);const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock};completed.push(row);if(throughputMode)throughput=await shortProductThroughput(next);return row;}});
-      result={seed_resume_used:false,scope:throughputMode?'Short ordinary first Start warm/neutral/authored-run throughput ONLY; no Continue/New/fullstartup/FPS acceptance':'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed,...(throughputMode?{throughput}: {})};passed=true;
+        afterLive:async label=>{await step({},1);const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock};completed.push(row);if(throughputMode)throughput=await shortProductThroughput(next);if(productFeatureCheck&&label==='first-started')features=await productFeatures();return row;}});
+      result={seed_resume_used:false,scope:throughputMode?'Short ordinary first Start warm/neutral/authored-run throughput ONLY; no Continue/New/fullstartup/FPS acceptance':'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed,...(throughputMode?{throughput}: {}),...(productFeatureCheck?{features}: {})};passed=true;
     }else{
     let s=await start(seedSlot);verifyGraphicsInput(s,fixedGraphics);if(graphicsInputProof)graphicsInputProof.observed_choice=s.settings.graphics.stored.choice;if(newStart){checkStartupInputs(startupPlan,data);linkedConstructor=validateNewFoot(s,startupPlan);}else{assert.equal(s.progress.clock,seed.clock);assert.equal(s.game.driving,!!scenario?.ownedSeed);const actual=scenario?.ownedSeed?s.game.car:s.game.walker;assert(Math.hypot(actual.x-initial[0],actual.y-initial[1])<.003);}await shot('r1-cold-third','third');await shot('r1-cold-top','overhead');
     if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'foot',{languages:true}));
