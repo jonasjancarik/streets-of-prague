@@ -1,5 +1,14 @@
 # Rust parallel implementation
 
+## Refuse crew shadow slice returned — 9 December
+
+Root integrated `5ab9ab8a3`: missing Source walking Refuse crew now feeds the
+existing level3 lamp-shadow person path. Two focused checks/strict22.63s pass,
+resources unchanged; visual qualification remains open. Water is clean/quiescent.
+Tram alone continues the bounded actual first-Start scatter/readiness cause;
+Refresh remains quiescent. Root batches compatible source changes and owns the
+serialized device queue. No active Root build/game or helper-only production build.
+
 ## R246 result and active owners — 9 December
 
 R246 strict52.501s/optimized324.929s pass, frozene4262ec2. ONE product

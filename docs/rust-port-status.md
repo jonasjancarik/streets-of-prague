@@ -1,5 +1,20 @@
 # Rust engine port: remaining-stage ledger
 
+## Walking Refuse crew lamp-shadow consumer integrated — 9 December
+
+`5ab9ab8a3` adds the genuine Source walking Refuse provider to the existing
+dark/level3 person-block path. Gone, ride/in/out actors remain excluded;
+current full IDs, real support, upright/fallen shapes, duplicate refusal and
+Source insertion order are preserved. No visual16 truncation, actor, allocation,
+shader or capacity increase. Existing posed renderer already contains the crew.
+Two actual leaf checks and strict22.63s pass; positive ordinary crew-round
+Eye/top visual qualification remains required in a later compatible batch.
+State248B/CPU quote425,464B/1024blocks/6000pools are unchanged. Water returned
+clean/quiescent; Root will batch this useful slice with the startup correction.
+Receipt `.codex-attachments/r247-refuse-lamp-shadows-20261209/review.md` also
+records that higher shadow/probe/reflection controls are already wired; their
+full appearance, coverage, recovery and performance gates remain unfinished.
+
 ## R246 first Start publication hold — 9 December
 
 Source `a14ce9c11` passes strict52.5009s and optimized324.9289s; immutable
