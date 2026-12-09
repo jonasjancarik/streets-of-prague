@@ -1,5 +1,23 @@
 # Rust engine port: remaining-stage ledger
 
+## Captured quality headroom: actual geometric work measured — 9 December
+
+A bounded existing-fixture diagnosis reproduces54_61 capturedR1 plus explicit8/2
+parent111,879,448 =physical54,815,531 +render57,063,917, above the unchanged100M
+joint paving ceiling. Witness metadata is separately1,486,166; no scalar duplicate
+or incorrect category subtraction was found. Terrain masks cost36,830,069 and
+pavement24,497,515; these are logical metered operations, not wall-time attribution.
+Existing counters do not isolate pure edge arrangement from SAT/classification.
+Ordinary/default and ordinary/quality observations remain separate passing scopes.
+
+Receipt and exact query/preparation/residual decomposition:
+`.codex-attachments/render-ground-witness-20261209/paved-quality-headroom-blocker.md`.
+No code/cap changes or GPU run were made by diagnosis; the other three recorded
+quality failures were preserved without repetition. Water owner now has a
+separate exact clipping/arrangement implementation task in stair_ground helpers,
+avoiding active tram producer files. Existing finite selection is being assessed
+for a real work reduction; no success or geometric equivalence is assumed.
+
 ## Full failed-state capture verified — 9 December
 
 Same immutable R235 replay exactly repeats the ordinary54_62 refusal before
