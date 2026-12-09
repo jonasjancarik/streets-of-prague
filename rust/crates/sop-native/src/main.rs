@@ -689,7 +689,7 @@ enum Event {
     Command(Command, tokio::sync::oneshot::Sender<serde_json::Value>),
     Ready(u64, Box<Gpu>),
     Failed(Option<u64>, String),
-    Saved(saves::Written),
+    Saved(saves::Written, Option<native_live_new_game::Stamp>),
     RestorePlaced(Result<[f64; 2], String>),
     HospitalPlaced(u32, Result<[f64; 2], String>),
     AmbienceReady(Result<Box<native_ambience::Prepared>, String>),
@@ -1952,6 +1952,7 @@ impl App {
                 Action::Language => self.switch_language(),
                 Action::Settings => self.settings_panel.open(),
                 Action::NewGame => {if let Err(error)=self.begin_live_new_game(){self.pause_menu.report(native_pause_menu::Notice::WriteFailed);tracing::warn!(%error,"New game unavailable; current scene retained");}}
+                Action::ReturnToMenu => {if let Err(error)=self.begin_return_to_menu(){self.pause_menu.report(Notice::WriteFailed);tracing::warn!(%error,"Return to main menu unavailable; current scene retained");}}
                 Action::Quit => self.request_exit(event_loop),
                 Action::Ignored | Action::Consumed => {}
             }
@@ -2544,7 +2545,7 @@ impl App {
                 (p.game,p.progress,p.police_heat,Some((data,p.remembered_station)),None)
             }
             native_live_new_game_main::Session::FreshHeldStart(p)=>{
-                anyhow::ensure!(p.cleared&&p.stamp.current(self.menu_load_serial,self.scene_epoch),"fresh held auto transaction changed");
+                anyhow::ensure!(p.completed&&p.stamp.current(self.menu_load_serial,self.scene_epoch),"fresh held auto transaction changed");
                 self.saves.clear_source_baseline()?;
                 (p.game,p.progress,0.,None,Some((p.target,p.place,p.memory,p.open,p.anyone)))
             }
@@ -5027,6 +5028,9 @@ impl App {
         Ok(())
     }
     fn request_save(&mut self, slot: Option<String>) -> Result<()> {
+        self.request_save_for_menu(slot, None)
+    }
+    fn request_save_for_menu(&mut self, slot: Option<String>, menu: Option<native_live_new_game::Stamp>) -> Result<()> {
         anyhow::ensure!(!self.player_air.active(),"Get out of the helicopter before saving");
         anyhow::ensure!(!self.player_air.pending(),"aircraft Source phase is preparing");
         anyhow::ensure!(self.city_continuation.is_none()&&!self.medical.pending()&&!self.fire.pending()&&!self.refuse.pending(),"city Source phase is preparing");
@@ -5110,7 +5114,7 @@ impl App {
         let job = self.saves.begin(mvp.world.index.clone(), snapshot, slot)?;
         let proxy = self.proxy.clone();
         self.runtime.spawn_blocking(move || {
-            let _ = proxy.send_event(Event::Saved(job.run()));
+            let _ = proxy.send_event(Event::Saved(job.run(), menu));
         });
         Ok(())
     }
@@ -10063,8 +10067,9 @@ impl ApplicationHandler<Event> for App {
                     }
                 }
             }
-            Event::Saved(written) => {
+            Event::Saved(written, menu) => {
                 let manual = written.slot.starts_with("hand:");
+                let returning = menu.is_some() && written.slot == "auto";
                 let (saved, retired) = self.saves.finish(written);
                 if manual {
                     self.pause_menu.report(if saved {
@@ -10076,6 +10081,10 @@ impl ApplicationHandler<Event> for App {
                 if let Some(retired) = retired {
                     self.runtime.spawn_blocking(move || drop(retired));
                 }
+                // Finish the real writer/retired ownership first, including
+                // stale receipts. Only the authenticated Return launch may
+                // release its prepared fresh scene into publication.
+                if returning { self.return_menu_saved(menu, "auto", saved); }
                 if self.exit_requested {
                     if !saved {
                         self.cancel_exit();

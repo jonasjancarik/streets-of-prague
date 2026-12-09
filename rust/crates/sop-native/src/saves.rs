@@ -192,7 +192,8 @@ impl Session {
     pub fn install_restored(&mut self, data: Arc<SaveData>, car_key: Option<u64>) -> Result<()> {
         self.install_restored_choice(data,car_key,None)
     }
-    /// Source newGame starts a fresh document after its auto key was removed.
+    /// The held start screen has no live document baseline: New removed auto,
+    /// while Return saved it for the real Continue reader to restore later.
     /// Preferences/manual slots and the monotonic worker receipt stay intact.
     pub fn clear_source_baseline(&mut self) -> Result<()> {
         ensure!(!self.busy,"save worker is busy");

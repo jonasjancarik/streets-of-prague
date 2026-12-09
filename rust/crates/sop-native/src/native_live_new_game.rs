@@ -13,6 +13,18 @@ impl Stamp {
         self.serial == serial && self.scene == scene
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Intent {
+    New,
+    Return,
+}
+impl Intent {
+    /// Only the exact Return launch may acknowledge its auto write. Ordinary
+    /// autosaves have no stamp; another scene/menu operation cannot publish it.
+    pub fn accepts_auto(self, expected: Stamp, receipt: Option<Stamp>, serial: u64, scene: u32, slot: &str) -> bool {
+        self == Self::Return && receipt == Some(expected) && expected.current(serial, scene) && slot == "auto"
+    }
+}
 pub(super) fn clear_auto(root: &Path) -> io::Result<()> {
     // This interface cannot select a manual slot or preference key.
     FileStorage::open(root)?.remove_item(&persistence::key("auto"))
@@ -21,6 +33,20 @@ pub(super) fn clear_auto(root: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn return_requires_its_exact_auto_launch_and_current_scene() {
+        let stamp=Stamp{serial:7,scene:3};
+        assert!(Intent::Return.accepts_auto(stamp,Some(stamp),7,3,"auto"));
+        for (intent,receipt,serial,scene,slot) in [
+            (Intent::New,Some(stamp),7,3,"auto"),
+            (Intent::Return,None,7,3,"auto"),
+            (Intent::Return,Some(Stamp{serial:6,scene:3}),7,3,"auto"),
+            (Intent::Return,Some(Stamp{serial:7,scene:2}),7,3,"auto"),
+            (Intent::Return,Some(stamp),8,3,"auto"),
+            (Intent::Return,Some(stamp),7,4,"auto"),
+            (Intent::Return,Some(stamp),7,3,"hand:9"),
+        ] { assert!(!intent.accepts_auto(stamp,receipt,serial,scene,slot)); }
+    }
     #[test]
     fn new_game_removes_only_auto_and_current_operation_owns_completion() {
         let root = std::env::temp_dir().join(format!(

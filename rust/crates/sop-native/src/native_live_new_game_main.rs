@@ -8,7 +8,8 @@ pub(super) struct FreshHeldStart {
     pub place: native_start_place::State,
     pub target: [f64; 2],
     pub stamp: native_live_new_game::Stamp,
-    pub cleared: bool,
+    pub intent: native_live_new_game::Intent,
+    pub completed: bool,
     pub memory: GraphMemory,
     pub open: native_start_screen_main::PreparedOpen,
     pub sources: Option<Box<native_fire_sources::Sources>>,
@@ -38,13 +39,19 @@ impl Session {
 }
 impl App {
     pub(super) fn begin_live_new_game(&mut self) -> Result<()> {
+        self.begin_held_menu(native_live_new_game::Intent::New)
+    }
+    pub(super) fn begin_return_to_menu(&mut self) -> Result<()> {
+        self.begin_held_menu(native_live_new_game::Intent::Return)
+    }
+    fn begin_held_menu(&mut self, intent: native_live_new_game::Intent) -> Result<()> {
         anyhow::ensure!(
             self.options.stream && !self.options.foundation,
-            "New game requires the ordinary streamed game"
+            "Main menu requires the ordinary streamed game"
         );
         anyhow::ensure!(
             self.pause_menu.is_open() && self.game.paused && !self.start.screen.is_open(),
-            "New game requires the ordinary pause menu"
+            "Main menu requires the ordinary pause menu"
         );
         anyhow::ensure!(
             self.save_settled()
@@ -70,8 +77,8 @@ impl App {
         let stream = self
             .streaming
             .as_ref()
-            .context("New game map is preparing")?;
-        let mvp = self.mvp.as_ref().context("New game models are preparing")?;
+            .context("Main menu map is preparing")?;
+        let mvp = self.mvp.as_ref().context("Main menu models are preparing")?;
         let epoch = self
             .scene_epoch
             .checked_add(1)
@@ -81,11 +88,11 @@ impl App {
             .checked_add(1)
             .context("menu lifetime exhausted")?;
         // Same model's existing live controllers bound this fresh preview. The
-        // actual candidate is checked before any auto key is removed.
+        // actual candidate is checked before either auto transaction begins.
         let pose_bound = self
             .poses
             .as_ref()
-            .context("New game poses are preparing")?
+            .context("Main menu poses are preparing")?
             .retained_bytes();
         let bytes = std::mem::size_of::<MenuCandidate>()
             .checked_add(pose_bound)
@@ -128,7 +135,7 @@ impl App {
         );
         let open = self.prepare_start_screen()?;
         // LoadedMvp normally pays this owner before initial cold construction.
-        // A live New keeps its map, so pay the same future primary room here;
+        // A live menu entry keeps its map, so pay the same future primary room here;
         // the retiring scene's CityIds must not supply its source namespace.
         let sources = self.prepare_mission_sources_for(
             u64::from(epoch),
@@ -146,13 +153,14 @@ impl App {
                 serial,
                 scene: self.scene_epoch,
             },
-            cleared: false,
+            intent,
+            completed: false,
             memory,
             open,
             sources,
             anyone,
         };
-        self.menu_candidate = Some(Box::new(MenuCandidate {
+        let candidate = Box::new(MenuCandidate {
             prepared: Session::FreshHeldStart(fresh),
             mission_seed: Ok(saves::mission::Seed::fresh()),
             poses,
@@ -176,19 +184,25 @@ impl App {
             startup: false,
             written: false,
             write_started: true,
-        }));
+        });
+        let stamp = native_live_new_game::Stamp { serial, scene: self.scene_epoch };
+        // All candidate dependencies and funding are complete before the real
+        // Source capture/write starts. This must precede menu_loading, which
+        // correctly refuses unrelated saves throughout scene replacement.
+        if intent == native_live_new_game::Intent::Return {
+            self.request_save_for_menu(Some("auto".into()), Some(stamp))?;
+        }
+        self.menu_candidate = Some(candidate);
         self.menu_load_serial = serial;
         self.menu_loading = true;
         self.clear_play_input();
-        let proxy = self.proxy.clone();
-        let stamp = native_live_new_game::Stamp {
-            serial,
-            scene: self.scene_epoch,
-        };
-        self.runtime.spawn_blocking(move || {
-            let result = native_live_new_game::clear_auto(&root).map_err(|e| e.to_string());
-            let _ = proxy.send_event(Event::NewGameAutoCleared(stamp, result));
-        });
+        if intent == native_live_new_game::Intent::New {
+            let proxy = self.proxy.clone();
+            self.runtime.spawn_blocking(move || {
+                let result = native_live_new_game::clear_auto(&root).map_err(|e| e.to_string());
+                let _ = proxy.send_event(Event::NewGameAutoCleared(stamp, result));
+            });
+        }
         Ok(())
     }
     pub(super) fn live_new_game_cleared(
@@ -205,16 +219,28 @@ impl App {
         let Session::FreshHeldStart(fresh) = &mut candidate.prepared else {
             return Ok(());
         };
-        if fresh.stamp != stamp {
+        if fresh.stamp != stamp || fresh.intent != native_live_new_game::Intent::New {
             return Ok(());
         }
         match result {
             Ok(()) => {
-                fresh.cleared = true;
+                fresh.completed = true;
                 candidate.written = true;
             }
             Err(error) => self.menu_load_failed(saves::load::Kind::Write, error),
         }
         Ok(())
+    }
+    pub(super) fn return_menu_saved(&mut self, receipt: Option<native_live_new_game::Stamp>, slot: &str, saved: bool) {
+        if !self.menu_loading { return; }
+        let Some(candidate) = &mut self.menu_candidate else { return; };
+        let Session::FreshHeldStart(fresh) = &mut candidate.prepared else { return; };
+        if !fresh.intent.accepts_auto(fresh.stamp, receipt, self.menu_load_serial, self.scene_epoch, slot) { return; }
+        if saved {
+            fresh.completed = true;
+            candidate.written = true;
+        } else {
+            self.menu_load_failed(saves::load::Kind::Write, "return to menu autosave failed; current game retained");
+        }
     }
 }

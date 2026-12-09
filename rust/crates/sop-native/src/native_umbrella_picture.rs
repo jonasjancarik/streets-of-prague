@@ -238,7 +238,7 @@ impl State {
                     .to_array();
                 serde_json::json!({"id":r.id,"serial":r.serial,"canopy":canopy})
             });
-        serde_json::json!({"closest":closest,"guide_override_implemented":false,"full_near_avatar_roster":false,"rows_hash":format!("{digest:016x}"),"capacity":self.capacity,"count":self.current.len(),"held_casters":self.current.len()-self.rig_start as usize,"epoch":self.epoch,"current_owner":self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"cpu_bytes":size_of::<Self>()+self.capacity*(2*size_of::<Row>()+8)+size_of::<MapIndex>()+16+1024,"error":self.error,"sample":self.current.iter().take(8).map(|r|serde_json::json!({"id":r.id,"serial":r.serial,"matrix":r.instance.matrix,"colour":r.instance.colour})).collect::<Vec<_>>()})
+        serde_json::json!({"closest":closest,"guide_override_implemented":cfg!(not(target_arch="wasm32")),"guide_override_scope":if cfg!(target_arch="wasm32"){"browser_deferred"}else{"native_source_host_available"},"full_near_avatar_roster":false,"rows_hash":format!("{digest:016x}"),"capacity":self.capacity,"count":self.current.len(),"held_casters":self.current.len()-self.rig_start as usize,"epoch":self.epoch,"current_owner":self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"cpu_bytes":size_of::<Self>()+self.capacity*(2*size_of::<Row>()+8)+size_of::<MapIndex>()+16+1024,"error":self.error,"sample":self.current.iter().take(8).map(|r|serde_json::json!({"id":r.id,"serial":r.serial,"matrix":r.instance.matrix,"colour":r.instance.colour})).collect::<Vec<_>>()})
     }
 }
 

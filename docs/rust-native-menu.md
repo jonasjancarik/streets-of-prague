@@ -1,7 +1,8 @@
 # Native pause, save and load menu
 
 The native streamed game now has an in-session pause menu. Escape or P opens it;
-Up/Down selects Resume, Save game, Load game, Sound settings or Quit game, and
+Up/Down selects Resume, Save game, Load game, Sound settings, Weather, Settings,
+Quit game, New game or Return to main menu, and
 Enter activates the selection. Escape/P closes it. Opening clears held movement,
 pointer and horn input and pauses gameplay. Closing restores the pause state from
 before opening. F10 opens the working sound panel over the menu; closing that
@@ -18,6 +19,16 @@ save, read failure and write failure. It reports success only after the actual
 operation. Loading blocks duplicate actions and menu dismissal until its outcome;
 a save in progress blocks another profile operation. Physical is the only player
 handling mode.
+
+New game and Return to main menu require a second matching press within three
+seconds. Changing the selection, closing the menu or an unavailable operation
+cancels confirmation. Return captures the current Source-format game into
+`auto` through the ordinary save writer. Only that launch's successful write
+acknowledgement can replace the live scene with the real held start screen,
+which reads the saved card and offers Continue. A failed save keeps the paused
+game and previous save. Return preserves manual slots and preferences; New game
+removes only `auto`. Both use the same funded scene-candidate publication and
+actor retirement path, keeping the existing map and device.
 
 ## Transaction boundary
 
