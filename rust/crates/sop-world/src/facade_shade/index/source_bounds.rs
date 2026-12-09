@@ -13,13 +13,21 @@ impl SourceBounds {
         let mut triangles = Vec::new();
         meter.reserve(&mut triangles, source.len())?;
         for (i, t) in source.iter().enumerate() {
-            meter.tick(1)?;
+            meter.tick(5)?;
+            let b = bounds(t.map(|p| [p[0], p[1], p[2]]));
             triangles.push(Tri {
                 owner_source: 0,
                 chunk: 0,
                 first: i as u32,
                 order: i as u32,
-                bounds: bounds(t.map(|p| [p[0], p[1], p[2]])),
+                // Include actual Source edges displaced by the final cast.
+                // Query admission never certifies coverage on its own.
+                bounds: [
+                    b[0].next_down(),
+                    b[1].next_down(),
+                    b[2].next_up(),
+                    b[3].next_up(),
+                ],
             });
         }
         let mut nodes = Vec::new();
@@ -79,6 +87,12 @@ mod tests {
             }
         }
         assert!(index.overlaps([1., 1., 1., 1.], &mut meter).unwrap());
+        // A final cast can put the neighboring receiver just beyond the
+        // source box. Keep that one-word boundary for the exact seam proof.
+        let edge = 1.0_f32.next_up();
+        assert!(index.overlaps([edge, 0., edge, 0.], &mut meter).unwrap());
+        let outside = edge.next_up();
+        assert!(!index.overlaps([outside, 0., outside, 0.], &mut meter).unwrap());
         assert!(!index.overlaps([4., 4., 5., 5.], &mut meter).unwrap());
         let cancel = || true;
         meter.cancelled = &cancel;

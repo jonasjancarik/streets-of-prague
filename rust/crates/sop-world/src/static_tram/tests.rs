@@ -505,6 +505,11 @@ fn actual_praha_new_map_east_rail_receiver() {
     actual_praha_source_seam_profiles(&[false], Some(TileId(54, 65)), true);
 }
 #[test]
+#[ignore = "R258 full native Auto4/8 actual52_61 rail coverage; no game/GPU"]
+fn actual_praha_auto_rail_receiver() {
+    actual_praha_source_seam_profiles(&[false], Some(TileId(52, 61)), true);
+}
+#[test]
 #[ignore = "R241 Ujezd held saved-Hatch actual required-render rail footprint; no game/GPU"]
 fn actual_ujezd_saved_hatch_rail_dependency_footprints() {
     use crate::{AssetSource,MapIndex,tile_job::TileBytes};
@@ -761,6 +766,10 @@ fn actual_praha_source_seam_profiles(
                 .with_source_ground()
                 .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
                 .with_static_tram_request(Request::Requested);
+            let actual_spacing=actual_reply.as_ref().and_then(|r|r["static_tram"]["layers"].as_array())
+                .and_then(|rows|rows.iter().find(|r|r["ticket"]["tile"]==serde_json::json!([id.0,id.1])))
+                .and_then(|r|{let s=&r["render_spacing"];Some(crate::ground_quality::Spacing{fine:s["fine"].as_f64()?,flat:s["flat"].as_f64()?})});
+            if let Some(spacing)=actual_spacing{input=input.with_ground_spacing(spacing).unwrap();}
             if canonical {
                 input = input
                     .with_roof_clutter(true)
@@ -844,7 +853,7 @@ fn actual_praha_source_seam_profiles(
             }
             if canonical {
                 assert!(tile.world.source_ground && tile.world.render_ground_layers().is_some());
-                assert_eq!(tile.world.render_spacing, None);
+                assert_eq!(tile.world.render_spacing, actual_spacing);
                 assert!(tile.world.render_roof_clutter && tile.shell_requested);
                 assert_eq!(
                     tile.world.standing_request,
@@ -1212,7 +1221,7 @@ fn actual_praha_source_seam_profiles(
                     auxiliary_bytes <= 1024 * 1024,
                     "unchanged combined native per-tile auxiliary packet cap"
                 );
-                if [TileId(53, 61), TileId(54, 65)].contains(&home) && kind == Kind::Rail {
+                if [TileId(52, 61), TileId(53, 61), TileId(54, 65)].contains(&home) && kind == Kind::Rail {
                     let unproven = needed
                         .iter()
                         .map(|&id| {

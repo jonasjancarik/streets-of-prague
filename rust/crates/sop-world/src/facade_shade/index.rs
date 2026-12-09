@@ -664,10 +664,14 @@ impl<'a> GroundIndex<'a> {
         ))
     }
     pub(crate) fn curb_road(&self, owner: usize, t: &GroundTriangle) -> bool {
+        self.road_drape(t).is_some_and(|(o, _)| o == owner)
+    }
+    /// Actual unrounded World road-drape owner/layer, never a physics fallback.
+    pub(crate) fn road_drape(&self, t: &GroundTriangle) -> Option<(usize, usize)> {
         use crate::physics_source::{Kind, Provenance};
+        let owner = (t.source_code >> 28) as usize;
         let tag = t.source_code & SOURCE_MASK;
-        tag != 0
-            && (t.source_code >> 28) as usize == owner
+        (tag != 0
             && self
                 .owners
                 .get(owner)
@@ -678,7 +682,8 @@ impl<'a> GroundIndex<'a> {
                     l.kind() == Kind::Road
                         && l.provenance() == Provenance::RoadDrape
                         && l.level() == 0
-                })
+                }))
+        .then_some((owner, (tag >> TRIANGLE_BITS) as usize))
     }
     /// Two faces of the same actual TIN are a single authored XY partition,
     /// including its real terrace height discontinuities. Other owners, layers,
@@ -687,13 +692,20 @@ impl<'a> GroundIndex<'a> {
         use crate::physics_source::{Kind, Provenance};
         let owner = (t.source_code >> 28) as usize;
         let tag = t.source_code & SOURCE_MASK;
-        if tag == 0 { return None; }
+        if tag == 0 {
+            return None;
+        }
         let layer = (tag >> TRIANGLE_BITS) as usize;
-        self.owners.get(owner).filter(|o| o.render_proof)
+        self.owners
+            .get(owner)
+            .filter(|o| o.render_proof)
             .and_then(|o| o.world.render_ground_layers())
             .and_then(|l| l.get(layer))
-            .is_some_and(|l| l.kind() == Kind::Terrain
-                && l.provenance() == Provenance::TerrainTin && l.level() == 0)
+            .is_some_and(|l| {
+                l.kind() == Kind::Terrain
+                    && l.provenance() == Provenance::TerrainTin
+                    && l.level() == 0
+            })
             .then_some((owner, layer))
     }
     pub(crate) fn kerb_pair(
@@ -892,8 +904,7 @@ impl<'a> GroundIndex<'a> {
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
                 .map_err(|_| Error::Invalid)?;
-            meter.tick(32)?;
-            if !super::intersects_triangle(source, points.map(|v| [v[0], v[2]])) {
+            if !self.intersects_source(t, source, points, meter)? {
                 continue;
             }
             let candidate = GroundTriangle {
@@ -948,8 +959,7 @@ impl<'a> GroundIndex<'a> {
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
                 .map_err(|_| Error::Invalid)?;
-            meter.tick(32)?;
-            if !super::intersects_triangle(source, points.map(|v| [v[0], v[2]])) {
+            if !self.intersects_source(t, source, points, meter)? {
                 continue;
             }
             if out.len() == self.limits.local_candidates {
@@ -962,6 +972,32 @@ impl<'a> GroundIndex<'a> {
             });
         }
         Ok(())
+    }
+
+    /// A cast-displaced neighbor is still needed by the exact Source seam
+    /// certificate. This is query admission only: overlay uses the real cast
+    /// plane, and source adjacency/rounding must independently prove a repair.
+    fn intersects_source(
+        &self,
+        t: &Tri,
+        source: [[f64; 2]; 3],
+        points: [[f64; 3]; 3],
+        meter: &mut Meter<'_>,
+    ) -> Result<bool> {
+        meter.tick(32)?;
+        if super::intersects_triangle(source, points.map(|p| [p[0], p[2]])) {
+            return Ok(true);
+        }
+        let tag = t.owner_source & SOURCE_MASK;
+        if tag == 0 {
+            return Ok(false);
+        }
+        meter.tick(9 + 32)?;
+        let original = captured_points(self.owners, t.owner(), tag)?;
+        Ok(super::intersects_triangle(
+            source,
+            original.map(|p| [p[0], p[2]]),
+        ))
     }
 }
 

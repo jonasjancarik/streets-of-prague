@@ -185,7 +185,8 @@ pub(super) fn repair_steps(
             meter.tick(24)?;
             let kerb_owner = index.curb_feature(top).map(|p| p.0);
             let tin_owner = index.terrain_tin(top);
-            if kerb_owner.is_none() && tin_owner.is_none() {
+            let road_owner = index.road_drape(top);
+            if kerb_owner.is_none() && tin_owner.is_none() && road_owner.is_none() {
                 continue;
             }
             for te in 0..3 {
@@ -204,7 +205,11 @@ pub(super) fn repair_steps(
                 {
                     meter.tick(24)?;
                     let tin = tin_owner.is_some_and(|key| index.terrain_tin(road) == Some(key));
-                    if !tin && !kerb_owner.is_some_and(|owner| index.curb_road(owner, road)) {
+                    let drape = road_owner.is_some_and(|key| index.road_drape(road) == Some(key));
+                    if !tin
+                        && !drape
+                        && !kerb_owner.is_some_and(|owner| index.curb_road(owner, road))
+                    {
                         continue;
                     }
                     for re in 0..3 {
@@ -216,14 +221,15 @@ pub(super) fn repair_steps(
                         let Some(b) = index.source(road)? else {
                             continue;
                         };
-                        meter.tick(64)?;
+                        meter.tick(112)?;
                         // Bound before any wall lookup: this cell must be in the
                         // actual XY cast wedge between exactly adjacent sources.
                         let mut ct = *top;
                         ct.points = ct.points.map(flat);
                         let mut ft = *road;
                         ft.points = ft.points.map(flat);
-                        let Some(w) = bands(&ct, te, a.map(flat), &ft, re, b.map(flat)) else {
+                        let Some(w) = bands_overlapping(&ct, te, a.map(flat), &ft, re, b.map(flat))
+                        else {
                             continue;
                         };
                         meter.tick(
@@ -233,16 +239,18 @@ pub(super) fn repair_steps(
                         if !w.iter().any(|w| w.len >= 3 && contains(w, &c)) {
                             continue;
                         }
-                        // The same captured TIN already proves an authored XY
-                        // partition. `bands` still requires exact source-edge
+                        // The same captured TIN or RoadDrape producer owns both
+                        // real faces. `bands` still requires exact source-edge
                         // collinearity, opposite interiors and matching casts.
                         // Keep both original receiver planes across the step.
-                        let certified = tin || index.kerb_pair(top, road, meter, &mut |x, y, meter| {
-                            meter.tick(100)?;
-                            Ok(quad(x, y)
-                                .and_then(|q| step_wedge(top, te, a, road, re, b, q))
-                                .is_some())
-                        })?;
+                        let certified = tin
+                            || drape
+                            || index.kerb_pair(top, road, meter, &mut |x, y, meter| {
+                                meter.tick(164)?;
+                                Ok(quad(x, y)
+                                    .and_then(|q| step_wedge(top, te, a, road, re, b, q))
+                                    .is_some())
+                            })?;
                         if !certified {
                             continue;
                         }
@@ -263,7 +271,7 @@ fn round_bound(a: f64, b: f64, c: f64) -> f64 {
     // this is not a world-space/f32 coverage tolerance.
     32. * f64::EPSILON * (a.abs() + b.abs() + c.abs() + 1.)
 }
-fn station(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> Option<f64> {
+fn line_station(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> Option<f64> {
     // Independent Source clipping and local capture restoration can differ by
     // the last f64 arithmetic bit at an otherwise identical endpoint.
     for (end, t) in [(a, 0.), (b, 1.)] {
@@ -280,12 +288,15 @@ fn station(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> Option<f64> {
         2
     };
     let t = (p[k] - a[k]) / (b[k] - a[k]);
-    if !t.is_finite() || !(0. ..=1.).contains(&t) {
+    if !t.is_finite() {
         return None;
     }
     (0..3)
         .all(|k| ((b[k] - a[k]).mul_add(t, a[k]) - p[k]).abs() <= round_bound(a[k], b[k], p[k]))
         .then_some(t)
+}
+fn station(a: [f64; 3], b: [f64; 3], p: [f64; 3]) -> Option<f64> {
+    line_station(a, b, p).filter(|t| (0. ..=1.).contains(t))
 }
 fn cast_matches(t: &GroundTriangle, s: [[f64; 3]; 3]) -> bool {
     s.iter()
@@ -303,13 +314,27 @@ fn bands(
     fe: usize,
     b: [[f64; 3]; 3],
 ) -> Option<[Cell; 2]> {
+    let a0 = a[ce];
+    let a1 = a[(ce + 1) % 3];
+    station(a0, a1, b[fe])?;
+    station(a0, a1, b[(fe + 1) % 3])?;
+    bands_overlapping(coarse, ce, a, fine, fe, b)
+}
+fn bands_overlapping(
+    coarse: &GroundTriangle,
+    ce: usize,
+    a: [[f64; 3]; 3],
+    fine: &GroundTriangle,
+    fe: usize,
+    b: [[f64; 3]; 3],
+) -> Option<[Cell; 2]> {
     if !cast_matches(coarse, a) || !cast_matches(fine, b) {
         return None;
     }
     let (a0, a1) = (a[ce], a[(ce + 1) % 3]);
     let (mut b0, mut b1) = (fine.points[fe], fine.points[(fe + 1) % 3]);
-    let mut t0 = station(a0, a1, b[fe])?;
-    let mut t1 = station(a0, a1, b[(fe + 1) % 3])?;
+    let mut t0 = line_station(a0, a1, b[fe])?;
+    let mut t1 = line_station(a0, a1, b[(fe + 1) % 3])?;
     // Once source collinearity is proved, an exactly shared final XYZ endpoint
     // is the same receiver vertex. Do not construct an artificial tiny end
     // edge from its independent pre-cast source interpolation station.
@@ -332,6 +357,40 @@ fn bands(
         std::mem::swap(&mut t0, &mut t1);
         std::mem::swap(&mut b0, &mut b1);
     }
+    // Independent Source clipping can leave neither edge contained in the
+    // other. Use only their exact common interval, on BOTH actual cast edges.
+    let raw0 = t0;
+    let raw1 = t1;
+    t0 = t0.max(0.);
+    t1 = t1.min(1.);
+    if t0 >= t1 {
+        return None;
+    }
+    let length = raw1 - raw0;
+    if !length.is_finite() {
+        return None;
+    }
+    let u0 = (t0 - raw0) / length;
+    let u1 = (t1 - raw0) / length;
+    if ![u0, u1]
+        .into_iter()
+        .all(|u| u.is_finite() && (0. ..=1.).contains(&u))
+    {
+        return None;
+    }
+    let f0 = b0;
+    let f1 = b1;
+    let fine_at = |u: f64| {
+        if u == 0. {
+            f0
+        } else if u == 1. {
+            f1
+        } else {
+            std::array::from_fn(|k| (f1[k] - f0[k]).mul_add(u, f0[k]))
+        }
+    };
+    b0 = fine_at(u0);
+    b1 = fine_at(u1);
     let p0 = coarse.points[ce];
     let p1 = coarse.points[(ce + 1) % 3];
     let at = |t: f64| std::array::from_fn(|k| (p1[k] - p0[k]).mul_add(t, p0[k]));
@@ -339,13 +398,16 @@ fn bands(
     let c1: [f64; 3] = at(t1);
     // The wedge is bounded individually by the actual final-f32 rounding
     // intervals of its source endpoints and coarse endpoints, in XYZ.
-    for (t, p, c) in [(t0, b0, c0), (t1, b1, c1)] {
+    for (t, u, p, c) in [(t0, u0, b0, c0), (t1, u1, b1, c1)] {
         for k in 0..3 {
             let radius = |v: f64| {
                 let f = v as f32;
                 f64::from((f.next_up() - f).abs().max((f - f.next_down()).abs())) * 0.5
             };
-            let bound = radius(p[k]) + (1. - t) * radius(p0[k]) + t * radius(p1[k]);
+            let bound = (1. - u) * radius(f0[k])
+                + u * radius(f1[k])
+                + (1. - t) * radius(p0[k])
+                + t * radius(p1[k]);
             if (p[k] - c[k]).abs() > bound + round_bound(p[k], c[k], 0.) {
                 return None;
             }
@@ -473,7 +535,7 @@ pub(super) fn repair(
                         let Some(b) = source(fine)? else {
                             continue;
                         };
-                        meter.tick(64)?;
+                        meter.tick(128)?;
                         if let Some(w) = bands(coarse, ce, a, fine, fe, b) {
                             meter.tick(
                                 (w.iter().map(|w| w.len).sum::<usize>() * c.len) as u64
@@ -643,7 +705,7 @@ pub(super) fn repair_union(
                             let Some(b) = source(fine)? else {
                                 continue;
                             };
-                            meter.tick(64)?;
+                            meter.tick(128)?;
                             if let Some(wedges) = bands(coarse, ce, a, fine, fe, b) {
                                 for w in &wedges {
                                     if w.len < 3 {
@@ -683,6 +745,67 @@ mod union_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_auto_road_partial_edges_keep_exact_common_cast_band() {
+        // Exact R25852_61 producer XY; grade heights are deliberately flattened
+        // only for this interval-math case. The real World-role/plane proof is
+        // exercised by actual_praha_auto_rail_receiver.
+        let a = receiver(
+            [
+                [-4114.764999999999, 0., -2404.005],
+                [-4114.897499999999, 0., -2407.3975],
+                [-4114.876564417176, 0., -2406.8077147238796],
+            ],
+            0,
+        );
+        let b = receiver(
+            [
+                [-4114.893773913503, 0., -2407.304374068358],
+                [-4114.955614035218, 0., -2408.885438599819],
+                [-4114.804422827005, 0., -2405.0143731367166],
+            ],
+            1,
+        );
+        let w =
+            bands_overlapping(&a.tri, 0, a.source.unwrap(), &b.tri, 1, b.source.unwrap()).unwrap();
+        let mut c = Cell::empty(None);
+        for p in [
+            [-4114.807931711126, -2405.1020769343672, 0.],
+            [-4114.807627873178, -2405.1020893688196, 0.],
+            [
+                -4114.807922059318,
+                -2405.1096129421053,
+                0.052080688631466136,
+            ],
+            [-4114.808225130198, -2405.1095997229627, 0.05207504846389886],
+        ] {
+            c.push(p).unwrap();
+        }
+        assert!(w.iter().any(|w| w.len >= 3 && contains(w, &c)));
+        let mut gap = b;
+        gap.source.as_mut().unwrap()[1][0] += 1e-5;
+        gap.tri.points = gap.source.unwrap().map(|p| p.map(|v| f64::from(v as f32)));
+        assert!(
+            bands_overlapping(
+                &a.tri,
+                0,
+                a.source.unwrap(),
+                &gap.tri,
+                1,
+                gap.source.unwrap()
+            )
+            .is_none(),
+            "actual Source hole is not a cast seam"
+        );
+        let mut outside = c;
+        for p in &mut outside.points[..outside.len] {
+            p[1] -= 10.;
+        }
+        assert!(
+            !w.iter().any(|w| w.len >= 3 && contains(w, &outside)),
+            "overlap certificate escaped its finite interval"
+        );
+    }
     #[test]
     fn crossing_cast_edges_keep_two_exact_lobes_and_refuse_real_gaps() {
         let coarse = receiver(
