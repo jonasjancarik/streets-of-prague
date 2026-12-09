@@ -1,5 +1,20 @@
 # Rust engine port: remaining-stage ledger
 
+## Fresh-held bench/sign retirement integrated — 9 December
+
+`0e44fed59` completes the actual New/Return held-picture ownership handoff:
+after real physics.reset and a noScene precondition, retire old bench
+kept/published state while retaining funded metadata/capacity/history. Sign
+kept ownership retires at the same boundary, keeping its old epoch so existing
+next-preview quote/occupancy cleanup runs. Both preview guards remain enabled;
+normal restore, maps, material/GPU caches, pending serials and loans are unchanged.
+Only the actual held rendering paths were reviewed; no separate Bin or skipped
+lamp/wire reset was invented. Four Native files/36lines, no allocation/layout/cap
+change. Current strict81.6378s passes. Scoped unchanged accepted bench/sign
+Scene lifetime evidence is reused; no new private-State execution is claimed.
+Root now qualifies this complete UI retirement slice with one candidate/product
+run, preserving the R24722-ticket failure as the regression boundary.
+
 ## R247 Start/Continue advance; Return preview ownership blocks — 9 December
 
 Source06c984a4c strict23.2902s/optimized191.6717s pass; immutable42ae61a9

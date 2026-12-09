@@ -1,5 +1,14 @@
 # Rust parallel implementation
 
+## Complete held-menu retirement slice returned — 9 December
+
+Root integrated0e44fed59 Fresh-only bench/sign admitted-owner retirement after
+real Scene reset; preview guards and shared caches/loans remain intact. Native
+strict81.638s passes, scoped actual Scene lifetime evidence reused honestly;
+no fabricated private-State/Main test pass. All owners are clean/quiescent.
+One Native candidate and one existing affected product run follow for the complete
+Return/New held-screen flow, without broad suites or new test infrastructure.
+
 ## R247 product result and Return retirement correction — 9 December
 
 Combined source06c984a4c strict23.290s/optimized191.672s pass, frozen42ae61a9.
