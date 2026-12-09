@@ -1,5 +1,40 @@
 # Rust engine port: remaining-stage ledger
 
+## Complete default startup rail repair integrated — 9 December
+
+Reviewed7d432578f/f3a92ca33 are integrated8a0453f49/436284bc6. Actual54_62
+curb proof now uses private render-only original segment identity from real
+Kerb top/wall callbacks. Same-World ownership, exact Source boundary/interval,
+real step vector, opposed interiors and final-cast bounds remain required;
+both original floor planes and every XY/alpha fragment remain. Physical capture
+and sole collider authority are unchanged.54_60's separate final-cast crossing
+uses only two exact convex lobes; genuine gaps/heights/ambiguous proof refuse.
+
+Lossless exact-word hash/remap compaction fixes two actual scratch and one work
+refusal while preserving expanded ordered XYZ/alpha words, indices and bounds.
+A legal large-coordinate10k flat-grid review caught low-bit clustering before
+integration. Funded high32→low32 folding fixes it; deliberate collisions,
+invalid indices, cancellation and old resource refusals stay tested. Unique
+vertex order is first appearance; no claim that hashing beats sorted input.
+
+Final existing actual18-owner default startup matrix passes53.42s, with exactly
+the R235 runtime-needed cohorts and52_61 as its sole captured receiver. All18
+Rail and18 source-emptyBed streams pass; no nonempty-bed coverage follows.
+Maximum whole preparation4,425,008/8MiB, compact943,124B including Arc/1MiB,
+combined work9,985,664/10M (14,336 units margin). Every expanded triangle digest
+and index count matches.14 focused guards, nativeWorld strict19.25s and shared
+Wasm library declaration18.56s pass. Unchanged22 actual witness off/on/gating
+build evidence is reused. Full receipts/failures:
+`.codex-attachments/r235-tram-repair/review.md` and canonical-final-result.json.
+
+Root will build one R236 Native strict/optimized candidate, then reuse the short
+full-product18-family/manualHigh throughput recipes. No new native runtime,
+GPU recovery, warmed A/B, clean FPS or audible-output pass exists yet.
+Explicit8/2 rail/paving and wider families remain required. Quality top refinement
+has no discrete authored segment proof (token0) and must not infer it. The bounded
+finite-clipping experiment still refuses paving and remains unmerged2-file WIP;
+see `.codex-attachments/paved-finite-work-20261209/bounded-result.md`.
+
 ## Actual startup rail cohort: bounded failures exposed — 9 December
 
 The authored curb prototype passes exact54_62 with four ordinary receivers:
