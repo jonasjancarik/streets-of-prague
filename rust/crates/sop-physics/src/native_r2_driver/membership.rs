@@ -6,7 +6,7 @@ const _:()=assert!(TABLE.is_power_of_two()&&CAPACITY<u16::MAX as usize);
 pub(super) struct Membership([u16;TABLE]);
 const _:()=assert!(std::mem::size_of::<Membership>()==4096);
 impl Membership{
-    pub(super) fn new(plan:&Plan)->Self{let mut out=Self([0;TABLE]);out.rebuild(plan);out}
+    pub(super) const ZERO:Self=Self([0;TABLE]);
     fn hash(id:CityActorId)->usize{
         let mut x=(u64::from(id.generation())<<32)|u64::from(id.slot());
         x=(x^(x>>30)).wrapping_mul(0xbf58476d1ce4e5b9);
@@ -48,7 +48,7 @@ mod tests{
         let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,4534).unwrap();
         let mut leases=(0..4534).map(|_|Some(ids.allocate().unwrap())).collect::<Vec<_>>();
         let keys=leases.iter().map(|l|l.as_ref().unwrap().id()).collect::<Vec<_>>();
-        let mut plan=Plan::default();let mut index=Membership::new(&plan);
+        let mut plan=Plan::default();let mut index=Membership::ZERO;index.rebuild(&plan);
         for &id in &keys{assert_eq!(index.contains(&plan,id),plan.contains(id));}
         plan.values[1023]=Some(super::super::Planned{id:keys[4533],intent:None});
         plan.values[7]=Some(super::super::Planned{id:keys[7],intent:None});

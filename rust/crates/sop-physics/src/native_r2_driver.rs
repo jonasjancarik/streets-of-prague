@@ -100,7 +100,8 @@ impl Plan {
     /// Complete contact-connected finite leases before any body is proxied.
     /// Source provider order is stable, no movement/RNG/query runs here.
     pub fn admit_contacts<'a,I:Iterator<Item=ContactCandidate<'a>>,E:From<&'static str>>(&mut self,sources:impl Fn()->I,owned:Option<CityActorId>,primaries:[Option<(&Car,f64)>;2],mut select:impl FnMut(&mut Self,ContactCandidate<'a>)->Result<(),E>)->Result<(),E>{
-        let mut membership=membership::Membership::new(self);
+        let mut membership=membership::Membership::ZERO;
+        membership.rebuild(self);
         for candidate in sources(){
             if Some(candidate.vehicle.id())==owned||membership.contains(self,candidate.vehicle.id()){continue;}
             if primaries.into_iter().flatten().any(|(car,height)|contact_reachable(car,Some(height),&candidate.vehicle.car,candidate.vehicle.support.height)){
