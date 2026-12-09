@@ -494,6 +494,7 @@ impl Runtime {
         camera: Camera,
         aspect: f32,
         street: bool,
+        look: bool,
         dt: f64,
     ) -> Result<()> {
         ensure!(
@@ -502,7 +503,7 @@ impl Runtime {
         );
         self.reconcile(p, [camera.eye[0], -camera.eye[2]], dt)?;
         self.pool.cancel_retired();
-        self.publish(p, world, r, camera, aspect, street)?;
+        self.publish(p, world, r, camera, aspect, street, look)?;
         // The retired cohort has already stopped consuming its old slots. Upload a
         // single image/at most2MiB staging per turn, then republish the same frame.
         let upload = r
@@ -523,7 +524,7 @@ impl Runtime {
         if let Some((key, slot, data)) = upload {
             r.upload_stop_image(&self.bank, key, slot, &data)?;
             self.status.uploads += 1;
-            self.publish(p, world, r, camera, aspect, street)?;
+            self.publish(p, world, r, camera, aspect, street, look)?;
         }
         self.status.preparing = self.pool.pending();
         self.status.decoded_bytes = self.pool.cpu_bytes();
@@ -541,6 +542,7 @@ impl Runtime {
         camera: Camera,
         aspect: f32,
         street: bool,
+        look: bool,
     ) -> Result<()> {
         self.bindings.clear();
         self.instances.clear();
@@ -606,7 +608,7 @@ impl Runtime {
             camera,
             aspect,
             street,
-            1.,
+            f32::from(look),
             &self.instances,
         )?;
         self.status.visible = self.instances.len();

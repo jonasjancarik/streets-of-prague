@@ -6,6 +6,7 @@ use sop_core::{Camera, play::Ground};
 use sop_render::{Renderer, stop_signs::Instance};
 use sop_world::models::stop_signs::{MAX_SIGNS, PreparedStopSigns};
 
+#[allow(clippy::too_many_arguments, reason = "Actual Source model, placement, camera and current graphics look")]
 pub fn update(
     renderer: &mut Renderer,
     source: &PreparedStopSigns,
@@ -14,6 +15,7 @@ pub fn update(
     camera: Camera,
     aspect: f32,
     street: bool,
+    look: bool,
 ) -> Result<()> {
     let mut poses = [Instance {
         key: 0,
@@ -50,6 +52,5 @@ pub fn update(
             count += 1;
         }
     }
-    // Source default WEAR is 1. Its optional look setting is not yet a native UI.
-    renderer.update_stop_signs(source, camera, aspect, street, 1., &poses[..count])
+    renderer.update_stop_signs(source, camera, aspect, street, f32::from(look), &poses[..count])
 }
