@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## Full-content owned drive and save prefix pass; actual estate reload under repair — 9 December
+
+R260 af0e189e8/frozen1f31dde3opt1 strict55.2524s/production301.8616s PASS. Exact production World replay for52_61Auto and54_61 prepare/compact/ordered-word/index-count/bounds/lineage checks PASS13.4390s including leaf compilation.54_61 compact9,937,746/10m,852,816B;52_61 compact6,943,442work,779,532B. Original limits remain.
+
+Full18 existing parked-car run completes same-ID E/cancel/remount, physical reverse and Source road plan, three reviewed normal camera views, GPU recovery and validated hand:2 estate Source save within2,251real ticks. Whole run FAIL254.2667s at later diagnostic relocation epoch3/0ticks with a genuine held Source picture; SIGTERM after final autosave unavailable is not a clean-exit pass. Fresh tail unreached. Receipt1796851505307-28492 preserved. Exact pending68_50 ground/capture builds0.2967s and Rapier cooks0.0248s via production libraries, so the remaining host transition stall is not reproduced by those CPU stages. No speculative cap/time change.
+
+Separate fresh-process resume of that unchanged estate save with the complete18-family product reaches physical Scene tick1, then returns Invalid("Fire target actual support") before a completed Source tick; clean owned exit0. Receipt1796852530747-5880 preserved. Omitted starter Original is incorrectly exposed as retired Source storage with no support. R261 filters only the existing original_omitted flag from retired storage access; genuinely retired/confiscated Original references remain available. Public current-library baseline reproduces omitted Some(None) while genuine retirement passes. Added focused omission/retirement regression; one native candidate and the same production-API probes precede a fresh resume rerun. Browser deferred; full native parity unfinished.
+
 ## Exact rail projection passes; larger compaction bank under repair — 9 December
 
 R259 sourcec4b255043/frozen221d7b01opt1 strict53.2612s/production301.4440s PASS. Whole full18 run FAIL51.1893s/249actualticks while54_61 rail compaction reaches10,000,006work against the unchanged10m bank; owned native exit/cleanup0, no last_fatal. Exact public current production World replay confirms9,112,231preparation work and111,792vertices, then the same compaction refusal. The original52_61Auto bank and11seam/union guards remain accepted CPU evidence only. Receipt1796850312379-9552 preserved.

@@ -227,6 +227,31 @@ mod source_tests {
         (player,game)
     }
     #[test]
+    fn omitted_startup_original_is_not_retired_source_storage(){
+        use crate::native_motion::HostBodies;
+        let mut game=Game::default();game.driving=false;
+        let car=Car::from_profile(sop_core::vehicle::profile(FourWheelClass::Hatch,None).unwrap(),1.,-179.,0.).unwrap();
+        let mut player=NativePlayerVehicle::from_source_startup(&mut game,car,[1.,-179.],&World).unwrap();
+        assert!(player.original_omitted());
+        let mut bodies=player.bodies(&mut game);
+        assert!(bodies.keys().iter().all(Option::is_none));
+        assert!(bodies.retired_original_storage().is_none());
+        assert!(bodies.retired_original_storage_mut().is_none());
+        assert!(bodies.source_storage(Key::Foreground).is_none());
+        assert!(bodies.source_storage_car_mut(Key::Foreground).is_none());
+        let mut visits=0;bodies.visit_source_storage(&mut|_,_,_|{visits+=1;Ok(())}).unwrap();
+        assert_eq!(visits,0);
+        let (mut player,mut game)=original();
+        let mut proof=Some(player.prepare_source_original_retirement(1,&game).unwrap());
+        player.retire_source_original(1,&game,&mut proof).unwrap();
+        let mut bodies=player.bodies(&mut game);
+        assert!(bodies.retired_original_storage().unwrap().1.height.is_some());
+        bodies.retired_original_storage_mut().unwrap().damage=0.5;
+        assert_eq!(bodies.source_storage(Key::Foreground).unwrap().0.damage,0.5);
+        let mut visits=0;bodies.visit_source_storage(&mut|_,_,_|{visits+=1;Ok(())}).unwrap();
+        assert_eq!(visits,1);
+    }
+    #[test]
     fn prepared_source_original_refuses_changed_owner_epoch_or_occupancy_without_consuming(){
         let (mut owner,mut game)=original();
         let mut prepared=Some(owner.prepare_source_original_retirement(1,&game).unwrap());
