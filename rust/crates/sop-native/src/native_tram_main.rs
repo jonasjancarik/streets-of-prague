@@ -10,6 +10,8 @@ use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
 };
+const CAB_ROWS: usize = 9;
+const JOB_ROW_BYTES: usize = crate::native_mission_hud::WIDTH * 4;
 #[derive(Clone)]
 pub struct JobKey {
     scope: Arc<()>,
@@ -87,7 +89,7 @@ pub struct State {
     pub(super) permit: Option<native_police::inspector::NoTicketPermit>,
     pub(super) ride_at: Option<bool>,
     ticket_was: bool,
-    rows: [String; 12],
+    rows: [String; CAB_ROWS + crate::native_mission_hud::ROWS],
     completed_frames: u64,
     completed_world_steps: u64,
     completed_world_time: f64,
@@ -279,6 +281,7 @@ impl State {
         &mut self,
         lang: sop_app::persistence::preferences::Lang,
         balance: f64,
+        mission: Option<&[String; crate::native_mission_hud::ROWS]>,
     ) -> Option<&[String]> {
         use std::fmt::Write;
         let cs = lang == sop_app::persistence::preferences::Lang::Cs;
@@ -312,7 +315,15 @@ impl State {
                 for(i,turn)in [1,0,-1].into_iter().enumerate(){if d.options.iter().any(|o|o.turn==turn){let _=write!(self.rows[4+i],"{} {}",if d.preference==turn{">"}else{" "},match turn{1=>"LEFT",0=>"STRAIGHT",_=>"RIGHT"});}}
                 if let Some(n)=o.passengers.at{self.rows[7].push_str(o.passengers.name(&o.service,n));}else if let Some((n,dist))=o.passengers.next{let _=write!(self.rows[7],"{} {dist:.0} M",o.passengers.name(&o.service,n));}
                 let _=write!(self.rows[8],"DOORS {}   {} OFF / {} ON",if o.passengers.vehicle.is_some(){"OPEN"}else if o.passengers.open_pending(){"WAITING"}else{"CLOSED"},o.passengers.off,o.passengers.on);
-                return Some(&self.rows);
+                if let Some(mission) = mission {
+                    // This is the actual mission runtime's card, including its
+                    // once-only award/terminal note and J cancellation prompt.
+                    for (row, source) in self.rows[CAB_ROWS..].iter_mut().zip(mission) {
+                        row.push_str(source);
+                    }
+                    return Some(&self.rows);
+                }
+                return Some(&self.rows[..12]);
             }
             self.rows[1].push_str(if cs {
                 "W / S CIL   SHIFT ZRYCHLIT SVET   F PREVZIT"
@@ -384,7 +395,7 @@ impl State {
                 }
             }
         }
-        Some(&self.rows)
+        Some(&self.rows[..12])
     }
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
@@ -969,10 +980,26 @@ impl App {
                         .iter()
                         .map(String::capacity)
                         .sum::<usize>();
+            // Prepay the bounded UTF-8 mission card before allocating it. The
+            // retained rows reuse these buffers on every cab presentation.
+            let old_capacity = self.tram_service.rows[CAB_ROWS..].iter()
+                .map(String::capacity).sum::<usize>();
+            let growth = self.tram_service.rows[CAB_ROWS..].iter()
+                .map(|r| JOB_ROW_BYTES.saturating_sub(r.capacity())).sum::<usize>();
+            let cpu = self.tram_service.cpu.as_mut().context("tram actual cold CPU credit absent")?;
+            anyhow::ensure!(retained.checked_add(growth).is_some_and(|bytes| bytes <= cpu.bytes()), "tram job HUD exceeds actual cold CPU credit");
+            for row in &mut self.tram_service.rows[CAB_ROWS..] {
+                if row.capacity() < JOB_ROW_BYTES {
+                    row.try_reserve_exact(JOB_ROW_BYTES - row.len())?;
+                }
+            }
+            let retained = retained + self.tram_service.rows[CAB_ROWS..].iter()
+                .map(String::capacity).sum::<usize>()
+                - old_capacity;
             // GPU preparation and Source construction staging have finished.
             // Keep the SAME cache loan/identity and exact retained owners; a
             // second temporary reservation could block its own compaction.
-            self.tram_service.cpu.as_mut().context("tram actual cold CPU credit absent")?.shrink_to(retained)?;
+            cpu.shrink_to(retained)?;
             self.tram_service.cpu_compact = true;
         }
         Ok(())
