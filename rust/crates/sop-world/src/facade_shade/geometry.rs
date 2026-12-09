@@ -23,6 +23,7 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub alpha: f32,
 }
+#[cfg_attr(test, derive(Default))]
 pub struct Prepared {
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
@@ -60,80 +61,138 @@ impl Prepared {
     ) -> Result<Self> {
         limits.validate()?;
         let n = self.vertices.len();
-        let scratch = n
-            .checked_mul(44)
-            .and_then(|b| b.checked_add(self.indices.len() * 4 + STACK_ALLOWANCE))
+        let base = STACK_ALLOWANCE
+            .checked_add(external_bytes)
             .and_then(|b| b.checked_add(self.retained_bytes()))
-            .and_then(|b| b.checked_add(external_bytes))
             .ok_or(Error::Limit)?;
-        if scratch > limits.bytes || cancelled() {
-            return Err(if cancelled() {
-                Error::Cancelled
-            } else {
-                Error::Limit
+        let mut meter = Meter {
+            limits,
+            work: self.work,
+            bytes: base,
+            cancelled,
+        };
+        meter.tick(0)?;
+        if base > limits.bytes {
+            return Err(Error::ProjectionLimit {
+                stage: "compact input",
+                work: meter.work,
+                bytes: base,
+                face: n,
             });
         }
-        let mut entries = Vec::new();
-        entries
-            .try_reserve_exact(n)
-            .map_err(|_| Error::Allocation)?;
-        for (i, v) in self.vertices.iter().enumerate() {
-            entries.push((
+        let mut peak = base;
+        let result = (|| -> Result<()> {
+            // Fixed-capacity exact-word table; no HashMap growth or lossy key.
+            // Slots name original vertices, so the table can be released before
+            // allocating the compact output. First appearance sets unique order.
+            let capacity = n
+                .checked_mul(2)
+                .and_then(usize::checked_next_power_of_two)
+                .ok_or(Error::Limit)?
+                .max(1);
+            let mut slots = Vec::<u32>::new();
+            let mut remap = Vec::<u32>::new();
+            meter.reserve(&mut slots, capacity)?;
+            meter.reserve(&mut remap, n)?;
+            peak = peak.max(meter.bytes);
+            meter.tick((capacity + n) as u64)?;
+            slots.resize(capacity, 0);
+            remap.resize(n, 0);
+            let key = |v: &Vertex| {
                 [
                     v.position[0].to_bits(),
                     v.position[1].to_bits(),
                     v.position[2].to_bits(),
                     v.alpha.to_bits(),
-                ],
-                i,
-            ));
-        }
-        let comparisons = std::cell::Cell::new(0_u64);
-        entries.sort_unstable_by(|a, b| {
-            comparisons.set(comparisons.get() + 1);
-            a.0.cmp(&b.0)
-        });
-        let work = comparisons
-            .get()
-            .checked_add(n as u64 * 5 + self.indices.len() as u64)
-            .ok_or(Error::Limit)?;
-        self.work = self.work.checked_add(work).ok_or(Error::Limit)?;
-        if self.work > limits.work || cancelled() {
-            return Err(if cancelled() {
-                Error::Cancelled
-            } else {
-                Error::Limit
-            });
-        }
-        let unique = entries.windows(2).filter(|p| p[0].0 != p[1].0).count()
-            + usize::from(!entries.is_empty());
-        let mut vertices = Vec::new();
-        vertices
-            .try_reserve_exact(unique)
-            .map_err(|_| Error::Allocation)?;
-        let mut remap = Vec::new();
-        remap.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
-        remap.resize(n, 0_u32);
-        let mut previous = None;
-        let mut id = 0;
-        for (key, original) in entries {
-            if previous != Some(key) {
-                id = vertices.len().try_into().map_err(|_| Error::Limit)?;
-                vertices.push(self.vertices[original]);
-                previous = Some(key);
+                ]
+            };
+            let mut unique = 0usize;
+            for (i, v) in self.vertices.iter().enumerate() {
+                meter.tick(9)?;
+                let k = key(v);
+                let hash = k.into_iter().fold(0xcbf29ce484222325u64, |h, v| {
+                    (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
+                });
+                let mut at = hash as usize & (capacity - 1);
+                loop {
+                    meter.tick(1)?;
+                    let old = slots[at];
+                    if old == 0 {
+                        slots[at] = u32::try_from(i + 1).map_err(|_| Error::Limit)?;
+                        remap[i] = u32::try_from(unique).map_err(|_| Error::Limit)?;
+                        unique += 1;
+                        break;
+                    }
+                    meter.tick(4)?;
+                    let old = (old - 1) as usize;
+                    if key(&self.vertices[old]) == k {
+                        remap[i] = remap[old];
+                        break;
+                    }
+                    at = (at + 1) & (capacity - 1);
+                }
             }
-            remap[original] = id;
-        }
-        let mut indices = Vec::new();
-        indices
-            .try_reserve_exact(self.indices.len())
-            .map_err(|_| Error::Allocation)?;
-        for &i in &self.indices {
-            indices.push(*remap.get(i as usize).ok_or(Error::Invalid)?);
-        }
-        self.vertices = vertices;
-        self.indices = indices;
-        self.preparation_bytes = self.preparation_bytes.max(scratch);
+            let bytes = slots.capacity() * 4;
+            drop(slots);
+            meter.bytes -= bytes;
+            let mut vertices = Vec::new();
+            meter.reserve(&mut vertices, unique)?;
+            peak = peak.max(meter.bytes);
+            for (i, &id) in remap.iter().enumerate() {
+                meter.tick(1)?;
+                if id as usize == vertices.len() {
+                    vertices.push(self.vertices[i]);
+                }
+            }
+            if vertices.len() != unique {
+                return Err(Error::Invalid);
+            }
+            // Validate the entire original index domain before modifying any
+            // index. Failure/cancellation still publishes no partial result.
+            for &i in &self.indices {
+                meter.tick(1)?;
+                if i as usize >= remap.len() {
+                    return Err(Error::Invalid);
+                }
+            }
+            for i in &mut self.indices {
+                meter.tick(1)?;
+                *i = remap[*i as usize];
+            }
+            let old_vertices = self.vertices.capacity() * size_of::<Vertex>();
+            self.vertices = vertices;
+            meter.bytes -= old_vertices;
+            let bytes = remap.capacity() * 4;
+            drop(remap);
+            meter.bytes -= bytes;
+            // Keep the original retained index invoice compact as well. Fund
+            // possible old/new shrink overlap before the allocator sees it.
+            let trim = self.indices.len().checked_mul(4).ok_or(Error::Limit)?;
+            let overlap = meter.bytes.checked_add(trim).ok_or(Error::Limit)?;
+            if overlap > limits.bytes {
+                return Err(Error::Limit);
+            }
+            peak = peak.max(overlap);
+            meter.tick(self.indices.len() as u64)?;
+            self.indices = std::mem::take(&mut self.indices)
+                .into_boxed_slice()
+                .into_vec();
+            Ok(())
+        })();
+        result.map_err(|e| {
+            if e == Error::Limit {
+                Error::ProjectionLimit {
+                    stage: "projection compact",
+                    work: meter.work,
+                    bytes: meter.bytes,
+                    face: n,
+                }
+            } else {
+                e
+            }
+        })?;
+        self.work = meter.work;
+        self.preparation_bytes = self.preparation_bytes.max(peak);
         Ok(self)
     }
     pub fn vertices(&self) -> &[Vertex] {
@@ -200,6 +259,63 @@ fn ulp(v: f32) -> f64 {
 fn cross(a: [f64; 2], b: [f64; 2]) -> f64 {
     a[0] * b[1] - a[1] * b[0]
 }
+#[cfg(test)]
+fn diagnose(index: &GroundIndex<'_>, source: [[f64; 4]; 3], current: &[Cell], error: Error) {
+    let Error::Uncovered { point, .. } = error else {
+        return;
+    };
+    if std::env::var_os("SOP_TRAM_PROOF_DIAG").is_none() {
+        return;
+    }
+    eprintln!("PROOF_FAIL {error:?} source={source:?}");
+    for c in current.iter().filter(|c| c.winner.is_none()) {
+        eprintln!("PROOF_CELL {:?}", &c.points[..c.len]);
+    }
+    let mut out = Vec::with_capacity(32);
+    let mut after = None;
+    loop {
+        let (_, more) = index
+            .query_page(source, after, &mut out, &|| false)
+            .unwrap();
+        for t in &out {
+            let signs = (0..3)
+                .map(|k| {
+                    let a = t.points[k];
+                    let b = t.points[(k + 1) % 3];
+                    cross(
+                        [b[0] - a[0], b[2] - a[2]],
+                        [point[0] - a[0], point[1] - a[2]],
+                    )
+                })
+                .collect::<Vec<_>>();
+            let inside = signs.iter().all(|v| *v >= 0.) || signs.iter().all(|v| *v <= 0.);
+            let d = if inside {
+                0.
+            } else {
+                (0..3)
+                    .map(|k| {
+                        sop_core::network::seg_dist(
+                            point[0],
+                            point[1],
+                            [t.points[k][0], t.points[k][2]],
+                            [t.points[(k + 1) % 3][0], t.points[(k + 1) % 3][2]],
+                        )
+                    })
+                    .fold(f64::INFINITY, f64::min)
+            };
+            if d < 0.005 {
+                eprintln!(
+                    "PROOF_NEAR distance={d:?} receiver={t:?} original={:?}",
+                    index.source(t)
+                );
+            }
+        }
+        after = out.last().map(|t| t.order);
+        if !more {
+            break;
+        }
+    }
+}
 fn plane(t: &GroundTriangle, p: [f64; 3]) -> f64 {
     let [a, b, c] = t.points;
     let u = [b[0] - a[0], b[2] - a[2]];
@@ -264,6 +380,7 @@ fn cells_with_source(
     resolve_crossings: bool,
     close_quantization: bool,
     source_proof: &SourceProof<'_>,
+    step_index: Option<&GroundIndex<'_>>,
     meter: &mut Meter<'_>,
 ) -> Result<Slivers> {
     current.clear();
@@ -287,14 +404,32 @@ fn cells_with_source(
             meter,
         )?;
     }
-    let seams = source_seam::repair(current, candidates, source_proof, meter)?;
-    let mut result = finish_cells(
+    let mut seams = source_seam::repair(current, candidates, source_proof, meter)?;
+    let finished = finish_cells(
         current,
         input_ulp,
         close_quantization,
         crossings,
         first.area().abs(),
-    )?;
+    );
+    // Keep the accepted default path unchanged. Only a genuinely unsupported
+    // final footprint asks for the additional authored curb certificate.
+    let mut result = match (finished, step_index) {
+        (Err(Error::Uncovered { .. }), Some(index)) => {
+            charge_refinish(current, meter)?;
+            let steps = source_seam::repair_steps(current, candidates, index, meter)?;
+            seams.0 += steps.0;
+            seams.1 += steps.1;
+            finish_cells(
+                current,
+                input_ulp,
+                close_quantization,
+                crossings,
+                first.area().abs(),
+            )?
+        }
+        (other, _) => other?,
+    };
     result.seam_cells = seams.0;
     result.seam_area = seams.1;
     Ok(result)
@@ -320,6 +455,7 @@ fn cells(
         resolve_crossings,
         close_quantization,
         &|_| Ok(None),
+        None,
         meter,
     )
 }
@@ -539,6 +675,14 @@ fn finish_cells(
     current.retain(|c| c.winner.is_some());
     Ok(skipped)
 }
+fn charge_refinish(current: &[Cell], meter: &mut Meter<'_>) -> Result<()> {
+    // Reserve the repeated bounded validation traversal on the error-only
+    // certificate path, including every point of the complete partition.
+    for cell in current {
+        meter.tick(1 + cell.len as u64 * 8)?;
+    }
+    Ok(())
+}
 
 #[derive(Default, Debug, PartialEq)]
 struct Slivers {
@@ -716,8 +860,13 @@ fn project_piece(
         resolve_crossings,
         combined_quantization,
         &|t| index.source(t),
+        Some(index),
         meter,
-    )?;
+    )
+    .inspect_err(|_e| {
+        #[cfg(test)]
+        diagnose(index, t, current, *_e);
+    })?;
     stats.skipped.crossings += skipped.crossings;
     stats.skipped.seam_cells += skipped.seam_cells;
     stats.skipped.seam_area += skipped.seam_area;
@@ -833,14 +982,34 @@ fn project_streamed(
     if stats.subfaces > 32768 {
         return Err(capacity_limit("projected subfaces"));
     }
-    let seams = source_seam::repair(current, winners, &|t| index.source(t), meter)?;
-    let skipped = finish_cells(
+    let mut seams = source_seam::repair(current, winners, &|t| index.source(t), meter)?;
+    let finished = finish_cells(
         current,
         input_ulp,
         close_quantization,
         crossings,
         first.area().abs(),
-    )?;
+    );
+    let skipped = match finished {
+        Err(Error::Uncovered { .. }) => {
+            charge_refinish(current, meter)?;
+            let steps = source_seam::repair_steps(current, winners, index, meter)?;
+            seams.0 += steps.0;
+            seams.1 += steps.1;
+            finish_cells(
+                current,
+                input_ulp,
+                close_quantization,
+                crossings,
+                first.area().abs(),
+            )
+        }
+        other => other,
+    }
+    .inspect_err(|_e| {
+        #[cfg(test)]
+        diagnose(index, source, current, *_e);
+    })?;
     stats.skipped.seam_cells += seams.0;
     stats.skipped.seam_area += seams.1;
     stats.streamed_faces += 1;
@@ -1107,6 +1276,136 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn compact_fixture(vertices: Vec<Vertex>, indices: Vec<u32>) -> Prepared {
+        Prepared {
+            vertices,
+            indices,
+            bounds: Some([[42.; 3]; 2]),
+            work: 37,
+            ..Prepared::default()
+        }
+    }
+    fn expanded_words(p: &Prepared) -> Vec<[u32; 4]> {
+        p.indices
+            .iter()
+            .map(|&i| {
+                let v = p.vertices[i as usize];
+                [
+                    v.position[0].to_bits(),
+                    v.position[1].to_bits(),
+                    v.position[2].to_bits(),
+                    v.alpha.to_bits(),
+                ]
+            })
+            .collect()
+    }
+    #[test]
+    fn exact_compaction_preserves_signed_zero_alpha_order_and_repeated_remaps() {
+        let a = Vertex {
+            position: [0., 1., -0.],
+            alpha: 0.,
+        };
+        let b = Vertex {
+            position: [-0., 1., 0.],
+            alpha: 0.,
+        };
+        let c = Vertex { alpha: -0., ..a };
+        let d = Vertex { alpha: 1., ..a };
+        let p = compact_fixture(vec![a, b, a, c, d], vec![2, 1, 0, 3, 4, 0]);
+        let before = expanded_words(&p);
+        let bounds = p.bounds;
+        let p = p.compact(Limits::default(), 0, &|| false).unwrap();
+        assert_eq!(p.vertices.len(), 4);
+        assert_eq!(expanded_words(&p), before);
+        assert_eq!(p.bounds, bounds);
+        let p = p.compact(Limits::default(), 0, &|| false).unwrap();
+        assert_eq!(expanded_words(&p), before);
+    }
+    #[test]
+    fn exact_compaction_counts_collisions_validates_indices_and_cancels_bounded_work() {
+        let fixture = || {
+            compact_fixture(
+                (0..64)
+                    .map(|i| Vertex {
+                        position: [1., 2., 3.],
+                        alpha: f32::from_bits(0x3f000000 + i * 128),
+                    })
+                    .collect(),
+                (0..63).collect(),
+            )
+        };
+        // All64 keys deliberately have the same low7 FNV bits at capacity128.
+        let buckets = fixture()
+            .vertices
+            .iter()
+            .map(|v| {
+                [
+                    v.position[0].to_bits(),
+                    v.position[1].to_bits(),
+                    v.position[2].to_bits(),
+                    v.alpha.to_bits(),
+                ]
+                .into_iter()
+                .fold(0xcbf29ce484222325u64, |h, v| {
+                    (h ^ u64::from(v)).wrapping_mul(0x100000001b3)
+                }) & 127
+            })
+            .collect::<Vec<_>>();
+        assert!(buckets.iter().all(|b| *b == buckets[0]));
+        let p = fixture();
+        let before = expanded_words(&p);
+        let p = p.compact(Limits::default(), 0, &|| false).unwrap();
+        assert_eq!(expanded_words(&p), before);
+        assert_eq!(p.vertices.len(), 64);
+        assert!(p.work > 10_000);
+        let mut bad = fixture();
+        bad.indices[2] = 64;
+        assert!(matches!(
+            bad.compact(Limits::default(), 0, &|| false),
+            Err(Error::Invalid)
+        ));
+        let count = std::cell::Cell::new(0);
+        let cancelled = || {
+            let next = count.get() + 1;
+            count.set(next);
+            next >= 50
+        };
+        assert!(matches!(
+            fixture().compact(Limits::default(), 0, &cancelled),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(count.get(), 50);
+        assert!(matches!(
+            fixture().compact(
+                Limits {
+                    work: 75,
+                    ..Limits::default()
+                },
+                0,
+                &|| false
+            ),
+            Err(Error::ProjectionLimit {
+                stage: "projection compact",
+                ..
+            })
+        ));
+        let cap = STACK_ALLOWANCE + fixture().retained_bytes();
+        assert!(matches!(
+            fixture().compact(
+                Limits {
+                    bytes: cap,
+                    ..Limits::default()
+                },
+                0,
+                &|| false
+            ),
+            Err(Error::ProjectionLimit { .. })
+        ));
+        assert!(matches!(
+            fixture().compact(Limits::default(), 0, &|| true),
+            Err(Error::Cancelled)
+        ));
+    }
     fn tri(h: f64) -> GroundTriangle {
         GroundTriangle {
             source_code: 0,
@@ -1155,6 +1454,7 @@ mod tests {
             true,
             false,
             &|_| Ok(None),
+            None,
             &mut meter,
         )
         .unwrap();
@@ -1181,6 +1481,7 @@ mod tests {
                 true,
                 false,
                 &|_| Ok(None),
+                None,
                 &mut meter
             ),
             Err(Error::Uncovered { .. })
@@ -1196,6 +1497,7 @@ mod tests {
             true,
             false,
             &|_| Ok(None),
+            None,
             &mut meter,
         )
         .unwrap();

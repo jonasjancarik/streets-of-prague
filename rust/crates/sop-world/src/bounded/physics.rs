@@ -574,16 +574,19 @@ impl World {
         }
         ensure!(ordered.len() <= 4096, "R1 ground polygon count");
         let coordinates=!matches!(picture,GroundPicture::None{..});
-        let _=picture.remaining(if coordinates{kerb_render::BYTES}else{0})?;
+        let _=picture.remaining(if coordinates{kerb_render::BYTES+if witness_enabled{4096*4}else{0}}else{0})?;
         let mut top_coordinates=Vec::new();
+        let mut top_features=Vec::new();
+        if coordinates&&witness_enabled{top_features.try_reserve_exact(4096)?;ensure!(top_features.capacity()<=4096,"kerb original feature capacity");}
         if coordinates{top_coordinates.try_reserve_exact(4096)?;ensure!(top_coordinates.capacity()<=4096,"kerb original coordinate capacity");}
         let mut tops = Vec::new();
-        k.top_with_coordinates(|t,uv| {
+        k.top_with_feature(coordinates&&witness_enabled,|t,uv,feature| {
             if tops.len() >= 4096 {
                 return Err(kerbs::Error::Limit);
             }
             push(&mut tops, t.map(|p| [p[0], p[1], 0.])).map_err(|_| kerbs::Error::Limit)?;
             if coordinates{top_coordinates.push(uv);}
+            if coordinates&&witness_enabled{top_features.push(feature);}
             Ok(())
         })?;
         // Both independently admitted contributor streams have4096 entries.
@@ -617,8 +620,9 @@ impl World {
         let terrain_prepare_work=terrain_mask.work();
         // Real source input-growth bound + one existing8MiB mask, paid beside
         // current output meshes before any optional refinement allocation.
-        let fixed=crate::streaming::checked_bytes([cached_bounds.as_ref().map_or(0,|b|b.retained_bytes()),(if quality{3}else{2})*TRIANGLES*72,if quality{self.tiles[0].metadata.magistrala.len()*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},if coordinates{kerb_render::BYTES}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
+        let fixed=crate::streaming::checked_bytes([top_features.capacity()*std::mem::size_of::<u32>(),cached_bounds.as_ref().map_or(0,|b|b.retained_bytes()),(if quality{3}else{2})*TRIANGLES*72,if quality{self.tiles[0].metadata.magistrala.len()*32+std::mem::size_of::<Vec<[f64;4]>>()}else{0},if coordinates{kerb_render::BYTES}else{0},8*1024*1024,tops.capacity()*72,upper.capacity()*72,ordered.capacity()*std::mem::size_of::<(&str,&Polygon)>()])?;
         let mut witness=crate::physics_source::render_ground::Builder::new(work_limit,if self.tin.is_some(){Provenance::TerrainTin}else{Provenance::TerrainLattice},witness_enabled);
+        if coordinates&&witness_enabled{witness.feature_input_work((3*k.lines.len()+k.lines.iter().map(|l|l.points.len().saturating_sub(1)).sum::<usize>()) as u64,cancel)?;}
         let mut render_work=0u64;
         let terrain_picture=picture.remaining(fixed)?;
         let mut input = Vec::new();
@@ -767,17 +771,19 @@ impl World {
         stair_mask.clip_source_with_origin(&input, cancel, |ordinal,t| {
             if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)?;}
             if quality{push(&mut seeds,t)?;kerb_render::origin_push(&mut seed_origins,usize::from(origins[ordinal]))?;}
-            else{kerb_picture.render_witness(&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),0,cancel)?;
+            else{witness.set_feature(if witness_enabled&&coordinates{top_features[usize::from(origins[ordinal])]}else{0});kerb_picture.render_witness(&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),0,cancel)?;
                 if coordinates{let origin=usize::from(origins[ordinal]);let uv=t.map(|p|kerb_render::along(tops[origin],top_coordinates[origin],p));
                     for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){v.uv=[u? as f32,0.];}
                     render_work=render_work.checked_add(3*32).context("kerb along work")?;}}
             Ok(())
         })?;
         work += scans + stair_mask.work();drop(stair_mask);drop(input);
+        witness.set_feature(0); // Discrete quality lineage is not inferred from refined geometry.
         kerb_picture.capped(kerb_phase.bytes().checked_sub(witness.bytes()).context("kerb witness kernel phase")?).finish_with_extra(self,&seeds,&mut grade_cache,&|ordinal,p|{let origin=usize::from(seed_origins[ordinal]);kerb_render::along(tops[origin],top_coordinates[origin],p)},cancel,&mut render_work,&mut|t,uv,held|{kerb_picture.render_witness(&mut out.kerb,t,granite,true,Kind::Kerb,&mut witness,kerb_phase.bytes(),held,cancel)?;for(v,u)in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()){ensure!((u as f32).is_finite(),"kerb final Source coordinate");v.uv=[u as f32,0.];}Ok(())})?;drop(seeds);drop(seed_origins);
         ensure!(work <= work_limit, "R1 aggregate ground work");
         // Authored two-sided vertical faces are retained, not welded or moved.
-        k.faces_with_coordinates(
+        k.faces_with_feature(
+            coordinates&&witness_enabled,
             |x, y| {
                 if cancelled() {
                     Err(kerbs::Error::Cancelled)
@@ -785,9 +791,10 @@ impl World {
                     Ok(self.capture_base_on(x, y, None))
                 }
             },
-            |t, n,uv| {
+            |t, n,uv,feature| {
                 if let Some(c)=c.as_deref_mut(){c.triangle(Kind::Kerb, Provenance::Kerb, 0, Role::Solid, t)
                     .map_err(|_| kerbs::Error::Limit)?;}
+                witness.set_feature(feature);
                 kerb_picture.render_witness(&mut out.kerb,t,granite,false,Kind::Kerb,&mut witness,kerb_phase.bytes(),0,cancel).map_err(|_|kerbs::Error::Limit)?;
                 if coordinates{for (v,u) in out.kerb.vertices.iter_mut().rev().take(3).zip(uv.into_iter().rev()) {
                     if !(u as f32).is_finite(){return Err(kerbs::Error::Invalid);}

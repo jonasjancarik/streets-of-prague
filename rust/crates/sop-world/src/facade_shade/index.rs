@@ -2,6 +2,8 @@ use super::{Error, Limits, Meter, Result};
 use crate::{bounded::World, chunks::Chunk, streaming::Ticket, tile_job::PreparedTile};
 use std::sync::Arc;
 mod source_bounds;
+type KerbPairVisit<'a> =
+    dyn FnMut([[f64; 3]; 3], [[f64; 3]; 3], &mut Meter<'_>) -> Result<bool> + 'a;
 /// Strong immutable owners for an admitted worker. Reserve pin_bytes before
 /// moving these owners off-thread; a published result uses weak proof instead.
 pub struct Ground {
@@ -102,7 +104,11 @@ impl Tri {
     fn owner(&self) -> usize {
         (self.owner_source >> 28) as usize
     }
+    fn chunk(&self) -> usize {
+        (self.chunk & !WALL) as usize
+    }
 }
+const WALL: u32 = 1 << 31;
 const SOURCE_MASK: u32 = 0x0fff_ffff;
 const TRIANGLE_BITS: u32 = 21;
 const TRIANGLE_MASK: u32 = (1 << TRIANGLE_BITS) - 1;
@@ -120,6 +126,13 @@ fn reject_ambiguous(t: &mut Tri) {
     if t.owner_source & SOURCE_MASK == SOURCE_MASK {
         t.owner_source &= !SOURCE_MASK;
     }
+}
+fn same_wall_source(a: [[f64; 3]; 3], b: [[f64; 3]; 3], fa: Option<u32>, fb: Option<u32>) -> bool {
+    let mut a = a.map(|p| p.map(f64::to_bits));
+    let mut b = b.map(|p| p.map(f64::to_bits));
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b && fa.is_some_and(|id| id != 0) && fa == fb
 }
 #[derive(Clone, Copy)]
 struct Node {
@@ -172,6 +185,7 @@ fn captured_points(owners: &[Ground], owner: usize, tag: u32) -> Result<[[f64; 3
 pub struct GroundIndex<'a> {
     owners: &'a [Ground],
     triangles: Vec<Tri>,
+    walls: Vec<Tri>,
     nodes: Vec<Node>,
     work: u64,
     bytes: usize,
@@ -240,6 +254,7 @@ impl<'a> GroundIndex<'a> {
             included.resize(bytes, 0);
         }
         let mut count = 0usize;
+        let mut wall_count = 0usize;
         let mut ordinal = 0usize;
         for (oi, o) in owners.iter().enumerate() {
             if !Arc::ptr_eq(&owners[0].world.index, &o.world.index)
@@ -258,7 +273,10 @@ impl<'a> GroundIndex<'a> {
                     if p.iter().flatten().any(|v| !v.is_finite()) {
                         return Err(Error::Invalid);
                     }
-                    let selected = nonvertical(p)
+                    let wall = o.render_proof
+                        && c.role == crate::render_roles::Role::GroundKerb
+                        && !nonvertical(p);
+                    let selected = (nonvertical(p) || wall)
                         && source_bounds.is_none_or(|b| overlaps(bounds(p), b))
                         && match &profile {
                             Some(profile) => profile.overlaps(bounds(p), &mut meter)?,
@@ -266,6 +284,7 @@ impl<'a> GroundIndex<'a> {
                         };
                     if selected {
                         count = count.checked_add(1).ok_or(Error::Limit)?;
+                        wall_count += usize::from(wall);
                         if profile.is_some() {
                             included[ordinal / 8] |= 1 << (ordinal % 8);
                         }
@@ -292,20 +311,29 @@ impl<'a> GroundIndex<'a> {
                         continue;
                     }
                     let p = t.map(|i| c.vertices[i as usize].position);
+                    let wall = o.render_proof
+                        && c.role == crate::render_roles::Role::GroundKerb
+                        && !nonvertical(p);
                     if selected.is_none()
-                        && (!nonvertical(p)
+                        && ((!nonvertical(p) && !wall)
                             || source_bounds.is_some_and(|b| !overlaps(bounds(p), b)))
                     {
                         continue;
                     }
                     triangles.push(Tri {
                         owner_source: u32::try_from(oi).map_err(|_| Error::Limit)? << 28,
-                        chunk: ci.try_into().map_err(|_| Error::Limit)?,
+                        chunk: u32::try_from(ci)
+                            .ok()
+                            .filter(|v| *v < WALL)
+                            .ok_or(Error::Limit)?
+                            | if wall { WALL } else { 0 },
                         first: ti.try_into().map_err(|_| Error::Limit)?,
                         order,
                         bounds: bounds(p),
                     });
-                    order = order.checked_add(1).ok_or(Error::Limit)?;
+                    if !wall {
+                        order = order.checked_add(1).ok_or(Error::Limit)?;
+                    }
                 }
             }
         }
@@ -327,7 +355,7 @@ impl<'a> GroundIndex<'a> {
             meter.tick(capacity as u64)?;
             slots.resize(capacity, 0);
             let points = |t: &Tri| -> Result<[[f32; 3]; 3]> {
-                let c = &owners[t.owner()].chunks[t.chunk as usize];
+                let c = &owners[t.owner()].chunks[t.chunk()];
                 c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
                     .try_into()
                     .map(|ids: [u32; 3]| ids.map(|i| c.vertices[i as usize].position))
@@ -370,9 +398,7 @@ impl<'a> GroundIndex<'a> {
                             }
                             let source =
                                 captured_points(owners, oi, tag)?.map(|p| p.map(|v| v as f32));
-                            if !nonvertical(source)
-                                || source_bounds.is_some_and(|b| !overlaps(bounds(source), b))
-                            {
+                            if source_bounds.is_some_and(|b| !overlaps(bounds(source), b)) {
                                 continue;
                             }
                             meter.tick(9)?;
@@ -384,7 +410,32 @@ impl<'a> GroundIndex<'a> {
                                 // Hash collisions never establish proof. Every
                                 // owner and all nine XYZ words must match.
                                 if t.owner() == oi && key(points(t)?) == exact {
-                                    admit_source(t, tag);
+                                    let old = t.owner_source & SOURCE_MASK;
+                                    // Two-sided authored walls repeat the SAME
+                                    // original XYZ face. Distinct pre-cast
+                                    // geometry or feature identity stays ambiguous.
+                                    let duplicate = t.chunk & WALL != 0
+                                        && l.kind() == crate::physics_source::Kind::Kerb
+                                        && l.provenance()
+                                            == crate::physics_source::Provenance::Kerb
+                                        && old != 0
+                                        && old != SOURCE_MASK
+                                        && old != tag
+                                        && {
+                                            meter.tick(30)?;
+                                            let a = captured_points(owners, oi, old)?;
+                                            let b = captured_points(owners, oi, tag)?;
+                                            let feature = |tag: u32| {
+                                                o.world.render_ground_feature(
+                                                    (tag >> TRIANGLE_BITS) as usize,
+                                                    ((tag & TRIANGLE_MASK) - 1) as usize,
+                                                )
+                                            };
+                                            same_wall_source(a, b, feature(old), feature(tag))
+                                        };
+                                    if !duplicate {
+                                        admit_source(t, tag);
+                                    }
                                 }
                                 at = (at + 1) & (capacity - 1);
                             }
@@ -419,6 +470,18 @@ impl<'a> GroundIndex<'a> {
         drop(profile);
         drop(included);
         meter.bytes = meter.bytes.checked_sub(scratch).ok_or(Error::Invalid)?;
+        let mut walls = Vec::new();
+        meter.reserve(&mut walls, wall_count)?;
+        meter.tick(triangles.len() as u64)?;
+        triangles.retain(|t| {
+            if t.chunk & WALL != 0 {
+                walls.push(*t);
+                false
+            } else {
+                true
+            }
+        });
+        count = triangles.len();
         let node_cap = Self::node_capacity(count, &mut meter)?;
         let mut nodes = Vec::new();
         meter.reserve(&mut nodes, node_cap)?;
@@ -440,6 +503,7 @@ impl<'a> GroundIndex<'a> {
         Ok(Self {
             owners,
             triangles,
+            walls,
             nodes,
             work: meter.work,
             bytes: meter.bytes,
@@ -576,6 +640,90 @@ impl<'a> GroundIndex<'a> {
                 .ok_or(Error::Invalid)?;
         }
         Ok(Some(mapped))
+    }
+    /// Only actual World render witnesses carry authored curb topology. The
+    /// token is private producer data and is scoped to the pinned World, never
+    /// an ID shared between owners or inferred from final-f32 geometry.
+    pub(crate) fn curb_feature(&self, t: &GroundTriangle) -> Option<(usize, u32)> {
+        use crate::physics_source::{Kind, Provenance};
+        let owner = (t.source_code >> 28) as usize;
+        let tag = t.source_code & SOURCE_MASK;
+        if tag == 0 {
+            return None;
+        }
+        let o = self.owners.get(owner).filter(|o| o.render_proof)?;
+        let li = (tag >> TRIANGLE_BITS) as usize;
+        let l = o.world.render_ground_layers()?.get(li)?;
+        if l.kind() != Kind::Kerb || l.provenance() != Provenance::Kerb || l.level() != 0 {
+            return None;
+        }
+        Some((
+            owner,
+            o.world
+                .render_ground_feature(li, ((tag & TRIANGLE_MASK) - 1) as usize)?,
+        ))
+    }
+    pub(crate) fn curb_road(&self, owner: usize, t: &GroundTriangle) -> bool {
+        use crate::physics_source::{Kind, Provenance};
+        let tag = t.source_code & SOURCE_MASK;
+        tag != 0
+            && (t.source_code >> 28) as usize == owner
+            && self
+                .owners
+                .get(owner)
+                .filter(|o| o.render_proof)
+                .and_then(|o| o.world.render_ground_layers())
+                .and_then(|l| l.get((tag >> TRIANGLE_BITS) as usize))
+                .is_some_and(|l| {
+                    l.kind() == Kind::Road
+                        && l.provenance() == Provenance::RoadDrape
+                        && l.level() == 0
+                })
+    }
+    pub(crate) fn kerb_pair(
+        &self,
+        top: &GroundTriangle,
+        road: &GroundTriangle,
+        meter: &mut Meter<'_>,
+        visit: &mut KerbPairVisit<'_>,
+    ) -> Result<bool> {
+        let Some((owner, id)) = self.curb_feature(top) else {
+            return Ok(false);
+        };
+        if !self.curb_road(owner, road) {
+            return Ok(false);
+        }
+        let o = &self.owners[owner];
+        let feature = |code: u32| {
+            let tag = code & SOURCE_MASK;
+            (tag != 0)
+                .then(|| {
+                    o.world.render_ground_feature(
+                        (tag >> TRIANGLE_BITS) as usize,
+                        ((tag & TRIANGLE_MASK) - 1) as usize,
+                    )
+                })
+                .flatten()
+        };
+        for (i, a) in self.walls.iter().enumerate() {
+            meter.tick(1)?;
+            if a.owner() != owner || feature(a.owner_source) != Some(id) {
+                continue;
+            }
+            for b in &self.walls[i + 1..] {
+                meter.tick(1)?;
+                if b.owner() != owner || feature(b.owner_source) != Some(id) {
+                    continue;
+                }
+                meter.tick(18)?;
+                let a = captured_points(self.owners, owner, a.owner_source & SOURCE_MASK)?;
+                let b = captured_points(self.owners, owner, b.owner_source & SOURCE_MASK)?;
+                if visit(a, b, meter)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
     }
     /// A bounded query returns complete candidates in original owner/chunk/face
     /// order, never a nearest/truncated subset.
@@ -723,7 +871,7 @@ impl<'a> GroundIndex<'a> {
             if after.is_some_and(|order| t.order <= order) || !overlaps(t.bounds, b) {
                 continue;
             }
-            let c = &self.owners[t.owner()].chunks[t.chunk as usize];
+            let c = &self.owners[t.owner()].chunks[t.chunk()];
             let points = c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
@@ -779,7 +927,7 @@ impl<'a> GroundIndex<'a> {
             if !overlaps(t.bounds, b) {
                 continue;
             }
-            let c = &self.owners[t.owner()].chunks[t.chunk as usize];
+            let c = &self.owners[t.owner()].chunks[t.chunk()];
             let points = c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
@@ -804,6 +952,36 @@ impl<'a> GroundIndex<'a> {
 #[cfg(test)]
 mod source_proof_tests {
     use super::*;
+    #[test]
+    fn two_sided_wall_duplicate_requires_exact_original_words_and_nonzero_same_feature() {
+        let a = [
+            [4096.00005, 5., 4096.],
+            [4097., 5., 4096.],
+            [4097., 5.12, 4096.],
+        ];
+        let b = [a[0], a[2], a[1]];
+        assert!(same_wall_source(a, b, Some(7), Some(7)));
+        for (x, y) in [
+            (None, None),
+            (Some(0), Some(0)),
+            (Some(7), None),
+            (Some(7), Some(8)),
+        ] {
+            assert!(!same_wall_source(a, b, x, y));
+        }
+        let mut distinct = b;
+        distinct[0][0] += 1e-5;
+        assert_eq!(
+            key(a.map(|p| p.map(|v| v as f32))),
+            key(distinct.map(|p| p.map(|v| v as f32)))
+        );
+        assert!(!same_wall_source(a, distinct, Some(7), Some(7)));
+        let moved = b.map(|mut p| {
+            p[1] += 1.;
+            p
+        });
+        assert!(!same_wall_source(a, moved, Some(7), Some(7)));
+    }
     #[test]
     fn distinct_source_faces_with_identical_final_words_remain_unproven() {
         let a = [

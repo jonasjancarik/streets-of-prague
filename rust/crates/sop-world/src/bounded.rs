@@ -1820,6 +1820,8 @@ impl World {
     /// Actual render-producer f64 geometry, independent of physical capture and
     /// owned/pinned solely by this immutable World. Never cooking authority.
     pub fn render_ground_layers(&self)->Option<&[crate::physics_source::Layer]>{self.render_ground.as_ref().map(crate::physics_source::render_ground::Witness::layers)}
+    /// Authored render-only Kerb line identity, scoped to this immutable World.
+    pub(crate) fn render_ground_feature(&self,layer:usize,triangle:usize)->Option<u32>{self.render_ground.as_ref()?.feature(layer,triangle)}
     #[cfg(test)]
     pub(crate) fn render_ground_metadata_work(&self)->u64{self.render_ground.as_ref().map_or(0,crate::physics_source::render_ground::Witness::work)}
     pub fn retained_bytes(&self) -> Result<usize> {

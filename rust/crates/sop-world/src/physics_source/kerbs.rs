@@ -197,18 +197,30 @@ impl Prepared {
     /// Compatibility consumers discard only the render attribute, never faces.
     pub(crate) fn faces_with_coordinates(
         &self,
-        mut height: impl FnMut(f64, f64) -> Result<f64, Error>,
+        height: impl FnMut(f64, f64) -> Result<f64, Error>,
         mut emit: impl FnMut([[f64; 3]; 3], [f64; 3], [f64;3]) -> Result<(), Error>,
+    ) -> Result<usize, Error> {
+        self.faces_with_feature(false,height, |t,n,uv,_|emit(t,n,uv))
+    }
+    /// The nonzero identity is the original prepared line segment, not a rounded face
+    /// or geometric proximity. Top and wall callbacks share this namespace.
+    pub(crate) fn faces_with_feature(
+        &self,
+        features:bool,
+        mut height: impl FnMut(f64, f64) -> Result<f64, Error>,
+        mut emit: impl FnMut([[f64; 3]; 3], [f64; 3], [f64;3], u32) -> Result<(), Error>,
     ) -> Result<usize, Error> {
         let Some(raster) = &self.raster else {
             return Ok(0);
         };
         let mut faces = 0usize;
+        let mut feature=0u32;
         for line in &self.lines {
             let Some(first)=line.points.windows(2).next()else{continue;};
             let dx=first[1][0]-first[0][0];let dy=first[1][1]-first[0][1];
             let mut along=(first[0][0]*dx+first[0][1]*dy)/{let len=dx.hypot(dy);if len==0.{1.}else{len}};
             for pair in line.points.windows(2) {
+                if features{feature=feature.checked_add(1).ok_or(Error::Limit)?;}
                 let [a, b] = [pair[0], pair[1]];
                 let dx = b[0] - a[0];
                 let dy = b[1] - a[1];
@@ -268,7 +280,7 @@ impl Prepared {
                             } else {
                                 [0., 0., 1.]
                             };
-                            emit(indices.map(|i| vertices[i]), normal,indices.map(|i|coordinates[i]))?;
+                            emit(indices.map(|i| vertices[i]), normal,indices.map(|i|coordinates[i]),feature)?;
                             faces += 1;
                         }
                     }
@@ -288,12 +300,16 @@ impl Prepared {
         &self,
         mut emit:impl FnMut([[f64;2];3],[f64;3])->Result<(),Error>,
     )->Result<usize,Error>{
+        self.top_with_feature(false,|t,uv,_|emit(t,uv))
+    }
+    pub(crate) fn top_with_feature(
+        &self,
+        features:bool,
+        mut emit:impl FnMut([[f64;2];3],[f64;3],u32)->Result<(),Error>,
+    )->Result<usize,Error>{
         let mut faces = 0;
-        for line in self
-            .lines
-            .iter()
-            .filter(|l| l.right)
-            .chain(self.lines.iter().filter(|l| !l.right))
+        let lines=||self.lines.iter().scan(0usize,|base,line|{let old=*base;if features{*base+=line.points.len().saturating_sub(1);}Some((old,line))});
+        for (base,line) in lines().filter(|(_,l)|l.right).chain(lines().filter(|(_,l)|!l.right))
         {
             let (from, to) = if line.right { (0., 0.3) } else { (-0.3, 0.) };
             let inside = sop_core::network::offset_line(&line.points, from);
@@ -306,8 +322,9 @@ impl Prepared {
                 if faces + 2 > MAX_FACES {
                     return Err(Error::Limit);
                 }
-                emit([inside[i - 1], outside[i - 1], inside[i]],[along,along,next])?;
-                emit([outside[i - 1], outside[i], inside[i]],[along,next,next])?;
+                let feature=if features{u32::try_from(base+i).map_err(|_|Error::Limit)?}else{0};
+                emit([inside[i - 1], outside[i - 1], inside[i]],[along,along,next],feature)?;
+                emit([outside[i - 1], outside[i], inside[i]],[along,next,next],feature)?;
                 faces += 2;along=next;
             }
         }
@@ -330,8 +347,8 @@ mod tests {
     use super::*;
     #[test]
     fn actual_2_1_kerb_inputs_and_missing_height_are_explicit() {
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now");
+        let root = std::env::var_os("SOP_ACTUAL_UJEZD").map(std::path::PathBuf::from).unwrap_or_else(||
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
         let index =
             crate::MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap();
         let tile = TileMetadata::decode(
@@ -366,6 +383,14 @@ mod tests {
         prepared.top_with_coordinates(|t,uv|{assert!(uv.iter().all(|u|u.is_finite()));attributed.push(t);Ok(())}).unwrap();assert_eq!(original,attributed);
         let mut original=Vec::new();prepared.faces_with_normal(|_,_|Ok(1.),|t,n|{original.push((t,n));Ok(())}).unwrap();let mut attributed=Vec::new();
         prepared.faces_with_coordinates(|_,_|Ok(1.),|t,n,uv|{assert!(uv.iter().all(|u|u.is_finite()));attributed.push((t,n));Ok(())}).unwrap();assert_eq!(original,attributed);
+        let segments=prepared.lines.iter().map(|l|l.points.len()-1).sum::<usize>();
+        let mut featured=Vec::new();let mut top_features=std::collections::BTreeSet::new();
+        prepared.top_with_feature(true,|t,_,feature|{assert!(feature>0&&feature as usize<=segments);top_features.insert(feature);featured.push(t);Ok(())}).unwrap();
+        let mut plain=Vec::new();prepared.top(|t|{plain.push(t);Ok(())}).unwrap();assert_eq!(featured,plain);
+        let mut featured=Vec::new();
+        prepared.faces_with_feature(true,|_,_|Ok(1.),|t,n,_,feature|{assert!(top_features.contains(&feature));featured.push((t,n));Ok(())}).unwrap();assert_eq!(featured,original);
+        prepared.top_with_feature(false,|_,_,feature|{assert_eq!(feature,0);Ok(())}).unwrap();
+        prepared.faces_with_feature(false,|_,_|Ok(1.),|_,_,_,feature|{assert_eq!(feature,0);Ok(())}).unwrap();
         // The actual first top triangle uses Source's seeded cumulative distance.
         let line=prepared.lines.iter().find(|l|l.right).or_else(||prepared.lines.first()).unwrap();let a=line.points[0];let b=line.points[1];let d=[b[0]-a[0],b[1]-a[1]];let length=d[0].hypot(d[1]);let start=(a[0]*d[0]+a[1]*d[1])/if length==0.{1.}else{length};
         let mut first=None;prepared.top_with_coordinates(|_,uv|{if first.is_none(){first=Some(uv);}Ok(())}).unwrap();assert_eq!(first.unwrap().map(f64::to_bits),[start,start,start+length].map(f64::to_bits));

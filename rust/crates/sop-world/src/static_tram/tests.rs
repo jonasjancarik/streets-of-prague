@@ -409,19 +409,34 @@ fn actual_praha_static_tram_53_59_and_charles_packet_indices() {
 #[test]
 #[ignore = "actual local Prague captured Source rail/trambed projection; no game/GPU"]
 fn actual_praha_source_seams_preserve_rail_and_trambed_packets() {
-    actual_praha_source_seam_profiles(&[false, true], None);
+    actual_praha_source_seam_profiles(&[false, true], None,false);
 }
 #[test]
 #[ignore = "actual local Prague default mixed render proof; no game/GPU"]
 fn actual_praha_default_mixed_render_proof() {
-    actual_praha_source_seam_profiles(&[false], None);
+    actual_praha_source_seam_profiles(&[false], None,false);
+}
+#[test]
+#[ignore = "actual canonical default54_62 rail receiver failure; no game/GPU"]
+fn actual_praha_canonical_default_rail_receiver() {
+    actual_praha_source_seam_profiles(&[false],Some(TileId(54,62)),false);
+}
+#[test]
+#[ignore = "next actual canonical default54_60 rail receiver; no game/GPU"]
+fn actual_praha_canonical_next_rail_receiver(){
+    actual_praha_source_seam_profiles(&[false],Some(TileId(54,60)),true);
+}
+#[test]
+#[ignore = "all18 actual R235 startup rail owners/cohorts, default render witness; no game/GPU"]
+fn actual_praha_canonical_startup_rail_cohort(){
+    actual_praha_source_seam_profiles(&[false],None,true);
 }
 #[test]
 #[ignore = "required explicit8/2 first failed home diagnostic; no game/GPU"]
 fn actual_praha_quality_source_seam_diagnostic() {
-    actual_praha_source_seam_profiles(&[true], Some(TileId(52, 61)));
+    actual_praha_source_seam_profiles(&[true], Some(TileId(52, 61)),false);
 }
-fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId>) {
+fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId>, canonical:bool) {
     use crate::{
         AssetSource, MapIndex,
         facade_shade::{self, Ground, Limits, Source},
@@ -510,7 +525,9 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
     }
     let diagnostic = only_home.is_some();
     eprintln!("TRAM_DIAGNOSTIC_SCOPE={diagnostic}");
-    let captured_tiles = [
+    // R235 error0 startup had only52_61 physical; every other receiver was
+    // ordinary. Existing seven-captured preparation remains a separate scope.
+    let captured_tiles:&[TileId] = if canonical{&[TileId(52,61)]}else{&[
         TileId(52, 61),
         TileId(52, 60),
         TileId(51, 61),
@@ -518,7 +535,14 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
         TileId(51, 60),
         TileId(51, 62),
         TileId(52, 59),
-    ];
+    ]};
+    let homes:&[TileId]=if canonical{&[
+        TileId(52,61),TileId(51,61),TileId(53,61),TileId(51,60),TileId(51,62),TileId(51,59),
+        TileId(54,61),TileId(54,60),TileId(54,62),TileId(51,58),TileId(52,58),TileId(54,59),
+        TileId(51,63),TileId(54,63),TileId(55,62),TileId(54,58),TileId(55,59),TileId(53,58),
+    ]}else{&[TileId(52,61),TileId(53,61),TileId(54,61),TileId(51,61),TileId(54,62)]};
+    let mut failures=Vec::new();
+    let(mut max_peak,mut max_bank,mut max_work)=(0,0,0);
     for &quality in profiles {
         let build = |id| {
             let captured = captured_tiles.contains(&id);
@@ -562,15 +586,10 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
             tile
         };
         let mut tiles = BTreeMap::new();
-        for id in captured_tiles.into_iter().filter(|_| !diagnostic) {
+        for id in captured_tiles.iter().copied().filter(|_| !diagnostic) {
             tiles.insert(id, build(id));
         }
-        for home in [
-            TileId(52, 61),
-            TileId(53, 61),
-            TileId(54, 61),
-            TileId(51, 61),
-        ] {
+        for &home in homes {
             if only_home.is_some_and(|id| home != id) {
                 continue;
             }
@@ -632,14 +651,28 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
                         ))
                         .map_err(|e| format!("{e:?}"))
                 );
-                let projected=result.expect("complete actual Source rail/trambed projection within unchanged work/memory limits");
+                if std::env::var_os("SOP_TRAM_PROOF_DIAG").is_some() && let Err(facade_shade::Error::Uncovered{point,..})=&result {
+                for g in &grounds {for l in g.world.render_ground_layers().unwrap_or(&[]).iter().filter(|l|l.kind()==crate::physics_source::Kind::Kerb) {let o=l.origin();for ids in l.triangles(){let p=ids.map(|id|{let v=l.positions()[id as usize];[o[0]+v[0],o[2]+v[2],-(o[1]+v[1])]});let area=(p[1][0]-p[0][0])*(p[2][2]-p[0][2])-(p[1][2]-p[0][2])*(p[2][0]-p[0][0]);if area.abs()>1e-8{continue;}let d=(0..3).map(|k|sop_core::network::seg_dist(point[0],point[1],[p[k][0],p[k][2]],[p[(k+1)%3][0],p[(k+1)%3][2]])).fold(f64::INFINITY,f64::min);if d<0.005{eprintln!("PROOF_WALL owner={:?} distance={d:?} points={p:?}",g.ticket);}}}}
+            }
+            let projected=match result{Ok(p)=>p,Err(e) if canonical=>{failures.push((home,kind,e));continue;},Err(e)=>panic!("complete actual Source rail/trambed projection within unchanged work/memory limits: {e:?}")};
+                max_peak=max_peak.max(projected.preparation_bytes);
+                max_work=max_work.max(projected.work);
                 if projected.source_triangles == 0 {
                     continue;
                 }
-                assert!(projected.source_seam_cells > 0);
-                let compact = projected
-                    .compact(Limits::default(), source.retained_bytes(), &|| false)
-                    .unwrap();
+                if [TileId(52,61),TileId(53,61),TileId(54,61),TileId(51,61),TileId(54,62)].contains(&home){assert!(projected.source_seam_cells > 0);}
+                let expanded=|p:&facade_shade::Prepared|p.indices().iter().fold(0xcbf29ce484222325u64,|h,&i|{let v=p.vertices()[i as usize];[v.position[0].to_bits(),v.position[1].to_bits(),v.position[2].to_bits(),v.alpha.to_bits()].into_iter().fold(h,|h,b|(h^u64::from(b)).wrapping_mul(0x100000001b3))});
+                let digest=expanded(&projected);let index_count=projected.indices().len();
+                let legacy_bytes=projected.vertices().len()*44+projected.indices().len()*4+64*1024+projected.retained_bytes()+source.retained_bytes();
+                let legacy_work=if legacy_bytes<=Limits::default().bytes{
+                    let mut entries=projected.vertices().iter().enumerate().map(|(i,v)|([v.position[0].to_bits(),v.position[1].to_bits(),v.position[2].to_bits(),v.alpha.to_bits()],i)).collect::<Vec<_>>();
+                    let comparisons=std::cell::Cell::new(0u64);entries.sort_unstable_by(|a,b|{comparisons.set(comparisons.get()+1);a.0.cmp(&b.0)});
+                    Some(projected.work+comparisons.get()+projected.vertices().len() as u64*5+projected.indices().len() as u64)
+                }else{None};
+                eprintln!("TRAM_COMPACT_LEGACY home={home:?} kind={kind:?} scratch={legacy_bytes} work={legacy_work:?} vertices={} indices={index_count}",projected.vertices().len());
+                let compact = match projected.compact(Limits::default(), source.retained_bytes(), &|| false){Ok(p)=>p,Err(e) if canonical=>{eprintln!("TRAM_COMPACT_ERROR home={home:?} kind={kind:?} error={e:?}");failures.push((home,kind,e));continue;},Err(e)=>panic!("actual compact packet: {e:?}")};
+                assert_eq!(compact.indices().len(),index_count);assert_eq!(expanded(&compact),digest,"every ordered expanded triangle and all four f32 words preserved");
+                max_peak=max_peak.max(compact.preparation_bytes);
                 eprintln!(
                     "TRAM_COMPACT quality={quality} home={home:?} kind={kind:?} bytes={} work={} vertices={} indices={}",
                     compact.retained_bytes(),
@@ -648,6 +681,7 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
                     compact.indices().len()
                 );
                 auxiliary_bytes += compact.retained_bytes() + 2 * std::mem::size_of::<usize>();
+                max_bank=max_bank.max(auxiliary_bytes);
                 assert!(
                     auxiliary_bytes <= 1024 * 1024,
                     "unchanged combined native per-tile auxiliary packet cap"
@@ -677,4 +711,6 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
             }
         }
     }
+    eprintln!("TRAM_MATRIX canonical={canonical} homes={} profiles={profiles:?} max_preparation={max_peak} max_compact_bank={max_bank} max_projection_work={max_work} failures={failures:?}",homes.len());
+    assert!(failures.is_empty(),"every actual canonical startup home must project: {failures:?}");
 }

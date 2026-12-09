@@ -2,6 +2,254 @@
 //! original receiver plane and every Source XY/alpha fragment remain present.
 use super::{Cell, GroundTriangle, Meter, Result, cross};
 
+/// A pair of authenticated actual Kerb faces must form the authored quad,
+/// including both complete vertical endpoint columns and the real diagonal.
+fn quad(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> Option<[[f64; 3]; 4]> {
+    let mut points = [[0.; 3]; 4];
+    let mut len = 0;
+    for p in a.into_iter().chain(b) {
+        if points[..len]
+            .iter()
+            .any(|q| q.map(f64::to_bits) == p.map(f64::to_bits))
+        {
+            continue;
+        }
+        if len == 4 {
+            return None;
+        }
+        points[len] = p;
+        len += 1;
+    }
+    if len != 4 {
+        return None;
+    }
+    points.sort_unstable_by(|a, b| {
+        a[0].total_cmp(&b[0])
+            .then(a[2].total_cmp(&b[2]))
+            .then(a[1].total_cmp(&b[1]))
+    });
+    let [al, ah, bl, bh] = points;
+    if [al[0], al[2]] != [ah[0], ah[2]]
+        || [bl[0], bl[2]] != [bh[0], bh[2]]
+        || [al[0], al[2]] == [bl[0], bl[2]]
+        || ah[1] <= al[1]
+        || bh[1] <= bl[1]
+    {
+        return None;
+    }
+    let mut shared = [[0.; 3]; 2];
+    let mut n = 0;
+    for p in a {
+        if b.contains(&p) {
+            if n == 2 {
+                return None;
+            }
+            shared[n] = p;
+            n += 1;
+        }
+    }
+    if n != 2 || [shared[0][0], shared[0][2]] == [shared[1][0], shared[1][2]] {
+        return None;
+    }
+    // The shared edge must be a diagonal, never either complete top/base edge.
+    if (shared.contains(&al) && shared.contains(&bl))
+        || (shared.contains(&ah) && shared.contains(&bh))
+    {
+        return None;
+    }
+    Some(points)
+}
+fn flat(p: [f64; 3]) -> [f64; 3] {
+    [p[0], 0., p[2]]
+}
+fn near_edge(centre: [f64; 2], t: &GroundTriangle, e: usize) -> bool {
+    let a = t.points[e];
+    let b = t.points[(e + 1) % 3];
+    let radius = [a[0], a[2], b[0], b[2]]
+        .into_iter()
+        .map(|v| super::ulp(v as f32))
+        .fold(0., f64::max)
+        * 2.;
+    let dx = b[0] - a[0];
+    let dz = b[2] - a[2];
+    cross([dx, dz], [centre[0] - a[0], centre[1] - a[2]]).abs() <= radius * (dx.abs() + dz.abs())
+        && (0..2).all(|k| {
+            let j = k * 2;
+            centre[k] >= a[j].min(b[j]) - radius && centre[k] <= a[j].max(b[j]) + radius
+        })
+}
+fn step_wedge(
+    top: &GroundTriangle,
+    te: usize,
+    a: [[f64; 3]; 3],
+    road: &GroundTriangle,
+    re: usize,
+    b: [[f64; 3]; 3],
+    wall: [[f64; 3]; 4],
+) -> Option<[Cell; 2]> {
+    if !cast_matches(top, a) || !cast_matches(road, b) {
+        return None;
+    }
+    let [al, ah, bl, bh] = wall;
+    let ca = a[te];
+    let cb = a[(te + 1) % 3];
+    for p in [b[re], b[(re + 1) % 3]] {
+        let w = station(flat(al), flat(bl), flat(p))?;
+        let t = station(flat(ca), flat(cb), flat(p))?;
+        let low = (bl[1] - al[1]).mul_add(w, al[1]);
+        let high = (bh[1] - ah[1]).mul_add(w, ah[1]);
+        let delta = high - low;
+        let top_height = (cb[1] - ca[1]).mul_add(t, ca[1]);
+        // Same authored segment supplies topology and its actual step vector.
+        // Independent TIN floor and wall sampling remains independent: no
+        // absolute wall-top/floor tolerance or substituted wall plane.
+        if delta <= 0. || ((p[1] + delta) - top_height).abs() > round_bound(p[1], delta, top_height)
+        {
+            return None;
+        }
+        // A vertically disjoint record cannot certify these floor families.
+        if top_height < low || p[1] > high {
+            return None;
+        }
+    }
+    let mut ct = *top;
+    ct.points = ct.points.map(flat);
+    let mut ft = *road;
+    ft.points = ft.points.map(flat);
+    bands(&ct, te, a.map(flat), &ft, re, b.map(flat))
+}
+fn partition(
+    current: &mut Vec<Cell>,
+    ci: usize,
+    top: usize,
+    road: usize,
+    a: [[f64; 3]; 3],
+    edge: usize,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    let c = current[ci];
+    let sign = side(a[edge], a[(edge + 1) % 3], a[(edge + 2) % 3]).signum();
+    let (mut yes, mut no) = super::split(c, a[edge], a[(edge + 1) % 3], sign, meter)?;
+    yes.winner = Some(top);
+    no.winner = Some(road);
+    // Both casts can land on the same side. Keep the original footprint in
+    // that case; never retain an empty top cell or silently drop a tiny part.
+    match (
+        yes.len >= 3 && yes.area().abs() > 0.,
+        no.len >= 3 && no.area().abs() > 0.,
+    ) {
+        (true, true) => {
+            if current.len() == super::MAX_CELLS {
+                return Err(super::capacity_limit("overlay cells"));
+            }
+            current[ci] = yes;
+            current.push(no);
+        }
+        (true, false) => {
+            current[ci].winner = Some(top);
+        }
+        (false, true) => {
+            current[ci].winner = Some(road);
+        }
+        (false, false) => return Err(super::Error::Invalid),
+    }
+    Ok(())
+}
+
+/// Keep every Source footprint/alpha fragment and select each real floor on
+/// its own side of the exact pre-cast authored boundary.
+pub(super) fn repair_steps(
+    current: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &super::GroundIndex<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
+    let mut count = 0;
+    let mut area = 0.;
+    let end = current.len();
+    for ci in 0..end {
+        let c = current[ci];
+        if c.winner.is_some() {
+            continue;
+        }
+        let centre = [
+            c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
+            c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
+        ];
+        'owned: for (ti, top) in candidates
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.has_source())
+        {
+            meter.tick(1)?;
+            let Some((owner, _)) = index.curb_feature(top) else {
+                continue;
+            };
+            for te in 0..3 {
+                meter.tick(12)?;
+                if !near_edge(centre, top, te) {
+                    continue;
+                }
+                meter.tick(9)?;
+                let Some(a) = index.source(top)? else {
+                    continue;
+                };
+                for (ri, road) in candidates
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.has_source() && t.order != top.order)
+                {
+                    meter.tick(1)?;
+                    if !index.curb_road(owner, road) {
+                        continue;
+                    }
+                    for re in 0..3 {
+                        meter.tick(12)?;
+                        if !near_edge(centre, road, re) {
+                            continue;
+                        }
+                        meter.tick(9)?;
+                        let Some(b) = index.source(road)? else {
+                            continue;
+                        };
+                        meter.tick(64)?;
+                        // Bound before any wall lookup: this cell must be in the
+                        // actual XY cast wedge between exactly adjacent sources.
+                        let mut ct = *top;
+                        ct.points = ct.points.map(flat);
+                        let mut ft = *road;
+                        ft.points = ft.points.map(flat);
+                        let Some(w) = bands(&ct, te, a.map(flat), &ft, re, b.map(flat)) else {
+                            continue;
+                        };
+                        meter.tick(
+                            (w.iter().map(|w| w.len).sum::<usize>() * c.len) as u64
+                                + u64::from(w[1].len != 0) * 16,
+                        )?;
+                        if !w.iter().any(|w| w.len >= 3 && contains(w, &c)) {
+                            continue;
+                        }
+                        let certified = index.kerb_pair(top, road, meter, &mut |x, y, meter| {
+                            meter.tick(100)?;
+                            Ok(quad(x, y)
+                                .and_then(|q| step_wedge(top, te, a, road, re, b, q))
+                                .is_some())
+                        })?;
+                        if !certified {
+                            continue;
+                        }
+                        partition(current, ci, ti, ri, a, te, meter)?;
+                        count += 1;
+                        area += c.area().abs();
+                        break 'owned;
+                    }
+                }
+            }
+        }
+    }
+    Ok((count, area))
+}
+
 fn round_bound(a: f64, b: f64, c: f64) -> f64 {
     // Error in restoring a captured local coordinate and affine f64 arithmetic;
     // this is not a world-space/f32 coverage tolerance.
@@ -39,14 +287,14 @@ fn cast_matches(t: &GroundTriangle, s: [[f64; 3]; 3]) -> bool {
 fn side(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]])
 }
-fn wedge(
+fn bands(
     coarse: &GroundTriangle,
     ce: usize,
     a: [[f64; 3]; 3],
     fine: &GroundTriangle,
     fe: usize,
     b: [[f64; 3]; 3],
-) -> Option<Cell> {
+) -> Option<[Cell; 2]> {
     if !cast_matches(coarse, a) || !cast_matches(fine, b) {
         return None;
     }
@@ -95,6 +343,35 @@ fn wedge(
             }
         }
     }
+    let d0 = side(p0, p1, b0);
+    let d1 = side(p0, p1, b1);
+    if d0 * d1 < 0. {
+        // The real cast edges cross INSIDE both finite intervals. A convex
+        // hull would invent coverage; retain the two exact triangular lobes.
+        let t = d0 / (d0 - d1);
+        if !(0. ..=1.).contains(&t) {
+            return None;
+        }
+        let intersection = [
+            (b1[0] - b0[0]).mul_add(t, b0[0]),
+            0.,
+            (b1[2] - b0[2]).mul_add(t, b0[2]),
+        ];
+        station(flat(c0), flat(c1), intersection)?;
+        let mut pieces = [Cell::empty(None), Cell::empty(None)];
+        for (out, points) in pieces
+            .iter_mut()
+            .zip([[b0, intersection, c0], [intersection, b1, c1]])
+        {
+            for p in points {
+                out.push([p[0], p[2], 0.]).ok()?;
+            }
+            if out.len != 3 || out.area() == 0. {
+                return None;
+            }
+        }
+        return Some(pieces);
+    }
     let mut out = Cell::empty(None);
     for p in [b0, b1, c1, c0] {
         out.push([p[0], p[2], 0.]).ok()?;
@@ -114,7 +391,7 @@ fn wedge(
             return None;
         }
     }
-    Some(out)
+    Some([out, Cell::empty(None)])
 }
 fn contains(w: &Cell, c: &Cell) -> bool {
     let sign = w.area().signum();
@@ -189,9 +466,12 @@ pub(super) fn repair(
                             continue;
                         };
                         meter.tick(64)?;
-                        if let Some(w) = wedge(coarse, ce, a, fine, fe, b) {
-                            meter.tick((w.len * c.len) as u64)?;
-                            if contains(&w, c) {
+                        if let Some(w) = bands(coarse, ce, a, fine, fe, b) {
+                            meter.tick(
+                                (w.iter().map(|w| w.len).sum::<usize>() * c.len) as u64
+                                    + u64::from(w[1].len != 0) * 16,
+                            )?;
+                            if w.iter().any(|w| w.len >= 3 && contains(w, c)) {
                                 c.winner = Some(ci);
                                 count += 1;
                                 area += c.area().abs();
@@ -209,6 +489,262 @@ pub(super) fn repair(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn crossing_cast_edges_keep_two_exact_lobes_and_refuse_real_gaps() {
+        let coarse = receiver(
+            [
+                [-3643.1623736971305, 13.74851788079793, -1974.296254295581],
+                [-3643.4496674008738, 13.712815384648671, -1982.3891436478175],
+                [-3644.58451146519, 13.675740088443721, -1982.4126197354155],
+            ],
+            0,
+        );
+        let fine = receiver(
+            [
+                [-3643.273512180783, 13.734706505077055, -1977.4269579596591],
+                [-3643.220888813403, 13.741246103915397, -1975.9445896236898],
+                [-3642.6945074703035, 13.76329447455392, -1974.4428567594923],
+            ],
+            1,
+        );
+        let band = bands(
+            &coarse.tri,
+            0,
+            coarse.source.unwrap(),
+            &fine.tri,
+            0,
+            fine.source.unwrap(),
+        )
+        .unwrap();
+        assert_eq!(band.map(|b| b.len), [3, 3]);
+        let mut c = Cell::empty(None);
+        for p in [
+            [-3643.2638699259583, -1977.1553272889855, 0.],
+            [-3643.263818295707, -1977.1553377276964, 0.],
+            [-3643.2658127572417, -1977.2116650320665, 0.386085300634772],
+            [-3643.2658699193676, -1977.2116542061824, 0.3860902773823787],
+        ] {
+            c.push(p).unwrap();
+        }
+        assert_eq!(band.iter().filter(|w| contains(w, &c)).count(), 1);
+        let mut meter = Meter {
+            limits: super::super::Limits::default(),
+            work: 0,
+            bytes: 0,
+            cancelled: &|| false,
+        };
+        let mut cells = [c];
+        assert_eq!(
+            check(&mut cells, &[coarse, fine], &mut meter).unwrap(),
+            (1, c.area().abs())
+        );
+        assert_eq!(cells[0].points, c.points);
+        assert_eq!(cells[0].len, c.len);
+        // Each separate lobe is valid; a hull spanning both is never used.
+        for lobe in band {
+            let mut cells = [lobe];
+            assert_eq!(
+                check(&mut cells, &[coarse, fine], &mut meter).unwrap(),
+                (1, lobe.area().abs())
+            );
+        }
+        let mut gap = fine;
+        gap.source.as_mut().unwrap()[0][0] += 1e-5;
+        assert!(cast_matches(&gap.tri, gap.source.unwrap()));
+        let mut height = fine;
+        height.source = Some(height.source.unwrap().map(|mut p| {
+            p[1] += 0.01;
+            p
+        }));
+        height.tri.points = height
+            .source
+            .unwrap()
+            .map(|p| p.map(|v| f64::from(v as f32)));
+        let mut missing = fine;
+        missing.source = None;
+        for pair in [[coarse, gap], [coarse, height], [coarse, missing]] {
+            let mut cells = [c];
+            assert_eq!(check(&mut cells, &pair, &mut meter).unwrap(), (0, 0.));
+        }
+        let mut outside = c;
+        for p in &mut outside.points[..outside.len] {
+            p[0] += 1.;
+        }
+        assert_eq!(
+            check(&mut [outside], &[coarse, fine], &mut meter).unwrap(),
+            (0, 0.)
+        );
+        let straight = receiver([[0., 5., 0.], [2., 5., 2.], [0., 5., 2.]], 0);
+        let parallel = receiver([[0.5, 5., 0.5], [1., 5., 1.], [1., 5., 0.]], 1);
+        assert!(
+            bands(
+                &straight.tri,
+                0,
+                straight.source.unwrap(),
+                &parallel.tri,
+                0,
+                parallel.source.unwrap()
+            )
+            .is_none()
+        );
+        let beyond = receiver([[3., 5., 3.], [4., 5., 4.], [4., 5., 3.]], 1);
+        assert!(
+            bands(
+                &straight.tri,
+                0,
+                straight.source.unwrap(),
+                &beyond.tri,
+                0,
+                beyond.source.unwrap()
+            )
+            .is_none()
+        );
+    }
+    #[test]
+    fn authored_curb_step_keeps_both_real_planes_and_refuses_false_closures() {
+        let a = [
+            [-3744.1870440416496, 11.433556552487467, -2624.43122107343],
+            [-3746.9545916041634, 11.432928014061273, -2624.5367700512775],
+            [-3744.197407782828, 11.433991325523168, -2624.323521075105],
+        ];
+        let b = [
+            [-3746.954591604163, 11.312928014061272, -2624.5367700512775],
+            [-3748.323872287625, 11.321019313472533, -2622.5112277164803],
+            [-3745.445095828949, 11.313510153034759, -2624.420021060474],
+        ];
+        let top = receiver(a, 0);
+        let road = receiver(b, 1);
+        let wall = [
+            [-3748.16, 11.31164442022652, -2624.63],
+            [-3748.16, 11.431644420226519, -2624.63],
+            [-3744.4966666666664, 11.313875915952428, -2624.346666666667],
+            [-3744.4966666666664, 11.433875915952427, -2624.346666666667],
+        ];
+        let x = [wall[0], wall[2], wall[3]];
+        let y = [wall[0], wall[3], wall[1]];
+        assert_eq!(quad(x, y), Some(wall));
+        assert!(quad(x, x).is_none());
+        let mut c = Cell::empty(None);
+        for p in [
+            [-3745.689479588615, -2624.4388565311224, 0.9196583794665878],
+            [-3745.6894707553074, -2624.438953777428, 0.9196544823071896],
+            [-3745.786921858041, -2624.4464958179656, 0.24082739068045508],
+            [-3745.7869320770374, -2624.446406222527, 0.24081659537190173],
+        ] {
+            c.push(p).unwrap();
+        }
+        let w = step_wedge(&top.tri, 1, a, &road.tri, 2, b, wall).unwrap();
+        assert!(w.iter().any(|w| w.len >= 3 && contains(w, &c)));
+        // The ordinary equal-height certificate must still refuse this join.
+        assert!(bands(&top.tri, 1, a, &road.tri, 2, b).is_none());
+        let mut meter = Meter {
+            limits: super::super::Limits::default(),
+            work: 0,
+            bytes: 0,
+            cancelled: &|| false,
+        };
+        let mut cells = Vec::with_capacity(super::super::MAX_CELLS);
+        cells.push(c);
+        partition(&mut cells, 0, 0, 1, a, 1, &mut meter).unwrap();
+        assert_eq!(cells.len(), 2);
+        assert!((cells.iter().map(|c| c.area().abs()).sum::<f64>() - c.area().abs()).abs() < 1e-13);
+        let anchor = c.points[0];
+        let v = c.points[1];
+        let q = c.points[2];
+        let den = cross(
+            [v[0] - anchor[0], v[1] - anchor[1]],
+            [q[0] - anchor[0], q[1] - anchor[1]],
+        );
+        for piece in &cells {
+            for &p in &piece.points[..piece.len] {
+                let u = cross(
+                    [p[0] - anchor[0], p[1] - anchor[1]],
+                    [q[0] - anchor[0], q[1] - anchor[1]],
+                ) / den;
+                let v = cross(
+                    [v[0] - anchor[0], v[1] - anchor[1]],
+                    [p[0] - anchor[0], p[1] - anchor[1]],
+                ) / den;
+                let expected =
+                    anchor[2] + u * (c.points[1][2] - anchor[2]) + v * (q[2] - anchor[2]);
+                assert!((p[2] - expected).abs() < 2e-8);
+                let floor = if piece.winner == Some(0) {
+                    &top.tri
+                } else {
+                    &road.tri
+                };
+                let h = super::super::plane(floor, p);
+                assert!(h.is_finite());
+                let sign = side(a[1], a[2], [p[0], 0., p[1]]) * side(a[1], a[2], a[0]);
+                assert!(if piece.winner == Some(0) {
+                    sign >= -1e-9
+                } else {
+                    sign <= 1e-9
+                });
+            }
+        }
+        for bad in [
+            wall.map(|mut p| {
+                p[0] += 1.;
+                p
+            }),
+            wall.map(|mut p| {
+                p[1] += 1.;
+                p
+            }),
+            {
+                let mut p = wall;
+                p[1][1] += 0.01;
+                p[3][1] += 0.01;
+                p
+            },
+            [wall[0], wall[1], wall[0], wall[1]],
+        ] {
+            assert!(step_wedge(&top.tri, 1, a, &road.tri, 2, b, bad).is_none());
+        }
+        let mut gap = b;
+        gap[2][0] += 1e-5;
+        assert!(cast_matches(&road.tri, gap));
+        assert!(step_wedge(&top.tri, 1, a, &road.tri, 2, gap, wall).is_none());
+        // A genuine source step without the authored wall remains unsupported.
+        let mut original = [c];
+        assert_eq!(
+            check(&mut original, &[top, road], &mut meter).unwrap(),
+            (0, 0.)
+        );
+    }
+    #[test]
+    fn one_sided_cast_partition_preserves_original_cell_and_never_retains_empty_half() {
+        let a = [[0., 1., 0.], [2., 1., 0.], [0., 1., 1.]];
+        let mut meter = Meter {
+            limits: super::super::Limits::default(),
+            work: 0,
+            bytes: 0,
+            cancelled: &|| false,
+        };
+        for (z, winner) in [(0.01, 0), (-0.02, 1)] {
+            let mut c = Cell::empty(None);
+            for p in [[0.2, z, 0.2], [0.8, z, 0.8], [0.2, z + 0.001, 0.2]] {
+                c.push(p).unwrap();
+            }
+            let mut cells = Vec::with_capacity(super::super::MAX_CELLS);
+            cells.push(c);
+            partition(&mut cells, 0, 0, 1, a, 0, &mut meter).unwrap();
+            assert_eq!(cells.len(), 1);
+            assert_eq!(cells[0].winner, Some(winner));
+            assert_eq!(cells[0].points, c.points);
+            assert_eq!(cells[0].len, c.len);
+        }
+        meter.cancelled = &|| true;
+        let mut c = Cell::empty(None);
+        for p in [[0.2, 0.01, 0.2], [0.8, 0.01, 0.8], [0.2, 0.02, 0.2]] {
+            c.push(p).unwrap();
+        }
+        assert_eq!(
+            partition(&mut vec![c], 0, 0, 1, a, 0, &mut meter),
+            Err(super::super::Error::Cancelled)
+        );
+    }
     #[derive(Clone, Copy)]
     struct Receiver {
         tri: GroundTriangle,

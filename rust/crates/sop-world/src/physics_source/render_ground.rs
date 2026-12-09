@@ -6,10 +6,17 @@ use std::mem::size_of;
 
 pub(crate) struct Witness {
     layers: Vec<Layer>,
+    // Render-only authored identity. Physical Layer/Collector/cooking remains
+    // unchanged. Zero means no discrete producer proof survived refinement.
+    kerb_features: Vec<u32>,
     #[cfg(test)]
     work: u64,
 }
 impl Witness {
+    pub(crate) fn feature(&self, layer:usize, triangle:usize)->Option<u32>{
+        (self.layers.get(layer)?.kind()==Kind::Kerb)
+            .then(||self.kerb_features.get(triangle).copied()).flatten().filter(|v|*v!=0)
+    }
     #[cfg(test)]
     pub(crate) fn work(&self) -> u64 {
         self.work
@@ -19,6 +26,7 @@ impl Witness {
     }
     pub(crate) fn heap_bytes(&self) -> usize {
         self.layers.capacity() * size_of::<Layer>()
+            + self.kerb_features.capacity()*size_of::<u32>()
             + self.layers.iter().map(Layer::retained_bytes).sum::<usize>()
     }
 }
@@ -58,12 +66,14 @@ pub(crate) struct Builder {
     work_limit: u64,
     terrain: Provenance,
     enabled: bool,
+    feature:u32,
 }
 impl Builder {
     pub(crate) fn new(work_limit: u64, terrain: Provenance, enabled: bool) -> Self {
         Self {
             witness: Witness {
                 layers: Vec::new(),
+                kerb_features:Vec::new(),
                 #[cfg(test)]
                 work: 0,
             },
@@ -76,11 +86,14 @@ impl Builder {
             work_limit,
             terrain,
             enabled,
+            feature:0,
         }
     }
     pub(crate) fn bytes(&self) -> usize {
         if self.enabled { self.owned } else { 0 }
     }
+    pub(crate) fn set_feature(&mut self,feature:u32){self.feature=feature;}
+    pub(crate) fn feature_input_work(&mut self,work:u64,cancel:Option<&dyn Fn()->bool>)->Result<()>{if self.enabled{self.tick(work,cancel)?;}Ok(())}
     pub(crate) fn work(&self) -> u64 {
         self.work
     }
@@ -156,7 +169,7 @@ impl Builder {
         if !self.enabled {
             return Ok(());
         }
-        self.tick(4, cancel)?;
+        self.tick(4+u64::from(kind==Kind::Kerb), cancel)?;
         let provenance = match kind {
             Kind::Terrain => self.terrain,
             Kind::Road => Provenance::RoadDrape,
@@ -236,6 +249,10 @@ impl Builder {
         }
         let l = &mut self.witness.layers[layer];
         let n = l.triangles.len();
+        if kind==Kind::Kerb {
+            Collector::grow(&mut self.witness.kerb_features,n+1,&mut self.owned,&mut self.peak,limit,u32::MAX as usize)?;
+            self.witness.kerb_features.push(self.feature);
+        }
         Collector::grow(
             &mut l.triangles,
             n + 1,
@@ -262,6 +279,13 @@ impl Builder {
         let old = index.as_ref().map_or(0, Index::retained_bytes);
         drop(index);
         self.owned -= old;
+        let old=self.witness.kerb_features.capacity()*size_of::<u32>();
+        let new=self.witness.kerb_features.len()*size_of::<u32>();
+        ensure!(self.owned.checked_add(new).is_some_and(|n|n<=limit),"render kerb feature trim overlap");
+        self.peak=self.peak.max(self.owned+new);
+        self.tick(self.witness.kerb_features.len() as u64,cancel)?;
+        self.witness.kerb_features=std::mem::take(&mut self.witness.kerb_features).into_boxed_slice().into_vec();
+        self.owned=self.owned-old+new;
         for i in 0..self.witness.layers.len() {
             for positions in [true, false] {
                 self.tick(1, cancel)?;
@@ -275,6 +299,7 @@ impl Builder {
                     self.owned.checked_add(new).is_some_and(|n| n <= limit),
                     "render ground witness trim overlap"
                 );
+                self.peak=self.peak.max(self.owned+new);
                 if positions {
                     l.positions = std::mem::take(&mut l.positions)
                         .into_boxed_slice()
@@ -561,7 +586,7 @@ mod tests {
                     assert!(p.ground_world_pin_bytes() >= p.world.retained_bytes()?);
                     let heap = layers
                         .iter()
-                        .map(|l| std::mem::size_of::<Layer>() + l.retained_bytes())
+                        .map(|l| std::mem::size_of::<Layer>() + l.retained_bytes() + if l.kind()==Kind::Kerb {l.triangles().len()*4}else{0})
                         .sum::<usize>();
                     assert_eq!(
                         p.world.retained_bytes()? - reference.world.retained_bytes()?,
@@ -581,7 +606,7 @@ mod tests {
                         "RENDER_GROUND tile={id:?} quality={quality} captured={captured} faces={triangles} precise={nonf32} heap={} matched={matched:?} other_receiver_faces={unmatched:?} world={} pin={} packet={}",
                         layers
                             .iter()
-                            .map(|l| std::mem::size_of::<Layer>() + l.retained_bytes())
+                            .map(|l| std::mem::size_of::<Layer>() + l.retained_bytes() + if l.kind()==Kind::Kerb {l.triangles().len()*4}else{0})
                             .sum::<usize>(),
                         p.world.retained_bytes()?,
                         p.ground_world_pin_bytes(),
@@ -713,7 +738,7 @@ mod tests {
                 .context("requested render witness")?;
             let heap = layers
                 .iter()
-                .map(|l| std::mem::size_of::<Layer>() + l.retained_bytes())
+                .map(|l| std::mem::size_of::<Layer>() + l.retained_bytes() + if l.kind()==Kind::Kerb {l.triangles().len()*4}else{0})
                 .sum::<usize>();
             assert_eq!(
                 wanted.world.retained_bytes()? - quiet.world.retained_bytes()?,
