@@ -1,5 +1,24 @@
 # Rust engine port: remaining-stage ledger
 
+## Return to main menu integrated — 9 December
+
+`fa6efcf1d` adds confirmed Return to main menu through the existing Source auto
+writer. Only the exact launch/current Scene acknowledgement releases the paid
+fresh candidate; write failure retains the paused game. The real held screen
+offers Continue through unchanged restore. Manual saves/preferences and opaque
+source data remain preserved. Seven focused leaf checks and strict57.28s pass;
+runtime and visual qualification remain required in the next combined candidate.
+The ninth menu item and shifted footers fit the unchanged32-row renderer bank.
+Guide-umbrella diagnostics now distinguish Native availability from deferred
+browser implementation. Water returned clean/quiescent; Tram's ordinary paving
+correction and Refresh's short existing Return observer remain active.
+
+Receipt `.codex-attachments/r246-return-main-menu-20261209/review.md` records an
+earlier test-carrier executable accidentally overwritten by a mixed-slash retry.
+Prior logs/response files and current bytes are retained; original executable
+hash is unavailable. Corrected checks used a unique output. No Root source,
+compiler artifact or qualified game binary was touched.
+
 ## R245 published New Scene; paved preparation blocks play — 9 December
 
 Combined source `29e1494d6` passes strict60.7945s and optimized338.4292s;

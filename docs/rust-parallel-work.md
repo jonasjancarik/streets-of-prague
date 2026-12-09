@@ -1,5 +1,17 @@
 # Rust parallel implementation
 
+## Return-menu feature integrated; bounded paving correction next — 9 December
+
+Root integrated Return to main menu as `fa6efcf1d`; exact write acknowledgement,
+Source auto/manual preservation, real held screen and Continue wiring reviewed.
+Seven focused leaf cases and strict57.28s pass; runtime remains unqualified.
+Water returned clean/quiescent. Tram owns the genuine ordinary52_66 paving
+blocker: no effective paved areas, but an unused eager triangle index fails the
+original combined-work guard. Only truthful absence/work reduction is approved;
+present polygons retain the original guards. Refresh adds a short optional real
+Return/Continue observation before the original New scene in the existing
+product runner. One combined candidate/check follows, no broad suite or new harness.
+
 ## R245 result and next compatible feature batch — 9 December
 
 Root collected R245 strict60.795s/optimized338.429s PASS, immutable61d6a605.
