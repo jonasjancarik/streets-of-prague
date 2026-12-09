@@ -7748,7 +7748,8 @@ impl App {
         dt: f64,
     ) {
         let start = self.start.screen.is_open();
-        let panel = start || self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
+        let photo = self.photo.active();
+        let panel = start || photo || self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
             || self.settings_panel.is_open() || self.weather.borrow().open
             || self.controls_help.is_open()
             || self.audio_settings.is_open()
@@ -7782,6 +7783,7 @@ impl App {
                 false,
                 true,
             );
+            if photo && !self.photo.active() { break; }
         }
         if !panel && focused && !self.photo.active() {
             // Source mapping is already computed by the same pad state.
