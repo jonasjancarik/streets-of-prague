@@ -164,6 +164,13 @@ impl State {
             runtime.block_on(renderer.prepare_road_signs())?;
             self.finish_gpu(cache, &mut candidate, renderer)?;
         }
+        // A held menu has retired the real Scene and its selected Post owners.
+        // Publish the matching empty actor roster before its standing pages;
+        // their ordinary pose guard must never see the preceding Scene's draws.
+        // The current GPU loan remains charged, including submitted Queue use.
+        if preview && !renderer.road_signs_actors_current(&[]) {
+            runtime.block_on(renderer.prepare_road_sign_actors(&[]))?.publish();
+        }
         let mut tickets = [None; PAGES];
         let mut len = 0;
         for resident in cache.residents() {

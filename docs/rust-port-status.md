@@ -1,5 +1,12 @@
 # Rust engine port: remaining-stage ledger
 
+## Solo actual play reaches Return picture blocker — 9 December
+
+2026-12-09T16:19:59+01:00 — R251b clears ordinary startup:406actual ticks/6.767sim seconds, walk0.624m, timed original Hatch entry, Physical drive3.191m/steer/brake/exit and valid manual Source save. Whole lifecycle FAIL169.122s at Return held-picture readiness: real Scene retired but renderer retained10selected sign actors against empty poses. Later uncaptured GPU OOM errors recorded; exit0 is NOT a clean pass. Current bounded repair publishes the empty sign actor roster through the existing checked upload only after preview proves no Scene/physical owners; current GPU/Queue payment remains retained. Next R252 combined build and same ordinary check; fresh reload/New remain unqualified.
+
+Receipt: docs/evidence/rust-rapier-praha-smoke/1796829270429-28008. Strict23.8426s/optimized323.6787s; frozen078a39bd. Changed public wrapper52_59 full368MiB/min176MiB exact indexed render+f64IR pair PASS1.04s; retained23,883,792B. Failed private-field external extraction retained; public fetch_facades adaptation passes error/cached/refined/range/cancel guards. No wider feature, performance or full-port acceptance.
+
+
 ## Solo playable-build recovery — 9 December
 
 2026-12-09T16:05:18+01:00 — Solo owner active; feature freeze. R1 wrapper now validates the bounded range before decoding and uses176MiB early category only for genuine no-facade, unrefined GeneratedWithin input; facade Err/full/cached/refined keep336MiB. Actual later phase, output, cook, publication and same-permit ownership checks unchanged. Existing52_59 exact public-wrapper pair is prepared; compilation/runtime not yet qualified. Ordinary play/save/fresh reload remains blocked by startup pending verification. Wider port remains unfinished.
