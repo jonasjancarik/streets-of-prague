@@ -6,6 +6,7 @@ use sop_core::{network::NetworkError, play::Ground};
 use sop_world::streaming::{NearbyTiles, TemporaryCpu};
 use std::cell::RefCell;
 #[path="native_police_tracks.rs"]mod tracks;
+#[path="native_police_main/immutable_roles.rs"]mod immutable_roles;
 pub use tracks::Completed as TrackCompleted;
 pub(crate) use tracks::Source as TrackSource;
 
@@ -843,7 +844,12 @@ impl App {
             let Some(gpu)=&mut self.gpu else{return;};
             let result=(||->Result<bool>{
                 let mut funding=stream.actor_funding();let cache=funding.cache;
-                let ready=self.runtime.block_on(async{for role in assets.roles(){if !gpu.renderer.prepare_source_avatar_immutable(cache,role,&mut|bytes|funding.reserve(bytes)).await?{return Ok::<bool,anyhow::Error>(false);}}Ok(true)})?;
+                let roles=assets.roles();
+                // Installed exact-source banks retain their immutable mesh/image
+                // loans. Keep Credit::prepare below: body/role currentness and
+                // failed-upload guards still run on every admission attempt.
+                let current=roles.map(|role|gpu.renderer.source_police_people_ready_for(&role.source,sop_render::police_cars::MAX_INSTANCES));
+                let ready=self.runtime.block_on(immutable_roles::prepare(roles,current,async |role|gpu.renderer.prepare_source_avatar_immutable(cache,role,&mut|bytes|funding.reserve(bytes)).await))?;
                 if !ready{return Ok(false);}
                 if gpu.police_credit.is_none(){let Some(credit)=crate::native_police_gpu::Credit::reserve(&mut funding,&gpu.renderer,assets)?else{return Ok(false);};gpu.police_credit=Some(credit);}
                 self.runtime.block_on(gpu.police_credit.as_mut().expect("paid Police owner").prepare(&mut funding,&mut gpu.renderer,assets))
