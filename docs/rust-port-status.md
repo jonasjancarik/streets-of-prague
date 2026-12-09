@@ -1,5 +1,37 @@
 # Rust engine port: remaining-stage ledger
 
+## R236 native refusal exposes missing fixture receivers — 9 December
+
+R236 source9f0a733a8 passes Native strict51.551s and optimized production317.940s;
+immutable binaryafdc9d1b is preserved. Cargo artifact metadata confirms opt3/debug0
+for core/world/physics/Rapier. The canonical full-product sample fails18.826s
+into initialization, elapsed0 with zero Step requests/completions. This is not a
+warmed or rendering-performance baseline. Child21428 exits0 only during cleanup;
+observer32200/receipt remain failed. Full1,272,107B primary response:
+`docs/evidence/rust-rapier-praha-smoke/1796782322564-32200/native-error-0.json`.
+
+Actual54_61 compaction refuses work10,000,001/10M with111,792 input vertices,
+compared with108,297 in the earlier CPU fixture. Tile cohorts/capture/spacing
+matched, but full receiver content did not: omitted land_useRequested creates
+real RoadPaint/Tactile receiver families in native streaming. The earlier18
+passes qualify their stated subset only; they do not prove full native content.
+No receiver role or geometry is removed to fix this. Current full-constructor
+fixture reproduces Native's exact source digest, rail bank/crossing statistics,
+111,792-vertex endpoint and strict work refusal. Independent constructor audit
+found no further receiver-affecting omission; metadata byte differences remain
+separate from the matching geometric cause.
+
+Tram owner is active on a compaction-only correction: allocate/fund a private
+exact final index buffer, validate+copy each old index once, and publish outputs
+only after the whole original domain passes. This can remove the real rewrite
+and shrink traversals without weakening validation/cancellation/atomicity or
+raising caps. An alternative hidden-cut elision experiment has a near-HEIGHT_EPS
+compatibility caveat and stays unmerged. Full constructor/all8 ground-role and
+source-content assertions plus all18 scopes must pass before another candidate.
+Water owner returned a read-only constructor audit; quality two-file WIP remains
+unchanged/unmerged. Native throughput, explicit quality, full port and platform
+acceptance remain open.
+
 ## Complete default startup rail repair integrated — 9 December
 
 Reviewed7d432578f/f3a92ca33 are integrated8a0453f49/436284bc6. Actual54_62
