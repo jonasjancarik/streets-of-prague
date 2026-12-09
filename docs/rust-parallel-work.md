@@ -1,5 +1,20 @@
 # Rust parallel implementation
 
+## R248 result; independent feature qualification — 9 December
+
+R248 strict23.165s/optimized192.403s pass, frozen47ea95c8. ONE product
+1796822007677-24632 FAIL56.047s beforeReturn: Source semantic candidate Cache
+prepayment unavailable rejects ordinary Continue; firstStart1tick/controller
+checks complete,122requests/1tick,2exit0/sourceunchanged. Fresh-held code not
+executed. Tram read-only bounded required-bank admission review; no cap/actor cuts.
+
+Refresh: minimal optional Return-after-firstStart timing in existing observer,
+same actual save/ownership/Continue/tick guards, Source Random body policy,
+unchanged later full-product assertions. Reuse R248 binary; preserve both failed
+attempts and every exact scope, no overall pass on an earlier bounded success.
+Water quiescent; Root integration/device queue currently quiescent. No extra
+production build, broad suite, new corpus or benchmark for this observer change.
+
 ## Complete held-menu retirement slice returned — 9 December
 
 Root integrated0e44fed59 Fresh-only bench/sign admitted-owner retirement after

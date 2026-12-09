@@ -1,5 +1,32 @@
 # Rust engine port: remaining-stage ledger
 
+## R248 independent Continue admission refusal — 9 December
+
+Sourcea95892646 strict23.1650s/optimized192.4026s pass; immutable47ea95c8
+(89,795,584B) preserved. ONE product1796822007677-24632 fails56.047s before
+Return. First Start completes one tick/controller checks;122Step requests,
+one completed tick, two childrenexit0, source/protected unchanged.
+
+The assertion “continued game stayed paused” is secondary: native-1.log reports
+`Source semantic candidate Cache prepayment unavailable`. Menu load is rejected
+with UnsupportedSave and retains a fallback epoch1 Scene, paused with actual
+window focus=true. No Fresh-held retirement code executes before this failure;
+R247 female08 Continue passed under different actual time/residency. No strict
+A/B regression attribution or Return-picture pass is claimed.
+
+Tram bounds the separate required semantic admission/ownership review. To keep
+feature work moving, Refresh adds minimal optional Return timing to the SAME
+existing observer: run its real auto/held/Continue/guarded tick after proven
+first Start, before the original first stop. All original later Continue/New
+assertions remain and any later failure keeps overall FAIL. An absent old auto
+is valid and must remain unchanged on first confirmation; confirmed Return must
+create a valid current save. Random Character may legitimately redraw on a true
+return; fixed preference remains exact, with actual held wanted/dressed/body
+authority checked. No forced state/preference, new fixture/runner or hidden pass.
+This is an explicitly changed correctness workload, not matched performance.
+The immutable R248 binary can be reused for this bounded observer correction;
+the failed receipt and original ordinary Continue defect remain required.
+
 ## Fresh-held bench/sign retirement integrated — 9 December
 
 `0e44fed59` completes the actual New/Return held-picture ownership handoff:
