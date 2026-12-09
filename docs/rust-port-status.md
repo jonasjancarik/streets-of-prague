@@ -1,5 +1,36 @@
 # Rust engine port: remaining-stage ledger
 
+## R238 native closure healthy; cold census counter corrected — 9 December
+
+R238 source4f73c2ce4 passes Native strict23.087s and optimized production188.137s;
+immutable784d838d is89,480,192B. Actual artifact metadata confirms opt3/debug0
+for native/core/world/physics/Rapier. The first short sample1796788629934-38664
+still FAILS the original cold deadline and stays preserved:1280 Status requests,
+119,707.013ms cold wall,49,423.458ms actual sleep, zero cold ticks. No warmed
+baseline or measured throughput is established.
+
+Unlike R237, its actual deadline state is fully idle and ready:31/31 CPU tiles,
+25/25 GPU coarse/fine, all12/12 real rail source projections uploaded, no pending
+jobs/producer errors, all10 R1 upgrades published. The six exact donor tickets
+remain CPU-only and cannot seed recursive projections. Actual current CPU use
+1,573,295,821B stays under2GiB. This qualifies bounded cold packet/dependency
+health after the one initial1/60s tick; no draw/recovery/full-family acceptance.
+
+The remaining timeout is observer census instability. Two preserved actual idle
+snapshots have identical game/progress/epoch/steps and the same envelope/work
+hashes; the only content-hash difference is tram picture publication2198→2201.
+Code inspection proves this counter increments after successful presentation
+refresh, including Status dt0, without a Source tick/event/state change. Version2
+excludes exactly this cloned counter from content hashes and records it beside
+presentation_frames outside every hash. All Source body_sequence/world_steps/
+real_frames, actors, routes, picture counts/instances/bytes and other current
+ownership/content/envelope/work remain hashed. Old/mixed versions refuse ratios.
+Twelve passive actual-snapshot/comparator regressions and independent review
+pass; ready admission, stability across a later redraw and the original deadline
+remain unchanged. This is scripts/docs only: reuse784d838d, no Native rebuild.
+Receipts: `.codex-attachments/r238-guard-review/cold-census-diagnosis.json` and
+`cold-census-v2-check.json`. A valid warmed matched A/B is still required.
+
 ## Native receiver demand correction integrated; R238 next — 9 December
 
 Reviewed b843b02ec is integrated as39ca4756a. The Native stream freezes real

@@ -329,9 +329,10 @@ export function throughputStep(mode,step,record=()=>{}){
     for(let n=0;n<count;n++)last=await step(input,1);return last;
   };
 }
+const THROUGHPUT_CENSUS_VERSION=2;
 export function compareThroughput(a,b){
   const digest=(x,y)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&x===y;
-  const sameCheckpoint=(x,y)=>x?.content_census_version===1&&y?.content_census_version===1&&['state_sha256','population_sha256','prepared_content_sha256','resource_envelope_sha256','prepared_work_sha256'].every(k=>digest(x[k],y[k]));
+  const sameCheckpoint=(x,y)=>x?.content_census_version===THROUGHPUT_CENSUS_VERSION&&y?.content_census_version===THROUGHPUT_CENSUS_VERSION&&['state_sha256','population_sha256','prepared_content_sha256','resource_envelope_sha256','prepared_work_sha256'].every(k=>digest(x[k],y[k]));
   const checks={identity:!!a.identity&&JSON.stringify(a.identity)===JSON.stringify(b.identity),start:sameCheckpoint(a.initial,b.initial),warm:sameCheckpoint(a.measured_start,b.measured_start),controls:digest(a.logical_control_sha256,b.logical_control_sha256),phases:Array.isArray(a.phases)&&a.phases.length===3&&a.phases.length===b.phases?.length&&a.phases.every((p,i)=>p.label===['warm','neutral','run'][i]&&p.label===b.phases[i].label&&sameCheckpoint(p.end,b.phases[i].end)),end:sameCheckpoint(a.final,b.final),wall:Number.isFinite(a.measured_wall_ms)&&a.measured_wall_ms>0&&Number.isFinite(b.measured_wall_ms)&&b.measured_wall_ms>0};
   const comparable=Object.values(checks).every(Boolean)&&a.complete===true&&b.complete===true;
   return{comparable,checks,wall_ratio_a_over_b:comparable?a.measured_wall_ms/b.measured_wall_ms:null,reason:comparable?'same recorded state, inputs and checkpoint content census; intermediate preparation may still differ':'missing census, state/input/content drift or incomplete run; no matched speedup claim'};
@@ -362,6 +363,12 @@ export function throughputContentCensus(s){
   // Conservative extra differences are preferable to an incomplete match.
   content.materials=Object.fromEntries(Object.entries(s).filter(([key])=>key.endsWith('_material')));
   for(const path of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','player_air','police','near_traffic','heavy_roads','traffic.render','mapped_fences','standing_trees']){assert(at(path)&&typeof at(path)==='object','product family census absent: '+path);content[path]=structuredClone(at(path));}
+  // This is a successful presentation-refresh count, including Status dt=0;
+  // it is not Source world_steps/body_sequence/real_frames. Keep its explicit
+  // checkpoint observation outside all hashes, like presentation_frames.
+  const tramPictures=content.trams.runtime?.pictures;
+  assert(Number.isSafeInteger(tramPictures?.published)&&tramPictures.published>=0,'tram picture publication counter absent');
+  delete tramPictures.published;
   // Renderer sequence is an upload/update counter, unlike runtime Source/body
   // sequences, which remain in the census. Keep every current draw/owner field.
   const rendererDescriptor=value=>{if(!value||typeof value!=='object')return;delete value.sequence;for(const nested of Object.values(value))rendererDescriptor(nested);};
@@ -389,7 +396,7 @@ export function throughputContentCensus(s){
   work.admission=select('physics.io.cpu_admission',['metadata_reserved_bytes','coarse_pending','receiver_only','constructor_tickets','pending_tiles','required_actor_gpu_wait_bytes','required_render_gpu','required_sign_gpu_wait_bytes','source_support','tiles']);
   work.upgrade=select('physics.io.upgrade',['pending','preparing','render_fallbacks','required_credit_wait','wait']);
   work.scene=select('physics.scene',['chunks','detached','owned_bytes','props','shape_reservation_bytes','sleeping']);
-  return{content_census_version:1,prepared_content_sha256:hash(JSON.stringify(canonical(content))),resource_envelope_sha256:hash(JSON.stringify(canonical(envelopes))),prepared_work_sha256:hash(JSON.stringify(canonical(work)))};
+  return{content_census_version:THROUGHPUT_CENSUS_VERSION,prepared_content_sha256:hash(JSON.stringify(canonical(content))),resource_envelope_sha256:hash(JSON.stringify(canonical(envelopes))),prepared_work_sha256:hash(JSON.stringify(canonical(work)))};
 }
 export function productSourceReady(s){
   const p=s.physics;return p?.ready===true&&p.r2_ready===true&&!p.held_source_prefix&&p.r2_consumer_wait==null&&p.r2_unsupported_trunk==null;
@@ -651,7 +658,7 @@ export async function main(argv,scenario=null){
   async function menuReload(label){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
   async function shortProductThroughput(initial){
     assert.equal(initial.detailed_avatar.body,throughputCharacter,'ordinary stored Character did not reach actual first Start');
-    const receipt={mode:throughputMode,queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-before-and-after-warm-existing-ready-deadlines-v1'},phases:[],logical_controls:[],measured_wall_ms:0};
+    const receipt={mode:throughputMode,queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-before-and-after-warm-existing-ready-deadlines-census-v2'},phases:[],logical_controls:[],measured_wall_ms:0};
     if(initialTime){const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(Number(initialTime))).map(p=>[p.type,p.value]));const day=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(fields.weekday);assert(day>=0);const expected=day*86400+Number(fields.hour)*3600+Number(fields.minute)*60+Number(fields.second);assert(Math.abs(initial.progress.clock-(expected+initial.game.elapsed))<1e-5,'recorded instant did not reach actual first Start');}
     const epoch=initial.physics.epoch,money=initial.progress.money,health=initial.progress.health,collisions=initial.game.collisions,body=initial.detailed_avatar.body;
     let total=0;
@@ -660,7 +667,7 @@ export async function main(argv,scenario=null){
     function checkpoint(label,v){guard(v);productFamilies(v);const population={traffic:v.traffic?.poses,motion:v.motion?.poses,cycles:v.traffic?.cycle_poses,motion_cycles:v.motion?.cycle_poses,crowd:v.crowd?.state?.poses};
       const census=throughputContentCensus(v),population_sha256=hash(JSON.stringify(population)),state={game:v.game,progress:v.progress,epoch:v.physics.epoch,step:v.physics.scene.steps,player_vehicle:v.player_vehicle,population_sha256,...census};
       const scene=v.physics.scene;assert.equal(scene.solve_timing_enabled,true,'short throughput requires the opt-in actual pipeline counter');assert(Number.isSafeInteger(scene.solve_count)&&scene.solve_count>=0&&Number.isFinite(scene.solve_ms)&&scene.solve_ms>=0);
-      const record={label,file:'throughput-'+label+'.json',point:[v.game.walker.x,v.game.walker.y],epoch:v.physics.epoch,sequence:scene.steps,solve_timing_enabled:scene.solve_timing_enabled,solve_count:scene.solve_count,solve_ms:scene.solve_ms,elapsed:v.game.elapsed,clock:v.progress.clock,presentation_frames:v.frames,queue_poll:v.scripted_queue_poll,...census,population_sha256,state_sha256:hash(JSON.stringify(state)),traffic:v.traffic?.state?.active,crowd:v.crowd?.state?.active};json(join(out,record.file),v);return record;}
+      const record={label,file:'throughput-'+label+'.json',point:[v.game.walker.x,v.game.walker.y],epoch:v.physics.epoch,sequence:scene.steps,solve_timing_enabled:scene.solve_timing_enabled,solve_count:scene.solve_count,solve_ms:scene.solve_ms,elapsed:v.game.elapsed,clock:v.progress.clock,presentation_frames:v.frames,tram_picture_publications:v.trams.runtime.pictures.published,queue_poll:v.scripted_queue_poll,...census,population_sha256,state_sha256:hash(JSON.stringify(state)),traffic:v.traffic?.state?.active,crowd:v.crowd?.state?.active};json(join(out,record.file),v);return record;}
     let previousCheckpoint;
     async function settleLoad(start,label){
       const row=(receipt.load_settle??={})[label]={status_requests:0,sleep_requested_ms:0,sleep_wall_ms:0,completed_steps:0,settled:false},began=performance.now(),until=Math.min(latestReadyUntil,deadline);
