@@ -959,18 +959,61 @@ pub(crate) mod tests {
         cache.reconcile([demand(0)]).unwrap();
         let t = cache.requests()[0];
         assert!(cache.finish(t, Ok((payload(t.tile, true), 1))));
+        let world = cache.resident(t.tile).unwrap().payload.as_ref().unwrap().world.clone();
+        let collision = || {
+            let r = cache.resident(t.tile).unwrap();
+            assert_eq!(r.ticket, t);
+            assert_eq!(r.readiness, sop_world::streaming::Readiness::Collision);
+            assert_eq!((r.cpu_bytes, r.gpu_bytes), (1, 0));
+            assert!(r.error.is_none());
+            assert!(Arc::ptr_eq(&r.payload.as_ref().unwrap().world, &world));
+            let counts = cache.counts();
+            assert_eq!((counts.collision_ready, counts.failed, counts.pending_jobs), (1, 0, 0));
+        };
         let mut nav = Navigation::default();
+        // The ledger observer retains no reservation. Navigation's prepaid
+        // hold table stays alive until Navigation itself is dropped.
+        let ledger = nav.budget.clone();
+        let usage = |budget: &GraphBudget| {
+            let u = budget.usage();
+            (u.edges, u.points, u.bytes, u.references)
+        };
+        let baseline = usage(&ledger);
+        assert!(nav.city_hold.stamp.is_none() && nav.city_hold.retired.is_empty()
+            && nav.city_hold.finished.is_none());
+        let hold_bytes = std::mem::size_of::<CityHold>()
+            + nav.city_hold.retired.capacity() * std::mem::size_of::<TileId>();
+        assert_eq!(nav.city_hold._memory.bytes(), hold_bytes,
+            "the actual preallocated hold table remains fully funded");
+        assert_eq!(baseline, (0, 0, hold_bytes, 0));
+        collision();
         nav.queue(t);
-        nav.install_next(&cache);
-        assert!(nav.errors.contains_key(&t));
-        assert!(nav.drive.edges().is_empty() && nav.walk.edges().is_empty());
-        assert_eq!(nav.budget.usage().bytes, 0);
-        assert!(cache.resident(t.tile).unwrap().payload.is_some());
-        nav.retry();
-        assert!(nav.errors.is_empty());
-        nav.install_next(&cache);
-        assert!(nav.errors.contains_key(&t));
+        for attempt in 0..2 {
+            nav.install_next(&cache);
+            assert!(nav.errors.contains_key(&t));
+            assert!(nav.drive.edges().is_empty() && nav.walk.edges().is_empty());
+            assert!(nav.receipts.is_empty() && nav.tiles.is_empty());
+            assert!(nav.pending.is_empty() && nav.queued.is_empty());
+            assert_eq!(usage(&ledger), baseline,
+                "failed Walk returns Drive and staging credit on every attempt");
+            collision();
+            if attempt == 0 {
+                nav.retry();
+                assert!(nav.errors.is_empty());
+                assert_eq!(nav.pending.front(), Some(&t));
+                assert!(nav.queued.contains(&t));
+                assert_eq!(usage(&ledger), baseline);
+            }
+        }
         nav.retire(t);
         assert!(nav.errors.is_empty());
+        assert!(nav.receipts.is_empty() && nav.tiles.is_empty());
+        assert_eq!(usage(&ledger), baseline);
+        collision();
+        drop(nav);
+        assert_eq!(usage(&ledger), (0, 0, 0, 0),
+            "last Navigation owner returns the prepaid hold and every rollback lease");
+        collision();
+        eprintln!("bad-Walk rollback retained only idle hold {baseline:?} through both attempts; final ledger zero and collision owner unchanged");
     }
 }
