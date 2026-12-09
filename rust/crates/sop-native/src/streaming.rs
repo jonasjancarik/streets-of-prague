@@ -397,6 +397,12 @@ impl Streaming {
         self.route_error=None;self.start_navigation(runtime,proxy);
     }
     pub fn signs_requested(&self)->bool{self.signs_requested}
+    pub(crate) fn retire_held_prop_owners(&mut self, epoch:u64, physics:&crate::native_physics_main::State)->Result<()> {
+        anyhow::ensure!(!physics.has_scene(),"fresh prop retirement requires the real Scene to be gone");
+        self.benches.retire_for_held_start(epoch)?;
+        self.road_signs.retire_for_held_start(epoch)?;
+        Ok(())
+    }
     pub fn road_signs_status(&self,renderer:Option<&Renderer>)->serde_json::Value{let mut status=self.road_signs.status(&self.cache,renderer);status["recurring_overlap_bytes"]=serde_json::json!(self.sign_gpu_overlap);status["actor_gpu_wait_bytes"]=serde_json::json!(self.required_sign_gpu_wait);status["reserved_actor_gpu_bytes"]=serde_json::json!(self.reserved_sign_gpu.as_ref().map(sop_world::streaming::TemporaryGpu::bytes));status}
     #[allow(clippy::too_many_arguments,reason="Same Source epoch/Cache/Scene and exact unpublished picture scope")]
     pub fn update_road_signs(&mut self,epoch:u64,physics:&mut crate::native_physics_main::State,renderer:&mut Renderer,runtime:&tokio::runtime::Runtime,walker:Option<[f64;2]>,street:bool,preview:bool)->Result<()>{

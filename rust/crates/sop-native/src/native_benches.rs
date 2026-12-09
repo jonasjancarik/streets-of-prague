@@ -32,6 +32,20 @@ pub struct State {
     preparation_cpu:Option<usize>,
 }
 impl State {
+    /// The caller has retired the real Scene, before opening a fresh held
+    /// start. These admitted cells/actor loans cannot become preview owners.
+    pub(super) fn retire_for_held_start(&mut self, next_epoch: u64) -> Result<()> {
+        ensure!(next_epoch > self.epoch, "bench fresh retirement epoch");
+        self.kept.clear();
+        self.published.clear();
+        self.epoch = next_epoch;
+        self.error = None;
+        self.cold_bytes = 0;
+        self.preparation_cpu = None;
+        // Same Cache/model/frame bank: retained Vec capacity remains paid by
+        // _metadata. Cumulative transaction history is not a new Scene owner.
+        Ok(())
+    }
     pub fn preparation_cpu_bytes(&self)->Option<usize>{self.preparation_cpu}
     fn reserve_cpu(&mut self,cache:&Cache<PreparedTile>,bytes:usize,message:&'static str)->Result<TemporaryCpu>{
         if let Some(permit)=cache.reserve_temporary_cpu(bytes){Ok(permit)}else{self.preparation_cpu=Some(bytes);anyhow::bail!(message)}

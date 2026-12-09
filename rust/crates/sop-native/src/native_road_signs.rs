@@ -55,6 +55,19 @@ fn standing_page(readiness: Readiness) -> bool {
     matches!(readiness, Readiness::Coarse | Readiness::Fine)
 }
 impl State {
+    /// Only after real Scene retirement. Keep the old epoch so the ordinary
+    /// next update still cancels its unused actor quote and resets occupancy.
+    pub(super) fn retire_for_held_start(&mut self, next_epoch: u64) -> Result<()> {
+        ensure!(next_epoch > self.epoch, "sign fresh retirement epoch");
+        #[cfg(feature = "rapier-physics")]
+        self.kept.clear();
+        self.props_ready = false;
+        self.error = None;
+        self.waiting = false;
+        self.detail_budget_wait = None;
+        // Page/GPU/metadata and submitted Queue loans keep their real owners.
+        Ok(())
+    }
     pub fn props_ready(&self) -> bool { self.props_ready }
     fn cpu(cache: &Cache<PreparedTile>, bytes: usize) -> Result<TemporaryCpu> {
         cache

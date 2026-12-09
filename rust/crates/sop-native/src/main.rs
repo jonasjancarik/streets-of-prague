@@ -2600,6 +2600,9 @@ impl App {
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
         self.physics.reset();
+        if held.is_some() && let Some(stream)=&mut self.streaming {
+            stream.retire_held_prop_owners(u64::from(epoch),&self.physics)?;
+        }
         if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(true);}
         self.controlled_appearance = appearance;
         self.controlled_view = controlled_view;
