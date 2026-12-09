@@ -416,6 +416,7 @@ mod tests {
                     let build = || -> Result<crate::tile_job::PreparedTile> {
                         let mut input = ready(TileBytes::fetch(&files, &index, id))?
                             .with_source_ground()
+                            .with_static_tram_request(crate::static_tram::Request::Requested)
                             .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
                         if quality {
                             input = input.with_ground_spacing(crate::ground_quality::Spacing {
@@ -594,6 +595,142 @@ mod tests {
             assert_ne!(
                 render_profiles[0], render_profiles[1],
                 "actual explicit render output needs its own witness"
+            );
+        }
+        Ok(())
+    }
+    #[test]
+    #[ignore = "actual unrequested Source ground retains no witness or metadata invoice; no game/GPU"]
+    fn actual_unrequested_source_ground_has_no_witness_overhead() -> Result<()> {
+        use crate::{
+            AssetSource, MapIndex, static_tram::Request, streaming::TileId, tile_job::TileBytes,
+        };
+        use std::{
+            future::Future,
+            path::PathBuf,
+            sync::Arc,
+            task::{Context as TaskContext, Poll, Waker},
+        };
+        struct Files(PathBuf);
+        impl AssetSource for Files {
+            async fn read(&self, p: &str) -> Result<Vec<u8>> {
+                Ok(std::fs::read(self.0.join(p))?)
+            }
+            async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+                match std::fs::read(self.0.join(p)) {
+                    Ok(v) => Ok(Some(v)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            }
+        }
+        fn ready<F: Future>(f: F) -> F::Output {
+            let mut f = std::pin::pin!(f);
+            match f.as_mut().poll(&mut TaskContext::from_waker(Waker::noop())) {
+                Poll::Ready(v) => v,
+                _ => panic!("immediate actual input"),
+            }
+        }
+        let files = Files(PathBuf::from(
+            std::env::var_os("SOP_ACTUAL_PRAHA").context("actual Prague absolute path")?,
+        ));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        assert!(!crate::bounded::TileSurfaces::default().render_ground_witness);
+        for quality in [false, true] {
+            let build = |request| -> Result<crate::tile_job::PreparedTile> {
+                // The historical Shared work profile is intentional here.
+                let mut input = ready(TileBytes::fetch(&files, &index, TileId(53, 61)))?
+                    .with_source_ground()
+                    .with_static_tram_request(request);
+                if quality {
+                    input = input.with_ground_spacing(crate::ground_quality::Spacing {
+                        fine: 2.,
+                        flat: 8.,
+                    })?;
+                }
+                input.build_with_sources_and_coverage_and_bins(
+                    index.clone(),
+                    Some(sources.clone()),
+                    &[],
+                    None,
+                    || false,
+                )
+            };
+            let reference = without_witness(|| build(Request::Requested))?;
+            let quiet = build(Request::Unrequested)?;
+            let wanted = build(Request::Requested)?;
+            assert!(quiet.physics.as_ref().is_ok_and(Option::is_none));
+            assert!(quiet.static_tram.as_ref().is_ok_and(Option::is_none));
+            assert!(quiet.world.render_ground_layers().is_none());
+            assert_eq!(quiet.world.render_ground_metadata_work(), 0);
+            assert_eq!(
+                quiet.world.retained_bytes()?,
+                reference.world.retained_bytes()?
+            );
+            assert_eq!(
+                quiet.ground_world_pin_bytes(),
+                reference.ground_world_pin_bytes()
+            );
+            let bank = reference
+                .static_tram
+                .as_ref()
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .as_ref()
+                .context("requested tram bank")?;
+            assert_eq!(
+                quiet.cpu_budget_bytes,
+                reference.cpu_budget_bytes - bank.retained_bytes(),
+                "unrequested packet has neither tram bank nor witness metadata charge"
+            );
+            for other in [&reference, &wanted] {
+                assert_eq!(quiet.chunks.len(), other.chunks.len());
+                for (a, b) in quiet.chunks.iter().zip(other.chunks.iter()) {
+                    assert_eq!(a.indices, b.indices);
+                    assert_eq!(
+                        bytemuck::cast_slice::<crate::Vertex, u8>(&a.vertices),
+                        bytemuck::cast_slice::<crate::Vertex, u8>(&b.vertices)
+                    );
+                    assert_eq!(
+                        (a.role, a.material, a.visibility, a.double_sided),
+                        (b.role, b.material, b.visibility, b.double_sided)
+                    );
+                }
+                let a = quiet.world.paved.context("Source paved receipt")?;
+                let b = other
+                    .world
+                    .paved
+                    .context("requested Source paved receipt")?;
+                assert_eq!(
+                    (a.stats.parent_clip_work, a.stats.work, a.stats.work_cap),
+                    (b.stats.parent_clip_work, b.stats.work, b.stats.work_cap)
+                );
+                assert_eq!(format!("{:?}", a.error), format!("{:?}", b.error));
+            }
+            let layers = wanted
+                .world
+                .render_ground_layers()
+                .context("requested render witness")?;
+            let heap = layers
+                .iter()
+                .map(|l| std::mem::size_of::<Layer>() + l.retained_bytes())
+                .sum::<usize>();
+            assert_eq!(
+                wanted.world.retained_bytes()? - quiet.world.retained_bytes()?,
+                heap
+            );
+            assert_eq!(
+                wanted.ground_world_pin_bytes() - quiet.ground_world_pin_bytes(),
+                heap
+            );
+            assert_eq!(wanted.cpu_budget_bytes - reference.cpu_budget_bytes, heap);
+            assert!(wanted.world.render_ground_metadata_work() > 0);
+            eprintln!(
+                "RENDER_GROUND_GATE quality={quality} profile=Shared unrequested_world={} unrequested_pin={} unrequested_packet={} requested_witness_heap={heap} unrequested_metadata_work=0 requested_metadata_work={}",
+                quiet.world.retained_bytes()?,
+                quiet.ground_world_pin_bytes(),
+                quiet.cpu_budget_bytes,
+                wanted.world.render_ground_metadata_work()
             );
         }
         Ok(())

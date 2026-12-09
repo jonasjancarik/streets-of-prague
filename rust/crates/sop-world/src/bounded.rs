@@ -77,6 +77,9 @@ pub struct TileSurfaces {
     pub original_ipr_digest:Option<[u8;32]>,
     pub source_shelters_expected:bool,
     pub ground_spacing:Option<crate::ground_quality::Spacing>,
+    /// Request policy for every receiver in the consumer's cohort, including
+    /// tiles with no local rail geometry. Ordinary Source ground stays lean.
+    pub render_ground_witness:bool,
     pub roof_clutter:Option<bool>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
@@ -601,7 +604,7 @@ impl World {
                 let remaining=budget.phase_limit.checked_sub(held).context("ground actual remaining worker")?;
                 let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
                 let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
-                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
+                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
                 world.render_ground=ground.witness.take();
                 let render_work=ground.work;
                 ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
