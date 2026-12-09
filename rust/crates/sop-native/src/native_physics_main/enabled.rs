@@ -743,7 +743,8 @@ impl State {
         let scene=self.scene.as_deref().ok_or(("physics.scene",0,1))?;
         let s=scene.status();if s.epoch!=self.epoch{return Err(("physics.scene_epoch",s.epoch as usize,self.epoch as usize));}
         let ready=self.ready()&&self.r2_consumer_wait.is_none();
-        scene.scripted_foot_invariants(original_present,ready)?;
+        if scene.steps()==0&&!scene.r2_active(){scene.scripted_initial_foot_invariants()?;}
+        else{scene.scripted_foot_invariants(original_present,ready)?;}
         let extra=scene.supplementary_shape_bytes();let expected=scene_reservation(true)+extra;
         let actual=self._charge.as_ref().map_or(0,|c|c.bytes())+extra;
         if actual!=expected{return Err(("physics.scene_reservation",actual,expected));}

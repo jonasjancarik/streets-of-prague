@@ -1,5 +1,12 @@
 # Rust engine port: remaining-stage ledger
 
+## Return picture repaired; cold R2 observation scope — 9 December
+
+2026-12-09T16:29:31+01:00 — R252 short actual play/manual save passes; Return held-picture repair works, Continue restores exact player geography/progress. Whole check FAIL65.700s before first restored tick: strict Foot observer applies active-R2 invariant to a legitimate zero-tick Scene before Source first callback admits R2. Real Scene epoch3/steps0/r2null. No GPU OOM/panic; owned process exits0. R253 adds explicit zero-tick/no-R2/no-legacy-authority/prepaid-R2-budget validation with all unchanged shared resource/roster checks; existing active checker stays strict and is required after first solve. Source callbacks/order/actors/bytes/solver untouched.
+
+Receipt: docs/evidence/rust-rapier-praha-smoke/1796829880801-8184, native-error-0.json retains exact entry guard failure. R252 strict32.3955s/optimized206.1179s; frozenc9ff415e. No fresh-process reload or New pass claimed yet.
+
+
 ## Solo actual play reaches Return picture blocker — 9 December
 
 2026-12-09T16:19:59+01:00 — R251b clears ordinary startup:406actual ticks/6.767sim seconds, walk0.624m, timed original Hatch entry, Physical drive3.191m/steer/brake/exit and valid manual Source save. Whole lifecycle FAIL169.122s at Return held-picture readiness: real Scene retired but renderer retained10selected sign actors against empty poses. Later uncaptured GPU OOM errors recorded; exit0 is NOT a clean pass. Current bounded repair publishes the empty sign actor roster through the existing checked upload only after preview proves no Scene/physical owners; current GPU/Queue payment remains retained. Next R252 combined build and same ordinary check; fresh reload/New remain unqualified.

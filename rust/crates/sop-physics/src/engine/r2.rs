@@ -382,6 +382,18 @@ impl Scene {
     /// Borrowed equivalents of the existing Native R2/Scene resource and
     /// ownership observer. No JSON, actor selection, publication or solve.
     pub fn scripted_foot_invariants(&self,original_present:bool,r2_ready:bool)->Result<(),(&'static str,usize,usize)>{
+        self.scripted_foot_resources(Some(original_present),r2_ready)
+    }
+    /// Source admits its first R2 owners inside the first fixed callback. Before
+    /// that callback, prove genuine absence of both movement authorities and a
+    /// zero-tick R2-budgeted Scene, with the same resource/Source-roster checks.
+    pub fn scripted_initial_foot_invariants(&self)->Result<(),(&'static str,usize,usize)>{
+        if self.steps!=0{return Err(("r2.initial_scene_steps",self.steps as usize,0));}
+        if !self.r2_budget{return Err(("r2.initial_budget",0,1));}
+        if self.r2.is_some()||self.proxy.is_some(){return Err(("r2.initial_authority",1,0));}
+        self.scripted_foot_resources(None,false)
+    }
+    fn scripted_foot_resources(&self,original_present:Option<bool>,r2_ready:bool)->Result<(),(&'static str,usize,usize)>{
         macro_rules! eq{($field:literal,$actual:expr,$expected:expr)=>{{let(a,b)=($actual,$expected);if a!=b{return Err(($field,a,b));}}}}
         macro_rules! le{($field:literal,$actual:expr,$limit:expr)=>{{let(a,b)=($actual,$limit);if a>b{return Err(($field,a,b));}}}}
         eq!("scene.memory_profile",usize::from(self.memory_profile==SceneMemoryProfile::NativeFullCityCache49),1);
@@ -392,15 +404,17 @@ impl Scene {
         eq!("scene.chunk_limit",s.chunk_limit,NATIVE_R2_SOURCE_CHUNKS);le!("scene.chunks",s.chunks,s.chunk_limit);
         eq!("scene.static_collider_limit",s.static_collider_limit,128);
         if s.owned_bytes>=R2_OWNER_RECORD_BYTES{return Err(("scene.owner_record_credit",s.owned_bytes,R2_OWNER_RECORD_BYTES-1));}
-        let r=self.r2.as_ref().ok_or(("r2.active",0,1))?;
-        eq!("r2.original_present",usize::from(r.hatch.is_some()),usize::from(original_present));
+        if let Some(original_present)=original_present{
+            let r=self.r2.as_ref().ok_or(("r2.active",0,1))?;
+            eq!("r2.original_present",usize::from(r.hatch.is_some()),usize::from(original_present));
+        }
         let constants=&actors::contact_capacity::ROAD_PEERS;
         eq!("r2.road_peers",*constants,1024);eq!("r2.people",actors::contact_capacity::PEOPLE,97);
         eq!("r2.actors",actors::CAPACITY,1122);eq!("r2.proxy_slots",actors::PROXY_CAPACITY,3476);
         eq!("r2.primitive_shape_capacity",SHAPE_CAPACITY_BYTES,(actors::PROXY_CAPACITY+2)*128);
         eq!("r2.footprint_inputs",self.pins.body_capacity(),2489+1024+(128-32));
         le!("r2.owner_records",records_capacity_bytes(self.limits),R2_OWNER_RECORD_BYTES-1);
-        if let Some(c)=r.contact_budget.counts()&&r2_ready{
+        if let Some(c)=self.r2.as_ref().and_then(|r|r.contact_budget.counts())&&r2_ready{
             le!("r2.solver_pairs",c.solver,actors::contact_capacity::SOLVER_PAIRS);
             le!("r2.host_pairs",c.host,actors::contact_capacity::HOST_CAR_PAIRS);
         }
@@ -1304,7 +1318,15 @@ mod tests {
         let mut scene=Scene::new_with_memory_profile(1,map,assets,limits,SceneMemoryProfile::NativeFullCityCache49).unwrap();
         scene.configure_r2_budget().unwrap();
         assert_eq!(scene.scripted_foot_invariants(false,false).unwrap_err().0,"r2.active");
+        assert_eq!(scene.scripted_initial_foot_invariants(),Ok(()));
+        scene.fault=true;
+        assert_eq!(scene.scripted_initial_foot_invariants().unwrap_err().0,"scene.fault");
+        scene.fault=false;
+        scene.steps=1;
+        assert_eq!(scene.scripted_initial_foot_invariants().unwrap_err().0,"r2.initial_scene_steps");
+        scene.steps=0;
         scene.prepare_r2_original(1,None,&Inputs::default()).unwrap();
+        assert_eq!(scene.scripted_initial_foot_invariants().unwrap_err().0,"r2.initial_authority");
         assert_eq!(scene.scripted_foot_invariants(false,false),Ok(()));
         assert_eq!(scene.scripted_foot_invariants(true,false).unwrap_err().0,"r2.original_present");
         scene.fault=true;
