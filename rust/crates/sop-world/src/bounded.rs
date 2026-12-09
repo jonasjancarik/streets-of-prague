@@ -112,6 +112,7 @@ pub struct World {
     pub shelters:Option<Box<crate::stop_shelters::Prepared>>,
     /// Actual shared f64 ground/render producer; independent of IR emission.
     pub source_ground:bool,
+    render_ground:Option<crate::physics_source::render_ground::Witness>,
     pub passages:crate::passages::State,
     pub index: Arc<MapIndex>,
     pub standing_request:crate::standing_trees::Request,
@@ -445,6 +446,7 @@ impl World {
             landmarks:surfaces.landmarks,
             shelters:None,
             source_ground,
+            render_ground:None,
             index,
             tiles,
             mesh,
@@ -592,14 +594,15 @@ impl World {
                 if budget.actual_phases{ensure!(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?.checked_add(extra).is_some_and(|n|n<=budget.phase_limit),"ground attributes actual complete worker overlap");}
                 let physical_work=if world.render_spacing.is_some(){
                     let bytes=budget.phase_limit.checked_sub(held_for(capture.as_deref().map_or(0,|c|c.construction_limit_bytes()))?).context("ground physical remaining worker")?;
-                    let work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work)?.work}else{0};
+                    let work=if let Some(c)=capture.as_deref_mut(){world.source_ground_mode(Some(c),k,&stair_coverage,&mut cut_index,source_cancel,physics::GroundPicture::None{bytes},budget.ground_work,false)?.work}else{0};
                     cut_index=None;work
                 }else{0};
                 let held=held_for(capture.as_deref().map_or(0,|c|if world.render_spacing.is_some(){c.observed_stats().retained_bytes}else{c.construction_limit_bytes()}))?;
                 let remaining=budget.phase_limit.checked_sub(held).context("ground actual remaining worker")?;
                 let picture=if let Some(spacing)=world.render_spacing{physics::GroundPicture::Quality{spacing,bytes:remaining.min(crate::ground_subdivision::Limits::default().bytes)}}else{physics::GroundPicture::Default{bytes:remaining}};
                 let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
-                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work)?;
+                let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
+                world.render_ground=ground.witness.take();
                 let render_work=ground.work;
                 ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
                 ensure!(ground.work<=budget.ground_work.limit(),"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,budget.ground_work.limit(),ground.mask_work,ground.refine_work);
@@ -645,7 +648,7 @@ impl World {
                 terrain = stair_ground.as_mut().unwrap().replace(terrain)?;
             }
             let area_live=crate::pavement_laying::sum_bytes([actual_pavement_siblings,world.retained_bytes()?,crate::pavement_laying::mesh_bytes(&terrain),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes()),render_parts.as_ref().map_or(0,|p|p.retained_bytes()),capture.as_deref().map_or(0,|c|c.observed_stats().retained_bytes)]).map_err(|e|anyhow::anyhow!("{e:?}"))?;
-            let (areas,receipt)=world.paved_areas(pavement_budget,area_live,source_ground,&terrain,captured_ground.as_ref().map(|g|g.work),&||source_cancel.is_some_and(|f|f()));
+            let (areas,receipt)=world.paved_areas(pavement_budget,area_live,source_ground,&terrain,captured_ground.as_ref().map(|g|g.clip_work()),&||source_cancel.is_some_and(|f|f()));
             ensure!(!matches!(receipt.error,Some(paved::Error::Cancelled)),"paved area cancelled");
             paved_areas=areas;world.paved=Some(receipt);
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
@@ -1811,10 +1814,16 @@ impl World {
             cell
         }
     }
+    /// Actual render-producer f64 geometry, independent of physical capture and
+    /// owned/pinned solely by this immutable World. Never cooking authority.
+    pub fn render_ground_layers(&self)->Option<&[crate::physics_source::Layer]>{self.render_ground.as_ref().map(crate::physics_source::render_ground::Witness::layers)}
+    #[cfg(test)]
+    pub(crate) fn render_ground_metadata_work(&self)->u64{self.render_ground.as_ref().map_or(0,crate::physics_source::render_ground::Witness::work)}
     pub fn retained_bytes(&self) -> Result<usize> {
         // Shared MapIndex is counted by the host once. Metadata's serde buffers are
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
+            self.render_ground.as_ref().map_or(0,crate::physics_source::render_ground::Witness::heap_bytes),
             self.osm_buildings.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()),
             self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),

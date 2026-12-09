@@ -2,9 +2,24 @@
 //! Collector triangles or changes any sampler, cell, level or support owner.
 use super::*;
 use crate::{ground_subdivision as g, ground_quality::Spacing, road_height::Side};
+// The final argument is the actual live kernel/cache capacity at emission,
+// prepaid beside display old/new growth and the render witness lookup/growth.
+type Emit<'a>=dyn FnMut([[f64;3];3],Option<[f64;3]>,usize)->Result<()>+'a;
 #[derive(Clone, Copy)]
 pub(in super::super) enum GroundPicture { None { bytes:usize }, Default { bytes:usize }, Quality { spacing:Spacing, bytes:usize } }
 impl GroundPicture {
+    pub(super) fn bytes(self)->usize {match self{Self::None{bytes}|Self::Default{bytes}|Self::Quality{bytes,..}=>bytes}}
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_witness(self,mesh:&mut Mesh,t:[[f64;3];3],color:[f32;3],up:bool,kind:Kind,witness:&mut crate::physics_source::render_ground::Builder,phase:usize,kernel:usize,cancel:Option<&dyn Fn()->bool>)->Result<()>{
+        if matches!(self,Self::None{..}){return Ok(());}
+        let cap=16*1024*1024/std::mem::size_of::<crate::Vertex>();
+        let next=if mesh.vertices.capacity()<mesh.vertices.len()+3{(mesh.vertices.capacity().max(64)*2).min(cap).max(mesh.vertices.len()+3)}else{0};
+        let raw=crate::streaming::checked_bytes([kernel,crate::pavement_laying::mesh_bytes(mesh),next*std::mem::size_of::<crate::Vertex>()])?;
+        let available=phase.checked_sub(raw).context("render ground witness actual callback overlap")?;
+        witness.triangle(kind,t,available,cancel)?;
+        ensure!(raw.checked_add(witness.bytes()).is_some_and(|n|n<=phase),"render ground witness callback phase");
+        self.render(mesh,t,color,up)
+    }
     pub(super) fn capped(self,cap:usize)->Self{match self{Self::None{bytes}=>Self::None{bytes:bytes.min(cap)},Self::Default{bytes}=>Self::Default{bytes:bytes.min(cap)},Self::Quality{spacing,bytes}=>Self::Quality{spacing,bytes:bytes.min(cap)}}}
 
     pub(super) fn remaining(self,held:usize)->Result<Self>{match self{Self::Quality{spacing,bytes}=>Ok(Self::Quality{spacing,bytes:bytes.checked_sub(held).context("ground render actual phase overlap")?}),Self::Default{bytes}=>Ok(Self::Default{bytes:bytes.checked_sub(held).context("ground default actual phase overlap")?}),Self::None{bytes}=>Ok(Self::None{bytes:bytes.checked_sub(held).context("ground physical actual phase overlap")?})}}
@@ -29,15 +44,15 @@ impl GroundPicture {
 
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3])->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,None,cancel,work,&mut|t,_|emit(t))
+    pub(super) fn finish(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],usize)->Result<()>)->Result<()>{
+        self.finish_attributed(world,input,cache,None,cancel,work,&mut|t,_,held|emit(t,held))
     }
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3])->Result<()>)->Result<()>{
-        self.finish_attributed(world,input,cache,Some(extra),cancel,work,&mut|t,uv|emit(t,uv.context("actual Source scalar absent")?))
+    pub(super) fn finish_with_extra(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:&dyn Fn(usize,[f64;3])->Result<f64>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],[f64;3],usize)->Result<()>)->Result<()>{
+        self.finish_attributed(world,input,cache,Some(extra),cancel,work,&mut|t,uv,held|emit(t,uv.context("actual Source scalar absent")?,held))
     }
     #[allow(clippy::too_many_arguments)]
-    fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut dyn FnMut([[f64;3];3],Option<[f64;3]>)->Result<()>)->Result<()>{
+    fn finish_attributed(self,world:&World,input:&[[[f64;3];3]],cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,work:&mut u64,emit:&mut Emit<'_>)->Result<()>{
         let Self::Quality{spacing,bytes}=self else{return Ok(());};
         if input.is_empty(){return Ok(());}
         let remaining=SOURCE_GROUND_WORK.checked_sub(*work).context("ground render remaining work")?;
@@ -85,7 +100,7 @@ fn seed(world:&World,mut p:[[f64;2];3],available:usize,work_budget:u64,cancel:Op
     let g=prepared.geometry;for ids in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground coarse seed cancelled");emit(ids.map(|i|{let p=g.positions[i];[p[0],-p[2],0.]}))?;}Ok(work)
 }
 #[allow(clippy::too_many_arguments)]
-fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,emit:&mut dyn FnMut([[f64;3];3],Option<[f64;3]>)->Result<()>)->Result<u64>{
+fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work_budget:u64,cache:&mut Option<Vec<[f64;4]>>,extra:Option<&dyn Fn(usize,[f64;3])->Result<f64>>,cancel:Option<&dyn Fn()->bool>,emit:&mut Emit<'_>)->Result<u64>{
     spacing.validate()?;ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");
     // Existing shared kernel's128MiB ceiling remains unchanged. This child is
     // additionally capped by the real remaining prepaid Source worker tail.
@@ -140,7 +155,8 @@ fn finish(world:&World,input:&[[[f64;3];3]],spacing:Spacing,available:usize,work
     for (i,p) in conformed.prepared.geometry.positions.iter_mut().enumerate(){let side=conformed.sides.as_ref().map_or(Side::False,|s|Side::Label(s[i]));p[1]=source.h(p[0],-p[2],side)?;}
     let work=conformed.prepared.work.checked_add(grade_work).and_then(|n|n.checked_add(index_work)).and_then(|n|n.checked_add((conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len()) as u64)).context("ground render aggregate work")?;ensure!(work<=work_budget,"ground render aggregate work limit");
     #[cfg(test)] eprintln!("ground finish actual tile=({},{}),fine={},input={},seed_vertices={},vertices={},indices={},work={},grade={},index={},refine={},cut={},conform={},tail={}",tile.i,tile.j,spacing.fine,input.len(),seed_count,conformed.prepared.geometry.positions.len(),conformed.prepared.geometry.indices.len(),work,grade_work,index_work,refinement_work,cut_work-refinement_work,conformed.prepared.work-cut_work,conformed.prepared.geometry.positions.len()*2+conformed.prepared.geometry.indices.len());
-    let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}),g.extra.as_ref().map(|extra|t.map(|i|extra[i])))?;}Ok(work)
+    let emission_held=crate::streaming::checked_bytes([held,conformed.prepared.geometry.retained_bytes(),conformed.sides.as_ref().map_or(0,Vec::capacity)])?;
+    let g=conformed.prepared.geometry;for t in g.indices.as_chunks::<3>().0{ensure!(!cancel.is_some_and(|f|f()),"ground render cancelled");emit(t.map(|i|{let p=g.positions[i];[p[0],-p[2],p[1]]}),g.extra.as_ref().map(|extra|t.map(|i|extra[i])),emission_held)?;}Ok(work)
 }
 
 /// Exact immutable Source footprint AABBs. Existing inclusive rejection,

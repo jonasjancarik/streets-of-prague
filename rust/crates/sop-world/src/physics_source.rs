@@ -6,6 +6,7 @@ use std::{mem::size_of, sync::Arc};
 mod build_tests;
 pub mod kerbs;
 pub(crate) mod vertex_index;
+pub(crate) mod render_ground;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

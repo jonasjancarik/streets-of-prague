@@ -19,6 +19,7 @@ pub(crate) struct RenderParts {
     reference: Mesh,
 }
 impl RenderParts {
+    pub(crate) fn is_support_only(&self)->bool{self.support_only}
     pub(crate) fn support_only()->Self{Self{support_only:true,..Self::default()}}
     pub(crate) fn stage_visible(
         &mut self,
