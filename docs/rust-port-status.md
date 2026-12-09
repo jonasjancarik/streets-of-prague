@@ -1,5 +1,31 @@
 # Rust engine port: remaining-stage ledger
 
+## R250 reaches six R1 publications; actual-phase wrapper blocks — 9 December
+
+Source `9e2193b03` passes combined strict52.4414s/optimized325.1794s;
+frozen `af2a4d92cf25090d3df78cc8d7b08ee81fe564818b3ee2f8683e7715d2f76e90`,
+89,808,384B. One product1796827239577-44908 FAIL35.799s,115 Step requests,
+zero completed ticks. The earlier close-facade refusal is absent; six required
+R1 replacements publish, then `R1 live facade staging exceeds capture phase
+budget` stops ordinary startup. Failure's full Physics is embedded in the first
+line of result.error; last.json.last is an earlier sample, not the failure.
+Scene has no fault; shutdown cleanup uses SIGTERM after final auto-save refuses
+the still-preparing aircraft Source phase. Source/protected user3 unchanged.
+
+Water confirmed the R1 entry wrapper still always requires the conservative
+336MiB capture sum, even for an authenticated GeneratedWithin actual-phase
+recipe whose minimum is176MiB. Exact failed permit is unavailable after pending
+destruction; no replay to recover it. The bounded correction must preserve the
+original full/cached guard, fund actual preflight/early owners and retain every
+later phase/cook/output check. One actual52_59 pair through the CHANGED public
+wrapper is planned; no broad suite, top-up policy change or roof fixture hunt.
+
+Photo controller routing `a5061ec4b` (worker `a503e5603`) is integrated after
+R250 closed: existing modal arrows/Enter/Escape inside Photo, with old-frame
+events stopped when Photo closes. Three added/one replaced line; no new entry
+binding or allocation. Compilation and one optional affected ordinary Photo-pad
+check await the next combined candidate. No physical-controller/OS-dialog pass.
+
 ## IPR flat-roof adapter integrated; R250 combined candidate — 9 December
 
 `41e88520f` (worker `73661d5aa`) connects actual IPR flat-roof sites and

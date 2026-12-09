@@ -1,5 +1,17 @@
 # Rust parallel implementation
 
+## R251 bounded startup wrapper correction and Photo check — 9 December
+
+R250 build passes; one product1796827239577-44908 fails35.799s after six
+R1 publications/115 Step requests/zero ticks. Water owns the ordinary-startup
+GeneratedWithin wrapper correction, preserving authentic actual early owners
+and all full/cached/later guards; one actual52_59 public-wrapper pair and Native
+declaration only. Exact failed loan is unknown; no recovery replay or roof hunt.
+Root integrated Photo input `a5061ec4b` only after R250 closed. Refresh adds a
+small opt-in Photo-pad check to the existing product path, preserving later
+assertions and Source minute restoration. Water sole compiler; no game/GPU or
+production activity. Root batches compatible changes for the next candidate.
+
 ## R250 source batch complete; Root owns next candidate — 9 December
 
 Water returned clean/quiescent `73661d5aa`, integrated as `41e88520f`: IPR
