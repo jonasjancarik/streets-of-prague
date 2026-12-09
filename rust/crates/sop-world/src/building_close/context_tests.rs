@@ -218,3 +218,98 @@ fn context_refuses_nonmonotone_source_before_walls_escape() {
     .unwrap();
     assert!(format!("{error:#}").contains("close parent belongs to two groups"));
 }
+
+#[test]
+fn packed_source_empty_inventory_is_funded_bound_to_ordinal_and_source_lifetime() -> Result<()> {
+    let owner = index();
+    let walls = |n: usize| {
+        (0..n)
+            .map(|i| Wall {
+                id: i as u32,
+                parents: vec![i as u32],
+                input: Vec::new(),
+                links: Vec::new(),
+                bounds: [[0.; 3], [1.; 3]],
+                normal: [0., 0., 1.],
+                shops: Vec::new(),
+                plaques: Vec::new(),
+            })
+            .collect::<Vec<_>>()
+    };
+    for n in [0, 1, 7, 8, 9, 65] {
+        let source = Arc::new(Source::new(
+            &owner,
+            crate::streaming::TileId(1, 1),
+            [3; 32],
+            walls(n),
+        )?);
+        assert_eq!(source.inventory_bytes(), n.div_ceil(8));
+        assert_eq!(source.context_work, n.div_ceil(8));
+        assert_eq!(source.bytes, source.owned_bytes()?);
+        assert_eq!(source.empty_count(), 0);
+        assert!(source.is_empty_ordinal(n).is_err());
+        for ordinal in 0..n {
+            let key = Key {
+                ticket: Ticket {
+                    tile: source.tile,
+                    generation: 1,
+                },
+                wall: ordinal as u32,
+                generation: 1,
+                digest: source.digest,
+            };
+            let proof = SourceNone {
+                source: Arc::downgrade(&source),
+                key: key.clone(),
+                ordinal,
+                work: 0,
+            };
+            assert!(proof.publish_empty(&source, &key, &owner)?);
+            assert!(!proof.publish_empty(&source, &key, &owner)?);
+            for i in 0..n {
+                assert_eq!(source.is_empty_ordinal(i)?, i <= ordinal);
+            }
+            let fresh = Arc::new(Source::new(&owner, source.tile, source.digest, walls(n))?);
+            assert!(proof.publish_empty(&fresh, &key, &owner).is_err());
+            assert_eq!(fresh.empty_count(), 0);
+            let other_index = index();
+            assert!(proof.publish_empty(&source, &key, &other_index).is_err());
+        }
+        println!(
+            "SOURCE_EMPTY_INVENTORY walls={n} header={} capacity={} retained={} init_work={}",
+            size_of::<Source>(),
+            source.inventory_bytes(),
+            source.bytes,
+            source.context_work
+        );
+    }
+    assert!(Source::inventory_bytes_for(usize::MAX).is_err());
+    assert!(
+        Source::new_funded(
+            &owner,
+            crate::streaming::TileId(1, 1),
+            [0; 32],
+            walls(9),
+            0,
+            1
+        )
+        .is_err()
+    );
+    assert!(
+        Source::new_funded(
+            &owner,
+            crate::streaming::TileId(1, 1),
+            [0; 32],
+            walls(9),
+            WORK,
+            2
+        )
+        .is_err()
+    );
+    let mut huge = walls(1);
+    huge[0]
+        .input
+        .try_reserve_exact(SOURCE_BYTES / size_of::<InputVertex>() + 1)?;
+    assert!(Source::new(&owner, crate::streaming::TileId(1, 1), [0; 32], huge).is_err());
+    Ok(())
+}

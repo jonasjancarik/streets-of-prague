@@ -370,10 +370,10 @@ pub(crate) fn prepare_limited(
         source.digest == key.digest && source.tile == key.ticket.tile,
         "close source ticket/digest"
     );
-    let w = source
+    let (ordinal,w) = source
         .walls
-        .iter()
-        .find(|w| w.id == key.wall)
+        .iter().enumerate()
+        .find(|(_,w)| w.id == key.wall)
         .context("close group absent")?;
     ensure!(
         w.input.len().is_multiple_of(3) && !w.input.is_empty(),
@@ -743,7 +743,7 @@ pub(crate) fn prepare_limited(
         // The small escaping proof and error handle overlap the original arenas.
         let proof_bytes=size_of::<SourceNone>()+size_of::<anyhow::Error>();
         ensure!(out.meter.output_bytes*2+out.meter.scratch+proof_bytes<=limit,"close actual Source None phase");
-        return Err(SourceNone{source:Arc::downgrade(&source),key,work:out.meter.work}.into());
+        return Err(SourceNone{source:Arc::downgrade(&source),key,ordinal,work:out.meter.work}.into());
     }
     for (field, words) in [
         (8, auxiliaries.plates),

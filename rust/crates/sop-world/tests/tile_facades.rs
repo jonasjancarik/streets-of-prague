@@ -8,6 +8,9 @@ use std::{cell::Cell, collections::BTreeMap, io::Write, sync::Arc};
 #[cfg(not(target_arch="wasm32"))]
 #[path="../../sop-native/src/native_close_facades/outcome.rs"]
 mod native_close_outcome;
+#[cfg(not(target_arch="wasm32"))]
+#[path="../../sop-native/src/native_close_facades/selection.rs"]
+mod native_close_selection;
 
 #[derive(Default)]
 struct Memory {
@@ -508,8 +511,69 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
     let world = Arc::downgrade(&p.world);
     let chunks = Arc::downgrade(&p.chunks);
     let pin = p.ground_world_pin_bytes();
+    let eye = [
+        -4202.315119124254,
+        p.world.ground(-4202.315119124254, 2267.490058976831) + 1.6,
+        -2267.490058976831,
+    ];
+    let collect = || {
+        native_close_selection::collect(
+            std::iter::once(native_close_selection::View {
+                ticket: Ticket {
+                    tile: id,
+                    generation: 1,
+                },
+                source: &source,
+                world: &p.world,
+            }),
+            eye,
+            true,
+            1024.,
+            1032.,
+            54,
+            |_, _| false,
+        )
+    };
+    // Wide collector-only reach fills the fixed54 slots using this SAME actual
+    // Source and stationary recorded body; it is not a game/settings override.
+    let (before, before_total) = collect()?;
+    let before_ids = before.iter().map(|r| r.2).collect::<Vec<_>>();
+    drop(before);
+    assert_eq!(before_ids.len(), 54);
+    assert!(before_ids.contains(&3428) && before_ids.contains(&4182));
+    let mut row_slots = before_ids.clone();
+    let row_capacity = row_slots.capacity();
+    assert_eq!(source.empty_count(), 0);
+    println!(
+        "SOURCE_EMPTY_ACTUAL_BEFORE walls={} header={} bitmap={} context_bytes={} context_work={} packet={} shell_context={} shell_peak={}",
+        source.walls.len(),
+        std::mem::size_of::<sop_world::building_close::Source>(),
+        source.inventory_bytes(),
+        source.bytes,
+        source.context_work,
+        p.cpu_budget_bytes,
+        p.shell
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .retained_context_bytes(),
+        p.shell
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .stats
+            .preparation_bound
+    );
+    assert_eq!(source.bytes, source.owned_bytes()?);
+    assert_eq!(source.bytes, 293_888 + 61);
+    assert_eq!(source.context_work, 356_094 + 37);
+    assert_eq!(p.cpu_budget_bytes, 27_957_226 + 61);
+    let mut last_eye = Some(eye);
     let mut proofs = Vec::new();
     for wall in [3428, 4182] {
+        last_eye = Some(eye);
         let w = source
             .walls
             .iter()
@@ -593,8 +657,228 @@ fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Resul
             w.links.len(),
             w.parents
         );
+        assert!(!native_close_outcome::publish_empty(
+            &none,
+            &source,
+            &key,
+            &index,
+            false,
+            &|| false,
+            &mut last_eye
+        )?);
+        assert!(!native_close_outcome::publish_empty(
+            &none,
+            &source,
+            &key,
+            &index,
+            true,
+            &|| true,
+            &mut last_eye
+        )?);
+        assert!(!native_close_outcome::publish_empty(
+            &none,
+            &source,
+            &stale,
+            &index,
+            true,
+            &|| false,
+            &mut last_eye
+        )?);
+        assert_eq!(last_eye, Some(eye));
+        assert!(native_close_outcome::publish_empty(
+            &none,
+            &source,
+            &key,
+            &index,
+            true,
+            &|| false,
+            &mut last_eye
+        )?);
+        assert_eq!(
+            last_eye, None,
+            "empty result must rebuild selection without motion"
+        );
         proofs.push((none, key));
     }
+    assert_eq!(
+        last_eye, None,
+        "stationary refill must be driven by production publication"
+    );
+    let retired = native_close_selection::retire_empty(&mut row_slots, |id| {
+        native_close_selection::EmptyRowState {
+            current: true,
+            empty: proofs.iter().any(|(_, key)| key.wall == *id),
+            cpu: if [3428, 4182].contains(id) { 0 } else { 1 },
+            visible: ![3428, 4182].contains(id),
+            summary: ![3428, 4182].contains(id),
+            error: false,
+        }
+    })?;
+    assert_eq!(retired, 2);
+    assert_eq!(row_slots.len(), 52);
+    assert_eq!(row_slots.capacity(), row_capacity);
+    let (after, after_total) = collect()?;
+    last_eye = Some(eye);
+    let after_ids = after.iter().map(|r| r.2).collect::<Vec<_>>();
+    drop(after);
+    assert_eq!(after_ids.len(), 54);
+    for id in &after_ids {
+        if !row_slots.contains(id) {
+            assert!(row_slots.len() < 54);
+            row_slots.push(*id);
+        }
+    }
+    assert_eq!(row_slots.len(), 54);
+    assert_eq!(row_slots.capacity(), row_capacity);
+    assert_eq!(before_total - after_total, 2);
+    assert_eq!(source.empty_count(), 2);
+    assert!(!after_ids.contains(&3428) && !after_ids.contains(&4182));
+    assert_eq!(
+        after_ids
+            .iter()
+            .copied()
+            .filter(|id| before_ids.contains(id))
+            .collect::<Vec<_>>(),
+        before_ids
+            .iter()
+            .copied()
+            .filter(|id| ![3428, 4182].contains(id))
+            .collect::<Vec<_>>()
+    );
+    let mut bad_rows = vec![0u8];
+    assert!(
+        native_close_selection::retire_empty(&mut bad_rows, |_| {
+            native_close_selection::EmptyRowState {
+                current: true,
+                empty: true,
+                cpu: 0,
+                visible: false,
+                summary: false,
+                error: true,
+            }
+        })
+        .is_err()
+    );
+    assert_eq!(bad_rows, [0]);
+    assert_eq!(
+        native_close_selection::retire_empty(&mut bad_rows, |_| {
+            native_close_selection::EmptyRowState {
+                current: true,
+                empty: false,
+                cpu: 0,
+                visible: false,
+                summary: false,
+                error: true,
+            }
+        })?,
+        0
+    );
+    assert_eq!(bad_rows, [0]);
+    let mut all_empty = (0..54).collect::<Vec<_>>();
+    assert_eq!(
+        native_close_selection::retire_empty(&mut all_empty, |_| {
+            native_close_selection::EmptyRowState {
+                current: true,
+                empty: true,
+                cpu: 0,
+                visible: false,
+                summary: false,
+                error: false,
+            }
+        })?,
+        54
+    );
+    assert!(all_empty.is_empty());
+    let (off, off_count) = native_close_selection::collect(
+        std::iter::once(native_close_selection::View {
+            ticket: Ticket {
+                tile: id,
+                generation: 1,
+            },
+            source: &source,
+            world: &p.world,
+        }),
+        eye,
+        false,
+        1024.,
+        1032.,
+        54,
+        |_, _| panic!("inactive distance/visibility work"),
+    )?;
+    assert!(off.is_empty() && off_count == 0);
+    drop(off);
+    let (reentered, _) = collect()?;
+    assert_eq!(reentered.iter().map(|r| r.2).collect::<Vec<_>>(), after_ids);
+    drop(reentered);
+    assert_eq!(source.empty_count(), 2);
+    assert!(
+        native_close_selection::collect(std::iter::empty(), eye, true, 42., 50., 55, |_, _| false)
+            .is_err()
+    );
+    let modeled_distance = source
+        .walls
+        .iter()
+        .find(|w| w.id == 4334)
+        .unwrap()
+        .distance(eye)
+        .unwrap();
+    let (kept, _) = native_close_selection::collect(
+        std::iter::once(native_close_selection::View {
+            ticket: Ticket {
+                tile: id,
+                generation: 1,
+            },
+            source: &source,
+            world: &p.world,
+        }),
+        eye,
+        true,
+        modeled_distance - 0.01,
+        modeled_distance + 0.01,
+        54,
+        |_, wall| wall == 4334,
+    )?;
+    assert!(kept.iter().any(|r| r.2 == 4334));
+    drop(kept);
+    let fresh = Arc::new(sop_world::building_close::Source::new(
+        &index,
+        id,
+        source.digest,
+        source
+            .walls
+            .iter()
+            .map(|w| sop_world::building_close::Wall {
+                id: w.id,
+                parents: w.parents.clone(),
+                input: w.input.clone(),
+                links: w.links.clone(),
+                bounds: w.bounds,
+                normal: w.normal,
+                shops: w.shops.clone(),
+                plaques: w.plaques.clone(),
+            })
+            .collect(),
+    )?);
+    assert_eq!(fresh.empty_count(), 0);
+    for (proof, key) in &proofs {
+        assert!(!native_close_outcome::publish_empty(
+            proof,
+            &fresh,
+            key,
+            &index,
+            true,
+            &|| false,
+            &mut last_eye
+        )?);
+    }
+    drop(fresh);
+    println!(
+        "SOURCE_EMPTY_STATIONARY_REFILL before={} after={} excluded={} quota=54 unchanged_eye={eye:?} source_reentry_empty={}",
+        before_ids.len(),
+        after_ids.len(),
+        before_total - after_total,
+        source.empty_count()
+    );
     let positive = Key {
         ticket: Ticket {
             tile: id,

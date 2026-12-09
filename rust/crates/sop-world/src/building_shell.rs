@@ -346,24 +346,31 @@ impl Receipt {
         ensure!(other.passage_roof_parents.is_empty(),"OSM join cannot replace an IPR passage roof owner");
         ensure!(self.owns(index)&&other.owns(index),"same actual building Shell map");
         let mut digest=Vec::from(self.source_digest);digest.extend(other.source_digest);let digest=crate::asset_hash::sha256(&digest);
+        let old_close_bytes=self.close.as_ref().map_or(0,|s|s.bytes).checked_add(other.close.as_ref().map_or(0,|s|s.bytes)).context("old close join invoices")?;
+        let mut inventory_work=0;
         self.close=match(self.close,other.close){
             (Ok(a),Ok(b))=>{
                 ensure!(a.tile==b.tile&&a.owns(index)&&b.owns(index),"same actual building close tile/source");
                 let mut a=Arc::try_unwrap(a).map_err(|_|anyhow::anyhow!("unpublished IPR close Source unexpectedly escaped"))?;
                 let mut b=Arc::try_unwrap(b).map_err(|_|anyhow::anyhow!("unpublished OSM close Source unexpectedly escaped"))?;
                 let bytes=(a.walls.len()+b.walls.len()).checked_mul(size_of::<crate::building_close::Wall>()).context("building close join headers")?;
-                ensure!(bytes+size_of::<crate::building_close::Source>()<=available,"building close join same worker before allocation");
+                let inventory=crate::building_close::Source::inventory_bytes_for(a.walls.len()+b.walls.len())?;
+                let allocation=bytes.checked_add(size_of::<crate::building_close::Source>()).and_then(|b|b.checked_add(inventory)).context("building close join inventory overlap")?;
+                ensure!(allocation<=available,"building close join same worker before allocation");
+                let work=a.context_work.checked_add(b.context_work).context("whole building close work")?;
+                ensure!(work.checked_add(inventory).is_some_and(|w|w<=crate::building_close::WORK),"joined close inventory work before allocation");
                 for wall in &mut b.walls{wall.id=wall.id.checked_add(parent_offset).context("OSM exact wall namespace")?;for p in &mut wall.parents{*p=p.checked_add(parent_offset).context("OSM exact parent namespace")?;}for l in &mut wall.links{l.chunk=l.chunk.checked_add(chunk_offset).context("OSM exact chunk namespace")?;}}
                 a.walls.try_reserve_exact(b.walls.len())?;a.walls.append(&mut b.walls);
-                let work=a.context_work.checked_add(b.context_work).context("whole building close work")?;
                 let mut context_inputs=[0usize;4];
                 for (i,total) in context_inputs.iter_mut().enumerate(){*total=if i==3{a.context_inputs[i].saturating_add(b.context_inputs[i])}else{a.context_inputs[i].checked_add(b.context_inputs[i]).context("whole building close input counts")?};}
-                let mut source=crate::building_close::Source::new(index,a.tile,digest,a.walls)?;source.context_work=work;source.context_inputs=context_inputs;Ok(Arc::new(source))
+                let mut source=crate::building_close::Source::new_funded(index,a.tile,digest,a.walls,work,inventory)?;inventory_work=source.context_work-work;source.context_inputs=context_inputs;Ok(Arc::new(source))
             },(Err(a),Err(b))=>Err(format!("IPR: {a}; OSM: {b}")),(Err(e),_)|(_,Err(e))=>Err(e),
         };
-        self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.unprepared_roof_parents+=other.stats.unprepared_roof_parents;self.stats.passage_roof_parents+=other.stats.passage_roof_parents;self.stats.passage_roof_triangles+=other.stats.passage_roof_triangles;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);self.source_digest=digest;Ok(self)
+        self.stats.raw_triangles+=other.stats.raw_triangles;self.stats.groups+=other.stats.groups;self.stats.party_groups+=other.stats.party_groups;self.stats.mapped_groups+=other.stats.mapped_groups;self.stats.eligible_triangles+=other.stats.eligible_triangles;self.stats.output_triangles+=other.stats.output_triangles;self.stats.excluded_parents+=other.stats.excluded_parents;self.stats.unprepared_roof_parents+=other.stats.unprepared_roof_parents;self.stats.passage_roof_parents+=other.stats.passage_roof_parents;self.stats.passage_roof_triangles+=other.stats.passage_roof_triangles;self.stats.bytes+=other.stats.bytes;self.stats.context_bytes+=other.stats.context_bytes;self.stats.work=self.stats.work.checked_add(other.stats.work).context("whole building Shell work")?;self.stats.preparation_bound=self.stats.preparation_bound.max(other.stats.preparation_bound);self.stats.worker_phase_bound=self.stats.worker_phase_bound.max(other.stats.worker_phase_bound);charge(&mut self.stats.work,inventory_work as u64)?;
+        self.stats.bytes=self.stats.bytes.checked_sub(old_close_bytes).and_then(|b|b.checked_add(self.close.as_ref().map_or(0,|s|s.bytes))).context("final joined close invoice")?;
+        self.source_digest=digest;Ok(self)
     }
-    pub fn close_status(&self)->serde_json::Value{match &self.close{Ok(s)=>serde_json::json!({"groups":s.walls.len(),"context_bytes":s.bytes,"context_work":s.context_work,"context_input_groups":s.context_inputs[0],"context_split_triangles":s.context_inputs[1],"context_rays":s.context_inputs[2],"context_old_scan_quote_saturated":s.context_inputs[3],"wall_ids":s.walls.iter().take(32).map(|w|w.id).collect::<Vec<_>>()}),Err(e)=>serde_json::json!({"error":e})}}
+    pub fn close_status(&self)->serde_json::Value{match &self.close{Ok(s)=>serde_json::json!({"groups":s.walls.len(),"context_bytes":s.bytes,"empty_walls":s.empty_count(),"empty_inventory_bytes":s.inventory_bytes(),"context_work":s.context_work,"context_input_groups":s.context_inputs[0],"context_split_triangles":s.context_inputs[1],"context_rays":s.context_inputs[2],"context_old_scan_quote_saturated":s.context_inputs[3],"wall_ids":s.walls.iter().take(32).map(|w|w.id).collect::<Vec<_>>()}),Err(e)=>serde_json::json!({"error":e})}}
 }
 pub(super) fn charge(work: &mut u64, n: u64) -> Result<()> {
     *work = work.checked_add(n).context("shell work overflow")?;
@@ -380,7 +387,7 @@ pub(crate) fn preparation_bound(input: &Inputs, raw: &[u8]) -> Result<usize> {
             .try_into()?,
     ) as usize;
     ensure!(n <= 262144 / 3, "shell existing IPR vertex domain");
-    let bound = (input.bytes + raw.len() + n * 4096 + 10 * 1024 * 1024)
+    let bound = (input.bytes + raw.len() + n * 4096 + 2 * 1024 * 1024 + crate::building_close::SOURCE_BYTES)
         .checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?)
         .context("shell complete context scratch prepayment")?;
     ensure!(
@@ -452,7 +459,10 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
     let cut=passage_roofs::Cuts::prepare(world,&faces,&attrs,&parents,excluded,&mut stats)?;
     let sky = sky::prepare(world, input, &faces, &attrs, &mut stats.work, sky,Some((&cut.vertices,&cut.attrs)))?;
     let mut digest=Vec::from(source_hash);digest.extend(input.digest);digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&faces)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&attrs)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&sky)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&cut.vertices)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&cut.attrs)));digest.extend(crate::asset_hash::sha256(bytemuck::cast_slice(&cut.owners)));digest.extend(crate::asset_hash::sha256(include_bytes!("../../../assets/close-facade-data-v1.json")));let digest=crate::asset_hash::sha256(&digest);
-    let (mut close,close_owners)=match crate::building_close::gather(&world.index,input.tile,digest,specs,&faces,&attrs,&parents,&sky[..faces.len()],excluded,&input.rays){Ok((s,o))=>(Ok(s),o),Err(e)=>(Err(format!("{e:#}")),BTreeMap::new())};
+    // b1ef18d89 prepaid the whole8MiB Source context (2MiB ->10MiB base).
+    // Inventory/header stay INSIDE that unchanged inclusive category. The
+    // constructor checks complete owned bytes before allocating its bitset.
+    let (mut close,close_owners)=match crate::building_close::gather_funded(&world.index,input.tile,digest,specs,&faces,&attrs,&parents,&sky[..faces.len()],excluded,&input.rays,crate::building_close::SOURCE_BYTES){Ok((s,o))=>(Ok(s),o),Err(e)=>(Err(format!("{e:#}")),BTreeMap::new())};
     if let Ok(source)=&close{charge(&mut stats.work,source.context_work as u64)?;}
     let mut groups = BTreeMap::<(bool, i32, i32), Vec<usize>>::new();
     let mut selected = Vec::new();
@@ -532,7 +542,7 @@ fn finish_parts(world:&World,input:&Inputs,placed:placement::Placed,mut stats:St
     }
     let extra=cut.chunks(&sky[faces.len()..],&mut stats.work)?;surface_chunks.try_reserve_exact(extra.len())?;surface_chunks.extend(extra);
     surface_parents.sort_unstable();surface_parents.dedup();
-    if let Ok(source)=&mut close{source.bytes=std::mem::size_of_val(source)+source.walls.capacity()*std::mem::size_of::<crate::building_close::Wall>()+source.walls.iter().map(crate::building_close::Wall::bytes).sum::<usize>();}
+    if let Ok(source)=&mut close{source.bytes=source.owned_bytes()?;}
     if close.as_ref().is_ok_and(|source|source.bytes>8*1024*1024){close=Err("shell linked close context exceeds 8MiB".into());}
     stats.output_triangles = chunks.iter().chain(&surface_chunks).map(|c| c.indices.len() / 3).sum();
     stats.eligible_triangles = selected.len()+surface_parents.len()+cut.owners.len();
@@ -568,7 +578,7 @@ pub(crate) fn prepare_osm(world:&World,input:&Inputs,source:&crate::osm_building
         let close=crate::building_close::Source::new(&world.index,input.tile,source.metadata_digest(),Vec::new())?;
         return Ok(Prepared{roof_chunks:Vec::new(),surface_chunks:Vec::new(),surface_parents:Vec::new(),passage_roof_parents:Vec::new(),passage_artifact:None,close:Ok(Arc::new(close)),chunks:Vec::new(),parents:Vec::new(),stats:Stats{bytes,preparation_bound:bytes,preparation_limit:available,..Default::default()},source_digest:source.metadata_digest(),owner:Arc::downgrade(&world.index),all_views:true});
     }
-    let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(10*1024*1024)).context("OSM facade preparation bound")?;let bound=bound.checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?).context("OSM complete context scratch prepayment")?;
+    let n=source.vertices.len()/3;let bound=input.bytes.checked_add(n*4096).and_then(|b|b.checked_add(2*1024*1024+crate::building_close::SOURCE_BYTES)).context("OSM facade preparation bound")?;let bound=bound.checked_add(crate::building_close::context_ray_scratch_bytes(input.rays.len())?).context("OSM complete context scratch prepayment")?;
     ensure!(bound<=available&&bound<=crate::facade_route::MAX_PREPARATION_BYTES,"OSM same facade preparation envelope before copies");
     let mut vertices=Vec::new();vertices.try_reserve_exact(source.body_vertices)?;vertices.extend_from_slice(&source.vertices[..source.body_vertices]);
     let mut stats=Stats{raw_triangles:n,context_bytes:input.bytes,preparation_bound:bound,preparation_limit:available,..Default::default()};

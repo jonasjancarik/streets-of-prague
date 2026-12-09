@@ -358,3 +358,102 @@ fn actual_source_panel_loggias_keep_complete_materials_and_parent_transaction() 
     );
     Ok(())
 }
+
+#[test]
+fn source_empty_join_funds_all_new_bytes_and_resets_source_identity() -> Result<()> {
+    use crate::{
+        building_close as c,
+        streaming::{Ticket, TileId},
+    };
+    let index = Arc::new(MapIndex::decode(include_bytes!(
+        "../../../../tests/fixtures/ujezd/index.json"
+    ))?);
+    let make = || -> Result<(Receipt, c::SourceNone, c::Key)> {
+        let input = [[0., -3.], [6.8, -3.], [0., 0.2]]
+            .map(|[x, y]| c::InputVertex {
+                vertex: Vertex {
+                    position: [x, y + 3., 0.],
+                    normal: [0., 0., 1.],
+                    color: [0.2; 3],
+                    uv: [0.; 2],
+                },
+                facade: [x, y, 1030.85, 4.2638226],
+                sky: 1.,
+            })
+            .to_vec();
+        let wall = c::Wall {
+            id: 0,
+            parents: vec![0],
+            input,
+            links: Vec::new(),
+            bounds: [[0., 0., 0.], [6.8, 3.2, 0.]],
+            normal: [0., 0., 1.],
+            shops: Vec::new(),
+            plaques: Vec::new(),
+        };
+        let source = Arc::new(c::Source::new(&index, TileId(1, 1), [2; 32], vec![wall])?);
+        let key = c::Key {
+            ticket: Ticket {
+                tile: source.tile,
+                generation: 1,
+            },
+            wall: 0,
+            generation: 1,
+            digest: source.digest,
+        };
+        let proof = match c::prepare(source.clone(), key.clone()) {
+            Ok(_) => panic!("fixture unexpectedly modeled"),
+            Err(e) => e.downcast::<c::SourceNone>()?,
+        };
+        assert!(proof.publish_empty(&source, &key, &index)?);
+        let stats = Stats {
+            bytes: source.bytes,
+            work: source.context_work as u64,
+            ..Default::default()
+        };
+        Ok((
+            Receipt {
+                passage_roof_parents: Vec::new(),
+                passage_artifact: None,
+                source_digest: source.digest,
+                close: Ok(source),
+                stats,
+                owner: Arc::downgrade(&index),
+            },
+            proof,
+            key,
+        ))
+    };
+    let needed =
+        2 * size_of::<c::Wall>() + size_of::<c::Source>() + c::Source::inventory_bytes_for(2)?;
+    let (a, _, _) = make()?;
+    let (b, _, _) = make()?;
+    assert!(a.join(b, &index, 100, 0, needed - 1).is_err());
+    let (a, proof, key) = make()?;
+    let (b, _, _) = make()?;
+    let joined = a.join(b, &index, 100, 0, needed)?;
+    let source = joined.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(
+        source.walls.iter().map(|w| w.id).collect::<Vec<_>>(),
+        [0, 100]
+    );
+    assert_eq!(source.empty_count(), 0);
+    assert_eq!(source.inventory_bytes(), 1);
+    assert_eq!(source.context_work, 3);
+    assert_eq!(joined.stats.work, 3);
+    assert_eq!(joined.stats.bytes, source.owned_bytes()?);
+    assert!(proof.publish_empty(source, &key, &index).is_err());
+    assert_eq!(
+        joined.retained_context_bytes(),
+        size_of::<Receipt>() + source.bytes + 2 * size_of::<usize>()
+    );
+    println!(
+        "SOURCE_EMPTY_JOIN allocation={needed} final={} header={} bitmap={} context_work={} retained_context={}",
+        source.bytes,
+        size_of::<c::Source>(),
+        source.inventory_bytes(),
+        source.context_work,
+        joined.retained_context_bytes()
+    );
+    Ok(())
+}

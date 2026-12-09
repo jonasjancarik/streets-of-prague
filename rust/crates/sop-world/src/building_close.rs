@@ -107,7 +107,9 @@ impl Wall {
         Some(d(0).hypot(d(2)).max(facing).hypot(d(1)))
     }
 }
+pub const SOURCE_BYTES: usize = 8 * 1024 * 1024;
 pub struct Source {
+    empty: Vec<std::sync::atomic::AtomicU8>,
     pub context_work: usize,
     /// Original groups, split triangles, rays, and saturated former full-scan quote.
     pub context_inputs: [usize; 4],
@@ -124,22 +126,89 @@ impl Source {
         digest: [u8; 32],
         walls: Vec<Wall>,
     ) -> Result<Self> {
-        let bytes = size_of::<Self>()
-            + walls.capacity() * size_of::<Wall>()
-            + walls.iter().map(Wall::bytes).sum::<usize>();
+        Self::new_funded(index, tile, digest, walls, 0, SOURCE_BYTES)
+    }
+    pub(crate) fn inventory_bytes_for(walls: usize) -> Result<usize> {
+        Ok(walls
+            .checked_add(7)
+            .context("close inventory size overflow")?
+            / 8)
+    }
+    pub(crate) fn new_funded(
+        index: &Arc<MapIndex>,
+        tile: crate::streaming::TileId,
+        digest: [u8; 32],
+        walls: Vec<Wall>,
+        prior_work: usize,
+        inventory_available: usize,
+    ) -> Result<Self> {
+        let count = Self::inventory_bytes_for(walls.len())?;
+        let work = prior_work
+            .checked_add(count)
+            .context("close inventory work overflow")?;
+        ensure!(work <= WORK, "close context actual work admission");
+        let base = crate::streaming::checked_bytes([
+            size_of::<Self>(),
+            walls
+                .capacity()
+                .checked_mul(size_of::<Wall>())
+                .context("close wall capacity overflow")?,
+            walls.iter().map(Wall::bytes).sum(),
+        ])?;
         ensure!(
-            bytes <= 8 * 1024 * 1024,
-            "close Source input retained bound"
+            base.checked_add(count).is_some_and(|b| b <= SOURCE_BYTES)
+                && count <= inventory_available,
+            "close inventory before allocation"
         );
-        Ok(Self {
-            context_work: 0,
+        let mut empty = Vec::new();
+        empty.try_reserve_exact(count)?;
+        ensure!(empty.capacity() == count, "close exact inventory capacity");
+        empty.extend((0..count).map(|_| std::sync::atomic::AtomicU8::new(0)));
+        let source = Self {
+            empty,
+            context_work: work,
             context_inputs: [0; 4],
             walls,
             digest,
             tile,
-            bytes,
+            bytes: base+count,
             owner: Arc::downgrade(index),
-        })
+        };
+        ensure!(
+            source.bytes <= SOURCE_BYTES,
+            "close Source input retained bound"
+        );
+        Ok(source)
+    }
+    pub fn owned_bytes(&self) -> Result<usize> {
+        crate::streaming::checked_bytes([
+            size_of::<Self>(),
+            self.walls
+                .capacity()
+                .checked_mul(size_of::<Wall>())
+                .context("close wall capacity overflow")?,
+            self.walls.iter().map(Wall::bytes).sum(),
+            self.empty.capacity(),
+        ])
+    }
+    pub fn inventory_bytes(&self) -> usize {
+        self.empty.capacity()
+    }
+    pub fn is_empty_ordinal(&self, ordinal: usize) -> Result<bool> {
+        ensure!(ordinal < self.walls.len(), "close inventory wall ordinal");
+        Ok(self
+            .empty
+            .get(ordinal / 8)
+            .context("close inventory backing")?
+            .load(std::sync::atomic::Ordering::Acquire)
+            & (1 << (ordinal % 8))
+            != 0)
+    }
+    pub fn empty_count(&self) -> usize {
+        self.empty
+            .iter()
+            .map(|b| b.load(std::sync::atomic::Ordering::Acquire).count_ones() as usize)
+            .sum()
     }
     pub fn owns(&self, index: &Arc<MapIndex>) -> bool {
         self.owner.ptr_eq(&Arc::downgrade(index)) && self.owner.strong_count() > 0
@@ -159,9 +228,17 @@ pub struct Key {
 pub struct SourceNone {
     source: Weak<Source>,
     key: Key,
+    ordinal:usize,
     pub work: usize,
 }
 impl SourceNone {
+    pub fn publish_empty(&self,source:&Arc<Source>,key:&Key,index:&Arc<MapIndex>)->Result<bool>{
+        ensure!(self.matches(&Arc::downgrade(source),key)&&source.owns(index),"close empty publication source/key/map");
+        ensure!(source.walls.get(self.ordinal).is_some_and(|w|w.id==key.wall),"close empty publication ordinal");
+        let byte=source.empty.get(self.ordinal/8).context("close empty publication backing")?;
+        let mask=1<<(self.ordinal%8);
+        Ok(byte.fetch_or(mask,std::sync::atomic::Ordering::AcqRel)&mask==0)
+    }
     pub fn matches(&self, source: &Weak<Source>, key: &Key) -> bool {
         self.source.strong_count() > 0 && self.source.ptr_eq(source) && self.key == *key
     }
@@ -324,6 +401,7 @@ fn parent_range(parents: &[u32], parent: u32, work: &mut usize) -> Result<std::o
     clippy::too_many_arguments,
     reason = "Source authored wall-space contract and explicit ownership inputs"
 )]
+#[cfg(test)]
 pub(crate) fn gather(
     index: &Arc<MapIndex>,
     tile: crate::streaming::TileId,
@@ -335,6 +413,22 @@ pub(crate) fn gather(
     sky: &[f32],
     excluded: &[u32],
     rays: &[[f64; 7]],
+) -> Result<(Source, BTreeMap<u32, usize>)> {
+    gather_funded(index,tile,digest,specs,v,a,p,sky,excluded,rays,SOURCE_BYTES)
+}
+#[allow(clippy::too_many_arguments,reason="same complete source streams plus prepaid inventory allowance")]
+pub(crate) fn gather_funded(
+    index: &Arc<MapIndex>,
+    tile: crate::streaming::TileId,
+    digest: [u8; 32],
+    specs: Vec<GroupSpec>,
+    v: &[Vertex],
+    a: &[[f32; 4]],
+    p: &[u32],
+    sky: &[f32],
+    excluded: &[u32],
+    rays: &[[f64; 7]],
+    inventory_available:usize,
 ) -> Result<(Source, BTreeMap<u32, usize>)> {
     let context_inputs = [
         specs.len(),
@@ -529,8 +623,7 @@ pub(crate) fn gather(
             });
         }
         drop(ray_ordinals); // transient query indices never pin a published Source
-        let mut source = Source::new(index, tile, digest, walls)?;
-        source.context_work = context_work;
+        let mut source = Source::new_funded(index,tile,digest,walls,context_work,inventory_available)?;
         source.context_inputs = context_inputs;
         Ok((source, owners))
     })();

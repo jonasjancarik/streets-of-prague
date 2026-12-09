@@ -16,7 +16,8 @@ use std::sync::{
 };
 const WALLS: usize = building_close::MAX_SOURCE_WALLS;
 use sop_app::persistence::graphics::{CloseFacades,Street};
-type Interest=(f64,Ticket,u32,Arc<Source>,Arc<World>);
+mod selection;
+use selection::Interest;
 mod admission;
 mod boards;
 mod outcome;
@@ -301,7 +302,10 @@ impl State {
             Ok(Outcome::SourceNone(none)) => {
                 ensure!(none.matches(&row.source,&row.key),"close Source None owner changed");
                 ensure!(row.cpu==0&&!row.visible&&row.summary.is_none(),"Source None cannot replace an admitted close wall");
-                row.source_none=true;
+                if !row.wanted{return Ok(false);}
+                let source=row.source.upgrade().context("close empty current Source disappeared")?;
+                let p=cache.resident(row.key.ticket.tile).and_then(|r|r.payload.as_ref()).context("close empty current page")?;
+                if outcome::publish_empty(&none,&source,&row.key,&p.world.index,row.wanted,&||pending.cancel.load(Ordering::Acquire),&mut self.last_eye)?{row.source_none=true;}
                 return Ok(false);
             }
             Err(e) => {
@@ -447,62 +451,12 @@ impl State {
             for r in &mut self.rows {
                 r.wanted = false;
             }
-            let mut interests = Vec::new();
-            interests.try_reserve_exact(WALLS)?;
-            self.interest_total = 0;
-            for resident in cache.residents() {
-                if !active {
-                    break;
-                }
-                let Some(p) = &resident.payload else {
-                    continue;
-                };
-                let Some(source) = p
-                    .shell
-                    .as_ref()
-                    .ok()
-                    .and_then(Option::as_ref)
-                    .and_then(|s| s.close.as_ref().ok())
-                else {
-                    continue;
-                };
-                for w in &source.walls {
-                    let Some(distance) = w.distance(eye) else {
-                        continue;
-                    };
-                    let old = self.rows.iter().any(|r| {
-                        r.visible
-                            && r.key.ticket == resident.ticket
-                            && r.key.wall == w.id
-                            && r.current(cache)
-                    });
-                    if distance <= if old { quality.keep() } else { quality.reach } {
-                        self.interest_total += 1;
-                        let candidate = (
-                            distance - if old { 3. } else { 0. },
-                            resident.ticket,
-                            w.id,
-                            source.clone(),
-                            p.world.clone(),
-                        );
-                        let at = interests
-                            .binary_search_by(|a: &(f64, Ticket, u32, Arc<Source>, Arc<World>)| {
-                                a.0.total_cmp(&candidate.0)
-                                    .then(a.1.cmp(&candidate.1))
-                                    .then(a.2.cmp(&candidate.2))
-                            })
-                            .unwrap_or_else(|i| i);
-                        if at < quality.walls {
-                            if interests.len() == quality.walls {
-                                interests.pop();
-                            }
-                            interests.insert(at, candidate);
-                        }
-                    }
-                }
-            }
-            interests.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
-            interests.truncate(quality.walls);
+            // No modeled resources belong to these authenticated empty rows.
+            // Retire them before admitting replacements at the fixed54-row cap.
+            selection::retire_empty(&mut self.rows,|r|selection::EmptyRowState{current:r.current(cache),empty:r.source_none,cpu:r.cpu,visible:r.visible,summary:r.summary.is_some(),error:r.error.is_some()})?;
+            let views=cache.residents().filter_map(|r|{let p=r.payload.as_ref()?;let source=p.shell.as_ref().ok()?.as_ref()?.close.as_ref().ok()?;Some(selection::View{ticket:r.ticket,source,world:&p.world})});
+            let (interests,total)=selection::collect(views,eye,active,quality.reach,quality.keep(),quality.walls,|ticket,wall|self.rows.iter().any(|r|r.visible&&r.key.ticket==ticket&&r.key.wall==wall&&r.current(cache)))?;
+            self.interest_total=total;
             for (_, ticket, wall, source, world) in interests {
                 if let Some(row) = self
                     .rows
