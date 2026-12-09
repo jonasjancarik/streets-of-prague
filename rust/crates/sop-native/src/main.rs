@@ -8546,7 +8546,7 @@ impl App {
             && let Some(prepared)=&self.departures.prepared
             && let Some(catalog)=self.departures_catalog
         {
-            let result=owner.refresh(prepared,catalog,&world,&mut gpu.renderer,self.camera.expect("actual refreshed camera"),gpu.config.width as f32/gpu.config.height as f32,render_detail,self.graphics_settings.inputs().look,camera_dt);
+            let result=owner.refresh_with_look(prepared,catalog,&world,&mut gpu.renderer,self.camera.expect("actual refreshed camera"),gpu.config.width as f32/gpu.config.height as f32,render_detail,self.graphics_settings.inputs().look,camera_dt);
             if let Err(error)=result{self.stop_bank.error=Some(format!("stop bank presentation: {error:#}"));}
             if let Some(stream)=&self.streaming{for _ in 0..2{match owner.work(&stream.cache){Ok(Some(work))=>{let proxy=self.proxy.clone();self.runtime.spawn_blocking(move||{let done=work.run();let _=proxy.send_event(Event::StopImagePrepared(Box::new(done)));});},Ok(None)=>break,Err(e)=>{self.stop_bank.error=Some(format!("stop image reservation: {e:#}"));break;}}}}
         }

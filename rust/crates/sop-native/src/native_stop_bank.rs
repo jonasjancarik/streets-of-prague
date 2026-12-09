@@ -482,10 +482,30 @@ impl Runtime {
             .map(Some)
     }
     #[allow(
+        dead_code,
         clippy::too_many_arguments,
-        reason = "Actual stop placement/world owners and Source render camera"
+        reason = "Legacy shared eight-argument host contract; Native uses explicit Look"
     )]
     pub fn refresh(
+        &mut self,
+        p: &Prepared,
+        catalog: [u8; 32],
+        world: &impl Ground,
+        r: &mut Renderer,
+        camera: Camera,
+        aspect: f32,
+        street: bool,
+        dt: f64,
+    ) -> Result<()> {
+        // Legacy shared hosts published the exact wear uniform1.0. Keep that
+        // appearance and every refresh phase; Native opts in explicitly below.
+        self.refresh_with_look(p, catalog, world, r, camera, aspect, street, true, dt)
+    }
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Actual stop owners/camera with explicit Native Look preference"
+    )]
+    pub fn refresh_with_look(
         &mut self,
         p: &Prepared,
         catalog: [u8; 32],
