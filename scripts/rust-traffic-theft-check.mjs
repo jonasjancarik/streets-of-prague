@@ -12,6 +12,7 @@ import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {frontDoorPoint} from './rust-courier-smoke.mjs';
 import {busServiceIdentity} from './rust-package-windows.mjs';
+import {heavyProfile} from './rust-heavy-road-check.mjs';
 export const CONTROLLED_RESET_REFUSAL='exit the controlled city vehicle before replacing the scene';
 // rust-control.command rejects native {error}; this precise guard is expected.
 export async function expectControlledResetRefusal(call){
@@ -64,6 +65,12 @@ export function bindBusCorridorGeometry(file,{data,assets}){
   busGeometry.set(body.type,profile);bodyCatalogue.push(profile);sourceBodyClasses.add(body.type);
  }
  assert.equal(busGeometry.size,2);sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2));
+ for(const kind of ['truck','artic','garbage']){
+  const p=heavyProfile(kind),profile={class:kind,geometry:{length:p.length,width:p.width},spec:{height:p.spec.H,mass:p.spec.mass}};
+  assert([profile.geometry.length,profile.geometry.width,profile.spec.height,profile.spec.mass].every(v=>Number.isFinite(v)&&v>0),'canonical embedded heavy corridor dimensions');
+  bodyCatalogue.push(profile);sourceBodyClasses.add(kind);
+ }
+ sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2));
  return identity;
 }
 function parkingBodyRows(s,target){
