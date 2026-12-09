@@ -77,10 +77,34 @@ pub struct Stats {
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Receipt {
+    /// Authenticated empty effective Source roster, not a positive paving pass.
+    pub source_absent: bool,
     pub error: Option<Error>,
     pub stats: Stats,
     pub road_laying: Option<crate::pavement_laying::Receipt>,
     pub square_laying: Option<crate::pavement_laying::Receipt>,
+}
+fn remaining_work(parent_work:Option<u64>)->u64{WORK.min(100_000_000u64.saturating_sub(parent_work.unwrap_or(0)))}
+fn has_source<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<bool>{
+    let mut present=false;
+    for tile in tiles{for &name in AREAS{
+        *work=work.checked_add(8).context("paved roster work overflow")?;
+        ensure!(*work<=WORK,"paved roster work limit");
+        if kind(name).is_some()&&!(captured&&name=="parking")&&tile.areas.get(name).is_some_and(|p|!p.is_empty()){present=true;}
+    }}
+    Ok(present)
+}
+fn validate_absence(ground:&Mesh,parent_work:Option<u64>,profile:crate::ground_work::Profile,stats:&mut Stats,cancel:&dyn Fn()->bool)->Result<()>{
+    ensure!(ground.vertices.len().is_multiple_of(3)&&ground.vertices.len()<=262144,"paved complete ground bound");
+    for t in ground.vertices.as_chunks::<3>().0{
+        ensure!(!cancel(),"paved cancelled");
+        stats.work=stats.work.checked_add(24).context("paved absence validation work overflow")?;
+        ensure!(stats.work<=WORK,"paved absence validation work limit");
+        ensure!(t.iter().flat_map(|v|v.position).all(f32::is_finite),"paved finite ground");
+    }
+    ensure!(!cancel(),"paved cancelled");
+    ensure!(parent_work.unwrap_or(0).checked_add(stats.work).is_some_and(|w|w<=profile.limit()),"paved absence same Source work profile");
+    Ok(())
 }
 fn kind(name: &str) -> Option<([f32; 3], crate::MaterialFamily)> {
     use crate::MaterialFamily::*;
@@ -122,7 +146,7 @@ impl World {
     ) -> (Mesh, Receipt) {
         let mut receipt = Receipt::default();
         let mut phase_admitted = false;
-        let work_cap = WORK.min(100_000_000u64.saturating_sub(parent_work.unwrap_or(0)));
+        let work_cap = remaining_work(parent_work);
         receipt.stats.work_cap = work_cap;
         receipt.stats.parent_clip_work = parent_work;
         let result = (|| -> Result<Mesh> {
@@ -146,6 +170,16 @@ impl World {
                 "paved complete ground bound"
             );
             receipt.stats.source_triangles = ground.vertices.len() / 3;
+            if !has_source(self.tiles.iter().map(|t|&t.metadata),captured,&mut receipt.stats.work)?{
+                // There is no optional paving/index/clip work. Validate the
+                // actual ground under the existing Source and20M bounds, keep
+                // its full parent count, and explicitly publish only absence.
+                receipt.stats.work_cap=WORK;
+                validate_absence(ground,parent_work,b.ground_work,&mut receipt.stats,cancel)?;
+                receipt.source_absent=true;
+                receipt.stats.bytes=crate::pavement_laying::mesh_bytes(&output);
+                return Ok(output);
+            }
             let index = index::Index::prepare(ground, &mut receipt.stats.work, work_cap, cancel)?;
             receipt.stats.index_bytes = index.bytes();
             let mut nearby = Vec::new();
@@ -322,6 +356,34 @@ mod tests {
     use super::super::bridge_source_tests::{Files, ready};
     use super::*;
     use crate::{AssetSource, tile_job::TileBytes};
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn actual_empty_source_roster_keeps_validation_and_present_area_limits()->Result<()>{
+        let data=std::env::var_os("SOP_REAL_DATA").map(std::path::PathBuf::from).unwrap_or_else(||std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=MapIndex::decode(&std::fs::read(data.join("index.json"))?)?;
+        let mut tile=TileMetadata::decode(&std::fs::read(data.join("tiles/52_66.json"))?,&index,52,66)?;
+        assert_eq!(tile.areas.get("parking").unwrap().len(),5);
+        let mut work=0;assert!(!has_source([&tile],true,&mut work)?);assert!(work>0);
+        let mut stats=Stats{work,..Default::default()};
+        let mut ground=Mesh::default();ground.triangle([[0.,0.,0.],[1.,0.,0.],[0.,0.,1.]],[1.;3]);
+        let words=|m:&Mesh|m.vertices.iter().flat_map(|v|v.position.into_iter().chain(v.normal).chain(v.color).chain(v.uv)).map(f32::to_bits).collect::<Vec<_>>();
+        let original=words(&ground);
+        let profile=crate::ground_work::Profile::NativeFullCityCache49;
+        validate_absence(&ground,Some(108_318_832),profile,&mut stats,&||false)?;
+        assert_eq!(stats.work,work+24);assert_eq!(original,words(&ground));
+        assert!(has_source([&tile],false,&mut 0)?,"parking remains eligible on the original noncaptured path");
+        tile.areas.entry("square_setts".into()).or_default().push(vec![vec![[0.,0.],[1.,0.],[0.,1.]]]);
+        assert!(has_source([&tile],true,&mut 0)?,"real eligible Source input must never take absence path");
+        assert_eq!(remaining_work(Some(108_318_832)),0);assert_eq!(remaining_work(Some(99_000_000)),1_000_000);assert_eq!(remaining_work(None),WORK);
+        assert!(validate_absence(&ground,Some(108_318_832),profile,&mut Stats::default(),&||true).is_err());
+        ground.vertices[0].position[0]=f32::NAN;
+        assert!(validate_absence(&ground,None,profile,&mut Stats::default(),&||false).is_err());
+        ground.vertices[0].position[0]=0.;ground.vertices.pop();
+        assert!(validate_absence(&ground,None,profile,&mut Stats::default(),&||false).is_err());
+        assert!(validate_absence(&Mesh::default(),Some(profile.limit()+1),profile,&mut Stats::default(),&||false).is_err());
+        let mut exhausted=WORK;assert!(has_source([&tile],true,&mut exhausted).is_err());
+        Ok(())
+    }
     #[test]
     fn actual_area_refusal_keeps_world_and_ground_owned() -> Result<()> {
         let files = Files(
