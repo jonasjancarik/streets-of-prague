@@ -32,6 +32,7 @@ fn actual_praha_water_packets_fit_original_envelope() -> Result<()> {
     actual_praha_water_packets(false)
 }
 #[test]
+#[cfg(not(target_arch="wasm32"))]
 #[ignore = "same three actual Prague water packets with full Native constructor and default None spacing; no game/GPU"]
 fn actual_praha_native_default_water_packets_fit_original_envelope() -> Result<()> {
     actual_praha_water_packets(true)
@@ -48,6 +49,10 @@ fn actual_praha_water_packets(native:bool) -> Result<()> {
             .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
             .with_static_tram_request(crate::static_tram::Request::Requested);
         let input=if native {
+            #[cfg(target_arch="wasm32")]
+            { anyhow::bail!("Native water constructor is unavailable on wasm32"); }
+            #[cfg(not(target_arch="wasm32"))]
+            {
             let mut input=input.with_source_ground().with_roof_clutter(true)
                 .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
                 .with_ground_relief_request(crate::ground_relief::Request::Requested);
@@ -56,6 +61,7 @@ fn actual_praha_water_packets(native:bool) -> Result<()> {
             ready(input.fetch_ground_relief(&files,&index));
             if captured||sources.traffic_sign_source().is_some(){input=input.with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false));}
             input
+            }
         }else{input.with_ground_spacing(crate::ground_quality::Spacing::default())?};
         let p=if captured {input.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?}
             else {input.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false)?};
