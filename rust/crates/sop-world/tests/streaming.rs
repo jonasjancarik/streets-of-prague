@@ -33,6 +33,45 @@ fn completed_phase_returns_only_unused_same_owner_cpu_credit(){
     drop(phase);assert_eq!(c.counts().cpu_bytes,70);drop(worker);assert_eq!(c.counts().cpu_bytes,0);assert_eq!(foreign.counts().cpu_bytes,0);
 }
 #[test]
+fn optional_retained_output_transfers_actual_worker_credit_without_double_payment(){
+    use sop_world::streaming::{TemporaryCpu,Ticket};
+    const LIMIT:usize=2*1024*1024*1024;
+    const CURRENT:usize=2_077_260_342;
+    const WORKER:usize=64*1024*1024;
+    const OUTPUT:usize=4_943_268+2*std::mem::size_of::<usize>()+64;
+    let mut c=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:LIMIT,gpu_bytes:100}).unwrap();
+    c.reconcile([demand(0,true)]).unwrap();let ticket=c.requests()[0];
+    assert!(c.finish(ticket,Ok(("actual retained base",CURRENT))));
+    let phase=Arc::new(c.reserve_temporary_cpu(WORKER).unwrap());
+    let slot=Arc::downgrade(&phase);let child=phase.clone();
+    let phase=Arc::try_unwrap(phase).err().unwrap();
+    assert_eq!(c.counts().cpu_bytes,CURRENT+WORKER,"live child/parent aliases retain the SAME charged loan");
+    drop(child);
+    let mut phase:TemporaryCpu=Arc::try_unwrap(phase).ok().unwrap();
+    assert!(slot.upgrade().is_none(),"a Weak optional slot does not prevent exclusive joined handoff");
+    assert!(!c.add_fine_cpu_bytes(ticket,OUTPUT),"the actual reconstructed footprint cannot pay retained output twice");
+    let before=(c.counts().cpu_bytes,phase.bytes(),c.resident(ticket.tile).unwrap().cpu_bytes);
+    let stale=Ticket{generation:ticket.generation+1,..ticket};
+    assert!(!c.add_fine_cpu_from_permit(stale,OUTPUT,&mut phase));
+    assert!(!c.add_fine_cpu_from_permit(ticket,WORKER+1,&mut phase));
+    let foreign=cache();let mut wrong=foreign.reserve_temporary_cpu(OUTPUT.min(80)).unwrap();
+    assert!(!c.add_fine_cpu_from_permit(ticket,1,&mut wrong));
+    assert_eq!((c.counts().cpu_bytes,phase.bytes(),c.resident(ticket.tile).unwrap().cpu_bytes),before,"refused preparation leaves both real owners unchanged");
+    assert_eq!(wrong.bytes(),80);
+    assert!(c.add_fine_cpu_from_permit(ticket,OUTPUT,&mut phase));
+    assert_eq!((c.counts().cpu_bytes,phase.bytes(),c.resident(ticket.tile).unwrap().cpu_bytes),(CURRENT+WORKER,WORKER-OUTPUT,CURRENT+OUTPUT));
+    assert_eq!(c.resident(ticket.tile).unwrap().readiness,Readiness::Collision);
+    assert_eq!(c.resident(ticket.tile).unwrap().payload,Some("actual retained base"));
+    // The Native rollback destroys its rejected candidate bank first; release
+    // only its newly resident invoice, while the unused worker stays charged.
+    assert!(c.release_fine_cpu_bytes(ticket,OUTPUT));
+    assert_eq!(c.counts().cpu_bytes,CURRENT+WORKER-OUTPUT);
+    drop(phase);assert_eq!(c.counts().cpu_bytes,CURRENT);
+    let mut queued=cache();queued.reconcile([demand(0,true)]).unwrap();let at=queued.resident(sop_world::streaming::TileId(0,0)).unwrap().ticket;
+    let mut loan=queued.reserve_temporary_cpu(20).unwrap();
+    assert!(!queued.add_fine_cpu_from_permit(at,10,&mut loan));assert_eq!(loan.bytes(),20);assert_eq!(queued.counts().cpu_bytes,20);
+}
+#[test]
 fn subsystem_reservation_precedes_claim_without_blocking_ordinary_world_jobs() {
     let mut c = cache();
     c.reconcile([demand(0, true), demand(1, false), demand(2, false)])

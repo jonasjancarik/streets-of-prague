@@ -242,6 +242,22 @@ impl<T> Cache<T> {
         entry.cpu_bytes += bytes;
         true
     }
+    /// Publish an already-paid optional output from an EXCLUSIVE worker loan.
+    /// The caller must authenticate its actual payload/source before this
+    /// transfer. Refusal changes neither owner; no refund/re-reserve is used.
+    pub fn add_fine_cpu_from_permit(&mut self,ticket:Ticket,bytes:usize,permit:&mut TemporaryCpu)->bool {
+        if !self.owns_temporary_cpu(permit)||bytes>permit.bytes(){return false;}
+        let used=self.entries.values().map(|e|e.cpu_bytes).sum::<usize>()+self.temporary_cpu.load(Ordering::Acquire);
+        if used>self.budget.cpu_bytes{return false;}
+        let Some(entry)=self.entries.get_mut(&ticket.tile)else{return false;};
+        if entry.ticket!=ticket||entry.payload.is_none()||!matches!(entry.readiness,Readiness::Collision|Readiness::Coarse|Readiness::Fine){return false;}
+        let Some(next)=entry.cpu_bytes.checked_add(bytes)else{return false;};
+        // Exclusive Cache publication establishes the retained owner FIRST,
+        // then debits exactly that amount from its authentic existing loan.
+        entry.cpu_bytes=next;
+        permit.shrink_to(permit.bytes()-bytes).expect("preflighted optional CPU transfer");
+        true
+    }
     /// Release only an exact optional charge owned by the caller's CURRENT
     /// payload proof, before replacing that base. A ticket alone is insufficient
     /// authorization after same-ticket payload replacement.

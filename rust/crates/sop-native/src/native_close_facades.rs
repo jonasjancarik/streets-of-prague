@@ -339,14 +339,30 @@ impl State {
         let cpu = complete.retained_bytes + 2 * std::mem::size_of::<usize>() + 64;
         row.summary = Some(Box::new(Summary::new(&complete)));
         ensure!(cpu <= JOB_BYTES, "close retained optional job bound");
-        if !cache.add_fine_cpu_bytes(row.key.ticket, cpu) {
+        // The inner builder has joined and dropped its guard. The optional
+        // lane retains only a Weak slot token; a real remaining strong owner
+        // must never be treated as exclusive publication credit.
+        let mut permit=match Arc::try_unwrap(finished._permit){
+            Ok(permit)=>permit,
+            Err(permit)=>{
+                drop(complete);
+                drop(permit);
+                anyhow::bail!("close completed worker credit still shared");
+            }
+        };
+        if !cache.add_fine_cpu_from_permit(row.key.ticket, cpu,&mut permit) {
             row.error = Some("shared CPU budget".into());
+            // This unpublished output still belongs to the actual worker.
+            drop(complete);
             return Ok(false);
         }
         next.push(Arc::new(complete));
         match cache.replace_close_bank(row.key.ticket, &source, Arc::new(next)) {
             Ok(old) => drop(old),
             Err(e) => {
+                // replace_close_bank owns and drops the entire rejected next
+                // Arc/Vec BEFORE returning Err. Only now refund its resident
+                // charge; no candidate output can escape uncharged.
                 ensure!(
                     cache.release_fine_cpu_bytes(row.key.ticket, cpu),
                     "close failed CPU reservation release"
