@@ -495,6 +495,52 @@ fn actual_praha_canonical_full_native_rail_receiver() {
     actual_praha_source_seam_profiles(&[false], Some(TileId(54, 61)), true);
 }
 #[test]
+#[ignore = "R241 held New map actual53_65/current ordinary4receiver refusal; no game/GPU"]
+fn actual_praha_new_map_rail_receiver() {
+    actual_praha_source_seam_profiles(&[false], Some(TileId(53, 65)), true);
+}
+#[test]
+#[ignore = "R241 Ujezd held saved-Hatch actual required-render rail footprint; no game/GPU"]
+fn actual_ujezd_saved_hatch_rail_dependency_footprints() {
+    use crate::{AssetSource,MapIndex,tile_job::TileBytes};
+    use std::{future::Future,path::PathBuf,task::{Context,Poll,Waker}};
+    struct Files(PathBuf);
+    impl AssetSource for Files{
+        async fn read(&self,p:&str)->Result<Vec<u8>>{Ok(std::fs::read(self.0.join(p))?)}
+        async fn read_optional(&self,p:&str)->Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+    }
+    fn ready<F:Future>(f:F)->F::Output{let mut f=std::pin::pin!(f);match f.as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,_=>panic!("immediate real file input")}}
+    let files=Files(PathBuf::from(std::env::var_os("SOP_ACTUAL_UJEZD").expect("actual absolute Ujezd data")));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let bounds=[-index.origin[0],-index.origin[1],index.size[0]-index.origin[0],index.size[1]-index.origin[1]];
+    // Exact required_render_gpu.protected roster from the failed saved-Hatch
+    // checkpoint; this is not a city/whole-map sweep or additional reference.
+    let homes=[TileId(0,0),TileId(1,0),TileId(1,1),TileId(2,0),TileId(2,1),TileId(2,2),TileId(3,0),TileId(3,1),TileId(4,1)];
+    eprintln!("UJEZD_FOOTPRINT_SCOPE origin={:?} size={:?} bounds={bounds:?} homes={homes:?}",index.origin,index.size);
+    for id in homes{
+        let mut input=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground().with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_static_tram_request(Request::Requested).with_roof_clutter(true).with_standing_request(crate::standing_trees::Request::Requested)
+            .with_land_use_request(crate::land_use::Request::Requested).with_mapped_fences_request(crate::mapped_fences::Request::Requested).with_ground_relief_request(crate::ground_relief::Request::Requested);
+        ready(input.fetch_shell(&files,&index,crate::building_shell::Request::Requested));ready(input.fetch_ground_relief(&files,&index));
+        if sources.traffic_sign_source().is_some(){ready(input.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false)).unwrap();input=input.with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(true));}
+        let tile=if id==TileId(2,1){input.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)}else{input.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false)}.unwrap();
+        let bank=tile.static_tram.as_ref().unwrap().as_ref().unwrap();let needed=crate::facade_shade::needed_tram_tiles(&tile,Kind::Rail,Default::default());
+        eprintln!("UJEZD_FOOTPRINT home={id:?} source_digest={:02x?} static={:?} needed={needed:?}",tile.source_digest,bank.stats);
+        if needed.is_err(){
+            let mut shown=0;
+            for part in bank.parts.iter().filter(|p|p.level==0&&p.kind==Kind::Rail){for (at,ids)in part.indices.as_chunks::<3>().0.iter().enumerate(){
+                let triangle=ids.map(|i|part.vertices[i as usize]);let xy=triangle.map(|v|[f64::from(v.position[0]),-f64::from(v.position[2])]);let xyz_alpha=triangle.map(|v|[v.position[0],v.position[1],v.position[2],v.coordinate]);
+                if xy.iter().any(|p|p[0]<bounds[0]||p[1]<bounds[1]||p[0]>bounds[2]||p[1]>bounds[3]){
+                    eprintln!("UJEZD_OUTSIDE home={id:?} face={at} xyz_alpha={xyz_alpha:?} source_xy={xy:?} map_bounds={bounds:?}");shown+=1;if shown==4{break;}
+                }
+            }if shown==4{break;}}
+        }
+        assert!(needed.is_ok(),"actual required source {id:?}: {needed:?}");
+    }
+}
+#[test]
 #[ignore = "all18 actual R235 startup rail owners/cohorts, default render witness; no game/GPU"]
 fn actual_praha_canonical_startup_rail_cohort() {
     actual_praha_source_seam_profiles(&[false], None, true);
@@ -599,9 +645,10 @@ fn actual_praha_source_seam_profiles(
     let actual_reply = canonical.then(|| {
         let path = std::env::var_os("SOP_NATIVE_TRAM_ERROR")
             .expect("actual native full error reply used for content comparison");
-        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap()["reply"]
-            .clone()
+        let raw=serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap();
+        raw.get("reply").or_else(||raw.get("last")).unwrap_or(&raw).clone()
     });
+    let ticket_for=|tile:TileId| Ticket{tile,generation:actual_reply.as_ref().and_then(|r|r["static_tram"]["layers"].as_array()).and_then(|rows|rows.iter().find(|r|r["ticket"]["tile"]==serde_json::json!([tile.0,tile.1]))).and_then(|r|r["ticket"]["generation"].as_u64()).unwrap_or(1)};
     // Legacy default IR may prove the same default receiver; a quality render
     // without an actual render witness must never borrow physical geometry.
     for quality in [false, true].into_iter().filter(|_| !canonical) {
@@ -698,6 +745,7 @@ fn actual_praha_source_seam_profiles(
             TileId(54, 62),
         ]
     };
+    let homes=only_home.as_ref().map(std::slice::from_ref).unwrap_or(homes);
     let mut failures = Vec::new();
     let (mut max_peak, mut max_bank, mut max_work) = (0, 0, 0);
     for &quality in profiles {
@@ -831,7 +879,7 @@ fn actual_praha_source_seam_profiles(
                 let reply = actual_reply.as_ref().unwrap();
                 let required = matches!(
                     id,
-                    TileId(54, 61) | TileId(54, 60) | TileId(54, 62) | TileId(53, 61)
+                    TileId(54, 61) | TileId(54, 60) | TileId(54, 62) | TileId(53, 61) | TileId(53,65)
                 );
                 if let Some([row, markings_row, paint_row]) =
                     native_reference_rows(reply, id, required)
@@ -928,10 +976,7 @@ fn actual_praha_source_seam_profiles(
                     tiles.entry(id).or_insert_with(|| build(id));
                 }
                 let source = Source::from_tram(
-                    Ticket {
-                        tile: home,
-                        generation: 1,
-                    },
+                    ticket_for(home),
                     &tiles[&home],
                     kind,
                     Limits::default(),
@@ -943,10 +988,7 @@ fn actual_praha_source_seam_profiles(
                     .map(|&id| {
                         let tile = &tiles[&id];
                         let ground = Ground::from_tile_with_source_proof(
-                            Ticket {
-                                tile: id,
-                                generation: 1,
-                            },
+                            ticket_for(id),
                             tile,
                         )
                         .unwrap();

@@ -486,6 +486,192 @@ pub(super) fn repair(
     Ok((count, area))
 }
 
+fn keep_fragment(out: &mut Vec<Cell>, c: Cell, meter: &mut Meter<'_>) -> Result<()> {
+    meter.tick(1 + c.len as u64)?;
+    // No area epsilon: even a tiny positive remainder still needs proof.
+    if c.len < 3 || c.area() == 0. {
+        return Ok(());
+    }
+    if out.len() == super::MAX_CELLS || out.len() == out.capacity() {
+        return Err(super::capacity_limit("seam union cells"));
+    }
+    out.push(c);
+    Ok(())
+}
+fn overlap(mut c: Cell, w: &Cell, meter: &mut Meter<'_>) -> Result<Cell> {
+    meter.tick(w.len as u64)?;
+    let sign = w.area().signum();
+    for i in 0..w.len {
+        meter.tick(1 + c.len as u64)?;
+        if c.len < 3 || c.area() == 0. {
+            break;
+        }
+        let a = w.points[i];
+        let b = w.points[(i + 1) % w.len];
+        c = super::split(c, [a[0], 0., a[1]], [b[0], 0., b[1]], sign, meter)?.0;
+    }
+    Ok(c)
+}
+/// Subtract ONE exact convex certificate from pending polygons. Covered and
+/// outside fragments partition the original XY/alpha polygon; no hull/area vote.
+fn subtract(
+    pending: &mut Vec<Cell>,
+    covered: &mut Vec<Cell>,
+    w: &Cell,
+    winner: usize,
+    meter: &mut Meter<'_>,
+) -> Result<bool> {
+    let mut progress = false;
+    let end = pending.len();
+    for at in (0..end).rev() {
+        let original = pending[at];
+        let inside = overlap(original, w, meter)?;
+        if inside.len < 3 || inside.area() == 0. {
+            continue;
+        }
+        // The first pass proves a real intersection before changing either
+        // bank. Empty intersections must not subdivide a refused real hole.
+        meter.tick((pending.len() - at) as u64)?;
+        pending.remove(at);
+        let mut rest = original;
+        let sign = w.area().signum();
+        for i in 0..w.len {
+            if rest.len < 3 || rest.area() == 0. {
+                break;
+            }
+            let a = w.points[i];
+            let b = w.points[(i + 1) % w.len];
+            let (yes, no) = super::split(rest, [a[0], 0., a[1]], [b[0], 0., b[1]], sign, meter)?;
+            keep_fragment(pending, no, meter)?;
+            rest = yes;
+            // One unchanged original cell remains as the rollback witness.
+            if pending.len() + covered.len() - 1 > super::MAX_CELLS {
+                return Err(super::capacity_limit("seam union partition"));
+            }
+        }
+        let mut inside = inside;
+        inside.winner = Some(winner);
+        keep_fragment(covered, inside, meter)?;
+        if pending.len() + covered.len() - 1 > super::MAX_CELLS {
+            return Err(super::capacity_limit("seam union partition"));
+        }
+        progress = true;
+    }
+    Ok(progress)
+}
+/// Error-only extension for a T junction spanning several individually proven
+/// cast wedges. Reuses the TWO already paid512-cell banks; no new allocation.
+/// A partially proved original cell is restored unchanged, so fragmenting a
+/// real hole can never make it pass the ordinary quantization/sliver policy.
+pub(super) fn repair_union(
+    current: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    source: &super::SourceProof<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
+    meter.tick(1)?;
+    if meter.bytes > meter.limits.bytes {
+        return Err(super::Error::Limit);
+    }
+    let mut count = 0;
+    let mut area = 0.;
+    let end = current.len();
+    for at in (0..end).rev() {
+        let original = current[at];
+        if original.winner.is_some() {
+            continue;
+        }
+        let checkpoint = current.len();
+        pending.clear();
+        keep_fragment(pending, original, meter)?;
+        loop {
+            let mut progress = false;
+            'pairs: for (ci, coarse) in candidates.iter().enumerate() {
+                meter.tick(1)?;
+                if !coarse.has_source() {
+                    continue;
+                }
+                for ce in 0..3 {
+                    meter.tick(1)?;
+                    let mut near = false;
+                    for c in pending.iter() {
+                        meter.tick(12 + 2 * c.len as u64)?;
+                        let centre = [
+                            c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
+                            c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
+                        ];
+                        near |= near_edge(centre, coarse, ce);
+                    }
+                    if !near {
+                        continue;
+                    }
+                    meter.tick(9)?;
+                    let Some(a) = source(coarse)? else {
+                        continue;
+                    };
+                    for fine in candidates.iter() {
+                        meter.tick(1)?;
+                        if !fine.has_source() || fine.order == coarse.order {
+                            continue;
+                        }
+                        for fe in 0..3 {
+                            meter.tick(1)?;
+                            let mut near = false;
+                            for c in pending.iter() {
+                                meter.tick(12 + 2 * c.len as u64)?;
+                                let centre = [
+                                    c.points[..c.len].iter().map(|p| p[0]).sum::<f64>()
+                                        / c.len as f64,
+                                    c.points[..c.len].iter().map(|p| p[1]).sum::<f64>()
+                                        / c.len as f64,
+                                ];
+                                near |= near_edge(centre, fine, fe);
+                            }
+                            if !near {
+                                continue;
+                            }
+                            meter.tick(9)?;
+                            let Some(b) = source(fine)? else {
+                                continue;
+                            };
+                            meter.tick(64)?;
+                            if let Some(wedges) = bands(coarse, ce, a, fine, fe, b) {
+                                for w in &wedges {
+                                    if w.len < 3 {
+                                        continue;
+                                    }
+                                    progress |= subtract(pending, current, w, ci, meter)?;
+                                    if pending.is_empty() {
+                                        break 'pairs;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if pending.is_empty() || !progress {
+                break;
+            }
+        }
+        if pending.is_empty() {
+            meter.tick((current.len() - at) as u64)?;
+            current.remove(at);
+            count += 1;
+            area += original.area().abs();
+        } else {
+            meter.tick((current.len() - checkpoint) as u64)?;
+            current.truncate(checkpoint);
+        }
+    }
+    pending.clear();
+    Ok((count, area))
+}
+
+#[cfg(test)]
+#[path = "source_seam_union_tests.rs"]
+mod union_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

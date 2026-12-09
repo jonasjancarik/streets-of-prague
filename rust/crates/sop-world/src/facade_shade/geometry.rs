@@ -408,10 +408,12 @@ fn cells_with_source(
     // final footprint asks for the additional authored curb certificate.
     let mut result = match (finished, step_index) {
         (Err(Error::Uncovered { .. }), Some(index)) => {
-            charge_refinish(current, meter)?;
+            let union=source_seam::repair_union(current,next,candidates,source_proof,meter)?;
+            seams.0+=union.0;seams.1+=union.1;
             let steps = source_seam::repair_steps(current, candidates, index, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
+            charge_refinish(current, meter)?;
             finish_cells(
                 current,
                 input_ulp,
@@ -984,10 +986,12 @@ fn project_streamed(
     );
     let skipped = match finished {
         Err(Error::Uncovered { .. }) => {
-            charge_refinish(current, meter)?;
+            let union=source_seam::repair_union(current,next,winners,&|t|index.source(t),meter)?;
+            seams.0+=union.0;seams.1+=union.1;
             let steps = source_seam::repair_steps(current, winners, index, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
+            charge_refinish(current, meter)?;
             finish_cells(
                 current,
                 input_ulp,
