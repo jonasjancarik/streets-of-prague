@@ -15,7 +15,7 @@
 // unpublished start moves there, and the game begins at that spot's kerb.
 import assert from 'node:assert/strict';
 import {pointer} from './rust-ui-pointer-check.mjs';
-import {existsSync, readFileSync, readdirSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 
@@ -23,6 +23,11 @@ const autoPath = profile => join(profile, `kv-${Buffer.from('save:auto').toStrin
 const viewPath = profile => join(profile, `kv-${Buffer.from('playerView').toString('hex')}.json`);
 const characterPath = profile => join(profile, `kv-${Buffer.from('character').toString('hex')}.json`);
 const stored = path => existsSync(path) ? readFileSync(path, 'utf8') : null;
+const manualSnapshot=profile=>{
+  const prefix='kv-'+Buffer.from('save:hand:').toString('hex');
+  return Object.fromEntries(readdirSync(profile).filter(n=>n.startsWith(prefix)).sort().map(n=>{
+    const bytes=readFileSync(join(profile,n));assert(bytes.length<=16*1024*1024);return[n,createHash('sha256').update(bytes).digest('hex')];}));
+};
 // Source characters.ts LOOKS / cs.ts for the two bodies used here.
 const LOOKS = {
   'male-adult-04': {en: 'Black jacket over a hoodie', cs: 'Černá bunda přes mikinu'},
@@ -94,10 +99,11 @@ export function selfTestStartPlaces(){
  for(const edit of [q=>q.start_screen.place.held=[10,20],q=>q.start_screen.place.link=[3,4],q=>q.start_screen.screen.items[0].value='Random street',q=>q.start_screen.place.place='random']){const bad=structuredClone(linked);edit(bad);assert.throws(()=>initialStartPlace(bad,[1,2]));}
  assert.throws(()=>initialStartPlace(linked));linked.pause_menu.state.language='cs';linked.start_screen.screen.items[0].value='Místo z odkazu';assert.equal(initialStartPlace(linked,[1,2]).kind,'link');
 }
-export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false, continueCharacter = null, liveNew = false}) {
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false, continueCharacter = null, liveNew = false, returnMenu = false}) {
   assert(!firstStartOnly||freshFirst&&typeof afterLive==='function','short throughput requires the real first Start');
   assert(continueCharacter===null||freshFirst&&!firstStartOnly&&continueCharacter==='female-adult-08','Continue character must use the ordinary existing picker');
   assert(!liveNew||freshFirst&&!firstStartOnly&&linkedPoint&&typeof afterLive==='function','live New requires the complete linked product lifecycle');
+  assert(!returnMenu||freshFirst&&!firstStartOnly&&typeof afterLive==='function','Return Menu requires the complete product lifecycle');
   const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
@@ -354,6 +360,54 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   }
   receipt.continued = {clock: s.progress.clock, walker: [s.game.walker.x, s.game.walker.y]};
   if(afterLive)receipt.continued.actual_step=await afterLive('continued',s);
+  if(returnMenu){
+    // Independent positive gate BEFORE ordinary New: Source saves.exit writes
+    // the actual current auto, returns to the real held menu, then Continue.
+    const r=receipt.return_menu={complete:false,scope:'ordinary Foot Return Menu/auto/Continue and one genuine restored tick ONLY; later New/Tours remain independent'};
+    const path=join(out,'product-return-menu.json');
+    try{
+      s=await call({op:'status'});assert(!s.game.driving&&!s.game.paused&&!s.game.boarding.play);
+      const before={epoch:s.pause_menu.scene_epoch,progress:s.progress,walker:[s.game.walker.x,s.game.walker.y],dressed:dressed(s,'before Return Menu'),completed:s.save.completed,manual_sha256:manualSnapshot(profile)};
+      assert(Object.keys(before.manual_sha256).length>0,'Return Menu requires the existing genuine manual save');r.before=before;
+      const auto=stored(autoPath(profile));assert(auto!==null);
+      s=await call({op:'pause_menu',action:'toggle'});assert(s.pause_menu.state.open&&s.game.paused);
+      for(let i=0;i<9&&s.pause_menu.state.selected!==8;i++)s=await call({op:'pause_menu',action:'down'});
+      assert.equal(s.pause_menu.state.selected,8);const heldGame=structuredClone(s.game);
+      s=await call({op:'pause_menu',action:'activate'});
+      assert.equal(s.pause_menu.state.notice,'ConfirmReturn');assert(!s.pause_menu.loading&&!s.start_screen.open);
+      assert.deepEqual(s.game,heldGame);assert.deepEqual(s.progress,before.progress);assert.equal(s.pause_menu.scene_epoch,before.epoch);
+      assert.equal(stored(autoPath(profile)),auto,'first Return press wrote auto');assert.deepEqual(manualSnapshot(profile),before.manual_sha256);
+      r.confirmation={notice:s.pause_menu.state.notice,selected:s.pause_menu.state.selected};
+      s=await call({op:'pause_menu',action:'activate'});const until=Date.now()+90000;
+      while(!s.start_screen.open){
+        assert(s.pause_menu.loading,'confirmed Return failed: '+JSON.stringify(s.pause_menu));
+        assert.deepEqual(s.game,heldGame);assert.deepEqual(s.progress,before.progress);assert.equal(s.pause_menu.scene_epoch,before.epoch);
+        assert(Date.now()<until,'Return Menu worker timeout');await sleep(50);s=await call({op:'status'});
+      }
+      s=await held('return-menu-held');const autoSaved=stored(autoPath(profile));assert(autoSaved!==null,'Return removed its auto');
+      const saved=JSON.parse(autoSaved);assert.equal(saved.v,2);assert.equal(saved.car,null,'ordinary Foot auto became an owned-car save');
+      for(const field of ['clock','money','health','season'])assert.equal(saved[field],before.progress[field],'Return captured stale '+field);
+      assert.equal(s.start_screen.saved,'found');assert(s.start_screen.resuming&&s.start_screen.selected==='go');
+      assert.equal(s.start_screen.screen.card[0],LABELS[lang].saved);assert(s.save.completed>before.completed,'Return did not finish its actual save worker');
+      assert.equal(s.pause_menu.scene_epoch,before.epoch+1);assert.equal(s.physics.scene,null,'held menu retained the old Rapier Scene');assert.equal(s.player_vehicle.id,null);assert(!s.game.driving&&!s.game.boarding.play);
+      assert.deepEqual(manualSnapshot(profile),before.manual_sha256);
+      r.held={epoch:s.pause_menu.scene_epoch,saved:s.start_screen.saved,resuming:s.start_screen.resuming,completed:s.save.completed,auto_sha256:createHash('sha256').update(autoSaved).digest('hex'),source:{lat:saved.lat,lon:saved.lon,clock:saved.clock,money:saved.money,health:saved.health,season:saved.season},capture_samples:(await shot('start-screen-return-menu-held')).capture_samples??null};
+      assert.equal(stored(autoPath(profile)),autoSaved,'held menu rewrote its successful auto');
+      s=await act('activate');assert.equal(s.start_screen.phase,'starting');assert(s.start_screen.pending?.resume);
+      s=await live('returned-continued');assert(!s.game.paused&&!s.game.driving&&!s.game.boarding.play);
+      assert.equal(s.pause_menu.scene_epoch,before.epoch+2);assert.equal(s.physics.epoch,before.epoch+2);
+      for(const field of ['clock','money','health','season'])assert.equal(s.progress[field],saved[field],'Return Continue changed saved '+field);
+      assert(near([s.game.walker.x,s.game.walker.y],before.walker,.001),'Return Continue changed saved geography');
+      assert.deepEqual(dressed(s,'Return Continue'),before.dressed);assert.deepEqual(manualSnapshot(profile),before.manual_sha256);
+      r.continued={epoch:s.physics.epoch,walker:[s.game.walker.x,s.game.walker.y],progress:s.progress,dressed:dressed(s,'Return Continue'),actual_step:await afterLive('returned-continued',s)};
+      s=await call({op:'status'});assert.equal(s.physics.epoch,r.continued.epoch);assert.equal(s.physics.scene.steps,r.continued.actual_step.sequence);
+      for(const field of ['money','health','season'])assert.equal(s.progress[field],saved[field]);
+      const wrapped=((saved.clock+1/60)%604800+604800)%604800;assert(Math.abs(s.progress.clock-wrapped)<1e-5,'Return Continue did not complete exactly one Source clock tick');
+      assert(near([s.game.walker.x,s.game.walker.y],before.walker,.001));assert.deepEqual(dressed(s,'Return first tick'),before.dressed);
+      assert.deepEqual(manualSnapshot(profile),before.manual_sha256);r.complete=true;
+    }catch(error){r.error=error.stack;throw error;}
+    finally{try{writeFileSync(path,JSON.stringify(r,null,2)+'\n');}catch(error){if(!r.error)throw error;console.error('secondary Return receipt error: '+error.message);}}
+  }
   await stop();
 
   // 2. A new game with Source choices: Night, Cloudy, From above.
@@ -496,9 +550,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     // The original three scenes and Night receipt above remain untouched.
     // Source Settings New removes ONLYauto, then the actual live App opens
     // its fresh held start; repeat the same ordinary map gesture, not a pose.
-    const manualPrefix='kv-'+Buffer.from('save:hand:').toString('hex');
-    const manuals=()=>Object.fromEntries(readdirSync(profile).filter(n=>n.startsWith(manualPrefix)).sort().map(n=>{
-      const bytes=readFileSync(join(profile,n));assert(bytes.length<=16*1024*1024);return[n,createHash('sha256').update(bytes).digest('hex')];}));
+    const manuals=()=>manualSnapshot(profile);
     const manualBefore=manuals();s=await call({op:'status'});
     const before={epoch:s.pause_menu.scene_epoch,game:s.game,progress:s.progress},auto=stored(autoPath(profile));
     assert(auto!==null,'the original Continue auto must exist before live New');
