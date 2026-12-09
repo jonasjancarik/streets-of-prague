@@ -516,7 +516,8 @@ impl TileBytes {
         let worker_bytes=self.worker_budget.bytes().min(allowance);
         self.check_worker_profile()?;
         if let physics_budget::WorkerBudget::GeneratedWithin{bytes}=self.worker_budget{physics_budget::WorkerBudget::generated_within(bytes)?;}
-        ensure!(!matches!(self.worker_budget,physics_budget::WorkerBudget::SourceGround|physics_budget::WorkerBudget::SourceSupport)
+        if let physics_budget::WorkerBudget::SourceGroundWithin{bytes}=self.worker_budget{physics_budget::WorkerBudget::source_ground_within(bytes)?;}
+        ensure!(!matches!(self.worker_budget,physics_budget::WorkerBudget::SourceGround|physics_budget::WorkerBudget::SourceSupport|physics_budget::WorkerBudget::SourceGroundWithin{..})
             || self.source_ground_requested && !capture_physics && self.ground_spacing.is_none(),
             "support worker requires ordinary Source ground without an IR Collector");
         let source_digest = self.source_digest();

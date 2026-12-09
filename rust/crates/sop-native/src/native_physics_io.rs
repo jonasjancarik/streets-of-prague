@@ -98,8 +98,11 @@ pub struct TileFinished {
     map_scope:Option<Arc<native_physics_main::MapScope>>,
     retry_scope:Option<Arc<TemporaryCpu>>,
 }
-enum PublicationPermit {Worker(TemporaryCpu),Retained(sop_world::streaming::RetainedPermit)}
+enum PublicationPermit {Worker(TemporaryCpu),Retained(sop_world::streaming::RetainedPermit),Dual{worker:TemporaryCpu,retained:sop_world::streaming::RetainedPermit}}
 impl TileFinished {
+    pub fn new_dual_with_scope(ticket:Ticket,result:Result<PreparedTile,String>,worker:TemporaryCpu,retained:sop_world::streaming::RetainedPermit,map_scope:Option<Arc<native_physics_main::MapScope>>,scope:Arc<TemporaryCpu>)->Self{
+        Self{ticket,result,permit:PublicationPermit::Dual{worker,retained},map_scope,retry_scope:Some(scope)}
+    }
     pub fn new_retained_with_scope(result:Result<PreparedTile,String>,permit:sop_world::streaming::RetainedPermit,map_scope:Option<Arc<native_physics_main::MapScope>>,scope:Arc<TemporaryCpu>)->Self{
         Self{ticket:permit.ticket(),result,permit:PublicationPermit::Retained(permit),map_scope,retry_scope:Some(scope)}
     }
@@ -130,9 +133,17 @@ impl TileFinished {
         let accepted=match self.permit{
             PublicationPermit::Worker(permit)=>publish_with_permit(cache,self.ticket,result,permit),
             PublicationPermit::Retained(permit)=>cache.finish_reserved(self.ticket,result.map_err(anyhow::Error::msg),permit),
+            PublicationPermit::Dual{worker,retained}=>publish_with_dual_permits(cache,self.ticket,result,worker,retained),
         };
         (self.ticket, accepted)
     }
+}
+fn publish_with_dual_permits<T>(cache:&mut sop_world::streaming::Cache<T>,ticket:Ticket,result:Result<(T,usize),String>,worker:TemporaryCpu,retained:sop_world::streaming::RetainedPermit)->bool{
+    if !cache.owns_temporary_cpu(&worker){drop(result);drop(retained);drop(worker);return false;}
+    // The real worker stays charged through exact retained admission OR all
+    // stale/refused/cancelled payload destruction. Only output credit transfers.
+    let accepted=cache.finish_reserved(ticket,result.map_err(anyhow::Error::msg),retained);
+    drop(worker);accepted
 }
 #[cfg(feature="rapier-physics")]
 pub fn start_cook(
@@ -184,6 +195,38 @@ impl AssetSource for CountryCapped<'_>{
 mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Cache, Demand, TileId};
+    #[test]
+    fn dual_publication_preserves_actual_output_credit_stale_cancel_and_foreign_guards() {
+        use std::sync::atomic::{AtomicUsize,Ordering};
+        struct Payload(Arc<AtomicUsize>);
+        impl Drop for Payload{fn drop(&mut self){self.0.fetch_add(1,Ordering::SeqCst);}}
+        fn queued()->(Cache<Payload>,Ticket,sop_world::streaming::RetainedPermit,Arc<AtomicUsize>){
+            let mut cache=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:128,gpu_bytes:1}).unwrap();
+            cache.reconcile([Demand{tile:TileId(49,64),priority:0,required:false,cpu_required:true,gpu_requested:false}]).unwrap();
+            let dropped=Arc::new(AtomicUsize::new(0));let ticket=cache.requests()[0];
+            let worker=cache.reserve_temporary_cpu(64).unwrap();
+            assert!(publish_with_permit(&mut cache,ticket,Ok((Payload(dropped.clone()),80)),worker));
+            assert_eq!(dropped.load(Ordering::SeqCst),1);cache.requeue_cpu_capacity();
+            let mut retained=None;
+            assert_eq!(cache.requests_admitted(0,|c,t|{retained=c.reserve_retained_retry(t);retained.is_some()}),[ticket]);
+            (cache,ticket,retained.unwrap(),dropped)
+        }
+        for kind in 0..7{
+            let (mut cache,ticket,retained,dropped)=queued();
+            let (foreign,_,foreign_retained,_)=queued();
+            let worker=if kind==4{foreign.reserve_temporary_cpu(32).unwrap()}else{cache.reserve_temporary_cpu(32).unwrap()};
+            if kind==2{cache.reconcile([]).unwrap();}
+            let result=if kind==3{Err("tile preparation cancelled".into())}else{Ok((Payload(dropped.clone()),if kind==1{81}else{80}))};
+            let permit=if kind==5{drop(retained);foreign_retained}else{drop(foreign_retained);retained};
+            let job=if kind==6{Ticket{generation:ticket.generation+1,..ticket}}else{ticket};
+            assert_eq!(publish_with_dual_permits(&mut cache,job,result,worker,permit),matches!(kind,0|1|3));
+            assert_eq!(cache.counts().cpu_bytes,if kind==0{80}else{0});
+            assert_eq!(dropped.load(Ordering::SeqCst),if kind==0||kind==3{1}else{2});
+            if kind==0{assert!(cache.resident(ticket.tile).unwrap().payload.is_some());}
+            if kind==1{assert_eq!(cache.resident(ticket.tile).unwrap().cpu_rejection.unwrap().needed_bytes,81);}
+            if kind==3{assert!(cache.resident(ticket.tile).unwrap().error.as_ref().unwrap().contains("cancelled"));}
+        }
+    }
     #[test]
     fn actual_vysehrad_cold_json_uses_shared_charged_metadata_limit() {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");

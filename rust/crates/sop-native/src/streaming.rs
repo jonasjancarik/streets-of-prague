@@ -62,6 +62,8 @@ const PARKING_SOURCE_CLAIM_BYTES:usize=std::mem::size_of::<[Option<Ticket>;49]>(
 const CPU_ADMISSION_BYTES:usize=std::mem::size_of::<gpu_profile::Profile>()+sop_render::hero_sky::CPU_BYTES+r1_upgrade::FALLBACK_CPU_BYTES+PARKING_SOURCE_CLAIM_BYTES+sop_render::HUD_PLACEMENT_CPU_BYTES+sop_render::mission_portraits::SLOT_CPU_BYTES+std::mem::size_of::<crate::native_mission_portraits::State>()+std::mem::size_of::<Option<u64>>() /* same-wait scoped cancellation revision */+crate::native_cutaway::CPU_BYTES+2*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* current/candidate SELF credit headers */+8*std::mem::size_of::<Option<crate::native_service_gpu::Credit>>() /* Medical/Fire/Refuse/Tram current+candidate */+std::mem::size_of::<Option<crate::native_avatar_donors::GpuCredit>>()+std::mem::size_of::<Option<Box<crate::native_avatar_donors::Warm>>>()+crate::native_population_quality::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>() /* R1 retirement loan header */+required_gpu::CPU_BYTES+overlay_ground::CPU_BYTES+crate::native_standing_trees::NATIVE_HEADERS+probe_interest::CPU_BYTES+crate::native_car_probe::CPU_BYTES+crate::native_view_distance::CPU_BYTES+view_distance::CPU_BYTES+sop_render::SOURCE_VIEW_PAGE_CPU_BYTES+sop_render::signal_heads::CUE_CPU_BYTES+sop_render::source_mirror::DRIVER_HEADER_CPU_BYTES+sop_render::car_probe::SHADER_CPU_BYTES+sop_render::car_probe::OFF_CPU_BYTES+sop_render::simple_people::SHADOW_CPU_BYTES+crate::native_parking_picture::HANDOFF_CPU_BYTES+crate::native_antialiasing::CPU_BYTES+sop_render::antialiasing::COLD_RECIPE_CPU_BYTES+crate::native_castle_horizon::NATIVE_HEADERS+std::mem::size_of::<Option<usize>>() /* exact required actor GPU wait */+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* independent required sign quote and unused loan */+std::mem::size_of::<usize>() /* recurring selected-cohort GPU overlap */+std::mem::size_of::<u64>() /* Source retirement readiness header/alignment */+crate::native_street_ironwork::NATIVE_HEADERS+std::mem::size_of::<Option<crate::native_police_gpu::Credit>>()+2*std::mem::size_of::<Option<crate::native_police_gpu::AirCredit>>()+sop_render::texture_resolution::POLICY_CPU_BYTES+std::mem::size_of::<String>()+4*sop_app::settings::WIDTH+4*std::mem::size_of::<u64>() /* aligned bounded Settings snapshot delta */+crate::native_render_targets::CPU_BYTES+sop_render::texture_filtering::RETAINED_CPU_BYTES+sop_render::light_fx::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<Box<crate::native_light_fx::State>>>()+sop_render::source_wear::CPU_BYTES+sop_render::car_shade::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() +sop_render::standing_trees::LOOK_CPU_BYTES+ground_spacing::CPU_BYTES+std::mem::size_of::<crate::native_road_signs::State>()+sop_render::surface_sheen::CPU_ALLOWANCE_BYTES+sop_render::land_use::ROAD_PAINT_COORDINATOR_CPU_BYTES+sop_render::land_use::CROSSING_COORDINATOR_CPU_BYTES+sop_render::land_use::SPORTS_COORDINATOR_CPU_BYTES+sop_world::streaming::GPU_LEDGER_CPU_BYTES+3*std::mem::size_of::<sop_world::streaming::TemporaryGpu>()+sop_render::shadow_quality::SHADER_CPU_BYTES+crate::native_graphics_settings::INPUT_CPU_BYTES+sop_render::heavy_road::ENVIRONMENT_CPU_BYTES+sop_render::ambulance_service::ENVIRONMENT_CPU_BYTES+sop_render::fire_service::ENVIRONMENT_CPU_BYTES+sop_render::bus_service::ENVIRONMENT_CPU_BYTES+sop_render::city_cycles::ENVIRONMENT_CPU_BYTES+sop_render::charles_stone::CPU_ALLOWANCE_BYTES+sop_render::charles_statues::CPU_ALLOWANCE_BYTES+std::mem::size_of::<crate::native_charles_arches::State>()+sop_render::charles_arches::CPU_ALLOWANCE_BYTES+std::mem::size_of::<u64>() /* constructor admission alignment reserve */+sop_render::native_windows::ROOF_CPU_ALLOWANCE_BYTES+sop_render::chimney_smoke::CPU_ALLOWANCE_BYTES+sop_render::spray::CPU_ALLOWANCE_BYTES+std::mem::size_of::<Option<crate::native_spray::State>>()+sop_render::umbrellas::CPU_ALLOWANCE_BYTES+local_mist::CPU_BYTES+sop_render::local_mist::CPU_BYTES+std::mem::size_of::<Option<sop_world::streaming::Replacement>>()+49*std::mem::size_of::<Option<Ticket>>() +sop_render::precipitation::LAMP_CPU_BYTES+ crate::native_lamp_shadows::CPU_BYTES+sop_render::lamp_shadows::CPU_BYTES+sun_shadows::BYTES+sop_render::sun_shadows::CPU_BYTES+sop_render::tram_wires::ACTOR_METADATA_BYTES+sop_render::street_lamps::POST_CPU_BYTES+sop_render::street_lamps::BANNER_CPU_BYTES+POLE_NATIVE_BYTES+std::mem::size_of::<Option<SupportRegion>>()+32*1024+32*1024 /* close shade weak-bank snapshots */+49*std::mem::size_of::<Option<sop_world::streaming::CpuRejection>>()+sop_render::ground_relief::CPU_ALLOWANCE_BYTES
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryGpu>>() /* prepaid waiting actor buffer */
     +2*std::mem::size_of::<sop_world::streaming::RetainedPermit>()+std::mem::size_of::<u64>()+2*std::mem::size_of::<usize>()
+    +2*std::mem::size_of::<sop_world::tile_job::physics_budget::WorkerBudget>()+2*std::mem::size_of::<sop_world::streaming::TemporaryCpu>() /* bounded retry recipe slots and dual completion headers */
+    +4*2*std::mem::size_of::<usize>() /* at most two worker/retained Arc allocation headers */
     +8*std::mem::size_of::<Option<CpuAttempt>>()
     +std::mem::size_of::<sop_world::streaming::TemporaryCpu>()+std::mem::size_of::<Arc<sop_world::streaming::TemporaryCpu>>()
     +std::mem::size_of::<Option<sop_world::streaming::TemporaryCpu>>()
@@ -1180,7 +1182,7 @@ impl Streaming {
         // Their measured-size permit must exist before requests marks Loading.
         self.cache.requeue_cpu_capacity();
         let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
-        let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
+        let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>;2]=[None,None];
         let mut reserved=0;
         let worker_budget=self.r1_worker_budget();
         let constructor_budget=self.constructor_worker_budget();
@@ -1202,15 +1204,34 @@ impl Streaming {
                 retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
                 retry_permits[retry_reserved]=Some(permit);retry_reserved+=1;return true;
             }
+            // One bounded source cook; measured non-capturing retries retain
+            // both current output and real actual-phase worker credit.
+            if worker_lent || optional_worker || reserved!=0 || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
+            let bounded_required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required())
+                && !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)
+                && matches!(worker_budget,sop_world::tile_job::physics_budget::WorkerBudget::SourceGround|sop_world::tile_job::physics_budget::WorkerBudget::Generated);
+            if bounded_required
+                && let Some(rejection)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
+            {
+                if retry_reserved==retry_permits.len(){return false;}
+                let headroom_before=cache.cpu_headroom();
+                let Some(retry)=worker_pool::reserve_measured_retry(cache,ticket,worker_budget,&mut idle_worker)else{return false;};
+                retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
+                retry_permits[retry_reserved]=Some(retry.retained);retry_reserved+=1;
+                permits[reserved]=Some((ticket,retry.worker,retry.budget));reserved+=1;return true;
+            }
+            if bounded_required {
+                let Some((permit,budget))=worker_pool::reserve_available_worker(cache,worker_budget,&mut idle_worker)else{return false;};
+                permits[reserved]=Some((ticket,permit,budget));reserved+=1;return true;
+            }
             // Preserve the existing conservative capture worker overlap.
             if let Some(rejected)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
                 && cache.cpu_headroom()<(if idle_worker.is_some(){0}else{worker_budget.bytes()}).saturating_add(rejected.needed_bytes){return false;}
             // One bounded source cook at a time; ordinary work may use the
             // other shared slot. Idle credit is lent, never reserved twice.
-            if worker_lent || optional_worker || reserved!=0 || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
             let Some(permit)=idle_worker.take().or_else(||cache.reserve_temporary_cpu(worker_budget.bytes())) else{return false;};
             if permit.bytes()<worker_budget.bytes(){idle_worker=Some(permit);return false;}
-            permits[reserved]=Some((ticket,permit));reserved+=1;
+            permits[reserved]=Some((ticket,permit,worker_budget));reserved+=1;
             true
         });
         if let Some(permit)=idle_worker {self.worker_pool.give_back(permit);}
@@ -1225,10 +1246,12 @@ impl Streaming {
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
-            let permit=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_)|*t==ticket)).and_then(Option::take).map(|(_,permit)|permit);
+            let prepared=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_,_)|*t==ticket)).and_then(Option::take);
+            let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);
+            let permit=prepared.map(|(_,permit,_)|Arc::new(permit));
             anyhow::ensure!(source_worker==permit.is_some(),"Source worker reservation mismatch");
             anyhow::ensure!(permit.as_ref().is_none_or(|p|p.bytes()>=worker_budget.bytes()),"R1 capture recipe not reserved");
-            let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take);
+            let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take).map(Arc::new);
             let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
             let cancel=source_worker.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
             if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
@@ -1245,15 +1268,26 @@ impl Streaming {
                     drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
                     let trace=source.trace.clone();
                     let build_scope=map_scope.clone();
-                    let (result,_build_scope)=tokio::task::spawn_blocking(move|| {
+                    let worker_pin=permit.clone();let retained_pin=retry_permit.clone();
+                    let (result,_build_scope,_worker_pin,_retained_pin)=tokio::task::spawn_blocking(move|| {
                         let begin=Instant::now();
                         let result=if capture {bytes.with_worker_budget(worker_budget).build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))};
-                        trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));(result,build_scope)
+                        trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));
+                        // A detached join destroys its result BEFORE these
+                        // exact loans. Fetch/error paths retain the outer pins.
+                        (result,build_scope,worker_pin,retained_pin)
                     }).await?;
                     result
                 }.await;
                 let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
-                let event=if let Some(permit)=permit {Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope)))}else if let Some(permit)=retry_permit{Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope"))))}else{Event::StreamTile(ticket,result,map_scope)};
+                let permit=permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined Source worker still borrowed")));
+                let retry_permit=retry_permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined retained retry still borrowed")));
+                let event=match (permit,retry_permit){
+                    (Some(worker),Some(retained))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
+                    (Some(permit),None)=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope))),
+                    (None,Some(permit))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope")))),
+                    (None,None)=>Event::StreamTile(ticket,result,map_scope),
+                };
                 let _=proxy.send_event(event);
             });
         }

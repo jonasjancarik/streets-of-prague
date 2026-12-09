@@ -19,6 +19,8 @@ pub enum WorkerBudget {
     GeneratedWithin { bytes: usize },
     /// Same complete Source producer, only for non-capturing support donors.
     SourceGround,
+    /// Complete ordinary SourceGround output, no IR, under actual live phases.
+    SourceGroundWithin { bytes: usize },
     /// Same CPU support World, without the unused128MiB render publication.
     SourceSupport,
 }
@@ -33,7 +35,8 @@ pub const GENERATED_MIN_BYTES:usize=INPUT_BYTES+crate::surveyed_stairs::SOURCE_P
 const _:()=assert!(GENERATED_MIN_BYTES==176*1024*1024);
 impl WorkerBudget {
     pub fn generated_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::Generated.bytes()).contains(&bytes),"bounded Generated worker allowance");Ok(Self::GeneratedWithin{bytes})}
-    pub(crate) const fn actual_phases(self)->bool{matches!(self,Self::GeneratedWithin{..})}
+    pub fn source_ground_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::SourceGround.bytes()).contains(&bytes),"bounded SourceGround worker allowance");Ok(Self::SourceGroundWithin{bytes})}
+    pub(crate) const fn actual_phases(self)->bool{matches!(self,Self::GeneratedWithin{..}|Self::SourceGroundWithin{..})}
     pub const fn for_facade_cache(cache: bool) -> Self {
         if cache {
             Self::Maximum
@@ -45,7 +48,7 @@ impl WorkerBudget {
         match self {
             Self::Maximum => WORKER_BYTES,
             Self::Generated => CAPTURE_BYTES + crate::pavement_laying::SCRATCH_BYTES,
-            Self::GeneratedWithin{bytes} => bytes,
+            Self::GeneratedWithin{bytes}|Self::SourceGroundWithin{bytes} => bytes,
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES + crate::pavement_laying::SCRATCH_BYTES,
             Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024 + crate::pavement_laying::SCRATCH_BYTES,
         }
@@ -55,7 +58,7 @@ impl WorkerBudget {
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES,
             Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024,
             Self::Maximum | Self::Generated => CAPTURE_BYTES,
-            Self::GeneratedWithin{..} => 0,
+            Self::GeneratedWithin{..}|Self::SourceGroundWithin{..} => 0,
         }
     }
 }

@@ -5,6 +5,50 @@ use sop_world::streaming::{Cache, Replacement, TemporaryCpu};
 use std::sync::{Arc, Weak};
 const PHYSICS_BYTES: usize = sop_world::tile_job::physics_budget::WORKER_BYTES;
 
+/// A measured current-ticket retry owns its output AND its worker at once.
+/// Only an exclusive idle loan can shrink; active/lent owners never enter here.
+pub(crate) struct SourceRetry {
+    pub(crate) worker:TemporaryCpu,
+    pub(crate) retained:sop_world::streaming::RetainedPermit,
+    pub(crate) budget:sop_world::tile_job::physics_budget::WorkerBudget,
+}
+fn within(budget:sop_world::tile_job::physics_budget::WorkerBudget,bytes:usize)->Option<sop_world::tile_job::physics_budget::WorkerBudget>{
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    match budget {
+        WorkerBudget::SourceGround=>WorkerBudget::source_ground_within(bytes).ok(),
+        WorkerBudget::Generated=>WorkerBudget::generated_within(bytes).ok(),
+        _=>None,
+    }
+}
+/// A required unmeasured input may prepare under its actual available loan.
+/// Publication still uses the original full worker/output overlap; failure
+/// records the actual retained size for the next exact dual-permit retry.
+pub(crate) fn reserve_available_worker<T>(cache:&Cache<T>,budget:sop_world::tile_job::physics_budget::WorkerBudget,
+    idle:&mut Option<TemporaryCpu>)->Option<(TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>{
+    if idle.as_ref().is_some_and(|p|!cache.owns_temporary_cpu(p)){return None;}
+    let available=cache.cpu_headroom().checked_add(idle.as_ref().map_or(0,TemporaryCpu::bytes))?;
+    if available>=budget.bytes(){
+        if idle.as_ref().is_some_and(|p|p.bytes()<budget.bytes()){drop(idle.take());}
+        return idle.take().or_else(||cache.reserve_temporary_cpu(budget.bytes())).map(|p|(p,budget));
+    }
+    let bytes=available.min(idle.as_ref().map_or(usize::MAX,TemporaryCpu::bytes));
+    let bounded=within(budget,bytes)?;
+    idle.take().or_else(||cache.reserve_temporary_cpu(bytes)).map(|p|(p,bounded))
+}
+pub(crate) fn reserve_measured_retry<T>(cache:&Cache<T>,ticket:sop_world::streaming::Ticket,
+    budget:sop_world::tile_job::physics_budget::WorkerBudget,idle:&mut Option<TemporaryCpu>)->Option<SourceRetry>{
+    let needed=cache.resident(ticket.tile).filter(|r|r.ticket==ticket)?.cpu_rejection?.needed_bytes;
+    if idle.as_ref().is_some_and(|p|!cache.owns_temporary_cpu(p)){return None;}
+    let bytes=cache.cpu_headroom().checked_add(idle.as_ref().map_or(0,TemporaryCpu::bytes))?.checked_sub(needed)?.min(budget.bytes()).min(idle.as_ref().map_or(usize::MAX,TemporaryCpu::bytes));
+    let budget=within(budget,bytes)?;
+    let mut worker=idle.take().or_else(||cache.reserve_temporary_cpu(bytes))?;
+    // An undersized old idle owner must not be relabelled as a larger recipe.
+    if worker.bytes()<bytes{*idle=Some(worker);return None;}
+    worker.shrink_to(bytes).expect("validated exclusive idle shrink");
+    let Some(retained)=cache.reserve_retained_retry(ticket)else{*idle=Some(worker);return None;};
+    Some(SourceRetry{worker,retained,budget})
+}
+
 /// Fresh ordinary Source donors retain the entire rendered publication; only
 /// their absent IR Collector differs. Refined/cache/country jobs keep the
 /// original recipe. TileBytes additionally authenticates these preconditions.
@@ -167,6 +211,123 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn new_actual_three_pending_invoices_progress_and_restore_after_constructor_retirement() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let mut cache=Cache::new(Budget{tiles:3,jobs:1,cpu_bytes:2*1024*MIB,gpu_bytes:1}).unwrap();
+        // R244 actual ledger minus its idle304MiB. Keep Scene separate/live;
+        // only real constructor-search ownership may later retire.
+        let scene=cache.reserve_temporary_cpu(221_249_536).unwrap();
+        let constructor=cache.reserve_temporary_cpu(256*MIB).unwrap();
+        let headers=2*std::mem::size_of::<WorkerBudget>()+2*std::mem::size_of::<TemporaryCpu>()+4*2*std::mem::size_of::<usize>();
+        let other=cache.reserve_temporary_cpu(1_799_685_513-221_249_536-256*MIB+headers).unwrap();
+        let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);pool.set_constructor(true);
+        pool.restore_with_budget(&cache,false,WorkerBudget::SourceGround);
+        assert_eq!(cache.cpu_headroom(),29_031_031-headers);
+        let homes=[TileId(49,64),TileId(55,60),TileId(56,62)];
+        cache.reconcile(homes.map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+        let first=cache.requests()[0];assert_eq!(first.tile,homes[0]);
+        assert!(cache.finish(first,Ok(((),29_293_248))));
+        assert!(cache.resident(first.tile).unwrap().payload.is_none());
+        cache.requeue_cpu_capacity();
+        for (i,(home,bytes)) in homes.into_iter().zip([29_293_248,21_147_934,20_131_600]).enumerate(){
+            let budget=if i==0{WorkerBudget::SourceGround}else{WorkerBudget::Generated};
+            pool.restore_with_budget(&cache,false,WorkerBudget::SourceGround);
+            let mut idle=pool.take();
+            if i!=0 {
+                assert!(idle.is_none(),"full304MiB is genuinely unavailable, not a fictional refill");
+                let mut first_worker=None;
+                let tickets=cache.requests_admitted(0,|c,t|{if t.tile!=home{return false;}
+                    first_worker=reserve_available_worker(c,budget,&mut idle);first_worker.is_some()});
+                assert_eq!(tickets.len(),1);
+                let (worker,actual)=first_worker.unwrap();assert!(actual.bytes()>=176*MIB);
+                assert!(cache.finish(tickets[0],Ok(((),bytes))));
+                assert!(cache.resident(home).unwrap().cpu_rejection.is_some(),"unmeasured publication retains conservative overlap");
+                drop(worker);cache.requeue_cpu_capacity();
+            }
+            let before=cache.cpu_headroom()+idle.as_ref().map_or(0,TemporaryCpu::bytes);
+            let mut retry=None;
+            let tickets=cache.requests_admitted(0,|c,t|{if t.tile!=home{return false;}
+                retry=reserve_measured_retry(c,t,budget,&mut idle);retry.is_some()});
+            assert_eq!(tickets.len(),1);let retry=retry.unwrap();
+            assert_eq!(retry.worker.bytes(),before-bytes);
+            assert_eq!(retry.retained.bytes(),bytes);
+            assert_eq!(retry.retained.ticket(),tickets[0]);
+            assert_eq!(cache.counts().cpu_bytes,2*1024*MIB);
+            if i==0{assert_eq!(retry.worker.bytes(),318_504_887-headers);}
+            assert!(cache.finish_reserved(tickets[0],Ok(((),bytes)),retry.retained));
+            assert_eq!(cache.counts().collision_ready,i+1);
+            assert_eq!(cache.counts().cpu_bytes,2*1024*MIB,"output transfers once while worker stays live");
+            drop(retry.worker);
+        }
+        assert_eq!(cache.counts().required_missing,0);
+        assert_eq!(scene.bytes(),221_249_536);
+        pool.set_constructor(false);pool.set_phase(true,false,false);
+        pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
+        assert_eq!(pool.idle_bytes(),0,"no unearned full R1 refill");
+        drop(constructor); // accepted constructor completion retires its search owners
+        pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
+        assert_eq!(pool.idle_bytes(),WorkerBudget::Generated.bytes());
+        let active=pool.credit().unwrap().clone();pool.set_phase(false,false,false);
+        assert_eq!(pool.lent_bytes(),WorkerBudget::Generated.bytes(),"never refund an active R1 loan");
+        drop(active);pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
+        cache.reconcile([]).unwrap();drop(scene);drop(other);assert_eq!(cache.counts().cpu_bytes,0);
+    }
+    #[test]
+    fn measured_retry_refuses_foreign_stale_and_underfunded_without_refunding_an_idle_owner() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let foreign=cache();let mut cache=cache();
+        let mut idle=Some(foreign.reserve_temporary_cpu(200*MIB).unwrap());
+        let home=TileId(49,64);cache.reconcile([Demand{tile:home,priority:0,required:false,cpu_required:true,gpu_requested:false}]).unwrap();
+        let ticket=cache.requests()[0];let held=cache.reserve_temporary_cpu(741*MIB).unwrap();
+        assert!(cache.finish(ticket,Ok(((),29_293_248))));cache.requeue_cpu_capacity();
+        assert!(reserve_measured_retry(&cache,ticket,WorkerBudget::SourceGround,&mut idle).is_none());
+        assert_eq!(idle.as_ref().unwrap().bytes(),200*MIB);
+        drop(idle.take());
+        let used=cache.counts().cpu_bytes;
+        assert!(reserve_measured_retry(&cache,ticket,WorkerBudget::SourceGround,&mut idle).is_none());
+        assert_eq!(cache.counts().cpu_bytes,used);
+        drop(held);cache.reconcile([]).unwrap();
+        assert!(reserve_measured_retry(&cache,ticket,WorkerBudget::SourceGround,&mut idle).is_none());
+        assert!(WorkerBudget::source_ground_within(176*MIB-1).is_err());
+        assert!(WorkerBudget::source_ground_within(WorkerBudget::SourceGround.bytes()+1).is_err());
+        assert!(WorkerBudget::source_ground_within(318_504_887).is_ok());
+    }
+    #[test]
+    fn detached_and_panicked_builder_keeps_both_loans_until_real_input_output_drop() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        use std::sync::{Weak,atomic::{AtomicBool,Ordering},mpsc};
+        struct Payload{worker:Weak<TemporaryCpu>,retained:Weak<sop_world::streaming::RetainedPermit>,dropped:Arc<AtomicBool>}
+        impl Drop for Payload{fn drop(&mut self){assert!(self.worker.upgrade().is_some_and(|p|p.bytes()>=176*MIB));assert!(self.retained.upgrade().is_some_and(|p|p.bytes()==29_293_248));self.dropped.store(true,Ordering::SeqCst);}}
+        struct Done(mpsc::SyncSender<()>);
+        impl Drop for Done{fn drop(&mut self){self.0.send(()).unwrap();}}
+        for panic in [false,true]{
+            let mut cache=Cache::new(Budget{tiles:1,jobs:1,cpu_bytes:2*1024*MIB,gpu_bytes:1}).unwrap();
+            let held=cache.reserve_temporary_cpu(1_799_685_513).unwrap();
+            let mut idle=Some(cache.reserve_temporary_cpu(WorkerBudget::SourceGround.bytes()).unwrap());
+            cache.reconcile([Demand{tile:TileId(49,64),priority:0,required:false,cpu_required:true,gpu_requested:false}]).unwrap();
+            let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok(((),29_293_248))));cache.requeue_cpu_capacity();
+            let mut retry=None;assert_eq!(cache.requests_admitted(0,|c,t|{retry=reserve_measured_retry(c,t,WorkerBudget::SourceGround,&mut idle);retry.is_some()}).len(),1);
+            let retry=retry.unwrap();let worker=Arc::new(retry.worker);let retained=Arc::new(retry.retained);
+            let dropped=Arc::new(AtomicBool::new(false));
+            let payload=Payload{worker:Arc::downgrade(&worker),retained:Arc::downgrade(&retained),dropped:dropped.clone()};
+            let (go,wait)=mpsc::sync_channel(0);let(done,finished)=mpsc::sync_channel(0);
+            let worker_pin=worker.clone();let retained_pin=retained.clone();
+            let child=std::thread::spawn(move||{
+                let last=Done(done);let worker_pin=worker_pin;let retained_pin=retained_pin;let payload=payload;
+                wait.recv().unwrap();
+                assert!(worker_pin.bytes()>=176*MIB&&retained_pin.bytes()==29_293_248);
+                assert!(!panic,"deliberate owned builder unwind");
+                // Production join order: result, map scope, worker, retained.
+                (Ok::<_,String>(payload),(),worker_pin,retained_pin,last)
+            });
+            drop(worker);drop(retained);drop(child);
+            assert_eq!(cache.counts().cpu_bytes,2*1024*MIB,"detaching cannot refund live work");
+            go.send(()).unwrap();finished.recv().unwrap();
+            assert!(dropped.load(Ordering::SeqCst));assert_eq!(cache.counts().cpu_bytes,held.bytes());
+            drop(held);assert_eq!(cache.counts().cpu_bytes,0);
+        }
+    }
     #[test]
     fn completed_constructor_hands_the_same_lane_back_to_normal_capture_without_refunding_live_work() {
         use sop_world::tile_job::physics_budget::WorkerBudget;
