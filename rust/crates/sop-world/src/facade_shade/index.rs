@@ -11,6 +11,7 @@ pub struct Ground {
     pub source_digest: [u8; 32],
     pin_bytes: usize,
     source: Option<Arc<crate::physics_source::Prepared>>,
+    render_proof: bool,
 }
 impl Ground {
     pub fn from_tile(ticket: Ticket, p: &PreparedTile) -> Result<Self> {
@@ -22,6 +23,7 @@ impl Ground {
         }
         Ok(Self {
             source: None,
+            render_proof: false,
             world: p.world.clone(),
             chunks: p.chunks.clone(),
             ticket,
@@ -32,22 +34,42 @@ impl Ground {
                 .ok_or(Error::Limit)?,
         })
     }
-    /// Native tram seams may use the SAME authenticated f64 capture to prove
-    /// adjacency lost at the final render cast. The caller prepays this pin.
+    /// Only the identical default render stream may fall back to physical IR.
+    /// Actual render lineage belongs to World and needs no additional IR pin.
+    pub fn fallback_source(p: &PreparedTile) -> Option<&Arc<crate::physics_source::Prepared>> {
+        (p.world.render_ground_layers().is_none() && p.world.render_spacing.is_none())
+            .then(|| p.physics.as_ref().ok().and_then(Option::as_ref))
+            .flatten()
+    }
+    /// Native tram seams prefer the actual pre-cast render producer. The
+    /// already prepaid immutable World owns that witness, including quality.
     pub fn from_tile_with_source_proof(ticket: Ticket, p: &PreparedTile) -> Result<Self> {
         let mut ground = Self::from_tile(ticket, p)?;
-        if let Some(source) = p.physics.as_ref().map_err(|_| Error::Foreign)? {
-            source
-                .check_world(&p.world.index, &p.world, ticket.tile, p.source_digest)
-                .map_err(|_| Error::Foreign)?;
-            ground.pin_bytes = ground
-                .pin_bytes
-                .checked_add(source.retained_bytes())
-                .and_then(|b| b.checked_add(2 * std::mem::size_of::<usize>()))
-                .ok_or(Error::Limit)?;
-            ground.source = Some(source.clone());
+        if p.world.render_ground_layers().is_some() {
+            ground.render_proof = true;
+        } else {
+            // Preserve the prior refusal of a failed legacy source receipt.
+            p.physics.as_ref().map_err(|_| Error::Foreign)?;
+            if let Some(source) = Self::fallback_source(p) {
+                source
+                    .check_world(&p.world.index, &p.world, ticket.tile, p.source_digest)
+                    .map_err(|_| Error::Foreign)?;
+                ground.pin_bytes = ground
+                    .pin_bytes
+                    .checked_add(source.retained_bytes())
+                    .and_then(|b| b.checked_add(2 * std::mem::size_of::<usize>()))
+                    .ok_or(Error::Limit)?;
+                ground.source = Some(source.clone());
+            }
         }
         Ok(ground)
+    }
+    fn source_layers(&self) -> Option<&[crate::physics_source::Layer]> {
+        if self.render_proof {
+            self.world.render_ground_layers()
+        } else {
+            self.source.as_ref().map(|p| p.layers())
+        }
     }
     pub fn pin_bytes(&self) -> usize {
         self.pin_bytes
@@ -130,12 +152,11 @@ fn key_hash(key: [[u32; 3]; 3]) -> u64 {
     })
 }
 fn captured_points(owners: &[Ground], owner: usize, tag: u32) -> Result<[[f64; 3]; 3]> {
-    let p = owners
+    let layers = owners
         .get(owner)
-        .and_then(|o| o.source.as_ref())
+        .and_then(Ground::source_layers)
         .ok_or(Error::Invalid)?;
-    let l = p
-        .layers()
+    let l = layers
         .get((tag >> TRIANGLE_BITS) as usize)
         .ok_or(Error::Invalid)?;
     let ids = *l
@@ -201,7 +222,7 @@ impl<'a> GroundIndex<'a> {
             cancelled,
         };
         let profile = source_faces
-            .filter(|_| owners.iter().any(|o| o.source.is_some()))
+            .filter(|_| owners.iter().any(|o| o.source_layers().is_some()))
             .map(|s| source_bounds::SourceBounds::prepare(s, &mut meter))
             .transpose()?;
         let mut included = Vec::<u8>::new();
@@ -296,7 +317,7 @@ impl<'a> GroundIndex<'a> {
         // no sorting/nearest truncation is needed. The SAME8MiB cap prepays
         // this table along with the original32-byte BVH rows and all nodes.
         let mut peak_bytes = meter.bytes;
-        if owners.iter().any(|o| o.source.is_some()) {
+        if owners.iter().any(|o| o.source_layers().is_some()) {
             let capacity = count
                 .checked_mul(2)
                 .and_then(usize::checked_next_power_of_two)
@@ -317,7 +338,7 @@ impl<'a> GroundIndex<'a> {
                     & (capacity - 1)
             };
             for (ti, t) in triangles.iter().enumerate() {
-                if owners[t.owner()].source.is_none() {
+                if owners[t.owner()].source_layers().is_none() {
                     continue;
                 }
                 meter.tick(10)?;
@@ -329,8 +350,8 @@ impl<'a> GroundIndex<'a> {
                 slots[at] = u32::try_from(ti + 1).map_err(|_| Error::Limit)?;
             }
             for (oi, o) in owners.iter().enumerate() {
-                if let Some(p) = &o.source {
-                    for (li, l) in p.layers().iter().enumerate().filter(|(_, l)| {
+                if let Some(layers) = o.source_layers() {
+                    for (li, l) in layers.iter().enumerate().filter(|(_, l)| {
                         l.level() == 0
                             && matches!(
                                 l.kind(),

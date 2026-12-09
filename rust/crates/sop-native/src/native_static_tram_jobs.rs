@@ -64,12 +64,7 @@ impl Seen {
             digest: p.source_digest,
             world: Arc::downgrade(&p.world),
             chunks: Arc::downgrade(&p.chunks),
-            proof: p
-                .physics
-                .as_ref()
-                .ok()
-                .and_then(Option::as_ref)
-                .map(Arc::downgrade),
+            proof: Ground::fallback_source(p).map(Arc::downgrade),
             tram: if source {
                 p.static_tram
                     .as_ref()
@@ -98,10 +93,7 @@ impl Seen {
             .is_some_and(|p| {
                 self.world.ptr_eq(&Arc::downgrade(&p.world))
                     && self.chunks.ptr_eq(&Arc::downgrade(&p.chunks))
-                    && match (
-                        &self.proof,
-                        p.physics.as_ref().ok().and_then(Option::as_ref),
-                    ) {
+                    && match (&self.proof, Ground::fallback_source(p)) {
                         (None, None) => true,
                         (Some(a), Some(b)) => a.ptr_eq(&Arc::downgrade(b)),
                         _ => false,
@@ -459,21 +451,15 @@ impl State {
                     complete = false;
                     break;
                 };
-                pin = pin
-                    .checked_add(p.ground_world_pin_bytes())
-                    .and_then(|b| b.checked_add(p.ground_chunks_pin_bytes()))
-                    .and_then(|b| {
-                        b.checked_add(
-                            p.physics
-                                .as_ref()
-                                .ok()
-                                .and_then(Option::as_ref)
-                                .map_or(0, |p| {
-                                    p.retained_bytes() + 2 * std::mem::size_of::<usize>()
-                                }),
-                        )
-                    })
-                    .ok_or(Error::Limit)?;
+                pin =
+                    pin.checked_add(p.ground_world_pin_bytes())
+                        .and_then(|b| b.checked_add(p.ground_chunks_pin_bytes()))
+                        .and_then(|b| {
+                            b.checked_add(Ground::fallback_source(p).map_or(0, |p| {
+                                p.retained_bytes() + 2 * std::mem::size_of::<usize>()
+                            }))
+                        })
+                        .ok_or(Error::Limit)?;
             }
             if !complete {
                 self.backpressure = Some("actual ground cohort unavailable");

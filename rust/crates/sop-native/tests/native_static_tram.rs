@@ -88,7 +88,9 @@ fn actual_tram_ground_cohort_projection_and_owner_release() -> Result<()> {
                 p.static_tram.as_ref().map(|b| b.as_ref().map(|p| p.stats))
             );
             let bytes = p.cpu_budget_bytes;
-            demands.push(Demand { cpu_required: false, gpu_requested: true,
+            demands.push(Demand {
+                cpu_required: false,
+                gpu_requested: true,
                 tile: id,
                 priority: 0,
                 required: true,
@@ -159,6 +161,14 @@ fn actual_tram_ground_cohort_projection_and_owner_release() -> Result<()> {
 #[test]
 #[ignore = "actual local Prague captured Source worker ownership; no game/GPU"]
 fn actual_source_proof_error_provenance_and_cancelled_stale_retry() -> Result<()> {
+    actual_mixed_source_ownership_profiles(&[false, true])
+}
+#[test]
+#[ignore = "actual default mixed render proof loan/ownership; no game/GPU"]
+fn actual_default_mixed_source_ownership() -> Result<()> {
+    actual_mixed_source_ownership_profiles(&[false])
+}
+fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
     use sop_world::static_tram::Kind;
     let data = Files(
         std::env::var_os("SOP_ACTUAL_PRAHA")
@@ -167,113 +177,186 @@ fn actual_source_proof_error_provenance_and_cancelled_stale_retry() -> Result<()
     );
     let index = Arc::new(MapIndex::decode(&ready(data.read("index.json"))?)?);
     let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&data))?);
-    let build = |id| {
-        ready(TileBytes::fetch(&data, &index, id))?
-            .with_source_ground()
-            .with_static_tram_request(sop_world::static_tram::Request::Requested)
-            .build_r1(index.clone(), Some(sources.clone()), None, || false)
-    };
-    let demands = [TileId(52, 61), TileId(53, 61), TileId(54, 61)].map(|tile| Demand {
-        tile,
-        priority: 0,
-        required: true,
-        cpu_required: true,
-        gpu_requested: true,
-    });
-    let mut cache = Cache::new(Budget {
-        tiles: 49,
-        jobs: 2,
-        cpu_bytes: 768 * 1024 * 1024,
-        gpu_bytes: 512 * 1024 * 1024,
-    })?;
-    let mut present = Vec::new();
-    for d in demands {
-        present.push(d);
-        cache.reconcile(present.iter().copied())?;
+    let captured_tiles = [
+        TileId(52, 61),
+        TileId(52, 60),
+        TileId(51, 61),
+        TileId(52, 62),
+        TileId(51, 60),
+        TileId(51, 62),
+        TileId(52, 59),
+    ];
+    for &quality in profiles {
+        let build = |id| {
+            let input = ready(TileBytes::fetch(&data, &index, id))?
+                .with_source_ground()
+                .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+                .with_static_tram_request(sop_world::static_tram::Request::Requested);
+            let input = if quality {
+                input.with_ground_spacing(sop_world::ground_quality::Spacing {
+                    fine: 2.,
+                    flat: 8.,
+                })?
+            } else {
+                input
+            };
+            let tile = if captured_tiles.contains(&id) {
+                input.build_r1(index.clone(), Some(sources.clone()), None, || false)
+            } else {
+                input.build_with_sources(index.clone(), Some(sources.clone()))
+            }?;
+            assert_eq!(
+                tile.physics.as_ref().unwrap().is_some(),
+                captured_tiles.contains(&id)
+            );
+            assert!(tile.world.render_ground_layers().is_some());
+            assert!(sop_world::facade_shade::Ground::fallback_source(&tile).is_none());
+            Ok::<_, anyhow::Error>(tile)
+        };
+        let demands = [TileId(52, 61), TileId(53, 61), TileId(54, 61)].map(|tile| Demand {
+            tile,
+            priority: 0,
+            required: true,
+            cpu_required: true,
+            gpu_requested: true,
+        });
+        let mut cache = Cache::new(Budget {
+            tiles: 49,
+            jobs: 2,
+            cpu_bytes: 768 * 1024 * 1024,
+            gpu_bytes: 512 * 1024 * 1024,
+        })?;
+        let mut present = Vec::new();
+        for d in demands {
+            present.push(d);
+            cache.reconcile(present.iter().copied())?;
+            let t = cache.requests()[0];
+            let p = build(t.tile)?;
+            let bytes = p.cpu_budget_bytes;
+            assert!(cache.finish(t, Ok((p, bytes))));
+        }
+        let mut state = native_static_tram_jobs::State::new(Kind::Rail)?;
+        state.reconcile(&mut cache, None)?;
+        let base = cache.counts().cpu_bytes;
+        let home = cache
+            .resident(TileId(53, 61))
+            .unwrap()
+            .payload
+            .as_ref()
+            .unwrap();
+        let world = Arc::downgrade(&home.world);
+        assert!(
+            home.physics.as_ref().unwrap().is_none(),
+            "ordinary53_61 home has no physical IR"
+        );
+        let physical = cache
+            .resident(TileId(52, 61))
+            .unwrap()
+            .payload
+            .as_ref()
+            .unwrap()
+            .physics
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap();
+        let proof = Arc::downgrade(physical);
+        let physical_count = Arc::strong_count(physical);
+        let expected_loan = cache
+            .residents()
+            .map(|r| r.payload.as_ref().unwrap())
+            .map(|p| p.ground_world_pin_bytes() + p.ground_chunks_pin_bytes())
+            .sum::<usize>()
+            + sop_world::facade_shade::Limits::default().bytes;
+        // A genuine current worker error keeps its neighbor provenance. A later
+        // invalidation releases precisely that old error and permits another job.
+        let work = state
+            .next_work(&cache, 0)?
+            .context("complete real53_61 cohort")?;
+        assert_eq!(
+            cache.counts().cpu_bytes - base,
+            expected_loan,
+            "onlyWorld/chunk pins plus8MiB scratch; no duplicateIRloan"
+        );
+        assert_eq!(
+            proof.upgrade().map(|p| Arc::strong_count(&p) - 1),
+            Some(physical_count),
+            "Worldproof neverclonesphysicalIR"
+        );
+        let key = work.key();
+        drop(work);
+        state.worker_failed(&key, "current worker failure".into(), &cache)?;
+        assert_eq!(state.status()["errors"].as_array().unwrap().len(), 1);
+        let neighbor = cache.resident(TileId(52, 61)).unwrap();
+        let stamp = native_static_tram_jobs::OwnerStamp::new(
+            neighbor.ticket,
+            neighbor.payload.as_ref().unwrap(),
+        );
+        state.before_replace(&stamp, &mut cache, None)?;
+        assert!(state.status()["errors"].as_array().unwrap().is_empty());
+        assert_eq!(cache.counts().cpu_bytes, base);
+        // Cancelled join failures and ordinary cancelled completions both retry;
+        // neither leaves attempted=true with no published signature forever.
+        let work = state
+            .next_work(&cache, 0)?
+            .context("retry after invalidation")?;
+        let key = work.key();
+        state.cancel_all();
+        drop(work);
+        state.worker_failed(&key, "cancelled join failure".into(), &cache)?;
+        assert!(state.status()["errors"].as_array().unwrap().is_empty());
+        let work = state
+            .next_work(&cache, 0)?
+            .context("retry cancelled join")?;
+        state.cancel_all();
+        let done = work.run();
+        assert!(!state.complete(done, &mut cache, 0)?);
+        let work = state
+            .next_work(&cache, 0)?
+            .context("retry cancelled completion")?;
+        let key = work.key();
+        drop(work);
+        cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(52, 61)))?;
+        state.reconcile(&mut cache, None)?;
+        state.worker_failed(&key, "stale neighbor join failure".into(), &cache)?;
+        assert!(state.status()["errors"].as_array().unwrap().is_empty());
+        assert!(state.next_work(&cache, 0)?.is_none());
+        cache.reconcile(demands)?;
         let t = cache.requests()[0];
+        assert_eq!(t.tile, TileId(52, 61));
         let p = build(t.tile)?;
         let bytes = p.cpu_budget_bytes;
         assert!(cache.finish(t, Ok((p, bytes))));
+        state.reconcile(&mut cache, None)?;
+        let work = state
+            .next_work(&cache, 0)?
+            .context("retry stale neighbor after actual restoration")?;
+        // A real completed result refused by the unchanged combined CPU cap also
+        // retains its signature, so neighbor invalidation clears only that error.
+        let done = work.run();
+        assert!(!state.complete(
+            done,
+            &mut cache,
+            native_static_tram_jobs::MAX_OUTPUT_CPU_BYTES
+        )?);
+        assert_eq!(state.status()["errors"].as_array().unwrap().len(), 1);
+        assert!(
+            state.status()["errors"][0]["error"]
+                .as_str()
+                .unwrap()
+                .contains("per-tile auxiliary CPU cap"),
+            "cap refusal must not mask another projection failure"
+        );
+        cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(52, 61)))?;
+        state.reconcile(&mut cache, None)?;
+        assert!(state.status()["errors"].as_array().unwrap().is_empty());
+        cache.reconcile([])?;
+        state.reconcile(&mut cache, None)?;
+        assert_eq!(cache.counts().cpu_bytes, 0);
+        assert!(world.upgrade().is_none() && proof.upgrade().is_none());
+        eprintln!(
+            "TRAM_OWNERSHIP quality={quality} passed; actual mixed cohort, World-only proof loan"
+        );
     }
-    let mut state = native_static_tram_jobs::State::new(Kind::Rail)?;
-    state.reconcile(&mut cache, None)?;
-    let base = cache.counts().cpu_bytes;
-    let home = cache
-        .resident(TileId(53, 61))
-        .unwrap()
-        .payload
-        .as_ref()
-        .unwrap();
-    let world = Arc::downgrade(&home.world);
-    let proof = Arc::downgrade(home.physics.as_ref().unwrap().as_ref().unwrap());
-    // A genuine current worker error keeps its neighbor provenance. A later
-    // invalidation releases precisely that old error and permits another job.
-    let work = state
-        .next_work(&cache, 0)?
-        .context("complete real53_61 cohort")?;
-    let key = work.key();
-    drop(work);
-    state.worker_failed(&key, "current worker failure".into(), &cache)?;
-    assert_eq!(state.status()["errors"].as_array().unwrap().len(), 1);
-    let neighbor = cache.resident(TileId(52, 61)).unwrap();
-    let stamp = native_static_tram_jobs::OwnerStamp::new(
-        neighbor.ticket,
-        neighbor.payload.as_ref().unwrap(),
-    );
-    state.before_replace(&stamp, &mut cache, None)?;
-    assert!(state.status()["errors"].as_array().unwrap().is_empty());
-    assert_eq!(cache.counts().cpu_bytes, base);
-    // Cancelled join failures and ordinary cancelled completions both retry;
-    // neither leaves attempted=true with no published signature forever.
-    let work = state
-        .next_work(&cache, 0)?
-        .context("retry after invalidation")?;
-    let key = work.key();
-    state.cancel_all();
-    drop(work);
-    state.worker_failed(&key, "cancelled join failure".into(), &cache)?;
-    assert!(state.status()["errors"].as_array().unwrap().is_empty());
-    let work = state
-        .next_work(&cache, 0)?
-        .context("retry cancelled join")?;
-    state.cancel_all();
-    let done = work.run();
-    assert!(!state.complete(done, &mut cache, 0)?);
-    let work = state
-        .next_work(&cache, 0)?
-        .context("retry cancelled completion")?;
-    let key = work.key();
-    drop(work);
-    cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(52, 61)))?;
-    state.reconcile(&mut cache, None)?;
-    state.worker_failed(&key, "stale neighbor join failure".into(), &cache)?;
-    assert!(state.status()["errors"].as_array().unwrap().is_empty());
-    assert!(state.next_work(&cache, 0)?.is_none());
-    cache.reconcile(demands)?;
-    let t = cache.requests()[0];
-    assert_eq!(t.tile, TileId(52, 61));
-    let p = build(t.tile)?;
-    let bytes = p.cpu_budget_bytes;
-    assert!(cache.finish(t, Ok((p, bytes))));
-    state.reconcile(&mut cache, None)?;
-    let work = state
-        .next_work(&cache, 0)?
-        .context("retry stale neighbor after actual restoration")?;
-    // A real completed result refused by the unchanged combined CPU cap also
-    // retains its signature, so neighbor invalidation clears only that error.
-    let done = work.run();
-    assert!(!state.complete(
-        done,
-        &mut cache,
-        native_static_tram_jobs::MAX_OUTPUT_CPU_BYTES
-    )?);
-    assert_eq!(state.status()["errors"].as_array().unwrap().len(), 1);
-    cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(52, 61)))?;
-    state.reconcile(&mut cache, None)?;
-    assert!(state.status()["errors"].as_array().unwrap().is_empty());
-    cache.reconcile([])?;
-    state.reconcile(&mut cache, None)?;
-    assert_eq!(cache.counts().cpu_bytes, 0);
-    assert!(world.upgrade().is_none() && proof.upgrade().is_none());
     Ok(())
 }

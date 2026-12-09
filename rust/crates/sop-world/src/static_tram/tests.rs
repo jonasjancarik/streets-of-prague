@@ -409,6 +409,19 @@ fn actual_praha_static_tram_53_59_and_charles_packet_indices() {
 #[test]
 #[ignore = "actual local Prague captured Source rail/trambed projection; no game/GPU"]
 fn actual_praha_source_seams_preserve_rail_and_trambed_packets() {
+    actual_praha_source_seam_profiles(&[false, true], None);
+}
+#[test]
+#[ignore = "actual local Prague default mixed render proof; no game/GPU"]
+fn actual_praha_default_mixed_render_proof() {
+    actual_praha_source_seam_profiles(&[false], None);
+}
+#[test]
+#[ignore = "required explicit8/2 first failed home diagnostic; no game/GPU"]
+fn actual_praha_quality_source_seam_diagnostic() {
+    actual_praha_source_seam_profiles(&[true], Some(TileId(52, 61)));
+}
+fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId>) {
     use crate::{
         AssetSource, MapIndex,
         facade_shade::{self, Ground, Limits, Source},
@@ -446,128 +459,221 @@ fn actual_praha_source_seams_preserve_rail_and_trambed_packets() {
     ));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
-    let build = |id| {
-        ready(TileBytes::fetch(&files, &index, id))
+    // Legacy default IR may prove the same default receiver; a quality render
+    // without an actual render witness must never borrow physical geometry.
+    for quality in [false, true] {
+        let input = ready(TileBytes::fetch(&files, &index, TileId(53, 61)))
             .unwrap()
             .with_source_ground()
-            .with_static_tram_request(Request::Requested)
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49);
+        let input = if quality {
+            input
+                .with_ground_spacing(crate::ground_quality::Spacing { fine: 2., flat: 8. })
+                .unwrap()
+        } else {
+            input
+        };
+        let tile = input
             .build_r1(index.clone(), Some(sources.clone()), None, || false)
-            .unwrap()
-    };
-    let mut tiles = BTreeMap::new();
-    for home in [
-        TileId(52, 61),
-        TileId(53, 61),
-        TileId(54, 61),
-        TileId(51, 61),
-    ] {
-        tiles.entry(home).or_insert_with(|| build(home));
-        let mut auxiliary_bytes = 0;
-        for kind in [Kind::Rail, Kind::Trambed] {
-            let needed =
-                facade_shade::needed_tram_tiles(&tiles[&home], kind, Limits::default()).unwrap();
-            for &id in &needed {
-                tiles.entry(id).or_insert_with(|| build(id));
-            }
-            let source = Source::from_tram(
-                Ticket {
-                    tile: home,
-                    generation: 1,
-                },
-                &tiles[&home],
-                kind,
-                Limits::default(),
-                &|| false,
-            )
             .unwrap();
-            let grounds = needed
-                .iter()
-                .map(|&id| {
-                    let tile = &tiles[&id];
-                    let ground = Ground::from_tile_with_source_proof(
-                        Ticket {
-                            tile: id,
-                            generation: 1,
-                        },
-                        tile,
-                    )
-                    .unwrap();
-                    assert_eq!(
-                        ground.pin_bytes(),
-                        tile.ground_world_pin_bytes()
-                            + tile.ground_chunks_pin_bytes()
-                            + tile
-                                .physics
-                                .as_ref()
-                                .unwrap()
-                                .as_ref()
-                                .unwrap()
-                                .retained_bytes()
-                            + 2 * std::mem::size_of::<usize>()
-                    );
-                    assert!(ground.matches(tile));
-                    ground
-                })
-                .collect::<Vec<_>>();
-            let result = facade_shade::prepare(&source, &grounds, Limits::default(), &|| false);
-            eprintln!(
-                "TRAM_PROJECTION home={home:?} kind={kind:?} needed={needed:?} result={:?}",
-                result
-                    .as_ref()
-                    .map(|p| (
-                        p.source_triangles,
-                        p.source_area,
-                        p.covered_area,
-                        p.quantized_area,
-                        p.collapsed_area,
-                        p.source_seam_cells,
-                        p.source_seam_area,
-                        p.work,
-                        p.preparation_bytes
-                    ))
-                    .map_err(|e| format!("{e:?}"))
+        assert!(
+            tile.world.render_ground_layers().is_none(),
+            "unrequested legacy path has no render witness"
+        );
+        assert_eq!(Ground::fallback_source(&tile).is_some(), !quality);
+        let physical = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let before = Arc::strong_count(physical);
+        let ground = Ground::from_tile_with_source_proof(
+            Ticket {
+                tile: TileId(53, 61),
+                generation: 1,
+            },
+            &tile,
+        )
+        .unwrap();
+        let extra = if quality {
+            0
+        } else {
+            physical.retained_bytes() + 2 * std::mem::size_of::<usize>()
+        };
+        assert_eq!(
+            ground.pin_bytes(),
+            tile.ground_world_pin_bytes() + tile.ground_chunks_pin_bytes() + extra
+        );
+        assert_eq!(Arc::strong_count(physical), before + usize::from(!quality));
+        drop(ground);
+        assert_eq!(Arc::strong_count(physical), before);
+        eprintln!(
+            "TRAM_FALLBACK quality={quality} physical_fallback={} extra_pin={extra}",
+            !quality
+        );
+    }
+    let diagnostic = only_home.is_some();
+    eprintln!("TRAM_DIAGNOSTIC_SCOPE={diagnostic}");
+    let captured_tiles = [
+        TileId(52, 61),
+        TileId(52, 60),
+        TileId(51, 61),
+        TileId(52, 62),
+        TileId(51, 60),
+        TileId(51, 62),
+        TileId(52, 59),
+    ];
+    for &quality in profiles {
+        let build = |id| {
+            let captured = captured_tiles.contains(&id);
+            let input = ready(TileBytes::fetch(&files, &index, id))
+                .unwrap()
+                .with_source_ground()
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_static_tram_request(Request::Requested);
+            let input = if quality {
+                input
+                    .with_ground_spacing(crate::ground_quality::Spacing { fine: 2., flat: 8. })
+                    .unwrap()
+            } else {
+                input
+            };
+            let tile = if captured {
+                input.build_r1(index.clone(), Some(sources.clone()), None, || false)
+            } else {
+                input.build_with_sources(index.clone(), Some(sources.clone()))
+            }
+            .unwrap();
+            assert_eq!(
+                tile.physics.as_ref().unwrap().is_some(),
+                captured,
+                "ordinary render receivers retain no physical IR"
             );
-            let projected=result.expect("complete actual Source rail/trambed projection within unchanged work/memory limits");
-            if projected.source_triangles == 0 {
+            assert!(
+                tile.world.render_ground_layers().is_some(),
+                "actual render producer witness requested for every receiver"
+            );
+            assert!(
+                Ground::fallback_source(&tile).is_none(),
+                "World witness supersedes physical IR even on R1 tiles"
+            );
+            eprintln!(
+                "TRAM_TILE quality={quality} tile={id:?} captured={captured} packet={} spacing={:?} paved={:?}",
+                tile.cpu_budget_bytes,
+                tile.world.render_spacing,
+                tile.world.paved.as_ref().map(|p| &p.error)
+            );
+            tile
+        };
+        let mut tiles = BTreeMap::new();
+        for id in captured_tiles.into_iter().filter(|_| !diagnostic) {
+            tiles.insert(id, build(id));
+        }
+        for home in [
+            TileId(52, 61),
+            TileId(53, 61),
+            TileId(54, 61),
+            TileId(51, 61),
+        ] {
+            if only_home.is_some_and(|id| home != id) {
                 continue;
             }
-            assert!(projected.source_seam_cells > 0);
-            let compact = projected
-                .compact(Limits::default(), source.retained_bytes(), &|| false)
+            tiles.entry(home).or_insert_with(|| build(home));
+            let mut auxiliary_bytes = 0;
+            for kind in [Kind::Rail, Kind::Trambed] {
+                let needed =
+                    facade_shade::needed_tram_tiles(&tiles[&home], kind, Limits::default())
+                        .unwrap();
+                for &id in &needed {
+                    tiles.entry(id).or_insert_with(|| build(id));
+                }
+                let source = Source::from_tram(
+                    Ticket {
+                        tile: home,
+                        generation: 1,
+                    },
+                    &tiles[&home],
+                    kind,
+                    Limits::default(),
+                    &|| false,
+                )
                 .unwrap();
-            eprintln!(
-                "TRAM_COMPACT home={home:?} kind={kind:?} bytes={} work={} vertices={} indices={}",
-                compact.retained_bytes(),
-                compact.work,
-                compact.vertices().len(),
-                compact.indices().len()
-            );
-            auxiliary_bytes += compact.retained_bytes() + 2 * std::mem::size_of::<usize>();
-            assert!(
-                auxiliary_bytes <= 1024 * 1024,
-                "unchanged combined native per-tile auxiliary packet cap"
-            );
-            if home == TileId(53, 61) && kind == Kind::Rail {
-                let unproven = needed
+                let grounds = needed
                     .iter()
                     .map(|&id| {
-                        Ground::from_tile(
+                        let tile = &tiles[&id];
+                        let ground = Ground::from_tile_with_source_proof(
                             Ticket {
                                 tile: id,
                                 generation: 1,
                             },
-                            &tiles[&id],
+                            tile,
                         )
-                        .unwrap()
+                        .unwrap();
+                        assert_eq!(
+                            ground.pin_bytes(),
+                            tile.ground_world_pin_bytes() + tile.ground_chunks_pin_bytes()
+                        );
+                        assert!(ground.matches(tile));
+                        ground
                     })
                     .collect::<Vec<_>>();
-                assert!(
-                    matches!(
-                        facade_shade::prepare(&source, &unproven, Limits::default(), &|| false),
-                        Err(facade_shade::Error::Uncovered { .. })
-                    ),
-                    "final-f32 proximity alone must not repair real source seams"
+                let result = facade_shade::prepare(&source, &grounds, Limits::default(), &|| false);
+                eprintln!(
+                    "TRAM_PROJECTION quality={quality} home={home:?} kind={kind:?} needed={needed:?} result={:?}",
+                    result
+                        .as_ref()
+                        .map(|p| (
+                            p.source_triangles,
+                            p.source_area,
+                            p.covered_area,
+                            p.quantized_area,
+                            p.collapsed_area,
+                            p.source_seam_cells,
+                            p.source_seam_area,
+                            p.work,
+                            p.preparation_bytes
+                        ))
+                        .map_err(|e| format!("{e:?}"))
                 );
+                let projected=result.expect("complete actual Source rail/trambed projection within unchanged work/memory limits");
+                if projected.source_triangles == 0 {
+                    continue;
+                }
+                assert!(projected.source_seam_cells > 0);
+                let compact = projected
+                    .compact(Limits::default(), source.retained_bytes(), &|| false)
+                    .unwrap();
+                eprintln!(
+                    "TRAM_COMPACT quality={quality} home={home:?} kind={kind:?} bytes={} work={} vertices={} indices={}",
+                    compact.retained_bytes(),
+                    compact.work,
+                    compact.vertices().len(),
+                    compact.indices().len()
+                );
+                auxiliary_bytes += compact.retained_bytes() + 2 * std::mem::size_of::<usize>();
+                assert!(
+                    auxiliary_bytes <= 1024 * 1024,
+                    "unchanged combined native per-tile auxiliary packet cap"
+                );
+                if home == TileId(53, 61) && kind == Kind::Rail {
+                    let unproven = needed
+                        .iter()
+                        .map(|&id| {
+                            Ground::from_tile(
+                                Ticket {
+                                    tile: id,
+                                    generation: 1,
+                                },
+                                &tiles[&id],
+                            )
+                            .unwrap()
+                        })
+                        .collect::<Vec<_>>();
+                    assert!(
+                        matches!(
+                            facade_shade::prepare(&source, &unproven, Limits::default(), &|| false),
+                            Err(facade_shade::Error::Uncovered { .. })
+                        ),
+                        "final-f32 proximity alone must not repair real source seams"
+                    );
+                }
             }
         }
     }
