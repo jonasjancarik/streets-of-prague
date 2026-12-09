@@ -1,5 +1,30 @@
 # Rust engine port: remaining-stage ledger
 
+## R244 controller focus visible; New still blocked — 9 December
+
+Combined source `215d1ac68` passes Native strict 59.118 s and optimized build
+329.632 s. Frozen `a394bf7b` is preserved. Its **single** product check
+`1796810453583-37692` fails after 206.163 s at the unchanged New-game play
+deadline. First Start and female-adult-08 Continue each pass one real tick;
+controller actions pass 27 paused input steps across 28 commands, with both
+manual saves unchanged. English/Czech captures were reviewed: selected Refresh
+and Delete now have visible, readable parentheses. Physical controllers and an
+armed-confirmation image remain unqualified. All three owned game processes
+exit zero; observer/source/protected user files remain unchanged.
+
+New ends with ground ready, no tile/presentation error, three required CPU tiles
+missing and no running jobs. Cache CPU is 2,118,452,617 B under the original
+2 GiB ceiling; 29,031,031 B headroom is below one recorded 29,293,248 B
+publication request. The idle cook reservation is 318,767,104 B; no Scene or
+Physics MapScope is configured yet. Main/Tram bound the real admission/lending
+cause before a correction, with no rerun, raised limit or timeout. The exact
+hedge CPU/word proof remains accepted; ordinary New runtime remains failed.
+
+The prepared bounded tram-card check is **deferred**, preserving one affected
+gameplay check per batch. Tram/bus mission feedback, ambulance modal help,
+stop Look, custody visual and full routes retain their runtime obligations.
+Water continues the separate complete guided-walking Tours implementation.
+
 ## Combined R244 native candidate — 9 December
 
 Root integrated the exact hedge correction as `c7a4ac188`, together with tram

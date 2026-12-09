@@ -1,5 +1,31 @@
 # Rust parallel implementation
 
+## R244 result and active implementation — 9 December
+
+R244 `215d1ac68` strict59.118s/optimized329.632s pass; frozen `a394bf7b`.
+Single product `1796810453583-37692` fails206.163s at unchanged New play
+deadline. Start/Continue each one real tick and controller software actions pass;
+EN/CS parenthesis focus images reviewed visible/readable, saves unchanged.
+Three children exit zero. No active Root build/device. Prepared tram card check
+is deferred to respect one affected gameplay check per batch; full routes and
+other runtime qualification remain open.
+
+- Tram: bounded ordinary New dual-loan admission correction. Exact current
+  constructor49_64:g61 is262217B short of a29293248B retained request while
+  the304MiB idle SourceGround worker is genuinely charged. Prove complete same
+  packet at a precisely funded phase allowance; preserve overlap, source recipe,
+  pins, pool restoration, all limits and failed receipts. No game/production.
+- Water: complete Source guided walking Tours over existing Crowd actors and
+  sole mover. External bounded group/route/brolly context, typed opaque
+  Crowd-issued Hold identity, exact Source order/RNG/current-support/R2 phase
+  continuation. Pre-Crowd jump support avoids replaying earlier people.
+- Refresh: coordinated guide-umbrella World/Native retained presentation slice,
+  no Core/Crowd/Main edits. Actual guide producer/hand hook owned by Water;
+  no temporary stub or helper-only feature completion. Existing gameplay target.
+
+All three owners use existing distinct worktrees/targets. Root owns contracts,
+integration and serialized device queue. No broad suite or new benchmark.
+
 ## R244 shared candidate and next feature — 9 December
 
 Root integrated exact hedge storage `c7a4ac188` with tram/bus job feedback,
