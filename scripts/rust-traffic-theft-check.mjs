@@ -11,6 +11,7 @@ import {usableWay} from './rust-taxi-route-check.mjs';
 import {pursuit,cruiseStepCount} from './rust-driving-controls.mjs';
 import {checkLocalR2} from './rust-rapier-r2-local.mjs';
 import {frontDoorPoint} from './rust-courier-smoke.mjs';
+import {busServiceIdentity} from './rust-package-windows.mjs';
 export const CONTROLLED_RESET_REFUSAL='exit the controlled city vehicle before replacing the scene';
 // rust-control.command rejects native {error}; this precise guard is expected.
 export async function expectControlledResetRefusal(call){
@@ -49,7 +50,22 @@ export function candidates(s){
 // Observer-only conservative corridor bounds from actual Source body dimensions.
 // This is setup feasibility, not a second collision solver or clearance promise.
 const bodyCatalogue=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles;
-const sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2)),sourceBodyClasses=new Set(bodyCatalogue.map(p=>p.class));
+let sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2));
+const sourceBodyClasses=new Set(bodyCatalogue.map(p=>p.class)),busGeometry=new Map();
+export function bindBusCorridorGeometry(file,{data,assets}){
+ const bytes=readFileSync(file),index=JSON.parse(readFileSync(join(data,'index.json')));
+ const identity=busServiceIdentity(bytes,index,readFileSync(join(data,'buses.json')),readFileSync(join(assets,'car-drivers.glb')),name=>readFileSync(join(data,name)));
+ const metadata=JSON.parse(bytes.subarray(64,64+bytes.readUInt32LE(12)));
+ for(const body of metadata.bodies){
+  assert(['bus','minibus'].includes(body.type)&&!busGeometry.has(body.type),'one canonical service geometry per class');
+  const {L:length,W:width,H:height,mass}=body.spec;
+  assert([length,width,height,mass].every(v=>Number.isFinite(v)&&v>0),'actual complete Source service dimensions');
+  const profile={class:body.type,geometry:{length,width},spec:{height,mass}};
+  busGeometry.set(body.type,profile);bodyCatalogue.push(profile);sourceBodyClasses.add(body.type);
+ }
+ assert.equal(busGeometry.size,2);sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2));
+ return identity;
+}
 function parkingBodyRows(s,target){
  const rows=new Map(),add=(id,car,geometry)=>{if(!car)return;const k=id?key(id):'original';if(k===(target.id?key(target.id):'controlled'))return;const x=car.x??car.transform?.origin?.[0],y=car.y??car.transform?.origin?.[1];assert([x,y,car.h].every(Number.isFinite),'actual corridor body pose unavailable');rows.set(k,{id,x,y,h:car.h,geometry:geometry??car.interaction_geometry});};
  for(const row of s.parking.live.nearby)add(row.id,row,row.entry_geometry);
@@ -57,6 +73,17 @@ function parkingBodyRows(s,target){
  for(const row of s.traffic.poses??[])add(row.id,row,s.traffic.state.profiles.find(p=>same(p.id,row.id))?.entry_geometry);
  add(s.player_vehicle.id,s.game.car);add(null,s.player_vehicle.parked?.car);
  for(const row of [...(s.police?.runtime?.cars??[]),...(s.police?.runtime?.patrols??[])])add(row.id,row,row.entry_geometry);
+ for(const row of s.buses?.runtime?.actors??[]){
+  const profile=busGeometry.get(row.kind),body=s.physics.r2.nearby_four_wheel?.find(b=>same(b.id,row.id)),m=body?.readback,p=m?.model?.[3];
+  const heading=m?.model&&Math.atan2(-m.model[0][2],m.model[0][0]);let geometry=null;
+  if(profile&&body?.class===row.kind&&m.kind===row.kind&&body.body_handle
+    &&m.owner===s.physics.epoch&&m.sequence===s.physics.scene.steps&&m.wheel_count===4&&m.mass===profile.spec.mass
+    &&row.external_motion?.owner===m.owner&&row.external_motion.sequence===m.sequence
+    &&p?.every(Number.isFinite)&&p[0]===row.x&&-p[2]===row.y
+    &&Number.isFinite(heading)&&Math.abs(Math.atan2(Math.sin(heading-row.h),Math.cos(heading-row.h)))<1e-8
+    &&!s.physics.r2.proxies.some(v=>same(v.key?.Car,row.id)))geometry=profile.geometry;
+  add(row.id,row,geometry);
+ }
  for(const row of [...(s.traffic.cycle_poses??[]),...(s.motion?.cycle_poses??[])]){
   // The actual two-wheel owner already publishes its Source dimensions. Keep
   // unknown/refusal for any missing, stale or mismatched physical witness.
@@ -112,6 +139,7 @@ export function parkedEgress(s,target,street=null){
  const unknown=[];
  for(const body of s.physics.r2.nearby_four_wheel??[]){
   if(same(body.id,target.id))continue;
+  assert(body.readback?.owner===s.physics.epoch&&body.readback.sequence===s.physics.scene.steps,'stale actual egress body owner/step');
   if(!sourceBodyClasses.has(body.class)){unknown.push(body.id);continue;}
   const p=body.readback?.model?.[3];assert(p?.every(Number.isFinite),'actual finite nearby body matrix absent');
   if(Math.hypot(p[0]-target.x,-p[2]-target.y)<=extent){assert(body.readback.owner===s.physics.epoch&&body.readback.sequence===s.physics.scene.steps,'stale actual egress body owner/step');if(!rows.get(key(body.id))?.geometry)unknown.push(body.id);}
