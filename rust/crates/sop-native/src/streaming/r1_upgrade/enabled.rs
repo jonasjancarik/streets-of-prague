@@ -859,8 +859,17 @@ impl Streaming {
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
         let mut budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
         let mut permit=self.take_r1_worker();
-        if capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,None)?
-            &&let Some(actual)=permit.as_ref().and_then(|p|worker_pool::required_worker_budget(budget,p.bytes())){budget=actual;}
+        if capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,None)? {
+            if let Some(actual)=permit.as_ref().and_then(|p|worker_pool::required_worker_budget(budget,p.bytes())){budget=actual;}
+            else if permit.is_none()
+                &&let Some((fresh,actual))=worker_pool::reserve_available_worker(&self.cache,budget,&mut permit){
+                // A relocated cold Scene may have no previous worker to hand
+                // back. Reserve only actual free Cache headroom through the
+                // existing bounded recipe; no Scene/worker loan is refunded.
+                // Publication still quotes every remaining cook and next loan.
+                permit=Some(fresh);budget=actual;
+            }
+        }
         // take() succeeds only for the actual un-lent credit. Release a
         // different recipe before reserving this one; never relabel/add loans.
         if permit.as_ref().is_some_and(|p|p.bytes()!=budget.bytes()){drop(permit.take());}
