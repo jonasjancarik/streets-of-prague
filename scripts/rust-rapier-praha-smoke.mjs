@@ -75,6 +75,7 @@ export async function ownedCommand(a,command,{onTiming}={}){
 export async function selfTestOwnedChild(){
   const {getEventListeners}=await import('node:events');
   const fatal={level:'ERROR',fields:{message:'city render extraction: unsupported city car class'},target:'sop_native'};
+  const refusal={error:'actual packet refusal',static_tram:{projection:{rails:{errors:[{ticket:'54_62',error:'Uncovered',point:[-3745.73820106975,-2624.442678087261]}]}}}};
   assert.equal(nativeFatal(JSON.stringify(fatal)),fatal.fields.message);
   assert.equal(nativeFatal(JSON.stringify({...fatal,fields:{message:'recoverable',error:'ordinary diagnostic'}})),null);
   assert.equal(nativeFatal(JSON.stringify({...fatal,level:'WARN'})),null);
@@ -83,10 +84,11 @@ export async function selfTestOwnedChild(){
     net.createServer(c=>c.once('data',()=>{
       if(kind==='fatal'){process.stderr.write(JSON.stringify(${JSON.stringify(fatal)})+'\\n');setTimeout(()=>process.exit(1),20);}
       else if(kind==='exit')process.exit(7);
+      else if(kind==='reply'){c.end(JSON.stringify(${JSON.stringify(refusal)})+'\\n');setTimeout(()=>process.exit(0),20);}
       else{c.end(JSON.stringify({ok:true,place:'Újezd'})+'\\n');setTimeout(()=>process.exit(0),20);}
     })).listen(0,'127.0.0.1',function(){console.log('owned-test-port='+this.address().port)});`;
   const records=[];
-  for(const kind of ['setup','fatal','exit','success']){
+  for(const kind of ['setup','fatal','exit','success','reply']){
     const child=spawn(process.execPath,['-e',program,kind],{windowsHide:true,stdio:['ignore','pipe','pipe']}),a={child,log:'',confirmed:false,exited:false};
     observeOwnedChild(a);
     try{
@@ -100,6 +102,11 @@ export async function selfTestOwnedChild(){
         try{
           const request=Promise.race([ownedCommand(a,{op:'status'}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('owned-child fail-fast CPU deadline')),3000);})]);
           if(kind==='success')assert.deepEqual(await request,{ok:true,place:'Újezd'});
+          else if(kind==='reply')await assert.rejects(request,e=>{
+            assert.equal(e.message,refusal.error);assert.deepEqual(e.native_reply,refusal);
+            assert.equal(Object.getOwnPropertyDescriptor(e,'native_reply').enumerable,false);
+            assert.equal(e.native_child,undefined);return true;
+          });
           else await assert.rejects(request,e=>e.native_child?.classification==='game'&&e.native_child.pid===child.pid
             &&(kind==='fatal'?e.native_child.last_fatal===fatal.fields.message:e.native_child.exit?.code===7));
           records.push({kind,rpc_wall_ms:Date.now()-started});
@@ -110,7 +117,7 @@ export async function selfTestOwnedChild(){
       assert(a.exited);assert.equal(a.last_fatal??null,kind==='fatal'?fatal.fields.message:null);
     }finally{if(!a.exited){child.kill();await a.done;}}
   }
-  console.log(JSON.stringify({passed:true,owned_child_cases:4,records,game_or_gpu_launched:false}));
+  console.log(JSON.stringify({passed:true,owned_child_cases:5,records,game_or_gpu_launched:false}));
 }
 export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false,command=null){
   if(s.brief_wait){assert(briefWhenWaiting&&(!command||command.op==='step'&&command.brief_when_waiting===true),'compact wait was not requested');validateBriefWait(s);validatePrahaReply(s.validation,scenarioValidate);return s;}
@@ -480,14 +487,21 @@ export async function main(argv,scenario=null){
   if(lookCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-native/src/native_vehicle_lights.rs','rust/crates/sop-native/src/native_car_shade.rs','rust/crates/sop-core/src/presentation.rs','rust/crates/sop-render/src/source_wear.rs','rust/crates/sop-render/src/source_wear.wgsl','rust/crates/sop-render/src/car_shade.rs','rust/crates/sop-render/src/car_shade.wgsl','rust/crates/sop-render/src/standing_trees/fine_leaves.wgsl','src/graphics.ts','src/car.ts','src/webgpu/wear.ts','src/webgpu/trees.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(manualQualityCheck)for(const p of ['src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings/automatic.rs','rust/crates/sop-native/src/native_car_probe.rs','rust/crates/sop-native/src/streaming/probe_interest.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
-  const trace=[],runs=[],walkDirections=[],preparingCaptures=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline,transportTiming;
+  const trace=[],runs=[],walkDirections=[],preparingCaptures=[],nativeErrors=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline,transportTiming;
   const signals=['SIGINT','SIGTERM','SIGHUP'],prior=new Map(signals.map(s=>[s,process.listeners(s)]));let interrupted=false;
   const lease=await checkIn('bench','Exclusive real Praha R1 contact correctness, no timing claim');
   for(const signal of signals)for(const listener of process.listeners(signal))if(!prior.get(signal).includes(listener))process.removeListener(signal,listener);
   const interrupt=()=>{interrupted=true;active?.child.kill();if(!deadline){json(join(out,'result.json'),{passed:false,error:'Interrupted waiting for exclusive lock; no child launched'});lease.out();process.exit(130);}};
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
-  async function call(command){active?.commands.signal.throwIfAborted();bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');const s=await ownedCommand(active,command,{onTiming:transportTiming});if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
+  async function call(command){active?.commands.signal.throwIfAborted();bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');let s;
+    try{s=await ownedCommand(active,command,{onTiming:transportTiming});}catch(error){
+      // The server forces a full reply on a sticky fault. Preserve that actual
+      // response before rethrowing the original refusal; cleanup may fail too.
+      if(error.native_reply){last=error.native_reply;if(nativeErrors.length<3){const file='native-error-'+nativeErrors.length+'.json';json(join(out,file),{command,reply:error.native_reply});nativeErrors.push({file,command,error:error.message});}}
+      throw error;
+    }
+    if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}
   function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
   // Main owns desktop UI automation. Retain one authenticated child identity,
   // notifying each blocked admission while actual WindowEvent focus is awaited.
@@ -695,7 +709,7 @@ export async function main(argv,scenario=null){
   }finally{try{for(const a of runs)clearTimeout(a.timer);if(active&&!active.exited){if(active.confirmed&&!active.commands.signal.aborted)try{await send({op:'shutdown'},active.port,{signal:active.commands.signal});}catch{}await Promise.race([active.done,sleep(3000)]);if(!active.exited){active.child.kill();await Promise.race([active.done,sleep(3000)]);assert(active.exited,'owned child failed bounded cleanup');}}
     try{if(characterInputProof)assert.equal(hash(read(join(profile,'kv-'+Buffer.from('character').toString('hex')+'.json'),1024)),characterInputProof.sha256,'ordinary Character preference changed');if(startupPlan)checkStartupInputs(startupPlan,data);if(seedRaw){assert.equal(hash(read(slotPath(seedProfile,seedSlot),1024*1024)),seedHash);if(seedSlot!=='auto')assert.equal(hash(read(slotPath(profile,seedSlot),1024*1024)),seedHash);}assert.equal(hash(read(binary,512*1024*1024)),binaryHash);for(const [p,b]of Object.entries(inputs))assert.equal(hash(read(join(data,p),16*1024*1024)),b.sha256);for(const [p,h]of Object.entries(sourceHashes))assert.equal(hash(read(join(root,p),evidenceInputLimit(p))),h);if(productRuntime)for(const row of productRuntime.inputs){const now=fileIdentity(row.path);assert.equal(now.bytes,row.bytes);assert.equal(now.sha256,row.sha256);}}catch(e){error??=e;passed=false;}
     if(error?.native_child){const a=runs.find(a=>a.child.pid===error.native_child.pid);if(a){error.native_child.last_fatal=a.last_fatal??error.native_child.last_fatal;error.native_child.exit=a.exit??error.native_child.exit;}}
-    for(const [i,a]of runs.entries())writeFileSync(join(out,'native-'+i+'.log'),a.log);json(join(out,'last.json'),{last,trace});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_contact_qualified:false,visual_review_required:true,binary,binary_sha256:binaryHash,data,inputs,index_sha256:hash(indexRaw),source_hashes:sourceHashes,save_validator_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,new_game:!!newStart,new_at:newStart?.point??null,linked_constructor:linkedConstructor,startup_plan:startupPlan,graphics_input:fixedGraphics,graphics_input_proof:graphicsInputProof,patched_seed_fields:[],source,facades:facadeProof,profile:observerProfile,[observerProfile]:result,walk_directions:walkDirections,preparing_captures:preparingCaptures,weather_capture_pauses:scenario?.weatherCheck??false,fixed_steps:fixed.stats,runs:runs.map(a=>({pid:a.child.pid,args:a.args,last_fatal:a.last_fatal??null,exit:a.exit??null,window_focus_request:a.focus_request??null,cleanup:a.cleanup??{exited:a.exited,exit:a.exit}})),...(error?.district?{district:error.district}:{}),failure:error?.native_child??null,error:error?.stack??null});}finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}}
+    for(const [i,a]of runs.entries())writeFileSync(join(out,'native-'+i+'.log'),a.log);json(join(out,'last.json'),{last,trace});json(join(out,'result.json'),{passed:passed&&!error,correctness_only:true,performance_qualified:false,audio_contact_qualified:false,visual_review_required:true,binary,binary_sha256:binaryHash,data,inputs,index_sha256:hash(indexRaw),source_hashes:sourceHashes,save_validator_sha256:validator.sha256,seed_profile:seedProfile,seed_slot:seedSlot,seed_sha256:seedHash,new_game:!!newStart,new_at:newStart?.point??null,linked_constructor:linkedConstructor,startup_plan:startupPlan,graphics_input:fixedGraphics,graphics_input_proof:graphicsInputProof,patched_seed_fields:[],source,facades:facadeProof,profile:observerProfile,[observerProfile]:result,walk_directions:walkDirections,preparing_captures:preparingCaptures,weather_capture_pauses:scenario?.weatherCheck??false,fixed_steps:fixed.stats,runs:runs.map(a=>({pid:a.child.pid,args:a.args,last_fatal:a.last_fatal??null,exit:a.exit??null,window_focus_request:a.focus_request??null,cleanup:a.cleanup??{exited:a.exited,exit:a.exit}})),...(error?.district?{district:error.district}:{}),native_error_replies:nativeErrors,failure:error?.native_child??null,error:error?.stack??null});}finally{for(const signal of signals)process.removeListener(signal,interrupt);lease.out();}}
   if(error)throw error;assert(passed);console.log('Passed real Praha '+observerProfile+' correctness: '+out);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){if(process.argv.includes('--self-test-owned-child'))await selfTestOwnedChild();else if(process.argv.includes('--self-test'))await selfTest();else await main(process.argv.slice(2));}

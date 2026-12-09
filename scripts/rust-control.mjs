@@ -15,7 +15,7 @@ async function send(value,port,signal,onTiming){signal?.throwIfAborted();return 
  // Search only the new bytes. Full Source replies contain complete actor
  // rosters; rescanning/decoding every growing prefix makes framing quadratic.
  // Decode once after framing, including UTF-8 characters split across packets.
- socket.on('data',b=>{if(received||settled)return;if(onTiming&&firstByte===null)firstByte=performance.now();const end=b.indexOf(10),part=end<0?b:b.subarray(0,end);chunks.push(part);bytes+=part.length;if(end>=0){received=true;socket.end();try{const at=onTiming?performance.now():0;const result=JSON.parse(Buffer.concat(chunks,bytes).toString('utf8'));if(onTiming)decodeParse=performance.now()-at;if(result.error)finish(Error(result.error));else finish(null,result);}catch(e){finish(e);}}});
+ socket.on('data',b=>{if(received||settled)return;if(onTiming&&firstByte===null)firstByte=performance.now();const end=b.indexOf(10),part=end<0?b:b.subarray(0,end);chunks.push(part);bytes+=part.length;if(end>=0){received=true;socket.end();try{const at=onTiming?performance.now():0;const result=JSON.parse(Buffer.concat(chunks,bytes).toString('utf8'));if(onTiming)decodeParse=performance.now()-at;if(result.error){const error=Error(result.error);Object.defineProperty(error,'native_reply',{value:result});finish(error);}else finish(null,result);}catch(e){finish(e);}}});
 });}
 // Capture is read-only until its frame is ready. IO/device recovery can publish
 // the graphics owner before retained packets share the final camera. Yield only

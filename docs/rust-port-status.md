@@ -1,5 +1,24 @@
 # Rust engine port: remaining-stage ledger
 
+## R235 frozen; ordinary 54_62 rail refusal blocks warm-up — 9 December
+
+R235 source1a2ce999f passes Native strict51.380s and optimized production319.655s.
+Immutable binary f5b709ea retains all18-family/manualHigh content and original
+limits. The canonical short runner failed during initialization, elapsed0 before
+warm-up, on ordinary default-spacing rail home54_62. Its receiver cohort is
+54_61/54_62/54_63/55_62, all World-witnessed ordinary rows. Four-home preparation
+acceptance did not cover54_62 as owner. Preserve failed receipt
+`docs/evidence/rust-rapier-praha-smoke/1796778201752-39988`; no warmed baseline,
+throughput improvement, uploaded water qualification or FPS pass follows.
+
+Tram recovery is explicitly active in its existing worktree/physics target for
+this exact ordinary failure. Explicit8/2 failures remain separately required.
+Main retains the serialized device queue. Error replies now retain the actual
+full JSON on the rejected command and save at most three error artifacts,
+including cleanup requests, without retrying or accepting the refusal. Five
+local child/socket cases and observer contract checks pass; no game/device in
+those checks. One same-binary replay will obtain the missing full failure state.
+
 ## Default mixed rail adapter integrated; combined candidate next — 9 December
 
 Reviewed return `b8b176504` is integrated as `7b6323dbc`. Ground uses the actual
