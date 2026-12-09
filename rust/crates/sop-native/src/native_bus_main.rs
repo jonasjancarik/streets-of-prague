@@ -200,8 +200,18 @@ impl State {
         lang: sop_app::persistence::preferences::Lang,
         balance: f64,
         driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
+        mission:Option<&[String;crate::native_mission_hud::ROWS]>,
     ) -> Option<&[String]> {
-        crate::native_bus_hud::rows(self.owner.as_ref()?,traffic,lang,balance,driven,&self.pid,&mut self.rows)    }
+        crate::native_bus_hud::rows(self.owner.as_ref()?,traffic,lang,balance,driven,&self.pid,&mut self.rows)?;
+        if driven.is_some() && let Some(mission)=mission {
+            // Driven Bus uses rows 0..4; these eight existing 256-byte buffers
+            // fit the actual mission card's 64-cell bounded UTF-8 rows.
+            for (row,source) in self.rows[4..].iter_mut().zip(mission) {
+                row.push_str(source);
+            }
+        }
+        Some(&self.rows)
+    }
 }
 impl Drop for State {
     fn drop(&mut self) {
