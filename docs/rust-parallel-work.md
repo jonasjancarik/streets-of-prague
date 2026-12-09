@@ -1,5 +1,28 @@
 # Rust parallel implementation
 
+## R240 runtime pair healthy; remaining work profile — 9 December
+
+Both frozen f9e4b58e short workloads pass418ticks and every inner Foot proof.
+Neutral bounded120ticks/22Step commands takes3.698s (0.541x); status540.727ms
+is amortized, while simulation+refresh work2,661.780ms now leads. Actual Rapier
+41.862ms and guard3.110ms are small. Strict comparison refuses later content/
+controls/population drift; no matched speedup/FPS/full-port claim or long replay.
+
+- Main owns contracts, integration and serialized device queue. Both runs ended
+  cleanly; source d0699843b and immutable binary retained for profiling.
+- Tram recovery prepares a small ignored owned-main-thread CPU/IP snapshot tool
+  using the existing Windows SDK/LLVM. No Native source/production build, global
+  trace, manual thread suspension, other process memory or game/device by owner.
+  Main reviews/runs only against its authenticated child and original checkpoint
+  markers; sampled timing is diagnostic, not clean throughput qualification.
+- Water recovery performs bounded read-only Source dependency/pure-work audit of
+  tick/refresh; no correction before a measured hotspot, no callback/actor cuts.
+- Refresh review returned clean test-only dfc9a4acf: exact live CityHold baseline
+  refunds and final zero, while collision owner/readiness/credit remain intact.
+  Preserve original failure; integrate with the next compatible source batch.
+
+Keep exact comparison limits and all remaining native/browser/platform gates.
+
 ## R240 complete returns integrated; Main owns combined candidate — 9 December
 
 Typed M013 helper2eeb1a4c5, complete Foot guard515d1b1e6 and Source-empty lifetime/

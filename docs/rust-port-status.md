@@ -1,5 +1,44 @@
 # Rust engine port: remaining-stage ledger
 
+## Guarded bounded commands pass; simulation and refresh now lead — 9 December
+
+R240 source d0699843b passes combined Native strict54.445s and optimized build
+320.511s. Frozen f9e4b58e4a3d6c584e4739a1e20adb3761869e2c4b575ce44fbe4d7c4618abb4
+is89,354,752B; actual native/core/world/app/physics/Rapier metadata is opt3/debug0.
+Full single1796796857409-25184 and bounded1796796986164-4816 BOTH pass418 fixed
+warm/neutral/authored-walk ticks and final producer checks. Native observations
+cover507/466 actual attempts and418 completed refresh tails;613/164 Step replies
+retain every final Status proof. Whole-workload guard time23.690/13.236ms. No
+per-inner full JSON is needed to preserve these real invariants/failures.
+
+Neutral120ticks/2simsec measures9.375295s/172Step commands full and3.697642s/
+22commands bounded, or0.2133x/0.5409x descriptive throughput. Payload174,938,679B
+versus15,820,012B. The bounded sample's inner Status275.811ms and outer264.916ms
+total540.727ms. Its largest remaining category is real work2,661.780ms: tick
+1,792.822ms, per-tick refresh863.335ms, audio0.343ms. These are WALL counters,
+not pure CPU/query time. Actual Rapier120solves41.862ms; guards3.110ms overlap
+work. Twelve readiness holds sleep218.205ms; client parse66.036ms/connect13.873ms
+remain separate. Cold settling19.715/4.741s uses zero ticks. No real-time/10x/FPS
+or clean performance qualification; no expensive long-route replay yet.
+
+Strict comparison REFUSES a ratio. Identity, initial exact census and observation
+coverage match, but later census/control hashes differ and final Crowd is305
+versus307 (318 in both neutral checkpoints). Logical control group counts51/27
+differ; all418 actual ticks, elapsed/clocks/Scene419 and endpoint agree. No retry
+selection, input/resource/population normalization or actor cut is used. Samples
+and raw failed/inconclusive comparisons remain preserved. Profile the remaining
+simulation/query/presentation work before inferring its cause or optimizing it.
+
+The actual coordinator also confirms Source52_61g1 has two persistent empty bits/
+37B inventory;3428/4182 no longer consume wanted rows, genuine errors are null,
+and positive4334 has identical metadata in both runs. Ordinary reach42/walls24
+is unchanged; this complements the54-slot CPU stress, not full facade/visual
+family qualification. Test-only Navigation lifetime fix dfc9a4acf is ready after
+exact four-ledger refunds/drop-to-zero checks; broader Native unit gate stays
+separate. Main owns device queue; Tram prepares bounded owned-thread profiling
+of this SAME optimized binary, Water audits existing pure-work dependencies;
+no new Native build, actor/phase cuts or browser work is authorized by that audit.
+
 ## Guarded Native batching and Source-empty lifetime integrated — 9 December
 
 R240 combines typed owner helper1d5f29c3d→2eeb1a4c5, complete per-real-tick Foot

@@ -550,6 +550,7 @@ export async function main(argv,scenario=null){
   const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
   const briefProductStep=argv.includes('--brief-product-step');assert(!briefProductStep||productStartCheck&&throughputMode==='single','product Step projection requires the complete single-tick throughput workload');
   const productStepReplies={requested:0,projected:0,waiting:0,full:0};let lastProductStep=null;
+  const throughputVisuals=argv.includes('--product-throughput-visuals');assert(!throughputVisuals||throughputMode,'post-workload visual checkpoints require short throughput mode');
   let activeProductFootGuard=null,activeProductFootSequence=null;
   const productFootObservations={requests:0,attempts:0,before_attempt_checks:0,after_tick_checks:0,completed:0,after_refresh_checks:0,final_status_checks:0,wall_ms:0};
   const queueRedrawBaseline=argv.includes('--product-throughput-queue-redraw');assert(!queueRedrawBaseline||throughputMode,'queue redraw baseline requires short throughput mode');
@@ -566,7 +567,7 @@ export async function main(argv,scenario=null){
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);assert(!option('product-throughput-baseline')||throughputMode,'comparison input requires short throughput mode');
   const initialTime=option('product-throughput-start-ms');assert(!initialTime||throughputMode&&/^\d+$/.test(initialTime)&&Number.isSafeInteger(Number(initialTime)),'recorded initial instant requires short throughput mode');
   if(!productStartCheck)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require --product-start-check');
@@ -793,6 +794,14 @@ export async function main(argv,scenario=null){
       await phase('run',step=>walkSourceRoute({call,step,mark,recordWalkRoute},{goal,goalLevel:0,label:'short-full-product-run',pace:'run',endpointGap:.25,arrived:v=>Math.hypot(v.game.walker.x-goal[0],v.game.walker.y-goal[1])<.25,guard}));
       receipt.final=receipt.phases.at(-1).end;if(briefProductStep)assert(productStepReplies.projected>0,'requested product Step projection was never applied');
       assert.equal(productFootObservations.completed,receipt.phases.reduce((sum,p)=>sum+p.stats.completed,0),'Native Foot observation missed a real workload tick');
+      if(throughputVisuals){
+        // Affected Source-selection visuals share this real short route. They
+        // follow ALL sealed timing/census checkpoints and add no fixed tick.
+        receipt.visual_checkpoints=[];
+        const fixedState={elapsed:receipt.final.elapsed,clock:receipt.final.clock,steps:receipt.final.sequence};
+        for(const view of ['eye','overhead']){const label='throughput-final-'+view,captured=await shot(label,view);assert.deepEqual({elapsed:captured.game.elapsed,clock:captured.progress.clock,steps:captured.physics.scene.steps},fixedState,'post-workload capture advanced simulation');receipt.visual_checkpoints.push({view,image:label+'.png',status:label+'.json',sequence:captured.physics.scene.steps,overhead_zoom:captured.overhead_zoom});}
+        guard(await call({op:'status'}));
+      }
       receipt.complete=true;
     }catch(error){receipt.error=error.stack;throw error;}
     finally{activeProductFootGuard=null;activeProductFootSequence=null;transportTiming=undefined;receipt.logical_control_sha256=hash(JSON.stringify(receipt.logical_controls));try{receipt.comparison=option('product-throughput-baseline')?compareThroughput(JSON.parse(read(resolve(root,option('product-throughput-baseline')),STATUS_JSON_LIMIT)),receipt):{comparable:false,reason:'baseline not supplied; pair only after recorded state/input checks'};json(join(out,'throughput.json'),receipt);}catch(artifactError){if(!receipt.error)throw artifactError;console.error('secondary throughput artifact error: '+artifactError.message);}}
