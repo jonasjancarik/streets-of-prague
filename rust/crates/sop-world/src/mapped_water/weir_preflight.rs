@@ -29,19 +29,52 @@ fn ready<F: Future>(f: F) -> F::Output {
 #[test]
 #[ignore = "actual Prague complete water packets in Source-ground and R1 profiles; no game/GPU"]
 fn actual_praha_water_packets_fit_original_envelope() -> Result<()> {
+    actual_praha_water_packets(false)
+}
+#[test]
+#[ignore = "same three actual Prague water packets with full Native constructor and default None spacing; no game/GPU"]
+fn actual_praha_native_default_water_packets_fit_original_envelope() -> Result<()> {
+    actual_praha_water_packets(true)
+}
+fn actual_praha_water_packets(native:bool) -> Result<()> {
     let files = Files(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").context("actual Prague data path")?));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
     let catalogue = Arc::new(crate::native_bins::Catalogue::decode(index.clone(), &ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
     for (id,captured) in [TileId(53,61), TileId(53,59), TileId(50,61)].into_iter().flat_map(|id|[false,true].map(|captured|(id,captured))) {
         let input = ready(TileBytes::fetch(&files,&index,id))?
-            .with_ground_spacing(crate::ground_quality::Spacing::default())?
             .with_standing_request(crate::standing_trees::Request::Requested)
             .with_land_use_request(crate::land_use::Request::Requested)
             .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
             .with_static_tram_request(crate::static_tram::Request::Requested);
+        let input=if native {
+            let mut input=input.with_source_ground().with_roof_clutter(true)
+                .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+                .with_ground_relief_request(crate::ground_relief::Request::Requested);
+            ready(input.fetch_shell(&files,&index,crate::building_shell::Request::Requested));
+            if sources.traffic_sign_source().is_some(){ready(input.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false))?;}
+            ready(input.fetch_ground_relief(&files,&index));
+            if captured||sources.traffic_sign_source().is_some(){input=input.with_worker_budget(crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false));}
+            input
+        }else{input.with_ground_spacing(crate::ground_quality::Spacing::default())?};
         let p=if captured {input.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?}
             else {input.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false)?};
+        if native {
+            assert!(p.world.source_ground&&p.world.render_spacing.is_none()&&p.world.render_roof_clutter&&p.shell_requested);
+            assert_eq!(p.world.standing_request,crate::standing_trees::Request::Requested);
+            assert_eq!(p.world.land_use_request,crate::land_use::Request::Requested);
+            assert_eq!(p.world.mapped_fences_request,crate::mapped_fences::Request::Requested);
+            assert_eq!(p.world.static_tram_request,crate::static_tram::Request::Requested);
+            assert!(p.world.render_ground_layers().is_some());
+            assert!(p.world.road_markings.requested&&p.world.road_paint.requested);
+            assert!(p.ground_relief.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.is_some());
+        }
+        assert_eq!(p.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.is_some(),captured);
+        let mut roles=std::collections::BTreeMap::new();
+        for c in p.chunks.iter().filter(|c|c.role.ground_level()==Some(0)&&c.visibility.visible(true,false)) {
+            let row=roles.entry(c.role).or_insert((0usize,0usize,0usize));row.0+=1;row.1+=c.vertices.len();row.2+=c.indices.len()/3;
+        }
+        eprintln!("WATER_PRAHA_INPUT native={native} tile={id:?} captured={captured} spacing={:?} packet={} source_digest={:02x?} roles={roles:?} paved={:?} markings={:?} road_paint={:?}",p.world.render_spacing,p.cpu_budget_bytes,p.source_digest,p.world.paved,p.world.road_markings,p.world.road_paint);
         let d=&p.world.tiles[0].metadata;let [x0,y0,x1,y1]=d.r#box;
         let samples=[[x0,y0],[x1,y1],[(x0+x1)/2.,(y0+y1)/2.]];
         let support=samples.map(|q|p.world.ground(q[0],q[1]).to_bits());
@@ -61,7 +94,7 @@ fn actual_praha_water_packets_fit_original_envelope() -> Result<()> {
             assert!(super::weir::prepare(&p.world,&p.chunks,p.source_digest,Budget{preparation_bytes:PREPARATION_BYTES,retained_bytes:bank.retained_bytes()-1},&||false).is_err());
             assert!(super::weir::prepare(&p.world,&p.chunks,p.source_digest,Budget{preparation_bytes:PREPARATION_BYTES,retained_bytes:OUTPUT_BYTES},&||true).is_err());
         }
-        eprintln!("WATER_PRAHA tile={id:?} captured={captured} output={} gpu={} pair={:?} stats={:?}",bank.retained_bytes(),bank.gpu_bytes(),pair.stats,bank.stats);
+        eprintln!("WATER_PRAHA native={native} tile={id:?} captured={captured} output={} gpu={} part_rows={} kept_rows={} boundary_rows={} pair={:?} stats={:?}",bank.retained_bytes(),bank.gpu_bytes(),bank.parts.len(),pair.kept.len(),pair.boundary.len(),pair.stats,bank.stats);
     }
     Ok(())
 }
