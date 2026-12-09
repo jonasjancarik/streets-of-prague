@@ -24,6 +24,92 @@ fn catalog(n: usize) -> Catalog {
     }
 }
 #[test]
+fn controller_focus_activates_existing_save_actions_and_keeps_guards() {
+    let mut panel = Panel::default();
+    panel.open();
+    panel.install(catalog(2));
+    let now = Duration::ZERO;
+    assert_eq!(
+        panel.controller_input(Key::Right, idle(), now),
+        Action::Consumed
+    );
+    assert_eq!(panel.status().controller_control, Some(Control::Delete));
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), now),
+        Action::Consumed
+    );
+    assert!(panel.status().confirming);
+    assert_eq!(
+        panel.controller_input(
+            Key::Activate,
+            Snapshot {
+                operation: Operation::Loading,
+                ..idle()
+            },
+            now
+        ),
+        Action::Consumed
+    );
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), now),
+        Action::Delete {
+            slot: "hand:0".into()
+        }
+    );
+    panel.controller_input(Key::Right, idle(), now);
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), now),
+        Action::Export
+    );
+    panel.controller_input(Key::Right, idle(), now);
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), now),
+        Action::Refresh
+    );
+    panel.controller_input(Key::Right, idle(), now);
+    panel.controller_input(Key::Activate, idle(), now);
+    panel.controller_input(Key::Right, idle(), now);
+    assert!(!panel.status().confirming, "changing control disarms Load");
+    let mut unreadable = catalog(1);
+    unreadable.entries[0].readable = false;
+    panel.install(unreadable);
+    panel.controller_input(Key::Right, idle(), now);
+    assert_eq!(panel.status().controller_control, Some(Control::Refresh));
+    panel.controller_input(Key::Right, idle(), now);
+    assert_eq!(panel.status().controller_control, Some(Control::Delete));
+    for lang in [Lang::En, Lang::Cs] {
+        panel.set_language(lang);
+        assert!(
+            panel
+                .rows(idle(), now)
+                .iter()
+                .all(|row| row.chars().count() <= WIDTH)
+        );
+    }
+    panel.controller_input(Key::Activate, idle(), now);
+    assert_eq!(
+        panel.controller_input(
+            Key::Activate,
+            Snapshot {
+                enabled: false,
+                ..idle()
+            },
+            now
+        ),
+        Action::Consumed
+    );
+    assert_eq!(panel.controller_input(Key::Back, idle(), now), Action::Back);
+    assert!(!panel.is_open());
+    panel.open();
+    panel.install(catalog(0));
+    panel.controller_input(Key::Left, idle(), now);
+    assert_eq!(panel.status().controller_control, Some(Control::Refresh));
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), now),
+        Action::Refresh
+    );
+}
+#[test]
 fn export_uses_selected_readable_slot_without_changing_indices_or_load_confirmation() {
     let mut panel = Panel::default();
     assert!(panel.export_selected(idle()).is_none());

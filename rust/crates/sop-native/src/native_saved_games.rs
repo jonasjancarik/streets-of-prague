@@ -34,6 +34,7 @@ pub enum Key {
 pub enum Action {
     Consumed,
     Refresh,
+    Export,
     Load { slot: String },
     Delete { slot: String },
     Back,
@@ -52,6 +53,19 @@ enum Intent {
     Load,
     Delete,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum Control {
+    Load,
+    Delete,
+    Export,
+    Refresh,
+}
+const CONTROLS: [Control; 4] = [
+    Control::Load,
+    Control::Delete,
+    Control::Export,
+    Control::Refresh,
+];
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Confirmation {
     slot: String,
@@ -70,6 +84,7 @@ pub struct Status<'a> {
     pub notice: Notice,
     pub confirming: bool,
     pub revision: u64,
+    pub controller_control: Option<Control>,
 }
 pub struct Panel {
     lang: Lang,
@@ -83,6 +98,7 @@ pub struct Panel {
     cache: Option<Snapshot>,
     dirty: bool,
     revision: u64,
+    controller_control: Option<Control>,
 }
 impl Default for Panel {
     fn default() -> Self {
@@ -98,6 +114,7 @@ impl Default for Panel {
             cache: None,
             dirty: true,
             revision: 0,
+            controller_control: None,
         }
     }
 }
@@ -124,12 +141,14 @@ impl Panel {
             notice: self.notice,
             confirming: self.confirm.is_some(),
             revision: self.revision,
+            controller_control: self.controller_control,
         }
     }
     pub fn open(&mut self) -> Action {
         self.open = true;
         self.notice = Notice::None;
         self.confirm = None;
+        self.controller_control = None;
         self.dirty = true;
         Action::Refresh
     }
@@ -182,19 +201,31 @@ impl Panel {
         }
     }
     /// Shortcuts are hit only on the exact footer written by this panel.
-    pub fn pointer_footer(&self,row:usize)->Option<&str>{
-        (self.open&&!self.dirty&&(matches!(row,12|13))).then(||self.lines[row].as_str())
+    pub fn pointer_footer(&self, row: usize) -> Option<&str> {
+        (self.open && !self.dirty && (matches!(row, 12 | 13))).then(|| self.lines[row].as_str())
     }
-    pub fn pointer_item(&self,row:usize)->Option<usize>{
-        let local=row.checked_sub(2)?/2;
-        let item=self.selected/PAGE*PAGE+local;
-        (self.open&&!self.dirty&&local<PAGE&&item<self.entries.len()).then_some(item)
+    pub fn pointer_item(&self, row: usize) -> Option<usize> {
+        let local = row.checked_sub(2)? / 2;
+        let item = self.selected / PAGE * PAGE + local;
+        (self.open && !self.dirty && local < PAGE && item < self.entries.len()).then_some(item)
     }
-    pub fn pointer_focus(&mut self,item:usize)->bool{
-        if !self.open||item>=self.entries.len()||self.selected==item{return false;}
-        self.selected=item;self.confirm=None;self.notice=Notice::None;self.dirty=true;true
+    pub fn pointer_focus(&mut self, item: usize) -> bool {
+        if !self.open || item >= self.entries.len() || self.selected == item {
+            return false;
+        }
+        self.selected = item;
+        self.confirm = None;
+        self.notice = Notice::None;
+        self.dirty = true;
+        true
     }
     pub fn input(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
+        if self.controller_control.take().is_some() {
+            self.dirty = true;
+        }
+        self.input_key(key, snapshot, now)
+    }
+    fn input_key(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
         self.expire(now);
         if !self.open {
             return Action::Consumed;
@@ -262,6 +293,76 @@ impl Panel {
         self.notice = Notice::None;
         self.dirty = true;
         Action::Consumed
+    }
+    /// Source panel semantics: directions focus visible controls, A activates
+    /// one, B backs out. No extra gameplay button mapping or IO authority.
+    pub fn controller_input(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
+        if !self.open
+            || !snapshot.enabled
+            || snapshot.operation != Operation::Idle
+            || key == Key::Back
+        {
+            return self.input_key(key, snapshot, now);
+        }
+        let readable = self.entries.get(self.selected).is_some_and(|e| e.readable);
+        let has_entry = !self.entries.is_empty();
+        let enabled = |c: Control| match c {
+            Control::Load | Control::Export => readable,
+            Control::Delete => has_entry,
+            Control::Refresh => true,
+        };
+        let mut control = self
+            .controller_control
+            .filter(|c| enabled(*c))
+            .unwrap_or_else(|| *CONTROLS.iter().find(|c| enabled(**c)).unwrap());
+        if matches!(key, Key::Left | Key::Right) {
+            let mut index = CONTROLS.iter().position(|c| *c == control).unwrap();
+            loop {
+                index = (index
+                    + if key == Key::Right {
+                        1
+                    } else {
+                        CONTROLS.len() - 1
+                    })
+                    % CONTROLS.len();
+                if enabled(CONTROLS[index]) {
+                    control = CONTROLS[index];
+                    break;
+                }
+            }
+            if self.controller_control != Some(control) {
+                self.confirm = None;
+            }
+            self.controller_control = Some(control);
+            self.dirty = true;
+            return Action::Consumed;
+        }
+        self.controller_control = Some(control);
+        self.dirty = true;
+        if key == Key::Activate {
+            match control {
+                Control::Load => self.input_key(Key::Activate, snapshot, now),
+                Control::Delete => self.input_key(Key::Delete, snapshot, now),
+                Control::Refresh => self.input_key(Key::Refresh, snapshot, now),
+                Control::Export => {
+                    self.confirm = None;
+                    Action::Export
+                }
+            }
+        } else {
+            let action = self.input_key(key, snapshot, now);
+            if matches!(key, Key::Up | Key::Down)
+                && matches!(control, Control::Load | Control::Export)
+                && !self.entries.get(self.selected).is_some_and(|e| e.readable)
+            {
+                self.controller_control = Some(if self.entries.is_empty() {
+                    Control::Refresh
+                } else {
+                    Control::Delete
+                });
+            }
+            action
+        }
     }
     /// Only confirmation expiry changes with time; identical rows retain their
     /// storage. No relative-time labels, JSON or file reads on a frame.
@@ -391,6 +492,47 @@ impl Panel {
             self.lang,
             "UP DOWN - ENTER LOAD - D DELETE - ESC BACK",
         ));
+        if let Some(control) = self.controller_control {
+            // Same enabled controls as controller_input; fixed storage and width.
+            self.lines[13].clear();
+            for candidate in CONTROLS {
+                let readable = self.entries.get(self.selected).is_some_and(|e| e.readable);
+                if matches!(candidate, Control::Load | Control::Export) && !readable
+                    || candidate == Control::Delete && self.entries.is_empty()
+                {
+                    continue;
+                }
+                if !self.lines[13].is_empty() {
+                    self.lines[13].push(' ');
+                }
+                if candidate == control {
+                    self.lines[13].push('[');
+                }
+                self.lines[13].push_str(text(
+                    self.lang,
+                    match candidate {
+                        Control::Load => "LOAD",
+                        Control::Delete => "DELETE",
+                        Control::Export => "EXPORT",
+                        Control::Refresh => "REFRESH",
+                    },
+                ));
+                if candidate == control {
+                    self.lines[13].push(']');
+                }
+            }
+            if self.confirm.is_some() && snapshot.operation == Operation::Idle && snapshot.enabled {
+                self.lines[12].clear();
+                self.lines[12].push_str(text(self.lang, "SURE - A AGAIN TO CONFIRM"));
+            } else if snapshot.operation == Operation::Idle
+                && snapshot.enabled
+                && self.notice == Notice::None
+                && self.issue.is_none()
+            {
+                self.lines[12].clear();
+                self.lines[12].push_str(text(self.lang, "DPAD/LS MOVE - A SELECT - B BACK"));
+            }
+        }
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= WIDTH));
         &self.lines
     }

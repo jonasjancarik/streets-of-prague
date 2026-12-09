@@ -2005,6 +2005,9 @@ impl App {
         Ok(())
     }
     fn saved_action(&mut self, action: SavedGamesAction) -> Result<()> {
+        self.saved_input(action, false)
+    }
+    fn saved_input(&mut self, action: SavedGamesAction, controller: bool) -> Result<()> {
         self.pointer.invalidate();
         use native_saved_games::{Action, Key, Operation};
         if self.transfer.is_open() {
@@ -2024,11 +2027,16 @@ impl App {
             SavedGamesAction::Refresh => Key::Refresh,
             SavedGamesAction::Back => Key::Back,
         };
-        let action = self
-            .saved_games
-            .input(key, self.saved_snapshot(), self.launched.elapsed());
+        let snapshot = self.saved_snapshot();
+        let now = self.launched.elapsed();
+        let action = if controller {
+            self.saved_games.controller_input(key, snapshot, now)
+        } else {
+            self.saved_games.input(key, snapshot, now)
+        };
         match action {
             Action::Refresh => self.refresh_saved_catalog()?,
+            Action::Export => self.transfer_export(None)?,
             Action::Load { slot } => self.begin_menu_load(slot)?,
             Action::Delete { slot } => {
                 let root = self.options.save_dir.clone().context("saving is off")?;
@@ -7436,7 +7444,7 @@ impl App {
                     _ => None,
                 };
                 if let Some(action) = action
-                    && let Err(error) = self.saved_action(action)
+                    && let Err(error) = self.saved_input(action, from_pad)
                 {
                     tracing::warn!(%error,"saved games action unavailable");
                 }
@@ -7660,6 +7668,7 @@ impl App {
     ) {
         let start = self.start.screen.is_open();
         let panel = start || self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
+            || self.settings_panel.is_open() || self.weather.borrow().open
             || self.controls_help.is_open()
             || self.audio_settings.is_open()
             || self.first_person_settings.is_open()
