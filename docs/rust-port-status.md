@@ -1,5 +1,38 @@
 # Rust engine port: remaining-stage ledger
 
+## R245 walking tours and live New game integrated — 9 December
+
+Native source `82a34cb81` adds genuine Source walking-tour groups over existing
+Crowd actors, with guide umbrellas, routing, gathering and guide-loss behavior.
+The existing Crowd remains the mover; typed Hold ownership and current-world
+R2 support checks precede discontinuous placements. All 23 sights and scaled
+group/member rules remain. Eleven family checks, two Native snapshot guards,
+ordinary Crowd/Hold cases and strict Native declarations pass. Positive group
+motion and pedestrian/top-down visual qualification remain required.
+
+The pause menu now offers confirmed New game through the existing atomic scene
+candidate. It clears only auto, preserves manual saves/preferences, retires old
+actor authority and opens the real fresh place/time/character screen. Fresh
+service-source owners are prepaid before clearing auto. Five actual storage/menu
+leaf checks and final Native strict declaration22.088s pass. Runtime remains
+unqualified; Return to main menu is a separate unfinished feature.
+
+Integrated `2d64e9b98` corrects ordinary New's worker/output admission: same-ticket
+retained and actual SourceGround worker loans are funded together before Loading.
+The three blocked packets preserve exact complete default output under unchanged
+limits; cancellation, pins, ownership and pool restoration checks pass. This does
+not replace the failed R244 runtime receipt below. Shared stop refresh compatibility
+`27b84f021` preserves the old eight-argument API and Native explicit Look;
+targeted shared Wasm metadata passes without browser runtime qualification.
+
+Root now prepares one combined strict/optimized Native candidate and one short
+affected product check. Prepared tram-card and broad suites remain deferred.
+Original performance, audio, visual, wider-family, stability and platform/release
+obligations remain; browser implementation/production/runtime follows native.
+Receipts: `.codex-attachments/r245-native-walking-tours-20261209/review.md`,
+`.codex-attachments/r244-dual-loan/review.md`,
+`.codex-attachments/cargo-slots/gameplay/receipts/r245-live-new-game/review.md`.
+
 ## R244 controller focus visible; New still blocked — 9 December
 
 Combined source `215d1ac68` passes Native strict 59.118 s and optimized build

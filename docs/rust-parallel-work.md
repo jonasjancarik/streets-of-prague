@@ -1,5 +1,25 @@
 # Rust parallel implementation
 
+## R245 combined implementation ready — 9 December
+
+Root `82a34cb81` integrates complete Source walking Tours and guide umbrellas,
+ordinary New dual-loan admission, shared stop API compatibility, and live New
+game through the real held start screen. Component/essential checks pass; new
+runtime and visual behavior is not yet qualified. One combined Native build and
+one affected product check follow; no helper-only build or broad suite.
+
+- Root owns integration and the serialized build/device queue.
+- Water returned clean/quiescent after Tours; no active jobs or device ownership.
+- Tram returned clean/quiescent after admission and shared API compatibility.
+- Refresh returned live-New implementation clean. It is preparing only a minimal
+  optional tail in the existing product observer: real pause action, real map/time
+  choices and first natural tour observation, preserving the original three
+  scene checks. No forced state, new fixture, runner or long route.
+
+All original failed receipts and required stabilization/browser/platform gates
+are preserved. Return to main menu remains a player-facing follow-up. Root alone
+appends factual Prague timestamps to `.codex-attachments/native-work-log.txt`.
+
 ## R244 result and active implementation — 9 December
 
 R244 `215d1ac68` strict59.118s/optimized329.632s pass; frozen `a394bf7b`.
