@@ -1,5 +1,66 @@
 # Rust engine port: remaining-stage ledger
 
+## R241 immutable preparation correction integrated — 9 December
+
+Source302fa0310→484ad0653 gates only redundant per-role immutable preparation
+behind the existing exact current1024 bank proof. Credit reserve/prepare, body
+readiness, failure/upload ownership and all Source callbacks remain. The actual
+bounded async policy uses genuine two-role Assets in focused CPU tests; Native
+clippy27.61s and both tests pass (direct carrier compile1.05s, harness0.20s).
+No renderer/World API, new cache/state/loan/cap or browser change. This avoids
+1,890,866 hashed input bytes per steady refresh; throughput is still unmeasured.
+
+An unsuccessful Cargo carrier attempt selected unnecessary dependencies and was
+stopped at462.55s before Native main codegen. Outputs and failed fixture-path
+receipt are preserved. Final direct pinned carrier reuses existing libraries.
+Root now owns one strict/optimized R241 candidate and the unchanged guarded short
+workload. Optional post-timing actual GPU destruction requires exactly one new
+device, Destroyed callback, same Scene/clock/steps and full producer readiness,
+followed by a validated capture. No expensive long route before the measurement.
+Receipt: r241-police-immutable-20261209/. Protected user inputs remain unchanged.
+
+## Native CPU hotspot identified; immutable preparation correction next — 9 December
+
+R240 diagnostic attempt4 (1796798823063-14300, observer219ce67a4) passes all418
+ticks plus direct Eye/normal Overhead captures at unchanged Scene419/clock/elapsed.
+Images were reviewed: street, facades, crossings and vehicles read at both views;
+HUD still reports optional loading, so no complete startup/visual-family claim.
+Attempt3's failed observer receipt remains: shot() intentionally added24 coast
+ticks after the timed work; the new zero-tick assertion caught419→443. Direct
+Capture uses the same sample/status checks without Step. Its late sampler also
+refused a preexisting stop marker. Neither failed attempt is promoted to a pass.
+
+A bounded owned-thread PSS snapshot on the SAME optimized f9e4b58e covers only
+neutral120ticks/2simsec (Scene121→241), not the whole418ticks. Of368 instruction
+pointers,283 are in the main image and105 lie strictly within the720-byte SHA
+compression symbol region:28.53% of all observations. Independent exact-address
+audit agrees. Main CPU3,531.25ms versus3,889.014ms sampled wall supports substantial
+CPU work. Captures cost450.381ms/375ms helper CPU with overlapping effects; this
+perturbed sample is not clean throughput, CPU-cycle percentages or a call stack.
+
+The caller audit finds an actual repeated path: refresh_inner→prepare_police
+unconditionally prepares both immutable role resources before checking resident
+banks. Pool preparation hashes six mesh streams, encoded images and a neutral
+texture even when resources exist:1,890,866B/24SHA calls/29,561blocks per refresh;
+120 real refreshes alone hash226,903,920B, plus Status/redraw refreshes. This path
+is consistent with the sampled hotspot; not every SHA sample is assigned to it.
+
+Water owner implements a narrow per-role gate using the unchanged current-bank
+readiness proof: exact source, device-loss/renderer/Source Scene generation,
+profile/samples and exact existing1024 capacity. Installed streams/images keep
+their real Resident loans; no new cache/owner/cap. Credit reserve/prepare, cold/
+partial/failed upload/new-source/recovery paths and all Source/actor callbacks
+remain. Native clippy27.61s passes; focused actual-role carrier pending. Root owns
+one combined optimized candidate and same guarded measurement, plus affected
+post-timing actual GPU destruction/recovery without simulation advancement.
+
+The test-only Navigation lifetime correction is integrated f7d53f807: both focused
+cases pass, all four live-owner ledger counters refund exactly, Navigation drop
+returns zero while collision ownership/readiness/credit remain unchanged. The
+original failure is preserved; broader Native unit/stage gates remain separate.
+Profiling/audit records: r241-main-thread-sample/actual-batched-4/ and
+tick-refresh-audit-r240-20261209/. No long replay or browser-specific work yet.
+
 ## Guarded bounded commands pass; simulation and refresh now lead — 9 December
 
 R240 source d0699843b passes combined Native strict54.445s and optimized build

@@ -551,6 +551,7 @@ export async function main(argv,scenario=null){
   const briefProductStep=argv.includes('--brief-product-step');assert(!briefProductStep||productStartCheck&&throughputMode==='single','product Step projection requires the complete single-tick throughput workload');
   const productStepReplies={requested:0,projected:0,waiting:0,full:0};let lastProductStep=null;
   const throughputVisuals=argv.includes('--product-throughput-visuals');assert(!throughputVisuals||throughputMode,'post-workload visual checkpoints require short throughput mode');
+  const throughputRecovery=argv.includes('--product-throughput-recovery');assert(!throughputRecovery||throughputMode&&throughputVisuals,'post-workload recovery requires short throughput and affected visual checkpoints');
   let activeProductFootGuard=null,activeProductFootSequence=null;
   const productFootObservations={requests:0,attempts:0,before_attempt_checks:0,after_tick_checks:0,completed:0,after_refresh_checks:0,final_status_checks:0,wall_ms:0};
   const queueRedrawBaseline=argv.includes('--product-throughput-queue-redraw');assert(!queueRedrawBaseline||throughputMode,'queue redraw baseline requires short throughput mode');
@@ -567,7 +568,7 @@ export async function main(argv,scenario=null){
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--product-start-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--product-throughput-recovery'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);assert(!option('product-throughput-baseline')||throughputMode,'comparison input requires short throughput mode');
   const initialTime=option('product-throughput-start-ms');assert(!initialTime||throughputMode&&/^\d+$/.test(initialTime)&&Number.isSafeInteger(Number(initialTime)),'recorded initial instant requires short throughput mode');
   if(!productStartCheck)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require --product-start-check');
@@ -810,7 +811,18 @@ export async function main(argv,scenario=null){
           assert.deepEqual({elapsed:captured.game.elapsed,clock:captured.progress.clock,steps:captured.physics.scene.steps},fixedState,'post-workload capture advanced simulation');
           receipt.visual_checkpoints.push({view,image:label+'.png',status:label+'.json',sequence:captured.physics.scene.steps,overhead_zoom:captured.overhead_zoom});
         }
-        guard(await call({op:'status'}));
+        const afterVisual=guard(await call({op:'status'}));
+        if(throughputRecovery){
+          const before=afterVisual.graphics.generation,epoch=afterVisual.physics.epoch;
+          await call({op:'gpu_destroy'});
+          const recovered=guard(productFamilies(await ready('throughput-post-workload-recovery')));
+          assert.equal(recovered.graphics.generation,before+1,'post-workload GPU destruction did not recreate exactly one device');assert.equal(recovered.graphics.last_fault.callback?.reason,'Destroyed','actual device destruction callback missing');assert.equal(recovered.physics.epoch,epoch,'device recovery changed actual Scene');
+          assert.deepEqual({elapsed:recovered.game.elapsed,clock:recovered.progress.clock,steps:recovered.physics.scene.steps},fixedState,'post-workload recovery advanced simulation');
+          const label='throughput-recovered-overhead',status=await call({op:'capture',path:join(out,label+'.png')}),draw=readCaptureStatus(join(out,label+'.json'));
+          assert.deepEqual(draw.game,status.game);validateCaptureSamples(draw);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);
+          const captured=guard(valid({...status,...draw}));assert.deepEqual({elapsed:captured.game.elapsed,clock:captured.progress.clock,steps:captured.physics.scene.steps},fixedState,'recovery capture advanced simulation');
+          receipt.post_workload_recovery={complete:true,before_generation:before,after_generation:captured.graphics.generation,epoch,sequence:captured.physics.scene.steps,image:label+'.png',status:label+'.json'};
+        }
       }
       receipt.complete=true;
     }catch(error){receipt.error=error.stack;throw error;}

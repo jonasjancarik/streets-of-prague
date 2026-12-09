@@ -1,5 +1,29 @@
 # Rust parallel implementation
 
+## R241 complete correction returned and integrated — 9 December
+
+Caller gate484ad0653 and test-only Navigation lifetime fixf7d53f807 are integrated.
+All feature owners returned clean/quiescent; no worker compiler/game/GPU. Main
+owns combined R241 strict/optimized build, frozen measurement and affected actual
+recovery. Reuse component receipts and prior accepted scopes; no blanket lifecycle
+replay, new profiler features or browser work. Native full goal remains active.
+
+## R241 measured CPU correction owner — 9 December
+
+Owned-thread diagnostic confirms a large SHA compression region; caller audit
+finds repeated immutable Police avatar preparation on every refresh. Water owner
+implements only the current exact-source/device/Scene/profile/samples/1024 bank
+gate in existing water tree, codex/rust-native-police-immutable-r241 from219ce67a4,
+persistent presentation target. Credit/admission/upload/error/recovery paths and
+every Source/actor callback stay. No generic Pool cache or shared API change.
+
+Main owns integration, one optimized candidate and serialized affected short
+measurement/recovery. Tram's ignored bounded sampler and independent audit are
+complete; no more tool features or unchanged diagnostic replay. Refresh's strict
+test-only Navigation lifetime fix is integrated f7d53f807. All other owners are
+quiescent. No worker game/GPU/production. Native full goal and exact comparison
+limits remain; timings are not rendering FPS or complete native acceptance.
+
 ## R240 runtime pair healthy; remaining work profile — 9 December
 
 Both frozen f9e4b58e short workloads pass418ticks and every inner Foot proof.
