@@ -35,9 +35,10 @@ candidate, native runtime health or matched throughput pass is claimed yet.
 
 R234's queued/loading GPU-requested tiles and rising ticket/stale counters show
 ongoing preparation during its nominal warm/neutral phases. The existing short
-observer now attempts ordinary Status-only load settling before warm-up, within
-the remaining deadline of the preceding 120-second readiness call. It advances
-no simulation and retains the original scenario deadline. It requires current
+observer now attempts ordinary Status-only load settling before the original
+120-tick warm-up and again before measurement, each within the remaining
+deadline of its preceding 120-second readiness call. Neither loop resets that
+deadline, advances simulation or changes the original scenario deadline. It requires current
 payloads, idle preparation lanes, requested GPU promotions complete and stable
 content/work hashes across an actual redraw. Current visible water/tram packets
 must also be ready and uploaded; stable missing geometry is not settled content.

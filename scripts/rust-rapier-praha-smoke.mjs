@@ -609,7 +609,7 @@ export async function main(argv,scenario=null){
   async function menuReload(label){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
   async function shortProductThroughput(initial){
     assert.equal(initial.detailed_avatar.body,throughputCharacter,'ordinary stored Character did not reach actual first Start');
-    const receipt={mode:throughputMode,queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-within-existing-ready-deadline-v1'},phases:[],logical_controls:[],measured_wall_ms:0};
+    const receipt={mode:throughputMode,queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-before-and-after-warm-existing-ready-deadlines-v1'},phases:[],logical_controls:[],measured_wall_ms:0};
     if(initialTime){const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(Number(initialTime))).map(p=>[p.type,p.value]));const day=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(fields.weekday);assert(day>=0);const expected=day*86400+Number(fields.hour)*3600+Number(fields.minute)*60+Number(fields.second);assert(Math.abs(initial.progress.clock-(expected+initial.game.elapsed))<1e-5,'recorded instant did not reach actual first Start');}
     const epoch=initial.physics.epoch,money=initial.progress.money,health=initial.progress.health,collisions=initial.game.collisions,body=initial.detailed_avatar.body;
     let total=0;
@@ -620,14 +620,14 @@ export async function main(argv,scenario=null){
       const scene=v.physics.scene;assert.equal(scene.solve_timing_enabled,true,'short throughput requires the opt-in actual pipeline counter');assert(Number.isSafeInteger(scene.solve_count)&&scene.solve_count>=0&&Number.isFinite(scene.solve_ms)&&scene.solve_ms>=0);
       const record={label,file:'throughput-'+label+'.json',point:[v.game.walker.x,v.game.walker.y],epoch:v.physics.epoch,sequence:scene.steps,solve_timing_enabled:scene.solve_timing_enabled,solve_count:scene.solve_count,solve_ms:scene.solve_ms,elapsed:v.game.elapsed,clock:v.progress.clock,presentation_frames:v.frames,queue_poll:v.scripted_queue_poll,...census,population_sha256,state_sha256:hash(JSON.stringify(state)),traffic:v.traffic?.state?.active,crowd:v.crowd?.state?.active};json(join(out,record.file),v);return record;}
     let previousCheckpoint;
-    async function settleLoad(){
-      const row=receipt.load_settle={status_requests:0,sleep_requested_ms:0,sleep_wall_ms:0,completed_steps:0,settled:false},began=performance.now(),until=Math.min(latestReadyUntil,deadline);
-      const before={elapsed:initial.game.elapsed,clock:initial.progress.clock,steps:initial.physics.scene.steps};let current=initial,stable=null;
+    async function settleLoad(start,label){
+      const row=(receipt.load_settle??={})[label]={status_requests:0,sleep_requested_ms:0,sleep_wall_ms:0,completed_steps:0,settled:false},began=performance.now(),until=Math.min(latestReadyUntil,deadline);
+      const before={elapsed:start.game.elapsed,clock:start.progress.clock,steps:start.physics.scene.steps};let current=start,stable=null;
       try{while(Date.now()<until){bound();guard(current);productFamilies(current);assert.deepEqual({elapsed:current.game.elapsed,clock:current.progress.clock,steps:current.physics.scene.steps},before,'Status-only load settling advanced real simulation');
           if(productLoadIdle(current)){const census=throughputContentCensus(current),key=JSON.stringify(census);if(stable?.key===key&&current.frames>stable.frame){row.settled=true;row.census=census;return current;}if(stable?.key!==key)stable={key,frame:current.frames};}else stable=null;
           const sleepAt=performance.now();await sleep(30);row.sleep_requested_ms+=30;row.sleep_wall_ms+=performance.now()-sleepAt;row.status_requests++;current=await call({op:'status'});
         }throw Error('settled full workload unavailable within existing readiness deadline');
-      }finally{row.wall_ms=performance.now()-began;row.last_streaming=current.streaming;row.last_io=current.physics?.io;json(join(out,'throughput-load-last.json'),last??current);}
+      }finally{row.wall_ms=performance.now()-began;row.last_streaming=current.streaming;row.last_io=current.physics?.io;json(join(out,'throughput-load-'+label+'-last.json'),last??current);}
     }
     async function phase(label,work){
       const io={requests:0,request_bytes:0,response_bytes:0,connect_wall_ms:0,first_byte_wall_ms:0,first_byte_samples:0,decode_parse_wall_ms:0,client_wall_ms:0,by_op:{}};
@@ -640,9 +640,9 @@ export async function main(argv,scenario=null){
     }
     try{
       receipt.before_load=checkpoint('before-load',initial);
-      initial=await settleLoad();receipt.initial=checkpoint('initial',initial);previousCheckpoint=receipt.initial;
-      await phase('warm',step=>step({},120));
-      receipt.measured_start=receipt.phases[0].end;
+      initial=await settleLoad(initial,'before-warm');receipt.initial=checkpoint('initial',initial);previousCheckpoint=receipt.initial;
+      const warmed=await phase('warm',step=>step({},120));
+      const settled=await settleLoad(warmed,'after-warm');receipt.measured_start=checkpoint('measured-start',settled);previousCheckpoint=receipt.measured_start;
       await phase('neutral',step=>step({},120));
       const tile=JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)),edge=tile.walk.find(e=>e.id==='8916155336>8916155339>0');assert(edge&&!edge.bridge&&!edge.tunnel&&(edge.level??0)===0);const goal=edge.pts.at(-1);assert.deepEqual(goal,[-4202.32,2267.69]);receipt.authored={tile:[52,61],edge:edge.id,goal};
       await phase('run',step=>walkSourceRoute({call,step,mark,recordWalkRoute},{goal,goalLevel:0,label:'short-full-product-run',pace:'run',endpointGap:.25,arrived:v=>Math.hypot(v.game.walker.x-goal[0],v.game.walker.y-goal[1])<.25,guard}));
