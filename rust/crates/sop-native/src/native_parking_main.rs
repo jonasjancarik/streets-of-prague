@@ -43,6 +43,12 @@ pub(super) struct State {
     pub(super) picture_failed:Option<(sop_render::RendererOwner,usize)>,
 }
 impl State {
+    /// Scene-owned membership retires; shared map placement and in-flight
+    /// capacity resources retain their existing serial/ACK/credit ownership.
+    pub(super) fn reset_for_fresh(&mut self,stream:Option<&mut Streaming>)->Option<Box<native_parking_registry::Registry>> {
+        self.cancel_candidate(stream);self.needed=None;self.error=None;
+        self.live.take()
+    }
     pub fn initialize_departures(&mut self,epoch:u32,random:&mut sop_core::random::SessionRandom)->Result<()>{if let Some(c)=self.candidate_mut(epoch)?{c.registry.publish_source_membership()?;c.registry.initialize_departures(random)?;}Ok(())}
     #[allow(clippy::too_many_arguments,reason="Reuses the genuine Population phase and live source owners without a second movement path")]
     pub fn on_pavement_life(&mut self,life:&native_traffic::CityLife,traffic:&mut sop_core::traffic::Traffic,motion:&mut native_motion::NativeMotion,graph:&sop_core::network::DriveGraph,world:&impl sop_core::play::Ground,at:[f64;2],available:usize,random:&mut dyn FnMut()->f64,seen:&mut impl FnMut(f64,f64)->bool,context:&native_parking_context::DepartureContext<'_>)->Result<bool>{let Some(registry)=&mut self.live else{return Ok(true);};anyhow::ensure!(registry.owns(context.stream.index(),context.epoch),"pavement live source epoch/map");let source=self.placement.as_ref().context("pavement authentic post placement owner")?;registry.pavement_life(life.sequence(),traffic,motion,graph,world,at,available,context.loose_original,random,seen,&mut|p,n,half|context.clear(&source.source,p,n,half))}

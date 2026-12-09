@@ -108,6 +108,10 @@ pub struct State {
     rows: [String; ROWS],
 }
 impl State {
+    /// Adopt a preflighted fresh launch while keeping the paid UI row buffers.
+    pub(super) fn replace_prepared(&mut self,mut next:Self){
+        next.rows=std::mem::take(&mut self.rows);*self=next;
+    }
     /// At launch: this launch's draw (None when no start screen can offer
     /// places) and the link (native `--at`, map metres).
     pub fn launch(&mut self, entropy: Option<u64>, link: Option<[f64; 2]>) {

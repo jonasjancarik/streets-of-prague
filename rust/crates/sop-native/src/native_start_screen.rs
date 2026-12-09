@@ -53,6 +53,8 @@ pub struct Flow {
     pub serial: u64,
     /// Why the host is still waiting after the button (status only).
     pub wait: Option<&'static str>,
+    /// Paid fresh-held preview/candidate storage until its real cold Scene publishes.
+    pub fresh_credit: Option<sop_core::network::GraphMemory>,
     /// Source Character: which actual body dresses SELF (native_character).
     pub character: crate::native_character::Host,
     /// Source picker pictures (native_character_portraits) and this frame's

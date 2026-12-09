@@ -192,6 +192,14 @@ impl Session {
     pub fn install_restored(&mut self, data: Arc<SaveData>, car_key: Option<u64>) -> Result<()> {
         self.install_restored_choice(data,car_key,None)
     }
+    /// Source newGame starts a fresh document after its auto key was removed.
+    /// Preferences/manual slots and the monotonic worker receipt stay intact.
+    pub fn clear_source_baseline(&mut self) -> Result<()> {
+        ensure!(!self.busy,"save worker is busy");
+        self.base=None;self.base_car_key=None;self.constructor_choice=None;
+        self.interval=0.;self.last_slot=None;self.message="F5 SAVE".into();
+        Ok(())
+    }
     pub fn install_restored_choice(&mut self,data:Arc<SaveData>,car_key:Option<u64>,choice:Option<constructor::Choice>)->Result<()>{
         ensure!(!self.busy, "save worker is busy");
         ensure!(choice.as_ref().is_none_or(|c|car_key.is_some()&&c.owns(&data)),"constructor receipt belongs to another document or car lifetime");

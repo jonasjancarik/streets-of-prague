@@ -96,6 +96,8 @@ mod native_startup_stock;
 mod native_startup_stock_main;
 mod native_start_screen;
 mod native_start_screen_main;
+mod native_live_new_game;
+mod native_live_new_game_main;
 mod native_start_place;
 mod native_start_place_main;
 mod native_character;
@@ -702,7 +704,7 @@ enum Event {
     BusCaptionPrepared(Box<native_bus_captions::Completed>),
     MenuLoadRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
     /// Start screen: Source `auto` slot card (read-only worker).
-    StartSaveRead(sop_app::start::Saved),
+    StartSaveRead(u64,u32,sop_app::start::Saved),
     /// Start screen Continue: the same worker read/admission as the in-game Load.
     StartContinueRead(u64, Result<Box<saves::restore::Resume>, saves::load::Error>),
     /// Start screen Character: one worker-prepared actual body (or its error).
@@ -716,12 +718,13 @@ enum Event {
     ),
     SaveCatalog(u64, saves::catalog::Catalog),
     SaveDeleted(u64, Result<(), String>),
+    NewGameAutoCleared(native_live_new_game::Stamp, Result<(), String>),
     SaveTransfer(native_save_transfer_host::Completion),
 }
 struct MenuCandidate {
     ids: Option<sop_core::city_identity::CityIds>,
     buses:Option<Box<native_buses::State>>,
-    prepared: saves::load::Prepared,
+    prepared: native_live_new_game_main::Session,
     mission_seed: Result<saves::mission::Seed,saves::mission::Unavailable>,
     poses: presentation::ForegroundPoses,
     player: native_player_vehicle::NativePlayerVehicle,
@@ -1948,6 +1951,7 @@ impl App {
                 Action::WeatherSettings => {if let Err(error)=self.require_weather_picture(){self.pause_menu.report(Notice::Unavailable(if self.options.stream&&self.options.source_atmosphere{native_pause_menu::Gate::Preparing}else{native_pause_menu::Gate::Unsupported}));tracing::warn!(%error,"weather selector unavailable");}else{self.weather.borrow_mut().enter(self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);}},
                 Action::Language => self.switch_language(),
                 Action::Settings => self.settings_panel.open(),
+                Action::NewGame => {if let Err(error)=self.begin_live_new_game(){self.pause_menu.report(native_pause_menu::Notice::WriteFailed);tracing::warn!(%error,"New game unavailable; current scene retained");}}
                 Action::Quit => self.request_exit(event_loop),
                 Action::Ignored | Action::Consumed => {}
             }
@@ -2408,7 +2412,7 @@ impl App {
         self.menu_candidate = Some(Box::new(MenuCandidate {
             ids:candidate_ids,
             buses:bus_candidate,
-            prepared,
+            prepared: native_live_new_game_main::Session::Restored(prepared),
             mission_seed,
             poses,
             player,
@@ -2439,7 +2443,8 @@ impl App {
         if self.menu_candidate.as_ref().is_some_and(|c|!c.write_started){
             if !self.poll_candidate_population()? {return Ok(());}
             let candidate=self.menu_candidate.as_mut().unwrap();
-            let job=candidate.prepared.auto_job(self.options.save_dir.clone().context("saving is off")?);
+            let native_live_new_game_main::Session::Restored(prepared)=&candidate.prepared else{return Ok(());};
+            let job=prepared.auto_job(self.options.save_dir.clone().context("saving is off")?);
             candidate.write_started=true;
             let proxy=self.proxy.clone();let serial=self.menu_load_serial;
             self.runtime.spawn_blocking(move||{let _=proxy.send_event(Event::MenuLoadWritten(serial,job.run()));});
@@ -2450,18 +2455,18 @@ impl App {
         {
             return Ok(());
         }
-        if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_police_body(&c.prepared.game.car)){
+        if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_police_body(&c.prepared.game().car)){
             let renderer=&self.gpu.as_ref().context("loaded Police renderer absent")?.renderer;
             if !self.police.assets.as_ref().is_some_and(|a|renderer.police_cars_ready(&a.bodies))||!renderer.hatch_active()||!renderer.detailed_avatar_active(){return Ok(());}
-        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_fire_body(&c.prepared.game.car)){
+        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_fire_body(&c.prepared.game().car)){
             let renderer=&self.gpu.as_ref().context("loaded fire renderer absent")?.renderer;
             if !self.fire.assets.as_ref().is_some_and(|a|renderer.fire_engines_ready(&a.body))||!renderer.hatch_active()||!renderer.detailed_avatar_active(){return Ok(());}
-        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_ambulance_body(&c.prepared.game.car)){
+        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_ambulance_body(&c.prepared.game().car)){
             let renderer=&self.gpu.as_ref().context("loaded ambulance renderer absent")?.renderer;
             if !self.medical.assets.as_ref().is_some_and(|a|renderer.ambulances_ready(&a.body))||!renderer.hatch_active()||!renderer.detailed_avatar_active(){return Ok(());}
-        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_heavy_road_body(&c.prepared.game.car)){
+        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_heavy_road_body(&c.prepared.game().car)){
             if !self.heavy_roads_ready(){return Ok(());}
-        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_bus_body(&c.prepared.game.car)){
+        }else if self.menu_candidate.as_ref().is_some_and(|c|c.player.city_id().is_some()&&sop_core::traffic::CityVehicle::supported_bus_body(&c.prepared.game().car)){
             let renderer=&self.gpu.as_ref().context("loaded Bus renderer absent")?.renderer;
             if !self.bus_service.restore_bank().is_some_and(|b|renderer.buses_ready(&b.models)) || !renderer.hatch_active() || !renderer.detailed_avatar_active(){return Ok(());}
         }else if self
@@ -2498,7 +2503,10 @@ impl App {
         if let Some((before,_))=self.menu_candidate.as_ref().and_then(|c|c.startup_random){anyhow::ensure!(self.random.draws()==before,"startup candidate RNG changed before publication");}
         let candidate_seed=self.menu_candidate.as_ref().context("prepared load absent")?.mission_seed;
         let candidate_epoch=self.menu_candidate.as_ref().unwrap().epoch;
-        let source_references=self.prepare_mission_sources(u64::from(candidate_epoch),candidate_seed.is_ok())?;
+        let is_fresh=matches!(self.menu_candidate.as_ref().unwrap().prepared,native_live_new_game_main::Session::FreshHeldStart(_));
+        let source_references=if is_fresh{
+            match &mut self.menu_candidate.as_mut().unwrap().prepared{native_live_new_game_main::Session::FreshHeldStart(p)=>p.sources.take(),_=>None}
+        }else{self.prepare_mission_sources(u64::from(candidate_epoch),candidate_seed.is_ok())?};
         let prepared_source=source_references.as_ref().map(|s|std::ptr::from_ref(&**s));
         self.stop_missions_for_scene()?;
         self.install_mission_seed_prepared(candidate_seed,u64::from(candidate_epoch),source_references)?;
@@ -2529,12 +2537,26 @@ impl App {
         if let Some(view)=&mut cycles{view.reset_scene(self.streaming.as_ref().map(|s|s.navigation.drive.budget()))?;}
         let follow = native_follow::NativeFollow::new(u64::from(epoch))
             .map_err(|e| anyhow::anyhow!("loaded camera: {e:?}"))?;
-        let radio_data = prepared.data.clone();
-        self.saves.install_restored_choice(prepared.data, car_key,prepared.constructor_choice)?;
+        let (game,progress,police_heat,radio,held)=match prepared {
+            native_live_new_game_main::Session::Restored(p)=>{
+                let data=p.data.clone();
+                self.saves.install_restored_choice(p.data,car_key,p.constructor_choice)?;
+                (p.game,p.progress,p.police_heat,Some((data,p.remembered_station)),None)
+            }
+            native_live_new_game_main::Session::FreshHeldStart(p)=>{
+                anyhow::ensure!(p.cleared&&p.stamp.current(self.menu_load_serial,self.scene_epoch),"fresh held auto transaction changed");
+                self.saves.clear_source_baseline()?;
+                (p.game,p.progress,0.,None,Some((p.target,p.place,p.memory,p.open)))
+            }
+        };
+        let retired_parking=if held.is_some(){
+            self.source_crowd.reset_for_fresh();
+            self.parking.reset_for_fresh(self.streaming.as_mut())
+        }else{None};
         let previous_lamp_point=native_street_lamps::player_point(&self.game);
         let retired = (
             std::mem::replace(&mut self.city_ids,ids),
-            std::mem::replace(&mut self.game, prepared.game),
+            std::mem::replace(&mut self.game, game),
             std::mem::replace(&mut self.player_vehicle, player),
             std::mem::replace(&mut self.city_traffic, traffic),
             std::mem::replace(&mut self.city_motion, motion),
@@ -2542,6 +2564,7 @@ impl App {
             self.cycle_contacts.take(),
             std::mem::replace(&mut self.cycle_visuals, cycles),
             std::mem::replace(&mut self.shared_bikes,shared_bikes),
+            retired_parking,
         );
         if let Some((crowd,contacts,people))=startup_contacts{self.city_crowd=Some(crowd);self.cycle_contacts=Some(contacts);self.person_contacts=Some(people);}
         if let Some((_,random))=startup_random{self.random=random;}
@@ -2554,12 +2577,10 @@ impl App {
         if let Some(people) = &mut self.people_visuals {
             people.reset();
         }
-        self.radio_remembered = car_key
-            .zip(prepared.remembered_station.source_value())
-            .map(|(key, station)| (key, station, radio_data));
+        self.radio_remembered = radio.and_then(|(data,station)|car_key.zip(station.source_value()).map(|(key,station)|(key,station,data)));
         if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.reset_city_car_scene();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
-        self.police.reset_scene(prepared.police_heat);self.player_air=Default::default();
-        self.progress = prepared.progress;
+        self.police.reset_scene(police_heat);self.player_air=Default::default();
+        self.progress = progress;
         self.poses = Some(poses);
         self.photo.reset_on_commit();
         self.tram_service.replace_scene(epoch);
@@ -2573,7 +2594,7 @@ impl App {
         {self.r2_prefix=None;}
         if let Some(stock)=&mut self.startup_stock{stock.commit();}
         if let Some(ids)=&self.city_ids{self.parking.publish(epoch,ids,self.streaming.as_mut())?;}self.street_lamps.parking_player_epoch(epoch,previous_lamp_point,&self.game)?;
-        self.source_crowd.publish_support(epoch)?;
+        if held.is_none(){self.source_crowd.publish_support(epoch)?;}
         self.metro_trip.reset_scene(epoch);
         self.lane_assist.reset();
         if let Some(mvp)=&self.mvp{self.satnav.rebind(&mvp.world.index);}self.navigation_map.reset();self.navigation_line.reset();self.navigation_line_error=None;self.navigation_indicators.reset();
@@ -2636,6 +2657,15 @@ impl App {
         self.clear_play_input();
         if let Some(stream) = &mut self.streaming {
             stream.invalidate();
+        }
+        if let Some((target,place,memory,open))=held {
+            self.startup_stock=None;self.cold_startup=Some(target);
+            self.random=Default::default();
+            self.start.place.replace_prepared(place);
+            self.start.released=false;self.start.pending=None;self.start.reading=None;
+            self.start.fresh_credit=Some(memory);
+            anyhow::ensure!(!self.physics.has_scene()&&self.city_traffic.is_none()&&self.city_motion.is_none()&&self.city_crowd.is_none()&&self.player_vehicle.city_id().is_none(),"fresh held scene retained an old actor authority");
+            self.open_prepared_start_screen(open);
         }
         self.recreate_audio_context();
         self.sync_audio_state();
@@ -7802,6 +7832,12 @@ impl App {
         Ok(())
     }
     fn prepare_mission_sources(&self,epoch:u64,mission_available:bool)->Result<Option<Box<native_fire_sources::Sources>>>{
+        let scene_epoch=u32::try_from(epoch)?;
+        let primary=self.city_ids.as_ref().map_or_else(||native_traffic::Limits::default().agents,|ids|ids.capacity());
+        let ids=self.menu_candidate.as_ref().filter(|c|c.epoch==scene_epoch).and_then(|c|c.ids.as_ref()).or(self.city_ids.as_ref());
+        self.prepare_mission_sources_for(epoch,mission_available,primary,ids)
+    }
+    fn prepare_mission_sources_for(&self,epoch:u64,mission_available:bool,primary:usize,ids:Option<&sop_core::city_identity::CityIds>)->Result<Option<Box<native_fire_sources::Sources>>>{
         let services=self.options.fire_brigade||self.options.player_helicopters||self.options.police||self.options.ambulances||self.options.refuse;
         if !(self.options.stream&&self.options.traffic&&self.options.crowd&&(mission_available||services)){return Ok(None);}
         let scene_epoch=u32::try_from(epoch)?;
@@ -7809,8 +7845,6 @@ impl App {
         let stream=self.streaming.as_ref().context("Source reference graph not prepared")?;
         // Initial prepare_app runs before its issuer exists. This is the SAME
         // declared primary room used by fresh_city_ids/NativeTraffic, not a new pool.
-        let primary=self.city_ids.as_ref().map_or_else(||native_traffic::Limits::default().agents,|ids|ids.capacity());
-        let ids=self.menu_candidate.as_ref().filter(|c|c.epoch==scene_epoch).and_then(|c|c.ids.as_ref()).or(self.city_ids.as_ref());
         let source=if let Some(ids)=ids{native_fire_sources::Sources::new_with_cache(&stream.navigation.drive,ids,&stream.cache)?}
             else{native_fire_sources::Sources::new_primary_with_cache(&stream.navigation.drive,primary,&stream.cache)?};
         Ok(Some(Box::new(source.context("Source semantic candidate Cache prepayment unavailable")?)))
@@ -10010,6 +10044,7 @@ impl ApplicationHandler<Event> for App {
                     tracing::warn!(%error,"native save transfer unavailable");
                 }
             }
+            Event::NewGameAutoCleared(stamp,result)=>{if let Err(error)=self.live_new_game_cleared(stamp,result){self.menu_load_failed(saves::load::Kind::Unsupported,error);}}
             Event::SaveDeleted(serial, result) => {
                 if self.saved_io == Some((serial, native_saved_games::Operation::Deleting)) {
                     self.saved_io = None;
@@ -10115,7 +10150,8 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("resume failed: {error:#}"));
                 }
             }
-            Event::StartSaveRead(saved) => {
+            Event::StartSaveRead(serial,epoch,saved) => {
+                if self.start.serial!=serial||self.scene_epoch!=epoch||!self.start.holds(){return;}
                 self.start.screen.saved_read(saved);
                 if let Some(window) = &self.window { window.request_redraw(); }
             }
@@ -10149,7 +10185,8 @@ impl ApplicationHandler<Event> for App {
                 match result {
                     Ok(data) => {
                         if let Some(candidate) = &mut self.menu_candidate {
-                            if !Arc::ptr_eq(&data, &candidate.prepared.data) {
+                            let native_live_new_game_main::Session::Restored(prepared)=&candidate.prepared else{return;};
+                            if !Arc::ptr_eq(&data, &prepared.data) {
                                 self.menu_load_failed(
                                     saves::load::Kind::Unsupported,
                                     "load writer returned another document",

@@ -1,0 +1,217 @@
+//! Fresh held entry into the established scene-candidate publication path.
+use crate::*;
+use sop_core::network::GraphMemory;
+
+pub(super) struct FreshHeldStart {
+    pub game: Game,
+    pub progress: sop_app::progress::Progress,
+    pub place: native_start_place::State,
+    pub target: [f64; 2],
+    pub stamp: native_live_new_game::Stamp,
+    pub cleared: bool,
+    pub memory: GraphMemory,
+    pub open: native_start_screen_main::PreparedOpen,
+    pub sources: Option<Box<native_fire_sources::Sources>>,
+}
+#[allow(
+    clippy::large_enum_variant,
+    reason = "Both sessions occupy the existing single MenuCandidate Box; the fresh reservation funds its exact inline size without a second heap owner"
+)]
+pub(super) enum Session {
+    Restored(saves::load::Prepared),
+    FreshHeldStart(FreshHeldStart),
+}
+impl Session {
+    pub fn game(&self) -> &Game {
+        match self {
+            Self::Restored(p) => &p.game,
+            Self::FreshHeldStart(p) => &p.game,
+        }
+    }
+    pub fn progress(&self) -> &sop_app::progress::Progress {
+        match self {
+            Self::Restored(p) => &p.progress,
+            Self::FreshHeldStart(p) => &p.progress,
+        }
+    }
+}
+impl App {
+    pub(super) fn begin_live_new_game(&mut self) -> Result<()> {
+        anyhow::ensure!(
+            self.options.stream && !self.options.foundation,
+            "New game requires the ordinary streamed game"
+        );
+        anyhow::ensure!(
+            self.pause_menu.is_open() && self.game.paused && !self.start.screen.is_open(),
+            "New game requires the ordinary pause menu"
+        );
+        anyhow::ensure!(
+            self.save_settled()
+                && !self.medical.pending()
+                && !self.fire.pending()
+                && !self.refuse.pending()
+                && self.tram_service.takeover.is_none(),
+            "finish the current Source phase first"
+        );
+        anyhow::ensure!(
+            !self.menu_loading
+                && self.menu_candidate.is_none()
+                && self.pending_restore.is_none()
+                && self.cold_startup.is_none()
+                && !self.saves.busy()
+                && self.saved_io.is_none()
+                && !self.transfer.is_open()
+                && !self.transfer.busy()
+                && !self.exit_requested,
+            "profile operation is busy"
+        );
+        let root = self.options.save_dir.clone().context("saving is off")?;
+        let stream = self
+            .streaming
+            .as_ref()
+            .context("New game map is preparing")?;
+        let mvp = self.mvp.as_ref().context("New game models are preparing")?;
+        let epoch = self
+            .scene_epoch
+            .checked_add(1)
+            .context("scene lifetime exhausted")?;
+        let serial = self
+            .menu_load_serial
+            .checked_add(1)
+            .context("menu lifetime exhausted")?;
+        // Same model's existing live controllers bound this fresh preview. The
+        // actual candidate is checked before any auto key is removed.
+        let pose_bound = self
+            .poses
+            .as_ref()
+            .context("New game poses are preparing")?
+            .retained_bytes();
+        let bytes = std::mem::size_of::<MenuCandidate>()
+            .checked_add(pose_bound)
+            .and_then(|n| n.checked_add(1024))
+            .context("fresh held candidate bytes")?;
+        let memory = stream.navigation.drive.budget().reserve_memory(bytes)?;
+        let mut place = native_start_place::State::default();
+        place.launch(
+            Some(native_start_place::draw_entropy()),
+            startup_position(&self.options.at, None),
+        );
+        place.resolve_random(mvp.world.index.bbox_wgs84)?;
+        let choice = if place.link().is_some() {
+            sop_app::start::Place::Link
+        } else {
+            sop_app::start::Place::Random
+        };
+        let target = place
+            .target(choice)
+            .context("New game start place is unavailable")?;
+        anyhow::ensure!(
+            stream.coverage.at(target).is_some(),
+            "New game start has no indexed ground"
+        );
+        let now = self.civil_clock.now()?;
+        let progress = sop_app::progress::Progress::new(now.time, f64::from(now.season_day))?;
+        let mut game = Game::default();
+        game.view = self.game.view;
+        game.paused = true;
+        game.walker.x = target[0];
+        game.walker.y = target[1];
+        game.car = sop_core::driving::Car::new(target[0] - 2., target[1] + 5., game.walker.h);
+        let poses = presentation::ForegroundPoses::new(
+            mvp,
+            presentation::HatchInput::from_game(&game, progress.clock.night()),
+        )?;
+        anyhow::ensure!(
+            poses.retained_bytes() <= pose_bound,
+            "fresh held controllers exceed prepaid current model"
+        );
+        let open = self.prepare_start_screen()?;
+        // LoadedMvp normally pays this owner before initial cold construction.
+        // A live New keeps its map, so pay the same future primary room here;
+        // the retiring scene's CityIds must not supply its source namespace.
+        let sources = self.prepare_mission_sources_for(
+            u64::from(epoch),
+            true,
+            native_traffic::Limits::default().agents,
+            None,
+        )?;
+        let fresh = FreshHeldStart {
+            game,
+            progress,
+            place,
+            target,
+            stamp: native_live_new_game::Stamp {
+                serial,
+                scene: self.scene_epoch,
+            },
+            cleared: false,
+            memory,
+            open,
+            sources,
+        };
+        self.menu_candidate = Some(Box::new(MenuCandidate {
+            prepared: Session::FreshHeldStart(fresh),
+            mission_seed: Ok(saves::mission::Seed::fresh()),
+            poses,
+            epoch,
+            ids: None,
+            buses: None,
+            player: Default::default(),
+            traffic: None,
+            motion: None,
+            appearance: None,
+            bodies: None,
+            original_transform: None,
+            controlled_view: Default::default(),
+            source_hatch: None,
+            car_key: None,
+            cycles: None,
+            startup_contacts: None,
+            startup_random: None,
+            trams: None,
+            shared_bikes: None,
+            startup: false,
+            written: false,
+            write_started: true,
+        }));
+        self.menu_load_serial = serial;
+        self.menu_loading = true;
+        self.clear_play_input();
+        let proxy = self.proxy.clone();
+        let stamp = native_live_new_game::Stamp {
+            serial,
+            scene: self.scene_epoch,
+        };
+        self.runtime.spawn_blocking(move || {
+            let result = native_live_new_game::clear_auto(&root).map_err(|e| e.to_string());
+            let _ = proxy.send_event(Event::NewGameAutoCleared(stamp, result));
+        });
+        Ok(())
+    }
+    pub(super) fn live_new_game_cleared(
+        &mut self,
+        stamp: native_live_new_game::Stamp,
+        result: Result<(), String>,
+    ) -> Result<()> {
+        if !stamp.current(self.menu_load_serial, self.scene_epoch) || !self.menu_loading {
+            return Ok(());
+        }
+        let Some(candidate) = &mut self.menu_candidate else {
+            return Ok(());
+        };
+        let Session::FreshHeldStart(fresh) = &mut candidate.prepared else {
+            return Ok(());
+        };
+        if fresh.stamp != stamp {
+            return Ok(());
+        }
+        match result {
+            Ok(()) => {
+                fresh.cleared = true;
+                candidate.written = true;
+            }
+            Err(error) => self.menu_load_failed(saves::load::Kind::Write, error),
+        }
+        Ok(())
+    }
+}

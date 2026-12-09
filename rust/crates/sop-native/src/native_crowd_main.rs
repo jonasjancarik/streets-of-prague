@@ -39,6 +39,14 @@ pub(super) struct Cold {
 }
 impl Drop for State { fn drop(&mut self) { if let Some(p) = &self.pending { p.cancel.store(true, Ordering::Release); } } }
 impl State {
+    /// A true fresh held session has no published old population/support owner.
+    /// Retain the immutable footfall bank; authenticate late workers by their
+    /// original monotonically increasing key rather than resetting its serial.
+    pub(super) fn reset_for_fresh(&mut self) {
+        if let Some(p)=self.pending.take(){p.cancel.store(true,Ordering::Release);}
+        self.cold=None;self.support=None;self.parking_epoch=None;
+        self.attempt=None;self.error=None;self.wait=None;
+    }
     pub(super) fn begin_parking_support(&mut self,stream:&Streaming,epoch:u32)->Result<()>{
         if self.support.as_ref().is_some_and(|s|s.matches(epoch,stream.index())){self.parking_epoch=Some(epoch);return Ok(());}
         let mut pins=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
@@ -340,7 +348,7 @@ impl App {
         let traffic=c.traffic.as_mut().context("Source candidate actual Traffic absent")?;
         let motion=&c.motion.as_ref().context("Source candidate actual Motion absent")?.0;
         let random=&mut c.startup_random.as_mut().context("Source candidate RNG absent")?.1;
-        bootstrap(crowd,traffic,motion,c.trams.as_mut(),&c.prepared.game,&c.prepared.progress,random,stream,mvp,field,signals,&gpu.renderer,
+        bootstrap(crowd,traffic,motion,c.trams.as_mut(),c.prepared.game(),c.prepared.progress(),random,stream,mvp,field,signals,&gpu.renderer,
             self.cycle_visuals.is_some()&&native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(),self.options.traffic,self.population_quality.traffic,self.options.stop_waiting,self.options.buses,camera,radius,self.source_crowd.support.as_mut())
     }
     pub(super) fn maybe_commit_source_cold_startup(&mut self,target:[f64;2])->Result<()> {

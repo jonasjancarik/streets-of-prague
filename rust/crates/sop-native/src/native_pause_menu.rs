@@ -9,7 +9,7 @@ pub mod language;
 use language::{Lang, text};
 const ROWS: usize = 15;
 const WIDTH: usize = 48;
-const ITEMS: u8 = 7;
+const ITEMS: u8 = 8;
 #[cfg(test)] // Frozen first-menu API checks; runtime uses source timestamped slots.
 #[allow(dead_code)] // Used by the separately compiled original menu harness.
 pub const MANUAL_SLOT: &str = "hand:1";
@@ -37,6 +37,7 @@ pub enum Notice {
     ReadFailed,
     WriteFailed,
     UnsupportedSave,
+    ConfirmNew,
     Unavailable(Gate),
 }
 /// Source `haptics` preference as the selected controller can honour it.
@@ -84,6 +85,7 @@ pub enum Action {
     Settings,
     Language,
     Quit,
+    NewGame,
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Status {
@@ -115,6 +117,7 @@ pub struct Menu {
     lines: [String; ROWS],
     /// First glyph column of the vibration control on the last footer row.
     vibration_col: usize,
+    confirm_new_until: Option<std::time::Instant>,
     revision: u64,
 }
 impl Default for Menu {
@@ -131,11 +134,14 @@ impl Default for Menu {
             cache: None,
             lines: std::array::from_fn(|_| String::with_capacity(WIDTH)),
             vibration_col: 0,
+            confirm_new_until: None,
             revision: 0,
         }
     }
 }
 impl Menu {
+    fn cancel_new(&mut self){self.confirm_new_until=None;if self.notice==Notice::ConfirmNew{self.notice=Notice::None;self.cache=None;}}
+    fn expire_new(&mut self,now:std::time::Instant){if self.confirm_new_until.is_some_and(|until|now>=until){self.cancel_new();}}
     pub fn report_difficulty(&mut self,value:sop_core::police::GunDifficulty){
         if self.difficulty!=value{self.difficulty=value;self.cache=None;}
     }
@@ -161,6 +167,7 @@ impl Menu {
     )]
     pub fn set_language(&mut self, lang: Lang) {
         if self.lang != lang {
+            self.cancel_new();
             self.lang = lang;
             self.cache = None;
         }
@@ -183,7 +190,7 @@ impl Menu {
     }
     pub fn pointer_focus(&mut self,item:usize)->bool{
         if !self.open||item>=usize::from(ITEMS)||usize::from(self.selected)==item{return false;}
-        self.selected=item as u8;if matches!(self.notice,Notice::Unavailable(_)){self.notice=Notice::None;} self.cache=None; true
+        self.cancel_new();self.selected=item as u8;if matches!(self.notice,Notice::Unavailable(_)){self.notice=Notice::None;} self.cache=None; true
     }
     pub fn status(&self) -> Status {
         Status {
@@ -214,6 +221,7 @@ impl Menu {
     }
     /// A read/placement in progress owns the pause until its actual outcome.
     pub fn close(&mut self, operation: Operation) -> Option<bool> {
+        self.cancel_new();
         if !self.open || operation == Operation::Loading {
             return None;
         }
@@ -223,6 +231,7 @@ impl Menu {
     }
     /// An installed restored/replacement Game is the new pause authority.
     pub fn dismiss(&mut self) {
+        self.cancel_new();
         self.open = false;
         self.prior_pause = false;
         self.selected = 0;
@@ -232,7 +241,10 @@ impl Menu {
     pub fn report(&mut self, notice: Notice) {
         self.notice = notice;
     }
-    pub fn input(&mut self, key: Key, snapshot: Snapshot) -> Action {
+    pub fn input(&mut self,key:Key,snapshot:Snapshot)->Action {self.input_at(key,snapshot,std::time::Instant::now())}
+    fn input_at(&mut self, key: Key, snapshot: Snapshot, now:std::time::Instant) -> Action {
+        self.expire_new(now);
+        if key!=Key::Activate {self.cancel_new();}
         if !self.open {
             return Action::Ignored;
         }
@@ -279,7 +291,14 @@ impl Menu {
                 3 => Action::AudioSettings,
                 4 => Action::WeatherSettings,
                 5 => Action::Settings,
-                _ => Action::Quit,
+                6 => Action::Quit,
+                _ => {
+                    if snapshot.operation!=Operation::Idle||snapshot.load!=Gate::Ready {
+                        self.cancel_new();self.report(Notice::Unavailable(if snapshot.operation!=Operation::Idle{Gate::Busy}else{snapshot.load}));return Action::Consumed;
+                    }
+                    if self.confirm_new_until.is_some_and(|until|now<until){self.cancel_new();Action::NewGame}
+                    else{self.confirm_new_until=Some(now+std::time::Duration::from_secs(3));self.report(Notice::ConfirmNew);Action::Consumed}
+                },
             },
         }
     }
@@ -292,6 +311,7 @@ impl Menu {
     /// Retained player-facing text. No disk queries, schema copies, formatting
     /// of raw errors/paths, or per-frame allocation on an unchanged snapshot.
     pub fn rows(&mut self, snapshot: Snapshot) -> &[String] {
+        self.expire_new(std::time::Instant::now());
         let key = DisplayKey {
             language_receipt: self.language_receipt,
             selected: self.selected,
@@ -324,6 +344,7 @@ impl Menu {
             "WEATHER",
             "SETTINGS",
             "QUIT GAME",
+            "NEW GAME",
         ]
         .into_iter()
         .enumerate()
@@ -334,7 +355,7 @@ impl Menu {
             } else {
                 "   "
             });
-            line.push_str(if label=="WEATHER"&&self.lang==Lang::Cs{"POČASÍ"}else{text(self.lang,label)});
+            line.push_str(if label=="NEW GAME"{if self.lang==Lang::Cs{"NOVÁ HRA"}else{"NEW GAME"}}else if label=="WEATHER"&&self.lang==Lang::Cs{"POČASÍ"}else{text(self.lang,label)});
             let gate = match i {
                 1 => Some(snapshot.save),
                 2 => Some(snapshot.load),
@@ -357,6 +378,7 @@ impl Menu {
                 Notice::WriteFailed => "COULD NOT SAVE THE GAME",
                 Notice::UnsupportedSave => "THIS SAVE IS NOT SUPPORTED YET",
                 Notice::Unavailable(g) => gate_message(g),
+                Notice::ConfirmNew => "NEW GAME - PRESS AGAIN WITHIN 3 S",
                 Notice::None => {
                     let gate = match self.selected {
                         1 => snapshot.save,
@@ -367,7 +389,7 @@ impl Menu {
                 }
             },
         };
-        self.lines[11].push_str(text(self.lang, message));
+        self.lines[2].push_str(if self.notice==Notice::ConfirmNew&&self.lang==Lang::Cs{"NOVÁ HRA - ZNOVU STISKNI DO 3 S"}else{text(self.lang, message)});
         self.lines[12].push_str(text(self.lang, "UP DOWN SELECT - ENTER CHOOSE"));
         self.lines[12].push_str(if self.lang==Lang::Cs{" | F1 NÁPOVĚDA"}else{" | F1 HELP"});
         self.lines[13].push_str(text(self.lang, "ESC RESUME - F10 SOUND - F11 CAMERA"));
@@ -414,6 +436,38 @@ fn gate_message(gate: Gate) -> &'static str {
 #[cfg(test)]
 mod localized_tests {
     use super::*;
+    #[test]
+    fn new_game_requires_current_two_press_confirmation_and_idle_profile() {
+        use std::time::{Duration, Instant};
+        let ready=Snapshot{save:Gate::Ready,load:Gate::Ready,operation:Operation::Idle};
+        let mut menu=Menu::default();menu.toggle(false,Operation::Idle);
+        assert!(menu.pointer_focus(7));
+        let now=Instant::now();
+        assert_eq!(menu.input_at(Key::Activate,ready,now),Action::Consumed);
+        assert_eq!(menu.status().notice,Notice::ConfirmNew);
+        assert_eq!(menu.rows(ready)[11]," - NEW GAME");
+        assert_eq!(menu.pointer_item(11),Some(7));
+        assert_eq!(menu.pointer_item(12),None);
+        assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(3)),Action::Consumed,"expired press rearms rather than executes");
+        assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(4)),Action::NewGame);
+        assert_eq!(menu.status().notice,Notice::None);
+        menu.input_at(Key::Activate,ready,now+Duration::from_secs(5));
+        menu.input_at(Key::Up,ready,now+Duration::from_secs(5));
+        menu.input_at(Key::Down,ready,now+Duration::from_secs(5));
+        assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed,"moving focus cancels confirmation");
+        let busy=Snapshot{operation:Operation::Saving,..ready};
+        assert_eq!(menu.input_at(Key::Activate,busy,now+Duration::from_secs(5)),Action::Consumed);
+        assert_eq!(menu.status().notice,Notice::Unavailable(Gate::Busy));
+        assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed,"busy refusal cancels old confirmation");
+        menu.set_language(Lang::Cs);
+        assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed);
+        assert_eq!(menu.rows(ready)[11]," - NOVÁ HRA");
+        assert!(menu.rows(ready).iter().all(|l|l.chars().count()<=WIDTH));
+        menu.close(Operation::Idle);menu.toggle(false,Operation::Idle);
+        assert_eq!(menu.input_at(Key::Activate,ready,now+Duration::from_secs(5)),Action::Consumed,"close cancels confirmation");
+        assert_eq!(menu.input_at(Key::Activate,Snapshot{load:Gate::ProfileDisabled,..ready},now+Duration::from_secs(5)),Action::Consumed);
+        assert_eq!(menu.status().notice,Notice::Unavailable(Gate::ProfileDisabled));
+    }
     #[test]
     fn czech_pause_cache_all_status_widths_and_same_actual_actions() {
         let ready = Snapshot {
@@ -477,7 +531,9 @@ mod localized_tests {
         menu.input(Key::Down, ready);
         assert_eq!(menu.input(Key::Activate, ready), Action::Quit);
         menu.input(Key::Down, ready);
-        assert_eq!(menu.status().selected, 0, "seven items wrap");
+        assert_eq!(menu.status().selected, 7, "existing Quit keeps index six");
+        menu.input(Key::Down, ready);
+        assert_eq!(menu.status().selected, 0, "eight items wrap");
         menu.input(Key::Down, ready);
         assert_eq!(
             menu.input(Key::Close, ready),

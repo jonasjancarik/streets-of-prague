@@ -6,6 +6,13 @@
 use crate::*;
 use sop_app::start::{self, Card, Key, Notice, Saved};
 
+/// Fallible dependencies are prepared while a live New still owns its scene.
+pub(super) struct PreparedOpen {
+    now: [u8; 2],
+    today: f64,
+    read: Option<(u64, std::path::PathBuf, assets::Assets)>,
+}
+
 /// Worker-only, read-only Source `readSave('auto')`/`unreadable('auto')` with
 /// the saved-games card text (save.ts describe) in both languages. No write,
 /// no restore qualification, no directory creation for an absent profile.
@@ -62,14 +69,27 @@ impl App {
     }
     /// Source startScreen() at launch. The slot read follows asynchronously.
     pub(super) fn open_start_screen(&mut self) -> Result<()> {
+        let prepared = self.prepare_start_screen()?;
+        self.open_prepared_start_screen(prepared);
+        Ok(())
+    }
+    pub(super) fn prepare_start_screen(&self) -> Result<PreparedOpen> {
         let now = if let Some(ms)=self.options.test_initial_time_ms {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?};
         let seconds = now.time.seconds as u32;
         let saving = self.options.save_dir.is_some() && self.saves.enabled();
+        let read = if saving {
+            Some((self.start.serial.checked_add(1).context("start card lifetime exhausted")?,
+                self.options.save_dir.clone().context("save profile")?, assets::Assets::new(&self.options.data)?))
+        } else {None};
+        Ok(PreparedOpen {now: [(seconds / 3600 % 24) as u8, (seconds / 60 % 60) as u8], today: f64::from(now.season_day), read})
+    }
+    pub(super) fn open_prepared_start_screen(&mut self, prepared: PreparedOpen) {
+        let saving=prepared.read.is_some();
         self.start.screen.open(
             start::Open {
                 lang: self.pause_menu.status().language,
-                now: [(seconds / 3600 % 24) as u8, (seconds / 60 % 60) as u8],
-                today: f64::from(now.season_day),
+                now: prepared.now,
+                today: prepared.today,
                 place: self.start_open_place(),
                 view: sop_app::persistence::preferences::SourceView::from_native(self.game.view),
                 sound: self.audio_preferences.audio().on,
@@ -83,9 +103,8 @@ impl App {
         if self.character_supported() {
             self.start.character.begin();
         }
-        if saving {
-            let root = self.options.save_dir.clone().context("save profile")?;
-            let data = assets::Assets::new(&self.options.data)?;
+        if let Some((serial,root,data))=prepared.read {
+            self.start.serial=serial;let epoch=self.scene_epoch;
             let proxy = self.proxy.clone();
             self.runtime.spawn(async move {
                 let saved = match data
@@ -101,10 +120,9 @@ impl App {
                         Saved::None
                     }
                 };
-                let _ = proxy.send_event(Event::StartSaveRead(saved));
+                let _ = proxy.send_event(Event::StartSaveRead(serial,epoch,saved));
             });
         }
-        Ok(())
     }
     /// One start-screen key (keyboard, controller panel keys or test API).
     pub(super) fn start_screen_action(
@@ -195,6 +213,7 @@ impl App {
             self.start_place_release();
             self.start.pending = None;
             self.start.wait = None;
+            self.start.fresh_credit = None;
             if !resumed {
                 // A restored game owns its own pause; a new game begins now.
                 self.game.paused = false;
