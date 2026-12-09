@@ -1022,6 +1022,7 @@ impl Scene {
             }
         }
         if let Some(b)=self.benches.as_mut(){b.retire(ticket,&mut self.backend);}
+        if let Some(t)=self.trunks.as_mut(){t.retire_prepared(ticket);}
         self.expected.retain(|t| *t != ticket);
         self.trim_shape_credit();
         Ok(())

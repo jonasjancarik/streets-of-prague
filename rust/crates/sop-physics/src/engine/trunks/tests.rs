@@ -260,6 +260,34 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
     }
     assert_eq!(backend.world.colliders.len(), 2);
     assert!(maps < 2 * source.vertices().len());
+    // Same real canonical recipes, with the existing per-call work bank almost
+    // spent by the complete query. Preparation must progress without exposing
+    // a partial collider set or retaining another World owner.
+    let source=Arc::new(source);
+    let ticket=Ticket{tile:TileId(52,61),generation:1};
+    let chunks=[Chunk{panes:Vec::new(),ticket,world:tile.world.clone(),digest:tile.source_digest,colliders:Vec::new(),bytes:0}];
+    let selected=[5,6].map(|ordinal|Some(Candidate{chunk:0,ticket,ordinal,matrix:trees.matrices[ordinal],year:trees.yearly[ordinal],kind:usize::from(ordinal>=broadleaf)}));
+    let mut bank=Trunks::prepare(&source,CAPACITY).unwrap();
+    let first=selected[0].unwrap();let second=selected[1].unwrap();
+    let owners=Arc::strong_count(&tile.world);
+    let mut work=65536-cook_work(&source,&bank.templates,&first);
+    assert_eq!(bank.prepare_cooks(&source,&chunks,&selected,&mut work).unwrap(),Some((ticket.tile,second.ordinal)));
+    assert_eq!(work,65536);assert_eq!(bank.prepared.iter().flatten().count(),1);
+    assert_eq!(bank.bytes(),wood_shape_bytes(first.kind));assert_eq!(bank.count(),0);
+    assert_eq!(backend.world.colliders.len(),2);assert_eq!(Arc::strong_count(&tile.world),owners);
+    bank.reconcile_prepared(&selected,&chunks);work=0;
+    assert_eq!(bank.prepare_cooks(&source,&chunks,&selected,&mut work).unwrap(),None);
+    assert_eq!(work,cook_work(&source,&bank.templates,&second),"retry recooked already paid geometry");
+    assert_eq!(bank.bytes(),wood_shape_bytes(first.kind)+wood_shape_bytes(second.kind));
+    assert_eq!(bank.prepared.iter().flatten().count(),2);assert_eq!(bank.count(),0);
+    for p in bank.prepared.iter().flatten(){let mesh=p.collider.shape().as_trimesh().unwrap();assert_eq!((mesh.vertices().len(),mesh.indices().len()),WOOD_COUNTS[p.candidate.kind]);}
+    let mut changed=selected;changed[0].as_mut().unwrap().matrix[13]+=1.;
+    bank.reconcile_prepared(&changed,&chunks);assert_eq!(bank.prepared.iter().flatten().count(),1,"changed rest recipe reused");
+    bank.prepared.iter_mut().flatten().next().unwrap().world=std::sync::Weak::new();
+    bank.reconcile_prepared(&selected,&chunks);assert_eq!(bank.bytes(),0,"foreign/expired World reused");
+    work=0;bank.prepare_cooks(&source,&chunks,&selected,&mut work).unwrap();
+    bank.retire_prepared(Ticket{generation:2,..ticket});assert_eq!(bank.prepared.iter().flatten().count(),2,"other generation cancelled a current recipe");
+    bank.retire_prepared(ticket);assert_eq!(bank.bytes(),0);assert_eq!(backend.world.colliders.len(),2);
     eprintln!(
         "actual52_61 rows5+6: identical canonical wood counts; cold maps {maps} vs {} whole-asset entries, cap65536 unchanged; records={}B",
         2 * source.vertices().len(),
@@ -930,8 +958,9 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     assert_eq!(std::mem::size_of::<UpperNode>(), 64);
     let historical=10_984 + 2*(UPPER_NODES*64+std::mem::size_of::<usize>());
     let room_delta=(STORAGE_CAPACITY-CAPACITY)*(std::mem::size_of::<Option<Installed>>()+std::mem::size_of::<Option<Contact>>()+std::mem::size_of::<Option<TreeKnock>>());
-    let metadata=(std::mem::size_of::<usize>()+std::mem::size_of::<[usize;5]>()+std::mem::size_of::<bool>()).next_multiple_of(std::mem::align_of::<Trunks>());
-    assert_eq!(Trunks::records_bytes(),historical+room_delta+metadata);
+    // Frozen bank alignment before Collider preparation moved into records.
+    let metadata=(std::mem::size_of::<usize>()+std::mem::size_of::<[usize;5]>()+std::mem::size_of::<bool>()).next_multiple_of(std::mem::align_of::<UpperNode>());
+    assert_eq!(Trunks::records_bytes(),historical+room_delta+metadata+std::mem::size_of::<[Option<PreparedWood>;STORAGE_CAPACITY]>());
 }
 #[test]
 fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){

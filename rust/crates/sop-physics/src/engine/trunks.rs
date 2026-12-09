@@ -996,6 +996,23 @@ struct Candidate {
     year: f32,
     kind: usize,
 }
+struct PreparedWood {
+    candidate: Candidate,
+    world: std::sync::Weak<World>,
+    collider: Collider,
+}
+impl PreparedWood {
+    fn matches(&self,c:&Candidate,chunks:&[Chunk])->bool {
+        let a=&self.candidate;
+        a.ticket==c.ticket&&a.ordinal==c.ordinal&&a.kind==c.kind
+            &&a.matrix==c.matrix&&a.year.to_bits()==c.year.to_bits()
+            &&self.world.as_ptr()==Arc::as_ptr(&chunks[c.chunk].world)
+    }
+}
+fn cook_work(source:&PreparedTrees,templates:&[Template;2],c:&Candidate)->usize {
+    if c.kind>=2 {1}else{templates[c.kind].wood_vertices.len()+VERTICES
+        +source.parts()[c.kind+4].count as usize/3+WOOD_COUNTS[c.kind].0}
+}
 struct Installed {
     ticket: Ticket,
     world: Arc<World>,
@@ -1086,6 +1103,9 @@ pub(super) struct Trunks {
     selection:[usize;5], // complete required/new/body/work/peak witness from the same query
     templates: [Template; 2],
     slots: [Option<Installed>; STORAGE_CAPACITY],
+    // The former per-call cooked scratch survives a bounded preparation hold.
+    // No collider is installed until the complete current selection is ready.
+    prepared: [Option<PreparedWood>; STORAGE_CAPACITY],
     contacts: [Option<Contact>; STORAGE_CAPACITY],
     last_wall: Option<Contact>,
     pub(super) wait: Option<&'static str>,
@@ -1106,6 +1126,7 @@ impl Trunks {
             selection:[0;5],
             templates: [Template::prepare(source, 4)?, Template::prepare(source, 5)?],
             slots: std::array::from_fn(|_| None),
+            prepared: std::array::from_fn(|_| None),
             contacts: [None; STORAGE_CAPACITY],
             last_wall: None,
             wait: None,
@@ -1118,7 +1139,6 @@ impl Trunks {
     }
     pub(super) fn scratch_bytes()->usize {
         std::mem::size_of::<[Option<Candidate>;STORAGE_CAPACITY]>()
-        +std::mem::size_of::<[Option<(Candidate,Collider)>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<ColliderHandle>;STORAGE_CAPACITY]>()
         +std::mem::size_of::<[Option<Bounds>;BODY_CAPACITY]>() // actual body/index/cursor overlap proved above
     }
@@ -1134,7 +1154,33 @@ impl Trunks {
             .iter()
             .flatten()
             .filter(|s|s.collider.is_some()).map(|s| wood_shape_bytes(s.kind))
-            .sum()
+            .sum::<usize>()+self.prepared.iter().flatten().map(|p|wood_shape_bytes(p.candidate.kind)).sum::<usize>()
+    }
+    pub(super) fn retire_prepared(&mut self,ticket:Ticket){
+        for p in &mut self.prepared{if p.as_ref().is_some_and(|p|p.candidate.ticket==ticket){*p=None;}}
+    }
+    fn reconcile_prepared(&mut self,selected:&[Option<Candidate>],chunks:&[Chunk]){
+        for p in &mut self.prepared {
+            if p.as_ref().is_some_and(|p|!selected.iter().flatten().any(|c|p.matches(c,chunks))){*p=None;}
+        }
+    }
+    // Caller has prepaid the COMPLETE old + candidate overlap. Prepared shapes
+    // are part of bytes(), so that same payer survives holds and cancellation.
+    fn prepare_cooks(&mut self,source:&PreparedTrees,chunks:&[Chunk],selected:&[Option<Candidate>],work:&mut usize)->Result<Option<(TileId,usize)>,Error>{
+        for c in selected.iter().flatten(){
+            if self.slots.iter().flatten().any(|s|s.matches(c,chunks))
+                ||self.prepared.iter().flatten().any(|p|p.matches(c,chunks)){continue;}
+            let cost=cook_work(source,&self.templates,c);
+            if work.checked_add(cost).is_none_or(|n|n>65536){return Ok(Some((c.ticket.tile,c.ordinal)));}
+            let standing=chunks[c.chunk].world.standing.as_ref().ok_or(Error::Invalid)?;
+            let collider=if c.kind>=2{root_proxy::cook(standing,c.ordinal)?}else{
+                self.templates[c.kind].cook(source,c,*standing.instances.outlines.get(c.ordinal).ok_or(Error::Invalid)?)?
+            };
+            *work+=cost;
+            let output=self.prepared.iter_mut().find(|p|p.is_none()).ok_or(Error::Limit)?;
+            *output=Some(PreparedWood{candidate:*c,world:Arc::downgrade(&chunks[c.chunk].world),collider});
+        }
+        Ok(None)
     }
     pub(super) fn handles(&self) -> [Option<ColliderHandle>; STORAGE_CAPACITY] {
         std::array::from_fn(|i| self.slots[i].as_ref().and_then(|s| s.collider))
@@ -1317,7 +1363,7 @@ impl Trunks {
     }
     pub(super) fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"canonical_broadleaf_wood_source_snap","capacity":self.capacity,"storage_capacity":STORAGE_CAPACITY,"selection_required_new_bodies_work_peak":self.selection,"shape_bytes":self.bytes(),"shape_bytes_per_tree_max":SHAPE_BYTES,"records_bytes":Self::records_bytes(),
-            "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,
+            "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,"pending_cooks":self.prepared.iter().flatten().count(),
             "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":&self.contacts[..self.capacity],"last_wall":self.last_wall,
             "receipt":"selected_solver_point_normal_impulse; existing max Wall notification",
             "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){wood_shape_bytes(s.kind)}else{0},"fall_s":s.fall_s,"source_kind":s.world.standing.as_ref().and_then(|t|t.source_kind(s.ordinal)),"horizontal_source_proxy":s.kind>=2})).collect::<Vec<_>>(),
@@ -1558,8 +1604,14 @@ impl Scene {
                 self.trunks = cold.take();
             }
             self.trunks.as_mut().unwrap().wait = Some(why);
+            self.trunks.as_mut().unwrap().prepared.iter_mut().for_each(|p|*p=None);
             return Ok(Some(key));
         }
+        // A current complete Source query is required on EVERY retry. Reuse
+        // geometry only for its same ticket, World, row and exact rest recipe;
+        // chunk positions may have changed after unrelated retirement.
+        let bank = self.trunks.as_mut().or(cold.as_mut()).unwrap();
+        bank.reconcile_prepared(&selected,&self.chunks);
         refusal.stage="candidate invoice";
         let needed = selected.iter().flatten().count();
         let primitive = if self.r2.is_some() {
@@ -1567,8 +1619,10 @@ impl Scene {
         } else {
             r2::SHAPE_CAPACITY_BYTES
         };
+        let prepared_bytes=bank.prepared.iter().flatten().map(|p|wood_shape_bytes(p.candidate.kind)).sum::<usize>();
         let current = self.status().shape_reservation_bytes;
-        let old_bytes = self.trunks.as_ref().map_or(0, |t| t.bytes());
+        let bank=self.trunks.as_ref().or(cold.as_ref()).unwrap();
+        let old_bytes = bank.bytes();
         let candidate_bytes = selected
             .iter()
             .flatten()
@@ -1596,14 +1650,9 @@ impl Scene {
                     .iter()
                     .flatten()
                     .any(|s| s.matches(c, &self.chunks))
+                    &&!bank.prepared.iter().flatten().any(|p|p.matches(c,&self.chunks))
             })
-            .map(|c| {
-                if c.kind>=2 {return 1;}
-                bank.templates[c.kind].wood_vertices.len()
-                    + VERTICES
-                    + source.parts()[c.kind + 4].count as usize / 3
-                    + WOOD_COUNTS[c.kind].0
-            })
+            .map(|c|cook_work(source,&bank.templates,c))
             .sum::<usize>();
         let shape = current
             .checked_sub(old_bytes)
@@ -1614,6 +1663,7 @@ impl Scene {
         let peak = current
             .checked_add(primitive)
             .and_then(|b| b.checked_add(new_bytes))
+            .and_then(|b| b.checked_sub(prepared_bytes))
             .ok_or(Error::Limit)?;
         let report_large=needed>CAPACITY&&!bank.large_query_reported;
         if report_large && std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some() {tracing::debug!(target:"sop_physics::standing",needed,work,body_count=refusal.bodies,
@@ -1624,18 +1674,16 @@ impl Scene {
         let live_bank=self.trunks.as_mut().unwrap();
         live_bank.large_query_reported|=report_large;
         live_bank.selection=[needed,new_count,refusal.bodies,work.saturating_add(cold_work),peak];
-        let work_hold = work.checked_add(cold_work).is_none_or(|n| n > 65536);
-        let shape_credit=if !work_hold&&colliders<=self.limits.colliders{if let Some((cache,scope))=funding{match self.pending_shape_credit(cache,scope,shape.max(peak)){Ok(p)=>p,Err(Error::Limit|Error::Funding)=>None,Err(e)=>return Err(e)}}else{None}}else{None};
+        let shape_credit=if colliders<=self.limits.colliders{if let Some((cache,scope))=funding{match self.pending_shape_credit(cache,scope,shape.max(peak)){Ok(p)=>p,Err(Error::Limit|Error::Funding)=>None,Err(e)=>return Err(e)}}else{None}}else{None};
         let shape_limit=self.limits.shape_bytes+shape_credit.as_ref().map_or(0,|p|p.bytes());
-        if work_hold
-            || shape > shape_limit
+        if shape > shape_limit
             || peak > shape_limit
             || colliders > self.limits.colliders
         {
             if self.trunks.is_none() {
                 self.trunks = cold.take();
             }
-            let wait=if work_hold{"canonical_wood_cook_work_capacity"}else{"scene_trunk_shape_capacity"};
+            let wait="scene_trunk_shape_capacity";
             let first=selected.iter().flatten().next().map(|c|(c.ticket.tile,c.ordinal));
             let bank=self.trunks.as_mut().unwrap();
             if bank.wait!=Some(wait){tracing::error!(target:"sop_physics::standing",wait,work,cold_work,body_count=refusal.bodies,needed,?first,current,old_bytes,candidate_bytes,new_bytes,peak,"standing complete query/cook admission held");}
@@ -1647,41 +1695,12 @@ impl Scene {
         self.retain_shape_credit(shape_credit);
         let bank = self.trunks.as_mut().unwrap();
         bank.wait = None;
-        let mut cooked: [Option<(Candidate, Collider)>; STORAGE_CAPACITY] = std::array::from_fn(|_| None);
         refusal.stage="canonical cook";
         // Cook the COMPLETE replacement before mutating any installed body.
         // No callback/tick can interleave with this bounded cold transaction.
-        for (c, output) in selected
-            .iter()
-            .flatten()
-            .filter(|c| {
-                !bank
-                    .slots
-                    .iter()
-                    .flatten()
-                    .any(|s| s.matches(c, &self.chunks))
-            })
-            .zip(&mut cooked)
-        {
-            refusal.tile=Some(c.ticket.tile);refusal.ordinal=Some(c.ordinal);
-            let standing = self.chunks[c.chunk]
-                .world
-                .standing
-                .as_ref()
-                .ok_or(Error::Invalid)?;
-            *output = Some((
-                *c,
-                if c.kind>=2 {root_proxy::cook(standing,c.ordinal)?}else{bank.templates[c.kind].cook(
-                    source,
-                    c,
-                    *standing
-                        .instances
-                        .outlines
-                        .get(c.ordinal)
-                        .ok_or(Error::Invalid)?,
-                )?},
-            ));
-        }
+        let held=bank.prepare_cooks(source,&self.chunks,&selected,&mut work)?;
+        bank.selection[3]=work;
+        if held.is_some(){bank.wait=Some("canonical_wood_cook_work_capacity");return Ok(held);}
         refusal.stage="publication";
         // Independent cold retirement only for shapes proven clear of every
         // current/swept Hatch and detached/sleeping prop above. Their old source
@@ -1697,7 +1716,10 @@ impl Scene {
                 bank.retired += 1;
             }
         }
-        for (c, collider) in cooked.into_iter().flatten() {
+        for c in selected.iter().flatten().copied() {
+            if bank.slots.iter().flatten().any(|s|s.matches(&c,&self.chunks)){continue;}
+            let at=bank.prepared.iter().position(|p|p.as_ref().is_some_and(|p|p.matches(&c,&self.chunks))).ok_or(Error::Backend)?;
+            let collider=bank.prepared[at].take().ok_or(Error::Backend)?.collider;
             let handle = self.backend.insert_static(collider);
             let aabb = self.backend.world.colliders[handle].compute_aabb();
             self.backend.world.broad_phase.set_aabb(
