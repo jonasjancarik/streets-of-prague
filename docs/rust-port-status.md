@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## Actual estate save restores in full native product — 9 December
+
+R261 source0944e077b/frozen16d1e37aopt1 strict34.0240s/production179.6576s PASS. Production-App public ownership probes PASS1.4639s including compilation: omitted startup Original has no retired Source reference; actual retired Original retains finite support and mutable damage/reference access. No body, actor, geometry or safeguard is removed.
+
+Fresh full18 product resume of the actual unmodified estate hand:2 from the R260 road/save run PASS: exact initial clock/position admission,48timed boarding ticks plus60ordinary ticks, estate class/variant/paint, money10,000/health100/season335 and Source jobs/reputation retained through final autosave.108completed ticks; owned process exits0 with no fatal/GPU fault. Receipt1796853197758-38508; measured receipt creation-to-final-write34.9962s and fixed-step wall10.2349s. The older carrier scope label incorrectly says Foot for this owned-estate branch; the record remains unchanged and the label is corrected for future receipts. This is bounded owned-save restoration, not complete native parity/performance/audio acceptance.
+
+The previous diagnostic reset remains failed at epoch3/0ticks; no assertion or wait is relaxed. It is the scripted Command::Reset, which replaces Game with its default; normal Source R is radio. Preserve that special same-owner relocation/retirement gate for stabilization while ordinary New/Continue/Return and long-route native acceptance proceed. Next: one optimized native candidate and existing ordinary full-product lifecycle; then complete affected normal-play and remaining native plan gates. Browser stays deferred.
+
 ## Full-content owned drive and save prefix pass; actual estate reload under repair — 9 December
 
 R260 af0e189e8/frozen1f31dde3opt1 strict55.2524s/production301.8616s PASS. Exact production World replay for52_61Auto and54_61 prepare/compact/ordered-word/index-count/bounds/lineage checks PASS13.4390s including leaf compilation.54_61 compact9,937,746/10m,852,816B;52_61 compact6,943,442work,779,532B. Original limits remain.

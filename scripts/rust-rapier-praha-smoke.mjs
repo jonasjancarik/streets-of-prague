@@ -1010,7 +1010,7 @@ export async function main(argv,scenario=null){
       // gameplay contact prefix before the ordinary paused settings actions.
       const manualQualityReceipt=manualQualityCheck?await checkManualQuality({call,shot,profile,mark,sourceGraphics:read(join(root,'src/graphics.ts'),128*1024).toString('utf8'),sourceIndex:index}):null;
       s=await step({handbrake:true},60);checkPhysics(s);
-      result={resume_check_only:true,seed_slot:seedSlot,position:initial,scope:'Genuine unchanged Source saved-Foot startup, constructor/readiness, two views and60 ordinary fixed steps; prior route/menu/save evidence reused, no full lifecycle claim'};
+      result={resume_check_only:true,seed_slot:seedSlot,position:initial,scope:`Genuine unchanged Source saved-${scenario?.ownedSeed??'Foot'} startup, constructor/readiness, two views and60 ordinary fixed steps; prior route/menu/save evidence reused, no full lifecycle claim`};
       if(helpCheck){result.controls_help=helpPictures;result.initial_device_recovery=true;}
       if(groundSpacingCheck){result.ground_spacing=await checkGroundSpacing({call,shot,profile});s=await call({op:'status'});}
       if(lookCheck){result.global_look=await checkGlobalLook({call,shot,profile});s=await call({op:'status'});}
