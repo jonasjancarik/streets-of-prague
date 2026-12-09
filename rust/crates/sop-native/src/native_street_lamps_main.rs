@@ -109,6 +109,16 @@ impl Environment for Env<'_> {
     }
 }
 impl App {
+    /// Keep a genuine producer failure before a later Status/capture refresh
+    /// can replace it with a successful or held picture. Ordinary readiness
+    /// returns Ok and does not create a scripted fault or diagnostic JSON.
+    pub(super) fn refresh_street_lamps(&mut self, dt: f64) {
+        let error = self.update_street_lamps(dt).err().map(|e| format!("{e:#}"));
+        if self.options.scripted && let Some(message) = error.as_deref() {
+            self.scripted_product_fault.record("street lamp view", message);
+        }
+        self.street_lamps.error = error;
+    }
     pub(super) fn update_street_lamps(&mut self, dt: f64) -> Result<()> {
         #[cfg(feature="rapier-physics")] let held_start_preview = self.held_start_preview();
         // Static base, dynamic tail and their shadows are one accepted kit.

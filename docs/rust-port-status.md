@@ -1,5 +1,27 @@
 # Rust engine port: remaining-stage ledger
 
+## Receiver observer and transient lamp-fault guard prepared — 9 December
+
+Main's guard slice preserves the first genuine street-lamp ownership/resource
+failure at both refresh and capture producer boundaries. Previously the next
+Status refresh could clear the cached view_error before a command reply. The
+existing fixed1024B first-fault witness now records Err immediately, without
+per-tick JSON; normal held/loading paths still return Ok. The product observer
+also explicitly rejects street_lamps.view_error. Independent read-only review,
+two existing witness tests and actual-snapshot ownership/resource negatives
+pass. Combined Native strict/runtime qualification remains pending.
+
+The observer consumes only the Native stream's explicit current receiver_only
+ticket roster for dependency-only picture admission. Exact tile/generation,
+CPU ownership, zero GPU bytes, bounded size and unique current tiles are checked.
+All producer rows/errors and readiness/resource gates remain; the new roster is
+included in the existing conservative work census. Nineteen CPU regressions
+cover actual cold holds, malformed ownership, promotion/replacement, producer
+failure and isolated synthetic picture admission. These are unit checks, never
+a native or warmed pass. Old receipts without the roster gain no exemption.
+Receipts: `.codex-attachments/r238-guard-review/`. Both changes will share the
+real dependency correction's next candidate; no guard-only production build.
+
 ## R237 cold load holds on six undemanded rail receivers — 9 December
 
 R237 immutable4d33cee1 with reviewed observer7b4d4f286 fails its second short

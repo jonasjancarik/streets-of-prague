@@ -386,7 +386,7 @@ export function throughputContentCensus(s){
   // These are current occupancy/ownership, not accumulated publish/cancel totals.
   work.streaming=select('streaming',['coarse_ready','collision_ready','fine_ready','cpu_bytes','gpu_bytes','external_gpu_bytes','wanted','pending_jobs','required_missing','failed']);
   work.io=select('physics.io',['cache_cpu_bytes_including_temporary','captured_jobs','captured_worker_reservation_bytes','direct_cook_worker_reservation_bytes','idle_cook_reservation_bytes','optional_source_worker_reservation_bytes','source_retirement_ready']);
-  work.admission=select('physics.io.cpu_admission',['metadata_reserved_bytes','coarse_pending','constructor_tickets','pending_tiles','required_actor_gpu_wait_bytes','required_render_gpu','required_sign_gpu_wait_bytes','source_support','tiles']);
+  work.admission=select('physics.io.cpu_admission',['metadata_reserved_bytes','coarse_pending','receiver_only','constructor_tickets','pending_tiles','required_actor_gpu_wait_bytes','required_render_gpu','required_sign_gpu_wait_bytes','source_support','tiles']);
   work.upgrade=select('physics.io.upgrade',['pending','preparing','render_fallbacks','required_credit_wait','wait']);
   work.scene=select('physics.scene',['chunks','detached','owned_bytes','props','shape_reservation_bytes','sleeping']);
   return{content_census_version:1,prepared_content_sha256:hash(JSON.stringify(canonical(content))),resource_envelope_sha256:hash(JSON.stringify(canonical(envelopes))),prepared_work_sha256:hash(JSON.stringify(canonical(work)))};
@@ -402,6 +402,18 @@ export function productLoadIdle(s){
   for(const row of admission.coarse_pending)assert.equal(typeof row.gpu_requested,'boolean','coarse requested-GPU flag absent');
   const ticketKey=ticket=>JSON.stringify([ticket?.tile,ticket?.generation]);
   const cpuOnly=new Set(admission.coarse_pending.filter(row=>!row.gpu_requested).map(row=>ticketKey(row.ticket)));
+  // Only the stream's accepted, current dependency-only tickets are durable
+  // CPU receivers. Ordinary CPU-only source homes retain their old semantics;
+  // no producer rows/errors or census content are removed by this marker.
+  const receiverOnly=Object.hasOwn(admission,'receiver_only')?admission.receiver_only:[];
+  assert(Array.isArray(receiverOnly)&&receiverOnly.length<=49,'receiver-only current ticket roster absent or unbounded');
+  const receiverKeys=new Set(),receiverTiles=new Set();
+  for(const row of receiverOnly){
+    const ticket=row?.ticket;
+    assert(Array.isArray(ticket?.tile)&&ticket.tile.length===2&&ticket.tile.every(Number.isSafeInteger)&&Number.isSafeInteger(ticket.generation)&&ticket.generation>0,'receiver-only ticket malformed');
+    assert(row.cpu_required===true&&row.gpu_requested===false&&row.gpu_reserved_bytes===0,'receiver-only ticket has non-CPU ownership');
+    const key=ticketKey(ticket),tile=JSON.stringify(ticket.tile);assert(!receiverKeys.has(key)&&!receiverTiles.has(tile),'duplicate receiver-only current tile/ticket');receiverKeys.add(key);receiverTiles.add(tile);cpuOnly.add(key);
+  }
   for(const [path,picture] of [['mapped_water.cpu.tiles','uploaded'],['static_tram.layers','picture_ready'],['static_tram.projection.rails.tiles','uploaded'],['static_tram.projection.trambed.tiles','uploaded']]){
     const rows=at(path);assert(Array.isArray(rows),'full-product packet roster absent: '+path);
     if(rows.some(row=>!cpuOnly.has(ticketKey(row.ticket))&&(row.ready!==true||row[picture]!==true)))return false;
@@ -421,6 +433,7 @@ export function validateProductPackets(s){
   for(const [name,rows] of [['mapped water',water],['static tram',tram]])for(const row of rows)assert(!row.error,`${name} tile failure: ${JSON.stringify({ticket:row.ticket,error:row.error})}`);
   assert.equal(rails.length,0,`static tram rail projection failures: ${JSON.stringify(rails)}`);
   assert.equal(bed.length,0,`static tram bed projection failures: ${JSON.stringify(bed)}`);
+  assert(!s.street_lamps?.view_error,`street lamp view failure: ${JSON.stringify(s.street_lamps?.view_error)}`);
   // This runs only at full product checkpoints, outside inner tick loops.
   // Preserve visibility of current producer faults beyond the named families;
   // historical last_* diagnostics retain their separate meaning.

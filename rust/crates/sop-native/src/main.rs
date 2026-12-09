@@ -6415,7 +6415,7 @@ impl App {
         let life_size=self.render_life_size();
         self.update_bins()?;
         self.update_signal_heads()?;
-        self.street_lamps.error=self.update_street_lamps(0.).err().map(|e|format!("{e:#}"));
+        self.refresh_street_lamps(0.);
         self.update_metro_markers()?;
         self.update_standing_trees(self.standing_tree_cut()?)?;
         let dimensions = self
@@ -8717,7 +8717,7 @@ impl App {
         if let Err(error)=self.refresh_fire_view(){self.fire.gpu_error=Some(format!("{error:#}"));}
         match self.refresh_refuse_view(){Ok(true)=>(),Ok(false)=>return,Err(error)=>{self.refuse.gpu_error=Some(format!("{error:#}"));return;}}
         if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source cutaway proof held");}
-        self.street_lamps.error=self.update_street_lamps(camera_dt).err().map(|e|format!("{e:#}"));
+        self.refresh_street_lamps(camera_dt);
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
         if let (Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){
             let result=stream.shelter_effects.refresh(self.scene_epoch,camera,gpu.config.width as f32/gpu.config.height as f32,&mut gpu.renderer);
