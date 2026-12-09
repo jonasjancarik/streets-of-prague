@@ -33,6 +33,18 @@ pub enum WorkerBudget {
 pub const GENERATED_MIN_BYTES:usize=INPUT_BYTES+crate::surveyed_stairs::SOURCE_PREPARATION_BYTES
     +64*1024*1024+crate::physics_source::TILE_CAPTURE_BYTES;
 const _:()=assert!(GENERATED_MIN_BYTES==176*1024*1024);
+/// Preflight decoding finishes before stairs, Collector growth and render
+/// publication. Only genuine plain, unrefined input can use the existing
+/// actual-phase early category; facade errors keep the historical guard.
+fn r1_preflight_bytes(budget:WorkerBudget,plain_input:bool)->Result<usize>{
+    match budget {
+        WorkerBudget::GeneratedWithin{bytes}=>{
+            WorkerBudget::generated_within(bytes)?;
+            Ok(if plain_input{GENERATED_MIN_BYTES}else{CAPTURE_BYTES})
+        }
+        _=>Ok(CAPTURE_BYTES),
+    }
+}
 impl WorkerBudget {
     pub fn generated_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::Generated.bytes()).contains(&bytes),"bounded Generated worker allowance");Ok(Self::GeneratedWithin{bytes})}
     pub fn source_ground_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::SourceGround.bytes()).contains(&bytes),"bounded SourceGround worker allowance");Ok(Self::SourceGroundWithin{bytes})}
@@ -257,7 +269,10 @@ impl TileBytes {
             .map_or(0, Vec::capacity)
             + self.facade_index.as_ref().map_or(0, Vec::capacity);
         ensure!(
-            CAPTURE_BYTES + self.facade_staging_bytes <= self.worker_budget.bytes(),
+            phase_sum([r1_preflight_bytes(self.worker_budget,
+                self.facades.as_ref().is_ok_and(Option::is_none)
+                    &&self.facade_index.is_none()&&self.ground_spacing.is_none())?,
+                self.facade_staging_bytes])? <= self.worker_budget.bytes(),
             "R1 live facade staging exceeds capture phase budget"
         );
         ensure!(

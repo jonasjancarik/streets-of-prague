@@ -1,5 +1,12 @@
 # Rust engine port: remaining-stage ledger
 
+## Solo playable-build recovery — 9 December
+
+2026-12-09T16:05:18+01:00 — Solo owner active; feature freeze. R1 wrapper now validates the bounded range before decoding and uses176MiB early category only for genuine no-facade, unrefined GeneratedWithin input; facade Err/full/cached/refined keep336MiB. Actual later phase, output, cook, publication and same-permit ownership checks unchanged. Existing52_59 exact public-wrapper pair is prepared; compilation/runtime not yet qualified. Ordinary play/save/fresh reload remains blocked by startup pending verification. Wider port remains unfinished.
+
+Controlled handoff verified against HEAD2cf0f920, protected user3 and immutableaf2a4d92. Historical stopped-owner sections below remain evidence; no former worker is active.
+
+
 ## STOPPED for controlled SOLO replacement — 9 December
 
 The user explicitly stopped this main and every worker. Features are frozen.
