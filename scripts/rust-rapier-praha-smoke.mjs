@@ -372,7 +372,7 @@ export function validateProductFootReply(reply,command){
   assert(Number.isFinite(record.wall_ms)&&record.wall_ms>=0,'Foot observation timing absent');
   return reply;
 }
-function selfTestProductFootGuard(){
+export function selfTestProductFootGuard(){
   const initial={physics:{epoch:1},progress:{money:10000,health:100},game:{collisions:0,driving:false,paused:false,boarding:{play:null},walker:{flight:null}},detailed_avatar:{body:'male-adult-04'}};
   const guard=productFootGuard(initial),command=productFootCommand({op:'step',dt:1/60,count:120,input:{}},guard);
   const receipt={scope:PRODUCT_FOOT_SCOPE,expected:{...guard.expected},attempts:12,before_attempt_checks:12,after_tick_checks:12,completed:12,after_refresh_checks:12,final_status_checked:true,first_sequence:121,last_sequence:133,passed:true,failure:null,wall_ms:0.25};
@@ -550,6 +550,7 @@ export async function main(argv,scenario=null){
   const throughputCharacter=throughputMode?'male-adult-04':null;
   const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
   const productFeatureCheck=argv.includes('--product-feature-check');assert(!productFeatureCheck||productStartCheck&&!throughputMode,'product feature check requires ordinary complete Start/Continue/New, no throughput');
+  const productToursCheck=argv.includes('--product-tours-check');assert(!productToursCheck||productFeatureCheck,'natural Tours tail requires the complete product feature check');
   const briefProductStep=argv.includes('--brief-product-step');assert(!briefProductStep||productStartCheck&&throughputMode==='single','product Step projection requires the complete single-tick throughput workload');
   const productStepReplies={requested:0,projected:0,waiting:0,full:0};let lastProductStep=null;
   const throughputVisuals=argv.includes('--product-throughput-visuals');assert(!throughputVisuals||throughputMode,'post-workload visual checkpoints require short throughput mode');
@@ -571,7 +572,7 @@ export async function main(argv,scenario=null){
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--product-start-check'||a==='--product-feature-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--product-throughput-recovery'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms|product-continue-character)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--product-start-check'||a==='--product-feature-check'||a==='--product-tours-check'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--product-throughput-recovery'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms|product-continue-character)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);assert(!option('product-throughput-baseline')||throughputMode,'comparison input requires short throughput mode');
   const continueCharacter=option('product-continue-character')??null;assert(continueCharacter===null||productFeatureCheck&&continueCharacter==='female-adult-08','optional product Continue character uses the existing female-adult-08 UI picker');
   const initialTime=option('product-throughput-start-ms');assert(!initialTime||throughputMode&&/^\d+$/.test(initialTime)&&Number.isSafeInteger(Number(initialTime)),'recorded initial instant requires short throughput mode');
@@ -608,6 +609,7 @@ export async function main(argv,scenario=null){
   if(groundSpacingCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/streaming/ground_spacing.rs','rust/crates/sop-native/src/streaming/r1_upgrade/enabled.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-world/src/bounded/physics/ground_render.rs','src/graphics.ts','src/tileWorker.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(lookCheck||productFeatureCheck)for(const p of ['scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-native/src/native_vehicle_lights.rs','rust/crates/sop-native/src/native_car_shade.rs','rust/crates/sop-core/src/presentation.rs','rust/crates/sop-render/src/source_wear.rs','rust/crates/sop-render/src/source_wear.wgsl','rust/crates/sop-render/src/car_shade.rs','rust/crates/sop-render/src/car_shade.wgsl','rust/crates/sop-render/src/standing_trees/fine_leaves.wgsl','src/graphics.ts','src/car.ts','src/webgpu/wear.ts','src/webgpu/trees.ts'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(productFeatureCheck)for(const p of ['scripts/rust-gamepad-check.mjs','scripts/rust-start-screen-check.mjs','rust/crates/sop-native/src/native_saved_games.rs','rust/crates/sop-native/src/native_gamepad.rs','rust/crates/sop-app/src/gamepad.rs','rust/crates/sop-render/src/stop_signs/shader.rs','rust/shaders/stop_signs.wgsl'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
+  if(productToursCheck)for(const p of ['rust/crates/sop-native/src/native_live_new_game.rs','rust/crates/sop-native/src/native_live_new_game_main.rs','rust/crates/sop-native/src/native_character.rs','rust/crates/sop-native/src/native_crowd/tours.rs','rust/crates/sop-native/src/native_crowd/tours_snapshot.rs','rust/crates/sop-native/src/native_umbrellas.rs','rust/crates/sop-native/src/native_umbrella_picture.rs','rust/crates/sop-world/src/models/umbrellas.rs','rust/crates/sop-core/src/crowd/tours/mod.rs','rust/crates/sop-core/src/crowd/tours/grouping.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(manualQualityCheck)for(const p of ['src/graphics.ts','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs','rust/crates/sop-native/src/native_graphics_settings/automatic.rs','rust/crates/sop-native/src/native_car_probe.rs','rust/crates/sop-native/src/streaming/probe_interest.rs'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(helpCheck)for(const p of ['scripts/rust-controls-help-check.mjs','rust/crates/sop-native/src/native_controls_help.rs','rust/crates/sop-native/src/native_game_hud.rs','rust/crates/sop-app/src/mvp.rs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   const trace=[],runs=[],walkDirections=[],preparingCaptures=[],nativeErrors=[],sceneHomes=new Map();let active,last,error,result,passed=false,savedRaw,deadline,transportTiming;
@@ -890,13 +892,71 @@ export async function main(argv,scenario=null){
       json(join(out,'product-features.json'),receipt);if(cleanupError&&!receipt.error)throw cleanupError;
     }
   }
+  async function productTours(initial){
+    const receipt={complete:false,scope:'Natural first Tours formation/current identity and umbrella bank ONLY; full movement/route and close visual qualification remain required',visual_qualified:false,movement_qualified:false,observations:[]};
+    const file=join(out,'product-tours.json');json(file,receipt);
+    assert.equal(activeProductFootGuard,null);activeProductFootGuard=productFootGuard(initial);activeProductFootSequence=initial.physics.scene.steps;
+    const baseline=activeProductFootGuard.expected,elapsed=initial.game.elapsed,sequence=initial.physics.scene.steps;
+    const idKey=id=>{assert(Number.isSafeInteger(id?.slot)&&id.slot>=0&&Number.isSafeInteger(id?.generation)&&id.generation>0,'actual full City actor ID absent');return JSON.stringify([id.slot,id.generation]);};
+    function guard(reply){
+      valid(reply);const s=reply.brief_wait?reply.validation:reply;assert.equal(s.physics.epoch,baseline.epoch);
+      if(reply.brief_wait)return reply;
+      validateProductLoading(s);
+      assert(!s.game.paused&&!s.game.driving&&!s.game.boarding.play&&!s.game.walker.flight);
+      for(const field of ['money','health'])assert.equal(s.progress[field],baseline[field]);assert.equal(s.game.collisions,baseline.collisions);assert.equal(s.detailed_avatar.body,baseline.body);
+      const t=s.crowd?.state?.tours;assert(t&&Number.isSafeInteger(t.started)&&t.started>=0&&Array.isArray(t.groups)&&t.groups.length===23,'actual Source Tours family unavailable');
+      receipt.observations.push({sequence:s.physics.scene.steps,elapsed:s.game.elapsed,clock:t.clock,started:t.started,pending:t.pending,ended:t.ended});return reply;
+    }
+    let s=initial;
+    try{
+      guard(s);assert.equal(s.crowd.state.tours.started,0,'fresh first tick already lost the first formation boundary');assert(elapsed<.05);
+      json(join(out,'product-tours-initial.json'),s);
+      // Batch only before the actual Source2s spawn boundary, then observe
+      // every real tick and stop at the first start, including a failed/end
+      // in that same tick; never select a later convenient surviving group.
+      const beforeSpawn=Math.max(0,Math.floor((1.9-s.game.elapsed)*60));
+      if(beforeSpawn)s=await step({},beforeSpawn,{onReply:guard});
+      while(s.crowd.state.tours.started===0&&s.game.elapsed<10)s=await step({},1,{onReply:guard});
+      s=guard(productFamilies(await ready('product-tours-first-group')));
+      const tours=s.crowd.state.tours;json(join(out,'product-tours-first-group.json'),s);
+      assert(tours.started>0,'no natural Tours start in the bounded unchanged Day New setup');
+      const groups=tours.groups.filter(Boolean);assert(groups.length>0,'the first natural group ended before its first observable sample');
+      const poses=s.crowd.state.poses,owners=new Set();
+      receipt.groups=groups.map(group=>{
+        const key=idKey(group.guide);assert(!owners.has(key));owners.add(key);
+        assert(Number.isSafeInteger(group.serial)&&group.serial>=0&&Number.isSafeInteger(group.umbrella)&&group.umbrella>=0);
+        assert(Array.isArray(group.members)&&group.members.length===16);const members=group.members.filter(Boolean).map(idKey);assert.equal(new Set(members).size,members.length);assert(!members.includes(key));
+        const pose=poses.find(p=>idKey(p.id)===key);assert(pose,'first guide has no current full-ID Crowd pose');assert(['walk','rejoin','hold'].includes(pose.state));
+        return {...group,pose,person_serial_directly_exposed:false,kept_directly_exposed:false};
+      });
+      const bank=s.weather_fx.umbrellas,gpu=s.weather_fx.umbrella_gpu;
+      assert(bank&&bank.current_owner&&bank.epoch===s.physics.epoch&&!bank.error&&bank.count<=bank.capacity);
+      assert(gpu?.ready&&gpu.current_owner&&gpu.epoch===bank.epoch&&gpu.count===bank.count&&gpu.capacity>=bank.capacity);
+      const rows=[...(bank.sample??[]),...(bank.closest?[bank.closest]:[])];
+      receipt.umbrella_rows=receipt.groups.map(group=>{const row=rows.find(row=>idKey(row.id)===idKey(group.guide));if(row)assert.equal(row.serial,group.umbrella,'current guide canopy has the wrong bright Source serial');return{guide:group.guide,row:row??null,exposed:!!row};});
+      receipt.umbrella_bank={count:bank.count,capacity:bank.capacity,epoch:bank.epoch,rows_hash:bank.rows_hash,gpu};
+      receipt.umbrella_guide_qualified=receipt.umbrella_rows.some(row=>row.exposed);
+      receipt.umbrella_observation_scope=receipt.umbrella_guide_qualified?'same-ID current canopy row/bright serial and retained bank':'current bank only; bounded status/shelter may omit guide row, positive guide canopy remains unqualified';
+      receipt.epoch=s.physics.epoch;receipt.completed_ticks=s.physics.scene.steps-sequence;receipt.simulation_seconds=s.game.elapsed-elapsed;receipt.source=tours;
+      const held={game:s.game,progress:s.progress,epoch:s.physics.epoch,sequence:s.physics.scene.steps,tours};receipt.captures=[];
+      for(const view of ['overhead','eye']){
+        await call({op:'view',view});s=guard(productFamilies(await ready('product-tours-'+view)));
+        const label='product-tours-'+view,status=await call({op:'capture',path:join(out,label+'.png')}),draw=readCaptureStatus(join(out,label+'.json'));
+        validateCaptureSamples(draw);assert.deepEqual(draw.game,status.game);guard(status);assert(read(join(out,label+'.png'),8*1024*1024).length>1000);
+        assert.equal(status.physics.epoch,held.epoch);assert.equal(status.physics.scene.steps,held.sequence);assert.equal(status.game.elapsed,held.game.elapsed);assert.deepEqual(status.progress,held.progress);assert.deepEqual(status.crowd.state.tours,held.tours);
+        receipt.captures.push({view,image:label+'.png',status:label+'.json',close_guide_pixels_qualified:false});
+      }
+      receipt.complete=true;return receipt;
+    }catch(error){receipt.error=error.stack;throw error;}
+    finally{activeProductFootGuard=null;activeProductFootSequence=null;json(file,receipt);}
+  }
   const helpPictures=[];
   try{await lease.take();deadline=Date.now()+scenarioAllowance;
     if(productStartCheck){
-      const completed=[];let throughput,features;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,continueCharacter,
+      const completed=[];let throughput,features,tours;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,continueCharacter,liveNew:productToursCheck,
         validateLive:async label=>{const state=productFamilies(await ready('full-product-'+label));verifyGraphicsInput(state,fixedGraphics);return state;},
-        afterLive:async label=>{await step({},1);const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock};completed.push(row);if(throughputMode)throughput=await shortProductThroughput(next);if(productFeatureCheck&&label==='first-started')features=await productFeatures();return row;}});
-      result={seed_resume_used:false,scope:throughputMode?'Short ordinary first Start warm/neutral/authored-run throughput ONLY; no Continue/New/fullstartup/FPS acceptance':'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed,...(throughputMode?{throughput}: {}),...(productFeatureCheck?{features}: {})};passed=true;
+        afterLive:async label=>{await step({},1);const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock};completed.push(row);if(throughputMode)throughput=await shortProductThroughput(next);if(productFeatureCheck&&label==='first-started')features=await productFeatures();if(productToursCheck&&label==='live-new-day')tours=await productTours(next);return row;}});
+      result={seed_resume_used:false,scope:throughputMode?'Short ordinary first Start warm/neutral/authored-run throughput ONLY; no Continue/New/fullstartup/FPS acceptance':'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed,...(throughputMode?{throughput}: {}),...(productFeatureCheck?{features}: {}),...(productToursCheck?{tours}: {})};passed=true;
     }else{
     let s=await start(seedSlot);verifyGraphicsInput(s,fixedGraphics);if(graphicsInputProof)graphicsInputProof.observed_choice=s.settings.graphics.stored.choice;if(newStart){checkStartupInputs(startupPlan,data);linkedConstructor=validateNewFoot(s,startupPlan);}else{assert.equal(s.progress.clock,seed.clock);assert.equal(s.game.driving,!!scenario?.ownedSeed);const actual=scenario?.ownedSeed?s.game.car:s.game.walker;assert(Math.hypot(actual.x-initial[0],actual.y-initial[1])<.003);}await shot('r1-cold-third','third');await shot('r1-cold-top','overhead');
     if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'foot',{languages:true}));

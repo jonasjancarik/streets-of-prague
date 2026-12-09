@@ -15,7 +15,8 @@
 // unpublished start moves there, and the game begins at that spot's kerb.
 import assert from 'node:assert/strict';
 import {pointer} from './rust-ui-pointer-check.mjs';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, readFileSync, readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 
 const autoPath = profile => join(profile, `kv-${Buffer.from('save:auto').toString('hex')}.json`);
@@ -93,9 +94,10 @@ export function selfTestStartPlaces(){
  for(const edit of [q=>q.start_screen.place.held=[10,20],q=>q.start_screen.place.link=[3,4],q=>q.start_screen.screen.items[0].value='Random street',q=>q.start_screen.place.place='random']){const bad=structuredClone(linked);edit(bad);assert.throws(()=>initialStartPlace(bad,[1,2]));}
  assert.throws(()=>initialStartPlace(linked));linked.pause_menu.state.language='cs';linked.start_screen.screen.items[0].value='Místo z odkazu';assert.equal(initialStartPlace(linked,[1,2]).kind,'link');
 }
-export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false, continueCharacter = null}) {
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false, continueCharacter = null, liveNew = false}) {
   assert(!firstStartOnly||freshFirst&&typeof afterLive==='function','short throughput requires the real first Start');
   assert(continueCharacter===null||freshFirst&&!firstStartOnly&&continueCharacter==='female-adult-08','Continue character must use the ordinary existing picker');
+  assert(!liveNew||freshFirst&&!firstStartOnly&&linkedPoint&&typeof afterLive==='function','live New requires the complete linked product lifecycle');
   const receipt = {pointer_input:pointerInput};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
@@ -490,6 +492,59 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   receipt.new_game = {seconds, weather: s.progress.weather.kind, view: s.game.view,
     capture_samples: (await shot('start-screen-new-game-overhead')).capture_samples ?? null};
   if(afterLive)receipt.new_game.actual_step=await afterLive('new-game',s);
+  if(liveNew){
+    // The original three scenes and Night receipt above remain untouched.
+    // Source Settings New removes ONLYauto, then the actual live App opens
+    // its fresh held start; repeat the same ordinary map gesture, not a pose.
+    const manualPrefix='kv-'+Buffer.from('save:hand:').toString('hex');
+    const manuals=()=>Object.fromEntries(readdirSync(profile).filter(n=>n.startsWith(manualPrefix)).sort().map(n=>{
+      const bytes=readFileSync(join(profile,n));assert(bytes.length<=16*1024*1024);return[n,createHash('sha256').update(bytes).digest('hex')];}));
+    const manualBefore=manuals();s=await call({op:'status'});
+    const before={epoch:s.pause_menu.scene_epoch,game:s.game,progress:s.progress},auto=stored(autoPath(profile));
+    assert(auto!==null,'the original Continue auto must exist before live New');
+    s=await call({op:'pause_menu',action:'toggle'});assert(s.pause_menu.state.open&&s.game.paused);
+    for(let i=0;i<8&&s.pause_menu.state.selected!==7;i++)s=await call({op:'pause_menu',action:'down'});
+    assert.equal(s.pause_menu.state.selected,7);
+    const heldGame=structuredClone(s.game);
+    s=await call({op:'pause_menu',action:'activate'});
+    assert.equal(s.pause_menu.state.notice,'ConfirmNew');assert(!s.pause_menu.loading&&!s.start_screen.open);
+    assert.deepEqual(s.game,heldGame);assert.deepEqual(s.progress,before.progress);assert.equal(s.pause_menu.scene_epoch,before.epoch);
+    assert.equal(stored(autoPath(profile)),auto,'first press removed auto');assert.deepEqual(manuals(),manualBefore);
+    const confirmation={notice:s.pause_menu.state.notice,selected:s.pause_menu.state.selected};
+    s=await call({op:'pause_menu',action:'activate'});
+    const until=Date.now()+90000;
+    while(!s.start_screen.open){
+      assert(s.pause_menu.loading,'confirmed live New failed before start screen: '+JSON.stringify(s.pause_menu));
+      assert.deepEqual(s.game,heldGame);assert.deepEqual(s.progress,before.progress);assert.equal(s.pause_menu.scene_epoch,before.epoch);
+      assert(Date.now()<until,'live New worker timeout');await sleep(50);s=await call({op:'status'});
+    }
+    s=await held('live-new-held');assert.equal(s.start_screen.saved,'none');assert(!s.start_screen.resuming);
+    assert.equal(s.pause_menu.scene_epoch,before.epoch+1);assert(!s.game.driving&&!s.game.boarding.play);
+    assert.equal(s.physics.scene,null,'fresh held start retained the old Rapier Scene');assert.equal(s.player_vehicle.id,null);
+    assert.equal(stored(autoPath(profile)),null,'confirmed New did not clear auto');assert.deepEqual(manuals(),manualBefore);
+    const freshPlace=initialStartPlace(s,linkedPoint);
+    s=await select(s,'place');if(focusWindow)s=await startScreenFocus(s,{call,focusWindow});
+    await act('activate');s=await map('open','live-new-map');
+    for(let i=0;i<3;i++)s=await call({op:'map',action:'zoom_in'});
+    for(let i=0;i<3;i++)s=await act('up');
+    const named=Date.now()+45000;
+    while(!s.start_screen.place.map_view?.selected||s.start_screen.place.map_view.pending){
+      assert.notEqual(s.start_screen.place.map_view?.note,'outside');assert(Date.now()<named,'live New repeated map name timeout');await sleep(50);s=await call({op:'status'});
+    }
+    assert.deepEqual(s.start_screen.place.map_view.selected.point,picked.point,'repeated ordinary map gesture changed the existing product point');
+    await act('activate');s=await map('closed','live-new-map-start-here');
+    s=await select(s,'time');s=await act('right');s=await act('right');
+    assert.equal(s.start_screen.screen.items.find(i=>i.item==='time').value,lang==='cs'?'Poledne':'Midday');
+    s=await select(s,'go');await act('activate');s=await live('live-new-day');
+    assert.equal(s.pause_menu.scene_epoch,before.epoch+1);assert.equal(s.physics.epoch,before.epoch+1);
+    assert(!s.game.driving&&!s.game.paused&&!s.game.boarding.play&&!s.player_vehicle.controlled);
+    assert(near(s.start_screen.place.held,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6));
+    assert(Math.abs(((s.progress.clock%86400)+86400)%86400-46800)<5,'Source Midday begins at13:00');
+    assert.equal(stored(autoPath(profile)),null,'unplayed fresh scene rewrote auto');assert.deepEqual(manuals(),manualBefore);
+    receipt.live_new={confirmation,previous_epoch:before.epoch,epoch:s.physics.epoch,auto_cleared:true,manual_sha256:manualBefore,launch_place:freshPlace,spot_point:picked.point,dressed:dressed(s,'live New'),capture_samples:(await shot('start-screen-live-new-day')).capture_samples??null};
+    receipt.live_new.actual_step=await afterLive('live-new-day',s);
+    assert.deepEqual(manuals(),manualBefore,'the bounded Tours tail changed manuals');
+  }
   await stop();
   return receipt;
 }
