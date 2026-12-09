@@ -858,9 +858,13 @@ impl Streaming {
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
         let mut budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
+        let base_budget=budget;
+        let within_eligible=capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,None)?;
         let mut permit=self.take_r1_worker();
-        let mut retirement_cpu=None;
-        if capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,None)? {
+        // Every replacement pays its later ACK record before reserving a new
+        // worker. Otherwise a bounded fresh worker can consume that last byte.
+        let mut retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
+        if within_eligible {
             if let Some(actual)=permit.as_ref().and_then(|p|worker_pool::required_worker_budget(budget,p.bytes())){budget=actual;}
             else if permit.is_none()
                 &&let Some((fresh,actual))=worker_pool::reserve_available_worker(&self.cache,budget,&mut permit){
@@ -870,24 +874,27 @@ impl Streaming {
                 // Publication still quotes every remaining cook and next loan.
                 permit=Some(fresh);budget=actual;
             }
-            if let Some(worker)=permit.as_mut(){
-                retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
-                if retirement_cpu.is_none()
-                    &&let Some(bytes)=worker.bytes().checked_sub(RETIRE_CPU)
-                    &&let Some(actual)=worker_pool::required_worker_budget(self.r1_worker_budget(),bytes){
-                    // This record escapes until the real Queue ACK. Transfer
-                    // its invoice BEFORE dispatch from the same exclusive paid
-                    // worker; no refund/re-reserve or future GPU loan is used.
-                    let mut record=self.cache.reserve_temporary_cpu(0).context("current replacement retirement ledger")?;
-                    worker.move_bytes_to(&mut record,RETIRE_CPU)?;
-                    retirement_cpu=Some(record);budget=actual;
-                }
-                if retirement_cpu.is_none(){
-                    self.worker_pool.give_back(permit.take().unwrap());
-                    self.upgrades.wait=Some("required replacement retirement CPU credit");
-                    return Ok(());
-                }
-            }
+        }
+        if retirement_cpu.is_none()
+            &&let Some(worker)=permit.as_mut()
+            &&let Some(bytes)=worker.bytes().checked_sub(RETIRE_CPU)
+            &&(within_eligible||bytes>=base_budget.bytes())
+            &&let Some(actual)=worker_pool::required_worker_budget(base_budget,bytes){
+            // This record escapes until the real Queue ACK. Transfer its
+            // invoice from the same exclusive paid worker. Refined/cached/
+            // coupled recipes must still retain their entire original floor.
+            let mut record=self.cache.reserve_temporary_cpu(0).context("current replacement retirement ledger")?;
+            worker.move_bytes_to(&mut record,RETIRE_CPU)?;
+            retirement_cpu=Some(record);budget=actual;
+        }
+        if retirement_cpu.is_none()&&continuation.is_none()
+            &&self.make_r1_replacement_room(physics,renderer,eye,old,RETIRE_CPU)?{
+            retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
+        }
+        if retirement_cpu.is_none(){
+            if let Some(worker)=permit.take(){self.worker_pool.give_back(worker);}
+            self.upgrades.wait=Some("required replacement retirement CPU credit");
+            return Ok(());
         }
         // take() succeeds only for the actual un-lent credit. Release a
         // different recipe before reserving this one; never relabel/add loans.
