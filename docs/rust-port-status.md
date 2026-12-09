@@ -1,5 +1,28 @@
 # Rust engine port: remaining-stage ledger
 
+## R237 reaches one fixed tick; cold observer corrected — 9 December
+
+R237 source40d63435f passes Native strict52.218s and optimized production320.022s;
+immutable binary4d33cee1 is preserved. The unchanged full-product sample reaches
+its first genuine1/60s tick and then fails the observer during Status-only cold
+settling, before warm120. Receipt1796785111948-30396 remains failed. The actual
+upload transition changes physics/R2/ground readiness true→false→true while
+elapsed, progress clock and Scene.steps remain identical; no current producer or
+physics fault is reported. Preparation/uploads are still pending, so no whole
+packet/upload, warmed baseline, throughput or FPS acceptance follows.
+
+The observer previously demanded R2 readiness on every cold observation. It now
+keeps all fault/family/ownership/resource/unsupported-trunk/counter validation
+while treating unready loading as a hold. Actual ready admission is unchanged:
+productLoadIdle still requires full R2/source/ground readiness, all specified
+packets/lanes/rosters idle and stable content across a later redraw. Every measured
+checkpoint retains ready:true; Status-only waiting cannot advance elapsed/clock/
+Scene.steps and uses the original readiness deadline without reset or increase.
+Fourteen CPU regressions against the real snapshots and existing observer contract
+checks pass; independent read-only review approves the precise separation.
+No native code/build is needed. Main will reuse4d33cee1 with a new attempt number;
+all failed receipts remain preserved. A valid warmed A/B is still required.
+
 ## Full-constructor compaction repair integrated; R237 next — 9 December
 
 Reviewed5f6660a79/084479f14 are integrated a8019546d/bb6cf9e42. Production change

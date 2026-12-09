@@ -432,11 +432,14 @@ export function validateProductPackets(s){
   }}
   return s;
 }
-function productFamilies(s){
+function productFamilies(s,{ready=true}={}){
   validateProductPackets(s);
   for(const name of ['trams','buses','funicular','ferry','boat','medical','fire','refuse','player_air']){const row=s[name];assert.equal(row?.requested,true,'full product family not requested: '+name);assert(!row.error&&!row.gpu_error,'full product family fault: '+name+' '+JSON.stringify({error:row.error,gpu_error:row.gpu_error}));}
-  checkLocalR2(s,{ready:true});sceneBudget(s.physics);const c=s.streaming,a=s.physics.io.cpu_admission;sourceGpuProfile(a);assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual full product Cache credit exceeded');assert(c.wanted<=49&&c.pending_jobs<=2&&c.required_missing===0,'full product required Cache closure');return s;
+  checkLocalR2(s,{ready});assert(!s.physics.r2_unsupported_trunk,'full product unsupported R2 trunk');sceneBudget(s.physics);const c=s.streaming,a=s.physics.io.cpu_admission;sourceGpuProfile(a);assert(c.cpu_bytes<=a.limit_bytes&&c.gpu_bytes<=a.gpu_limit_bytes&&c.gpu_bytes+c.external_gpu_bytes<=a.source_gpu_profile_bytes,'actual full product Cache credit exceeded');assert(c.wanted<=49&&c.pending_jobs<=2&&Number.isSafeInteger(c.required_missing)&&c.required_missing>=0&&(!ready||c.required_missing===0),'full product required Cache closure');return s;
 }
+// Cold Status observations still validate every fault, family and resource
+// invariant. Readiness is an admission condition, never a successful tick.
+export function validateProductLoading(s){return productFamilies(s,{ready:false});}
 export async function main(argv,scenario=null){
   assert(scenario===null||scenario.profile==='r2'&&typeof scenario.check==='function'&&typeof scenario.observe==='function','invalid owned observer extension');
   assert(!scenario?.initialFoot||scenario.profile==='r2'&&!scenario.ownedSeed,'initial Foot scenario must retain the authentic on-foot seed');
@@ -648,7 +651,7 @@ export async function main(argv,scenario=null){
     async function settleLoad(start,label){
       const row=(receipt.load_settle??={})[label]={status_requests:0,sleep_requested_ms:0,sleep_wall_ms:0,completed_steps:0,settled:false},began=performance.now(),until=Math.min(latestReadyUntil,deadline);
       const before={elapsed:start.game.elapsed,clock:start.progress.clock,steps:start.physics.scene.steps};let current=start,stable=null;
-      try{while(Date.now()<until){bound();guard(current);productFamilies(current);assert.deepEqual({elapsed:current.game.elapsed,clock:current.progress.clock,steps:current.physics.scene.steps},before,'Status-only load settling advanced real simulation');
+      try{while(Date.now()<until){bound();guard(current);validateProductLoading(current);assert.deepEqual({elapsed:current.game.elapsed,clock:current.progress.clock,steps:current.physics.scene.steps},before,'Status-only load settling advanced real simulation');
           if(productLoadIdle(current)){const census=throughputContentCensus(current),key=JSON.stringify(census);if(stable?.key===key&&current.frames>stable.frame){row.settled=true;row.census=census;return current;}if(stable?.key!==key)stable={key,frame:current.frames};}else stable=null;
           const sleepAt=performance.now();await sleep(30);row.sleep_requested_ms+=30;row.sleep_wall_ms+=performance.now()-sleepAt;row.status_requests++;current=await call({op:'status'});
         }throw Error('settled full workload unavailable within existing readiness deadline');
