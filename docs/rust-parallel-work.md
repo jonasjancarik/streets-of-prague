@@ -1,5 +1,27 @@
 # Rust parallel implementation
 
+## Current owners after healthy R239 pair — 9 December
+
+Both same-binary short full-world runs pass418ticks and final producer checks.
+Exact initial census/populations/controls agree; later real R1 tickets/budget and
+car-shade sequence drift, so comparison correctly refuses a ratio. Brief neutral
+120ticks/2simsec takes7.366s/157Step commands:2.663s work,1.174s inner Status,
+1.747s outer validation; actual Rapier0.042s. No real-time/FPS/full-port claim.
+
+- Main owns contracts, integration and serialized device queue; no game/build now.
+- Tram recovery resumes design only in existing rust-static-tram-r234 tree,
+  codex/rust-native-step-dto-r238, physics target. Audit every-inner-tick Foot
+  baseline, ownership/resource/failure observation before existing batch adoption.
+- Refresh review resumes bounded read-only causal R1 churn/duplicate-work audit
+  in rust-browser-scheduled-bus, codex/rust-native-cold-tram-snapshot-r238,
+  gameplay target. Genuine generations/bytes stay hashed; no retry-selection.
+- Water recovery resumes design only for Source-lifetime empty inventory and
+  near-selection parity in rust-water-credit, codex/rust-native-modeled-wall-r238,
+  presentation target. Preserve caps, coarse shells, source proofs and failures.
+
+No worker owns a compiler/game/GPU. Earlier owner records are historical. Reuse
+focused accepted evidence; native completion leads all deferred browser scope.
+
 ## Current native integration, shared R239 — 9 December
 
 All three measured-repair owners returned clean tested commits. Source-empty

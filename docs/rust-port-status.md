@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## Short full-world workload passes; remaining cost measured — 9 December
+
+R239 source40bcfab19 passes combined Native strict54.267s and optimized build
+319.252s; frozen763c26e7 is89,376,256B. Actual native/core/world/app/physics/Rapier
+metadata confirms opt3/debug0. Full-single1796792665332-15008 and opted-in brief
+single1796792848368-4288 BOTH pass all418 real warm/neutral/authored-walk ticks and
+final producer checks on that same binary. This accepts the bounded repaired
+ordinary Start workload, not Continue/New, full native, rendering FPS or audio.
+
+Neutral120ticks/2simsec takes9.325151s full (175Step commands,175,344,712B) and
+7.366485s brief (157Step commands,5,953,948B;120positive DTOs,36waits,1full).
+These are descriptive samples, NOT a matched speedup: initial exact census and
+all population/control/clock/step checks agree, but later real R1 generations,
+GraphBudget bytes and car-shade sequence differ. Strict comparison refuses
+warm/phases/end and leaves ratio null. No genuine field is normalized or removed.
+Passive measured-start differences: navigation budget132,958,727 versus132,959,639B
+and five current-ticket generations; evidence r239-census-drift.json.
+
+Brief neutral measured work2,662.643ms includes tick1,779.856ms, refresh874.727ms
+and audio0.347ms. Inner Status1,174.204ms includes impure refresh(0)1,133.049ms;
+outer validation/enrichment1,747.325ms. Actual Rapier120solves42.407ms. Thirty-seven
+readiness holds sleep835.309ms; JSON parse46.375ms and connect85.566ms remain
+separate. Serialization/event dispatch residual is not independently timed.
+Cold settling19.949/4.257s uses zero ticks and remains outside ready stepping.
+Throughput0.2715x remains below real time. No expensive long-route replay yet.
+
+Main owns integration/device queue. Tram owner audits bounded multistep Foot
+guards before implementation: retain exact immutable initial money/health/contact/
+epoch/body baseline and meaningful checks on every real inner tick. Refresh owner
+audits genuine R1 churn without changing census. Water owner prepares bounded
+Source-lifetime empty inventory/near-selection parity. All are design/read-only
+assignments; no compiler/game/GPU ownership. All native and later browser/platform
+requirements and accepted bounded evidence remain at their recorded scopes.
+
 ## Measured repair slices integrated; shared R239 next — 9 December
 
 Source-empty facade4643072f4 is integratedfb08ca7d4. Both CURRENT Native-retained
