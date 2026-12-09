@@ -87,6 +87,7 @@ pub struct Inspector {
     pub last_roll: Option<f64>,
     pub fines: u64,
     pub last_paid: Option<f64>,
+    arrest_fare_paid: Option<f64>,
     _memory: GraphMemory,
 }
 impl Inspector {
@@ -132,6 +133,7 @@ impl Inspector {
             last_roll: None,
             fines: 0,
             last_paid: None,
+            arrest_fare_paid: None,
             _memory: memory,
         })
     }
@@ -256,6 +258,7 @@ impl Inspector {
         Ok(())
     }
     pub fn reset_for_teleport(&mut self) {
+        self.arrest_fare_paid = None;
         self.core.reset();
         #[cfg(feature="rapier-physics")]
         if let Some(id)=self.id(){self.r2_people.retired(id);}
@@ -274,6 +277,7 @@ impl Inspector {
     pub fn busted(&mut self, wallet: &mut Wallet) -> f64 {
         self.reset_for_teleport();
         self.cancel_trip();
+        let fare_due = self.core.owed > 0.;
         let paid = if self.core.owed > 0. {
             wallet.take(self.core.owed, "fine")
         } else {
@@ -281,7 +285,13 @@ impl Inspector {
         };
         self.core.owed = 0.;
         self.last_paid = Some(paid);
+        // A zero payment still belongs in the Source busted message when the
+        // player owed a fare fine but had no money. Ordinary arrests have none.
+        self.arrest_fare_paid = fare_due.then_some(paid);
         paid
+    }
+    pub(crate) fn arrest_fare_paid(&self) -> Option<f64> {
+        self.arrest_fare_paid
     }
     pub fn forgive_debt_if_clear(&mut self, stars: u8) {
         if stars == 0 {
@@ -356,7 +366,7 @@ impl Inspector {
         }))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"native_known_metro_street_inspector","reserved_cpu_bytes":4096,"epoch":self.epoch,"phase":self.core.phase,"left":self.core.left,"called":self.core.called,"owed":self.core.owed,"elapsed":self.core.elapsed,"delay":self.core.delay,"at":self.core.at,"person":self.core.person.as_ref().map(|p|serde_json::json!({"id":self.id(),"point":p.point,"h":p.heading,"velocity":p.velocity,"down":p.down,"look":self.look,"animation":p.animation,"gz":self.support.height,"level":self.support.level})),"reserved":self.credit.is_some(),"trip_reserved":self.trip_reserved,"checks":self.checks,"last_roll":self.last_roll,"fines":self.fines,"last_paid":self.last_paid,"fault":self.core.fault().map(|e|format!("{e:?}"))})
+        serde_json::json!({"profile":"native_known_metro_street_inspector","reserved_cpu_bytes":4096,"epoch":self.epoch,"phase":self.core.phase,"left":self.core.left,"called":self.core.called,"owed":self.core.owed,"elapsed":self.core.elapsed,"delay":self.core.delay,"at":self.core.at,"person":self.core.person.as_ref().map(|p|serde_json::json!({"id":self.id(),"point":p.point,"h":p.heading,"velocity":p.velocity,"down":p.down,"look":self.look,"animation":p.animation,"gz":self.support.height,"level":self.support.level})),"reserved":self.credit.is_some(),"trip_reserved":self.trip_reserved,"checks":self.checks,"last_roll":self.last_roll,"fines":self.fines,"last_paid":self.last_paid,"arrest_fare_paid":self.arrest_fare_paid,"fault":self.core.fault().map(|e|format!("{e:?}"))})
     }
     #[allow(clippy::too_many_arguments)]
     #[allow(
@@ -756,7 +766,7 @@ mod tests {
         let budget = sop_core::network::GraphBudget::new(Default::default());
         let ids = CityIds::new(&budget, 32).unwrap();
         let unrelated = ids.allocate().unwrap();
-        for balance in [3000., 70.] {
+        for balance in [3000., 70., 0.] {
             let mut owner = Inspector::new(ids.clone(), &budget, 1).unwrap();
             owner
                 .core
@@ -772,6 +782,7 @@ mod tests {
             let mut wallet = Wallet::new(Some(balance));
             let paid = balance.min(1500.);
             assert_eq!(owner.busted(&mut wallet), paid);
+            assert_eq!(owner.arrest_fare_paid(), Some(paid));
             assert_eq!(wallet.balance, balance - paid);
             assert_eq!(owner.core.owed, 0.);
             assert_eq!(owner.core.phase, Phase::Off);
@@ -783,6 +794,7 @@ mod tests {
                 "arrest debt is not a second ordinary 1200 fine"
             );
             assert_eq!(owner.busted(&mut wallet), 0.);
+            assert_eq!(owner.arrest_fare_paid(), None, "no stale fare notice on a later ordinary arrest");
             assert_eq!(wallet.balance, balance - paid);
         }
     }

@@ -118,6 +118,14 @@ impl State {
                     "The police are taking you to the station."
                 },
             );
+            if let Some(paid) = self.inspector.as_ref().and_then(|i| i.arrest_fare_paid()) {
+                let _ = write!(
+                    self.rows[2],
+                    "{} {:.0} Kc",
+                    if cs { "Pokuta za jizdu bez jizdenky:" } else { "Fine for riding without a ticket:" },
+                    paid
+                );
+            }
         } else {
             let _ = write!(self.rows[0], "{} ", if cs { "HLEDAN" } else { "WANTED" });
             for _ in 0..stars {
