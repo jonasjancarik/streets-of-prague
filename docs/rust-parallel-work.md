@@ -1,5 +1,15 @@
 # Rust parallel implementation
 
+## R249 reviewed batch; workers quiescent — 9 December
+
+Root integrated Water `2cfb4474c` as `a339a5b9d`: actual surviving R1
+worker permit, complete bounded recipe and shared publication/restore/start
+policy. Actual packet equivalence and exact loan boundary pass; final guard
+is covered by Root's combined strict. Tram semantic prepayment `83f183ce8`
+is in the same candidate. All three owners returned with no active jobs.
+Root owns the serialized R249 strict/optimized build and one short existing
+affected product check. No broad suite, extra variant or replay is queued.
+
 ## Semantic prepayment slice integrated; cook proof pending — 9 December
 
 Root integrated83f183ce8 (worker87a39840f), complete candidate-owned semantic

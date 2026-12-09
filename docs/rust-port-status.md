@@ -1,5 +1,20 @@
 # Rust engine port: remaining-stage ledger
 
+## R249 combined admission correction integrated — 9 December
+
+`a339a5b9d` preserves the actual 360,138,992B same-cache worker permit
+after complete R1 replacement, using the existing complete GeneratedWithin
+recipe only for eligible ordinary sources. Publication, restoration and start
+share the policy; known cook floors, coupled work, independent Scene loans,
+normal image readiness and funded GPU ownership remain checked. The actual
+51_61 full/Within packet pair matches all geometry/IR, retained bytes and work;
+the exact Cache boundary/loan case passes without a refund/re-reserve gap.
+Worker strict checks pass before the final readiness Boolean; Root's combined
+strict covers that final guard. Paired with semantic prepayment `83f183ce8`,
+this forms one R249 candidate and one affected product check. Ordinary first
+tick, Return/Continue/New and Tours runtime remain unqualified until observed.
+Receipt: `.codex-attachments/r249-r1-within-20261209/review.md`.
+
 ## Restored semantic prepayment integrated — 9 December
 
 `83f183ce8` prepays the candidate's independently owned semantic bank before
