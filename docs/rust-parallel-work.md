@@ -1,5 +1,18 @@
 # Rust parallel implementation
 
+## ALL OWNERS STOPPED — controlled SOLO handoff, 9 December
+
+User-requested replacement supersedes all assignments below. No worker may resume;
+no new feature/observer investigation, build or game is queued in this chat.
+Water checkpoint `e80168a5c` is clean/private/unmerged/unverified; owned World
+compiler stopped, no pair or Native check. Refresh is clean at `a503e5603` with
+no Photo observer implementation. Tram is clean at `ea017ad81`, jobs closed.
+Current Source features remain frozen; no extra unfinished return is integrated.
+See `.codex-attachments/native-solo-handoff-20261209.{md,json}`; a new main may
+start only after readyForSuccessor=true, then must work alone on ordinary startup,
+play, save and fresh reload before any parallel feature work. Historical logs and
+assignments are evidence, not a task queue. Full port scope remains preserved.
+
 ## R251 bounded startup wrapper correction and Photo check — 9 December
 
 R250 build passes; one product1796827239577-44908 fails35.799s after six

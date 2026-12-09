@@ -1,5 +1,26 @@
 # Rust engine port: remaining-stage ledger
 
+## STOPPED for controlled SOLO replacement — 9 December
+
+The user explicitly stopped this main and every worker. Features are frozen.
+Authoritative successor checkpoint: `.codex-attachments/native-solo-handoff-20261209.md`
+and matching JSON; readiness is false until final quiescence verification. This
+old chat must not resume. No further build, gameplay run or feature integration.
+
+R1 correction is preserved UNMERGED/UNVERIFIED as private WIP `e80168a5c` on
+`codex/rust-native-r1-preflight-r251`; its owned rustc42436 was stopped and
+session83495 collected exit-1. No public-wrapper pair or Native check ran.
+Photo observer was never implemented; production Photo routing is already in
+`a5061ec4b`, pending compilation/runtime. All workers stopped; nothing discarded.
+
+The new main must use GPT-6.1 Sol/High and work ALONE, with no subagents/Claude
+or parallel feature workers, until ordinary New/Continue, actual walking/driving,
+save and fresh-process reload work reliably. Fix the complete startup/streaming/
+ownership/admission path with one global view. Keep all Source content, physical
+authority, saves, resource limits and checks. Full Native and later browser/
+platform/stabilization obligations remain unfinished and preserved. Roof/Tours
+positive qualification and optional Photo checks do not gate this solo phase.
+
 ## R250 reaches six R1 publications; actual-phase wrapper blocks — 9 December
 
 Source `9e2193b03` passes combined strict52.4414s/optimized325.1794s;
