@@ -680,6 +680,22 @@ impl<'a> GroundIndex<'a> {
                         && l.level() == 0
                 })
     }
+    /// Two faces of the same actual TIN are a single authored XY partition,
+    /// including its real terrace height discontinuities. Other owners, layers,
+    /// legacy physics receipts and road overlays cannot establish this proof.
+    pub(crate) fn terrain_tin(&self, t: &GroundTriangle) -> Option<(usize, usize)> {
+        use crate::physics_source::{Kind, Provenance};
+        let owner = (t.source_code >> 28) as usize;
+        let tag = t.source_code & SOURCE_MASK;
+        if tag == 0 { return None; }
+        let layer = (tag >> TRIANGLE_BITS) as usize;
+        self.owners.get(owner).filter(|o| o.render_proof)
+            .and_then(|o| o.world.render_ground_layers())
+            .and_then(|l| l.get(layer))
+            .is_some_and(|l| l.kind() == Kind::Terrain
+                && l.provenance() == Provenance::TerrainTin && l.level() == 0)
+            .then_some((owner, layer))
+    }
     pub(crate) fn kerb_pair(
         &self,
         top: &GroundTriangle,

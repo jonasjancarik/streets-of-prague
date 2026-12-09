@@ -500,6 +500,11 @@ fn actual_praha_new_map_rail_receiver() {
     actual_praha_source_seam_profiles(&[false], Some(TileId(53, 65)), true);
 }
 #[test]
+#[ignore = "R254 map relocation actual54_65 receiver refusal; no game/GPU"]
+fn actual_praha_new_map_east_rail_receiver() {
+    actual_praha_source_seam_profiles(&[false], Some(TileId(54, 65)), true);
+}
+#[test]
 #[ignore = "R241 Ujezd held saved-Hatch actual required-render rail footprint; no game/GPU"]
 fn actual_ujezd_saved_hatch_rail_dependency_footprints() {
     use crate::{AssetSource,MapIndex,tile_job::TileBytes};
@@ -1207,7 +1212,7 @@ fn actual_praha_source_seam_profiles(
                     auxiliary_bytes <= 1024 * 1024,
                     "unchanged combined native per-tile auxiliary packet cap"
                 );
-                if home == TileId(53, 61) && kind == Kind::Rail {
+                if [TileId(53, 61), TileId(54, 65)].contains(&home) && kind == Kind::Rail {
                     let unproven = needed
                         .iter()
                         .map(|&id| {

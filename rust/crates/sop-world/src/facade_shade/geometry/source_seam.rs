@@ -182,9 +182,12 @@ pub(super) fn repair_steps(
             .filter(|(_, t)| t.has_source())
         {
             meter.tick(1)?;
-            let Some((owner, _)) = index.curb_feature(top) else {
+            meter.tick(24)?;
+            let kerb_owner = index.curb_feature(top).map(|p| p.0);
+            let tin_owner = index.terrain_tin(top);
+            if kerb_owner.is_none() && tin_owner.is_none() {
                 continue;
-            };
+            }
             for te in 0..3 {
                 meter.tick(12)?;
                 if !near_edge(centre, top, te) {
@@ -199,8 +202,9 @@ pub(super) fn repair_steps(
                     .enumerate()
                     .filter(|(_, t)| t.has_source() && t.order != top.order)
                 {
-                    meter.tick(1)?;
-                    if !index.curb_road(owner, road) {
+                    meter.tick(24)?;
+                    let tin = tin_owner.is_some_and(|key| index.terrain_tin(road) == Some(key));
+                    if !tin && !kerb_owner.is_some_and(|owner| index.curb_road(owner, road)) {
                         continue;
                     }
                     for re in 0..3 {
@@ -229,7 +233,11 @@ pub(super) fn repair_steps(
                         if !w.iter().any(|w| w.len >= 3 && contains(w, &c)) {
                             continue;
                         }
-                        let certified = index.kerb_pair(top, road, meter, &mut |x, y, meter| {
+                        // The same captured TIN already proves an authored XY
+                        // partition. `bands` still requires exact source-edge
+                        // collinearity, opposite interiors and matching casts.
+                        // Keep both original receiver planes across the step.
+                        let certified = tin || index.kerb_pair(top, road, meter, &mut |x, y, meter| {
                             meter.tick(100)?;
                             Ok(quad(x, y)
                                 .and_then(|q| step_wedge(top, te, a, road, re, b, q))

@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## Map-New terrain step repaired in CPU path — 9 December
+
+Exact R254 tile54_65 receiver failure reproduces unchanged (baseline optimized World test compile233s/test1.75s). Captured TIN faces share an authored XY edge across a genuine elevation discontinuity; the shade certificate previously handled kerbs only. Same actual World/layer/level0 TerrainTin identity now permits the existing exact XY cast-band certificate and partitions the unchanged rail footprint between the two real receiver planes. No tolerance, geometry, physics authority or resource limit changed. Current actual test passes1.78s (compile215s), including refusal of the identical geometry without its source lineage. Existing10 seam/union gap/height/ownership/cancellation/resource regression cases pass in under0.01s. Native map-New runtime and affected views remain pending; R255 correctness iteration next.
+
+## Full native parity resumed — 9 December
+
+Full native parity resumed by user request; browser remains deferred. Work solo, short integrated iterations and focused checks. Begin with the existing map-picked New failure: actual tile54_65 rail projection refuses a small uncovered receiver cell. Trace real Source/render geometry and repair the cause without raising limits or loosening collision/coverage/ownership guards. Delivered R254 linked playable build remains available.
+
 ## Playable native milestone delivered — 9 December
 
 2026-12-09T17:08:28+01:00 — R254 frozen0c5092b4 (game source833854df8, observer4215a744) passes the focused all18-family ordinary Start, short actual walk/Hatch entry/Physical drive/steer/brake/exit/manual Source save, Return/Continue, exact fresh-process restoration, linked New and live New. Gameplay148.099s, three owned native exits0 with no uncaptured GPU error/panic. Walk0.624m and drive3.123m; logical progress and intended position match exactly on reload. Current top/Third/Eye captures reviewed. Separate ordinary unmuted launch50.441s passes OS Enter/F5/normal window close:521 observed real ticks, manual slot and Source-valid exit auto. No scripted steps, mute or test presentation cadence in that launch.
