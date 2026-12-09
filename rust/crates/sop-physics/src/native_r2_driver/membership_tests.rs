@@ -1,0 +1,80 @@
+use super::*;
+use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+
+fn previous<'a,I:Iterator<Item=ContactCandidate<'a>>>(plan:&mut Plan,sources:impl Fn()->I,owned:Option<CityActorId>,primaries:[Option<(&Car,f64)>;2],mut select:impl FnMut(&mut Plan,ContactCandidate<'a>)->Result<(),&'static str>)->Result<(),&'static str>{
+    for candidate in sources(){
+        if Some(candidate.vehicle.id())==owned||plan.contains(candidate.vehicle.id()){continue;}
+        if primaries.into_iter().flatten().any(|(car,height)|contact_reachable(car,Some(height),&candidate.vehicle.car,candidate.vehicle.support.height)){select(plan,candidate)?;}
+    }
+    let mut head=0;
+    while head<plan.len(){
+        let id=plan.values[head].ok_or("actual_finite_closure_order")?.id;
+        let finite=sources().find(|c|c.vehicle.id()==id).ok_or("actual_finite_closure_owner")?.vehicle;
+        for candidate in sources(){let other=candidate.vehicle.id();if Some(other)==owned||plan.contains(other){continue;}
+            if contact_reachable(&finite.car,finite.support.height,&candidate.vehicle.car,candidate.vehicle.support.height){select(plan,candidate)?;}
+        }head+=1;
+    }Ok(())
+}
+#[derive(Clone,Copy,Debug)]
+enum Change{Append,ChooseNext,Clear,Replace,Hole,Reverse,Generation,Noop,MutateErr,SecondErr}
+#[derive(Debug,PartialEq)]
+struct Outcome{result:Result<(),&'static str>,values:Vec<Option<CityActorId>>,retired:Vec<Option<CityActorId>>,events:Vec<(u8,CityActorId)>}
+fn run(change:Change,indexed:bool)->Outcome{
+    let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,16).unwrap();
+    let cars=(0..3).map(|i|{
+        let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),f64::from(i),0.,0.).unwrap();
+        let mut support=Support::default();support.height=Some(0.);support.level=Some(0);
+        CityVehicle::from_restored_four_wheel(&graph,&ids,car,support,"#123456").unwrap()
+    }).collect::<Vec<_>>();
+    let old=ids.allocate().unwrap();let old_id=old.id();drop(old);let next=ids.allocate().unwrap();assert_eq!(next.id().slot(),old_id.slot());assert_ne!(next.id(),old_id);
+    let mut plan=Plan::default();plan.values[0]=Some(Planned{id:cars[0].id(),intent:None});plan.retired[CAPACITY-1]=Some(old_id);
+    let events=std::cell::RefCell::new(Vec::new());let calls=std::cell::Cell::new(0usize);
+    let sources=||cars.iter().map(|vehicle|ContactCandidate{vehicle,intent:None,loose:false}).inspect(|c|events.borrow_mut().push((0,c.vehicle.id())));
+    let select=|plan:&mut Plan,c:ContactCandidate<'_>|->Result<(),&'static str>{
+        events.borrow_mut().push((1,c.vehicle.id()));calls.set(calls.get()+1);
+        match change{
+            Change::Append=>{let i=plan.len();plan.values[i]=Some(Planned{id:c.vehicle.id(),intent:None});}
+            Change::ChooseNext=>{plan.values.fill(None);plan.values[0]=Some(Planned{id:cars[2].id(),intent:None});}
+            Change::Clear=>plan.values.fill(None),
+            Change::Replace=>{*plan=Plan::default();plan.values[0]=Some(Planned{id:c.vehicle.id(),intent:None});}
+            Change::Hole=>{plan.values.fill(None);plan.values[CAPACITY-1]=Some(Planned{id:c.vehicle.id(),intent:None});}
+            Change::Reverse=>{let i=plan.len();plan.values[i]=Some(Planned{id:c.vehicle.id(),intent:None});plan.values[..i+1].reverse();}
+            Change::Generation=>{plan.values.fill(None);plan.values[0]=Some(Planned{id:next.id(),intent:None});}
+            Change::Noop=>{},
+            Change::MutateErr=>{plan.values[0]=Some(Planned{id:c.vehicle.id(),intent:None});plan.retired[0]=Some(next.id());return Err("actual_source_refusal");}
+            Change::SecondErr=>{let i=plan.len();plan.values[i]=Some(Planned{id:c.vehicle.id(),intent:None});if calls.get()==2{return Err("actual_second_source_refusal");}}
+        }Ok(())
+    };
+    let primary=Car::new(0.,0.,0.);
+    let result=if indexed{plan.admit_contacts(sources,None,[Some((&primary,0.)),None],select)}else{previous(&mut plan,sources,None,[Some((&primary,0.)),None],select)};
+    Outcome{result,values:plan.values.iter().map(|v|v.map(|p|p.id)).collect(),retired:plan.retired.to_vec(),events:events.into_inner()}
+}
+#[test]
+fn arbitrary_success_and_error_callbacks_keep_complete_plan_and_source_order(){
+    for change in [Change::Append,Change::ChooseNext,Change::Clear,Change::Replace,Change::Hole,Change::Reverse,Change::Generation,Change::Noop,Change::MutateErr,Change::SecondErr]{
+        assert_eq!(run(change,false),run(change,true),"callback {change:?}");
+    }
+    assert_eq!(run(Change::Hole,true).result,Err("actual_finite_closure_order"));
+    assert_eq!(run(Change::Generation,true).result,Err("actual_finite_closure_owner"));
+    assert_eq!(run(Change::MutateErr,true).result,Err("actual_source_refusal"));
+}
+#[test]
+fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
+    use super::super::{Limits,Scene,R2_OWNER_RECORD_BYTES,NATIVE_R2_PROP_CAPACITY,NATIVE_R2_SOURCE_CHUNKS};
+    use sop_world::streaming::{Budget,Cache};
+    assert_eq!(CONTACT_MEMBERSHIP_SCRATCH_BYTES,8192);
+    let shared=Scene::r2_record_capacity_bytes(Limits::default());
+    let native=Scene::r2_record_capacity_bytes(Limits{props:NATIVE_R2_PROP_CAPACITY,chunks:NATIVE_R2_SOURCE_CHUNKS,..Default::default()});
+    assert!(shared<R2_OWNER_RECORD_BYTES&&native<R2_OWNER_RECORD_BYTES);
+    #[cfg(target_pointer_width="64")]{assert_eq!(shared,19_229_833);assert_eq!(native,19_239_817);let aggregate=19_738_124-19_231_625+native;assert_eq!(aggregate,19_746_316);assert!(aggregate<R2_OWNER_RECORD_BYTES);}
+    let cache=Cache::<()>::new(Budget{cpu_bytes:CONTACT_MEMBERSHIP_SCRATCH_BYTES,..Default::default()}).unwrap();
+    let blocker=cache.reserve_temporary_cpu(1).unwrap();assert!(cache.reserve_temporary_cpu(CONTACT_MEMBERSHIP_SCRATCH_BYTES).is_none());drop(blocker);
+    let loan=cache.reserve_temporary_cpu(CONTACT_MEMBERSHIP_SCRATCH_BYTES).unwrap();assert_eq!(cache.counts().cpu_bytes,CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+    assert_eq!(run(Change::Replace,false),run(Change::Replace,true));drop(loan);assert_eq!(cache.counts().cpu_bytes,0);
+}
+#[test]
+fn actual_contact_closure_and_callback_rebuilds_fit_one_mib_stack(){
+    std::thread::Builder::new().name("contact-index-1MiB".into()).stack_size(1024*1024).spawn(||{
+        for change in [Change::Append,Change::Replace,Change::Hole,Change::Noop,Change::MutateErr]{assert_eq!(run(change,false),run(change,true));}
+    }).unwrap().join().unwrap();
+}

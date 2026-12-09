@@ -4,6 +4,10 @@ use sop_core::driving::Car;
 use sop_core::traffic::CityVehicle;
 use sop_core::{city_identity::CityActorId, driving::Controls, traffic::MotionIntent};
 pub const CAPACITY: usize = super::actors::contact_capacity::CARS;
+#[path="native_r2_driver/membership.rs"]mod membership;
+// Stack scratch and a conservative construction overlap, charged by the
+// existing complete R2 record quote before actual host admission begins.
+pub(super) const CONTACT_MEMBERSHIP_SCRATCH_BYTES:usize=2*std::mem::size_of::<membership::Membership>();
 #[derive(Clone, Copy, Debug)]
 pub enum Intent {
     Traffic(MotionIntent),
@@ -96,10 +100,12 @@ impl Plan {
     /// Complete contact-connected finite leases before any body is proxied.
     /// Source provider order is stable, no movement/RNG/query runs here.
     pub fn admit_contacts<'a,I:Iterator<Item=ContactCandidate<'a>>,E:From<&'static str>>(&mut self,sources:impl Fn()->I,owned:Option<CityActorId>,primaries:[Option<(&Car,f64)>;2],mut select:impl FnMut(&mut Self,ContactCandidate<'a>)->Result<(),E>)->Result<(),E>{
+        let mut membership=membership::Membership::new(self);
         for candidate in sources(){
-            if Some(candidate.vehicle.id())==owned||self.contains(candidate.vehicle.id()){continue;}
+            if Some(candidate.vehicle.id())==owned||membership.contains(self,candidate.vehicle.id()){continue;}
             if primaries.into_iter().flatten().any(|(car,height)|contact_reachable(car,Some(height),&candidate.vehicle.car,candidate.vehicle.support.height)){
                 select(self,candidate)?;
+                membership.rebuild(self);
             }
         }
         let mut head=0;
@@ -107,9 +113,10 @@ impl Plan {
             let id=self.values[head].ok_or("actual_finite_closure_order")?.id;
             let finite=sources().find(|c|c.vehicle.id()==id).ok_or("actual_finite_closure_owner")?.vehicle;
             for candidate in sources(){
-                let other=candidate.vehicle.id();if Some(other)==owned||self.contains(other){continue;}
+                let other=candidate.vehicle.id();if Some(other)==owned||membership.contains(self,other){continue;}
                 if contact_reachable(&finite.car,finite.support.height,&candidate.vehicle.car,candidate.vehicle.support.height){
                     select(self,candidate)?;
+                    membership.rebuild(self);
                 }
             }
             head+=1;
@@ -117,6 +124,9 @@ impl Plan {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path="native_r2_driver/membership_tests.rs"]mod membership_tests;
 
 /// Source bridge/ramp tracking can put one wheel on the adjoining base road.
 /// Complete Source cooking and the sole controller casts still own geometry.

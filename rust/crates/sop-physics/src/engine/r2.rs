@@ -64,6 +64,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + 2*size_of::<Option<super::driver::AdmissionSupport>>() // retained Main prefix + transactional full-ID admission request
         + super::driver::CAPACITY*size_of::<Option<sop_core::city_identity::CityActorId>>() // exact old-roster snapshot during candidate selection
         + 2*size_of::<super::driver::Plan>() // exact retained/candidate local48 full-ID/AI plans
+        + super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES // complete contact index + construction overlap
         + size_of::<[Option<[f64;2]>;super::driver::CAPACITY]>() // actual read-only peer centres
         + actors::contact_capacity::police_phase_bytes() // actual Source AI next-controls/readback table
         + 2*actors::CAPACITY*32 // retained and transactional native fall queue
