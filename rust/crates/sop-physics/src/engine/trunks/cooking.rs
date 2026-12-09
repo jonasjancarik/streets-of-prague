@@ -56,7 +56,7 @@ impl CookingWood {
                         if !p.is_finite(){return Err(Error::Invalid);}
                         *at=self.vertices.len() as u32;self.vertices.push(Vector::from_array(p.to_array()));*work+=1;
                     }
-                    self.output[self.corner]=*at;self.corner+=1;
+                    self.output[self.corner] = *at;self.corner+=1;
             }
             self.triangles.push(self.output);
             self.cursor+=1;self.triangle=None;self.corner=0;
