@@ -7986,6 +7986,18 @@ impl App {
     fn refresh(&mut self, dt: f64) {
         self.latch_scripted_product_error();
         self.refresh_inner(dt);
+        // A support/lifecycle hold retains the preceding coherent surface, but
+        // extraction can already have queued real buffer/texture writes. No
+        // draw submission will flush them on this path. Acknowledge that paid
+        // prefix before another retry can create a second staging owner.
+        if (!self.presentation_frame_ready || self.suspended || self.occluded)
+            && let Some(gpu)=&self.gpu
+            && let Err(error)=self.runtime.block_on(gpu.renderer.wait_source_preparation())
+            && !self.recover_observed_device_loss()
+        {
+            self.scripted_product_fault.record_error("held Source Queue",&error);
+            self.failure=Some(format!("held Source Queue acknowledgement: {error:#}"));
+        }
         self.latch_scripted_product_error();
     }
     fn refresh_inner(&mut self, dt: f64) {

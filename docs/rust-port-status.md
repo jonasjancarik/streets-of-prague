@@ -1,5 +1,12 @@
 # Rust engine port: remaining-stage ledger
 
+## Continue exposes unsubmitted held-frame uploads — 9 December
+
+2026-12-09T16:44:15+01:00 — R253 strict26.0064s/optimized207.8201s; frozen e4de85b3. Actual Scene initial/active ownership test passes (1case); first exact-name setup selected0 and is retained as failure. Ordinary play/save and Return hold work. Whole attempts FAIL72.206s and69.993s on actual GPU OOM during Continue, first captured as invalid mapped water buffer. Passive unchanged attempt2 records global GPU memory stable~3.7GiB during play, then15.8GiB within4s of Continue, returning1.3GiB after owned process exit. Source review: refresh queues writes before support/lifecycle early returns; no draw submission flushes that prefix, fast retries retain successive staging. R254 drains the existing real Queue through its bounded acknowledgement on held/hidden extraction before retry. No Source step/content/actor/quality/limit/timeouts removed or raised. Fresh-process Continue/New still unqualified.
+
+Receipts: docs/evidence/rust-rapier-praha-smoke/1796830680252-16536 and1796830853621-30216; .codex-attachments/r253-playable-batch/gpu-memory-attempt2.jsonl. GPU OOM means exit0 is not a clean-exit pass. Original water/other failures remain sticky and preserved. No performance claim.
+
+
 ## Return picture repaired; cold R2 observation scope — 9 December
 
 2026-12-09T16:29:31+01:00 — R252 short actual play/manual save passes; Return held-picture repair works, Continue restores exact player geography/progress. Whole check FAIL65.700s before first restored tick: strict Foot observer applies active-R2 invariant to a legitimate zero-tick Scene before Source first callback admits R2. Real Scene epoch3/steps0/r2null. No GPU OOM/panic; owned process exits0. R253 adds explicit zero-tick/no-R2/no-legacy-authority/prepaid-R2-budget validation with all unchanged shared resource/roster checks; existing active checker stays strict and is required after first solve. Source callbacks/order/actors/bytes/solver untouched.
