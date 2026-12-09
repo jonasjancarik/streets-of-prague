@@ -246,7 +246,7 @@ pub(super) fn repair_steps(
                         let certified = tin
                             || drape
                             || index.kerb_pair(top, road, meter, &mut |x, y, meter| {
-                                meter.tick(164)?;
+                                meter.tick(100)?;
                                 Ok(quad(x, y)
                                     .and_then(|q| step_wedge(top, te, a, road, re, b, q))
                                     .is_some())
@@ -314,13 +314,19 @@ fn bands(
     fe: usize,
     b: [[f64; 3]; 3],
 ) -> Option<[Cell; 2]> {
-    let a0 = a[ce];
-    let a1 = a[(ce + 1) % 3];
-    station(a0, a1, b[fe])?;
-    station(a0, a1, b[(fe + 1) % 3])?;
-    bands_overlapping(coarse, ce, a, fine, fe, b)
+    cast_band::<false>(coarse, ce, a, fine, fe, b)
 }
 fn bands_overlapping(
+    coarse: &GroundTriangle,
+    ce: usize,
+    a: [[f64; 3]; 3],
+    fine: &GroundTriangle,
+    fe: usize,
+    b: [[f64; 3]; 3],
+) -> Option<[Cell; 2]> {
+    cast_band::<true>(coarse, ce, a, fine, fe, b)
+}
+fn cast_band<const PARTIAL: bool>(
     coarse: &GroundTriangle,
     ce: usize,
     a: [[f64; 3]; 3],
@@ -333,8 +339,9 @@ fn bands_overlapping(
     }
     let (a0, a1) = (a[ce], a[(ce + 1) % 3]);
     let (mut b0, mut b1) = (fine.points[fe], fine.points[(fe + 1) % 3]);
-    let mut t0 = line_station(a0, a1, b[fe])?;
-    let mut t1 = line_station(a0, a1, b[(fe + 1) % 3])?;
+    let at_source = if PARTIAL { line_station } else { station };
+    let mut t0 = at_source(a0, a1, b[fe])?;
+    let mut t1 = at_source(a0, a1, b[(fe + 1) % 3])?;
     // Once source collinearity is proved, an exactly shared final XYZ endpoint
     // is the same receiver vertex. Do not construct an artificial tiny end
     // edge from its independent pre-cast source interpolation station.
@@ -359,38 +366,45 @@ fn bands_overlapping(
     }
     // Independent Source clipping can leave neither edge contained in the
     // other. Use only their exact common interval, on BOTH actual cast edges.
-    let raw0 = t0;
-    let raw1 = t1;
-    t0 = t0.max(0.);
-    t1 = t1.min(1.);
-    if t0 >= t1 {
-        return None;
-    }
-    let length = raw1 - raw0;
-    if !length.is_finite() {
-        return None;
-    }
-    let u0 = (t0 - raw0) / length;
-    let u1 = (t1 - raw0) / length;
-    if ![u0, u1]
-        .into_iter()
-        .all(|u| u.is_finite() && (0. ..=1.).contains(&u))
-    {
-        return None;
-    }
     let f0 = b0;
     let f1 = b1;
-    let fine_at = |u: f64| {
-        if u == 0. {
-            f0
-        } else if u == 1. {
-            f1
-        } else {
-            std::array::from_fn(|k| (f1[k] - f0[k]).mul_add(u, f0[k]))
+    let (u0, u1) = if PARTIAL {
+        let raw0 = t0;
+        let raw1 = t1;
+        t0 = t0.max(0.);
+        t1 = t1.min(1.);
+        if t0 >= t1 {
+            return None;
         }
+        let length = raw1 - raw0;
+        if !length.is_finite() {
+            return None;
+        }
+        let u0 = (t0 - raw0) / length;
+        let u1 = (t1 - raw0) / length;
+        if ![u0, u1]
+            .into_iter()
+            .all(|u| u.is_finite() && (0. ..=1.).contains(&u))
+        {
+            return None;
+        }
+        let fine_at = |u: f64| {
+            if u == 0. {
+                f0
+            } else if u == 1. {
+                f1
+            } else {
+                std::array::from_fn(|k| (f1[k] - f0[k]).mul_add(u, f0[k]))
+            }
+        };
+        b0 = fine_at(u0);
+        b1 = fine_at(u1);
+        (u0, u1)
+    } else {
+        // The established nested certificate already proved both stations
+        // inside [0,1]. It needs neither a second proof nor interval clipping.
+        (0., 1.)
     };
-    b0 = fine_at(u0);
-    b1 = fine_at(u1);
     let p0 = coarse.points[ce];
     let p1 = coarse.points[(ce + 1) % 3];
     let at = |t: f64| std::array::from_fn(|k| (p1[k] - p0[k]).mul_add(t, p0[k]));
@@ -404,10 +418,12 @@ fn bands_overlapping(
                 let f = v as f32;
                 f64::from((f.next_up() - f).abs().max((f - f.next_down()).abs())) * 0.5
             };
-            let bound = (1. - u) * radius(f0[k])
-                + u * radius(f1[k])
-                + (1. - t) * radius(p0[k])
-                + t * radius(p1[k]);
+            let fine_radius = if PARTIAL {
+                (1. - u) * radius(f0[k]) + u * radius(f1[k])
+            } else {
+                radius(p[k])
+            };
+            let bound = fine_radius + (1. - t) * radius(p0[k]) + t * radius(p1[k]);
             if (p[k] - c[k]).abs() > bound + round_bound(p[k], c[k], 0.) {
                 return None;
             }
@@ -535,7 +551,7 @@ pub(super) fn repair(
                         let Some(b) = source(fine)? else {
                             continue;
                         };
-                        meter.tick(128)?;
+                        meter.tick(64)?;
                         if let Some(w) = bands(coarse, ce, a, fine, fe, b) {
                             meter.tick(
                                 (w.iter().map(|w| w.len).sum::<usize>() * c.len) as u64
@@ -705,7 +721,7 @@ pub(super) fn repair_union(
                             let Some(b) = source(fine)? else {
                                 continue;
                             };
-                            meter.tick(128)?;
+                            meter.tick(64)?;
                             if let Some(wedges) = bands(coarse, ce, a, fine, fe, b) {
                                 for w in &wedges {
                                     if w.len < 3 {

@@ -92,7 +92,11 @@ mod tests {
         let edge = 1.0_f32.next_up();
         assert!(index.overlaps([edge, 0., edge, 0.], &mut meter).unwrap());
         let outside = edge.next_up();
-        assert!(!index.overlaps([outside, 0., outside, 0.], &mut meter).unwrap());
+        assert!(
+            !index
+                .overlaps([outside, 0., outside, 0.], &mut meter)
+                .unwrap()
+        );
         assert!(!index.overlaps([4., 4., 5., 5.], &mut meter).unwrap());
         let cancel = || true;
         meter.cancelled = &cancel;

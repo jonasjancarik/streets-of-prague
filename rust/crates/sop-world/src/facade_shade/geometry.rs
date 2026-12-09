@@ -408,8 +408,9 @@ fn cells_with_source(
     // final footprint asks for the additional authored curb certificate.
     let mut result = match (finished, step_index) {
         (Err(Error::Uncovered { .. }), Some(index)) => {
-            let union=source_seam::repair_union(current,next,candidates,source_proof,meter)?;
-            seams.0+=union.0;seams.1+=union.1;
+            let union = source_seam::repair_union(current, next, candidates, source_proof, meter)?;
+            seams.0 += union.0;
+            seams.1 += union.1;
             let steps = source_seam::repair_steps(current, candidates, index, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
@@ -744,6 +745,7 @@ fn project_piece(
     index: &GroundIndex<'_>,
     t: [[f64; 4]; 3],
     depth: u32,
+    source_neighbours: bool,
     resolve_crossings: bool,
     combined_quantization: bool,
     source_ulp: f64,
@@ -762,13 +764,14 @@ fn project_piece(
     if stats.attempts > 65536 {
         return Err(capacity_limit("dyadic attempts"));
     }
-    match index.query_meter(t, candidates, meter) {
+    match index.query_mode_meter(t, candidates, source_neighbours, meter) {
         Ok(()) => {}
         Err(Error::LocalCandidates) => {
             if depth == 8 {
                 return project_streamed(
                     index,
                     t,
+                    source_neighbours,
                     resolve_crossings,
                     combined_quantization,
                     source_ulp,
@@ -800,6 +803,7 @@ fn project_piece(
                 index,
                 [t[edge], mid, t[k]],
                 depth + 1,
+                source_neighbours,
                 resolve_crossings,
                 combined_quantization,
                 source_ulp,
@@ -817,6 +821,7 @@ fn project_piece(
                 index,
                 [mid, t[j], t[k]],
                 depth + 1,
+                source_neighbours,
                 resolve_crossings,
                 combined_quantization,
                 source_ulp,
@@ -845,7 +850,7 @@ fn project_piece(
             input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
         }
     }
-    let skipped = cells_with_source(
+    let projected = cells_with_source(
         t,
         candidates,
         current,
@@ -856,8 +861,31 @@ fn project_piece(
         &|t| index.source(t),
         Some(index),
         meter,
-    )
-    .inspect_err(|_e| {
+    );
+    if !source_neighbours && matches!(projected, Err(Error::Uncovered { .. })) {
+        // Most faces need only final-render intersections. An unsupported
+        // footprint additionally needs pre-cast neighbors for exact seam proof.
+        // Retry before emission; all prior query/overlay work remains charged.
+        return project_piece(
+            index,
+            t,
+            depth,
+            true,
+            resolve_crossings,
+            combined_quantization,
+            source_ulp,
+            candidates,
+            winners,
+            current,
+            next,
+            meter,
+            vertices,
+            indices,
+            bounds,
+            stats,
+        );
+    }
+    let skipped = projected.inspect_err(|_e| {
         #[cfg(test)]
         diagnose(index, t, current, *_e);
     })?;
@@ -906,6 +934,7 @@ fn winner_slot(
 fn project_streamed(
     index: &GroundIndex<'_>,
     source: [[f64; 4]; 3],
+    source_neighbours: bool,
     resolve_crossings: bool,
     close_quantization: bool,
     source_ulp: f64,
@@ -935,7 +964,8 @@ fn project_streamed(
     let mut crossings = 0;
     let mut input_ulp = source_ulp;
     loop {
-        let more = index.query_page_meter(source, after, candidates, meter)?;
+        let more =
+            index.query_page_mode_meter(source, after, candidates, source_neighbours, meter)?;
         if more && candidates.is_empty() {
             return Err(Error::Invalid);
         }
@@ -986,8 +1016,10 @@ fn project_streamed(
     );
     let skipped = match finished {
         Err(Error::Uncovered { .. }) => {
-            let union=source_seam::repair_union(current,next,winners,&|t|index.source(t),meter)?;
-            seams.0+=union.0;seams.1+=union.1;
+            let union =
+                source_seam::repair_union(current, next, winners, &|t| index.source(t), meter)?;
+            seams.0 += union.0;
+            seams.1 += union.1;
             let steps = source_seam::repair_steps(current, winners, index, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
@@ -1001,8 +1033,27 @@ fn project_streamed(
             )
         }
         other => other,
+    };
+    if !source_neighbours && matches!(skipped, Err(Error::Uncovered { .. })) {
+        return project_streamed(
+            index,
+            source,
+            true,
+            resolve_crossings,
+            close_quantization,
+            source_ulp,
+            candidates,
+            winners,
+            current,
+            next,
+            meter,
+            vertices,
+            indices,
+            bounds,
+            stats,
+        );
     }
-    .inspect_err(|_e| {
+    let skipped = skipped.inspect_err(|_e| {
         #[cfg(test)]
         diagnose(index, source, current, *_e);
     })?;
@@ -1166,6 +1217,7 @@ pub fn prepare(
             &index,
             t.map(|p| p.map(f64::from)),
             0,
+            false,
             true,
             close_projection,
             t.iter()

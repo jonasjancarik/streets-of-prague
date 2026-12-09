@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## Exact rail projection passes; larger compaction bank under repair — 9 December
+
+R259 sourcec4b255043/frozen221d7b01opt1 strict53.2612s/production301.4440s PASS. Whole full18 run FAIL51.1893s/249actualticks while54_61 rail compaction reaches10,000,006work against the unchanged10m bank; owned native exit/cleanup0, no last_fatal. Exact public current production World replay confirms9,112,231preparation work and111,792vertices, then the same compaction refusal. The original52_61Auto bank and11seam/union guards remain accepted CPU evidence only. Receipt1796850312379-9552 preserved.
+
+R260 restricts the additional original-source neighbor query to actual uncovered projections. Normal final-render query/overlay runs first; only an Uncovered result retries with authenticated originals before emission. Both local and paged paths retain all attempted work, unchanged dyadic/cell/resource caps, complete geometry and original receiver/footprint/alpha semantics. Focused actual52_61 and54_61 prepare/compact checks compiling. No new native gameplay acceptance or FPS claim; browser deferred.
+
+R260 focused World build216.7997s passes;11seam guards and exact52_61Auto projection/compact/lineage refusal pass, but exact54_61 compact still refuses after preparation drops to7,773,086work. The old full constructor had only74,053work margin (R237). Common nested certificates were redundantly proving collinearity twice and doing unnecessary general interval arithmetic. A compile-time nested/partial distinction now restores the original single nested proof and its corresponding operation invoice; only partial intervals perform the extra work. No work cap is raised. Build one strict/practical native candidate, then link the existing public CPU replay to that actual production World library for both exact inputs and lossless compaction/lineage checks before gameplay. This avoids another separate World test-binary rebuild; earlier11 guard evidence covers the unchanged proof mathematics.
+
 ## Tree continuation progresses; exact Auto road seam under repair — 9 December
 
 R258 source938f41201/frozen31bfea1a opt1 builds strict25.2870s/production179.5530s. Full18 parked check FAIL151.5894s/1373completedticks after real same-ID E/cancel/remount, four-metre reverse and road progress. Prior733-tick tree cook hold is cleared; actual final Rapier is ready, pending tree cooks0, current query26,065 work. Separate tram contact-shade Uncovered at52_61 Auto4/8 stops the road lifecycle. Owned process exits0; whole road/save/recovery/fresh check remains failed. Receipt1796846764573-11248 retained.

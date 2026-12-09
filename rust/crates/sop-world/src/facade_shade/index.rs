@@ -776,6 +776,15 @@ impl<'a> GroundIndex<'a> {
         out: &mut Vec<GroundTriangle>,
         meter: &mut Meter<'_>,
     ) -> Result<()> {
+        self.query_mode_meter(source, out, true, meter)
+    }
+    pub(crate) fn query_mode_meter(
+        &self,
+        source: [[f64; 4]; 3],
+        out: &mut Vec<GroundTriangle>,
+        source_neighbours: bool,
+        meter: &mut Meter<'_>,
+    ) -> Result<()> {
         if out.capacity() < self.limits.local_candidates {
             return Err(Error::Limit);
         }
@@ -803,7 +812,14 @@ impl<'a> GroundIndex<'a> {
             (hi[0] as f32).next_up(),
             (hi[1] as f32).next_up(),
         ];
-        self.visit(0, b, source.map(|p| [p[0], p[2]]), out, meter)?;
+        self.visit(
+            0,
+            b,
+            source.map(|p| [p[0], p[2]]),
+            out,
+            source_neighbours,
+            meter,
+        )?;
         meter.tick(out.len() as u64 * 8)?;
         out.sort_unstable_by_key(|t| t.order);
         Ok(())
@@ -831,6 +847,16 @@ impl<'a> GroundIndex<'a> {
         source: [[f64; 4]; 3],
         after: Option<u32>,
         out: &mut Vec<GroundTriangle>,
+        meter: &mut Meter<'_>,
+    ) -> Result<bool> {
+        self.query_page_mode_meter(source, after, out, true, meter)
+    }
+    pub(crate) fn query_page_mode_meter(
+        &self,
+        source: [[f64; 4]; 3],
+        after: Option<u32>,
+        out: &mut Vec<GroundTriangle>,
+        source_neighbours: bool,
         meter: &mut Meter<'_>,
     ) -> Result<bool> {
         if out.capacity() < self.limits.local_candidates {
@@ -868,6 +894,7 @@ impl<'a> GroundIndex<'a> {
             after,
             out,
             &mut more,
+            source_neighbours,
             meter,
         )?;
         meter.tick(out.len() as u64 * 8)?;
@@ -883,6 +910,7 @@ impl<'a> GroundIndex<'a> {
         after: Option<u32>,
         out: &mut Vec<GroundTriangle>,
         more: &mut bool,
+        source_neighbours: bool,
         meter: &mut Meter<'_>,
     ) -> Result<()> {
         meter.tick(1)?;
@@ -891,8 +919,26 @@ impl<'a> GroundIndex<'a> {
             return Ok(());
         }
         if node.left != u32::MAX {
-            self.visit_page(node.left, b, source, after, out, more, meter)?;
-            return self.visit_page(node.right, b, source, after, out, more, meter);
+            self.visit_page(
+                node.left,
+                b,
+                source,
+                after,
+                out,
+                more,
+                source_neighbours,
+                meter,
+            )?;
+            return self.visit_page(
+                node.right,
+                b,
+                source,
+                after,
+                out,
+                more,
+                source_neighbours,
+                meter,
+            );
         }
         for t in &self.triangles[node.start as usize..node.end as usize] {
             meter.tick(2)?;
@@ -904,7 +950,7 @@ impl<'a> GroundIndex<'a> {
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
                 .map_err(|_| Error::Invalid)?;
-            if !self.intersects_source(t, source, points, meter)? {
+            if !self.intersects_source(t, source, points, source_neighbours, meter)? {
                 continue;
             }
             let candidate = GroundTriangle {
@@ -932,12 +978,14 @@ impl<'a> GroundIndex<'a> {
         }
         Ok(())
     }
+    #[allow(clippy::too_many_arguments)]
     fn visit(
         &self,
         id: u32,
         b: [f32; 4],
         source: [[f64; 2]; 3],
         out: &mut Vec<GroundTriangle>,
+        source_neighbours: bool,
         meter: &mut Meter<'_>,
     ) -> Result<()> {
         meter.tick(1)?;
@@ -946,8 +994,8 @@ impl<'a> GroundIndex<'a> {
             return Ok(());
         }
         if node.left != u32::MAX {
-            self.visit(node.left, b, source, out, meter)?;
-            return self.visit(node.right, b, source, out, meter);
+            self.visit(node.left, b, source, out, source_neighbours, meter)?;
+            return self.visit(node.right, b, source, out, source_neighbours, meter);
         }
         for t in &self.triangles[node.start as usize..node.end as usize] {
             meter.tick(1)?;
@@ -959,7 +1007,7 @@ impl<'a> GroundIndex<'a> {
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
                 .map_err(|_| Error::Invalid)?;
-            if !self.intersects_source(t, source, points, meter)? {
+            if !self.intersects_source(t, source, points, source_neighbours, meter)? {
                 continue;
             }
             if out.len() == self.limits.local_candidates {
@@ -982,6 +1030,7 @@ impl<'a> GroundIndex<'a> {
         t: &Tri,
         source: [[f64; 2]; 3],
         points: [[f64; 3]; 3],
+        source_neighbours: bool,
         meter: &mut Meter<'_>,
     ) -> Result<bool> {
         meter.tick(32)?;
@@ -989,7 +1038,7 @@ impl<'a> GroundIndex<'a> {
             return Ok(true);
         }
         let tag = t.owner_source & SOURCE_MASK;
-        if tag == 0 {
+        if !source_neighbours || tag == 0 {
             return Ok(false);
         }
         meter.tick(9 + 32)?;
