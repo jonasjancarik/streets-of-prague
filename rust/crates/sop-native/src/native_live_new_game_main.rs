@@ -161,6 +161,7 @@ impl App {
             anyone,
         };
         let candidate = Box::new(MenuCandidate {
+            semantic_sources:Default::default(),
             prepared: Session::FreshHeldStart(fresh),
             mission_seed: Ok(saves::mission::Seed::fresh()),
             poses,

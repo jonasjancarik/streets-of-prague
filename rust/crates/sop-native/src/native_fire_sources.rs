@@ -15,6 +15,98 @@ use sop_core::{
     two_wheel::Kind as TwoWheelKind,
 };
 const BYTES: usize = 2 * 1024 * 1024;
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all="snake_case")]
+pub(crate) enum CreditPool { Cache, Graph }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct CreditWait {
+    pub(crate) pool: CreditPool,
+    pub(crate) needed_bytes: usize,
+    pub(crate) available_bytes: usize,
+}
+fn graph_room(graph:&DriveGraph,needed_bytes:usize)->Result<(),CreditWait>{
+    let available_bytes=graph.budget().limits().bytes.saturating_sub(graph.budget().usage().bytes);
+    if needed_bytes<=available_bytes{Ok(())}else{Err(CreditWait{pool:CreditPool::Graph,needed_bytes,available_bytes})}
+}
+fn graph_wait(graph:&DriveGraph,needed_bytes:usize)->CreditWait{
+    CreditWait{pool:CreditPool::Graph,needed_bytes,available_bytes:graph.budget().limits().bytes.saturating_sub(graph.budget().usage().bytes)}
+}
+fn cache_room(cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,needed_bytes:usize)->Result<sop_world::streaming::TemporaryCpu,CreditWait>{
+    cache.reserve_temporary_cpu(needed_bytes).ok_or_else(||CreditWait{pool:CreditPool::Cache,needed_bytes,available_bytes:cache.cpu_headroom()})
+}
+/// A restored candidate owns its bank before the auto writer can start. A
+/// credit refusal is retryable; invalid ownership is still a real error.
+#[derive(Default)]
+pub(crate) struct Candidate {
+    bank:Option<Box<Sources>>,
+    // Drop the actual bank before its candidate bookkeeping credit. Fresh's
+    // inactive field is paid by its existing sizeof(MenuCandidate) invoice.
+    header:Option<(sop_core::network::DriveGraphIdentity,GraphMemory,sop_world::streaming::TemporaryCpu)>,
+    ready:bool,
+    wait:Option<CreditWait>,
+}
+impl Candidate {
+    pub(crate) fn ready(&self)->bool{self.ready}
+    pub(crate) fn wait(&self)->Option<CreditWait>{self.wait}
+    pub(crate) fn header_wait(graph:&DriveGraph,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Option<CreditWait>{
+        let needed_bytes=std::mem::size_of::<Self>();let available_bytes=cache.cpu_headroom();
+        if needed_bytes>available_bytes{Some(CreditWait{pool:CreditPool::Cache,needed_bytes,available_bytes})}
+        else{graph_room(graph,needed_bytes).err()}
+    }
+    /// Also used on the stack BEFORE allocating the restored MenuCandidate.
+    /// A refusal needs only the already-owned Resume/placement result to retry.
+    pub(crate) fn prepay_header(&mut self,graph:&DriveGraph,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<bool,NetworkError>{
+        if self.header.is_none(){
+            let bytes=std::mem::size_of::<Self>();
+            let credit=match cache_room(cache,bytes){Ok(p)=>p,Err(wait)=>{self.wait=Some(wait);return Ok(false);}};
+            if let Err(wait)=graph_room(graph,bytes){self.wait=Some(wait);return Ok(false);}
+            let memory=match graph.budget().reserve_memory(bytes){
+                Ok(m)=>m,
+                Err(NetworkError::Limit("retained graph budget"))=>{self.wait=Some(graph_wait(graph,bytes));return Ok(false);},
+                Err(e)=>return Err(e),
+            };
+            self.header=Some((graph.identity(),memory,credit));
+        }
+        if !self.header.as_ref().is_some_and(|(owner,_,p)|owner.same_graph(&graph.identity())&&cache.owns_temporary_cpu(p)){
+            return Err(NetworkError::Invalid("candidate semantic header owner changed"));
+        }
+        self.wait=None;Ok(true)
+    }
+    pub(crate) fn not_requested(&mut self)->Result<bool,NetworkError>{
+        self.ready=false;self.wait=None;
+        if self.bank.is_some(){return Err(NetworkError::Invalid("candidate semantic request changed"));}
+        self.ready=true;self.wait=None;Ok(true)
+    }
+    pub(crate) fn prepay(&mut self,requested:bool,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<bool,NetworkError>{
+        self.ready=false;self.wait=None;
+        if !ids.graph_budget().same_owner(graph.budget()){
+            return Err(NetworkError::Invalid("Source semantic namespace changed before scene commit"));
+        }
+        if !self.prepay_header(graph,cache)?{return Ok(false);}
+        if !requested{return self.not_requested();}
+        if self.bank.is_none(){
+            match Sources::try_new_primary_with_cache(graph,ids.capacity(),cache)?{
+                Ok(mut bank)=>{bank.issuer=Some(ids.clone());self.bank=Some(Box::new(bank));},
+                Err(wait)=>{self.ready=false;self.wait=Some(wait);return Ok(false);}
+            }
+        }
+        match self.bank.as_mut().unwrap().try_prepare_cache_room_for_parked(graph,ids,cache,0)?{
+            Ok(())=>{self.ready=true;self.wait=None;Ok(true)},
+            Err(wait)=>{self.ready=false;self.wait=Some(wait);Ok(false)}
+        }
+    }
+    pub(crate) fn validate(&self,graph:&DriveGraph,ids:Option<&sop_core::city_identity::CityIds>,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<(),NetworkError>{
+        if !self.ready{return Err(NetworkError::Invalid("candidate semantic prepayment incomplete"));}
+        if self.header.as_ref().is_some_and(|(owner,m,p)|!owner.same_graph(&graph.identity())||m.bytes()!=std::mem::size_of::<Self>()||!cache.owns_temporary_cpu(p)||p.bytes()!=std::mem::size_of::<Self>()){
+            return Err(NetworkError::Invalid("candidate semantic prepaid header changed"));
+        }
+        if let Some(bank)=&self.bank{bank.validate_prepaid(graph,ids.ok_or(NetworkError::Invalid("candidate semantic issuer absent"))?,cache)?;}Ok(())
+    }
+    pub(crate) fn take(&mut self)->Result<Option<Box<Sources>>,NetworkError>{
+        if !self.ready{return Err(NetworkError::Invalid("candidate semantic prepayment incomplete"));}
+        self.ready=false;self.wait=None;Ok(self.bank.take())
+    }
+}
 pub(crate) type Retirement<'a> = crate::native_traffic::SourceRetirement<'a>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
@@ -103,35 +195,60 @@ impl Sources {
         if !sources.prepare_cache_room(graph,ids,cache)?{return Ok(None);}Ok(Some(sources))
     }
     pub(crate) fn new_primary_with_cache(graph:&DriveGraph,primary:usize,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<Option<Self>,NetworkError>{
+        Ok(Self::try_new_primary_with_cache(graph,primary,cache)?.ok())
+    }
+    fn try_new_primary_with_cache(graph:&DriveGraph,primary:usize,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<Result<Self,CreditWait>,NetworkError>{
+        if primary==0||primary>1024{return Err(NetworkError::Limit("Fire actual Source population"));}
         let bytes=Self::capacity_bytes(primary);
-        let Some(credit)=cache.reserve_temporary_cpu(bytes)else{return Ok(None);};
-        if graph.budget().usage().bytes.checked_add(bytes).is_none_or(|n|n>graph.budget().limits().bytes){return Ok(None);}
-        let mut sources=Self::new(graph,primary)?;sources.cache_credit=Some(credit);Ok(Some(sources))
+        if bytes>BYTES{return Err(NetworkError::Limit("Fire target and retained-object invoice"));}
+        let credit=match cache_room(cache,bytes){Ok(p)=>p,Err(wait)=>return Ok(Err(wait))};
+        if let Err(wait)=graph_room(graph,bytes){return Ok(Err(wait));}
+        let mut sources=match Self::new(graph,primary){
+            Ok(s)=>s,
+            Err(NetworkError::Limit("retained graph budget"))=>return Ok(Err(graph_wait(graph,bytes))),
+            Err(e)=>return Err(e),
+        };sources.cache_credit=Some(credit);Ok(Ok(sources))
     }
     pub(crate) fn prepare_cache_room(&mut self,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<bool,NetworkError>{
         self.prepare_cache_room_for_parked(graph,ids,cache,0)
     }
     pub(crate) fn prepare_cache_room_for_parked(&mut self,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,required:usize)->Result<bool,NetworkError>{
+        Ok(self.try_prepare_cache_room_for_parked(graph,ids,cache,required)?.is_ok())
+    }
+    fn try_prepare_cache_room_for_parked(&mut self,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,required:usize)->Result<Result<(),CreditWait>,NetworkError>{
         if !ids.graph_budget().same_owner(graph.budget())||self.issuer.as_ref().is_some_and(|old|!old.same_pool(ids)){return Err(NetworkError::Invalid("Source semantic namespace changed before scene commit"));}
         if !self.owner.same_graph(&graph.identity()){return Err(NetworkError::Invalid("Source semantic graph changed before scene commit"));}
         let count=ids.source_loose_scope_for_parked(required)?.limit();
         if self.cache_credit.as_ref().is_none_or(|p|!cache.owns_temporary_cpu(p)){
-            let Some(credit)=cache.reserve_temporary_cpu(self.actual_bytes())else{return Ok(false);};
+            let credit=match cache_room(cache,self.actual_bytes()){Ok(p)=>p,Err(wait)=>return Ok(Err(wait))};
             // Funding is acquired before the exact retained bank changes Cache.
             let old=self.cache_credit.replace(credit);drop(old);
         }
         if count>self.entries.capacity(){
             let new_bytes=count.checked_mul(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>()).ok_or(NetworkError::Limit("Source semantic DTO invoice"))?;
-            if graph.budget().usage().bytes.checked_add(new_bytes).is_none_or(|n|n>graph.budget().limits().bytes){return Ok(false);}
-            let Some(mut staging)=cache.reserve_temporary_cpu(new_bytes)else{return Ok(false);};
+            if self.actual_bytes().checked_add((count-self.entries.capacity())*(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>())).is_none_or(|n|n>BYTES){return Err(NetworkError::Limit("Source live union family invoice"));}
+            if let Err(wait)=graph_room(graph,new_bytes){return Ok(Err(wait));}
+            let mut staging=match cache_room(cache,new_bytes){Ok(p)=>p,Err(wait)=>return Ok(Err(wait))};
             let old_bytes=self.entries.capacity()*std::mem::size_of::<Entry>()+self.near.capacity()*std::mem::size_of::<Key>();
-            self.grow_live_room_to(ids,count)?;
+            match self.grow_live_room_to(ids,count){
+                Ok(())=>{},
+                Err(NetworkError::Limit("retained graph budget"))=>return Ok(Err(graph_wait(graph,new_bytes))),
+                Err(e)=>return Err(e),
+            }
             // grow_live_room drops OLD vectors before this contraction.
             let current=self.cache_credit.as_mut().unwrap();current.shrink_to(current.bytes()-old_bytes).map_err(|_|NetworkError::Invalid("Source semantic DTO credit contraction"))?;
             staging.move_bytes_to(current,new_bytes).map_err(|_|NetworkError::Invalid("Source semantic DTO same-Cache transfer"))?;
         }
         if self.issuer.is_none(){self.issuer=Some(ids.clone());}
-        Ok(true)
+        Ok(Ok(()))
+    }
+    fn validate_prepaid(&self,graph:&DriveGraph,ids:&sop_core::city_identity::CityIds,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>)->Result<(),NetworkError>{
+        if !self.owner.same_graph(&graph.identity())||!ids.graph_budget().same_owner(graph.budget())||!self.issuer.as_ref().is_some_and(|old|old.same_pool(ids)){
+            return Err(NetworkError::Invalid("candidate semantic prepaid owner changed"));
+        }
+        if !self.cache_credit.as_ref().is_some_and(|p|cache.owns_temporary_cpu(p)&&p.bytes()>=self.actual_bytes())||ids.source_loose_scope()?.limit()>self.entries.capacity(){
+            return Err(NetworkError::Invalid("candidate semantic prepaid capacity changed"));
+        }Ok(())
     }
     pub(crate) fn cache_bytes(&self)->Option<usize>{self.cache_credit.as_ref().map(sop_world::streaming::TemporaryCpu::bytes)}
     /// Prepay true old/new DTO storage before any Source callback changes cars.
@@ -821,6 +938,70 @@ impl native_fire::Targets for Sources {
 mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds, vehicle::{self,FourWheelClass}};
+    #[test]
+    fn candidate_credit_refusal_blocks_writer_then_retries_with_independent_owner(){
+        let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),1024).unwrap();
+        let cache=sop_world::streaming::Cache::new(sop_world::streaming::Budget{cpu_bytes:8*1024*1024,..Default::default()}).unwrap();
+        let old=Sources::new_with_cache(&graph,&ids,&cache).unwrap().unwrap();
+        let old_bytes=cache.counts().cpu_bytes;let old_graph=graph.budget().usage().bytes;
+        let mut candidate=Candidate::default();assert!(!candidate.ready());assert!(candidate.take().is_err());
+        let blocker=cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+        assert!(!candidate.prepay(true,&graph,&ids,&cache).unwrap());
+        assert!(!candidate.ready(),"the actual Main writer gate remains closed");
+        assert!(candidate.take().is_err(),"unfunded candidate cannot publish");
+        assert_eq!(candidate.wait(),Some(CreditWait{pool:CreditPool::Cache,needed_bytes:std::mem::size_of::<Candidate>(),available_bytes:0}));
+        assert_eq!(graph.budget().usage().bytes,old_graph);drop(blocker);
+        assert!(candidate.prepay(true,&graph,&ids,&cache).unwrap());
+        candidate.validate(&graph,Some(&ids),&cache).unwrap();
+        assert_eq!(cache.counts().cpu_bytes,old_bytes+candidate.bank.as_ref().unwrap().actual_bytes()+std::mem::size_of::<Candidate>());
+        let prepaid=std::ptr::from_ref(&**candidate.bank.as_ref().unwrap());let usage=(cache.counts().cpu_bytes,graph.budget().usage().bytes);
+        assert!(candidate.prepay(true,&graph,&ids,&cache).unwrap());assert_eq!(usage,(cache.counts().cpu_bytes,graph.budget().usage().bytes));
+        let published=candidate.take().unwrap().unwrap();assert_eq!(prepaid,std::ptr::from_ref(&*published));
+        assert!(!candidate.ready());assert!(candidate.take().is_err());drop((published,candidate));
+        assert_eq!(cache.counts().cpu_bytes,old_bytes,"candidate cancellation/retirement refunds only its independent bank");
+        assert_eq!(graph.budget().usage().bytes,old_graph);drop(old);assert_eq!(cache.counts().cpu_bytes,0);
+    }
+    #[test]
+    fn candidate_graph_wait_and_invalid_ownership_are_distinct(){
+        let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),1024).unwrap();
+        let cache=sop_world::streaming::Cache::new(Default::default()).unwrap();
+        let needed=std::mem::size_of::<Candidate>();let available=needed-1;
+        let blocker=graph.budget().reserve_memory(graph.budget().limits().bytes-graph.budget().usage().bytes-available).unwrap();
+        let mut candidate=Candidate::default();assert!(!candidate.prepay(true,&graph,&ids,&cache).unwrap());
+        assert_eq!(candidate.wait(),Some(CreditWait{pool:CreditPool::Graph,needed_bytes:needed,available_bytes:available}));
+        assert_eq!(cache.counts().cpu_bytes,0,"failed graph funding drops its tentative Cache loan");drop(blocker);
+        assert!(candidate.prepay_header(&graph,&cache).unwrap());
+        let bank_bytes=Sources::capacity_bytes(1024);
+        let blocker=graph.budget().reserve_memory(graph.budget().limits().bytes-graph.budget().usage().bytes-bank_bytes+1).unwrap();
+        assert!(!candidate.prepay(true,&graph,&ids,&cache).unwrap());
+        assert_eq!(candidate.wait(),Some(CreditWait{pool:CreditPool::Graph,needed_bytes:bank_bytes,available_bytes:bank_bytes-1}));
+        assert_eq!(cache.counts().cpu_bytes,std::mem::size_of::<Candidate>(),"bank refusal keeps only the exact header loan");drop(blocker);
+        assert!(candidate.prepay(true,&graph,&ids,&cache).unwrap());
+        let foreign=CityIds::new(graph.budget(),1024).unwrap();
+        assert!(candidate.validate(&graph,Some(&foreign),&cache).is_err());
+        assert!(candidate.prepay(true,&graph,&foreign,&cache).is_err());assert!(!candidate.ready());assert_eq!(candidate.wait(),None);
+        assert!(candidate.take().is_err());drop(candidate);assert_eq!(cache.counts().cpu_bytes,0);
+        let mut absent=Candidate::default();assert!(absent.not_requested().unwrap());assert!(absent.take().unwrap().is_none());
+    }
+    #[test]
+    fn candidate_retains_primary_through_dto_wait_and_rejects_stale_capacity(){
+        let graph=DriveGraph::default();let ids=CityIds::new_with_parked_pool(graph.budget(),1024,2416,3000).unwrap();
+        let cache=sop_world::streaming::Cache::new(sop_world::streaming::Budget{cpu_bytes:Sources::capacity_bytes(1024)+std::mem::size_of::<Candidate>(),..Default::default()}).unwrap();
+        let mut candidate=Candidate::default();assert!(!candidate.prepay(true,&graph,&ids,&cache).unwrap());
+        let bank=candidate.bank.as_ref().unwrap();assert_eq!(cache.counts().cpu_bytes,bank.actual_bytes()+std::mem::size_of::<Candidate>());
+        let wait=candidate.wait().unwrap();assert_eq!(wait.pool,CreditPool::Cache);assert_eq!(wait.available_bytes,0);
+        assert_eq!(wait.needed_bytes,(1024+3000+1)*(std::mem::size_of::<Entry>()+std::mem::size_of::<Key>()));
+        let foreign=CityIds::new_with_parked_pool(graph.budget(),1024,2416,3000).unwrap();
+        assert!(candidate.prepay(true,&graph,&foreign,&cache).is_err(),"a partially funded bank already owns its exact issuer");
+        assert!(!candidate.ready());assert!(candidate.take().is_err());drop(candidate);assert_eq!(cache.counts().cpu_bytes,0);
+        let cache=sop_world::streaming::Cache::new(Default::default()).unwrap();
+        let mut candidate=Candidate::default();assert!(candidate.prepay(true,&graph,&ids,&cache).unwrap());
+        let held=ids.parked_pool().unwrap().reserve_capacity(3000).unwrap();ids.ensure_parked_available(1).unwrap();
+        assert!(candidate.validate(&graph,Some(&ids),&cache).is_err(),"commit never allocates for a changed namespace");
+        assert!(candidate.prepay(true,&graph,&ids,&cache).unwrap());candidate.validate(&graph,Some(&ids),&cache).unwrap();drop((held,candidate));
+        assert_eq!(cache.counts().cpu_bytes,0);
+        eprintln!("Candidate header={}B CreditWait={}B; Sources={}B invoice is sizeof-derived",std::mem::size_of::<Candidate>(),std::mem::size_of::<CreditWait>(),std::mem::size_of::<Sources>());
+    }
     #[test]
     #[cfg(feature="rapier-physics")]
     fn armed_blast_catchment_includes_immediate_fuse_neighbors_and_keeps_real_height(){

@@ -722,6 +722,7 @@ enum Event {
     SaveTransfer(native_save_transfer_host::Completion),
 }
 struct MenuCandidate {
+    semantic_sources:native_fire_sources::Candidate,
     ids: Option<sop_core::city_identity::CityIds>,
     buses:Option<Box<native_buses::State>>,
     prepared: native_live_new_game_main::Session,
@@ -2125,6 +2126,7 @@ impl App {
         &mut self,
         mut resume: saves::restore::Resume,
         foot: [f64; 2],
+        semantic_sources:native_fire_sources::Candidate,
     ) -> Result<()> {
         if resume.weather_requires_picture() {self.require_weather_picture()?;}
         let mission_seed = resume.mission_seed();
@@ -2411,6 +2413,7 @@ impl App {
             })
             .transpose()?};
         self.menu_candidate = Some(Box::new(MenuCandidate {
+            semantic_sources,
             ids:candidate_ids,
             buses:bus_candidate,
             prepared: native_live_new_game_main::Session::Restored(prepared),
@@ -2436,13 +2439,35 @@ impl App {
             write_started:false,
         }));
         self.menu_loading = true;
+        // Exact candidate IDs now exist. Prepay before population work and the
+        // auto writer; credit backpressure keeps this same candidate owned.
+        self.prepay_menu_candidate_sources()?;
         Ok(())
+    }
+    fn prepay_menu_candidate_sources(&mut self)->Result<bool>{
+        let Some(c)=self.menu_candidate.as_ref()else{return Ok(true);};
+        if matches!(c.prepared,native_live_new_game_main::Session::FreshHeldStart(_)){return Ok(true);}
+        let requested=self.mission_sources_requested(c.mission_seed.is_ok())
+            && !(self.fire.source_epoch()==Some(c.epoch)&&self.fire.sources.is_some());
+        let c=self.menu_candidate.as_mut().unwrap();
+        if !requested {
+            return if let (Some(stream),Some(ids))=(&self.streaming,c.ids.as_ref()){
+                Ok(c.semantic_sources.prepay(false,&stream.navigation.drive,ids,&stream.cache)?)
+            }else{Ok(c.semantic_sources.not_requested()?)};
+        }
+        let stream=self.streaming.as_ref().context("Source reference graph not prepared")?;
+        let ids=c.ids.as_ref().context("Source semantic candidate issuer absent")?;
+        Ok(c.semantic_sources.prepay(true,&stream.navigation.drive,ids,&stream.cache)?)
     }
     fn maybe_commit_menu_load(&mut self) -> Result<()> {
         if self.menu_candidate.is_some()&&self.cycle_take.active(){self.cancel_cycle_take()?;}
         if let Some(c)=&self.menu_candidate&&let Some(book)=&c.shared_bikes{anyhow::ensure!(c.ids.as_ref().is_some_and(|ids|book.owns_city(ids)),"saved candidate shared-bike identity owner mismatch before write");}
         if self.menu_candidate.as_ref().is_some_and(|c|!c.write_started){
+            if !self.prepay_menu_candidate_sources()?{return Ok(());}
             if !self.poll_candidate_population()? {return Ok(());}
+            // Population admission may grow this SAME namespace. Pay its exact
+            // resulting DTO union before any auto-save bytes can be written.
+            if !self.prepay_menu_candidate_sources()?{return Ok(());}
             let candidate=self.menu_candidate.as_mut().unwrap();
             let native_live_new_game_main::Session::Restored(prepared)=&candidate.prepared else{return Ok(());};
             let job=prepared.auto_job(self.options.save_dir.clone().context("saving is off")?);
@@ -2507,7 +2532,11 @@ impl App {
         let is_fresh=matches!(self.menu_candidate.as_ref().unwrap().prepared,native_live_new_game_main::Session::FreshHeldStart(_));
         let source_references=if is_fresh{
             match &mut self.menu_candidate.as_mut().unwrap().prepared{native_live_new_game_main::Session::FreshHeldStart(p)=>p.sources.take(),_=>None}
-        }else{self.prepare_mission_sources(u64::from(candidate_epoch),candidate_seed.is_ok())?};
+        }else{
+            let c=self.menu_candidate.as_mut().unwrap();
+            if let Some(stream)=&self.streaming{c.semantic_sources.validate(&stream.navigation.drive,c.ids.as_ref(),&stream.cache)?;}
+            c.semantic_sources.take()?
+        };
         let prepared_source=source_references.as_ref().map(|s|std::ptr::from_ref(&**s));
         self.stop_missions_for_scene()?;
         self.install_mission_seed_prepared(candidate_seed,u64::from(candidate_epoch),source_references)?;
@@ -7845,9 +7874,12 @@ impl App {
         let ids=self.menu_candidate.as_ref().filter(|c|c.epoch==scene_epoch).and_then(|c|c.ids.as_ref()).or(self.city_ids.as_ref());
         self.prepare_mission_sources_for(epoch,mission_available,primary,ids)
     }
-    fn prepare_mission_sources_for(&self,epoch:u64,mission_available:bool,primary:usize,ids:Option<&sop_core::city_identity::CityIds>)->Result<Option<Box<native_fire_sources::Sources>>>{
+    fn mission_sources_requested(&self,mission_available:bool)->bool{
         let services=self.options.fire_brigade||self.options.player_helicopters||self.options.police||self.options.ambulances||self.options.refuse;
-        if !(self.options.stream&&self.options.traffic&&self.options.crowd&&(mission_available||services)){return Ok(None);}
+        self.options.stream&&self.options.traffic&&self.options.crowd&&(mission_available||services)
+    }
+    fn prepare_mission_sources_for(&self,epoch:u64,mission_available:bool,primary:usize,ids:Option<&sop_core::city_identity::CityIds>)->Result<Option<Box<native_fire_sources::Sources>>>{
+        if !self.mission_sources_requested(mission_available){return Ok(None);}
         let scene_epoch=u32::try_from(epoch)?;
         if self.fire.source_epoch()==Some(scene_epoch)&&self.fire.sources.is_some(){return Ok(None);}
         let stream=self.streaming.as_ref().context("Source reference graph not prepared")?;
@@ -9151,7 +9183,13 @@ impl App {
             value["source_links"]=self.source_links.status();
             value["native_build"]=native_build_identity::value();
             value["native_feedback"]=serde_json::json!({"exported":self.feedback.exported,"bytes":self.feedback.bytes,"attachment_extent":[self.feedback.width,self.feedback.height],"page":native_feedback::PAGE,"hosted_import_qualified":false,"submitted_by_native":false});
-            value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch});
+            let semantic_candidate=self.menu_candidate.as_ref().filter(|c|matches!(c.prepared,native_live_new_game_main::Session::Restored(_))).map(|c|serde_json::json!({"stage":"source_bank","prepared":c.semantic_sources.ready(),"wait":c.semantic_sources.wait()}))
+                .or_else(||{
+                    self.pending_restore.as_ref()?;if self.restore_placed.as_ref()?.is_err(){return None;}
+                    let stream=self.streaming.as_ref()?;
+                    native_fire_sources::Candidate::header_wait(&stream.navigation.drive,&stream.cache).map(|wait|serde_json::json!({"stage":"candidate_header","prepared":false,"wait":wait}))
+                });
+            value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch,"semantic_candidate":semantic_candidate});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
             value["restoring"] = (self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())).into();
             value["countryside"] = self.streaming.as_ref().map(Streaming::countryside_status).into();
@@ -10113,6 +10151,14 @@ impl ApplicationHandler<Event> for App {
                 }
                 let candidate=self.pending_restore.as_ref().is_some_and(|r|self.menu_loading||r.is_cycle()||r.is_owned_four_wheel()||self.options.stream&&!self.options.foundation&&r.plan.car.is_none());
                 if result.is_ok()&&!candidate{match self.prepare_scene_stop(){Ok(true)=>{},Ok(false)=>{self.restore_placed=Some(result);return;},Err(error)=>{self.fail(event_loop,format!("resume stop: {error:#}"));return;}}}
+                let mut semantic_sources=native_fire_sources::Candidate::default();
+                if result.is_ok()&&candidate&&let Some(stream)=&self.streaming{
+                    match semantic_sources.prepay_header(&stream.navigation.drive,&stream.cache){
+                        Ok(true)=>{},
+                        Ok(false)=>{self.restore_placed=Some(result);return;},
+                        Err(error)=>{if self.menu_loading{self.menu_load_failed(saves::load::Kind::Unsupported,error);}else{self.fail(event_loop,format!("resume header: {error:#}"));}return;}
+                    }
+                }
                 let Some(resume) = self.pending_restore.take() else {
                     return;
                 };
@@ -10123,7 +10169,7 @@ impl ApplicationHandler<Event> for App {
                     let startup = !self.menu_loading;
                     let result = result
                         .map_err(anyhow::Error::msg)
-                        .and_then(|foot| self.prepare_menu_candidate(resume, foot));
+                        .and_then(|foot| self.prepare_menu_candidate(resume, foot,semantic_sources));
                     if let Err(error) = result {
                         if startup {
                             self.fail(event_loop, format!("resume failed: {error:#}"));
