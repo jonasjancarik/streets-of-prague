@@ -1,5 +1,30 @@
 # Rust parallel implementation
 
+## Current native owners, R237 cold dependency repair — 9 December
+
+Main owns integration, contracts and the serialized device queue. R237 is built
+and frozen as4d33cee1; no Main build or game is active. Its latest short sample
+fails cold settling because six real rail receiver neighbors are not demanded,
+with no pending cook jobs. No warmed baseline or matched speedup exists.
+
+- Tram recovery is active in `.claude/worktrees/rust-static-tram-r234`, branch
+  `codex/rust-static-tram-r234`, persistent physics Cargo target. It owns bounded
+  one-hop receiver demand, durable receiver-only ownership and current lineage,
+  promotion, replacement and shrink behavior. No recursive source halo or new
+  receiver GPU requirement; all real source homes and ground roles remain.
+- Refresh review provides an independent read-only ownership/lifecycle audit;
+  it has no build or device ownership. Main reviews complete application wiring.
+- Water recovery has returned. Actual default constructor tests are integrated;
+  the failed R237 sample nevertheless records21/21 current uploads without
+  errors and max837,412B including metadata/1MiB. This is bounded upload evidence,
+  with visual/recovery/full-family acceptance still separate. Private failed
+  quality work remains preserved and unmerged.
+
+Keep the original readiness deadline and49-slot/2GiB/1280MiB limits. Every failed
+receipt, immutable binary and protected user change remains preserved. Native
+completion still precedes every deferred browser/platform implementation gate.
+Historical owner lists below are evidence, not live worker assignments.
+
 ## Current native owners after resume, R235 preparation — 8 December
 
 Main owns integration, the serialized device queue and the unfinished throughput
