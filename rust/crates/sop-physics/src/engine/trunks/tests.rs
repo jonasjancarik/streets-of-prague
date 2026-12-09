@@ -270,6 +270,29 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
     let mut bank=Trunks::prepare(&source,CAPACITY).unwrap();
     let first=selected[0].unwrap();let second=selected[1].unwrap();
     let owners=Arc::strong_count(&tile.world);
+    // The full repeated query can leave less room than ONE complete cook.
+    // Actual district receipt1796855727600-14080 leaves61585 units spent.
+    // Every retry must make real geometry progress without a partial backend
+    // publication, additional World owner, or a larger work/shape allowance.
+    for candidate in selected.iter().flatten(){
+        let expected=bank.templates[candidate.kind].cook(&source,candidate,trees.outlines[candidate.ordinal]).unwrap();
+        let mut partial_bank=Trunks::prepare(&source,CAPACITY).unwrap();
+        let one=[Some(*candidate)];let mut paid=0;let mut calls=0;
+        loop{let mut work=61585;let held=partial_bank.prepare_cooks(&source,&chunks,&one,&mut work).unwrap();paid+=work-61585;calls+=1;
+            assert!(work<=65536);assert_eq!(partial_bank.count(),0);assert_eq!(partial_bank.bytes(),wood_shape_bytes(candidate.kind));assert_eq!(Arc::strong_count(&tile.world),owners);
+            if held.is_none(){break;}assert!(partial_bank.cooking.is_some());assert!(calls<8);
+            partial_bank.reconcile_prepared(&one,&chunks);
+        }
+        assert_eq!(paid,cook_work(&source,&bank.templates,candidate));
+        let actual=partial_bank.prepared.iter().flatten().next().unwrap().collider.shape().as_trimesh().unwrap();
+        let expected=expected.shape().as_trimesh().unwrap();assert_eq!(actual.vertices(),expected.vertices());assert_eq!(actual.indices(),expected.indices());
+        // Cancellation must also release a partly constructed current shape.
+        partial_bank.prepared.iter_mut().for_each(|p|*p=None);let mut work=64000;
+        assert!(partial_bank.prepare_cooks(&source,&chunks,&one,&mut work).unwrap().is_some());assert!(partial_bank.cooking.is_some());
+        let mut changed=one;changed[0].as_mut().unwrap().year+=1.;partial_bank.reconcile_prepared(&changed,&chunks);assert_eq!(partial_bank.bytes(),0);
+        let mut work=64000;partial_bank.prepare_cooks(&source,&chunks,&one,&mut work).unwrap();
+        partial_bank.retire_prepared(Ticket{generation:2,..ticket});assert!(partial_bank.cooking.is_some());partial_bank.retire_prepared(ticket);assert_eq!(partial_bank.bytes(),0);
+    }
     let mut work=65536-cook_work(&source,&bank.templates,&first);
     assert_eq!(bank.prepare_cooks(&source,&chunks,&selected,&mut work).unwrap(),Some((ticket.tile,second.ordinal)));
     assert_eq!(work,65536);assert_eq!(bank.prepared.iter().flatten().count(),1);
@@ -960,7 +983,7 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     let room_delta=(STORAGE_CAPACITY-CAPACITY)*(std::mem::size_of::<Option<Installed>>()+std::mem::size_of::<Option<Contact>>()+std::mem::size_of::<Option<TreeKnock>>());
     // Frozen bank alignment before Collider preparation moved into records.
     let metadata=(std::mem::size_of::<usize>()+std::mem::size_of::<[usize;5]>()+std::mem::size_of::<bool>()).next_multiple_of(std::mem::align_of::<UpperNode>());
-    assert_eq!(Trunks::records_bytes(),historical+room_delta+metadata+std::mem::size_of::<[Option<PreparedWood>;STORAGE_CAPACITY]>());
+    assert_eq!(Trunks::records_bytes(),historical+room_delta+metadata+std::mem::size_of::<[Option<PreparedWood>;STORAGE_CAPACITY]>()+std::mem::size_of::<Option<CookingWood>>());
 }
 #[test]
 fn actual_ujezd_startup_pair_accepts_authored_upper_wood_fitting(){

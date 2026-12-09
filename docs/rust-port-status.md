@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## Moving estate route reaches canonical tree work starvation — 9 December
+
+The unchanged optimized R262 binary resumes the real Estate Source save and drives about57m with full18 content before a genuine canonical tree hold at51_60 row197. Receipt1796855727600-14080 FAIL109.9449s/889completed ticks; final autosave unavailable and owned SIGTERM cleanup are not a clean-exit pass. Full query61585work leaves insufficient room for one complete cook; pending_cooks0 proves the earlier whole-collider continuation cannot start this recipe. Existing65536work/shape/collider/deadline limits remain unchanged.
+
+R263 retains partial canonical vertex/index construction under the same prepaid shape overlap. Every retry still performs the complete current Source/body query; same ticket/World/rest recipe authentication, cancellation, retirement and atomic publication remain required. Ordered vertices/indices and the original per-cook work invoice must match the independent existing one-pass implementation. Focused Physics regression compiling, then one native candidate and the affected actual district route. No new gameplay pass or broad stage completion claimed.
+
+Focused Physics compile/test PASS189.4808s; the one affected canonical-cook test executes0.30s and verifies61585spent-query continuation, exact ordered mesh/index equality, unchanged total work invoice, no partial backend publication, Weak World ownership, changed-recipe cancellation and generation-specific retirement. Four related already-built CPU checks PASS0.9547s total: exact paid record layout, real coarse/fine shape upgrade and fallen state, canonical crown contact/Wall relay, Native record/collider room. One optimized native candidate follows; these CPU checks do not qualify district gameplay.
+
+The first district attempt1796855485164-40296 stopped at66ticks on an observer-only unknown-shape refusal, owned exit0. Its clearance preview lacked actual loose shared bicycles. The observer now authenticates fullID/held/transform state and exact Source car.ts dimension input, using a conservative complete-height bound; missing/stale witnesses still refuse, and genuine obstacles still block. Existing CPU guards and actual failed-snapshot replay pass. Native physics was unchanged for that correction. All failed receipts and the earlier special diagnostic-reset failure remain preserved. Browser work stays deferred; full native parity remains active.
+
 ## Optimized native player build refreshed — 9 December
 
 R262 source485989556/frozend68fccbe opt3 strict23.3671s/production196.0994s PASS. Same existing full18 ordinary product lifecycle PASS143.5378s/405real ticks:0.6244m walk, timed Hatch entry,3.3740m Physical throttle/steer/brake/exit, manual Source save, Return/Continue, exact fresh-process restoration, map-picked New and live New. All3owned processes exit0 with no fatal/GPU fault. Night eye/normal overhead and ordinary native window reviewed. Receipt1796854146746-29376; no all-family/performance/audio/full-stage claim.

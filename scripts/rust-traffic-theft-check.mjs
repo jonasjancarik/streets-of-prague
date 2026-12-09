@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {acceptedRenderSamples} from './rust-first-person-check.mjs';
 import {readFileSync,statSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {gunzipSync} from 'node:zlib';
 import {join} from 'node:path';
 import {walkSourceRoute,usableWalk} from './rust-courier-walk.mjs';
 import {sourceRoadProfile,roadState} from './rust-rapier-r2-sedans.mjs';
@@ -53,6 +54,27 @@ export function candidates(s){
 const bodyCatalogue=JSON.parse(readFileSync(new URL('../rust/tests/fixtures/vehicles.json',import.meta.url))).profiles;
 let sourceBodyRadius=Math.max(...bodyCatalogue.map(p=>Math.hypot(p.geometry.length,p.geometry.width)/2));
 const sourceBodyClasses=new Set(bodyCatalogue.map(p=>p.class)),busGeometry=new Map();
+// Only dimensions are consumed from this existing Source export. They come
+// from TYPES in car.ts, whose exact input must still match; ride/tuning traces
+// in the same artifact are not used to certify a clearance.
+const cycleDimensions=(()=>{
+ const fixture=JSON.parse(gunzipSync(readFileSync(new URL('../rust/tests/fixtures/two-wheel.json.gz',import.meta.url)),{maxOutputLength:64*1024*1024}));
+ assert.equal(createHash('sha256').update(readFileSync(new URL('../src/car.ts',import.meta.url))).digest('hex'),fixture.hashes['src/car.ts'],'actual Source cycle dimensions changed');
+ return new Map(fixture.profiles.map(p=>{const {length,width,height}=p.spec;assert(['bike','moto'].includes(p.kind)&&[length,width,height].every(v=>Number.isFinite(v)&&v>0));return[p.kind,{length,width,height}];}));
+})();
+function looseCycleGeometry(s,row){
+ const spec=cycleDimensions.get(row.kind),state=s.motion?.body_states?.find(b=>same(b.id,row.id)),t=row.transform;
+ if(!spec||row.loose!==true||!s.motion?.cycle_poses?.includes(row)||!state||state.held!==false||state.hold_reason!==null
+   ||s.motion.fault||s.physics.held_source_prefix||!t?.origin?.every(Number.isFinite)||t.origin[0]!==row.x||t.origin[1]!==row.y
+   ||t.axes?.length!==3||!t.axes.every(a=>a.length===3&&a.every(Number.isFinite)))return null;
+ for(let i=0;i<3;i++)for(let j=i;j<3;j++)if(Math.abs(t.axes[i].reduce((v,x,k)=>v+x*t.axes[j][k],0)-(i===j?1:0))>1e-8)return null;
+ // A sphere around the actual Source pivot contains the complete dimension
+ // box at every lean, including the full height above a ground-level pivot.
+ // Its square projection is intentionally conservative for this preview.
+ const diameter=2*Math.hypot(spec.length/2,spec.width/2,spec.height);
+ if(diameter/2>sourceBodyRadius)return null;
+ return{length:diameter,width:diameter};
+}
 export function bindBusCorridorGeometry(file,{data,assets}){
  const bytes=readFileSync(file),index=JSON.parse(readFileSync(join(data,'index.json')));
  const identity=busServiceIdentity(bytes,index,readFileSync(join(data,'buses.json')),readFileSync(join(assets,'car-drivers.glb')),name=>readFileSync(join(data,name)));
@@ -103,6 +125,7 @@ function parkingBodyRows(s,target){
      &&Number.isFinite(heading)&&Math.abs(Math.atan2(Math.sin(heading-row.h),Math.cos(heading-row.h)))<1e-8
      &&[spec.length,spec.width].every(v=>Number.isFinite(v)&&v>0))geometry={length:spec.length,width:spec.width};
   }
+  if(!body)geometry=looseCycleGeometry(s,row);
   add(row.id,row,geometry);
  }
  return rows;
@@ -405,6 +428,13 @@ export async function selfTest(){
  const cycleBlocked=parkedEgress(cycle,ego,{forward:-1});assert.equal(cycleBlocked.ready,false);assert.equal(cycleBlocked.unknown.length,0);assert.deepEqual(cycleBlocked.rearId,bikeId);
  for(const change of [s=>s.physics.r2.ridden_bikes[0].id.generation++,s=>s.physics.r2.ridden_bikes[0].state.kind='moto',s=>s.physics.r2.ridden_bikes[0].readback.sequence--,s=>s.physics.r2.ridden_bikes[0].readback.owner++,s=>s.motion.cycle_poses[0].x--,s=>s.motion.cycle_poses[0].h=1,s=>s.physics.r2.ridden_bikes[0].state.spec.width=0]){
   const bad=structuredClone(cycle);change(bad);assert.deepEqual(parkedEgress(bad,ego).unknown,[bikeId],'unverified cycle must remain an unknown corridor body');
+ }
+ const loose=structuredClone(cycle);loose.physics.r2.ridden_bikes=[];
+ Object.assign(loose.motion.cycle_poses[0],{loose:true,transform:{origin:[-6,0,0],axes:[[1,0,0],[0,1,0],[0,0,1]]}});
+ loose.motion.body_states=[{id:{...bikeId},held:false,hold_reason:null}];
+ const looseBlocked=parkedEgress(loose,ego,{forward:-1});assert.equal(looseBlocked.ready,false);assert.equal(looseBlocked.unknown.length,0);assert.deepEqual(looseBlocked.rearId,bikeId,'actual loose bicycle still blocks the preview');
+ for(const change of [s=>s.motion.body_states[0].id.generation++,s=>s.motion.body_states[0].held=true,s=>s.motion.body_states[0].hold_reason='support',s=>s.motion.cycle_poses[0].transform.origin[0]--,s=>s.motion.cycle_poses[0].transform.axes[0][0]=2,s=>s.motion.cycle_poses[0].loose=false,s=>s.physics.held_source_prefix=true]){
+  const bad=structuredClone(loose);change(bad);assert.deepEqual(parkedEgress(bad,ego).unknown,[bikeId],'unverified loose cycle must remain an unknown corridor body');
  }
  const unknownBody=structuredClone(rearClear);unknownBody.physics.r2.nearby_four_wheel.push({id:{slot:9,generation:1},readback:{owner:7,sequence:9,model:[[1,0,0,0],[0,1,0,0],[0,0,1,0],[-4,0,0,1]]}});assert.equal(parkedEgress(unknownBody,ego).ready,false);
  const shortCensus=structuredClone(rearClear);shortCensus.parking.live.nearby=Array.from({length:16},(_,n)=>({...front,id:{slot:5+n,generation:1},distance:.1}));assert.equal(parkedEgress(shortCensus,ego).logical_complete,false);
