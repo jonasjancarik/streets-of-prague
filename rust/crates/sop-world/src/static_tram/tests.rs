@@ -342,8 +342,9 @@ fn actual_praha_static_tram_53_59_and_charles_packet_indices() {
             _ => panic!("immediate actual data"),
         }
     }
-    let files =
-        Files(PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").expect("actual Prague data root")));
+    let files = Files(PathBuf::from(
+        std::env::var_os("SOP_ACTUAL_PRAHA").expect("actual Prague data root"),
+    ));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
     let catalogue = Arc::new(
@@ -355,8 +356,13 @@ fn actual_praha_static_tram_53_59_and_charles_packet_indices() {
         .unwrap(),
     );
     let cache = std::env::var_os("SOP_R1_FACADE_CACHE").map(|p| Files(PathBuf::from(p)));
-    let mut selected=0;
-    for id in [TileId(53, 59),TileId(52,64),TileId(53,64),TileId(54,64)] {
+    let mut selected = 0;
+    for id in [
+        TileId(53, 59),
+        TileId(52, 64),
+        TileId(53, 64),
+        TileId(54, 64),
+    ] {
         for captured in [false, true] {
             let mut input = ready(TileBytes::fetch(&files, &index, id))
                 .unwrap()
@@ -384,59 +390,125 @@ fn actual_praha_static_tram_53_59_and_charles_packet_indices() {
                 )
             }
             .unwrap();
-            let bank=tile.static_tram.as_ref().expect("actual requested static-tram packet").as_ref().expect("53_59 complete packet must fit the unchanged family and tile budgets");
-            assert!(bank.retained_bytes()<=OUTPUT_BYTES);
-            assert_eq!(bank.stats.lines,tile.world.tiles[0].metadata.rails.as_ref().unwrap().iter().filter(|r|r.kind=="tram").count());
+            let bank = tile
+                .static_tram
+                .as_ref()
+                .expect("actual requested static-tram packet")
+                .as_ref()
+                .expect("53_59 complete packet must fit the unchanged family and tile budgets");
+            assert!(bank.retained_bytes() <= OUTPUT_BYTES);
+            assert_eq!(
+                bank.stats.lines,
+                tile.world.tiles[0]
+                    .metadata
+                    .rails
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r.kind == "tram")
+                    .count()
+            );
             assert!(!bank.parts.is_empty());
-            assert!(bank.parts.iter().all(|p|!p.indices.is_empty()&&p.vertices.len()<=32768&&p.indices.iter().all(|&i|usize::from(i)<p.vertices.len())));
+            assert!(bank.parts.iter().all(|p| !p.indices.is_empty()
+                && p.vertices.len() <= 32768
+                && p.indices.iter().all(|&i| usize::from(i) < p.vertices.len())));
             for p in &bank.parts {
-                assert!(p.charles_setts<=p.indices.len()&&p.charles_setts.is_multiple_of(3));
-                if p.charles_setts>0 {assert_eq!(p.kind,Kind::DeckAsphalt);assert_eq!(p.order,-599);assert_ne!(p.level,0);selected+=p.charles_setts;}
-                if p.kind==Kind::Paint {let hold=p.hold.as_ref().unwrap();assert_eq!(hold.len(),p.vertices.len());assert!(hold.iter().all(|h|h.iter().all(|x|x.is_finite())&&h[2]==0.13));}
-                else {assert!(p.hold.is_none());}
-                assert_eq!(p.bytes(),p.vertices.len()*16+(p.indices.len()*2).div_ceil(4)*4+p.hold.as_ref().map_or(0,|h|h.len()*12));
+                assert!(p.charles_setts <= p.indices.len() && p.charles_setts.is_multiple_of(3));
+                if p.charles_setts > 0 {
+                    assert_eq!(p.kind, Kind::DeckAsphalt);
+                    assert_eq!(p.order, -599);
+                    assert_ne!(p.level, 0);
+                    selected += p.charles_setts;
+                }
+                if p.kind == Kind::Paint {
+                    let hold = p.hold.as_ref().unwrap();
+                    assert_eq!(hold.len(), p.vertices.len());
+                    assert!(
+                        hold.iter()
+                            .all(|h| h.iter().all(|x| x.is_finite()) && h[2] == 0.13)
+                    );
+                } else {
+                    assert!(p.hold.is_none());
+                }
+                assert_eq!(
+                    p.bytes(),
+                    p.vertices.len() * 16
+                        + (p.indices.len() * 2).div_ceil(4) * 4
+                        + p.hold.as_ref().map_or(0, |h| h.len() * 12)
+                );
             }
-            bank.check(&tile.world,tile.source_digest).unwrap();
-            eprintln!("tile={id:?} captured={captured} packet={} bank={} stats={:?}",tile.cpu_budget_bytes,bank.retained_bytes(),bank.stats);
-            let direct = prepare(&tile.world,tile.source_digest,Budget {preparation_bytes: PREPARATION_BYTES,retained_bytes:OUTPUT_BYTES}, &|| false);
-            eprintln!("direct={:?}",direct.as_ref().map(|p|p.retained_bytes()).map_err(|e|format!("{e:#}")));
+            bank.check(&tile.world, tile.source_digest).unwrap();
+            eprintln!(
+                "tile={id:?} captured={captured} packet={} bank={} stats={:?}",
+                tile.cpu_budget_bytes,
+                bank.retained_bytes(),
+                bank.stats
+            );
+            let direct = prepare(
+                &tile.world,
+                tile.source_digest,
+                Budget {
+                    preparation_bytes: PREPARATION_BYTES,
+                    retained_bytes: OUTPUT_BYTES,
+                },
+                &|| false,
+            );
+            eprintln!(
+                "direct={:?}",
+                direct
+                    .as_ref()
+                    .map(|p| p.retained_bytes())
+                    .map_err(|e| format!("{e:#}"))
+            );
             assert!(direct.is_ok());
         }
     }
-    assert!(selected>0,"actual Charles setts index prefixes survive narrowing");
+    assert!(
+        selected > 0,
+        "actual Charles setts index prefixes survive narrowing"
+    );
 }
 
 #[test]
 #[ignore = "actual local Prague captured Source rail/trambed projection; no game/GPU"]
 fn actual_praha_source_seams_preserve_rail_and_trambed_packets() {
-    actual_praha_source_seam_profiles(&[false, true], None,false);
+    actual_praha_source_seam_profiles(&[false, true], None, false);
 }
 #[test]
 #[ignore = "actual local Prague default mixed render proof; no game/GPU"]
 fn actual_praha_default_mixed_render_proof() {
-    actual_praha_source_seam_profiles(&[false], None,false);
+    actual_praha_source_seam_profiles(&[false], None, false);
 }
 #[test]
 #[ignore = "actual canonical default54_62 rail receiver failure; no game/GPU"]
 fn actual_praha_canonical_default_rail_receiver() {
-    actual_praha_source_seam_profiles(&[false],Some(TileId(54,62)),false);
+    actual_praha_source_seam_profiles(&[false], Some(TileId(54, 62)), false);
 }
 #[test]
 #[ignore = "next actual canonical default54_60 rail receiver; no game/GPU"]
-fn actual_praha_canonical_next_rail_receiver(){
-    actual_praha_source_seam_profiles(&[false],Some(TileId(54,60)),true);
+fn actual_praha_canonical_next_rail_receiver() {
+    actual_praha_source_seam_profiles(&[false], Some(TileId(54, 60)), true);
+}
+#[test]
+#[ignore = "R236 full native constructor54_61 receiver/content reproduction; no game/GPU"]
+fn actual_praha_canonical_full_native_rail_receiver() {
+    actual_praha_source_seam_profiles(&[false], Some(TileId(54, 61)), true);
 }
 #[test]
 #[ignore = "all18 actual R235 startup rail owners/cohorts, default render witness; no game/GPU"]
-fn actual_praha_canonical_startup_rail_cohort(){
-    actual_praha_source_seam_profiles(&[false],None,true);
+fn actual_praha_canonical_startup_rail_cohort() {
+    actual_praha_source_seam_profiles(&[false], None, true);
 }
 #[test]
 #[ignore = "required explicit8/2 first failed home diagnostic; no game/GPU"]
 fn actual_praha_quality_source_seam_diagnostic() {
-    actual_praha_source_seam_profiles(&[true], Some(TileId(52, 61)),false);
+    actual_praha_source_seam_profiles(&[true], Some(TileId(52, 61)), false);
 }
-fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId>, canonical:bool) {
+fn actual_praha_source_seam_profiles(
+    profiles: &[bool],
+    only_home: Option<TileId>,
+    canonical: bool,
+) {
     use crate::{
         AssetSource, MapIndex,
         facade_shade::{self, Ground, Limits, Source},
@@ -474,9 +546,25 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
     ));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = canonical.then(|| {
+        Arc::new(
+            crate::native_bins::Catalogue::decode(
+                index.clone(),
+                &ready(files.read("street-furniture.json")).unwrap(),
+                &ready(files.read("lamps.bin.gz")).unwrap(),
+            )
+            .unwrap(),
+        )
+    });
+    let actual_reply = canonical.then(|| {
+        let path = std::env::var_os("SOP_NATIVE_TRAM_ERROR")
+            .expect("actual native full error reply used for content comparison");
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap()["reply"]
+            .clone()
+    });
     // Legacy default IR may prove the same default receiver; a quality render
     // without an actual render witness must never borrow physical geometry.
-    for quality in [false, true] {
+    for quality in [false, true].into_iter().filter(|_| !canonical) {
         let input = ready(TileBytes::fetch(&files, &index, TileId(53, 61)))
             .unwrap()
             .with_source_ground()
@@ -527,30 +615,86 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
     eprintln!("TRAM_DIAGNOSTIC_SCOPE={diagnostic}");
     // R235 error0 startup had only52_61 physical; every other receiver was
     // ordinary. Existing seven-captured preparation remains a separate scope.
-    let captured_tiles:&[TileId] = if canonical{&[TileId(52,61)]}else{&[
-        TileId(52, 61),
-        TileId(52, 60),
-        TileId(51, 61),
-        TileId(52, 62),
-        TileId(51, 60),
-        TileId(51, 62),
-        TileId(52, 59),
-    ]};
-    let homes:&[TileId]=if canonical{&[
-        TileId(52,61),TileId(51,61),TileId(53,61),TileId(51,60),TileId(51,62),TileId(51,59),
-        TileId(54,61),TileId(54,60),TileId(54,62),TileId(51,58),TileId(52,58),TileId(54,59),
-        TileId(51,63),TileId(54,63),TileId(55,62),TileId(54,58),TileId(55,59),TileId(53,58),
-    ]}else{&[TileId(52,61),TileId(53,61),TileId(54,61),TileId(51,61),TileId(54,62)]};
-    let mut failures=Vec::new();
-    let(mut max_peak,mut max_bank,mut max_work)=(0,0,0);
+    let captured_tiles: &[TileId] = if canonical {
+        &[TileId(52, 61)]
+    } else {
+        &[
+            TileId(52, 61),
+            TileId(52, 60),
+            TileId(51, 61),
+            TileId(52, 62),
+            TileId(51, 60),
+            TileId(51, 62),
+            TileId(52, 59),
+        ]
+    };
+    let homes: &[TileId] = if canonical {
+        &[
+            TileId(52, 61),
+            TileId(51, 61),
+            TileId(53, 61),
+            TileId(51, 60),
+            TileId(51, 62),
+            TileId(51, 59),
+            TileId(54, 61),
+            TileId(54, 60),
+            TileId(54, 62),
+            TileId(51, 58),
+            TileId(52, 58),
+            TileId(54, 59),
+            TileId(51, 63),
+            TileId(54, 63),
+            TileId(55, 62),
+            TileId(54, 58),
+            TileId(55, 59),
+            TileId(53, 58),
+        ]
+    } else {
+        &[
+            TileId(52, 61),
+            TileId(53, 61),
+            TileId(54, 61),
+            TileId(51, 61),
+            TileId(54, 62),
+        ]
+    };
+    let mut failures = Vec::new();
+    let (mut max_peak, mut max_bank, mut max_work) = (0, 0, 0);
     for &quality in profiles {
         let build = |id| {
             let captured = captured_tiles.contains(&id);
-            let input = ready(TileBytes::fetch(&files, &index, id))
+            let mut input = ready(TileBytes::fetch(&files, &index, id))
                 .unwrap()
                 .with_source_ground()
                 .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
                 .with_static_tram_request(Request::Requested);
+            if canonical {
+                input = input
+                    .with_roof_clutter(true)
+                    .with_standing_request(crate::standing_trees::Request::Requested)
+                    .with_land_use_request(crate::land_use::Request::Requested)
+                    .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+                    .with_ground_relief_request(crate::ground_relief::Request::Requested);
+                ready(input.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+                if sources.traffic_sign_source().is_some() {
+                    ready(input.fetch_traffic_signs(
+                        &files,
+                        &index,
+                        &sources,
+                        Default::default(),
+                        &|| false,
+                    ))
+                    .unwrap();
+                }
+                ready(input.fetch_ground_relief(&files, &index));
+                //52_61 is the captured constructor seed (mvp uses Maximum);
+                // later ordinary sign workers use Streaming's Generated loan.
+                if !captured && sources.traffic_sign_source().is_some() {
+                    input = input.with_worker_budget(
+                        crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false),
+                    );
+                }
+            }
             let input = if quality {
                 input
                     .with_ground_spacing(crate::ground_quality::Spacing { fine: 2., flat: 8. })
@@ -559,9 +703,20 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
                 input
             };
             let tile = if captured {
-                input.build_r1(index.clone(), Some(sources.clone()), None, || false)
+                input.build_r1(
+                    index.clone(),
+                    Some(sources.clone()),
+                    catalogue.clone(),
+                    || false,
+                )
             } else {
-                input.build_with_sources(index.clone(), Some(sources.clone()))
+                input.build_with_sources_and_coverage_and_bins(
+                    index.clone(),
+                    Some(sources.clone()),
+                    &[],
+                    catalogue.clone(),
+                    || false,
+                )
             }
             .unwrap();
             assert_eq!(
@@ -582,6 +737,135 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
                 tile.cpu_budget_bytes,
                 tile.world.render_spacing,
                 tile.world.paved.as_ref().map(|p| &p.error)
+            );
+            let mut roles = BTreeMap::new();
+            for c in tile
+                .chunks
+                .iter()
+                .filter(|c| c.role.ground_level() == Some(0) && c.visibility.visible(true, false))
+            {
+                let count = roles.entry(c.role).or_insert((0usize, 0usize, 0usize));
+                count.0 += 1;
+                count.1 += c.vertices.len();
+                count.2 += c.indices.len() / 3;
+            }
+            if canonical {
+                assert!(tile.world.source_ground && tile.world.render_ground_layers().is_some());
+                assert_eq!(tile.world.render_spacing, None);
+                assert!(tile.world.render_roof_clutter && tile.shell_requested);
+                assert_eq!(
+                    tile.world.standing_request,
+                    crate::standing_trees::Request::Requested
+                );
+                assert_eq!(
+                    tile.world.land_use_request,
+                    crate::land_use::Request::Requested
+                );
+                assert_eq!(
+                    tile.world.mapped_fences_request,
+                    crate::mapped_fences::Request::Requested
+                );
+                assert_eq!(tile.world.static_tram_request, Request::Requested);
+                assert!(tile.world.road_markings.requested && tile.world.road_paint.requested);
+                use crate::render_roles::Role;
+                let expected = match id {
+                    TileId(54, 61) => Some((386, 221, 0)),
+                    TileId(54, 60) => Some((164, 94, 0)),
+                    TileId(54, 62) => Some((130, 104, 0)),
+                    TileId(53, 61) => Some((0, 0, 632)),
+                    _ => None,
+                };
+                if let Some((paint, tactile, court)) = expected {
+                    for (role, n) in [
+                        (Role::GroundRoadPaint, paint),
+                        (Role::GroundTactile, tactile),
+                        (Role::GroundCourtPaint, court),
+                    ] {
+                        assert_eq!(
+                            roles.get(&role).map_or(0, |c| c.2),
+                            n,
+                            "authored real receiver role {id:?}/{role:?}"
+                        );
+                    }
+                }
+                let reply = actual_reply.as_ref().unwrap();
+                let key = serde_json::json!([id.0, id.1]);
+                let find = |rows: &serde_json::Value| {
+                    rows.as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|r| r["ticket"]["tile"] == key)
+                        .cloned()
+                };
+                if let Some(row) = find(&reply["static_tram"]["layers"]) {
+                    assert_eq!(
+                        row["source_digest"],
+                        serde_json::to_value(tile.source_digest).unwrap()
+                    );
+                    assert_eq!(
+                        row["stats"],
+                        serde_json::to_value(
+                            tile.static_tram.as_ref().unwrap().as_ref().unwrap().stats
+                        )
+                        .unwrap(),
+                        "complete native static bank content/attributes"
+                    );
+                }
+                if let Some(row) = find(&reply["road_markings"]) {
+                    let actual = serde_json::to_value(tile.world.road_markings).unwrap();
+                    for name in [
+                        "requested",
+                        "crossings",
+                        "bars",
+                        "ends",
+                        "classed_ends",
+                        "studs",
+                        "ribs",
+                        "triangles",
+                        "vertices",
+                        "bytes",
+                        "work",
+                        "scratch_bound",
+                    ] {
+                        assert_eq!(
+                            actual[name], row["counts"][name],
+                            "native crossing content {id:?}/{name}"
+                        );
+                    }
+                }
+                if let Some(row) = find(&reply["road_paint"]["tiles"]) {
+                    let actual = serde_json::to_value(tile.world.road_paint).unwrap();
+                    for name in [
+                        "requested",
+                        "dashed",
+                        "solid",
+                        "arrows",
+                        "parking",
+                        "levels",
+                        "vertices",
+                        "triangles",
+                        "bytes",
+                        "work",
+                        "source_bytes",
+                        "turn_digest",
+                    ] {
+                        assert_eq!(
+                            actual[name], row["stats"][name],
+                            "native road paint content {id:?}/{name}"
+                        );
+                    }
+                }
+            }
+            eprintln!(
+                "TRAM_NATIVE_RECIPE full={canonical} tile={id:?} source_digest={:02x?} roles={roles:?} static={:?} markings={:?} road_paint={:?} shell_requested={} signs={}",
+                tile.source_digest,
+                tile.static_tram
+                    .as_ref()
+                    .map(|p| p.as_ref().map(|p| p.stats)),
+                tile.world.road_markings,
+                tile.world.road_paint,
+                tile.shell_requested,
+                sources.traffic_sign_source().is_some()
             );
             tile
         };
@@ -651,28 +935,182 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
                         ))
                         .map_err(|e| format!("{e:?}"))
                 );
-                if std::env::var_os("SOP_TRAM_PROOF_DIAG").is_some() && let Err(facade_shade::Error::Uncovered{point,..})=&result {
-                for g in &grounds {for l in g.world.render_ground_layers().unwrap_or(&[]).iter().filter(|l|l.kind()==crate::physics_source::Kind::Kerb) {let o=l.origin();for ids in l.triangles(){let p=ids.map(|id|{let v=l.positions()[id as usize];[o[0]+v[0],o[2]+v[2],-(o[1]+v[1])]});let area=(p[1][0]-p[0][0])*(p[2][2]-p[0][2])-(p[1][2]-p[0][2])*(p[2][0]-p[0][0]);if area.abs()>1e-8{continue;}let d=(0..3).map(|k|sop_core::network::seg_dist(point[0],point[1],[p[k][0],p[k][2]],[p[(k+1)%3][0],p[(k+1)%3][2]])).fold(f64::INFINITY,f64::min);if d<0.005{eprintln!("PROOF_WALL owner={:?} distance={d:?} points={p:?}",g.ticket);}}}}
-            }
-            let projected=match result{Ok(p)=>p,Err(e) if canonical=>{failures.push((home,kind,e));continue;},Err(e)=>panic!("complete actual Source rail/trambed projection within unchanged work/memory limits: {e:?}")};
-                max_peak=max_peak.max(projected.preparation_bytes);
-                max_work=max_work.max(projected.work);
+                if std::env::var_os("SOP_TRAM_PROOF_DIAG").is_some()
+                    && let Err(facade_shade::Error::Uncovered { point, .. }) = &result
+                {
+                    for g in &grounds {
+                        for l in g
+                            .world
+                            .render_ground_layers()
+                            .unwrap_or(&[])
+                            .iter()
+                            .filter(|l| l.kind() == crate::physics_source::Kind::Kerb)
+                        {
+                            let o = l.origin();
+                            for ids in l.triangles() {
+                                let p = ids.map(|id| {
+                                    let v = l.positions()[id as usize];
+                                    [o[0] + v[0], o[2] + v[2], -(o[1] + v[1])]
+                                });
+                                let area = (p[1][0] - p[0][0]) * (p[2][2] - p[0][2])
+                                    - (p[1][2] - p[0][2]) * (p[2][0] - p[0][0]);
+                                if area.abs() > 1e-8 {
+                                    continue;
+                                }
+                                let d = (0..3)
+                                    .map(|k| {
+                                        sop_core::network::seg_dist(
+                                            point[0],
+                                            point[1],
+                                            [p[k][0], p[k][2]],
+                                            [p[(k + 1) % 3][0], p[(k + 1) % 3][2]],
+                                        )
+                                    })
+                                    .fold(f64::INFINITY, f64::min);
+                                if d < 0.005 {
+                                    eprintln!(
+                                        "PROOF_WALL owner={:?} distance={d:?} points={p:?}",
+                                        g.ticket
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                let projected = match result {
+                    Ok(p) => p,
+                    Err(e) if canonical => {
+                        failures.push((home, kind, e));
+                        continue;
+                    }
+                    Err(e) => panic!(
+                        "complete actual Source rail/trambed projection within unchanged work/memory limits: {e:?}"
+                    ),
+                };
+                if canonical && home == TileId(54, 61) && kind == Kind::Rail {
+                    assert_eq!(
+                        projected.vertices().len(),
+                        111792,
+                        "R236 actual full native projection input domain"
+                    );
+                    let bank = tiles[&home].static_tram.as_ref().unwrap().as_ref().unwrap();
+                    assert_eq!(
+                        (
+                            bank.stats.vertices,
+                            bank.stats.indices,
+                            bank.stats.lines,
+                            bank.stats.decks,
+                            bank.stats.parts
+                        ),
+                        (7778, 40215, 15, 2, 7),
+                        "exact actual native static bank content"
+                    );
+                    assert_eq!(
+                        tiles[&home].source_digest,
+                        [
+                            139, 252, 208, 72, 212, 138, 166, 8, 253, 13, 141, 88, 210, 116, 174,
+                            135, 181, 193, 67, 251, 247, 231, 164, 203, 151, 102, 41, 103, 52, 25,
+                            151, 149
+                        ]
+                    );
+                }
+                max_peak = max_peak.max(projected.preparation_bytes);
+                max_work = max_work.max(projected.work);
                 if projected.source_triangles == 0 {
                     continue;
                 }
-                if [TileId(52,61),TileId(53,61),TileId(54,61),TileId(51,61),TileId(54,62)].contains(&home){assert!(projected.source_seam_cells > 0);}
-                let expanded=|p:&facade_shade::Prepared|p.indices().iter().fold(0xcbf29ce484222325u64,|h,&i|{let v=p.vertices()[i as usize];[v.position[0].to_bits(),v.position[1].to_bits(),v.position[2].to_bits(),v.alpha.to_bits()].into_iter().fold(h,|h,b|(h^u64::from(b)).wrapping_mul(0x100000001b3))});
-                let digest=expanded(&projected);let index_count=projected.indices().len();
-                let legacy_bytes=projected.vertices().len()*44+projected.indices().len()*4+64*1024+projected.retained_bytes()+source.retained_bytes();
-                let legacy_work=if legacy_bytes<=Limits::default().bytes{
-                    let mut entries=projected.vertices().iter().enumerate().map(|(i,v)|([v.position[0].to_bits(),v.position[1].to_bits(),v.position[2].to_bits(),v.alpha.to_bits()],i)).collect::<Vec<_>>();
-                    let comparisons=std::cell::Cell::new(0u64);entries.sort_unstable_by(|a,b|{comparisons.set(comparisons.get()+1);a.0.cmp(&b.0)});
-                    Some(projected.work+comparisons.get()+projected.vertices().len() as u64*5+projected.indices().len() as u64)
-                }else{None};
-                eprintln!("TRAM_COMPACT_LEGACY home={home:?} kind={kind:?} scratch={legacy_bytes} work={legacy_work:?} vertices={} indices={index_count}",projected.vertices().len());
-                let compact = match projected.compact(Limits::default(), source.retained_bytes(), &|| false){Ok(p)=>p,Err(e) if canonical=>{eprintln!("TRAM_COMPACT_ERROR home={home:?} kind={kind:?} error={e:?}");failures.push((home,kind,e));continue;},Err(e)=>panic!("actual compact packet: {e:?}")};
-                assert_eq!(compact.indices().len(),index_count);assert_eq!(expanded(&compact),digest,"every ordered expanded triangle and all four f32 words preserved");
-                max_peak=max_peak.max(compact.preparation_bytes);
+                if [
+                    TileId(52, 61),
+                    TileId(53, 61),
+                    TileId(54, 61),
+                    TileId(51, 61),
+                    TileId(54, 62),
+                ]
+                .contains(&home)
+                {
+                    assert!(projected.source_seam_cells > 0);
+                }
+                let expanded = |p: &facade_shade::Prepared| {
+                    p.indices().iter().fold(0xcbf29ce484222325u64, |h, &i| {
+                        let v = p.vertices()[i as usize];
+                        [
+                            v.position[0].to_bits(),
+                            v.position[1].to_bits(),
+                            v.position[2].to_bits(),
+                            v.alpha.to_bits(),
+                        ]
+                        .into_iter()
+                        .fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+                    })
+                };
+                let digest = expanded(&projected);
+                let index_count = projected.indices().len();
+                let original_bounds = projected.bounds();
+                let legacy_bytes = projected.vertices().len() * 44
+                    + projected.indices().len() * 4
+                    + 64 * 1024
+                    + projected.retained_bytes()
+                    + source.retained_bytes();
+                let legacy_work = if legacy_bytes <= Limits::default().bytes {
+                    let mut entries = projected
+                        .vertices()
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| {
+                            (
+                                [
+                                    v.position[0].to_bits(),
+                                    v.position[1].to_bits(),
+                                    v.position[2].to_bits(),
+                                    v.alpha.to_bits(),
+                                ],
+                                i,
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    let comparisons = std::cell::Cell::new(0u64);
+                    entries.sort_unstable_by(|a, b| {
+                        comparisons.set(comparisons.get() + 1);
+                        a.0.cmp(&b.0)
+                    });
+                    Some(
+                        projected.work
+                            + comparisons.get()
+                            + projected.vertices().len() as u64 * 5
+                            + projected.indices().len() as u64,
+                    )
+                } else {
+                    None
+                };
+                eprintln!(
+                    "TRAM_COMPACT_LEGACY home={home:?} kind={kind:?} scratch={legacy_bytes} work={legacy_work:?} vertices={} indices={index_count}",
+                    projected.vertices().len()
+                );
+                let compact = match projected.compact(
+                    Limits::default(),
+                    source.retained_bytes(),
+                    &|| false,
+                ) {
+                    Ok(p) => p,
+                    Err(e) if canonical => {
+                        eprintln!("TRAM_COMPACT_ERROR home={home:?} kind={kind:?} error={e:?}");
+                        failures.push((home, kind, e));
+                        continue;
+                    }
+                    Err(e) => panic!("actual compact packet: {e:?}"),
+                };
+                assert_eq!(compact.indices().len(), index_count);
+                assert_eq!(
+                    expanded(&compact),
+                    digest,
+                    "every ordered expanded triangle and all four f32 words preserved"
+                );
+                assert_eq!(
+                    compact.bounds(),
+                    original_bounds,
+                    "exact native projected bounds preserved"
+                );
+                max_peak = max_peak.max(compact.preparation_bytes);
                 eprintln!(
                     "TRAM_COMPACT quality={quality} home={home:?} kind={kind:?} bytes={} work={} vertices={} indices={}",
                     compact.retained_bytes(),
@@ -681,7 +1119,7 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
                     compact.indices().len()
                 );
                 auxiliary_bytes += compact.retained_bytes() + 2 * std::mem::size_of::<usize>();
-                max_bank=max_bank.max(auxiliary_bytes);
+                max_bank = max_bank.max(auxiliary_bytes);
                 assert!(
                     auxiliary_bytes <= 1024 * 1024,
                     "unchanged combined native per-tile auxiliary packet cap"
@@ -711,6 +1149,12 @@ fn actual_praha_source_seam_profiles(profiles: &[bool], only_home: Option<TileId
             }
         }
     }
-    eprintln!("TRAM_MATRIX canonical={canonical} homes={} profiles={profiles:?} max_preparation={max_peak} max_compact_bank={max_bank} max_projection_work={max_work} failures={failures:?}",homes.len());
-    assert!(failures.is_empty(),"every actual canonical startup home must project: {failures:?}");
+    eprintln!(
+        "TRAM_MATRIX canonical={canonical} homes={} profiles={profiles:?} max_preparation={max_peak} max_compact_bank={max_bank} max_projection_work={max_work} failures={failures:?}",
+        homes.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "every actual canonical startup home must project: {failures:?}"
+    );
 }

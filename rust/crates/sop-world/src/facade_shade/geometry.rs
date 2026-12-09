@@ -154,36 +154,21 @@ impl Prepared {
             if vertices.len() != unique {
                 return Err(Error::Invalid);
             }
-            // Validate the entire original index domain before modifying any
-            // index. Failure/cancellation still publishes no partial result.
+            // Materialize the exact final buffer once. Every old index is
+            // checked while BOTH old buffers remain immutable, so the entire
+            // domain validates before either owned output is replaced. This
+            // removes the separate rewrite and shrink-copy traversals rather
+            // than reducing their invoice. No output is published on failure.
+            let mut indices = Vec::new();
+            meter.reserve(&mut indices, self.indices.len())?;
+            peak = peak.max(meter.bytes);
             for &i in &self.indices {
                 meter.tick(1)?;
-                if i as usize >= remap.len() {
-                    return Err(Error::Invalid);
-                }
+                indices.push(*remap.get(i as usize).ok_or(Error::Invalid)?);
             }
-            for i in &mut self.indices {
-                meter.tick(1)?;
-                *i = remap[*i as usize];
-            }
-            let old_vertices = self.vertices.capacity() * size_of::<Vertex>();
+            meter.tick(0)?;
             self.vertices = vertices;
-            meter.bytes -= old_vertices;
-            let bytes = remap.capacity() * 4;
-            drop(remap);
-            meter.bytes -= bytes;
-            // Keep the original retained index invoice compact as well. Fund
-            // possible old/new shrink overlap before the allocator sees it.
-            let trim = self.indices.len().checked_mul(4).ok_or(Error::Limit)?;
-            let overlap = meter.bytes.checked_add(trim).ok_or(Error::Limit)?;
-            if overlap > limits.bytes {
-                return Err(Error::Limit);
-            }
-            peak = peak.max(overlap);
-            meter.tick(self.indices.len() as u64)?;
-            self.indices = std::mem::take(&mut self.indices)
-                .into_boxed_slice()
-                .into_vec();
+            self.indices = indices;
             Ok(())
         })();
         result.map_err(|e| {
@@ -1444,6 +1429,39 @@ mod tests {
             Err(Error::Cancelled)
         ));
         assert_eq!(count.get(), 50);
+        // All old owners and the new unique vertices fit, but the complete
+        // staged final-index buffer does not. Refuse before that allocation.
+        let cap = STACK_ALLOWANCE + fixture().retained_bytes() + 64 * 4 + 64 * size_of::<Vertex>();
+        assert!(matches!(
+            fixture().compact(
+                Limits {
+                    bytes: cap,
+                    ..Limits::default()
+                },
+                0,
+                &|| false
+            ),
+            Err(Error::ProjectionLimit { .. })
+        ));
+        // Cancellation after the final index has validated still precedes
+        // replacing either immutable old buffer or publishing the result.
+        let calls = std::cell::Cell::new(0usize);
+        fixture()
+            .compact(Limits::default(), 0, &|| {
+                calls.set(calls.get() + 1);
+                false
+            })
+            .unwrap();
+        let final_call = calls.get();
+        calls.set(0);
+        assert!(matches!(
+            fixture().compact(Limits::default(), 0, &|| {
+                calls.set(calls.get() + 1);
+                calls.get() == final_call
+            }),
+            Err(Error::Cancelled)
+        ));
+        assert_eq!(calls.get(), final_call);
         assert!(matches!(
             fixture().compact(
                 Limits {
