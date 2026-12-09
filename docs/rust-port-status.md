@@ -1,5 +1,27 @@
 # Rust engine port: remaining-stage ledger
 
+## R246 first Start publication hold — 9 December
+
+Source `a14ce9c11` passes strict52.5009s and optimized324.9289s; immutable
+`e4262ec2` (89,711,104B) is preserved. Its ONE product check
+`1796818918850-10556` fails149.957s at the unchanged first-Start publication
+deadline, before any Step command. One child exits zero; source/protected inputs
+remain unchanged. Continue, Return, New and Tours are unreached/unqualified.
+
+Terminal ready=true, restoring=true, epoch0/noScene, start wait=publishing.
+All47 wanted collision tiles are ready, required_missing=0/jobs=0/failed=0,
+CPU1,934,500,811B. No paved error. Cold Source Crowd has constructed2400,
+wanted318, initialized=false/scatter_pending=true/scatter_passes=0 and pending
+support region[[-4069.42,2885.24],[-4014.46,2949.39]]. Traffic construction
+completes39; bootstrap pins retain38tickets. Tram owns bounded current-region/
+ticket/scatter-readiness review. Clock/Random character differ from R245, so this
+is not a strict matched A/B or proof that the paving change caused the hold.
+
+Water independently completes one genuine Source presentation gap: walking
+Refuse crews are absent from Native level3 lamp-shadow casters. Existing borrowed
+crew/person/support/ownership/bank paths are reused; no actor/buffer/cap increase.
+Higher maps/probes otherwise exist, with their wider qualification still required.
+
 ## R246 combined Return-menu and paving candidate — 9 December
 
 The exact52_66 correction authenticates the original effective paving roster

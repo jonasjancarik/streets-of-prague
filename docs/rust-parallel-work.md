@@ -1,5 +1,23 @@
 # Rust parallel implementation
 
+## R246 result and active owners — 9 December
+
+R246 strict52.501s/optimized324.929s pass, frozene4262ec2. ONE product
+1796818918850-10556 FAIL149.957s first-Start publication deadline, zero Step
+commands;1childexit0, source/protected unchanged.47wanted collisionready,
+required_missing0/jobs0, no paved error, CPU1.9345GB. Cold Crowd scatter holds
+on a concrete support region; no Scene yet. Later menu/Tours gates unreached.
+
+- Root: integration and serialized build/device queue, now quiescent.
+- Tram: bounded ordinary first-Start scatter/current-region readiness review,
+  read-only cause first; no changed timeouts, forced state or new fixture.
+- Water: actual Source walking Refuse crew level3 lamp-shadow consumer; existing
+  support/full-ID/down/bank paths, focused checks and Native declaration only.
+- Refresh: returned clean/quiescent; optional Return observer integrated.
+
+Native-first/full scope and all failed receipts remain preserved. One affected
+check per coherent batch; no broad suite or additional benchmark framework.
+
 ## R246 compatible changes ready for one candidate — 9 December
 
 Root integrated Return-menu `fa6efcf1d`, existing short Return observer359c9df14,
