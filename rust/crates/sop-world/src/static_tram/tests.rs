@@ -504,6 +504,46 @@ fn actual_praha_canonical_startup_rail_cohort() {
 fn actual_praha_quality_source_seam_diagnostic() {
     actual_praha_source_seam_profiles(&[true], Some(TileId(52, 61)), false);
 }
+fn native_reference_rows(
+    reply: &serde_json::Value,
+    id: TileId,
+    required: bool,
+) -> Option<[&serde_json::Value; 3]> {
+    let key = serde_json::json!([id.0, id.1]);
+    let rows = [
+        &reply["static_tram"]["layers"],
+        &reply["road_markings"],
+        &reply["road_paint"]["tiles"],
+    ]
+    .map(|rows| {
+        rows.as_array()
+            .expect("actual native comparison table")
+            .iter()
+            .find(|row| row["ticket"]["tile"] == key)
+    });
+    if required || rows.iter().any(Option::is_some) {
+        assert!(
+            rows.iter().all(Option::is_some),
+            "all claimed native comparison rows must exist for {id:?}"
+        );
+        Some(rows.map(Option::unwrap))
+    } else {
+        None
+    }
+}
+#[test]
+fn native_reference_requires_anchor_rows_and_scopes_unavailable_neighbors() {
+    let empty = serde_json::json!({"static_tram":{"layers":[]},"road_markings":[],"road_paint":{"tiles":[]}});
+    assert!(native_reference_rows(&empty, TileId(56, 62), false).is_none());
+    assert!(
+        std::panic::catch_unwind(|| native_reference_rows(&empty, TileId(54, 61), true)).is_err()
+    );
+    let partial = serde_json::json!({"static_tram":{"layers":[{"ticket":{"tile":[54,61]}}]},"road_markings":[],"road_paint":{"tiles":[]}});
+    assert!(
+        std::panic::catch_unwind(|| native_reference_rows(&partial, TileId(54, 61), false))
+            .is_err()
+    );
+}
 fn actual_praha_source_seam_profiles(
     profiles: &[bool],
     only_home: Option<TileId>,
@@ -789,15 +829,13 @@ fn actual_praha_source_seam_profiles(
                     }
                 }
                 let reply = actual_reply.as_ref().unwrap();
-                let key = serde_json::json!([id.0, id.1]);
-                let find = |rows: &serde_json::Value| {
-                    rows.as_array()
-                        .unwrap()
-                        .iter()
-                        .find(|r| r["ticket"]["tile"] == key)
-                        .cloned()
-                };
-                if let Some(row) = find(&reply["static_tram"]["layers"]) {
+                let required = matches!(
+                    id,
+                    TileId(54, 61) | TileId(54, 60) | TileId(54, 62) | TileId(53, 61)
+                );
+                if let Some([row, markings_row, paint_row]) =
+                    native_reference_rows(reply, id, required)
+                {
                     assert_eq!(
                         row["source_digest"],
                         serde_json::to_value(tile.source_digest).unwrap()
@@ -810,8 +848,6 @@ fn actual_praha_source_seam_profiles(
                         .unwrap(),
                         "complete native static bank content/attributes"
                     );
-                }
-                if let Some(row) = find(&reply["road_markings"]) {
                     let actual = serde_json::to_value(tile.world.road_markings).unwrap();
                     for name in [
                         "requested",
@@ -828,12 +864,10 @@ fn actual_praha_source_seam_profiles(
                         "scratch_bound",
                     ] {
                         assert_eq!(
-                            actual[name], row["counts"][name],
+                            actual[name], markings_row["counts"][name],
                             "native crossing content {id:?}/{name}"
                         );
                     }
-                }
-                if let Some(row) = find(&reply["road_paint"]["tiles"]) {
                     let actual = serde_json::to_value(tile.world.road_paint).unwrap();
                     for name in [
                         "requested",
@@ -850,10 +884,17 @@ fn actual_praha_source_seam_profiles(
                         "turn_digest",
                     ] {
                         assert_eq!(
-                            actual[name], row["stats"][name],
+                            actual[name], paint_row["stats"][name],
                             "native road paint content {id:?}/{name}"
                         );
                     }
+                    eprintln!(
+                        "TRAM_NATIVE_REFERENCE tile={id:?} static=true crossings=true road_paint=true"
+                    );
+                } else {
+                    eprintln!(
+                        "TRAM_NATIVE_REFERENCE tile={id:?} unavailable_outside_failed_snapshot=true equality_claim=false"
+                    );
                 }
             }
             eprintln!(
