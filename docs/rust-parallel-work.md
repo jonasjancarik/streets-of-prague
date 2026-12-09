@@ -1,5 +1,15 @@
 # Rust parallel implementation
 
+## R246 compatible changes ready for one candidate — 9 December
+
+Root integrated Return-menu `fa6efcf1d`, existing short Return observer359c9df14,
+and the exact absent-paving correction fromd7c5349ba. All owners returned clean;
+no worker build/game/device jobs remain. Exact52_66 geometry/retained packet
+matches, actual validation work propagates without counter reset, original
+present-polygon guards remain. Focused guard/World/Native checks pass.
+Root now serializes one strict/optimized candidate and one affected product
+check. Source frozen during build/freeze/check; no broad suite or new harness.
+
 ## Return-menu feature integrated; bounded paving correction next — 9 December
 
 Root integrated Return to main menu as `fa6efcf1d`; exact write acknowledgement,

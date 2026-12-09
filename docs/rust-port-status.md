@@ -1,5 +1,26 @@
 # Rust engine port: remaining-stage ledger
 
+## R246 combined Return-menu and paving candidate — 9 December
+
+The exact52_66 correction authenticates the original effective paving roster
+before allocating its unused ground index. Five parking areas remain handled
+by SourceGround; no applicable cover/square polygons exist. The explicit
+`source_absent` receipt preserves ground finite/domain/cancellation checks and
+the original Source profile. Present polygons retain the original100M combined
+and20M paving guards, including zero remaining-work refusal.
+
+Exact original packet refuses at work24/cap0; corrected packet passes6.28s
+with identical source, geometry/chunks/family counts/auxiliary streams and
+46,342,479B retained. Receipt360B/World2608B are unchanged. Parent work108,318,832
+is retained; actual absence validation1,994,272 is charged, combined110,313,104.
+The sole other statistics delta, downstream land-use prior-work+1,994,248, is
+explicitly required by the comparison. Focused guards0.01s, World library182s
+(including23sCore rebuild) and Native strict64s pass. No speed/FPS qualification.
+
+This correction joins Return to main menu and its small existing observer tail
+in one R246 Native candidate. One affected product check follows; R245 failure
+and all unfinished runtime/visual/stabilization/browser/platform scope remain.
+
 ## Return to main menu integrated — 9 December
 
 `fa6efcf1d` adds confirmed Return to main menu through the existing Source auto
