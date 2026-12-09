@@ -4,6 +4,19 @@ import {routeSummary} from './rust-courier-route.mjs';
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const distance=(s,p)=>Math.hypot(s.game.walker.x-p[0],s.game.walker.y-p[1]);
 const wrap=h=>Math.atan2(Math.sin(h),Math.cos(h));
+// Revalidate every revision, but do not walk back to a connector already
+// traversed on the identical remaining Source segment. A changed suffix or
+// an actor outside that segment starts the new qualified way at its first node.
+export function continuedWalkIndex(previous,index,next,walker,radius){
+  if(!previous||index<1||index>=previous.points.length)return 0;
+  if(previous.from?.level!==next.from?.level)return 0;
+  const suffix=previous.points.slice(index),n=next.points.length-suffix.length;
+  if(n<1||suffix.some((p,i)=>p[0]!==next.points[n+i][0]||p[1]!==next.points[n+i][1]))return 0;
+  const a=next.points[n-1],b=next.points[n],dx=b[0]-a[0],dy=b[1]-a[1],length2=dx*dx+dy*dy;
+  if(!length2)return 0;
+  const t=((walker.x-a[0])*dx+(walker.y-a[1])*dy)/length2;
+  return t>=0&&t<=1&&Math.hypot(walker.x-a[0]-t*dx,walker.y-a[1]-t*dy)<=radius?n:0;
+}
 export function usableWalk(s,goal,endpointGap=10,goalLevel=null){
   const w=s.walk_route,p=s.game.walker;
   assert.equal(w?.state,'ready',`actual walking directions unavailable: ${JSON.stringify(w)}`);
@@ -68,20 +81,22 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
       if(!way||way.revision!==s.navigation.revision){
         assert(queries<1200&&readyPaths<64,'bounded walking query/readiness budget exhausted');
         const clock=s.progress.clock;s=await call({op:'walk_route',x:goal[0],y:goal[1],...(goalLevel===null?{}:{level:goalLevel})});queries++;
-        const record=recordWalkRoute(s.walk_route);records.push({...routeSummary(s.walk_route),...record});
+        const record=recordWalkRoute(s.walk_route);records.push({...routeSummary(s.walk_route),...record,
+          navigation_owners:{tiles:s.navigation.tiles,metadata:s.navigation.metadata?.wanted,retired_revision:s.navigation.retired_revision}});
         assert(record.bytes<=2*1024*1024&&record.sha256);assert.equal(s.progress.clock,clock,'read-only walking query advanced clock');
         if(['missing','unready'].includes(s.walk_route?.state)){
           assert.notEqual(s.walk_route.reason,'actual on-foot walker required','walking query refuses the actual actor phase');
           const began=Date.now();assert(wait.polls<1200&&wait.steps<1200&&wait.wall_ms<60000,'walking access/metadata remained unready');
           wait.polls++;wait.steps++;await advance({},1);await sleep(10);wait.wall_ms+=Date.now()-began;way=undefined;continue;
         }
-        way=usableWalk(s,goal,endpointGap,goalLevel);qualifyWay(s,way);
+        const next=usableWalk(s,goal,endpointGap,goalLevel);qualifyWay(s,next);
+        const continued=continuedWalkIndex(way,index,next,s.game.walker,waypointRadius);way=next;
         if(stepAllowance&&!allowanceSet){
           const admitted=stepAllowance(way,steps);
           assert(admitted&&Number.isInteger(admitted.max_steps)&&admitted.max_steps>=7200&&admitted.max_steps<=36000&&admitted.max_steps>steps,'invalid bounded walking allowance');
           allowance=admitted;allowanceSet=true;
         }
-        readyPaths++;index=0;best=Infinity;stalled=0;obstructionTried=false;
+        readyPaths++;index=continued;best=Infinity;stalled=0;obstructionTried=false;
         if(readyPaths===1)mark(`courier-${label}-actual-walking-way`,s);
       }
       assert(index<way.points.length,'actual walking way ended before Source arrival; no invented goal connector');
@@ -108,6 +123,12 @@ export async function walkSourceRoute({call,step,mark,recordWalkRoute,onStep=()=
   return {label,goal,steps,queries,ready_paths:readyPaths,wait,records,step_allowance:allowance,detours,batching,point:[s.game.walker.x,s.game.walker.y],clock:s.progress.clock};
 }
 export async function selfTest(){
+  const prior={points:[[0,0],[4,0],[8,0]]},next={points:[[1,0],[4,0],[8,0]]};
+  assert.equal(continuedWalkIndex(prior,1,next,{x:2,y:0},.2),1);
+  assert.equal(continuedWalkIndex(prior,1,next,{x:2,y:1},.2),0);
+  assert.equal(continuedWalkIndex(prior,0,next,{x:2,y:0},.2),0);
+  assert.equal(continuedWalkIndex(prior,1,{points:[[1,0],[4,1],[8,0]]},{x:2,y:0},.2),0);
+  assert.equal(continuedWalkIndex(prior,1,next,{x:0,y:0},.2),0);
   const s={game:{walker:{x:0,y:0,h:0},walker_support:{level:0}},navigation:{revision:1},walk_route:{state:'ready',profile:'native_known_foot',revision:1,from:{x:0,y:0,level:0},goal:{x:50,y:0,level:null},start_access:true,start_gap:2,reached:true,nearest_path:false,gap:0,length:48,points:[[2,0],[50,0]],stations:[0,48]}};
   assert.equal(usableWalk(s,[50,0]),s.walk_route);
   assert.equal(walkingCruiseSteps(s,[25,0]),1);
