@@ -547,7 +547,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     const at = [s.game.walker.x, s.game.walker.y];
     assert(near(at, picked.point, 200), `walker ${at} is not at the picked spot ${picked.point}`);
     assert.equal(s.start_screen.place.place,'map');assert.equal(s.start_screen.place.retargets,1);
-    assert(near(s.start_screen.place.held,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6),'published Source map choice differs from the actual retarget');
+    assert.equal(s.start_screen.place.held,null,'published start retained its temporary cold owner');
+    assert(near(s.start_screen.place.moved_to,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6),'published Source map choice differs from the actual retarget');
     if(!linkedPoint)assert(!near(at, random.at, 250), 'the new game began at the random street');
     assert(s.ground_ready, 'no actual ground under the start');
     receipt.place = {launch:launchPlace,random: random.name, spot: picked.name, spot_point: picked.point, walker: at,
@@ -600,7 +601,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     s=await select(s,'go');await act('activate');s=await live('live-new-day');
     assert.equal(s.pause_menu.scene_epoch,before.epoch+1);assert.equal(s.physics.epoch,before.epoch+1);
     assert(!s.game.driving&&!s.game.paused&&!s.game.boarding.play&&!s.player_vehicle.controlled);
-    assert(near(s.start_screen.place.held,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6));
+    assert.equal(s.start_screen.place.held,null,'live New retained its temporary cold owner');
+    assert(near(s.start_screen.place.moved_to,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6));
     assert(Math.abs(((s.progress.clock%86400)+86400)%86400-46800)<5,'Source Midday begins at13:00');
     assert.equal(stored(autoPath(profile)),null,'unplayed fresh scene rewrote auto');assert.deepEqual(manuals(),manualBefore);
     receipt.live_new={confirmation,previous_epoch:before.epoch,epoch:s.physics.epoch,auto_cleared:true,manual_sha256:manualBefore,launch_place:freshPlace,spot_point:picked.point,dressed:dressed(s,'live New'),capture_samples:(await shot('start-screen-live-new-day')).capture_samples??null};
