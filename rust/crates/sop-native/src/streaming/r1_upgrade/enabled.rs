@@ -859,6 +859,7 @@ impl Streaming {
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
         let mut budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
         let mut permit=self.take_r1_worker();
+        let mut retirement_cpu=None;
         if capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,None)? {
             if let Some(actual)=permit.as_ref().and_then(|p|worker_pool::required_worker_budget(budget,p.bytes())){budget=actual;}
             else if permit.is_none()
@@ -868,6 +869,24 @@ impl Streaming {
                 // existing bounded recipe; no Scene/worker loan is refunded.
                 // Publication still quotes every remaining cook and next loan.
                 permit=Some(fresh);budget=actual;
+            }
+            if let Some(worker)=permit.as_mut(){
+                retirement_cpu=self.cache.reserve_temporary_cpu(RETIRE_CPU);
+                if retirement_cpu.is_none()
+                    &&let Some(bytes)=worker.bytes().checked_sub(RETIRE_CPU)
+                    &&let Some(actual)=worker_pool::required_worker_budget(self.r1_worker_budget(),bytes){
+                    // This record escapes until the real Queue ACK. Transfer
+                    // its invoice BEFORE dispatch from the same exclusive paid
+                    // worker; no refund/re-reserve or future GPU loan is used.
+                    let mut record=self.cache.reserve_temporary_cpu(0).context("current replacement retirement ledger")?;
+                    worker.move_bytes_to(&mut record,RETIRE_CPU)?;
+                    retirement_cpu=Some(record);budget=actual;
+                }
+                if retirement_cpu.is_none(){
+                    self.worker_pool.give_back(permit.take().unwrap());
+                    self.upgrades.wait=Some("required replacement retirement CPU credit");
+                    return Ok(());
+                }
             }
         }
         // take() succeeds only for the actual un-lent credit. Release a
@@ -932,7 +951,7 @@ impl Streaming {
             gpu_bytes: 0,
             charged: false,
             scene_expected:false,
-            retirement_cpu:None,
+            retirement_cpu,
             budget,
         });
         self.upgrades.wait = None;

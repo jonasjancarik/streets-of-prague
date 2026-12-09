@@ -254,13 +254,28 @@ mod tests {
         assert_eq!(pool.idle_bytes(),remainder);assert_eq!(cache.counts().cpu_bytes,used);
         let active=pool.credit().unwrap().clone();assert_eq!(pool.lent_bytes(),remainder);
         assert!(pool.take().is_none());assert_eq!(cache.counts().cpu_bytes,used);
-        drop(active);let worker=pool.take().unwrap();
+        drop(active);let mut worker=pool.take().unwrap();
         assert!(cache.owns_temporary_cpu(&worker));assert_eq!(worker.bytes(),remainder);
         assert_eq!(required_worker_budget(WorkerBudget::Generated,worker.bytes()),Some(actual));
         assert_eq!(scene.bytes(),221_249_536);assert_eq!(live_scene.bytes(),221_249_536);assert_eq!(Arc::strong_count(&scene),2);
         assert!(required_worker_budget(WorkerBudget::Maximum,remainder).is_none());
         assert!(required_worker_budget(WorkerBudget::Generated,176*MIB-1).is_none());
         println!("R248_HANDOFF old=21127216 retained=25736976 worker=385875968 same_permit={remainder} frozen_headroom=298456 retirement_cpu={retire_bytes} next_headroom={}",cache.cpu_headroom());
+        // A fresh bounded worker can consume every free byte. Prepay the next
+        // actual Queue retirement record from this same exclusive owner while
+        // the live Scene remains lent; never depend on a future refund.
+        let fill=cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();
+        let charged=cache.counts().cpu_bytes;
+        assert!(cache.reserve_temporary_cpu(retire_bytes).is_none());
+        let mut next_record=cache.reserve_temporary_cpu(0).unwrap();
+        worker.move_bytes_to(&mut next_record,retire_bytes).unwrap();
+        assert_eq!(worker.bytes(),remainder-retire_bytes);
+        assert_eq!(next_record.bytes(),retire_bytes);
+        assert!(worker.same_cache_as(&next_record));
+        assert_eq!(cache.counts().cpu_bytes,charged);
+        assert_eq!(live_scene.bytes(),221_249_536);
+        assert!(required_worker_budget(WorkerBudget::Generated,worker.bytes()).is_some());
+        drop(next_record);drop(fill);
         drop(worker);drop(other);drop(scene);assert_eq!(live_scene.bytes(),221_249_536);drop(live_scene);drop(retirement);
         cache.reconcile([]).unwrap();assert_eq!(cache.counts().cpu_bytes,0);
     }
