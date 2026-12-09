@@ -30,6 +30,8 @@ impl View {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn role_status(&self)->serde_json::Value{self.roles.status()}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn scripted_roles(&self)->(usize,impl Iterator<Item=sop_core::presentation::avatar_claims::Key>+Clone+'_,impl Iterator<Item=sop_core::presentation::avatar_claims::Key>+Clone+'_){self.roles.scripted_roles()}
     const fn role_bytes(capacity:usize)->usize{#[cfg(not(target_arch="wasm32"))]{crate::native_avatar_roles::Pictures::owned_bytes(capacity)}#[cfg(target_arch="wasm32")]{let _=capacity;0}}
     pub const fn capacity_bytes() -> usize {
         std::mem::size_of::<Self>() + refuse::BIN_DRAWS * std::mem::size_of::<Instance>()+Self::role_bytes(refuse::FIGURES)

@@ -37,8 +37,25 @@ const DETAILED_RIDERS:usize=48;
 const MAX_COHORT: usize = crate::native_people_view::MAX_PEOPLE+SIMPLE_RIDERS;
 const FIRST_SEED: u64 = 104729;
 #[cfg(not(target_arch="wasm32"))]
+#[path="native_cycle_view/natural.rs"]
 mod natural;
 pub type RoleVisit<'a>=dyn FnMut(bool,&mut dyn FnMut(sop_core::presentation::avatar_claims::Offer))->Result<()>+'a;
+/// Borrowed scripted-observer metrics from the same natural_status producer.
+/// This view carries no owners, buffers, mutation or diagnostic allocation.
+#[cfg(not(target_arch="wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) struct ScriptedNatural {
+    pub bank_bound: usize,
+    pub controllers: usize,
+    pub actual_cpu_bytes: usize,
+    pub header_credit: usize,
+    pub controller_credit: usize,
+    pub all_donors: bool,
+    pub global_roles: bool,
+    pub selected_people: usize,
+    pub inspector_selected: bool,
+    pub foreground_priority: usize,
+}
 pub type OutfitResolver = fn(&[[f64; 3]], AvatarLook) -> i8;
 
 /// Cold source resources. Neither the embedded source factories nor the real
@@ -1133,6 +1150,8 @@ impl CycleView {
     pub(crate) fn set_donor_models(&mut self,donors:Arc<crate::native_avatar_donor_data::Prepared>)->Result<()>{if let Some(n)=&mut self.natural{n.set_donors(&self.detailed.prepared,donors)?;}Ok(())}
     #[cfg(not(target_arch="wasm32"))]
     pub fn natural_status(&self)->Option<serde_json::Value>{self.natural.as_ref().map(|n|n.status())}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn scripted_natural(&self)->Option<(ScriptedNatural,impl Iterator<Item=(sop_core::presentation::avatar_claims::Key,f64)>+Clone+'_)>{self.natural.as_ref().map(|n|n.scripted_natural())}
     #[cfg(not(target_arch="wasm32"))]
     pub fn natural_umbrella_hand(&self,id:CityActorId,revision:sop_core::crowd::PoseRevision)->Result<Option<[f64;3]>>{self.natural.as_ref().map(|n|n.hand(&self.detailed.prepared,id,revision)).transpose().map(Option::flatten)}
     pub fn status(&self) -> Status {

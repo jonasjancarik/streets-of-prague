@@ -285,6 +285,8 @@ impl View {
     }
     #[cfg(not(target_arch="wasm32"))]
     pub fn role_status(&self)->serde_json::Value{self.roles.status()}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn scripted_roles(&self)->(usize,impl Iterator<Item=sop_core::presentation::avatar_claims::Key>+Clone+'_,impl Iterator<Item=sop_core::presentation::avatar_claims::Key>+Clone+'_){self.roles.scripted_roles()}
     pub fn body_count(police: &State, traffic: &NativeTraffic, motion: &NativeMotion) -> usize {
         traffic
             .agents()

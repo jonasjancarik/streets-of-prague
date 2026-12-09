@@ -603,11 +603,37 @@ impl Cohort {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"donor":if self.donors.is_some(){"source-catalogue-14"}else{"male-adult-07"},"choice":if self.donors.is_some(){None}else{Some(9)},"bank_bound":ROOM,"controllers":self.slots.len(),"controller_credit":self.slots.iter().map(|s|s._heap.bytes()).sum::<usize>(),"header_credit":self._memory.bytes(),"actual_cpu_bytes":self.retained_bytes(),"refused":self.refused,"offered":self.claims.offered,"next_reach":self.claims.reach,"selected_people":self.claims.walking(),"inspector_selected":self.inspector_selected(),"selected":self.claims.live.iter().flatten().filter(|p|p.seen).map(|p|serde_json::json!({"id":p.key.id,"revision":match p.key.revision{sop_core::presentation::avatar_claims::Revision::Crowd(r)=>serde_json::json!(r),sop_core::presentation::avatar_claims::Revision::Stable=>serde_json::Value::Null,r=>serde_json::json!(r)},"donor":p.key.donor,"kind":p.key.kind,"distance":p.distance})).collect::<Vec<_>>(),"other_donors_ready":self.donors.is_some(),"global_role_priority_complete":true,"reserved_priority":self.claims.reserved,"foreground_priority":self.claims.foreground})
     }
+    pub(super) fn scripted_natural(&self)->(super::ScriptedNatural,impl Iterator<Item=(Key,f64)>+Clone+'_){
+        (super::ScriptedNatural{
+            bank_bound:ROOM,
+            controllers:self.slots.len(),actual_cpu_bytes:self.retained_bytes(),header_credit:self._memory.bytes(),
+            controller_credit:self.slots.iter().map(|s|s._heap.bytes()).sum(),all_donors:self.donors.is_some(),global_roles:true,
+            selected_people:self.claims.walking(),inspector_selected:self.inspector_selected(),foreground_priority:self.claims.foreground,
+        },self.claims.live.iter().flatten().filter(|p|p.seen).map(|p|(p.key,p.distance)))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scripted_borrowed_metrics_match_actual_status_and_keep_refusal_as_backpressure(){
+        let budget=GraphBudget::new(Default::default());let mut c=Cohort::new(&budget).unwrap();
+        let(_ids,leases)=keys();c.claims.begin();c.claims.offer(key(leases[0].id(),0),2.,true,true,36.,48,48);c.claims.finish(36.,48);
+        c.refused=Some("actual controller credit backpressure");
+        let status=c.status();let(m,rows)=c.scripted_natural();let rows:Vec<_>=rows.collect();
+        assert_eq!(m.controllers,status["controllers"].as_u64().unwrap()as usize);
+        assert_eq!(m.bank_bound,status["bank_bound"].as_u64().unwrap()as usize);
+        assert_eq!(m.actual_cpu_bytes,status["actual_cpu_bytes"].as_u64().unwrap()as usize);
+        assert_eq!(m.header_credit,status["header_credit"].as_u64().unwrap()as usize);
+        assert_eq!(m.controller_credit,status["controller_credit"].as_u64().unwrap()as usize);
+        assert_eq!(m.selected_people,status["selected_people"].as_u64().unwrap()as usize);
+        assert_eq!(m.inspector_selected,status["inspector_selected"].as_bool().unwrap());
+        assert_eq!(m.foreground_priority,status["foreground_priority"].as_u64().unwrap()as usize);
+        assert_eq!(m.all_donors,status["other_donors_ready"].as_bool().unwrap());assert_eq!(m.global_roles,status["global_role_priority_complete"].as_bool().unwrap());
+        assert_eq!(rows.len(),status["selected"].as_array().unwrap().len());assert_eq!(serde_json::to_value(rows[0].0.id).unwrap(),status["selected"][0]["id"]);
+        assert_eq!(rows[0].0.donor,status["selected"][0]["donor"].as_u64().unwrap()as u8);assert_eq!(rows[0].0.kind,status["selected"][0]["kind"].as_u64().unwrap()as u8);assert_eq!(rows[0].1,status["selected"][0]["distance"].as_f64().unwrap());
+    }
     #[test]
     fn priority_reserves_only_civilian_slots_and_keeps_source_order_and_foreground(){
         let(_ids,leases)=keys();let a=key(leases[0].id(),0);let b=key(leases[1].id(),0);let officer=Key::role(leases[2].id(),sop_core::presentation::avatar_claims::Revision::Police(71),0);

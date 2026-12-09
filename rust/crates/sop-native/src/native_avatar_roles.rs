@@ -239,6 +239,9 @@ impl Pictures {
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"capacity":self.capacity,"full":self.current.full.len(),"coarse":self.current.simple.len(),"epoch":self.scope.as_ref().map(|(_,e,_)|e),"payload_bytes":Self::heap_bytes(self.capacity),"header_bytes":size_of::<Self>(),"owned_bytes":Self::owned_bytes(self.capacity),"construction_bytes":size_of::<Self>(),"full_keys":self.current.full.iter().map(|p|p.key).collect::<Vec<_>>(),"coarse_keys":self.current.simple.iter().map(|p|p.key).collect::<Vec<_>>()})
     }
+    pub(crate) fn scripted_roles(&self)->(usize,impl Iterator<Item=Key>+Clone+'_,impl Iterator<Item=Key>+Clone+'_){
+        (self.capacity,self.current.full.iter().map(|p|p.key),self.current.simple.iter().map(|p|p.key))
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -317,6 +320,7 @@ mod tests {
         assert!(!p.owns_picture(&model, &foreign_map, 7));
         assert!(!p.owns_picture(&foreign_model, &map, 7));
         assert_eq!(p.current.simple.len(), 8);
+        let(capacity,full,coarse)=p.scripted_roles();assert_eq!(capacity,8);assert_eq!(full.count(),0);assert_eq!(coarse.collect::<Vec<_>>(),p.current.simple.iter().map(|p|p.key).collect::<Vec<_>>());
         let accepted = p.current.simple[0].picture.frame;
         p.begin();
         let key = p.current.simple[0].key;
