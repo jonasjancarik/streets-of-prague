@@ -90,6 +90,35 @@ impl State {
         self.pending = 0;
         Ok(())
     }
+    /// Source lightOpt.blocks person shape, shared by every live provider.
+    /// A visible person without genuine support holds the complete picture.
+    pub fn person(
+        &mut self,
+        view: sop_render::source_viewpoint::View,
+        key: Key,
+        point: [f64; 2],
+        heading: f64,
+        ground: Option<f64>,
+        lying: bool,
+    ) -> Result<()> {
+        if (point[0] - view.point[0]).abs() > view.radius
+            || (point[1] - view.point[1]).abs() > view.radius
+        {
+            return Ok(());
+        }
+        let Some(ground) = ground.filter(|h| h.is_finite()) else {
+            self.pending += 1;
+            return Ok(());
+        };
+        self.push(
+            key,
+            point,
+            heading,
+            if lying { [0.8, -0.25] } else { [0.15, -0.22] },
+            ground,
+            if lying { 0.3 } else { 1.75 },
+        )
+    }
     #[allow(
         clippy::too_many_arguments,
         reason = "Actual Source put parameters plus full source identity"
@@ -238,5 +267,49 @@ impl Key {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod person_tests {
+    use super::*;
+    #[test]
+    fn source_person_blocks_keep_current_ids_support_shapes_and_fixed_bank() {
+        use sop_core::{city_identity::CityIds,network::GraphBudget};
+        let budget=GraphBudget::new(Default::default());
+        let ids=CityIds::new(&budget,3).unwrap();
+        let first=ids.allocate().unwrap();let second=ids.allocate().unwrap();
+        let a=Key::Person(first.id());let b=Key::Person(second.id());
+        let view=sop_render::source_viewpoint::View{point:[0.,0.],height:20.,radius:50.,box_xy:None};
+        let mut state=State::new(true).unwrap().unwrap();
+        let bytes=state.bank.retained_bytes();
+        state.person(view,a,[-1.,0.],0.,Some(3.),false).unwrap();
+        assert_eq!(state.bank.blocks()[0].shape,[0.15,-0.22,4.75,3.]);
+        assert!(state.person(view,a,[-1.,0.],0.,Some(3.),false).is_err(),"same full ID cannot acquire a second block");
+        state.person(view,b,[1.,0.],0.,None,true).unwrap();
+        state.person(view,b,[1.,0.],0.,Some(f64::NAN),true).unwrap();
+        assert_eq!(state.pending,2);assert_eq!(state.bank.blocks().len(),1,"no fabricated floor/block while support is missing");
+        state.person(view,b,[1.,0.],0.,Some(3.),true).unwrap();
+        assert_eq!(state.bank.blocks()[1].shape,[0.8,-0.25,3.3,3.]);
+        state.person(view,b,[51.,0.],0.,None,true).unwrap();
+        assert_eq!(state.pending,2,"unchanged Source visibility runs before support");
+        let third=ids.allocate().unwrap();
+        assert!(state.person(view,Key::Person(third.id()),[f64::NAN,0.],0.,Some(3.),false).is_err());
+        state.finish_blocks();
+        assert_eq!(state.owner(a),Some(0));assert_eq!(state.owner(b),Some(1));
+        assert_eq!(&state.bank.pick([0.,0.],5.,None,3).unwrap().ids[..3],&[0,1,-1],"ties retain original provider insertion order");
+        assert_eq!(state.bank.retained_bytes(),bytes);
+        assert_eq!(state.keys.capacity(),lamp_shadows::BLOCKS);
+        println!("lamp_state_bytes={} cpu_quote={} block_bytes={} bank_heap_bytes={} blocks_cap={} pools_cap={}",size_of::<State>(),CPU_BYTES,size_of::<Block>(),lamp_shadows::BANK_HEAP_BYTES,lamp_shadows::BLOCKS,lamp_shadows::POOLS);
+    }
+    #[test]
+    fn source_refuse_walking_selector_keeps_every_outdoor_job() {
+        use sop_core::{city_identity::CityIds,network::GraphBudget,refuse::{Cart,Dustman,Job}};
+        let budget=GraphBudget::new(Default::default());let ids=CityIds::new(&budget,1).unwrap();let lease=ids.allocate().unwrap();
+        let cart=Cart{id:lease.id(),point:[0.,0.],heading:0.,velocity:[0.,0.],length:7.,width:2.4,burnt:false};
+        let mut person=Dustman::new(1,cart,0,0.5).unwrap();
+        for (job,walking) in [(Job::Ride,false),(Job::In,false),(Job::Out,false),(Job::Fetch,true),(Job::Wheel,true),(Job::Tip,true),(Job::Return,true),(Job::Back,true),(Job::Leave,true)] {
+            person.job=job;assert_eq!(person.walking(),walking,"Source walking predicate for {job:?}");
+        }
     }
 }

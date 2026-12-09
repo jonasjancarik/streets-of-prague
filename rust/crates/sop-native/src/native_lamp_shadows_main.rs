@@ -1,36 +1,9 @@
 //! Same actual source actors/support/pool rows as the current Native picture.
 use crate::{
     App,
-    native_lamp_shadows::{Key, State},
+    native_lamp_shadows::Key,
 };
 use anyhow::{Context as _, Result, ensure};
-fn person(
-    state: &mut State,
-    view: crate::native_street_lamps::View,
-    key: Key,
-    point: [f64; 2],
-    heading: f64,
-    ground: Option<f64>,
-    lying: bool,
-) -> Result<()> {
-    if (point[0] - view.point[0]).abs() > view.radius
-        || (point[1] - view.point[1]).abs() > view.radius
-    {
-        return Ok(());
-    }
-    let Some(ground) = ground.filter(|h| h.is_finite()) else {
-        state.pending += 1;
-        return Ok(());
-    };
-    state.push(
-        key,
-        point,
-        heading,
-        if lying { [0.8, -0.25] } else { [0.15, -0.22] },
-        ground,
-        if lying { 0.3 } else { 1.75 },
-    )
-}
 impl App {
     pub(super) fn update_lamp_shadows(&mut self) -> Result<()> {
         let Some(state) = self.lamp_shadows.as_mut() else {
@@ -76,8 +49,7 @@ impl App {
             if level == 3 {
                 if let Some(crowd) = &self.city_crowd {
                     for p in crowd.poses() {
-                        person(
-                            state,
+                        state.person(
                             view,
                             Key::Person(p.id),
                             [p.x, p.y],
@@ -89,8 +61,7 @@ impl App {
                 }
                 if let Some(police) = &self.police.owner {
                     for p in police.contact_officers() {
-                        person(
-                            state,
+                        state.person(
                             view,
                             Key::Person(p.id()),
                             p.actor.point,
@@ -103,8 +74,7 @@ impl App {
                 if let Some(fire) = &self.fire.owner {
                     for p in fire.crew() {
                         if !p.policy.gone {
-                            person(
-                                state,
+                            state.person(
                                 view,
                                 Key::Person(p.id()),
                                 p.policy.point,
@@ -118,8 +88,7 @@ impl App {
                 if let Some(medical) = &self.medical.owner {
                     for p in medical.crew() {
                         if !p.policy.gone {
-                            person(
-                                state,
+                            state.person(
                                 view,
                                 Key::Person(p.id()),
                                 p.policy.point,
@@ -134,8 +103,7 @@ impl App {
                     && inspector.core.delay <= 0.
                     && let (Some(id), Some(p)) = (inspector.id(), inspector.core.person.as_ref())
                 {
-                    person(
-                        state,
+                    state.person(
                         view,
                         Key::Person(id),
                         p.point,
@@ -143,6 +111,21 @@ impl App {
                         inspector.support.height,
                         p.down > 0.,
                     )?;
+                }
+                // Source main.ts lightOpt.blocks: refuse.walking follows the
+                // other people and precedes the walker. This is the complete
+                // live provider, not the sixteen-figure presentation envelope.
+                if let Some(refuse) = &self.refuse.owner {
+                    for p in refuse.people() {
+                        state.person(
+                            view,
+                            Key::Person(p.id),
+                            p.policy.point,
+                            p.policy.heading,
+                            p.support.height,
+                            p.policy.down > 0.,
+                        )?;
+                    }
                 }
                 if !self.game.driving
                     && self.game.boarding.play.is_none()
@@ -154,8 +137,7 @@ impl App {
                     && !self.metro_trip.active()
                 {
                     let w = &self.game.walker;
-                    person(
-                        state,
+                    state.person(
                         view,
                         Key::Walker,
                         [w.x, w.y],
