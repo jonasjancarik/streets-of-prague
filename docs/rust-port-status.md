@@ -1,5 +1,30 @@
 # Rust engine port: remaining-stage ledger
 
+## Controller actions and ordinary Continue checked — 9 December
+
+R243 `60bd62b33` passes strict compilation in 22.620 s and optimized build in
+190.985 s; frozen `f190b023` is preserved. The single combined product check
+`1796807822349-40624` runs 77.611 s: first Start and female-adult-08 Continue
+each complete one real fixed tick. Controller Load/Delete arm and cancel,
+Export focus and Refresh pass through 27 paused input steps / 28 commands;
+both manual-save hashes remain unchanged. English/Czech pictures are readable,
+but their selected-action brackets are unsupported bitmap glyphs: a bounded
+visible-marker correction is pending. No physical-controller qualification.
+
+The whole check **fails** at ordinary New: mapped-fence tile `52_65:g38`
+reports `close hedge count limit`. All three owned game processes exit zero.
+This is not a stop-setting excursion: no stop was resident within 80 m, so the
+observer explicitly leaves stop Look visually unqualified and changes no Look
+preference. Tram owns bounded causal review of the ordinary New blocker.
+Failed receipts remain; no increased limit, removed geometry or raised timeout.
+
+Refresh completes tram-cab mission/dialog feedback using the existing mission
+runtime and funded retained rows; its focused Native declaration check passes
+24.372 s. Water's fixture Look audit finds no additional missing consumers and
+returns without source changes/builds; its next bounded feature is clinic/carry
+application feedback. Root batches coherent slices and owns the device queue.
+All stabilization and later native/browser/platform obligations below remain.
+
 ## Controller saves, stop appearance and fare notice integrated — 9 December
 
 The next Native build gives players controller focus for Load/Delete/Export/

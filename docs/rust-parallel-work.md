@@ -1,5 +1,28 @@
 # Rust parallel implementation
 
+## Current feature-first owners — 9 December 2026
+
+Root R243 `60bd62b33` strict/optimized builds pass (22.620/190.985 s), frozen
+`f190b023`. Single full-product feature check `1796807822349-40624` fails after
+77.611 s at ordinary New's `52_65:g38` close-hedge count guard. First Start and
+female08 Continue each pass one real tick; controller actions/cancel/Refresh
+pass 27 paused steps, both manual saves unchanged. Three children exit zero.
+EN/CS menu pictures reviewed; selected-action brackets need supported glyphs.
+Stop Look remains explicitly visually unqualified: no resident stop within80m.
+
+- Refresh: existing gameplay target, tram mission/dialog HUD slice integrated62cbaf669;
+  focused Native Clippy passes24.372s, short runtime/five-stop qualification open.
+- Water: existing presentation target, fixture Look audit returned no additional
+  gap/no changes; now wiring actual ambulance X-beacon control help.
+- Tram: existing physics target, bounded ordinary New hedge diagnosis and menu
+  marker correction. No new game/device/production or broad suite.
+- Root: integration and serialized device queue; currently no active build/game.
+
+Feature-first small verification budget continues. Failed receipts and all
+stabilization/native/browser/platform gates stay required. Append-only actual
+work log: `.codex-attachments/native-work-log.txt`, Root sole writer.
+
+
 ## Next coherent Native player-feature batch — 9 December
 
 Main has integrated all returned slices: controller saved-game actions/mouse
