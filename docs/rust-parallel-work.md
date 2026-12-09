@@ -1,5 +1,16 @@
 # Rust parallel implementation
 
+## R250 source batch complete; Root owns next candidate — 9 December
+
+Water returned clean/quiescent `73661d5aa`, integrated as `41e88520f`: IPR
+flat-roof adapter, existing equipment material/planner and unconditional all-view
+pages. Native strict57.65s passes; actual Source inputs produce no equipment,
+so positive emission/visual qualification remains required. Both failed-positive
+assertions and lint/carrier failures are preserved. No more fixture investigation.
+Tram paid facade correction `46e09f65d` is already integrated. All owners' jobs
+closed; Root serializes one R250 strict/optimized build and one existing affected
+product check, reusing material-look views. No broad suite or extra variant.
+
 ## Close-facade correction returned; IPR feature continues — 9 December
 
 Tram returned clean `ea017ad81`, integrated as `46e09f65d`: same-cache paid

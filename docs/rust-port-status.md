@@ -1,5 +1,27 @@
 # Rust engine port: remaining-stage ledger
 
+## IPR flat-roof adapter integrated; R250 combined candidate — 9 December
+
+`41e88520f` (worker `73661d5aa`) connects actual IPR flat-roof sites and
+obstruction masks to the existing Source equipment planner/emitter and primary
+all-view equipment pages. Flat equipment is unconditional; pitched clutter keeps
+its setting. Canonical roof/IR/support, validators, work/resource limits and actor
+counts remain intact. Native strict57.65s passes. Four usize counters add32B under
+existing enclosing sizeof invoices; no new renderer, shader or retained owner.
+
+The two bounded inputs agree with Source but are NEGATIVE: Ujezd2_1 has no flat
+sites; startup51_61 has one64.4848684668541m² site and no planned parts. Failed
+positive assertions are retained; later carrier attribute/visibility assertions
+were not reached and are not claimed passing. Further fixture investigation is
+stopped for this phase. Positive actual equipment, current TileJob publication,
+Eye/Third/normal Overhead appearance and recovery remain REQUIRED. Receipt:
+`.codex-attachments/r250-ipr-flat-roofs-20261209/receipt.md`.
+
+Root batches this implementation with paid facade handoff `46e09f65d` in R250:
+one combined strict/optimized candidate and one existing ordinary product check.
+Existing material-look views are reused. All failed R249 and prior acceptance
+limits remain; this is not a matched performance comparison or completed feature.
+
 ## Close-facade paid output handoff integrated — 9 December
 
 `46e09f65d` (worker `ea017ad81`) transfers the actual completed job's CPU
