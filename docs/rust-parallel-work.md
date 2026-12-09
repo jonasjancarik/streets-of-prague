@@ -1,5 +1,15 @@
 # Rust parallel implementation
 
+## Semantic prepayment slice integrated; cook proof pending — 9 December
+
+Root integrated83f183ce8 (worker87a39840f), complete candidate-owned semantic
+prepayment before writer with typed Cache/Graph waits and funded104B header
+before Box. Four exact resource leaf cases/current strict23.46s pass; actual
+runtime fit remains unqualified. Tram returned clean/quiescent. Water alone
+finishes exact same-permit360,138,992B GeneratedWithin R1 handoff proof and
+shared publication/restore/start policy. Root will build the compatible changes
+together, then one affected product check; no replay/variant/suite expansion.
+
 ## R248 live admission paths; no more replay loop — 9 December
 
 Changed early-Return observera871 on same47ea95c8 failed41.083s firstStep

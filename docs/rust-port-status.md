@@ -1,5 +1,20 @@
 # Rust engine port: remaining-stage ledger
 
+## Restored semantic prepayment integrated — 9 December
+
+`83f183ce8` prepays the candidate's independently owned semantic bank before
+population and auto-write, rechecks namespace growth before the writer, and
+validates/moves the bank at commit without late allocation. Only actual Cache/
+Graph credit refusal waits with exact needed/available bytes; domain/ownership
+errors remain failures. The new104B bookkeeping is Graph+Cache funded on the
+stack before a restored heap candidate exists; Fresh's existing sizeof invoice
+covers its inactive field. No old bank, Scene or unproven worker credit is freed.
+Current strict23.46s and four approved mechanically extracted actual resource
+leaf cases pass; no fake App/loan, Main codegen or new test framework. Pending
+alone does not prove permanent current+candidate fit or ordinary Continue pass.
+Root batches this with the exact required-cook permit handoff when its proof
+returns; no further product replay or helper-only production build is queued.
+
 ## R248 bounded early-Return run stopped at first tick — 9 December
 
 Observera871e8fb5 reuses unchanged47ea95c8 with explicitly changed Return
