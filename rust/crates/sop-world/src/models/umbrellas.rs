@@ -1,6 +1,6 @@
 //! Source umbrellas.ts canopy/serial policy and current-pose placement.
 //! No gameplay RNG, actor allocation, collision or independent clock.
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use glam::{DMat4, DQuat, DVec3};
 use std::mem::size_of;
 pub const VERTICES: usize = 48;
@@ -21,6 +21,22 @@ pub fn chance(serial: u64, salt: u32) -> f64 {
     let n = ((serial as f64) * 12.9898 + f64::from(salt) * 78.233).sin() * 43758.5453;
     n - n.floor()
 }
+/// Source brightUmbrella(r() * 1e4). The caller owns the one Source draw;
+/// this bounded palette search performs no RNG, allocation or actor mutation.
+pub fn bright_serial(seed: f64) -> Result<u64> {
+    ensure!(seed.is_finite() && (0. ..10_000.).contains(&seed), "Source guide umbrella seed");
+    let start = 1_000_000 + seed.floor() as u64 * 97;
+    // Every one of the 10,000 legal floor(seed) buckets is covered by the
+    // Source-word test below (maximum 21 increments on the pinned runtime).
+    for serial in start..start + 128 {
+        if matches!(PALETTE[(chance(serial, 6) * 18.).floor() as usize],
+            0xb9282d | 0xdcb520 | 0x2c4f8c | 0xcc5f8f | 0xb0652a | 0x3f7fa8)
+        {
+            return Ok(serial);
+        }
+    }
+    bail!("Source guide umbrella bounded palette search")
+}
 pub fn up(serial: u64, rain: f64) -> Result<bool> {
     ensure!(
         serial <= 9007199254740991 && rain.is_finite() && (0. ..=1.).contains(&rain),
@@ -31,6 +47,26 @@ pub fn up(serial: u64, rain: f64) -> Result<bool> {
 /// Exact Source walking states, serial/rain and published-cover policy.
 pub fn eligible(state:sop_core::crowd::State,serial:u64,rain:f64,street:bool,sheltered:impl FnOnce()->bool)->Result<bool>{
     Ok(matches!(state,sop_core::crowd::State::Walk|sop_core::crowd::State::Rejoin|sop_core::crowd::State::Hold)&&up(serial,rain)?&&(!street||!sheltered()))
+}
+/// A genuine upright guide may hold a distinct umbrella in dry weather. Its
+/// actual override never bypasses cover; nonguides keep the existing policy.
+pub fn eligible_with_override(
+    state: sop_core::crowd::State,
+    ordinary_serial: u64,
+    override_serial: Option<u64>,
+    rain: f64,
+    street: bool,
+    sheltered: impl FnOnce() -> bool,
+) -> Result<bool> {
+    let Some(serial) = override_serial else {
+        return eligible(state, ordinary_serial, rain, street, sheltered);
+    };
+    if !matches!(state, sop_core::crowd::State::Walk | sop_core::crowd::State::Rejoin | sop_core::crowd::State::Hold) {
+        return Ok(false);
+    }
+    ensure!(ordinary_serial <= 9007199254740991 && serial <= 9007199254740991
+        && rain.is_finite() && (0. ..=1.).contains(&rain), "Source guide umbrella serial/rain");
+    Ok((serial != ordinary_serial || up(ordinary_serial, rain)?) && !sheltered())
 }
 pub fn colour(serial: u64) -> [f32; 4] {
     let hex = PALETTE[(chance(serial, 6) * 18.).floor() as usize];
@@ -141,6 +177,65 @@ pub fn gripped(serial: u64, hand: [f64; 3], heading: f64) -> Result<DMat4> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_bright_words_floor_seed_and_every_source_bucket_are_bounded() {
+        for (seed, serial) in [(0.,1_000_000),(1.,1_000_106),(2.,1_000_195),(42.,1_004_075),(777.,1_075_371),(9999.,1_969_903)] {
+            assert_eq!(bright_serial(seed).unwrap(), serial);
+            assert_eq!(bright_serial(seed + 0.75).unwrap(), serial);
+        }
+        let bright = |serial| matches!(PALETTE[(chance(serial,6)*18.).floor() as usize],
+            0xb9282d | 0xdcb520 | 0x2c4f8c | 0xcc5f8f | 0xb0652a | 0x3f7fa8);
+        for seed in 0..10_000 {
+            let first = 1_000_000 + seed*97;
+            let serial = bright_serial(seed as f64).unwrap();
+            assert!((first..first+128).contains(&serial));
+            assert!(bright(serial));
+            assert!((first..serial).all(|earlier| !bright(earlier)), "must select first Source bright umbrella");
+        }
+        for invalid in [f64::NAN,f64::INFINITY,f64::NEG_INFINITY,-0.01,10_000.,1e12] {
+            assert!(bright_serial(invalid).is_err());
+        }
+    }
+    #[test]
+    fn genuine_guide_bypasses_rain_not_shelter_or_upright_state() {
+        use sop_core::crowd::State::*;
+        let ordinary = 7;
+        let guide = bright_serial(42.).unwrap();
+        for state in [Walk,Rejoin,Hold] {
+            for street in [false,true] {
+                assert!(eligible_with_override(state,ordinary,Some(guide),0.,street,||false).unwrap());
+                assert!(!eligible_with_override(state,ordinary,Some(guide),0.,street,||true).unwrap());
+                assert!(!eligible_with_override(state,ordinary,Some(ordinary),0.,street,||panic!("Source dry ordinary umbrella stays down")).unwrap());
+            }
+        }
+        for state in [Flee,Down] {
+            assert!(!eligible_with_override(state,ordinary,Some(guide),1.,true,||panic!("Source dropped umbrella cannot query cover")).unwrap());
+        }
+        assert!(eligible_with_override(Walk,ordinary,Some(u64::MAX),0.,true,||false).is_err());
+        assert!(eligible_with_override(Walk,u64::MAX,Some(guide),0.,true,||false).is_err());
+        for rain in [f64::NAN,-0.01,1.01] {
+            assert!(eligible_with_override(Walk,ordinary,Some(guide),rain,true,||false).is_err());
+        }
+    }
+    #[test]
+    fn absent_guide_keeps_every_ordinary_source_policy_branch() {
+        use sop_core::crowd::State::*;
+        for state in [Walk,Rejoin,Hold,Flee,Down] {
+            for serial in 0..40 {
+                for rain in [0.,0.19,0.3,1.] {
+                    for street in [false,true] {
+                        for cover in [false,true] {
+                            let before=std::cell::Cell::new(0);
+                            let after=std::cell::Cell::new(0);
+                            let old=eligible(state,serial,rain,street,||{before.set(before.get()+1);cover}).unwrap();
+                            let new=eligible_with_override(state,serial,None,rain,street,||{after.set(after.get()+1);cover}).unwrap();
+                            assert_eq!((new,after.get()),(old,before.get()));
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn source_serial_roster_rain_thresholds_and_whole_mesh() {
         assert_eq!((0..2400).filter(|s| up(*s, 1.).unwrap()).count(), 1392);
