@@ -1,5 +1,37 @@
 # Rust parallel implementation
 
+## Current native owners, R238 measured repair — 9 December
+
+R238 immutable784d838d reaches a healthy warmed full world. The short run executes
+all418 fixed ticks but its final checkpoint fails on two close-facade rows; failed
+scope remains required. Neutral120 ticks/2s take9.107s step-wall:3.444s Status
+extraction/enrichment versus0.042s actual Rapier solves. Native opt3 is verified.
+
+- Main owns contracts, observer adoption, integration and the serialized device
+  queue. No Main build/game is currently active. No long replay precedes repair.
+- Tram recovery: existing `.claude/worktrees/rust-static-tram-r234`, branch
+  `codex/rust-native-step-dto-r238`, persistent physics target. Only explicitly
+  opted-in positive one-tick Foot replies may skip unused JSON enrichment after
+  all real refresh/validation side effects. Full/error/unsupported paths remain.
+- Water recovery: existing `.claude/worktrees/rust-water-credit`, branch
+  `codex/rust-native-modeled-wall-r238`, presentation target. Authenticate current
+  SourceNone3428/4182 separately from genuine errors, retaining coarse shell,
+  quota, source lifetime, owner/cancel/cap checks and genuine first-error access.
+- Refresh review now owns an independent implementation in verified clean
+  `.claude/worktrees/rust-browser-scheduled-bus`, new branch
+  `codex/rust-native-cold-tram-snapshot-r238` fromcb6, gameplay target. Memoize
+  only identical private unpublished Candidate body snapshots; all constructor
+  callbacks, graph/support admission, ownership and live freezes remain required.
+
+Keep body_sequence inside the strict census. Its observed bootstrap-token drift
+cannot be normalized into a ratio; fresh matched evidence is required. All workers
+use bounded independent targets/j1/BelowNormal; no worker game/GPU/production
+build. Cargo integration selection can incidentally build Native main even under
+cargo rustc --test: verify actual selected target and use direct pinned rustc for
+pure Native carriers when appropriate. Preserve failed receipts/generated outputs.
+No browser-specific implementation/build/runtime; only needed cheap declarations.
+Earlier owner lists below are historical evidence, not live assignments.
+
 ## Current native owners, R237 cold dependency repair — 9 December
 
 Main owns integration, contracts and the serialized device queue. R237 is built

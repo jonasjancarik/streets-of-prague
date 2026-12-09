@@ -1,5 +1,43 @@
 # Rust engine port: remaining-stage ledger
 
+## Warmed timing measured; diagnostic reply cost leads — 9 December
+
+R238/census-v2 attempt2 (1796789177701-45124) settles before warm in19.745s and
+after warm in4.293s, with no simulation ticks during either cold hold. All418
+warm/neutral/authored-run fixed ticks execute, reaching Scene.steps419 and the
+ordinary21m footway endpoint. The final producer checkpoint nevertheless FAILS:
+close facade52_61g1 walls3428/4182 report Source modeled wall absent. Failed
+receipt remains required; no whole-sample/whole-native pass is claimed.
+
+The healthy warmed neutral prefix measures120 ticks/2 simulated seconds in
+9,107.293ms step-wall (0.2196x),168 Step RPCs plus6 Status calls. Inner Status
+uses1,251.972ms, including1,207.944ms impure refresh0; outer enrichment uses
+2,191.907ms. Their3,443.879ms is the largest measured diagnostic category.
+Actual Rapier solves120 times in42.277ms. Native tick1,758.828ms and actual
+refresh867.352ms remain distinct;48 readiness yields cost1,109.893ms actual
+sleep. Step payload173,727,143B, client parse659.213ms and connect97.192ms.
+Native JSON serialization versus event dispatch is not independently timed;
+do not label their residual as IPC/solver cost or rendering FPS. Evidence:
+`.codex-attachments/r238-guard-review/measured-neutral-diagnosis.json`.
+
+Tram owner now owns an explicitly opted-in positive one-tick ordinary-Foot DTO
+AFTER unchanged tick, refresh(dt), Status refresh0 and command validation. Only
+unused diagnostic projection may be skipped; every existing per-step field,
+resource/ownership/error check and full checkpoint/error path stays required.
+Water owner owns typed authenticated SourceNone for the two facade inputs:
+current TypeScript producer confirms both return no replacement; coarse shell,
+quota and real errors remain. Current Source input mismatch to an older4182
+record was correctly refused and its failed receipt retained before reevaluation.
+
+An independent audit also finds a remaining comparison constraint: cold tram
+bootstrap retries mint authentic body_sequence tokens304 versus299 despite
+identical game/progress, actor state and envelope/work. This contact-frame token
+REMAINS HASHED. No observer normalization or retry-selection is allowed. A third
+bounded owner is correcting redundant unpublished Candidate snapshot preparation
+only; constructor callbacks/admission and all live freezes remain unchanged.
+Fresh strict matching evidence is still required; present timings are descriptive,
+with no matched speedup or10x claim. Main batches complete returns and owns device.
+
 ## R238 native closure healthy; cold census counter corrected — 9 December
 
 R238 source4f73c2ce4 passes Native strict23.087s and optimized production188.137s;
