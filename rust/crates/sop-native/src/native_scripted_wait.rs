@@ -357,6 +357,18 @@ pub fn owned_drive_reply(mut value: Value, requested: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn observed_foot_guard_record_survives_whole_batch_transport(){
+        // Protocol projection only: guard execution/counts have their separate
+        // production-module tests. This record must move without interpretation.
+        let proof=json!({"scope":"praha_full_product_foot_ticks_v1","expected":{"epoch":1,"money":10000.,"health":100.,"collisions":0,"body":"male-adult-04"},"attempts":1,"before_attempt_checks":1,"after_tick_checks":1,"completed":1,"after_refresh_checks":1,"final_status_checked":true,"first_sequence":10,"last_sequence":11,"passed":true,"failure":null,"wall_ms":0.125});
+        let mut full=product_packet();full["batch"]["product_foot_guard"]=proof.clone();let batch=full["batch"].clone();
+        let positive=take_product_step_reply(&mut full,true).unwrap();assert_eq!(positive["batch"],batch);assert_eq!(positive["batch"]["product_foot_guard"],proof);
+        let mut held=product_packet();held["batch"]=json!({"requested":120,"completed":0,"reason":"preparing","dt":1./60.,"simulation_seconds":0.,"product_foot_guard":{"scope":"praha_full_product_foot_ticks_v1","expected":proof["expected"],"attempts":1,"before_attempt_checks":1,"after_tick_checks":1,"completed":0,"after_refresh_checks":0,"final_status_checked":true,"first_sequence":10,"last_sequence":11,"passed":true,"failure":null,"wall_ms":0.125}});
+        let held_batch=held["batch"].clone();let wait=take_waiting_reply(&mut held,true).unwrap();assert_eq!(wait["batch"],held_batch);
+        let mut many=product_packet();many["batch"]["requested"]=120.into();many["batch"]["completed"]=120.into();many["batch"]["product_foot_guard"]=proof;
+        let unchanged=many.clone();assert!(take_product_step_reply(&mut many,true).is_none());assert_eq!(many,unchanged,"positive multistep retains full transport");
+    }
     fn product_packet()->Value{
         // Isolated protocol policy inputs only, not a gameplay/solver fixture.
         let physics=json!({"compiled":true,"requested":true,"r2_requested":true,"ready":true,"r2_ready":true,"held_source_prefix":false,"epoch":1,"error":null,"memory_profile":"native_full_city_192_19_cache2048_tiles49",

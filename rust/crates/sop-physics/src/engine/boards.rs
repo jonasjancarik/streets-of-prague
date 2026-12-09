@@ -92,7 +92,7 @@ pub(super) fn same(a: &Board, b: &Board) -> bool {
         && a.ordinal() == b.ordinal()
         && a.key().digest == b.key().digest
 }
-fn of(prop: &Prop) -> Option<Arc<Board>> {
+pub(super) fn of(prop: &Prop) -> Option<Arc<Board>> {
     match &prop.source {
         PropSource::Board(w) => w.upgrade(),
         PropSource::Bin(_)|PropSource::Bench(_)|PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..) => None,

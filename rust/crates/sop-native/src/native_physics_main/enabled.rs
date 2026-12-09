@@ -735,6 +735,24 @@ impl State {
     pub fn epoch(&self) -> u64 {
         self.epoch
     }
+    pub(crate) fn scripted_sequence(&self)->Option<u64>{self.scene.as_deref().map(Scene::steps)}
+    pub(crate) fn scripted_error(&self)->Option<&str>{self.error.as_deref()}
+    pub(crate) fn scripted_resource_check(&self,original_present:bool)->std::result::Result<(),(&'static str,usize,usize)>{
+        if !self.requested||!self.r2_requested{return Err(("physics.profile",0,1));}
+        if self.r2_hold.is_some(){return Err(("physics.r2_unsupported_trunk",1,0));}
+        let scene=self.scene.as_deref().ok_or(("physics.scene",0,1))?;
+        let s=scene.status();if s.epoch!=self.epoch{return Err(("physics.scene_epoch",s.epoch as usize,self.epoch as usize));}
+        let ready=self.ready()&&self.r2_consumer_wait.is_none();
+        scene.scripted_foot_invariants(original_present,ready)?;
+        let extra=scene.supplementary_shape_bytes();let expected=scene_reservation(true)+extra;
+        let actual=self._charge.as_ref().map_or(0,|c|c.bytes())+extra;
+        if actual!=expected{return Err(("physics.scene_reservation",actual,expected));}
+        let map=self.map.as_ref().ok_or(("physics.map",0,1))?;
+        let aggregate=map.cols as usize*map.rows as usize+scene_inline_bytes()+128*1024+POLICE_SOURCE_RECORD_BYTES+source_chunk_record_delta(true)+post_source_record_delta()+prop_record_delta(true)
+            +Scene::r2_record_capacity_bytes(scene_limits(true))+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::wire_pole_record_capacity_bytes()+Scene::lamp_post_record_capacity_bytes()+Scene::sign_post_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default());
+        if aggregate>record_budget(true){return Err(("physics.aggregate_owner_records",aggregate,record_budget(true)));}
+        Ok(())
+    }
     pub fn expect_upgrade(&mut self, epoch: u64, ticket: Ticket) -> Result<()> {
         ensure!(
             epoch == self.epoch && self.before.is_none(),

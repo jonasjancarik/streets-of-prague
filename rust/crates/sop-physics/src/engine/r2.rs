@@ -378,6 +378,43 @@ impl Scene {
             "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"body_handle":v.hatch.body().into_raw_parts(),"body":v.hatch.observation(&self.backend,self.epoch),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::PROXY_CAPACITY,"rail_readbacks":r.proxies.rail_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"tram_readbacks":r.proxies.tram_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "nearby_four_wheel":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class().is_some()).map(|p|serde_json::json!({"id":p.id,"class":p.bike.four_wheel_class(),"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"nearby_sedans":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Sedan)).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"ridden_bikes":r.riders.slots.iter().flatten().filter(|p|p.bike.two_wheel_kind().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_wood_with_explicit_remaining_guards","tree_fall":false}))
     }
+    /// Borrowed equivalents of the existing Native R2/Scene resource and
+    /// ownership observer. No JSON, actor selection, publication or solve.
+    pub fn scripted_foot_invariants(&self,original_present:bool,r2_ready:bool)->Result<(),(&'static str,usize,usize)>{
+        macro_rules! eq{($field:literal,$actual:expr,$expected:expr)=>{{let(a,b)=($actual,$expected);if a!=b{return Err(($field,a,b));}}}}
+        macro_rules! le{($field:literal,$actual:expr,$limit:expr)=>{{let(a,b)=($actual,$limit);if a>b{return Err(($field,a,b));}}}}
+        eq!("scene.memory_profile",usize::from(self.memory_profile==SceneMemoryProfile::NativeFullCityCache49),1);
+        let s=self.status();if s.fault{return Err(("scene.fault",1,0));}
+        let extra=self.supplementary_shape_bytes();le!("scene.supplementary_shapes",extra,368*1024*1024);
+        eq!("scene.shape_limit",s.shape_limit_bytes,NATIVE_R2_SHAPE_BYTES+extra);
+        le!("scene.shape_credit",s.shape_reservation_bytes,s.shape_limit_bytes);
+        eq!("scene.chunk_limit",s.chunk_limit,NATIVE_R2_SOURCE_CHUNKS);le!("scene.chunks",s.chunks,s.chunk_limit);
+        eq!("scene.static_collider_limit",s.static_collider_limit,128);
+        if s.owned_bytes>=R2_OWNER_RECORD_BYTES{return Err(("scene.owner_record_credit",s.owned_bytes,R2_OWNER_RECORD_BYTES-1));}
+        let r=self.r2.as_ref().ok_or(("r2.active",0,1))?;
+        eq!("r2.original_present",usize::from(r.hatch.is_some()),usize::from(original_present));
+        let constants=&actors::contact_capacity::ROAD_PEERS;
+        eq!("r2.road_peers",*constants,1024);eq!("r2.people",actors::contact_capacity::PEOPLE,97);
+        eq!("r2.actors",actors::CAPACITY,1122);eq!("r2.proxy_slots",actors::PROXY_CAPACITY,3476);
+        eq!("r2.primitive_shape_capacity",SHAPE_CAPACITY_BYTES,(actors::PROXY_CAPACITY+2)*128);
+        eq!("r2.footprint_inputs",self.pins.body_capacity(),2489+1024+(128-32));
+        le!("r2.owner_records",records_capacity_bytes(self.limits),R2_OWNER_RECORD_BYTES-1);
+        if let Some(c)=r.contact_budget.counts()&&r2_ready{
+            le!("r2.solver_pairs",c.solver,actors::contact_capacity::SOLVER_PAIRS);
+            le!("r2.host_pairs",c.host,actors::contact_capacity::HOST_CAR_PAIRS);
+        }
+        // Match the AUTHENTICATED active rosters, not enum-variant counts:
+        // an expired weak Source must not become an invented active prop.
+        let bins=self.poses.len();let boards=self.props.iter().filter_map(boards::of).count();
+        let benches=self.props.iter().filter_map(benches::of).count();let poles=self.props.iter().filter_map(wire_poles::of).count();
+        let lamps=self.props.iter().filter_map(lamp_posts::of).count();let signs=self.props.iter().filter_map(sign_posts::of).count();
+        le!("props.bins",bins,32);le!("props.boards",boards,16);le!("props.benches",benches,32);
+        le!("props.wire_poles",poles,32);le!("props.lamp_posts",lamps,32);le!("props.sign_posts",signs,32);
+        le!("props.base_pool",bins+boards+benches,32);le!("props.total",s.props,128);
+        eq!("props.authenticated_rosters",s.props,bins+boards+benches+poles+lamps+signs);
+        self.with_render_poses(|_|()).map_err(|_|("props.bin_source_proofs",1,0))?;
+        Ok(())
+    }
     /// NativeKnown standing trunks have a genuine 2D disk but no authored rigid
     /// height. Do not invent a cylinder: first-profile admission holds before a
     /// possible contact with that exact admitted disk. No tree falling claim.
@@ -1258,6 +1295,27 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn scripted_foot_checks_actual_scene_fault_credit_and_original_ownership() {
+        let map=Arc::new(MapIndex::decode(br#"{"format":2,"area":"scripted-foot-resource-fixture","built":"primitive","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
+        let limits=Limits{chunks:NATIVE_R2_SOURCE_CHUNKS,props:NATIVE_R2_PROP_CAPACITY,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Limits::default()};
+        let mut scene=Scene::new_with_memory_profile(1,map,assets,limits,SceneMemoryProfile::NativeFullCityCache49).unwrap();
+        scene.configure_r2_budget().unwrap();
+        assert_eq!(scene.scripted_foot_invariants(false,false).unwrap_err().0,"r2.active");
+        scene.prepare_r2_original(1,None,&Inputs::default()).unwrap();
+        assert_eq!(scene.scripted_foot_invariants(false,false),Ok(()));
+        assert_eq!(scene.scripted_foot_invariants(true,false).unwrap_err().0,"r2.original_present");
+        scene.fault=true;
+        assert_eq!(scene.scripted_foot_invariants(false,false).unwrap_err().0,"scene.fault");
+        scene.fault=false;
+        scene.limits.shape_bytes-=1;
+        assert_eq!(scene.scripted_foot_invariants(false,false).unwrap_err().0,"scene.shape_limit");
+        scene.limits.shape_bytes+=1;
+        scene.r2.as_mut().unwrap().pending=true;
+        assert_eq!(scene.scripted_foot_invariants(false,false),Ok(()),"Source continuation is a legitimate hold, not a fault");
+        assert_eq!(scene.steps(),0,"checks do not advance the real Scene");
+    }
     #[test]
     fn r2_required_static_sources_use_the_same_prepaid_collider_arena() {
         let r1 = Limits::default();

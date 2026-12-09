@@ -62,6 +62,10 @@ impl Default for Navigation {
     fn default()->Self {Self::with_byte_limit(memory::LEGACY_BYTES)}
 }
 impl Navigation {
+    pub(crate) fn scripted_error(&self)->Option<(&'static str,&str)>{
+        self.errors.values().next().map(|e|("navigation.errors",e.as_str()))
+            .or_else(||self.metadata.scripted_first_error().map(|e|("navigation.metadata.errors",e)))
+    }
     /// Explicit Native R2 category. Source CPU Cache remains its independent
     /// bounded payer; each GraphMemory still owns its actual reservation.
     pub(crate) fn full_city(index:&sop_world::MapIndex)->anyhow::Result<Self>{
@@ -475,6 +479,20 @@ impl Near<'_> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    #[test]
+    fn scripted_error_borrows_both_actual_fault_rosters_before_recovery(){
+        let mut nav=Navigation::default();
+        let tile=TileId(0,0);let ticket=Ticket{tile,generation:1};
+        assert!(nav.scripted_error().is_none());
+        nav.errors.insert(ticket,"injected current World fault".into());
+        assert_eq!(nav.scripted_error(),Some(("navigation.errors","injected current World fault")));
+        nav.errors.clear();assert!(nav.scripted_error().is_none());
+        let index=payload(tile,false).world.index.clone();
+        nav.reconcile_metadata(index,1,&[tile]).unwrap();
+        nav.metadata.world_failed(tile,"injected current metadata fault");
+        assert_eq!(nav.scripted_error(),Some(("navigation.metadata.errors","injected current metadata fault")));
+        nav.metadata.clear_error(tile);assert!(nav.scripted_error().is_none());
+    }
     use sop_world::{
         HeightGrid, MapIndex, Mesh, TileMetadata,
         bounded::{Tile, World},

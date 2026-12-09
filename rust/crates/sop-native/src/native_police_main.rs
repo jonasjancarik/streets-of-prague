@@ -60,6 +60,7 @@ impl PendingTake{pub fn new(budget:&sop_core::network::GraphBudget,choice:native
 struct Sirens{rows:Vec<audio::SirenInput>,_memory:sop_core::network::GraphMemory}
 impl Sirens{fn new(budget:&sop_core::network::GraphBudget)->Result<Box<Self>>{let capacity=sop_render::police_cars::MAX_INSTANCES;let memory=budget.reserve_memory(std::mem::size_of::<Self>()+capacity*std::mem::size_of::<audio::SirenInput>())?;let mut rows=Vec::new();rows.try_reserve_exact(capacity)?;anyhow::ensure!(rows.capacity()==capacity,"actual Police siren union allocation");Ok(Box::new(Self{rows,_memory:memory}))}}
 impl State {
+    pub(crate) fn scripted_error(&self)->Option<&str>{self.error.as_deref()}
     pub fn complete_tracks(&mut self,done:TrackCompleted,stream:Option<&Streaming>){if self.tracks_pending!=Some(done.serial){return;}self.tracks_pending=None;let Some(stream)=stream else{return;};match done.finish(stream){Ok(Some(source))=>{self.tracks=Some(source);self.tracks_error=None;},Ok(None)=>{},Err(error)=>self.tracks_error=Some(format!("{error:#}"))}}
     pub fn complete(
         &mut self,

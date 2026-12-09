@@ -16,6 +16,9 @@ pub enum Finished {}
 #[derive(Clone, Copy)]
 pub enum Key {}
 impl State {
+    pub(crate) fn scripted_sequence(&self)->Option<u64>{None}
+    pub(crate) fn scripted_error(&self)->Option<&str>{None}
+    pub(crate) fn scripted_resource_check(&self,_original_present:bool)->Result<(),(&'static str,usize,usize)>{Err(("physics.compiled",0,1))}
     pub fn set_solve_timing(&mut self,_enabled:bool){}
     pub fn has_scene(&self)->bool{false}
 

@@ -164,6 +164,7 @@ pub(crate) struct State {
     _memory: GraphMemory,
 }
 impl State {
+    pub(crate) fn scripted_faulted(&self)->bool{self.fault.is_some()}
     /// Complete global owner payload, with independently charged escaping
     /// routes/candidates and pose scratch excluded exactly once.
     pub const fn capacity_bytes(population:usize)->usize{

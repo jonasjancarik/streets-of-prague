@@ -51,6 +51,7 @@ pub(super) struct State {
     backpressure: bool,
 }
 impl State {
+    pub(super) fn scripted_first_error(&self)->Option<&str>{self.errors.values().next().map(String::as_str)}
     pub(super) fn acknowledge_discarded(&mut self, key: MetadataKey) {
         if self.pending.as_ref().is_some_and(|p| p.key == key) {
             self.pending = None;

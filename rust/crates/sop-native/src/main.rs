@@ -106,6 +106,9 @@ mod native_game_hud;
 mod native_scripted_wait;
 mod native_scripted_batch;
 mod native_scripted_fault;
+mod native_scripted_foot_guard;
+mod native_scripted_foot_guard_main;
+mod native_scripted_avatar_guard;
 mod native_minimap;
 mod native_masonry_main;
 mod native_metals_main;
@@ -9188,8 +9191,28 @@ impl App {
         count: Option<u16>,
         event_loop: &ActiveEventLoop,
         pad: Option<(Option<native_gamepad::Raw>, bool)>,
+        foot_raw:Option<serde_json::Value>,
     ) -> serde_json::Value {
         let mut error: Option<String> = None;
+        let guarded=foot_raw.is_some();
+        let mut foot_guard=match foot_raw.map(native_scripted_foot_guard::Guard::parse).transpose(){Ok(g)=>g,Err(e)=>{error=Some(e.into());None}};
+        let mut _guard_credit=None;
+        if guarded&&error.is_none(){
+            if !self.options.scripted||!self.options.mute||!self.options.rapier_r1||!self.options.rapier_r2||pad.is_some()||count.is_none()||count.is_some_and(|n|!(1..=120).contains(&n))||dt!=1./60.||!valid_controls(&input)||self.suspended||self.occluded{
+                error=Some("unsupported product Foot guard request".into());
+            }else{
+                let body_capacity=foot_guard.as_ref().map_or(0,|g|g.expected.body.capacity());
+                _guard_credit=self.streaming.as_ref().and_then(|s|s.cache.reserve_temporary_cpu(16*1024+std::mem::size_of::<native_scripted_foot_guard::Guard>()+body_capacity));
+                if _guard_credit.is_none(){error=Some("product Foot guard working credit refused".into());}
+                else if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::Entry){error=Some("product Foot guard baseline mismatch".into());}
+            }
+        }
+        if let Some(error)=error.take(){
+            let mut result=self.execute_command_timed(Command::Status,event_loop,None);
+            self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::FinalStatus);
+            result["error"]=error.into();result["batch"]=serde_json::json!({"requested":count.unwrap_or(1),"completed":0,"reason":"guard","dt":dt,"simulation_seconds":0.});
+            if let Some(g)=&foot_guard{result["batch"]["product_foot_guard"]=g.receipt();}return result;
+        }
         self.physics.set_solve_timing(self.options.scripted&&self.options.diagnostics=="cpu");
         let explicit_count = count.is_some();
         let count = count.unwrap_or(1);
@@ -9210,6 +9233,7 @@ impl App {
                 let mut completed = 0;
                 let mut reason = "complete";
                 for _ in 0..count {
+                    if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::BeforeAttempt){error=Some("product Foot guard pre-attempt failure".into());break;}
                     self.latch_scripted_product_error();
                     if let Some(fault)=self.scripted_product_fault.get() {
                         error=Some(fault.to_owned());break;
@@ -9232,7 +9256,11 @@ impl App {
                     if pad.is_none() {
                         self.input = if self.photo.active(){Controls::default()}else{input};
                     }
+                    if let Some(g)=&mut foot_guard{g.attempt();}
                     let phase_at=Instant::now();let tick=self.tick_game(dt);tick_wall+=phase_at.elapsed();
+                    if guarded&&let Err(e)=&tick{self.scripted_product_fault.record_error("native tick",e);}
+                    let tick_guard=self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::AfterTick);
+                    if !tick_guard{error=Some("product Foot guard post-tick failure".into());}
                     match tick {
                         Err(e) => {
                             error = Some(format!("{e:#}"));
@@ -9249,6 +9277,8 @@ impl App {
                     let phase_at=Instant::now();self.refresh(dt);refresh_wall+=phase_at.elapsed();
                     let phase_at=Instant::now();self.update_audio_frame(dt);audio_wall+=phase_at.elapsed();
                     completed += 1;
+                    if let Some(g)=&mut foot_guard{g.complete();}
+                    if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::AfterRefresh){error.get_or_insert_with(||"product Foot guard post-refresh failure".into());break;}
                     self.latch_scripted_product_error();
                     if let Some(fault)=self.scripted_product_fault.get() {
                         error=Some(fault.to_owned());break;
@@ -9277,10 +9307,12 @@ impl App {
                 let mut status_timing=native_scripted_batch::StatusTiming::default();
                 let mut result = self.execute_command_timed(Command::Status, event_loop,Some(&mut status_timing));
                 let status_wall_ms=status_at.elapsed().as_secs_f64()*1000.;
+                if !self.observe_foot_guard(&mut foot_guard,native_scripted_foot_guard::Phase::FinalStatus)&&error.is_none(){error=Some("product Foot guard final Status failure".into());}
                 result["batch"] = serde_json::json!({"requested":count,"completed":completed,"reason":reason,
                     "dt":dt,"simulation_seconds":self.game.elapsed-elapsed_before,"wall_ms":at.elapsed().as_secs_f64()*1000.,"budget_ms":budget.as_millis(),"work_wall_ms":work_wall_ms,"status_wall_ms":status_wall_ms,
                     "tick_wall_ms":tick_wall.as_secs_f64()*1000.,"refresh_wall_ms":refresh_wall.as_secs_f64()*1000.,"audio_wall_ms":audio_wall.as_secs_f64()*1000.,
                     "status_refresh_wall_ms":status_timing.refresh.map(|d|d.as_secs_f64()*1000.),"status_projection_wall_ms":status_timing.projection.map(|d|d.as_secs_f64()*1000.)});
+                if let Some(g)=&foot_guard{result["batch"]["product_foot_guard"]=g.receipt();}
                 if let Some(error) = error {
                     result["error"] = error.into();
                 }
@@ -9306,6 +9338,11 @@ impl App {
         event_loop: &ActiveEventLoop,
         mut status_timing: Option<&mut native_scripted_batch::StatusTiming>,
     ) -> serde_json::Value {
+        // Scope preflight precedes any input/Step mutation, including malformed
+        // present JSON. Its full refusal still runs ordinary Status refresh(0).
+        if let Command::Step{dt,input,count,product_foot_guard:Some(raw),..}=command{
+            return self.scripted_steps(dt,input,count,event_loop,None,Some(raw));
+        }
         if let Command::Pointer{input}=command{
             if !self.options.scripted{return serde_json::json!({"error":"pointer harness requires scripted mode"});}
             let result=self.pointer_input(input,event_loop);
@@ -9336,7 +9373,7 @@ impl App {
             if self.exit_requested || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.suspended || self.occluded {
                 return serde_json::json!({"error":"pad input/simulation lifecycle is held"});
             }
-            return self.scripted_steps(1./60.,self.input,Some(count as u16),event_loop,Some((connected.then_some(raw),focused)));
+            return self.scripted_steps(1./60.,self.input,Some(count as u16),event_loop,Some((connected.then_some(raw),focused)),None);
         }
         if matches!(command, Command::Shutdown) {
             self.request_exit(event_loop);
@@ -9677,7 +9714,7 @@ impl App {
                     error = Some("batch count must be1..120; multiple steps require --mute".into());
                 } else if dt.is_finite() && dt > 0. && dt <= 0.05 && valid_controls(&input) {
                     if native_scripted_batch::structured(explicit_count,count,self.options.test_render_hz.is_some(),false) {
-                        return self.scripted_steps(dt,input,Some(count),event_loop,None);
+                        return self.scripted_steps(dt,input,Some(count),event_loop,None,None);
                     }
                     self.input = input;
                     if self

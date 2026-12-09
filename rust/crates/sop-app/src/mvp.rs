@@ -427,6 +427,10 @@ pub enum Command {
         /// Opt-in positive single-tick ordinary Foot correctness transport.
         #[serde(default)]
         brief_product_step: bool,
+        /// Explicit native correctness contract; preserve present null/malformed
+        /// values for a full native preflight refusal, distinct from absence.
+        #[serde(default,deserialize_with="present_product_foot_guard")]
+        product_foot_guard: Option<serde_json::Value>,
     },
     Interact,
     Pause {
@@ -463,6 +467,9 @@ pub enum Command {
     RetryTiles,
     WeatherSettings {action: WeatherSettingsAction},
     Shutdown,
+}
+fn present_product_foot_guard<'de,D:serde::Deserializer<'de>>(d:D)->Result<Option<serde_json::Value>,D::Error>{
+    <serde_json::Value as serde::Deserialize>::deserialize(d).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -586,5 +593,12 @@ mod scripted_wait_protocol_tests {
             assert_eq!(dt,1./60.);assert_eq!(count,Some(1));assert_eq!(brief_product_step,expected);assert!(brief_when_waiting&&brief_owned_drive);
         }
         assert!(serde_json::from_str::<Command>(r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_product_step":"true"}"#).is_err());
+    }
+    #[test]
+    fn product_foot_guard_preserves_absence_and_malformed_present_values(){
+        for(extra,present)in [("",false),(r#", "product_foot_guard":null"#,true),(r#", "product_foot_guard":{}"#,true),(r#", "product_foot_guard":"invalid""#,true)]{
+            let raw=format!(r#"{{"op":"step","dt":0.016666666666666666,"count":1{extra}}}"#);
+            let Command::Step{product_foot_guard,..}=serde_json::from_str(&raw).unwrap()else{panic!("actual Step")};assert_eq!(product_foot_guard.is_some(),present);
+        }
     }
 }

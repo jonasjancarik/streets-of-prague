@@ -133,7 +133,7 @@ pub fn same(a: &Bench, b: &Bench) -> bool {
         && a.source_digest() == b.source_digest()
         && Arc::ptr_eq(a.catalogue(), b.catalogue())
 }
-fn of(p: &Prop) -> Option<Arc<Bench>> {
+pub(super) fn of(p: &Prop) -> Option<Arc<Bench>> {
     if let PropSource::Bench(w) = &p.source {
         w.upgrade()
     } else {

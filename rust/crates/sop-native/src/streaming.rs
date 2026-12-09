@@ -1409,6 +1409,23 @@ impl Streaming {
             })
             .collect()
     }
+    pub(crate) fn scripted_error(&self)->Option<(&'static str,&str)>{
+        if let Some(error)=self.upgrades.scripted_first_error(){return Some(("physics.io.upgrade.error",error));}
+        if let Some(error)=self.navigation.scripted_error(){return Some(error);}
+        for r in self.cache.residents(){
+            if r.cpu_rejection.is_some_and(|r|r.needed_bytes<=r.limit_bytes){continue;}
+            if let Some(error)=r.error.as_deref(){return Some(("tile_errors",error));}
+        }
+        None
+    }
+    pub(crate) fn scripted_resource_check(&self)->Result<(),(&'static str,usize,usize)>{
+        let c=self.cache.counts();
+        for(field,used,limit)in [("cache.cpu_bytes",c.cpu_bytes,self.cache.cpu_limit()),("cache.gpu_bytes",c.gpu_bytes,self.cache.gpu_limit()),("cache.gpu_including_queue",c.gpu_bytes+c.external_gpu_bytes,self.gpu_profile.bytes()),("cache.tiles",c.wanted,49),("cache.jobs",c.pending_jobs,2)]{
+            if used>limit{return Err((field,used,limit));}
+        }
+        if self.cache.cpu_limit()!=2048*1024*1024{return Err(("cache.profile_cpu",self.cache.cpu_limit(),2048*1024*1024));}
+        Ok(())
+    }
     pub fn device_reset(&mut self) {
         self.set_source_retirement_ready(true);
         advance_actor_revision(&mut self.actor_gpu_revision);

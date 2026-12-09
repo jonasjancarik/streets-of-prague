@@ -77,6 +77,7 @@ pub struct State {
     _memory: GraphMemory,
 }
 impl State {
+    pub(crate) fn scripted_fault(&self)->Option<&str>{self.fault.as_deref()}
     /// Borrow the SAME manual tram/passenger owner for the mission's Source
     /// phase. No body lookup, passenger mutation, timer or RNG is performed.
     pub fn mission(&self,epoch:u32)->Result<Option<sop_core::tram_mission::Observation<'_>>>{

@@ -125,6 +125,7 @@ pub(crate) struct State {
     required_credit_wait: Option<Ticket>,
 }
 impl State {
+    pub(crate) fn scripted_first_error(&self)->Option<&str>{self.error.as_deref()}
     pub(crate) fn hold_source_retirement(&mut self){self.wait=Some("Source parked semantic retirement acknowledgement");}
     pub(crate) fn required_render(&self,cache:&Cache<PreparedTile>,renderer:&Renderer,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,protected:impl Fn(TileId)->bool)->Option<RequiredRender>{
         let p=self.pending.as_ref()?;
