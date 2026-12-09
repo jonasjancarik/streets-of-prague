@@ -1,5 +1,25 @@
 # Rust engine port: remaining-stage ledger
 
+## Ordinary New game exposes a tram geometry failure — 9 December
+
+The full product gate on frozen `91a0efd8` fails in
+`rust-rapier-praha-smoke/1796801442172-22812`, preserved in R241 reuse attempt 3.
+First Start and Continue each pass current readiness and one real fixed step;
+Character portraits, held time, exact save restoration and clean exit pass.
+New reaches ordinary map selection, then genuine tram ground projection refuses
+an uncovered contact-shade patch at (-3962.161466100202, -3394.2426906461988),
+area 0.0000356084905116516. The third Scene never becomes live. All three owned
+processes exit zero; the wrapper correctly reports failure. The attempted failure
+capture is also refused, so no failure-current image is available. The ten held
+Step refusals are expected and separate from the causal tram fault.
+
+Tram recovery owns the bounded geometry investigation in its existing worktree;
+no retries, gap tolerances, geometry removal or readiness weakening. Main next
+uses the existing short wet-motion carrier for the still-missing positive Eye
+and overhead blur checks on the unchanged executable. Earlier accepted Third
+and night evidence remains valid at its recorded scope. Water recovery owns a
+focused membership/radius reuse candidate, contingent on measured useful cost.
+
 ## R241 guarded workload and actual recovery pass — 9 December
 
 Source403a5fadc passes combined strict23.112s (Cargo22.28s) and optimized build

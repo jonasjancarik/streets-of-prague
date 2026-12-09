@@ -1,5 +1,17 @@
 # Rust parallel implementation
 
+## Ordinary product failure and next bounded slices — 9 December
+
+Main's full R241 Start/Continue/New gate passes first Start and Continue, then
+fails during New map re-aim on a genuine tram contact-shade Uncovered patch.
+Failed receipt `1796801442172-22812` and all clean exits are preserved. Tram
+recovery now owns a read-only causal geometry proposal before any shared change.
+Water recovery may implement only reviewed per-iteration membership and pure
+finite-head radius reuse, with current-input cost and exact existing contact
+proofs; no worker game or production build. Main's serialized device queue next
+checks the prepared positive Eye/overhead motion blur on the existing wet-motion
+carrier. Refresh review returns its exact recipe; no competing device activity.
+
 ## R241 actual correction/recovery accepted at bounded scope — 9 December
 
 Frozen91a0efd8 single and bounded short full-world scopes pass418ticks; actual
