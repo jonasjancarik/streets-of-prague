@@ -116,7 +116,7 @@ fn mouse_takeover_same_entry_restores_footer_without_disarming_confirmation() {
     panel.install(catalog(1));
     panel.controller_input(Key::Right, idle(), Duration::ZERO);
     panel.controller_input(Key::Activate, idle(), Duration::ZERO);
-    assert!(panel.rows(idle(), Duration::ZERO)[13].contains("[DELETE]"));
+    assert!(panel.rows(idle(), Duration::ZERO)[13].contains("(DELETE)"));
     assert!(panel.pointer_takeover());
     assert!(
         !panel.pointer_focus(0),

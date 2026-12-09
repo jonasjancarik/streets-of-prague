@@ -511,7 +511,7 @@ impl Panel {
                     self.lines[13].push(' ');
                 }
                 if candidate == control {
-                    self.lines[13].push('[');
+                    self.lines[13].push('(');
                 }
                 self.lines[13].push_str(text(
                     self.lang,
@@ -523,7 +523,7 @@ impl Panel {
                     },
                 ));
                 if candidate == control {
-                    self.lines[13].push(']');
+                    self.lines[13].push(')');
                 }
             }
             if self.confirm.is_some() && snapshot.operation == Operation::Idle && snapshot.enabled {
