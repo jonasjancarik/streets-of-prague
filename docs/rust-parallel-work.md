@@ -1,5 +1,16 @@
 # Rust parallel implementation
 
+## Current native suite abort retained — 9 December
+
+Refresh's same-executable sequential default run aborts in the real 512 KiB audio
+context thread after 46.441 s, before a summary; two earlier loopback HTTP tests
+also fail. The broader gate remains failed/incomplete, not a 693-case pass.
+Owner retrieves those exact HTTP diagnostics and audits the actual audio stack
+construction against the canonical profile, with no source/stack/assertion change
+before review. No more broad suite run or production build is authorized by this
+result. Tram's two geometry defects and Water's measured index proposal remain
+independent, with Main owning integration/device queue.
+
 ## Required native test cases pass; tiny query candidate held — 9 December
 
 Refresh executes actual current Main ACK and lamp-reset tests: one pass each,

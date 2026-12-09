@@ -1,5 +1,23 @@
 # Rust engine port: remaining-stage ledger
 
+## Broader native unit run aborts; failures stay open — 9 December
+
+The same explicit opt0 Main test executable starts the default inventory
+(693 default cases, 15 explicitly ignored) sequentially, with no filters or
+fail-fast. It aborts after 46.441 s on
+`audio::device_voice::tests::whole_context_recreation_constructs_and_drops_on_512k_stack`:
+the actual named 512 KiB thread overflows, Windows exit `0xC00000FD`.
+No harness summary or full-suite pass exists. Two earlier loopback HTTP cases
+also fail; their exact diagnostics are being recovered separately on the same
+executable because the abort prevented the harness's final failure report.
+
+Refresh owns the bounded causal audit: inspect real constructors/frames and the
+canonical Cargo test profile before changing code or building another variant.
+No stack increase, skipped case, weakened assertion or production-runtime claim
+follows from this opt0 test-only result. The exact ACK/lamp passes above retain
+their scope. Raw suite log and aborted result are preserved under
+`cargo-slots/gameplay/receipts/r241-main-ack/`.
+
 ## Native continuation and lamp-reset cases actually execute — 9 December
 
 The current unchanged Main now executes the two previously unrun contracts:
