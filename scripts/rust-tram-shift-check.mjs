@@ -2,18 +2,43 @@
 // schedule/clock/door-count injection: J and the actual W/S/X consumers only.
 import assert from 'node:assert/strict';
 const job=s=>{const m=s.taxi_mission?.runtime;assert(s.taxi_mission?.ready&&m&&!m.fault,'actual mission host required');return m;};
-export async function beginTramShift({call,step,mark,shot}){
+export async function beginTramShift({call,step,mark,shot,dialogShot=false}){
  let s=await call({op:'status'}),m=job(s);
- const before={money:s.progress.money,done:m.progress.tram_done,taxi_done:m.progress.done,earned:m.progress.earned,failed:m.progress.failed,standing:structuredClone(s.taxi_mission.progress)};
+ const before={money:s.progress.money,done:m.progress.tram_done,taxi_done:m.progress.done,earned:m.progress.earned,failed:m.progress.failed,standing:structuredClone(s.taxi_mission.progress),progress:structuredClone(m.progress),hud_rejections:s.hud?.state?.rejections};
  assert(Number.isFinite(before.done),'actual Source tram counter unavailable');
  if(m.state==='idle'){s=await call({op:'mission',action:'job'});m=job(s);}
  assert(m.state==='offer'&&m.id==='tram','ordinary driven Tram must select Tram shift');
  assert.equal(m.plan.pay,0);assert.equal(m.plan.bonus,0);assert.equal(m.plan.pickup_limit,240);
  mark('tram-shift-source-offer',s);await shot('tram-shift-offer-eye','eye');
  s=await call({op:'mission',action:'job'});m=job(s);
+ let dialog=null;
+ if(dialogShot){
+  assert(Number.isSafeInteger(before.hud_rejections)&&before.hud_rejections>=0,'actual HUD rejection counter required');
+  assert.equal(before.done,0,'card check requires a genuine first Source briefing');
+  assert(m.dialog.active&&m.current_line?.who==='conductor','real conductor dialog must precede Next');
+  s=await shot('tram-shift-conductor-dialog-eye','eye');m=job(s);
+  assert(m.dialog.active&&m.current_line?.who==='conductor','capture must not advance the dialog');
+  assert(s.taxi_mission.portrait.text_published||s.hud?.state?.rows===14,'real dialog text must replace the cab card');
+  dialog={runtime:structuredClone(m),portrait:structuredClone(s.taxi_mission.portrait),hud:structuredClone(s.hud),clock:s.progress.clock};
+ }
  for(let n=0;m.dialog.active;n++){assert(n<3,'bounded genuine conductor briefing');assert.equal(m.current_line.who,'conductor');s=await call({op:'mission',action:'next'});m=job(s);}
  s=await step({},1);m=job(s);assert(m.state==='on'&&m.id==='tram'&&m.tram_shift.served===0);assert.equal(m.tram_vehicle,s.trams.runtime.vehicle);
- return{before,stops:[],paid:0,run:m.run};
+ return{before,stops:[],paid:0,run:m.run,dialog};
+}
+// Bounded feedback acceptance only. Never substitute this for five real stops.
+export async function checkTramShiftCard(context,check){
+ const {call,mark,shot}=context,state=await beginTramShift({...context,dialogShot:true});
+ let s=await shot('tram-shift-live-card-eye','eye'),m=job(s);check(s);
+ assert(m.state==='on'&&m.id==='tram'&&!m.dialog.active&&m.tram_shift.served===0);
+ assert.equal(m.run,state.run);assert.equal(m.pay,0);assert.equal(s.hud?.state?.rows,17,'all9 cab rows plus actual8-row mission card');
+ assert(s.hud.state.rebuilds>state.dialog.hud.state.rebuilds,'live card must replace dialog text');
+ const unchanged=s=>{const m=job(s);assert.equal(s.progress.money,state.before.money);assert.deepEqual(m.progress,state.before.progress);assert.deepEqual(s.taxi_mission.progress,state.before.standing);assert.equal(s.hud.state.rejections,state.before.hud_rejections,'job feedback rejected by HUD budget');};
+ unchanged(s);const active={runtime:structuredClone(m),hud:structuredClone(s.hud),clock:s.progress.clock};
+ mark('tram-shift-card-active',s);
+ s=await call({op:'mission',action:'job'});m=job(s);check(s);unchanged(s);assert(m.state==='on'&&m.sure>0,'first ordinary J must warn');
+ s=await call({op:'mission',action:'job'});m=job(s);check(s);unchanged(s);assert(m.state==='idle'&&m.id===null&&!m.dialog.active&&m.note_left>0,'second ordinary J must cancel with its actual note');
+ mark('tram-shift-card-cancelled',s);
+ return{card_check_completed:true,route_completed:false,stops_served:0,run:state.run,before:state.before,dialog:state.dialog,active,cancelled:{runtime:structuredClone(m),hud:structuredClone(s.hud),clock:s.progress.clock},cancellation_commands:['job','job'],paid:0,save_qualified:false};
 }
 export function observeTramShift(state,s){
  const m=job(s),done=m.progress.tram_done===state.before.done+1,served=done?5:m.tram_shift?.served;

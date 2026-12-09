@@ -1,13 +1,13 @@
 // Bounded ordinary F/X/Q/W/S/E on the same scheduled Source actor.
 import assert from 'node:assert/strict';
-import{beginTramShift,observeTramShift,finishTramShift}from'./rust-tram-shift-check.mjs';
+import{beginTramShift,observeTramShift,finishTramShift,checkTramShiftCard}from'./rust-tram-shift-check.mjs';
 import {passenger,rigidTrams} from './rust-tram-passenger-check.mjs';
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 // Manual qualification uses the next actual T15 arrival. The independent all-
 // service passenger receipt already checks a different route; don't wait for an
 // arbitrary line9 while an authenticated same-kind service is at this platform.
 export const manualTarget=(runtime,actor)=>!!actor&&!!runtime.lines[actor.line]&&actor.kind==='t15';
-export async function observeTramDriving({call,step,mark,shot,id,before,initial,saveWhileDriving,tramShift=false}){
+export async function observeTramDriving({call,step,mark,shot,id,before,initial,saveWhileDriving,tramShift=false,shiftCardCheck=false}){
  let s=await call({op:'status'}),actor=passenger(s,id);assert(manualTarget(s.trams.runtime,actor),'manual demo requires an actual scheduled T15 arrival');
  const original=s.police.body_presence.original,pool={capacity:s.crowd.state.capacity,ordinary:s.crowd.state.ordinary_capacity};let paid=before-46;
  s=await call({op:'tram',key:'takeover'});
@@ -20,6 +20,10 @@ export async function observeTramDriving({call,step,mark,shot,id,before,initial,
  const check=state=>{const a=passenger(state,id);assert(state.trams.runtime.driving&&state.trams.runtime.manual);assert.equal(state.progress.money,paid);assert.equal(state.police.body_presence.original,original);assert.equal(state.crowd.state.ordinary_capacity,pool.ordinary);assert.equal(state.crowd.state.capacity,pool.capacity);assert.equal(state.crowd.state.fault,null);return a;};
  check(s);mark('actual-T15-F-driver',s);
  const third=await shot('tram-driving-third','third');const eye=await shot('tram-driving-eye','eye');check(eye);assert.equal(eye.game.view,'eye');assert(Math.hypot(...eye.camera.eye.map((v,i)=>v-third.camera.eye[i]))>1,'driver Eye must use its actual cab anchor');await shot('tram-driving-top','overhead');
+ if(shiftCardCheck){
+  const card=await checkTramShiftCard({call,step,mark,shot},check);
+  return{completed:false,card_check_completed:card.card_check_completed,route_completed:false,manual_driving:true,id,driver,expected_money:paid,initial,tram_shift_card:card,all_lines_individually_qualified:false,audio_output_qualified:false};
+ }
  const shift=tramShift?await beginTramShift({call,step,mark,shot}):null;
  s=await call({op:'tram',key:'doors'});let ticks=0,opened=false;
  do{check(s);opened ||= !!s.trams.runtime.passengers.doors;s=await step({},1);if(shift)observeTramShift(shift,s);ticks++;assert(ticks<2400,'actual X wave did not finish');}while(!opened||s.trams.runtime.passengers.doors||s.trams.runtime.passengers.open_capacity_wait);
