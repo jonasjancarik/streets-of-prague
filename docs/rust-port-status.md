@@ -1,5 +1,23 @@
 # Rust engine port: remaining-stage ledger
 
+## Full failed-state capture verified — 9 December
+
+Same immutable R235 replay exactly repeats the ordinary54_62 refusal before
+warm-up: zero step requests/completions. Full1,303,477B primary error reply is
+preserved at `docs/evidence/rust-rapier-praha-smoke/1796778691175-34448/native-error-0.json`.
+The two full Status replies retain the exact ticket/cohort; the separate compact
+capture refusal is retained without replacing the original failure. Owned child
+exits0 during bounded cleanup; this is a failed scenario, never a pass.
+
+Read-only review identified cleanup snapshot overwrite and capture retry of an
+attached producer fault; both are corrected. Artifact write errors are recorded
+separately without replacing the native refusal. Seven local child/socket cases
+pass, including normal capture readiness retry and immediate producer-fault
+refusal. No additional device run or build is needed for these observer fixes.
+Tram recovery reproduced an intentional12cm curb discontinuity; actual vertical
+Kerb proof is being investigated while unrelated unequal heights stay refused.
+Water recovery separately owns capturedR1+explicit8/2 paved work headroom.
+
 ## R235 frozen; ordinary 54_62 rail refusal blocks warm-up — 9 December
 
 R235 source1a2ce999f passes Native strict51.380s and optimized production319.655s.

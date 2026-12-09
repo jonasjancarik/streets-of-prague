@@ -76,19 +76,24 @@ export async function selfTestOwnedChild(){
   const {getEventListeners}=await import('node:events');
   const fatal={level:'ERROR',fields:{message:'city render extraction: unsupported city car class'},target:'sop_native'};
   const refusal={error:'actual packet refusal',static_tram:{projection:{rails:{errors:[{ticket:'54_62',error:'Uncovered',point:[-3745.73820106975,-2624.442678087261]}]}}}};
+  const preparing='native presentation is preparing; retained packets do not yet share the current camera';
+  const captureFault={error:preparing,scripted_first_producer_error:refusal.error};
   assert.equal(nativeFatal(JSON.stringify(fatal)),fatal.fields.message);
   assert.equal(nativeFatal(JSON.stringify({...fatal,fields:{message:'recoverable',error:'ordinary diagnostic'}})),null);
   assert.equal(nativeFatal(JSON.stringify({...fatal,level:'WARN'})),null);
-  const program=`const net=require('node:net'),kind=process.argv[1];
+  const program=`const net=require('node:net'),kind=process.argv[1];let calls=0;
     if(kind==='setup')process.exit(7);
     net.createServer(c=>c.once('data',()=>{
+      calls++;
       if(kind==='fatal'){process.stderr.write(JSON.stringify(${JSON.stringify(fatal)})+'\\n');setTimeout(()=>process.exit(1),20);}
       else if(kind==='exit')process.exit(7);
       else if(kind==='reply'){c.end(JSON.stringify(${JSON.stringify(refusal)})+'\\n');setTimeout(()=>process.exit(0),20);}
+      else if(kind==='capture_fault'){c.end(JSON.stringify(${JSON.stringify(captureFault)})+'\\n');setTimeout(()=>process.exit(0),20);}
+      else if(kind==='capture_wait'&&calls===1)c.end(JSON.stringify({error:${JSON.stringify(preparing)}})+'\\n');
       else{c.end(JSON.stringify({ok:true,place:'Újezd'})+'\\n');setTimeout(()=>process.exit(0),20);}
     })).listen(0,'127.0.0.1',function(){console.log('owned-test-port='+this.address().port)});`;
   const records=[];
-  for(const kind of ['setup','fatal','exit','success','reply']){
+  for(const kind of ['setup','fatal','exit','success','reply','capture_fault','capture_wait']){
     const child=spawn(process.execPath,['-e',program,kind],{windowsHide:true,stdio:['ignore','pipe','pipe']}),a={child,log:'',confirmed:false,exited:false};
     observeOwnedChild(a);
     try{
@@ -100,15 +105,18 @@ export async function selfTestOwnedChild(){
         const port=Number(/owned-test-port=(\d+)/.exec(a.log)?.[1]);assert(port>0,a.log);a.confirmed=true;a.port=port;
         const started=Date.now();let timer;
         try{
-          const request=Promise.race([ownedCommand(a,{op:'status'}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('owned-child fail-fast CPU deadline')),3000);})]);
-          if(kind==='success')assert.deepEqual(await request,{ok:true,place:'Újezd'});
-          else if(kind==='reply')await assert.rejects(request,e=>{
-            assert.equal(e.message,refusal.error);assert.deepEqual(e.native_reply,refusal);
+          const timings=[];
+          const request=Promise.race([ownedCommand(a,{op:kind.startsWith('capture_')?'capture':'status'},{onTiming:t=>timings.push(t)}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('owned-child fail-fast CPU deadline')),3000);})]);
+          if(kind==='success'||kind==='capture_wait')assert.deepEqual(await request,{ok:true,place:'Újezd'});
+          else if(kind==='reply'||kind==='capture_fault')await assert.rejects(request,e=>{
+            const expected=kind==='reply'?refusal:captureFault;
+            assert.equal(e.message,expected.error);assert.deepEqual(e.native_reply,expected);
             assert.equal(Object.getOwnPropertyDescriptor(e,'native_reply').enumerable,false);
             assert.equal(e.native_child,undefined);return true;
           });
           else await assert.rejects(request,e=>e.native_child?.classification==='game'&&e.native_child.pid===child.pid
             &&(kind==='fatal'?e.native_child.last_fatal===fatal.fields.message:e.native_child.exit?.code===7));
+          assert.equal(timings.length,kind==='capture_wait'?2:1,'only preparation without a producer fault may retry');
           records.push({kind,rpc_wall_ms:Date.now()-started});
         }finally{clearTimeout(timer);}
         assert.equal(getEventListeners(a.commands.signal,'abort').length,0,'settled command retained an abort listener');
@@ -117,7 +125,7 @@ export async function selfTestOwnedChild(){
       assert(a.exited);assert.equal(a.last_fatal??null,kind==='fatal'?fatal.fields.message:null);
     }finally{if(!a.exited){child.kill();await a.done;}}
   }
-  console.log(JSON.stringify({passed:true,owned_child_cases:5,records,game_or_gpu_launched:false}));
+  console.log(JSON.stringify({passed:true,owned_child_cases:7,records,game_or_gpu_launched:false}));
 }
 export function validatePrahaReply(s,scenarioValidate,briefWhenWaiting=false,briefOwnedDrive=false,command=null){
   if(s.brief_wait){assert(briefWhenWaiting&&(!command||command.op==='step'&&command.brief_when_waiting===true),'compact wait was not requested');validateBriefWait(s);validatePrahaReply(s.validation,scenarioValidate);return s;}
@@ -498,7 +506,10 @@ export async function main(argv,scenario=null){
     try{s=await ownedCommand(active,command,{onTiming:transportTiming});}catch(error){
       // The server forces a full reply on a sticky fault. Preserve that actual
       // response before rethrowing the original refusal; cleanup may fail too.
-      if(error.native_reply){last=error.native_reply;if(nativeErrors.length<3){const file='native-error-'+nativeErrors.length+'.json';json(join(out,file),{command,reply:error.native_reply});nativeErrors.push({file,command,error:error.message});}}
+      if(error.native_reply){if(error.native_reply.game)last=error.native_reply;if(nativeErrors.length<3){
+        const file='native-error-'+nativeErrors.length+'.json',record={file,command,error:error.message};nativeErrors.push(record);
+        try{json(join(out,file),{command,reply:error.native_reply});}catch(artifactError){record.artifact_error=String(artifactError);console.error('Native error artifact failed: '+record.artifact_error);}
+      }}
       throw error;
     }
     if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&(command.op==='status'||s.game))last=s;return s;}

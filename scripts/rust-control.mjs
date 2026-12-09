@@ -26,7 +26,7 @@ export async function command(value,port=5787,{signal,onTiming}={}){
  for(;;){
   try{return await send(value,port,signal,onTiming);}catch(error){
    signal?.throwIfAborted();
-   if(value?.op!=='capture'||error.message!=='native presentation is preparing; retained packets do not yet share the current camera'||Date.now()>=until)throw error;
+   if(value?.op!=='capture'||error.native_reply?.scripted_first_producer_error||error.message!=='native presentation is preparing; retained packets do not yet share the current camera'||Date.now()>=until)throw error;
    await delay(30,undefined,{signal});
   }
  }
