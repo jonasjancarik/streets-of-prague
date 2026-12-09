@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 #[path = "../src/native_static_tram_jobs.rs"]
 mod native_static_tram_jobs;
+#[path = "../src/streaming/overlay_ground.rs"]
+mod overlay_ground;
 use anyhow::{Context, Result};
 use sop_world::{
     AssetSource, MapIndex,
@@ -237,6 +239,32 @@ fn actual_mixed_source_ownership_profiles(profiles: &[bool]) -> Result<()> {
         }
         let mut state = native_static_tram_jobs::State::new(Kind::Rail)?;
         state.reconcile(&mut cache, None)?;
+        // The same real World/Ticket can switch independent CPU-only source
+        // eligibility without a geometry revision. Only the explicit donor
+        // role removes its coordinator row; all ground data remains available.
+        let home_ticket=cache.resident(TileId(53,61)).unwrap().ticket;
+        let mut cpu_demands=demands;
+        let cpu=cpu_demands.iter_mut().find(|d|d.tile==home_ticket.tile).unwrap();
+        cpu.required=false;cpu.gpu_requested=false;
+        cache.reconcile(cpu_demands)?;
+        state.reconcile_receivers(&mut cache,None,&[])?;
+        assert!(state.status()["tiles"].as_array().unwrap().iter().any(|r|r["ticket"]["generation"]==home_ticket.generation));
+        let bed=native_static_tram_jobs::State::new(Kind::Trambed)?;
+        let plan=overlay_ground::Plan::prepare(&cache,&state,&bed,&cpu_demands,&[])?;
+        assert!(plan.sources.contains(home_ticket.tile),"independent CPU-only source keeps receiver closure");
+        let baseline=cache.counts().cpu_bytes;
+        let work=state.next_work(&cache,0)?.context("real source before donor demotion")?;
+        let key=work.key();
+        state.reconcile_receivers(&mut cache,None,&[home_ticket])?;
+        assert!(state.status()["tiles"].as_array().unwrap().iter().all(|r|r["ticket"]["generation"]!=home_ticket.generation));
+        assert!(state.receiver_tiles(&cache,home_ticket)?.contains(&TileId(54,61)),"excluded bank still lends complete real ground");
+        drop(work);state.worker_failed(&key,"cancelled by donor demotion".into(),&cache)?;
+        assert!(state.status()["errors"].as_array().unwrap().is_empty());
+        assert_eq!(cache.counts().cpu_bytes,baseline,"cancelled unpublished loan returned exactly");
+        cache.reconcile(demands)?;
+        state.reconcile_receivers(&mut cache,None,&[])?;
+        assert_eq!(cache.resident(home_ticket.tile).unwrap().ticket,home_ticket);
+        assert!(state.status()["tiles"].as_array().unwrap().iter().any(|r|r["ticket"]["generation"]==home_ticket.generation));
         let base = cache.counts().cpu_bytes;
         let home = cache
             .resident(TileId(53, 61))

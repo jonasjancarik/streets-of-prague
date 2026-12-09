@@ -178,12 +178,15 @@ impl Streaming {
         &mut self,
         renderer: &Renderer,
         demand: &mut Vec<Demand>,
-    ) -> Result<(Tiles, Option<TemporaryCpu>)> {
+    ) -> Result<(Tiles, overlay_ground::Plan, Option<TemporaryCpu>)> {
         let tiles = self.collect_render_union(renderer, Some(demand))?;
+        let ground=overlay_ground::Plan::prepare(&self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice())?;
         let mut complete = tiles;
+        for &id in ground.cpu.slice(){complete.add(id)?;}
         for row in demand.iter().filter(|d| d.required || d.cpu_required) {
             complete.add(row.tile)?;
         }
+        ground.apply_existing(demand);
         demand.sort_unstable_by_key(|d| d.tile);
         demand.dedup_by(|a, b| {
             if a.tile != b.tile {
@@ -195,7 +198,7 @@ impl Streaming {
             b.priority = b.priority.min(a.priority);
             true
         });
-        let missing = tiles
+        let missing = ground.additions
             .slice()
             .iter()
             .filter(|id| !demand.iter().any(|d| d.tile == **id))
@@ -235,20 +238,21 @@ impl Streaming {
         } else {
             None
         };
-        for &tile in tiles.slice() {
+        for &tile in ground.additions.slice() {
             if let Some(row) = demand.iter_mut().find(|d| d.tile == tile) {
-                row.gpu_requested = true;
+                row.gpu_requested |= tiles.contains(tile);
+                row.cpu_required |= ground.cpu.contains(tile);
             } else {
                 demand.push(Demand {
                     tile,
                     priority: 1900,
                     required: false,
-                    cpu_required: false,
-                    gpu_requested: true,
+                    cpu_required: ground.cpu.contains(tile),
+                    gpu_requested: tiles.contains(tile),
                 });
             }
         }
-        Ok((tiles, credit))
+        Ok((tiles, ground, credit))
     }
     pub(super) fn initial_source_upload_required(&self,physics:Option<&crate::native_physics_main::State>,ticket:Ticket)->bool{
         self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket&&source_priority::initial_capture_prerequisite(

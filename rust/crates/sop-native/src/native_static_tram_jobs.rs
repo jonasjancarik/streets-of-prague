@@ -13,6 +13,7 @@ use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
 };
+use std::borrow::Cow;
 const MAX_HOMES: usize = 49;
 pub const MAX_OUTPUT_CPU_BYTES: usize = 1024 * 1024;
 /// Fixed two-coordinator allowance covers bounded row/signature/error capacities
@@ -358,19 +359,27 @@ impl State {
         Ok(())
     }
     /// Residency/actual CPU receipt changes only; no clock or frame geometry work.
+    #[cfg(test)]
     pub fn reconcile(
         &mut self,
         cache: &mut Cache<PreparedTile>,
-        mut renderer: Option<&mut Renderer>,
+        renderer: Option<&mut Renderer>,
     ) -> Result<(), Error> {
+        self.reconcile_receivers(cache,renderer,&[])
+    }
+    /// Only explicitly admitted ground-only donor tickets are excluded. Other
+    /// ordinary CPU-only source homes preserve their existing lifecycle.
+    pub fn reconcile_receivers(
+        &mut self,cache:&mut Cache<PreparedTile>,mut renderer:Option<&mut Renderer>,receiver_only:&[Ticket],
+    )->Result<(),Error>{
         if let Some(p) = &self.pending
-            && !p.signature.current(cache)
+            && (!p.signature.current(cache)||receiver_only.contains(&p.signature.home.ticket))
         {
             p.cancel.store(true, Ordering::Release)
         }
         let mut i = 0;
         while i < self.rows.len() {
-            if !self.rows[i].home.current(cache) {
+            if !self.rows[i].home.current(cache)||receiver_only.contains(&self.rows[i].home.ticket) {
                 Self::release(&mut self.rows[i], cache, renderer.as_deref_mut())?;
                 self.rows.remove(i);
                 continue;
@@ -386,6 +395,7 @@ impl State {
             i += 1;
         }
         for r in cache.residents() {
+            if receiver_only.contains(&r.ticket){continue;}
             let Some(p) = &r.payload else { continue };
             let Some(bank) = p.static_tram.as_ref().ok().and_then(|p| p.as_deref()) else {
                 continue;
@@ -426,6 +436,16 @@ impl State {
             });
         }
         Ok(())
+    }
+    /// Demand planning borrows an already qualified current row. A newly
+    /// promoted render source computes the same bounded footprint once; no
+    /// receiver-only bank is selected merely because its payload arrived.
+    pub fn receiver_tiles<'a>(&'a self,cache:&Cache<PreparedTile>,ticket:Ticket)->Result<Cow<'a,[TileId]>,Error>{
+        let p=cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).ok_or(Error::Stale)?;
+        if let Some(row)=self.rows.iter().find(|row|row.home.ticket==ticket&&row.home.current(cache)){
+            return Ok(Cow::Borrowed(&row.needed));
+        }
+        facade_shade::needed_tram_tiles(p,self.kind,Limits::default()).map(Cow::Owned).map_err(|_|Error::Limit)
     }
     pub fn next_work(
         &mut self,
