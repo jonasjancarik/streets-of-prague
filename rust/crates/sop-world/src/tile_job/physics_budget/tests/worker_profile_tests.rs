@@ -14,6 +14,9 @@ impl AssetSource for Disk {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(p))?)
     }
+    async fn read_optional(&self,p:&str)->Result<Option<Vec<u8>>>{
+        match std::fs::read(self.0.join(p)){Ok(v)=>Ok(Some(v)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}
+    }
 }
 fn ready<T>(f: impl Future<Output = T>) -> T {
     let mut f = std::pin::pin!(f);
@@ -173,4 +176,50 @@ fn fingerprint(p: &PreparedTile) -> Vec<[u8; 32]> {
         )));
     }
     out
+}
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+#[ignore="same actual R248 full Native51_61 captured packet under full and exact surviving worker credit; CPU only"]
+fn actual_native_51_61_surviving_worker_preserves_complete_packet(){
+    let files=Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").expect("actual Prague input path")));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let id=TileId(51,61);
+    let build=|budget|{
+        let mut input=bytes(&files,&index,id).with_source_ground().with_roof_clutter(true)
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        if sources.traffic_sign_source().is_some(){ready(input.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false)).unwrap();}
+        ready(input.fetch_ground_relief(&files,&index));
+        input.with_worker_budget(budget).build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap()
+    };
+    let full=build(WorkerBudget::Generated);
+    assert_eq!(full.cpu_budget_bytes,25_736_976,"R248 exact complete Native constructor fidelity");
+    let actual=WorkerBudget::generated_within(360_138_992).unwrap();
+    let within=build(actual);
+    assert!(full.physics.as_ref().unwrap().as_ref().unwrap().same_geometry(within.physics.as_ref().unwrap().as_ref().unwrap()));
+    assert_eq!(fingerprint(&full),fingerprint(&within),"all indexed render vertices/indices/roles and exact f64 physical layers");
+    assert_eq!(full.cpu_budget_bytes,within.cpu_budget_bytes);
+    assert_eq!(full.facade_chunks.len(),within.facade_chunks.len());
+    for (a,b) in full.facade_chunks.iter().zip(&within.facade_chunks){
+        assert_eq!(a.family,b.family);assert_eq!(a.geometry.indices,b.geometry.indices);
+        assert_eq!(bytemuck::cast_slice::<_,u8>(&a.geometry.vertices),bytemuck::cast_slice::<_,u8>(&b.geometry.vertices));
+        assert_eq!(bytemuck::cast_slice::<_,u8>(&a.geometry.attributes),bytemuck::cast_slice::<_,u8>(&b.geometry.attributes));
+    }
+    for p in [&full,&within]{
+        assert!(p.world.source_ground&&p.world.render_spacing.is_none()&&p.world.render_roof_clutter&&p.shell_requested);
+        assert_eq!(p.world.standing_request,crate::standing_trees::Request::Requested);
+        assert_eq!(p.world.land_use_request,crate::land_use::Request::Requested);
+        assert_eq!(p.world.mapped_fences_request,crate::mapped_fences::Request::Requested);
+        assert_eq!(p.world.static_tram_request,crate::static_tram::Request::Requested);
+        assert!(p.world.render_ground_layers().is_some()&&p.world.road_markings.requested&&p.world.road_paint.requested);
+        assert!(p.facade_error.is_none()&&p.ground_relief.as_ref().unwrap().is_some());
+        assert!(p.world.landmarks.replacements.is_empty(),"exact51_61 normal upload needs no extra landmark reconstruction credit");
+        assert!(p.static_tram.as_ref().unwrap().is_some()&&p.land_use.as_ref().unwrap().is_some()&&p.mapped_fences.as_ref().unwrap().is_some());
+        assert!(p.world.paved.as_ref().is_none_or(|v|v.error.is_none()&&v.road_laying.is_none_or(|r|r.error.is_none())&&v.square_laying.is_none_or(|r|r.error.is_none())));
+        assert!(p.world.pavement.is_none_or(|v|v.error.is_none()));
+        eprintln!("R248_51_61_WORKER profile={:?} retained={} chunks={} facades={} source={:02x?} paved={:?}",if std::ptr::eq(p,&full){WorkerBudget::Generated}else{actual},p.cpu_budget_bytes,p.chunks.len(),p.facade_chunks.len(),p.source_digest,p.world.paved);
+    }
 }

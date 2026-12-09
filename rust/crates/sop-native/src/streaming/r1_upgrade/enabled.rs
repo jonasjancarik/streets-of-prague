@@ -291,6 +291,23 @@ impl Work {
     }
 }
 impl Streaming {
+    /// Only complete ordinary generated captures with no coupled donor work
+    /// can use the existing actual-phase recipe. This borrowed census neither
+    /// allocates donor copies nor changes the current Source demand/order.
+    fn required_within_eligible(&self,physics:&Physics,renderer:&Renderer,completed:Option<TileId>)->Result<bool>{
+        if self.facades.is_some()||self.ground_spacing.is_some()||self.source.inner.dynamic_country().is_some(){return Ok(false);}
+        let landmarks=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
+        for demand in physics.demands(){
+            if completed==Some(demand.tile){continue;}
+            let Some(tile)=self.cache.resident(demand.tile).and_then(|r|r.payload.as_ref())else{return Ok(false);};
+            if tile.world.render_spacing!=self.ground_spacing||tile.world.render_roof_clutter!=self.roof_clutter{return Ok(false);}
+            if passage_neighbors::uses_ground_neighbors(tile,landmarks)?{return Ok(false);}
+            // Sealed sources still pass recipe/coupled checks above. Their
+            // actual uninstalled cook floor is independently quoted by Physics.
+            if tile.physics.is_err(){return Ok(false);}
+        }
+        Ok(true)
+    }
     fn required_coarse_cpu(&self)->bool{required_cpu_packet(&self.cache,|t|self.required_gpu.protected(t))}
 
     fn cancel_upgrade_scene(&mut self,physics:&mut Physics,pending:&mut Pending)->Result<()>{
@@ -456,8 +473,15 @@ impl Streaming {
                 _=>return Ok(true),
             };
             let budget = self.r1_worker_budget();
+            // Within keeps the complete atomic image path. If independent
+            // current render packets still need CPU work, retain the original
+            // early collision/fallback contract instead of holding their lane.
+            let atomic_ready=!render||self.required_gpu.base_complete&&(pending.charged
+                ||self.required_gpu.candidate.filter(|q|q.ticket==old&&q.next==next&&q.render&&!q.charged)
+                    .and_then(|q|q.bytes).is_some_and(|quote|self.required_gpu.claim.as_ref().is_some_and(|c|c.bytes()>=quote)));
+            let within_eligible=atomic_ready&&pending.key.capture&&pending.key.scene&&self.required_within_eligible(physics,renderer,Some(old.tile))?;
             let candidate = pending.candidate.as_mut().unwrap();
-            let next_room = {
+            let mut next_room = {
                 let mut token = self.cache.prepare_reserved_replacement(
                     &pending.key.replacement,
                     candidate.tile.cpu_budget_bytes,
@@ -487,10 +511,29 @@ impl Streaming {
                     candidate.shape_credit.as_ref(),
                 )?
             };
-            if !self.worker_pool.replacement_room(
+            let mut handoff=None;
+            let mut room_ready=self.worker_pool.replacement_room(
                 &self.cache,&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,
                 next_room,
-            ) {
+            );
+            if !room_ready&&within_eligible {
+                // Cache publication removes the FULL candidate retained bytes
+                // from this permit, then destroys OLD before returning it.
+                // Reuse only that actual remainder, never the separately freed
+                // old resident or a hypothetical future refund/top-up.
+                if let Some(remainder)=candidate._permit.bytes().checked_sub(candidate.tile.cpu_budget_bytes)
+                    &&let Some(actual)=worker_pool::required_worker_budget(budget,remainder){
+                    let needed={
+                        let mut token=self.cache.prepare_reserved_replacement(&pending.key.replacement,candidate.tile.cpu_budget_bytes,0,&mut candidate._permit)?;
+                        let (cache,backing)=token.staging();
+                        physics::preparation_after_upgrade(physics,cache,next,candidate.cooked.as_ref(),actual,&backing,continuation,candidate.shape_credit.as_ref())?
+                    };
+                    if needed<=actual.bytes()&&self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,needed){
+                        next_room=needed;handoff=Some(actual);room_ready=true;
+                    }
+                }
+            }
+            if !room_ready {
                 let growth=candidate.tile.cpu_budget_bytes.saturating_sub(self.cache.resident(old.tile).unwrap().cpu_bytes);
                 if continuation.is_some()||!self.make_r1_replacement_room(physics,renderer,eye,old,growth)?
                     ||!self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,next_room){
@@ -498,7 +541,10 @@ impl Streaming {
                     return Ok(true);
                 }
             }
-            if render && self.publish_collision_before_image(physics,renderer,&mut pending,continuation,next_room)?{return Ok(false);}
+            // The early CPU-only publication owns a separate render fallback;
+            // keep its existing full-worker contract rather than losing this
+            // exact same-permit handoff through that independent path.
+            if handoff.is_none()&&render && self.publish_collision_before_image(physics,renderer,&mut pending,continuation,next_room)?{return Ok(false);}
             let candidate = pending.candidate.as_mut().unwrap();
             let normal = candidate.tile.chunks.len();
             let typed = candidate.tile.facade_chunks.len();
@@ -647,6 +693,9 @@ impl Streaming {
                 _=>{},
             }
             match (&prior.shelters,&candidate.tile.world.shelters){(Some(old),Some(new))=>new.transfer_runtime(old)?,(Some(_),None)=>anyhow::bail!("shelter runtime owner omitted"),_=>{}}
+            if let Some(actual)=handoff {
+                ensure!(candidate._permit.bytes().checked_sub(candidate.tile.cpu_budget_bytes)==Some(actual.bytes())&&self.cache.owns_temporary_cpu(&candidate._permit),"R1 same-cache post-publication worker handoff changed");
+            }
             let page = if render{Some(renderer.prepare_tile_replacement(old, next, normal, typed)?)}else{None};
             let mut cache = self.cache.prepare_reserved_replacement(
                 &pending.key.replacement,
@@ -679,7 +728,9 @@ impl Streaming {
             // Live semantic parking homes need the same actual transfer even
             // after cold Crowd construction has released its ticket pins.
             self.constructor_replacement = Some(pending.key.replacement.clone());
-            drop(candidate._permit);
+            if handoff.is_some() {
+                self.worker_pool.give_back(candidate._permit);
+            }else{drop(candidate._permit);}
             self.navigation.queue(next);
             self.geometry_changed();
             self.upgrades.published += 1;
@@ -806,8 +857,10 @@ impl Streaming {
         let selected_tile=self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).context("selected actual Source owner absent")?;
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
-        let budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
+        let mut budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
         let mut permit=self.take_r1_worker();
+        if capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,None)?
+            &&let Some(actual)=permit.as_ref().and_then(|p|worker_pool::required_worker_budget(budget,p.bytes())){budget=actual;}
         // take() succeeds only for the actual un-lent credit. Release a
         // different recipe before reserving this one; never relabel/add loans.
         if permit.as_ref().is_some_and(|p|p.bytes()!=budget.bytes()){drop(permit.take());}

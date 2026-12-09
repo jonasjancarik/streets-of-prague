@@ -5,6 +5,16 @@ use sop_world::streaming::{Cache, Replacement, TemporaryCpu};
 use std::sync::{Arc, Weak};
 const PHYSICS_BYTES: usize = sop_world::tile_job::physics_budget::WORKER_BYTES;
 
+/// A required generated capture may reuse its actual remaining, still-paid
+/// worker. Maximum/facade/coupled recipes never acquire a smaller label.
+pub(crate) fn required_worker_budget(
+    base:sop_world::tile_job::physics_budget::WorkerBudget, bytes:usize,
+)->Option<sop_world::tile_job::physics_budget::WorkerBudget>{
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    if bytes>=base.bytes(){return Some(base);}
+    match base {WorkerBudget::Generated=>WorkerBudget::generated_within(bytes).ok(),_=>None}
+}
+
 /// A measured current-ticket retry owns its output AND its worker at once.
 /// Only an exclusive idle loan can shrink; active/lent owners never enter here.
 pub(crate) struct SourceRetry {
@@ -111,7 +121,13 @@ impl SourceWorkerPool {
         other_busy: bool,
         budget: sop_world::tile_job::physics_budget::WorkerBudget,
     ) {
-        if self
+        // A successful required replacement can hand back the SAME permit,
+        // already shrunk by its complete retained output. Preserve this real
+        // GeneratedWithin loan; dropping it to retry the unavailable full
+        // recipe would recreate the first-tick admission deadlock.
+        let reusable=self.required&&!self.bootstrap&&matches!(budget,sop_world::tile_job::physics_budget::WorkerBudget::Generated)&&self.idle.as_ref().is_some_and(|p|
+            cache.owns_temporary_cpu(p)&&p.bytes()<=budget.bytes()&&required_worker_budget(budget,p.bytes()).is_some());
+        if !reusable && self
             .idle
             .as_ref()
             .is_some_and(|p| p.bytes() != budget.bytes())
@@ -211,6 +227,43 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn captured_first_tick_reuses_exact_post_publication_worker_without_refunding_scene(){
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let mut cache=Cache::new(Budget{tiles:2,jobs:1,cpu_bytes:2*1024*MIB,gpu_bytes:1}).unwrap();
+        let home=TileId(51,61);cache.reconcile([Demand{tile:home,priority:0,required:true,cpu_required:true,gpu_requested:true}]).unwrap();
+        let old=cache.requests()[0];assert!(cache.finish(old,Ok(((),21_127_216))));assert!(cache.coarse_ready(old,0));
+        let scene=Arc::new(cache.reserve_temporary_cpu(221_249_536).unwrap());let live_scene=scene.clone();
+        let other=cache.reserve_temporary_cpu(2*1024*MIB-298_456-21_127_216-385_875_968-scene.bytes()).unwrap();
+        let mut worker=cache.reserve_temporary_cpu(385_875_968).unwrap();
+        let key=cache.begin_replacement(old,0).unwrap();
+        assert_eq!(cache.cpu_headroom(),298_456);
+        assert!(!cache.replacement_leaves_temporary_room(&key,25_736_976,&worker,385_875_968));
+        assert_eq!(25_736_976-21_127_216-298_456,4_311_304);
+        let retire_bytes=std::mem::size_of::<(sop_world::streaming::TemporaryGpu,TemporaryCpu)>()+6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
+        let retirement=cache.reserve_temporary_cpu(retire_bytes).unwrap();
+        let remainder=worker.bytes()-25_736_976;assert_eq!(remainder,360_138_992);
+        let actual=required_worker_budget(WorkerBudget::Generated,remainder).unwrap();
+        assert_eq!(actual,WorkerBudget::GeneratedWithin{bytes:360_138_992});
+        assert!(cache.replacement_leaves_temporary_room(&key,25_736_976,&worker,actual.bytes()));
+        cache.prepare_reserved_replacement(&key,25_736_976,0,&mut worker).unwrap().publish(());
+        assert_eq!(worker.bytes(),remainder);assert_eq!(cache.cpu_headroom(),21_425_672-retire_bytes);
+        let used=cache.counts().cpu_bytes;
+        let mut pool=SourceWorkerPool::default();pool.set_phase(true,false,false);pool.give_back(worker);
+        pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
+        assert_eq!(pool.idle_bytes(),remainder);assert_eq!(cache.counts().cpu_bytes,used);
+        let active=pool.credit().unwrap().clone();assert_eq!(pool.lent_bytes(),remainder);
+        assert!(pool.take().is_none());assert_eq!(cache.counts().cpu_bytes,used);
+        drop(active);let worker=pool.take().unwrap();
+        assert!(cache.owns_temporary_cpu(&worker));assert_eq!(worker.bytes(),remainder);
+        assert_eq!(required_worker_budget(WorkerBudget::Generated,worker.bytes()),Some(actual));
+        assert_eq!(scene.bytes(),221_249_536);assert_eq!(live_scene.bytes(),221_249_536);assert_eq!(Arc::strong_count(&scene),2);
+        assert!(required_worker_budget(WorkerBudget::Maximum,remainder).is_none());
+        assert!(required_worker_budget(WorkerBudget::Generated,176*MIB-1).is_none());
+        println!("R248_HANDOFF old=21127216 retained=25736976 worker=385875968 same_permit={remainder} frozen_headroom=298456 retirement_cpu={retire_bytes} next_headroom={}",cache.cpu_headroom());
+        drop(worker);drop(other);drop(scene);assert_eq!(live_scene.bytes(),221_249_536);drop(live_scene);drop(retirement);
+        cache.reconcile([]).unwrap();assert_eq!(cache.counts().cpu_bytes,0);
+    }
     #[test]
     fn new_actual_three_pending_invoices_progress_and_restore_after_constructor_retirement() {
         use sop_world::tile_job::physics_budget::WorkerBudget;
