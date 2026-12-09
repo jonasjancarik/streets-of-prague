@@ -1,5 +1,43 @@
 # Rust engine port: remaining-stage ledger
 
+## Tram and bus mission feedback wired — 9 December
+
+Integrated `62cbaf669` makes the real mission dialog visible before ordinary
+transit overlays. Manual tram cab retains all nine controls/stop/passenger rows
+and appends the existing eight-row mission card: job prompt, served stops,
+timer, payment, cancellation and terminal note. The same current CPU loan
+preflights the bounded retained buffers before cold compaction. Integrated
+`8e88d44e4` similarly exposes actual supported driven-Bus jobs in eight already
+allocated spare rows; Source Tour eligibility and authoritative rewards/save
+rules are unchanged. Focused Native declarations pass 24.372/23.450 s. Short
+application checks and full five-stop tram/tour routes remain unqualified.
+
+`5131b7bbb` replaces invisible controller focus brackets with supported
+parentheses, retaining width/actions/mouse takeover; eight existing focused
+panel cases pass. The next combined candidate will check actual appearance.
+`0ad5c8006` adds the installed ambulance/Police Car X lights/siren/off hint to
+F1, retaining lane assist and the Fire cannon row. Actual owned/unburnt body
+predicates match the existing X handlers, including the initial/off beacon.
+Existing modal return paths retain the hint; no shared context/save change.
+Native declaration passes 22.98 s and the actual row/capability bound check
+passes 1.19 s. Actual F1/return-page and wider clinical checks remain open.
+
+Existing tram observer `c00c212ac` adds a bounded card-only mode at the genuine
+T15 boarding/F takeover boundary: actual conductor dialog, live 17-row cab,
+and ordinary two-J cancellation with unchanged wallet/job progress/standing.
+It explicitly leaves route and whole lifecycle incomplete. Syntax and changed
+existing observer contracts pass; unrelated isolated-worktree Night data ENOENT
+is retained. No game/device run or new validation framework was added.
+
+The ordinary New hedge failure has an exact count cause: actual `52_65`
+contains 87,885 Source sprays, expanded to 351,540 leaf vertices against the
+262,144-entry storage ceiling (skin and 29 patches fit). The correction uses
+exact shared quad attributes, retaining every original f32 corner, seed/order,
+leaf and logical triangle. Numeric storage limits, the original leaf-buffer
+byte ceiling and existing preparation/work/upload limits remain. This is a
+required ordinary-startup correction; implementation/acceptance is pending,
+with no new benchmark or broad suite. Root batches it with the player features.
+
 ## Controller actions and ordinary Continue checked — 9 December
 
 R243 `60bd62b33` passes strict compilation in 22.620 s and optimized build in

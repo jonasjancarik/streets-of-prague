@@ -10,12 +10,16 @@ pass 27 paused steps, both manual saves unchanged. Three children exit zero.
 EN/CS menu pictures reviewed; selected-action brackets need supported glyphs.
 Stop Look remains explicitly visually unqualified: no resident stop within80m.
 
-- Refresh: existing gameplay target, tram mission/dialog HUD slice integrated62cbaf669;
-  focused Native Clippy passes24.372s, short runtime/five-stop qualification open.
-- Water: existing presentation target, fixture Look audit returned no additional
-  gap/no changes; now wiring actual ambulance X-beacon control help.
-- Tram: existing physics target, bounded ordinary New hedge diagnosis and menu
-  marker correction. No new game/device/production or broad suite.
+- Refresh: returned clean/quiescent; tram `62cbaf669`, bus `8e88d44e4` HUD and
+  bounded existing tram observer `c00c212ac` integrated. Focused declarations
+  pass24.372/23.450s; actual application/full-route qualification remains open.
+- Water: returned clean/quiescent; fixture Look audit found no additional gap.
+  Ambulance F1 installed-control hint `0ad5c8006` integrated, declaration22.98s
+  and row-bound1.19s pass; real F1/modal/clinical qualification remains open.
+- Tram: existing physics target, exact shared-quad hedge storage correction for
+  ordinary New. Every Source spray/corner/order retained, original numeric and
+  15MiB leaf-buffer ceilings stay. Menu marker `5131b7bbb` is integrated.
+  No new game/device/production or broad suite.
 - Root: integration and serialized device queue; currently no active build/game.
 
 Feature-first small verification budget continues. Failed receipts and all
