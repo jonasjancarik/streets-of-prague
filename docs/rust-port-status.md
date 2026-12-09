@@ -15,6 +15,18 @@ this forms one R249 candidate and one affected product check. Ordinary first
 tick, Return/Continue/New and Tours runtime remain unqualified until observed.
 Receipt: `.codex-attachments/r249-r1-within-20261209/review.md`.
 
+Combined source `241617bc5` passes strict23.0555s and optimized193.0300s;
+frozen `0308a768d81d7931d9dacbb9d41f751d30e78e10638fed3217a3c39132ff92e8`,
+89,886,208B. One affected product1796825059504-29640 FAIL27.137s
+before any Step command/tick: `scripted close facade: shared CPU budget`.
+Wall4334/current52_61:g1 has complete4,943,268B output but publication's
+additional shared CPU reservation refuses; post-failure headroom follows job
+release and is not the peak. One child exits cleanly0; source/protected user3
+unchanged. Return/Continue/New/Tours and the R1 handoff runtime remain unproven.
+Tram owns the bounded actual close-facade credit/publication correction; Water
+implements the genuine missing IPR flat-roof equipment adapter, reusing already
+implemented OSM equipment and existing decorative roof pages. No replay queued.
+
 ## Restored semantic prepayment integrated — 9 December
 
 `83f183ce8` prepays the candidate's independently owned semantic bank before

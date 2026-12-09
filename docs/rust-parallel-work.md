@@ -10,6 +10,14 @@ is in the same candidate. All three owners returned with no active jobs.
 Root owns the serialized R249 strict/optimized build and one short existing
 affected product check. No broad suite, extra variant or replay is queued.
 
+R249 build passed23.0555s/193.0300s. Product1796825059504-29640 failed27.137s
+at first Start's close-facade CPU publication, before any Step. Root preserves
+the failure; no further replay. Tram owns the actual credit handoff correction
+in its existing tree. Water implements the confirmed missing IPR flat-roof
+site/obstruction adapter using existing equipment planning/decorative pages;
+OSM equipment already exists and is not reimplemented. Workers request the
+serialized focused compiler queue; no game/GPU/production or broad suites.
+
 ## Semantic prepayment slice integrated; cook proof pending — 9 December
 
 Root integrated83f183ce8 (worker87a39840f), complete candidate-owned semantic
