@@ -1,5 +1,22 @@
 # Rust parallel implementation
 
+## R244 shared candidate and next feature — 9 December
+
+Root integrated exact hedge storage `c7a4ac188` with tram/bus job feedback,
+ambulance help and controller focus. Actual dense52_65 packet and all expanded
+words pass original guards; worker World/Render/shader/cheap Wasm checks pass.
+One Root strict/optimized Native build is next, then affected ordinary product
+and bounded tram-card checks, with each scope reported separately. No broad
+suite, new benchmark or helper-only production build.
+
+Tram returned clean; Refresh returned clean. Water's next isolated branch ports
+the genuinely missing Source guided walking Tours family, with externally funded
+groups/routes/bright umbrellas borrowing existing Crowd actors and movement.
+Main approved narrow Core context/current-support/R2 continuation contracts;
+no per-person route allocation, extra actor or new movement authority. This
+feature does not enter the current frozen candidate. Root owns device/build
+serialization; all original stabilization/native/browser/platform gates remain.
+
 ## Current feature-first owners — 9 December 2026
 
 Root R243 `60bd62b33` strict/optimized builds pass (22.620/190.985 s), frozen

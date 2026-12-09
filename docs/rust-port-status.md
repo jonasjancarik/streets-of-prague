@@ -1,5 +1,25 @@
 # Rust engine port: remaining-stage ledger
 
+## Combined R244 native candidate — 9 December
+
+Root integrated the exact hedge correction as `c7a4ac188`, together with tram
+and bus mission HUDs, ambulance control help and controller focus glyphs below.
+The actual formerly failing `52_65` packet now passes complete CPU preparation:
+87,885 stored 88-byte sprays preserve all 351,540 logical vertices / 527,310
+indices, original skin words, patches and random sequence. Exact expanded hash
+is `d025a6569f88e97f669527630f102545308bab29e4630c4f663b7c4706dadb97`.
+Peak 11,473,312 B, work 1,148,197 and max upload 2,045,952 B fit the unchanged
+limits; no index buffer is allocated. The unchanged legacy recipe still refuses
+this same input. World/Render declarations, shader and focused invariant proof
+pass; cheap shared Wasm declarations pass 52.03 s, without browser qualification.
+
+One shared Native strict/optimized candidate follows, then the existing ordinary
+product workload specifically for New and controller appearance. A bounded
+existing tram card check is prepared; full five-stop/Bus Tour/ambulance modal,
+stop Look, custody visual and all broader stabilization/release gates remain
+open. Guided walking Tours is the next separate feature branch using existing
+Crowd actors and one movement authority; it is not part of this frozen batch.
+
 ## Tram and bus mission feedback wired — 9 December
 
 Integrated `62cbaf669` makes the real mission dialog visible before ordinary
