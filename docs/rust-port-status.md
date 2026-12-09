@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## Optimized native player build refreshed — 9 December
+
+R262 source485989556/frozend68fccbe opt3 strict23.3671s/production196.0994s PASS. Same existing full18 ordinary product lifecycle PASS143.5378s/405real ticks:0.6244m walk, timed Hatch entry,3.3740m Physical throttle/steer/brake/exit, manual Source save, Return/Continue, exact fresh-process restoration, map-picked New and live New. All3owned processes exit0 with no fatal/GPU fault. Night eye/normal overhead and ordinary native window reviewed. Receipt1796854146746-29376; no all-family/performance/audio/full-stage claim.
+
+Ordinary unmuted native window also PASS115.3900s: real OS Enter, F5 Saved banner and Alt+F4 normal close,2,050observed real ticks, valid Source exit autosave,exit0. No scripted steps, mute or test redraw cadence. .codex-attachments/r262-playable-batch/normal-launch-1/result.json. Audible-device and full-scene timing remain unqualified.
+
+Player launcher manifest and docs/rust-native-playable.md now point to the verified optimized binaryd68fccbe9dcaa443fc558cd88075b05030723e9a06223ed42f101cbd9e77b863. Existing full content/banks/assets/profile conventions unchanged; previousR254binary and exact launcher manifest retained. Earlier map-New coverage and owned-estate resume failures are fixed; special scripted diagnostic reset remains failed and preserved for stabilization. Full native parity remains active; browser deferred. Next ordinary acceptance is wider moving district/streaming coverage and remaining native plan capabilities, using this unchanged optimized artifact when compatible.
+
 ## Actual estate save restores in full native product — 9 December
 
 R261 source0944e077b/frozen16d1e37aopt1 strict34.0240s/production179.6576s PASS. Production-App public ownership probes PASS1.4639s including compilation: omitted startup Original has no retired Source reference; actual retired Original retains finite support and mutable damage/reference access. No body, actor, geometry or safeguard is removed.

@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/0c5092b4/sop-native.exe`,
-`0c5092b4ee7ad80ea8325a9c65a29e3f81f380d040bd9b0cf1cffcb419552707`.
+`.codex-attachments/qualified-binaries/d68fccbe/sop-native.exe`,
+`d68fccbe9dcaa443fc558cd88075b05030723e9a06223ed42f101cbd9e77b863`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -28,21 +28,28 @@ funicular and stop-bank caches in the preserved `rust-funicular-passenger` and
 `.codex-attachments/native-playable-build.json`. The executable alone is not a
 standalone distributable.
 
-On 9 December 2026, the focused all-content check passed ordinary Start,
-Return/Continue, fresh-process Continue, linked New and live New. It exercised
-0.624 m of walking, timed Hatch entry, 3.123 m of Physical driving, steering,
+On 9 December 2026, the optimized full-content check passed ordinary Start,
+Return/Continue, fresh-process Continue, map-picked New and live New. It exercised
+0.624 m of walking, timed Hatch entry, 3.374 m of Physical driving, steering,
 braking, exit and a Source-compatible manual save. Reload checks verified exact
 intended position and logical progress; all three owned processes exited cleanly.
 Top-down, third-person and pedestrian-eye views were reviewed. A separate ordinary
-unmuted launch passed Enter, F5 and normal window close, with 521 observed real
+unmuted launch passed Enter, F5 and normal window close, with 2,050 observed real
 ticks, a manual slot and a Source-compatible exit autosave.
 
-Qualification covers this linked starting area and short route. A separate New
-test that relocates the start about 500 m north fails a genuine tram contact-shade
-coverage check; that failed receipt is preserved. Wider map traversal, performance,
-audible output, other platforms and the full port remain unfinished. No content,
-geometry, runtime guard or resource limit was cut to obtain this milestone.
+The earlier map-New coverage failure is fixed. A separate full-content parked
+estate drive, GPU recovery and manual Source save passed; its save also restores
+in a fresh native process with the intended position, clock, variant and progress.
+
+Qualification covers short routes. Wider traversal, every vehicle interaction,
+complete presentation/audio/services, other platforms, performance and release
+gates remain open. A special scripted diagnostic reset still stalls during scene
+retirement/readiness; its failed receipt is preserved. Full native parity remains
+unfinished; browser work is deferred. No content, geometry, runtime guard or
+resource limit was cut.
 
 Evidence: [current ledger](rust-port-status.md),
-[focused gameplay receipt](evidence/rust-rapier-praha-smoke/1796831784007-44552/result.json)
-and `.codex-attachments/r254-playable-batch/normal-launch-2/result.json`.
+[focused gameplay receipt](evidence/rust-rapier-praha-smoke/1796854146746-29376/result.json),
+[estate restoration](evidence/rust-rapier-r2-smoke/1796853197758-38508/result.json)
+and `.codex-attachments/r262-playable-batch/normal-launch-1/result.json`.
+The previous optimized binary and launcher manifest remain preserved.
