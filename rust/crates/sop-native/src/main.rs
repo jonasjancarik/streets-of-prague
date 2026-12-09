@@ -9013,6 +9013,8 @@ impl App {
         let step_reply=matches!(&command,Command::Step{..});
         let brief_wait = matches!(&command,Command::Step{brief_when_waiting:true,..});
         let brief_drive = matches!(&command,Command::Step{brief_owned_drive:true,..});
+        let brief_product=matches!(&command,Command::Step{brief_product_step:true,count:Some(1),..})
+            &&self.options.scripted&&self.options.mute&&self.options.rapier_r1&&self.options.rapier_r2&&self.streaming.is_some();
         let mut value = self.execute_command(command, event_loop);
         self.latch_scripted_product_error();
         if let Some(fault)=self.scripted_product_fault.get() {
@@ -9024,6 +9026,12 @@ impl App {
             self.append_command_validation(&mut value);
             native_scripted_wait::record_outer_status(&mut value,outer_status_at);
             if let Some(wait)=native_scripted_wait::take_waiting_reply(&mut value,brief_wait){return wait;}
+            // Same Status refresh(0) and validation producers above; only the
+            // unused JSON enrichment below is skipped for this explicit scope.
+            if let Some(mut step)=native_scripted_wait::take_product_step_reply(&mut value,brief_product){
+                native_scripted_wait::record_outer_status(&mut step,outer_status_at);
+                return step;
+            }
             value["photo"] = self.photo_status();
             value["parking"] = self.parking.status([self.game.walker.x,self.game.walker.y],self.city_motion.as_ref().map(|(m,_)|m));
             value["stopped_scene"] = self.scene_stop.status();

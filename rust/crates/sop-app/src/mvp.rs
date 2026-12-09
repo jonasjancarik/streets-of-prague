@@ -424,6 +424,9 @@ pub enum Command {
         /// Opt-in positive parked-drive transport; simulation and controls are unchanged.
         #[serde(default)]
         brief_owned_drive: bool,
+        /// Opt-in positive single-tick ordinary Foot correctness transport.
+        #[serde(default)]
+        brief_product_step: bool,
     },
     Interact,
     Pause {
@@ -574,5 +577,14 @@ mod scripted_wait_protocol_tests {
             let Command::Step{dt,count,brief_when_waiting,brief_owned_drive,..}=serde_json::from_str(raw).unwrap() else{panic!("actual Step command")};
             assert_eq!(dt,1./60.);assert_eq!(count,Some(1));assert_eq!(brief_when_waiting,expected);assert_eq!(brief_owned_drive,drive);
         }
+    }
+    #[test]
+    fn product_step_transport_is_additive_and_explicit(){
+        for (extra,expected) in [("",false),(r#", "brief_product_step":false"#,false),(r#", "brief_product_step":true"#,true)]{
+            let raw=format!(r#"{{"op":"step","dt":0.016666666666666666,"count":1,"brief_when_waiting":true,"brief_owned_drive":true{extra}}}"#);
+            let Command::Step{dt,count,brief_product_step,brief_when_waiting,brief_owned_drive,..}=serde_json::from_str(&raw).unwrap() else{panic!("actual Step command")};
+            assert_eq!(dt,1./60.);assert_eq!(count,Some(1));assert_eq!(brief_product_step,expected);assert!(brief_when_waiting&&brief_owned_drive);
+        }
+        assert!(serde_json::from_str::<Command>(r#"{"op":"step","dt":0.016666666666666666,"count":1,"brief_product_step":"true"}"#).is_err());
     }
 }

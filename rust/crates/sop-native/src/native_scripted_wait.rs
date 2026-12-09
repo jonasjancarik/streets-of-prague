@@ -225,6 +225,67 @@ pub fn reply(mut value: Value, requested: bool) -> Value {
     take_waiting_reply(&mut value,requested).unwrap_or(value)
 }
 
+pub const PRODUCT_STEP_SCOPE:&str="praha_full_product_foot_step_v1";
+/// A positive one-tick correctness packet, formed ONLY after the unchanged
+/// impure Status refresh and command validation producers. Unknown/missing
+/// inputs and every fault retain the untouched full diagnostic path.
+pub fn take_product_step_reply(value:&mut Value,requested:bool)->Option<Value>{
+    let b=&value["batch"];
+    let elapsed=value["game"]["elapsed"].as_f64();
+    if !requested||b["requested"].as_u64()!=Some(1)||b["completed"].as_u64()!=Some(1)
+        ||b["reason"]!="complete"||b["dt"].as_f64()!=Some(1./60.)
+        ||!elapsed.is_some_and(|e|e.is_finite()&&e>=0.&&b["simulation_seconds"].as_f64().is_some_and(|s|s.is_finite()&&s>0.&&(s-1./60.).abs()<=8.*f64::EPSILON*e.abs().max(1.)))
+        ||value["handling"]!="physical"||value["ready"]!=true||value["ground_ready"]!=true
+        ||value["restoring"]!=false||value["exit_pending"]!=false
+        ||value["game"]["paused"]!=false||value["game"]["driving"]!=false
+        ||!value.pointer("/game/boarding/play").is_some_and(Value::is_null)
+        ||!value.pointer("/game/walker/flight").is_some_and(Value::is_null)
+        ||!value["game"]["collisions"].is_u64()||!value["blocked"].is_boolean()
+        ||!value["detailed_avatar"]["body"].is_string()||!value["save"].is_object()
+        ||!["money","health","clock"].iter().all(|k|value["progress"][*k].as_f64().is_some_and(f64::is_finite))
+        ||["compiled","requested","r2_requested","ready","r2_ready"].iter().any(|k|value["physics"][*k]!=true)
+        ||value["physics"]["held_source_prefix"]!=false||value["physics"]["scene"]["fault"]!=false
+        ||!value["physics"]["epoch"].as_u64().is_some_and(|e|e>0)
+        ||!value["physics"]["scene"]["steps"].as_u64().is_some_and(|s|s>0)
+        ||["/presentation_error","/physics/error","/physics/io/upgrade/error"].iter().any(|p|!value.pointer(p).is_some_and(Value::is_null))
+        ||["/error","/failure","/scripted_first_producer_error","/physics/error","/physics/io/upgrade/error",
+            "/physics/r2_unsupported_trunk","/physics/r2_consumer_wait","/traffic/state/fault","/motion/fault","/crowd/state/fault"]
+            .iter().any(|p|value.pointer(p).is_some_and(|v|!v.is_null()))
+        ||["/tile_errors","/navigation/errors","/navigation/metadata/errors"].iter()
+            .any(|p|!value.pointer(p).and_then(Value::as_array).is_some_and(Vec::is_empty))
+        ||["police","fire","medical","refuse","boat","ferry","funicular","buses","trams","player_air"].iter().any(|family|{
+            let f=&value[*family];!f.is_object()||f["requested"]!=true||!f["error"].is_null()||!f["gpu_error"].is_null()||!f["runtime"]["fault"].is_null()
+        })
+        ||["/physics/poses","/physics/boards/active","/physics/benches/active","/physics/wire_poles/active","/physics/lamp_posts/active","/physics/traffic_sign_posts/active",
+            "/crowd/state/poses","/cycles/natural_m013/selected"].iter().any(|p|!value.pointer(p).is_some_and(Value::is_array))
+        ||!value["crowd"]["person_contacts"].is_object()||!value["navigation"]["revision"].is_u64()
+        ||!value["crowd"]["person_contacts"]["mutations"].is_u64()||!value["crowd"]["person_contacts"]["mutation_records"].is_array()
+        ||!value["physics"]["memory_profile"].is_string()||!value["physics"]["scene"]["memory_profile"].is_string()
+        ||!value["player_vehicle"]["original_present"].is_boolean()||!value["physics"]["r2"]["local_envelope"].is_object()
+        ||["owner_record_reservation_bytes","shape_reservation_limit_bytes","aggregate_owner_record_reservation_bytes","reservation_bytes","supplementary_shape_credit_bytes"].iter().any(|k|!value["physics"][*k].is_u64())
+        ||!value["physics"]["io"]["cpu_admission"]["limit_bytes"].is_u64()||!value["physics"]["io"]["cache_cpu_bytes_including_temporary"].is_u64()
+        ||["owned_bytes","shape_reservation_bytes","props","chunks","chunk_limit","shape_limit_bytes","static_collider_limit"].iter().any(|k|!value["physics"]["scene"][*k].is_u64())
+    {return None;}
+    // Move exact complete controller/save inputs and prop ownership rosters;
+    // no null synthesis, sampling, second producer query or actor lookup.
+    let mut extras=serde_json::Map::new();
+    for key in ["batch","game","progress","detailed_avatar","ready","blocked","ground_ready","save","restoring","exit_pending"]{
+        if let Some(v)=value.as_object_mut().and_then(|o|o.remove(key)){extras.insert(key.into(),v);}
+    }
+    let contacts=value["crowd"].as_object_mut().and_then(|o|o.remove("person_contacts"));
+    let mut physics=serde_json::Map::new();
+    for key in ["scene","poses","boards","benches","wire_poles","lamp_posts","traffic_sign_posts"]{
+        if let Some(v)=value["physics"].as_object_mut().and_then(|o|o.remove(key)){physics.insert(key.into(),v);}
+    }
+    let mut projected=validation(value);
+    projected.as_object_mut().unwrap().extend(extras);
+    projected["physics"].as_object_mut().unwrap().extend(physics);
+    if let Some(contacts)=contacts{projected["crowd"]["person_contacts"]=contacts;}
+    projected["brief_product_step"]=true.into();
+    projected["validation_scope"]=PRODUCT_STEP_SCOPE.into();
+    Some(projected)
+}
+
 /// Exact successful observeParked pursuit/reverse inputs. All rows used by its
 /// corridor, ownership and ordinary validators remain; no actor set is sampled.
 /// Unlike a waiting reply, this retains the current game, selected physical body,
@@ -296,6 +357,72 @@ pub fn owned_drive_reply(mut value: Value, requested: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn product_packet()->Value{
+        // Isolated protocol policy inputs only, not a gameplay/solver fixture.
+        let physics=json!({"compiled":true,"requested":true,"r2_requested":true,"ready":true,"r2_ready":true,"held_source_prefix":false,"epoch":1,"error":null,"memory_profile":"native_full_city_192_19_cache2048_tiles49",
+                "owner_record_reservation_bytes":19922944,"shape_reservation_limit_bytes":201326592,"aggregate_owner_record_reservation_bytes":19922944,"reservation_bytes":221249536,"supplementary_shape_credit_bytes":0,
+                "scene":{"fault":false,"steps":12,"memory_profile":"native_full_city_cache49","owned_bytes":19630644,"shape_reservation_bytes":128963964,"props":0,"chunks":7,"chunk_limit":49,"shape_limit_bytes":201326592,"static_collider_limit":128},
+                "io":{"upgrade":{"error":null},"cpu_admission":{"limit_bytes":2147483648u64},"cache_cpu_bytes_including_temporary":1000000},
+                "r2":{"local_envelope":{},"original_present":true},"poses":[],"boards":{"active":[]},"benches":{"active":[]},"wire_poles":{"active":[]},"lamp_posts":{"active":[]},"traffic_sign_posts":{"active":[]}});
+        let mut v=json!({"batch":{"requested":1,"completed":1,"reason":"complete","dt":1./60.,"simulation_seconds":1./60.,"status_refresh_wall_ms":3.25},
+            "handling":"physical","ready":true,"ground_ready":true,"blocked":false,"restoring":false,"exit_pending":false,
+            "game":{"elapsed":1.,"paused":false,"driving":false,"boarding":{"play":null},"walker":{"flight":null,"x":10.,"y":20.,"h":0.,"vx":1.,"vy":0.},"walker_support":{"level":0},"collisions":0},
+            "progress":{"money":123,"health":1.,"clock":456.},"detailed_avatar":{"body":"male-adult-04"},"save":{"busy":false,"completed":0},"presentation_error":null,"tile_errors":[],
+            "navigation":{"revision":2,"errors":[],"metadata":{"errors":[]}},"player_vehicle":{"original_present":true},
+            "settings":{"graphics":{"source_inputs":{"street":{"avatars":48}}}},"cycles":{"natural_m013":{"selected":[]}},
+            "crowd":{"state":{"poses":[],"fault":null},"person_contacts":{"mutations":0,"mutation_records":[],"sequence":12}},"traffic":{"state":{"fault":null}},"motion":{"fault":null},
+            "physics":physics,
+            "facades":{"unused_full_diagnostic":"retained by full fallback"}});
+        for family in ["police","fire","medical","refuse","boat","ferry","funicular","buses","trams","player_air"]{v[family]=json!({"requested":true,"error":null,"gpu_error":null,"runtime":{"fault":null}});}
+        v
+    }
+    #[test]
+    fn product_single_step_moves_exact_controller_save_and_owner_inputs(){
+        let full=product_packet();let mut value=full.clone();
+        assert!(take_product_step_reply(&mut value,false).is_none());assert_eq!(value,full);
+        let started=std::time::Instant::now();let mut compact=take_product_step_reply(&mut value,true).expect("explicit complete one tick");
+        record_outer_status(&mut compact,Some(started));
+        assert_eq!(compact["brief_product_step"],true);assert_eq!(compact["validation_scope"],PRODUCT_STEP_SCOPE);assert!(value.is_null());
+        for path in ["/game","/progress","/save","/restoring","/exit_pending","/ready","/blocked","/ground_ready","/detailed_avatar","/crowd/person_contacts","/physics/scene","/physics/poses","/physics/boards","/physics/benches","/physics/wire_poles","/physics/lamp_posts","/physics/traffic_sign_posts","/navigation","/settings","/cycles","/physics/io/cpu_admission/limit_bytes"]{
+            assert_eq!(compact.pointer(path),full.pointer(path),"same observed input {path}");
+        }
+        assert_eq!(compact["batch"]["status_refresh_wall_ms"],3.25);assert!(compact["batch"]["outer_status_wall_ms"].as_f64().is_some_and(|t|t.is_finite()&&t>=0.));
+        assert!(compact.get("facades").is_none());
+    }
+    #[test]
+    fn product_single_step_refuses_faults_holds_and_missing_fields_atomically(){
+        let full=product_packet();
+        let mut faults=vec![("/batch/requested",json!(2)),("/batch/completed",json!(0)),("/batch/reason",json!("yield")),("/batch/dt",json!(0.02)),("/batch/simulation_seconds",json!(0)),
+            ("/game/driving",json!(true)),("/game/paused",json!(true)),("/game/walker/flight",json!({})),("/game/boarding/play",json!({})),("/ready",json!(false)),("/ground_ready",json!(false)),("/restoring",json!(true)),("/exit_pending",json!(true)),
+            ("/presentation_error",json!("real renderer refusal")),("/physics/error",json!("real physics refusal")),("/physics/scene/fault",json!(true)),("/physics/io/upgrade/error",json!("real replacement refusal")),("/physics/held_source_prefix",json!(true)),("/physics/r2_ready",json!(false)),
+            ("/tile_errors",json!(["real source refusal"])),("/navigation/errors",json!(["real graph refusal"])),("/navigation/metadata/errors",json!(["real metadata refusal"]))];
+        for (path,bad)in faults.drain(..){let mut v=full.clone();*v.pointer_mut(path).unwrap()=bad;let unchanged=v.clone();assert!(take_product_step_reply(&mut v,true).is_none(),"{path}");assert_eq!(v,unchanged,"full fallback must not be consumed");}
+        for path in ["/physics/poses","/physics/scene/shape_reservation_bytes","/physics/boards/active","/physics/benches/active","/physics/wire_poles/active","/physics/lamp_posts/active","/physics/traffic_sign_posts/active","/game/walker/flight","/save","/progress/money","/detailed_avatar/body","/crowd/person_contacts","/navigation/metadata/errors","/presentation_error"]{
+            let mut v=full.clone();let(parent,key)=path.rsplit_once('/').unwrap();v.pointer_mut(parent).unwrap().as_object_mut().unwrap().remove(key);let unchanged=v.clone();assert!(take_product_step_reply(&mut v,true).is_none(),"missing required input {path}");assert_eq!(v,unchanged);
+        }
+        for path in ["/error","/failure","/scripted_first_producer_error"]{let mut v=full.clone();v[path.trim_start_matches('/')]=json!("sticky real failure");let unchanged=v.clone();assert!(take_product_step_reply(&mut v,true).is_none());assert_eq!(v,unchanged);}
+        for key in ["r2_consumer_wait","r2_unsupported_trunk"]{let mut v=full.clone();v["physics"][key]=json!("actual owner held");let unchanged=v.clone();assert!(take_product_step_reply(&mut v,true).is_none());assert_eq!(v,unchanged);}
+        for family in ["police","fire","medical","refuse","boat","ferry","funicular","buses","trams","player_air"]{
+            for key in ["error","gpu_error"]{let mut v=full.clone();v[family][key]=json!("real Source refusal");let unchanged=v.clone();assert!(take_product_step_reply(&mut v,true).is_none());assert_eq!(v,unchanged);}
+            let mut v=full.clone();v[family]["runtime"]["fault"]=json!("real runtime refusal");let unchanged=v.clone();assert!(take_product_step_reply(&mut v,true).is_none());assert_eq!(v,unchanged);
+        }
+    }
+    #[test]
+    fn captured_product_step_keeps_existing_validation_and_feedback(){
+        let Some(path)=std::env::var_os("SOP_NATIVE_PRODUCT_PACKET")else{return;};
+        let mut full:Value=serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        // Actual recorded full Status owners. ONLY the protocol header is
+        // isolated here; this does not fabricate a completed Step/runtime pass.
+        full["batch"]=json!({"requested":1,"completed":1,"reason":"complete","dt":1./60.,"simulation_seconds":1./60.,"work_wall_ms":1.25,"status_refresh_wall_ms":2.5});
+        let original=full.clone();let projected=take_product_step_reply(&mut full,true).expect("recorded actual ready product owners");
+        for path in ["/game","/progress","/save","/restoring","/exit_pending","/ready","/blocked","/ground_ready","/detailed_avatar","/crowd/person_contacts","/physics/scene","/physics/poses","/physics/boards","/physics/benches","/physics/wire_poles","/physics/lamp_posts","/physics/traffic_sign_posts","/navigation","/settings","/cycles/natural_m013","/batch"]{
+            assert_eq!(projected.pointer(path),original.pointer(path),"actual same-observation {path}");
+        }
+        let mut common=original.clone();let common=validation(&mut common);
+        for path in ["/physics/r2","/physics/epoch","/physics/io","/physics/owner_record_reservation_bytes","/physics/aggregate_owner_record_reservation_bytes","/player_vehicle","/crowd/state","/police","/player_air","/fire","/medical","/refuse","/boat","/ferry","/funicular","/buses","/trams","/traffic","/motion"]{assert_eq!(projected.pointer(path),common.pointer(path),"unchanged existing validator proof {path}");}
+        if let Some(out)=std::env::var_os("SOP_NATIVE_PRODUCT_DTO_OUTPUT"){std::fs::write(out,serde_json::to_vec(&projected).unwrap()).unwrap();}
+        eprintln!("ACTUAL_PRODUCT_PROTOCOL full={}B compact={}B; original World/owners unchanged, protocol header isolated; no runtime/throughput claim",serde_json::to_vec(&original).unwrap().len(),serde_json::to_vec(&projected).unwrap().len());
+    }
     #[test]
     fn successful_owned_drive_projection_is_opt_in_and_keeps_real_owners() {
         // Protocol records only; actual captured inputs are checked separately
