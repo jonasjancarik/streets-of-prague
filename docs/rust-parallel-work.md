@@ -1,5 +1,19 @@
 # Rust parallel implementation
 
+## R247 product result and Return retirement correction — 9 December
+
+Combined source06c984a4c strict23.290s/optimized191.672s pass, frozen42ae61a9.
+ONE product1796820704731-43832 FAIL170.043s Return-held picture readiness.
+FirstStart/Continue each one real tick;206Step requests/2completed, controller
+checks complete,2childrenexit0, source/protected unchanged. Return writesauto,
+opens held SavedFound epoch3/noScene; manualhashes unchanged. Old admitted bench
+ownership prevents its preview, so full Return/Continue/New/Tours stay unqualified.
+
+Refresh: bounded Fresh-only actual bench ownership retirement after Scene drop,
+unchanged preview guard/normal restore/cache/worker ownership; only actual held
+render paths checked for masked blockers. Root integrates/serializes device.
+Tram/Water are clean/quiescent. No active Root build/game, extra suite or fixture.
+
 ## R247 compatible startup and presentation changes ready — 9 December
 
 Root reviewed/integrated3d72484bd completion-only fixed constructor-pin

@@ -1,5 +1,31 @@
 # Rust engine port: remaining-stage ledger
 
+## R247 Start/Continue advance; Return preview ownership blocks — 9 December
+
+Source06c984a4c strict23.2902s/optimized191.6717s pass; immutable42ae61a9
+(89,683,456B) preserved. ONE product1796820704731-43832 fails170.043s at the
+unchanged Return-held picture readiness deadline. First Start and female08
+Continue each complete one real fixed tick;206Step requests/2completed.
+Controller feature checks complete. Both owned children exit zero and
+source/protected inputs stay unchanged. This sample gets past R246 publication
+hold; no strict matched full actor/RNG equivalence is inferred.
+
+Return successfully writes auto (completed1), reaches held choosing state at
+epoch3 with SavedFound/Continue selected, and has no Rapier Scene. Independent
+read-only hashing confirms both manual files match the before-Return hashes.
+Graphics/avatar/Hatch are ready, but presentation_frame_ready=false and
+bins.view_error is `bench preview cannot replace admitted Source owners`.
+Return is therefore incomplete, not qualified; New/Tours remain unreached.
+
+Refresh owns the bounded actual retirement correction: FreshHeldStart retires
+the Scene, while Streaming benches retain old admitted kept/published owners.
+Ordinary update clears those on epoch change, but held preview correctly refuses
+to replace them. Preserve that guard; explicitly retire the old scene ownership
+at the Fresh-only boundary after noScene, retaining funded same-cache metadata,
+capacity, cumulative counters and worker/loan ownership. No separate Bin defect
+or whole-map reset is inferred. One complete UI-retirement slice, focused
+checks, then one compatible candidate/product check; no broad suite.
+
 ## R247 constructor-pin retirement and crew-shadow candidate — 9 December
 
 The R246 terminal hold is a real owner-union refusal: chosen scatter needs
