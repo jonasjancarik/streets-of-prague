@@ -1,5 +1,27 @@
 # Rust parallel implementation
 
+## Feature-first phase and current owners — 9 December
+
+User instruction now prioritizes playable Native implementation with a small
+verification budget. Root integrated the complete ordinary New-game seam repair
+and already-finished funded index at `37dd3f9cb`; one combined R242 candidate and
+short affected product check follow. All original geometry/actors/guards remain.
+
+- Refresh: Metro inspector call/owed/arrest escalation through existing native
+  player/Police contracts; gameplay target.
+- Water: authentic live stop/sign wear/look setting and application wiring;
+  presentation target. No further performance or index investigation.
+- Tram: native controller overhead zoom and settings/save affordances matching
+  Source bindings; physics target. Crop/extra geometry fixtures deferred.
+- Main: contracts/integration, serialized Native build/device queue and one short
+  affected check per coherent batch. Reuse unchanged accepted evidence.
+
+All three prior assignments are checkpointed with no running jobs. Broad unit
+triage (baseline 672/21/15), the opt0-only audio experiment and unusual fixtures
+are explicitly deferred in the current remaining-stage ledger; they are not
+passes or deleted scope. Private `8a8cd4856`, `213720f8` and `ae439` stay unmerged.
+No additional broad suites, benchmarks or architectural rewrite in this phase.
+
 ## Current native suite abort retained — 9 December
 
 Refresh's same-executable sequential default run aborts in the real 512 KiB audio

@@ -1,5 +1,45 @@
 # Rust engine port: remaining-stage ledger
 
+## Feature-first native implementation — 9 December
+
+Players can use ordinary Start and Continue, real characters and Source saves.
+The New-game tram junction correction is integrated as `ece508cbe`; the nearly
+complete funded contact index is integrated as `e523b85f9`/`37dd3f9cb`. R242 will
+batch these into one Native candidate with essential compilation/invariants and
+one short affected Start/Continue/New check. The exact four-receiver projection
+passes with all Source geometry/alpha retained; runtime acceptance is pending.
+
+The user explicitly changed this phase to feature-first implementation with a
+small verification budget. Main owns integration/device queue. Refresh completes
+Metro inspector escalation through existing player/Police contracts; Water wires
+authentic stop wear/look settings; Tram completes Source controller zoom and
+settings/save affordances. Each owner uses an existing worktree and separate
+target. Complete useful application wiring, batch compatible slices, reuse
+accepted evidence, and run one short affected gameplay check per batch. Broad
+suites, new benchmark infrastructure and further micro-optimization are deferred.
+Interrupt this flow for blocked ordinary startup/play, ordinary crashes, save
+corruption or broken physics/ownership authority. Existing guards stay enabled.
+
+Stabilization obligations, retained explicitly:
+
+- Baseline Main at project opt1/cached dependencies opt3: **672 pass, 21 fail,
+  15 ignored**, zero filtered, 63.073 s outer. The unchanged 512 KiB context case
+  passes. Exact failures are in `r241-main-opt1-baseline/failure-blocks.json`:
+  ten save/restore/schema cases, seven Physics/R1/heavy-body cases, audio glyphs,
+  cycle cancellation credit, stop-catalogue environment and optional demand cap.
+  The stop fixture needs `SOP_NATIVE_PUBLIC_ROOT` and `SOP_NATIVE_FUN_BANK`; do
+  not infer a runtime defect from its missing environment. Others remain open.
+- The opt0-only context abort and private heap initializer `8a8cd4856` remain
+  preserved, unmerged; the prototype still fails that noncanonical stack case.
+  Its eight other focused cases pass. No larger audio rewrite is queued.
+- Ujezd's genuine crop-edge ribbon overhang, full quality/paved-work defects,
+  missing visual families/blur/shadows/probes, audio output, wider gameplay and
+  performance/platform/release checks remain required. Performance is currently
+  0.7084x in the bounded neutral scope, below the target; no new tuning run now.
+
+Native completion still precedes every preserved browser/platform track. No
+failure, actor, geometry, Source step, guard, limit or timeout is removed.
+
 ## Broader native unit run aborts; failures stay open — 9 December
 
 The same explicit opt0 Main test executable starts the default inventory
