@@ -1,5 +1,39 @@
 # Rust engine port: remaining-stage ledger
 
+## Actual render-ground witness producer integrated — 9 December
+
+Producer `954228d6d` is integrated as `304fc5614`; requesting-consumer gate
+`8d8478599` as `4e89bd7c6`. Immutable World owns a distinct indexed f64 witness
+from actual Terrain/Road/Kerb render callbacks before the f32 handoff, including
+explicit refinement. It has no World/MapIndex backlink, physics Prepared or
+cooking authority. `World::render_ground_layers()` is the shared read-only
+contract. Global Native Requested policy supplies every receiver, including
+neighbors without local tracks. Unrequested and support-only builds retain no
+witness heap or metadata work; no new GPU demand is introduced.
+
+Four focused tests cover 22 actual builds. Paired witness-off/on builds preserve
+all Chunk vertex/index/policy bytes, support samples, existing physical geometry,
+clip/refinement counters, old work limits and errors. Added heap is billed exactly
+through World, WorldPin and packet invoices. Witness metadata work is included
+in the unchanged total ground ceiling and kept separate from existing clipping
+headroom. Strict World Clippy passes, with a producer-only shared Wasm library
+check; no browser implementation or runtime qualification follows.
+
+Actual witnessed heap is 886,248B–3,099,216B for the tested default/quality
+53_61/54_61 cases. Full recipes, work totals, preserved failures and independent
+gating evidence are in `.codex-attachments/render-ground-witness-20261209/review.md`
+and `gate-review.md`. Some downstream/paved/tunnel-cut receiver faces remain
+unproven; the adapter must refuse rather than infer their original geometry.
+Read-only review of the current adapter found no new blocker, but actual mixed
+default/quality projection and native ownership checks are still required.
+
+A separately required baseline failure remains: captured R1 plus explicit8/2
+quality at54_61 exhausts old paved clipping headroom (legacy parent111,879,448,
+work_cap0), identically with witness off/on. Ordinary/default matches the R234
+parent55,989,035 and has no paved error. This is not a new witness regression or
+a whole-product pass. No production binary, upload/visual/recovery or matched
+throughput qualification has been made from these preparation checks.
+
 ## Captured/default rail preparation integrated; ordinary/quality open — 9 December
 
 Reviewed return `13caefe12` is integrated as `c0679e9d3`. All four failing rail
