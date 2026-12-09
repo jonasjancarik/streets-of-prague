@@ -523,7 +523,8 @@ export function adjacentParkedEntry(s,row,goal){
  if(Math.hypot(w.x-row.x,w.y-row.y)+d+bodyRadius+.3>=envelope)return fail('local foot path exceeds independently checked body envelope');
  let checked=0;for(const body of parkingBodyRows(s,row).values()){
   assert(++checked<=4096,'bounded actual body census');const g=body.geometry;if(!g){if(Math.hypot(body.x-row.x,body.y-row.y)>envelope)continue;return fail('unlocated actual body geometry');}
-  const radius=bodyRadius;
+  const profiles=bodyCatalogue.filter(p=>p.geometry.length===g.length&&p.geometry.width===g.width);
+  const radius=profiles.length?Math.max(...profiles.map(p=>Math.hypot(g.length/2,g.width/2,p.spec.height))):bodyRadius;
   if(gap(body.x,body.y)<=radius+.3)return fail('another actual body crosses the local foot corridor');
  }
  const people=[...(s.crowd?.state?.poses??[]),...(s.police?.runtime?.officers??[]).map(p=>({x:p.point[0]??p.point.x,y:p.point[1]??p.point.y}))];
@@ -579,9 +580,12 @@ export async function observeParked(c,validator){
  assert(selected,'no real local accepted parked car has a finite body and ordinary walking route: '+JSON.stringify(queries));
  const{id}=selected.row;mark('source-parked-approach-selected',{...s,parked_approach:{id,goal:selected.goal,walk_length:selected.walkLength,egress:selected.egress,queries}});if(!selected.local)await walkSourceRoute(c,{goal:selected.goal,label:'ordinary-empty-source-tile-car',endpointGap:1.5,arrived:s=>Math.hypot(s.game.walker.x-selected.goal[0],s.game.walker.y-selected.goal[1])<.3,guard:check});
  s=await call({op:'status'});
+ const current=s.parking.live.nearby.find(p=>same(p.id,id));assert(current,'actual selected parked car retired before approach');
+ // Rapier may have settled/contact-moved the same parked body during the
+ // ordinary foot approach. Cancellation belongs to its current real door.
+ selected.goal=parkedFrontDoors(current,s.game.walker).find(p=>p.door===selected.door).goal;
  const backoff=parkedCancelBackoff(s.game.walker,selected.goal);
  if(backoff){
-  const current=s.parking.live.nearby.find(p=>same(p.id,id));assert(current,'actual selected parked car retired before approach');
   const local=adjacentParkedEntry(s,current,backoff),surface=local.ready&&await adjacentSurface(call,s,[s.game.walker.x,s.game.walker.y],backoff);
   assert(local.ready&&surface.ready,'ordinary cancellation backoff has no proven finite body/support corridor');
   await c.walkTo(backoff,'source-parked-cancel-backoff');s=await call({op:'status'});assert(!parkedCancelBackoff(s.game.walker,selected.goal),'ordinary backoff did not retain a real Walk approach');
