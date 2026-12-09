@@ -1,8 +1,18 @@
-//! One bounded source-preparation lane. Required physics wins over optional
-//! close work; no unused 384 MiB credit can block the restore that configures it.
+//! One bounded source-preparation lane. Required physics and missing Source
+//! constructor support precede optional close work; unrelated unconfigured
+//! restore searches do not retain an unused capture reservation.
 use sop_world::streaming::{Cache, Replacement, TemporaryCpu};
 use std::sync::{Arc, Weak};
 const PHYSICS_BYTES: usize = sop_world::tile_job::physics_budget::WORKER_BYTES;
+
+/// Fresh ordinary Source donors retain the entire rendered publication; only
+/// their absent IR Collector differs. Refined/cache/country jobs keep the
+/// original recipe. TileBytes additionally authenticates these preconditions.
+pub(crate) fn source_budget(source_ground:bool,capture:bool,refined:bool,facade_cache:bool,country:bool)->sop_world::tile_job::physics_budget::WorkerBudget {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    if source_ground&&!capture&&!refined&&!facade_cache&&!country {WorkerBudget::SourceGround}
+    else {WorkerBudget::for_facade_cache(facade_cache)}
+}
 
 #[derive(Default)]
 pub(crate) struct SourceWorkerPool {
@@ -11,8 +21,14 @@ pub(crate) struct SourceWorkerPool {
     required: bool,
     bootstrap: bool,
     busy: bool,
+    constructor: bool,
 }
 impl SourceWorkerPool {
+    pub(crate) fn set_constructor(&mut self,required:bool)->bool {
+        let changed=self.constructor!=required;self.constructor=required;
+        if !self.priority(){self.release_idle();}changed
+    }
+    pub(crate) fn constructor_only(&self)->bool {self.constructor&&!self.required}
     pub(crate) fn set_phase(&mut self, required: bool, bootstrap: bool, busy: bool) -> bool {
         let changed = self.required != required || self.bootstrap != bootstrap;
         self.required = required;
@@ -24,7 +40,7 @@ impl SourceWorkerPool {
         changed
     }
     pub(crate) fn priority(&self) -> bool {
-        self.required && !self.bootstrap
+        self.required && !self.bootstrap || self.constructor
     }
     pub(crate) fn lent(&self) -> bool {
         self.idle.as_ref().is_some_and(|p| Arc::strong_count(p) > 1)
@@ -104,6 +120,7 @@ impl SourceWorkerPool {
         bytes: usize,
     ) -> Option<Arc<TemporaryCpu>> {
         if self.required
+            || self.constructor
             || self.bootstrap
             || self.busy
             || self.lent()
@@ -121,7 +138,7 @@ impl SourceWorkerPool {
     /// World preparation and before population construction. Use the same one
     /// optional worker slot/Cache ledger; only its bootstrap exclusion differs.
     pub(crate) fn reserve_parking<T>(&mut self,cache:&Cache<T>,bytes:usize)->Option<Arc<TemporaryCpu>>{
-        if self.required||self.busy||self.lent()||self.optional_jobs()!=0||bytes>PHYSICS_BYTES{return None;}
+        if self.required||self.constructor||self.busy||self.lent()||self.optional_jobs()!=0||bytes>PHYSICS_BYTES{return None;}
         self.release_idle();
         let permit=Arc::new(cache.reserve_temporary_cpu(bytes)?);
         self.optional=Arc::downgrade(&permit);Some(permit)
@@ -150,6 +167,65 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn completed_constructor_hands_the_same_lane_back_to_normal_capture_without_refunding_live_work() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let cache=cache();let held=cache.reserve_temporary_cpu(100*MIB).unwrap();
+        let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);pool.set_constructor(true);
+        pool.restore_with_budget(&cache,false,WorkerBudget::SourceGround);
+        let old_worker=pool.credit().unwrap().clone();let before=cache.counts().cpu_bytes;
+        pool.set_constructor(false);pool.set_phase(true,false,false);
+        pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
+        assert!(pool.take().is_none());assert_eq!(cache.counts().cpu_bytes,before);
+        drop(old_worker);pool.restore_with_budget(&cache,false,WorkerBudget::Generated);
+        assert_eq!(pool.idle_bytes(),WorkerBudget::Generated.bytes());
+        assert_eq!(cache.counts().cpu_bytes,100*MIB+WorkerBudget::Generated.bytes());
+        pool.set_phase(false,false,false);assert_eq!(pool.idle_bytes(),0);
+        drop(held);assert_eq!(cache.counts().cpu_bytes,0);
+    }
+    #[test]
+    fn continue_constructor_support_fits_actual_headroom_without_capturing_or_waiving_publication() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let mut cache=Cache::new(Budget{tiles:2,jobs:1,cpu_bytes:2*1024*MIB,gpu_bytes:1}).unwrap();
+        let held=cache.reserve_temporary_cpu(1_769_433_313).unwrap();
+        assert_eq!(cache.cpu_headroom(),378_050_335);
+        assert!(cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).is_none());
+        let recipe=source_budget(true,false,false,false,false);
+        assert_eq!(recipe,WorkerBudget::SourceGround);
+        assert_eq!(recipe.bytes(),WorkerBudget::Generated.bytes()-64*MIB);
+        cache.reconcile([TileId(52,58),TileId(53,58)].map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+        let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);
+        assert!(!pool.priority(),"unrelated unconfigured search keeps its old policy");
+        assert!(pool.set_constructor(true));assert!(pool.priority());
+        pool.restore_with_budget(&cache,false,recipe);
+        assert_eq!(pool.idle_bytes(),318_767_104);
+        assert!(pool.reserve_optional(&cache,1).is_none());
+        assert!(pool.reserve_parking(&cache,1).is_none());
+        let detached=pool.credit().unwrap().clone();
+        pool.set_constructor(false);pool.restore_with_budget(&cache,false,recipe);
+        assert_eq!(pool.lent_bytes(),recipe.bytes(),"cancelled constructor cannot refund a live worker");
+        drop(detached);pool.restore_with_budget(&cache,false,recipe);
+        assert_eq!(cache.cpu_headroom(),378_050_335);
+        pool.set_constructor(true);
+        for bytes in [16_728_261,18_206_494] {
+            pool.restore_with_budget(&cache,false,recipe);
+            let permit=pool.take().expect("actual Source donor worker funded");
+            let ticket=cache.requests_admitted(0,|_,_|true)[0];
+            // Same conservative publication order: full worker remains paid
+            // while Cache admits the complete measured retained payload.
+            assert!(cache.finish(ticket,Ok(((),bytes))));drop(permit);
+        }
+        assert_eq!(cache.counts().collision_ready,2);
+        assert_eq!(cache.counts().cpu_bytes,1_769_433_313+16_728_261+18_206_494);
+        assert!(pool.set_constructor(false));assert!(!pool.priority());
+        pool.restore_with_budget(&cache,false,recipe);assert_eq!(pool.idle_bytes(),0);
+        cache.reconcile([]).unwrap();drop(held);assert_eq!(cache.counts().cpu_bytes,0);
+        for flags in [(false,false,false,false,false),(true,true,false,false,false),(true,false,true,false,false),(true,false,false,false,true)] {
+            assert_eq!(source_budget(flags.0,flags.1,flags.2,flags.3,flags.4),WorkerBudget::Generated);
+        }
+        assert_eq!(source_budget(true,false,false,true,false),WorkerBudget::Maximum);
+        eprintln!("Continue actual Cache boundary: full={} ordinary={} missing_retained=[16728261,18206494] pool_metadata={}B",WorkerBudget::Generated.bytes(),recipe.bytes(),std::mem::size_of::<SourceWorkerPool>());
+    }
     fn cache() -> Cache<()> {
         Cache::new(Budget {
             tiles: 3,

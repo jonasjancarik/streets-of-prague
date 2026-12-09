@@ -740,12 +740,27 @@ impl Streaming {
     fn r1_worker_budget(&self) -> sop_world::tile_job::physics_budget::WorkerBudget {
         sop_world::tile_job::physics_budget::WorkerBudget::for_facade_cache(self.facades.is_some())
     }
+    fn constructor_source_bounds(&self)->Option<[[f64;2];2]> {
+        match self.rider_support {Some(SupportRegion::SourceCrowd(b)) if self.constructor_required=>Some(b),_=>None}
+    }
+    fn constructor_source_pending(&self)->bool {
+        (self.signs_requested||self.source.inner.dynamic_country().is_some())&&self.constructor_source_bounds().is_some_and(|b|self.coverage.source_support(b)
+            .is_ok_and(|mut tiles|tiles.any(|t|self.cache.resident(t).is_none_or(|r|r.payload.is_none()))))
+    }
+    fn constructor_worker_budget(&self)->sop_world::tile_job::physics_budget::WorkerBudget {
+        // Fresh requests below never apply a render-spacing override. Country
+        // generation retains its existing full worker/scope recipe.
+        let source_ground=self.shell_request==sop_world::building_shell::Request::Requested
+            ||self.signs_requested&&self.sources.as_ref().is_some_and(|s|s.traffic_sign_source().is_some());
+        worker_pool::source_budget(source_ground,false,false,self.facades.is_some(),self.source.inner.dynamic_country().is_some())
+    }
     pub(crate) fn restore_r1_worker(&mut self) {
         if self.map_scope.is_some() {
+            let budget=if self.worker_pool.constructor_only(){self.constructor_worker_budget()}else{self.r1_worker_budget()};
             self.worker_pool.restore_with_budget(
                 &self.cache,
                 !self.physics_jobs.is_empty() || self.upgrades.worker_running(),
-                self.r1_worker_budget(),
+                budget,
             );
         }
     }
@@ -905,7 +920,8 @@ impl Streaming {
             || physics.as_deref().is_some_and(|p| p.pending_jobs() != 0);
         let bootstrap = !cpu_needed && (load_target.is_some()
             || physics.as_deref().is_some_and(|p| p.awaiting_configuration()));
-        if self.worker_pool.set_phase(cpu_needed, bootstrap, busy) {
+        let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending());
+        if self.worker_pool.set_phase(cpu_needed, bootstrap, busy)||constructor_changed {
             self.last_demand = None;
         }
         self.restore_r1_worker();
@@ -936,7 +952,8 @@ impl Streaming {
         let cpu_needed=physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache));
         let busy=!self.physics_jobs.is_empty()||self.upgrades.worker_running()||physics.as_deref().is_some_and(|p|p.pending_jobs()!=0);
         let bootstrap=!cpu_needed&&(load_target.is_some()||physics.as_deref().is_some_and(|p|p.awaiting_configuration()));
-        if self.worker_pool.set_phase(cpu_needed,bootstrap,busy){self.last_demand=None;}
+        let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending());
+        if self.worker_pool.set_phase(cpu_needed,bootstrap,busy)||constructor_changed{self.last_demand=None;}
         self.restore_r1_worker();
         if self
             .last_demand
@@ -1166,10 +1183,15 @@ impl Streaming {
         let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu)>;2]=[None,None];
         let mut reserved=0;
         let worker_budget=self.r1_worker_budget();
+        let constructor_budget=self.constructor_worker_budget();
+        let constructor_support=self.constructor_source_bounds();
         let mut idle_worker=self.take_r1_worker();
         let worker_lent=self.r1_worker_lent();
         let optional_worker=self.worker_pool.optional_jobs()!=0;
+        let coverage=&self.coverage;
         let tickets=self.cache.requests_admitted(external,|cache,ticket| {
+            let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
+            let worker_budget=if constructor&&!physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){constructor_budget}else{worker_budget};
             if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()&&!r.cpu_required()) {return false;}
             if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)&&!self.signs_requested{
                 if cache.resident(ticket.tile).is_none_or(|r|r.cpu_rejection.is_none()){return true;}
@@ -1195,6 +1217,8 @@ impl Streaming {
         for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
         for ticket in tickets {
             let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
+            let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
+            let worker_budget=if constructor&&!capture{constructor_budget}else{worker_budget};
             let source_worker=capture||self.source.inner.needs_country_worker(ticket.tile)||self.signs_requested;
             let ground_work=physics.as_deref().map_or(Default::default(),|p|p.source_ground_work_profile());
             let roof_clutter=self.roof_clutter;let signs_requested=self.signs_requested;let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;

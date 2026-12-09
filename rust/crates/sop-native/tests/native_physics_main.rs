@@ -9,6 +9,9 @@ mod native_physics_main;
 #[allow(dead_code)]
 #[path = "../src/native_restore_readiness.rs"]
 mod native_restore_readiness;
+#[allow(dead_code)]
+#[path = "../src/streaming/worker_pool.rs"]
+mod worker_pool;
 #[test]
 fn r1_without_compiled_engine_is_explicitly_refused() {
     assert!(native_physics_main::validate_request(false).is_ok());
