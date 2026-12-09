@@ -54,6 +54,8 @@ impl NativeCrowd {
                 free: !self.held[i]
                     && p.state == crowd::State::Walk
                     && p.hurt.is_none()
+                    && !p.kept
+                    && self.tours.as_ref().is_none_or(|t|!t.has_route(a.id(),p.serial))
                     && self.mission.as_ref().and_then(|r| r.active) != Some(a.id()),
                 pace: p.pace,
             }
@@ -242,6 +244,7 @@ mod tests {
             c.waiting_hold(
                 id,
                 crowd::Hold {
+                    key: sop_core::crowd::HoldKey::ORDINARY,
                     serial: 5,
                     x: p.point[0] + 1.,
                     y: p.point[1],
@@ -257,6 +260,7 @@ mod tests {
             !c.waiting_move(
                 id,
                 crowd::Hold {
+                    key: sop_core::crowd::HoldKey::ORDINARY,
                     serial: 5,
                     x: 0.,
                     y: 0.,

@@ -20,7 +20,8 @@ mod passenger;
 mod paths;
 mod rider_preflight;
 mod waiting;
-pub use waiting::Hold;
+pub mod tours;
+pub use waiting::{Hold, HoldKey};
 pub use rider_preflight::SpawnRegionReceipt;
 pub use passenger::ParkedPerson;
 pub type Error = NetworkError;
@@ -293,6 +294,8 @@ impl<'a> Queries<'a> {
     }
 }
 pub struct Crowd {
+    hold_scope:usize,
+    hold_generation:u64,
     people: Vec<Civilian>,
     pending: Option<Person>,
     pending_spawn: Option<ejection::SpawnAt>,
@@ -353,6 +356,7 @@ impl Crowd {
             .try_reserve_exact(limits.edges)
             .map_err(|_| Error::Limit("crowd turn allocation"))?;
         let mut out = Self {
+            hold_scope:waiting::new_scope()?,hold_generation:0,
             people,
             pending: None,
             pending_spawn: None,
@@ -681,6 +685,10 @@ impl Crowd {
         ready: &mut dyn FnMut(&Civilian) -> bool,
         seen: &mut dyn FnMut(f64, f64) -> bool,
     ) -> Result<(), Error> {
+        self.update_with_tours(graph,env,dt,threats,player,figure_size,r,ready,seen,None)
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_with_tours(&mut self,graph:&WalkGraph,env:&dyn Environment,dt:f64,threats:&[Threat],player:Option<PlayerFoot>,figure_size:f64,r:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Civilian)->bool,seen:&mut dyn FnMut(f64,f64)->bool,mut tours:Option<&mut tours::Tours>)->Result<(),Error>{
         if let Some(e) = self.fault {
             return Err(e);
         }
@@ -713,6 +721,7 @@ impl Crowd {
                 continue;
             }
             let mut p = self.people[i].data.clone();
+            let mut revision=self.people[i].revision;
             p.time -= dt;
             if p.hurt.is_some() {
                 if p.state != State::Down {
@@ -765,7 +774,8 @@ impl Crowd {
                     if p.stuck < 0.3 {
                         p.station += if p.forward { 1. } else { -1. } * p.speed.min(p.cap) * dt;
                     }
-                    if p.station < 0. || p.station > p.edge.path().length() {
+                    if (p.station < 0. || p.station > p.edge.path().length())
+                        && !tours.as_deref_mut().is_some_and(|t|t.turn(self.people[i].id(),&mut p)) {
                         self.turn(graph, &q, &mut p, r)
                     }
                     if q.random(r) < dt * 0.02 {
@@ -776,11 +786,12 @@ impl Crowd {
                     if self.indoor(&q, &p.edge, false) {
                         self.place(graph, &q, &mut p, r)
                     }
-                    self.avoid(&q, &mut p, i, player);
+                    self.avoid(&q, &mut p, i, player,tours.as_deref());
                 }
                 self.follow(&q, &mut p, dt);
                 if p.stuck > 1.5 {
-                    let candidate = if seen(p.x, p.y) {
+                    let routed=tours.as_deref().is_some_and(|t|t.has_route(self.people[i].id(),p.serial));
+                    let candidate = if seen(p.x, p.y)||routed {
                         None
                     } else {
                         Some(self.spot(&q, &mut p, 0.))
@@ -790,6 +801,14 @@ impl Crowd {
                     }) {
                         let _ = (x, y);
                         self.place(graph, &q, &mut p, r)
+                    } else if routed {
+                        let before=[p.x,p.y];
+                        self.past_corner(&q,&mut p,r);
+                        if [p.x,p.y]!=before {
+                            let a=&self.people[i];
+                            p.support=tours.as_deref().and_then(|t|t.corner_floor(a.id(),revision,&p)).ok_or(Error::Invalid("Source tour corner preflight changed"))?;
+                            revision=PoseRevision(revision.0.checked_add(1).ok_or(Error::Limit("Source tour corner revision"))?);
+                        }
                     } else {
                         p.forward = !p.forward;
                         p.stuck = 0.;
@@ -883,6 +902,7 @@ impl Crowd {
                 return Err(e);
             }
             self.people[i].data = p;
+            self.people[i].revision=revision;
         }
         self.last_work = self.limits.work - q.left.get();
         Ok(())

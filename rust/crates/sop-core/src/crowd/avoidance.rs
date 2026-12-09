@@ -52,6 +52,7 @@ impl Crowd {
         p: &mut Person,
         index: usize,
         player: Option<PlayerFoot>,
+        tours:Option<&tours::Tours>,
     ) {
         let dir = if p.forward { 1. } else { -1. };
         let point = p.edge.path().at(p.station + dir * 1.5);
@@ -147,6 +148,7 @@ impl Crowd {
                         continue;
                     }
                     let o = &self.people[other_index].data;
+                    if tours.is_some_and(|t|t.same_group(self.people[index].id(),p.serial,self.people[other_index].id(),o.serial)){continue;}
                     if (o.support.height.unwrap_or(0.) - gz).abs() > 1.5 {
                         continue;
                     }
@@ -218,6 +220,7 @@ impl Crowd {
                     }
                     let pass = if toward < -0.3 { 0.8 } else { 0.62 };
                     let serial = o.serial;
+                    let grouped=tours.is_some_and(|t|t.grouped(self.people[other_index].id(),o.serial))||o.state==State::Hold;
                     self.span(side - pass, side + pass, beside, toward < -0.3);
                     if along < 0.3 {
                         continue;
@@ -226,7 +229,7 @@ impl Crowd {
                     if (side - now).abs() < 0.62 && along < block_at {
                         block_at = along;
                         block_pace = toward;
-                        blocker = Some(serial)
+                        blocker = Some((serial,grouped))
                     }
                 }
             }
@@ -303,10 +306,11 @@ impl Crowd {
             if block_at < 1. {
                 p.cap = block_pace.max(0.)
             }
-        } else if let Some(serial) = blocker.filter(|_| block_at < 1.6) {
+        } else if let Some((serial,theirs)) = blocker.filter(|_| block_at < 1.6) {
+            let mine=tours.is_some_and(|t|t.grouped(self.people[index].id(),p.serial));
             if block_pace > 0.2 {
                 p.cap = block_pace * 0.95
-            } else if p.serial > serial {
+            } else if if tours.is_some(){if mine==theirs{p.serial>serial}else{!mine&&theirs}}else{p.serial>serial} {
                 p.pause = p.pause.max(0.25);
                 p.stuck += 0.1
             } else if block_at < 0.8 {

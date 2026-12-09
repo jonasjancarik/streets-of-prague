@@ -2684,6 +2684,7 @@ impl App {
         self.tram_service.rebind(next_epoch);
         self.bus_service.rebind(next_epoch);
         self.funicular.epoch=next_epoch;self.ferries.epoch=next_epoch;self.stop_waiting.rebind(next_epoch);
+        if let Some(crowd)=&mut self.city_crowd{crowd.rebind_tours()?;}
         self.scene_epoch = next_epoch;self.street_lamps.parking_player_epoch(next_epoch,previous_lamp_point,&self.game)?;
         self.heavy_roads.rebind_presentation(next_epoch);self.medical.rebind_presentation(next_epoch)?;self.refuse.rebind_presentation(next_epoch)?;self.fire.rebind_presentation(next_epoch)?;self.city_continuation=None;self.contact_prefix=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
@@ -3789,7 +3790,7 @@ impl App {
                 native_city_continuation::Phase::Cannon=>{let prefix=self.fire.cannon_credit.context("Cannon Source continuation absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Cannon Source fixed credit");None}
                 native_city_continuation::Phase::Refuse=>{let prefix=self.refuse.credit.context("Refuse continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"Refuse Source fixed credit");self.refuse.navigation_scope}
                 native_city_continuation::Phase::Medical=>{let prefix=self.medical.credit.context("medical continuation payload absent")?;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"medical Source continuation fixed credit");None}
-                native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Contacts|native_city_continuation::Phase::Fires|native_city_continuation::Phase::Population=>{let prefix=&self.contact_prefix.as_ref().context("actual contact continuation payload absent")?.frame;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"actual contact Source fixed credit");Some(prefix.scope)}
+                native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Tours|native_city_continuation::Phase::Contacts|native_city_continuation::Phase::Fires|native_city_continuation::Phase::Population=>{let prefix=&self.contact_prefix.as_ref().context("actual contact continuation payload absent")?.frame;anyhow::ensure!(prefix.epoch==self.scene_epoch&&prefix.dt==dt,"actual contact Source fixed credit");Some(prefix.scope)}
             }.or(self.refuse.navigation_scope).or(self.police.navigation_scope))
     }
     fn light_picture_held(&self)->Result<bool>{
@@ -3840,7 +3841,8 @@ impl App {
         let fires_in_prefix=self.city_continuation.is_none_or(|c|c.phase.runs_fires());
         let contacts_resume=fires_resume||population_resume||self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::Contacts);
         let doors_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::TramDoors);
-        let tail_resume=contacts_resume||doors_resume;
+        let tours_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::Tours);
+        let tail_resume=contacts_resume||doors_resume||tours_resume;
         let contact_frame=self.contact_prefix.as_ref().map(|p|p.frame);
         anyhow::ensure!(tail_resume==contact_frame.is_some(),"actual contact prefix ownership");
         let city_resume=player_air_resume||police_air_resume||brigade_resume||medical_resume||refuse_resume||cannon_resume||tail_resume;
@@ -4277,7 +4279,7 @@ impl App {
             if !complete{#[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_fire_source_prefix"));return Ok(());}
             self.fire.credit=None;self.city_continuation=None;
         }
-        if !contacts_resume&&!cannon_resume&&!refuse_resume&&initialized&&self.options.ambulances{
+        if !contacts_resume&&!tours_resume&&!cannon_resume&&!refuse_resume&&initialized&&self.options.ambulances{
             let (Some(medical),Some(assets),Some(police),Some(crowd))=(&mut self.medical.owner,&self.medical.assets,&mut self.police.owner,&mut self.city_crowd)else{anyhow::bail!("medical precredited actual owners absent");};
             let stamp=motion.source_frame_stamp().context("medical actual Source stamp")?;
             let conditions=sop_core::vehicle::RoadConditions{wet:self.progress.weather.conditions().wet,snow:self.progress.weather.conditions().cover,street_snow:1.-self.progress.weather.conditions().cleared,driven:false};
@@ -4470,7 +4472,7 @@ impl App {
                 );
             }
         }
-        if !contacts_resume&&initialized&&receipt.updated&&let Some(trams)=&mut self.tram_service.owner{
+        if !contacts_resume&&!tours_resume&&initialized&&receipt.updated&&let Some(trams)=&mut self.tram_service.owner{
             let seen=|p:[f64;2]|(p[0]-camera.eye[0]).hypot(p[1]+camera.eye[2])<=radius;
             trams.controls=sop_core::trams::manual::Controls{movement:self.input.throttle,turn:self.input.steer,brake:self.input.handbrake,aim:self.input.aim.map(|a|(a.h,a.mag))};
             if let Some(crowd)=&mut self.city_crowd{
@@ -4495,7 +4497,7 @@ impl App {
                 let game=bodies.game_mut();[game.walker.x,game.walker.y]=[seat.part.x,seat.part.y];game.walker.h=seat.part.angle;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.part.x,seat.part.y);
             }
         }
-        if !contacts_resume{
+        if !contacts_resume&&!tours_resume{
         self.funicular.step(bodies.game_mut(),&world,self.progress.clock.t)?;
         let first_ferry_seat=self.ferries.active()&&self.ferries.standing.is_none();
         self.ferries.update(bodies.game_mut(),&world,self.progress.clock.t,self.progress.season_day,dt)?;
@@ -4504,7 +4506,7 @@ impl App {
         if let Some(bus)=&mut self.bus_service.owner{bus.remember_runs(traffic);}
         if let Some(bus)=&self.bus_service.owner{crate::native_bus_passenger::follow_seat(bus,traffic,bodies.game_mut(),&world)?;}
         }
-        if !contacts_resume&&self.options.stop_waiting && initialized && receipt.updated && let (Some(crowd),Some(prepared))=(&mut self.city_crowd,&self.metro_trip.prepared) {
+        if !contacts_resume&&!tours_resume&&self.options.stop_waiting && initialized && receipt.updated && let (Some(crowd),Some(prepared))=(&mut self.city_crowd,&self.metro_trip.prepared) {
             let field=prepared.footfall.field(stream.index(),&stream.navigation.walk)?;
             self.stop_waiting.discover(self.scene_epoch,&stream.navigation.walk,&world,[camera.eye[0],-camera.eye[2]],self.departures.prepared.as_ref(),self.tram_service.owner.as_ref(),&self.funicular)?;
             let protected=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("stop waiting rider obligations")?;
@@ -4515,6 +4517,18 @@ impl App {
             let result=self.stop_waiting.update(dt,self.progress.clock.t,&world,&stream.navigation.walk,crowd,traffic,self.tram_service.owner.as_mut(),&self.funicular,driven,field,wardrobe,protected,&mut random,&mut offscreen,&mut |p|self.crowd_visuals.as_ref().is_some_and(|v|v.ready_person(p))||cycle_ready);
             if let Err(e)=&result{self.stop_waiting.error=Some(format!("{e:#}"));}result?;
             if let Some(id)=self.stop_waiting.take_closed_bus(){let v=motion.vehicle_mut(id).or_else(||traffic.vehicle_mut(id)).context("actual closed passenger-door bus owner disappeared")?;v.car.passenger_doors(false);}
+        }
+        if !contacts_resume&&initialized&&receipt.updated&&let Some(crowd)=&mut self.city_crowd {
+            let scope=contact_frame.map(|f|f.scope).or(self.police.navigation_scope).or(self.refuse.navigation_scope).unwrap_or((u64::from(self.scene_epoch),traffic.step_sequence()));
+            if !crowd.update_tours(&stream.navigation.walk,stream,&world,scope,dt,at,self.progress.clock.t,self.progress.weather.conditions().rain,&mut random,&mut offscreen,|seed|sop_world::models::umbrellas::bright_serial(seed).map_err(|_|sop_core::network::NetworkError::Invalid("Source Tours bright umbrella")))?{
+                self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population,source_frame:source_frame.take()});
+                self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Tours});
+                #[cfg(feature="rapier-physics")]
+                self.physics.r2_consumer_wait(Some(crowd.tours_wait_reason()));
+                self.streaming.as_mut().context("actual guided tour held navigation")?.navigation.hold_city(scope)?;
+                return Ok(());
+            }
+            if tours_resume{self.city_continuation=None;}
         }
         if !contacts_resume&&let Some(crowd) = &mut self.city_crowd {
             crowd.update_owned_before_contacts(
@@ -8944,7 +8958,7 @@ impl App {
             &mut|p|{let crowd=self.city_crowd.as_ref().context("same M013 Crowd umbrella owner")?;
                 anyhow::ensure!(crowd.contact_revision(p.id)==Some(p.revision),"M013 umbrella full ID/revision");
                 let (person,_)=crowd.contact_person(p.id).context("M013 actual umbrella person")?;
-                sop_world::models::umbrellas::eligible(person.state,person.serial,rain,life_size,||weather.umbrella_sheltered(p.transform.origin[0],p.transform.origin[1],p.transform.origin[2]+1.8))},
+                sop_world::models::umbrellas::eligible_with_override(person.state,person.serial,crowd.tour_umbrella_serial(p.id),rain,life_size,||weather.umbrella_sheltered(p.transform.origin[0],p.transform.origin[1],p.transform.origin[2]+1.8))},
             &mut roles,
         )?;
         if let Some(selected)=view.natural_inspector_selected()&&let Some(i)=self.crowd_visuals.as_mut().and_then(|v|v.inspector.as_mut()){i.source_claim(selected);}
@@ -11051,7 +11065,7 @@ impl ApplicationHandler<Event> for App {
                         self.fail(event_loop,format!("city metadata interest: {error:#}"));return;
                     }};
                     let interests=if let Some(metadata)=&mut self.police.metadata{match metadata.join_city(&extra[..len]){Ok(tiles)=>tiles,Err(error)=>{self.fail(event_loop,format!("Police city metadata: {error:?}"));return;}}}else{&extra[..len]};
-                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Population)){stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),interests,&self.runtime,&self.proxy);}
+                    if self.city_continuation.is_none_or(|c|!matches!(c.phase,native_city_continuation::Phase::Contacts|native_city_continuation::Phase::TramDoors|native_city_continuation::Phase::Tours|native_city_continuation::Phase::Population)){stream.update_navigation_with_interests(u64::from(self.scene_epoch),from,target,self.missions.as_ref().and_then(|m|m.target()),interests,&self.runtime,&self.proxy);}
                 }
                 let photo_interest=match self.photo.streaming(self.scene_epoch) {
                     Ok(interest)=>interest,

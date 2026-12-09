@@ -38,6 +38,8 @@ mod source_birth;
 pub(crate) use source_birth::{SourceBirth,SourceBirthKey,SourceBirthKind};
 #[path="native_crowd/population.rs"]
 mod population;
+#[path="native_crowd/tours.rs"]
+mod tours;
 #[path="native_crowd/shared_admission.rs"]
 mod shared_admission;
 #[path="native_crowd/medical.rs"]
@@ -229,6 +231,10 @@ pub struct NativeCrowd {
     callback_capacity: usize,
     source_population: Option<population::State>,
     source_coverage:Option<std::sync::Weak<sop_world::streaming::Coverage>>,
+    tours:Option<Box<crowd::tours::Tours>>,
+    tours_snapshot:Option<Box<tours::Snapshot>>,
+    tours_map:Option<std::sync::Weak<sop_world::MapIndex>>,
+    tours_needed:Option<[[f64;2];2]>,
     source_birth_marker:std::sync::Arc<std::sync::atomic::AtomicU64>,
     source_birth_serial:u64,
     shared_people:[Option<(CityActorId,shared_admission::Role)>;MAX_CIVILIANS],
@@ -325,7 +331,7 @@ impl NativeCrowd {
             revision: None,
             limit,
             source_birth_marker:std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),source_birth_serial:0,
-            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),source_coverage:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
+            capacity,base_capacity:callback_capacity.min(8),callback_capacity,source_population:settings.map(population::State::new),source_coverage:None,tours:None,tours_snapshot:None,tours_map:None,tours_needed:None,tram_driver_reserved:false,tram_reserved:0,tram_wave:None,
             ambient_actors: Vec::with_capacity(limit),
             poses: Vec::with_capacity(capacity),
             next: Vec::with_capacity(capacity),
@@ -508,6 +514,8 @@ impl NativeCrowd {
     }
     pub fn retained_bytes(&self) -> usize {
         self.core.retained_bytes()
+            + self.tours.as_deref().map_or(0,crowd::tours::Tours::retained_bytes)
+            + self.tours_snapshot.as_deref().map_or(0,tours::Snapshot::retained_bytes)
             +std::mem::size_of_val(&self.shared_people)+std::mem::size_of_val(&self.shared_admission)
             + std::mem::size_of_val(&self.ambient_pending)
             + usize::from(self.ambient_pending.is_some()) * (std::mem::size_of::<crowd::ParkedPerson>() + 64)
@@ -859,7 +867,7 @@ impl NativeCrowd {
             self.held_ids.extend(self.core.people().iter().zip(&self.held).filter(|(_,held)|**held).map(|(p,_)|p.id()));
             self.held_ids.sort_unstable_by_key(|id| id.encoded());
             let held_ids = &self.held_ids;
-            self.core.update(
+            self.core.update_with_tours(
                 graph,
                 &env,
                 dt,
@@ -869,6 +877,7 @@ impl NativeCrowd {
                 random,
                 &mut |p| held_ids.binary_search_by_key(&p.id().encoded(), |id| id.encoded()).is_err(),
                 seen,
+                self.tours.as_deref_mut(),
             )?;
             if !defer_pose {
                 self.refresh(ground)?;
@@ -1024,7 +1033,7 @@ impl NativeCrowd {
         serde_json::json!({"profile":if self.source_population_enabled(){"source_logical_crowd_local_query_physics"}else{"native_known_ordinary_crowd"},"source":self.source_population_status(),"limit":self.limit,"capacity":self.capacity,"ordinary_capacity":self.base_capacity,"source_birth_reserved":self.source_birth_kind().is_some(),"tram_reserved":self.tram_reserved,"tram_extra_live":self.tram_extra_live(),"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
             "shared_admission":self.shared_admission,"pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
-            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"missing":["source_base_grid","complete_fences","tours_passengers","injury_responders","tour_guide_umbrellas"]})
+            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"tours":self.tours_status(),"missing":["source_base_grid","complete_fences","injury_responders"]})
     }
 }
 fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {

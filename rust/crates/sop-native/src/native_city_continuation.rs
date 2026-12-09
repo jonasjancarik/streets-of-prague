@@ -19,6 +19,7 @@ pub(crate) enum Phase {
     Refuse,
     Cannon,
     TramDoors,
+    Tours,
     Contacts,
     Fires,
     Population,

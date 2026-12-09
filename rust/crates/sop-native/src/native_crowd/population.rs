@@ -47,6 +47,7 @@ impl NativeCrowd {
     pub(crate) fn preflight_source_factor(&self,factor:f64)->Result<Settings,NetworkError>{
         let s=self.source_population.as_ref().ok_or(NetworkError::Invalid("Source Crowd owner absent"))?;
         if self.fault.is_some() || !self.source_constructors_complete() || !s.initialized || s.pass.is_some() || s.choice.is_some() || s.action.is_some() || s.needed.is_some()
+            || self.tours.as_deref().is_some_and(crowd::tours::Tours::pending)
             || self.source_birth_kind().is_some() || self.pending_mission.is_some() || self.ambient_pending.is_some() || self.waiting_spawn.is_some() || self.tram_spawn.is_some() || self.tram_wave.is_some(){return Err(NetworkError::Invalid("Source Crowd density phase held"));}
         s.settings.with_factor(factor).map_err(|_|NetworkError::Invalid("Source Crowd density factor"))
     }
@@ -63,7 +64,7 @@ impl NativeCrowd {
         self.source_population.as_ref().is_none_or(|s| s.initialized && s.pass.is_none() && s.choice.is_none() && s.action.is_none())
     }
     pub(crate) fn source_support_region(&self) -> Option<[[f64; 2]; 2]> {
-        self.source_population.as_ref().and_then(|s| s.needed)
+        self.source_population.as_ref().and_then(|s| s.needed).or(self.tours_needed)
     }
     pub(crate) fn make_source_pass(&mut self, graph: &WalkGraph,
         sampler: crowd::population::Sampler, want: usize, only_far: bool, centre: [f64; 2]) -> Result<(), NetworkError> {

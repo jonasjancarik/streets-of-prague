@@ -1,13 +1,27 @@
 //! Source Crowd.toHold; queues provide intent, this existing Crowd owns movement.
 use super::*;
+use std::sync::atomic::{AtomicUsize,Ordering};
+static NEXT_SCOPE:AtomicUsize=AtomicUsize::new(1);
+#[allow(deprecated,reason="Pinned portable checked atomic allocation; no wrapping scope reuse")]
+pub(super) fn new_scope()->Result<usize,Error>{
+    NEXT_SCOPE.fetch_update(Ordering::Relaxed,Ordering::Relaxed,|n|n.checked_add(1))
+        .map_err(|_|Error::Limit("Crowd hold owner scopes"))
+}
+/// Copyable identity, never an address or actor ordinal. Only the owning Crowd
+/// issues nonordinary keys; a new coordinator cannot recycle its old key.
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,serde::Serialize)]
+pub struct HoldKey {scope:usize,generation:u64}
+impl HoldKey {pub const ORDINARY:Self=Self{scope:0,generation:0};}
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Hold {
+    pub key:HoldKey,
     pub serial: u64,
     pub x: f64,
     pub y: f64,
     pub heading: f64,
 }
 impl Hold {
+    pub const fn ordinary(serial:u64,x:f64,y:f64,heading:f64)->Self{Self{key:HoldKey::ORDINARY,serial,x,y,heading}}
     fn valid(self) -> bool {
         self.serial > 0
             && [self.x, self.y, self.heading]
@@ -16,13 +30,18 @@ impl Hold {
     }
 }
 impl Crowd {
+    pub fn next_hold_key(&mut self)->Result<HoldKey,Error>{
+        let next=self.hold_generation.checked_add(1).ok_or(Error::Limit("Crowd hold key generation"))?;
+        self.hold_generation=next;Ok(HoldKey{scope:self.hold_scope,generation:next})
+    }
+    fn owns_hold_key(&self,key:HoldKey)->bool{key==HoldKey::ORDINARY||(key.scope==self.hold_scope&&key.generation>0&&key.generation<=self.hold_generation)}
     pub fn hold_person(
         &mut self,
         id: CityActorId,
         hold: Hold,
         hidden: bool,
     ) -> Result<bool, Error> {
-        if !hold.valid() {
+        if !hold.valid() || !self.owns_hold_key(hold.key) {
             return Err(Error::Invalid("crowd hold target"));
         }
         let Some(p) = self
@@ -33,7 +52,7 @@ impl Crowd {
         else {
             return Ok(false);
         };
-        if p.state != State::Walk || p.hurt.is_some() {
+        if p.state != State::Walk || p.hurt.is_some() || p.kept&&hold.key==HoldKey::ORDINARY {
             return Ok(false);
         }
         p.state = State::Hold;
@@ -51,7 +70,7 @@ impl Crowd {
         Ok(true)
     }
     pub fn move_hold(&mut self, id: CityActorId, hold: Hold) -> Result<bool, Error> {
-        if !hold.valid() {
+        if !hold.valid() || !self.owns_hold_key(hold.key) {
             return Err(Error::Invalid("crowd hold update"));
         }
         let Some(p) = self
@@ -62,7 +81,7 @@ impl Crowd {
         else {
             return Ok(false);
         };
-        if p.state != State::Hold || p.hold.is_none_or(|h| h.serial != hold.serial) {
+        if p.state != State::Hold || p.hold.is_none_or(|h| h.serial != hold.serial||h.key!=hold.key) {
             return Ok(false);
         }
         p.hold = Some(hold);
@@ -77,10 +96,15 @@ impl Crowd {
         hidden: bool,
         random: &mut dyn FnMut() -> f64,
     ) -> Result<bool, Error> {
+        self.release_hold_key(graph,env,id,HoldKey::ORDINARY,serial,hidden,random)
+    }
+    #[allow(clippy::too_many_arguments,reason="same Source release with explicit opaque Hold owner")]
+    pub fn release_hold_key(&mut self,graph:&WalkGraph,env:&dyn Environment,id:CityActorId,key:HoldKey,serial:u64,hidden:bool,random:&mut dyn FnMut()->f64)->Result<bool,Error>{
+        if !self.owns_hold_key(key){return Err(Error::Invalid("foreign Crowd hold key"));}
         let Some(i) = self.people.iter().position(|p| {
             p.id() == id
                 && p.data.state == State::Hold
-                && p.data.hold.is_some_and(|h| h.serial == serial)
+                && p.data.hold.is_some_and(|h| h.serial == serial&&h.key==key)
         }) else {
             return Ok(false);
         };
@@ -235,6 +259,7 @@ mod tests {
         let id = c.admit(&ids, &mut |_| true).unwrap().unwrap();
         let before = c.people()[0].person().clone();
         let hold = Hold {
+            key:HoldKey::ORDINARY,
             serial: 1,
             x: before.x + 2.,
             y: before.y,

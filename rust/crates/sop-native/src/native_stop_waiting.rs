@@ -722,6 +722,7 @@ impl State {
             if let Some(p) = p {
                 self.serial += 1;
                 let hold = Hold {
+                    key: sop_core::crowd::HoldKey::ORDINARY,
                     serial: self.serial,
                     x: spot.point[0],
                     y: spot.point[1],
@@ -870,7 +871,7 @@ impl State {
                 let valid = crowd.waiting_people().any(|p| {
                     p.id == x.id
                         && p.state == crowd::State::Hold
-                        && p.hold.is_some_and(|h| h.serial == x.serial)
+                        && p.hold.is_some_and(|h| h.serial == x.serial&&h.key==sop_core::crowd::HoldKey::ORDINARY)
                 });
                 if !valid {
                     q.spots[x.spot].taken = false;
@@ -926,6 +927,7 @@ impl State {
                         crowd.waiting_move(
                             x.id,
                             Hold {
+                                key: sop_core::crowd::HoldKey::ORDINARY,
                                 serial: x.serial,
                                 x: s.point[0],
                                 y: s.point[1],
@@ -1069,6 +1071,7 @@ impl State {
                     crowd.waiting_move(
                         x.id,
                         Hold {
+                            key: sop_core::crowd::HoldKey::ORDINARY,
                             serial: x.serial,
                             x: d.point[0],
                             y: d.point[1],

@@ -27,7 +27,7 @@ impl NativeCrowd {
                 a.id(),
                 [p.x, p.y],
                 p.state,
-                !self.held[i] && self.mission.as_ref().and_then(|r| r.active) != Some(a.id()),
+                !self.held[i] && !p.kept && self.mission.as_ref().and_then(|r| r.active) != Some(a.id()),
             )
         })
     }

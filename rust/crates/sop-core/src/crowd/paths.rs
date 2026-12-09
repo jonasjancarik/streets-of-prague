@@ -316,25 +316,28 @@ impl Crowd {
     pub(super) fn lane(&mut self, q: &Queries<'_>, p: &mut Person, s: f64) -> f64 {
         let e = p.edge.clone();
         self.room.sign = p.side;
-        if !self.sides(q, &e, false)
-            || self
-                .sides
-                .get(&e.serial().0)
-                .is_some_and(|m| e.side() != 0. && m.inside >= 1.)
+        let measured=self.sides(q,&e,false);
+        Self::lane_using(&mut self.room,p,s,if measured{self.sides.get(&e.serial().0)}else{None})
+    }
+    /// Same Source room/lane arithmetic. A preflight may evaluate a leased
+    /// measurement without changing the real lazy cache or six-entry budget.
+    pub(super) fn lane_using(out:&mut Room,p:&mut Person,s:f64,measured:Option<&Sides>)->f64{
+        let e=p.edge.clone();out.sign=p.side;
+        if measured.is_none_or(|m|e.side()!=0.&&m.inside>=1.)
         {
-            self.room.pave = false;
-            self.room.hi = if e.side() != 0. {
+            out.pave = false;
+            out.hi = if e.side() != 0. {
                 e.side()
             } else {
                 (e.raw().width / 2. - 0.4).max(0.)
             };
-            self.room.lo = if e.side() != 0. {
-                (self.room.hi - 0.6).max(0.)
+            out.lo = if e.side() != 0. {
+                (out.hi - 0.6).max(0.)
             } else {
                 0.
             };
         } else {
-            let m = &self.sides[&e.serial().0];
+            let m = measured.unwrap();
             let n = m.wall.len() / 2;
             let u = clamp(
                 s / if e.path().length() == 0. {
@@ -348,26 +351,29 @@ impl Crowd {
             let i = (u.floor() as usize).min(n - 2);
             let f = u - i as f64;
             let k = if p.side > 0. { 0 } else { 1 };
-            room(&mut self.room, &e, m, i, f, k);
-            if e.side() != 0. && !self.room.pave {
-                let lo = self.room.lo;
-                let hi = self.room.hi;
-                room(&mut self.room, &e, m, i, f, 1 - k);
-                if self.room.pave {
+            room(out, &e, m, i, f, k);
+            if e.side() != 0. && !out.pave {
+                let lo = out.lo;
+                let hi = out.hi;
+                room(out, &e, m, i, f, 1 - k);
+                if out.pave {
                     p.side = -p.side;
-                    self.room.sign = p.side
+                    out.sign = p.side
                 } else {
-                    self.room.lo = lo;
-                    self.room.hi = hi
+                    out.lo = lo;
+                    out.hi = hi
                 }
             }
         }
-        self.room.sign * (self.room.lo + p.lane * (self.room.hi - self.room.lo))
+        out.sign * (out.lo + p.lane * (out.hi - out.lo))
     }
     pub(super) fn spot(&mut self, q: &Queries<'_>, p: &mut Person, ahead: f64) -> (f64, f64, f64) {
+        Self::spot_using(q,p,ahead,|p,s|self.lane(q,p,s))
+    }
+    pub(super) fn spot_using(q:&Queries<'_>,p:&mut Person,ahead:f64,mut lane_at:impl FnMut(&mut Person,f64)->f64)->(f64,f64,f64){
         let station = p.station + if p.forward { ahead } else { -ahead };
         let point = p.edge.path().at(station);
-        let mut lane = self.lane(q, p, station);
+        let mut lane = lane_at(p,station);
         let mut dodge = p.dodge;
         let nx = point.ang.sin();
         let ny = -point.ang.cos();
@@ -501,6 +507,11 @@ impl Crowd {
             point = self.spot(q, p, 0.)
         }
         (p.x, p.y, p.heading) = point;
+    }
+    pub(super) fn past_corner(&mut self,q:&Queries<'_>,p:&mut Person,r:&mut dyn FnMut()->f64){
+        p.stuck=0.;p.dodge=0.;p.dodge_to=0.;let station=p.station;
+        for ahead in [1.,1.6,2.2]{p.station=clamp(station+if p.forward{ahead}else{-ahead},0.,p.edge.path().length());let point=self.spot(q,p,0.);if !q.blocked(point.0,point.1,0.){p.x=point.0;p.y=point.1;return;}}
+        p.station=station;p.pause=1.+q.random(r)*1.5;
     }
     pub(super) fn follow(&mut self, q: &Queries<'_>, p: &mut Person, dt: f64) {
         p.dodge += clamp(p.dodge_to - p.dodge, -1.5 * dt, 1.5 * dt);
