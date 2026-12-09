@@ -152,6 +152,26 @@ pub struct Key {
     pub generation: u64,
     pub digest: [u8; 32],
 }
+/// Authenticated `buildStreetWall` None: the complete actual producer found no
+/// modeled opening. The original shell stays drawn; this is not a replacement.
+/// Private fields prevent an arbitrary error/string from forging this outcome.
+#[derive(Debug)]
+pub struct SourceNone {
+    source: Weak<Source>,
+    key: Key,
+    pub work: usize,
+}
+impl SourceNone {
+    pub fn matches(&self, source: &Weak<Source>, key: &Key) -> bool {
+        self.source.strong_count() > 0 && self.source.ptr_eq(source) && self.key == *key
+    }
+}
+impl std::fmt::Display for SourceNone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Source modeled wall absent")
+    }
+}
+impl std::error::Error for SourceNone {}
 pub fn pick(seed: f64, column: f64, salt: f64) -> f64 {
     let n = (seed * 97. + column * 53. + salt * 181.) % 997.;
     ((n * (n + 71.) + 241.) % 997.) / 997.

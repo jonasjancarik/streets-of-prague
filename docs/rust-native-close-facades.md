@@ -586,3 +586,12 @@ work/overflow refusal checks. Root must execute those cases and the SAME real
 0_36 frontage tool; full context/device appearance and full-Praha completion are
 not claimed from parser/source checks. Existing Ujezd25/Praha2_17/0_0 accepted
 results remain historical evidence. No new corpus, cap or framework is added.
+
+
+## R238 actual Source-empty close outcomes
+
+The full Native52_61 seed reached walls3428 and4182 during the authored western walk and reported Source modeled wall absent. The actual producer does not fetch an external wall model here: buildStreetWall returns null when no modeled opening survives its original clipped triangles. A new exact retained-input evaluation confirms Source None for both current walls. The old4182 inventory could not establish this: its packed style0.981935501 differs from the current full constructor's1.0. That failed comparison is preserved; current inputs were evaluated independently without changing their style or geometry.
+
+The unchanged geometry gate now carries a private typed SourceNone proof bound to the exact Source owner and full job key. Native distinguishes that outcome from a genuine error, keeps the original shell/parents drawn and records row.source_none. It creates no close replacement, mask, contact shade, stair, board or label. The original source traversal, work/byte limits, cancellation and ownership checks remain; the escaping proof overlap is charged before it can return. Matching error text does not certify Source None. Current genuine row errors remain available through State::first_error(cache) and close_facades.error; the integration owner must latch them before a row can retire. Stale/cancelled completion discards retain their existing policy.
+
+The existing tile_facades CPU test covers one full Native52_61 seed, those two exact source inputs, and positive control4334. SourceNone work is164/110; control4334 retains its actual2,807,232work,25,696,139B peak and4,943,268B complete output. It also checks stale keys, cancelled and unfunded preparations, exact coarse owner retention, proof lifetime and forged same-message errors. This is a preparation/application-wiring scope; the Native device walk remains required. Native interest quotas and their existing row-retention policy are unchanged.

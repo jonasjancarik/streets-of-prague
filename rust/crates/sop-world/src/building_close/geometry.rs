@@ -738,10 +738,13 @@ pub(crate) fn prepare_limited(
         }
         kit::foot(&mut out, w, src, bay, bays, ground, style, &module_at)?;
     }
-    ensure!(
-        modeled && !out.fields[0].is_empty(),
-        "Source modeled wall absent"
-    );
+    if !modeled || out.fields[0].is_empty() {
+        ensure!(!cancelled(), "close Source None cancelled");
+        // The small escaping proof and error handle overlap the original arenas.
+        let proof_bytes=size_of::<SourceNone>()+size_of::<anyhow::Error>();
+        ensure!(out.meter.output_bytes*2+out.meter.scratch+proof_bytes<=limit,"close actual Source None phase");
+        return Err(SourceNone{source:Arc::downgrade(&source),key,work:out.meter.work}.into());
+    }
     for (field, words) in [
         (8, auxiliaries.plates),
         (9, auxiliaries.plaques),

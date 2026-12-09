@@ -5,6 +5,9 @@ use sop_world::{
     tile_job::{PreparedTile, TileBytes},
 };
 use std::{cell::Cell, collections::BTreeMap, io::Write, sync::Arc};
+#[cfg(not(target_arch="wasm32"))]
+#[path="../../sop-native/src/native_close_facades/outcome.rs"]
+mod native_close_outcome;
 
 #[derive(Default)]
 struct Memory {
@@ -409,3 +412,237 @@ fn actual_source_route_cache_prepares_real_fetched_tiles() -> Result<()> {
     Ok(())
 }
 use anyhow::Context;
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "R238 actual Native seed and exact retained wall comparison; CPU only"]
+fn actual_native_r238_source_none_keeps_coarse_wall_and_real_failures() -> Result<()> {
+    use anyhow::Context as _;
+    use sop_world::{
+        building_close::{Key, PREPARATION_BYTES, SourceNone, WORK, prepare_complete_bounded},
+        streaming::{Ticket, TileId},
+        tile_job::TileBytes,
+    };
+    use std::{
+        future::Future,
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+        async fn read_optional(&self, p: &str) -> Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+    }
+    fn ready<F: Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            _ => panic!("immediate actual source"),
+        }
+    }
+    fn same(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+        match (a, b) {
+            (serde_json::Value::Number(a), serde_json::Value::Number(b)) => {
+                a.as_f64().map(f64::to_bits) == b.as_f64().map(f64::to_bits)
+            }
+            (serde_json::Value::Array(a), serde_json::Value::Array(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+            }
+            (serde_json::Value::Object(a), serde_json::Value::Object(b)) => {
+                a.len() == b.len() && a.iter().all(|(k, a)| b.get(k).is_some_and(|b| same(a, b)))
+            }
+            _ => a == b,
+        }
+    }
+    let data = Files(
+        std::env::var_os("SOP_ACTUAL_PRAHA")
+            .context("actual Prague path")?
+            .into(),
+    );
+    let reference: serde_json::Value = serde_json::from_slice(&std::fs::read(
+        std::env::var_os("SOP_CLOSE_REFERENCE")
+            .context("preserved actual Source classification inputs")?,
+    )?)?;
+    let index = Arc::new(MapIndex::decode(&ready(data.read("index.json"))?)?);
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&data))?);
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::decode(
+        index.clone(),
+        &ready(data.read("street-furniture.json"))?,
+        &ready(data.read("lamps.bin.gz"))?,
+    )?);
+    let id = TileId(52, 61);
+    let mut bytes = ready(TileBytes::fetch(&data, &index, id))?
+        .with_source_ground()
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_roof_clutter(true)
+        .with_standing_request(sop_world::standing_trees::Request::Requested)
+        .with_land_use_request(sop_world::land_use::Request::Requested)
+        .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+        .with_static_tram_request(sop_world::static_tram::Request::Requested)
+        .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+    ready(bytes.fetch_traffic_signs(&data, &index, &sources, Default::default(), &|| false))?;
+    ready(bytes.fetch_shell(&data, &index, sop_world::building_shell::Request::Requested));
+    ready(bytes.fetch_ground_relief(&data, &index));
+    let p = bytes.build_r1(index.clone(), Some(sources), Some(catalogue), || false)?;
+    assert!(
+        p.world.source_ground && p.world.render_spacing.is_none() && p.world.render_roof_clutter
+    );
+    let source = p
+        .shell
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .as_ref()
+        .context("actual shell")?
+        .close
+        .as_ref()
+        .map_err(|e| anyhow::anyhow!("{e}"))?
+        .clone();
+    let world = Arc::downgrade(&p.world);
+    let chunks = Arc::downgrade(&p.chunks);
+    let pin = p.ground_world_pin_bytes();
+    let mut proofs = Vec::new();
+    for wall in [3428, 4182] {
+        let w = source
+            .walls
+            .iter()
+            .find(|w| w.id == wall)
+            .context("exact reported wall")?;
+        let row = serde_json::json!({"tile":"52_61","wall":wall,"parents":w.parents,"bounds":w.bounds,"normal":w.normal,
+            "position":w.input.iter().flat_map(|v|v.vertex.position).collect::<Vec<_>>(),
+            "color":w.input.iter().flat_map(|v|v.vertex.color).collect::<Vec<_>>(),
+            "facade":w.input.iter().flat_map(|v|v.facade).collect::<Vec<_>>(),
+            "sky":w.input.iter().map(|v|v.sky).collect::<Vec<_>>(),"shops":w.shops.iter().flatten().copied().collect::<Vec<_>>(),"plaques":w.plaques});
+        println!("R238_WALL_INPUT {row}");
+        let classified = reference
+            .as_array()
+            .context("Source comparison rows")?
+            .iter()
+            .find(|r| r["wall"] == wall)
+            .context("classified exact current wall")?;
+        assert_eq!(classified["source"], "None");
+        assert_eq!(classified["sourceVertices"], 0);
+        assert!(
+            same(&row, &classified["input"]),
+            "current complete Source input differs from actual TS producer evaluation"
+        );
+        let key = Key {
+            ticket: Ticket {
+                tile: id,
+                generation: 1,
+            },
+            wall,
+            generation: 1,
+            digest: source.digest,
+        };
+        let error = match ready(prepare_complete_bounded(
+            source.clone(),
+            key.clone(),
+            &p.world,
+            &data,
+            &|| false,
+            pin,
+        )) {
+            Ok(_) => panic!("Source None invented a replacement"),
+            Err(e) => e,
+        };
+        let native_close_outcome::Outcome::SourceNone(none) =
+            native_close_outcome::classify(Err(error))?
+        else {
+            panic!("Source None invented modeled outcome")
+        };
+        assert!(none.matches(&Arc::downgrade(&source), &key));
+        assert!(none.work > 0 && none.work <= WORK);
+        let mut stale = key.clone();
+        stale.ticket.generation += 1;
+        assert!(!none.matches(&Arc::downgrade(&source), &stale));
+        let cancel = match ready(prepare_complete_bounded(
+            source.clone(),
+            key.clone(),
+            &p.world,
+            &data,
+            &|| true,
+            pin,
+        )) {
+            Ok(_) => panic!("cancelled replacement"),
+            Err(e) => e,
+        };
+        assert!(cancel.downcast_ref::<SourceNone>().is_none());
+        let low = match ready(prepare_complete_bounded(
+            source.clone(),
+            key.clone(),
+            &p.world,
+            &data,
+            &|| false,
+            PREPARATION_BYTES,
+        )) {
+            Ok(_) => panic!("unfunded replacement"),
+            Err(e) => e,
+        };
+        assert!(low.downcast_ref::<SourceNone>().is_none());
+        println!(
+            "R238_SOURCE_NONE wall={wall} work={} original_links={} original_parents={:?} coarse_retained=true input_pin={pin}",
+            none.work,
+            w.links.len(),
+            w.parents
+        );
+        proofs.push((none, key));
+    }
+    let positive = Key {
+        ticket: Ticket {
+            tile: id,
+            generation: 1,
+        },
+        wall: 4334,
+        generation: 1,
+        digest: source.digest,
+    };
+    let modeled = ready(prepare_complete_bounded(
+        source.clone(),
+        positive,
+        &p.world,
+        &data,
+        &|| false,
+        pin,
+    ))?;
+    assert!(
+        !modeled.chunks.is_empty()
+            && modeled.work <= WORK
+            && modeled.peak_bytes <= PREPARATION_BYTES
+    );
+    assert!(
+        world.ptr_eq(&Arc::downgrade(&p.world))
+            && chunks.ptr_eq(&Arc::downgrade(&p.chunks))
+            && p.close.is_empty()
+    );
+    println!(
+        "R238_POSITIVE wall=4334 work={} peak={} retained={} chunks={}",
+        modeled.work,
+        modeled.peak_bytes,
+        modeled.retained_bytes,
+        modeled.chunks.len()
+    );
+    let native_close_outcome::Outcome::Modeled(modeled) =
+        native_close_outcome::classify(Ok(modeled))?
+    else {
+        panic!("modeled wall classified empty")
+    };
+    assert_eq!(modeled.work, 2_807_232);
+    drop(modeled);
+    let weak = Arc::downgrade(&source);
+    drop(p);
+    drop(source);
+    assert!(weak.upgrade().is_none() && world.upgrade().is_none() && chunks.upgrade().is_none());
+    assert!(
+        proofs.iter().all(|(proof, key)| !proof.matches(&weak, key)),
+        "Source None proof cannot keep an owner alive"
+    );
+    Ok(())
+}
