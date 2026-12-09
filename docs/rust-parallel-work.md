@@ -1,5 +1,20 @@
 # Rust parallel implementation
 
+## R240 complete returns integrated; Main owns combined candidate — 9 December
+
+Typed M013 helper2eeb1a4c5, complete Foot guard515d1b1e6 and Source-empty lifetime/
+stationary selection0cd5c42e4 are integrated. Root observer CPU contracts pass;
+all real inner attempts/completions, original guards and exact census stay visible.
+Native component strict, actual Scene/Source/owner tests and cheap needed shared
+Wasm declarations pass at their recorded scopes. No runtime speedup/FPS claim.
+
+All three owners returned clean/quiescent, with no compiler/game/GPU. Main owns
+contracts, integration, serialized combined strict/optimized build and device
+comparison. Do not start new writers on these contracts during candidate/source
+guard. Reuse component evidence; no blanket lifecycle replay. Native first and all
+later browser/platform gates remain. Separate Navigation bad_walk unit expectation
+failure (696B prepaid CityHold versus0) is preserved and not waived by this return.
+
 ## Current owners after healthy R239 pair — 9 December
 
 Both same-binary short full-world runs pass418ticks and final producer checks.
@@ -9,17 +24,18 @@ car-shade sequence drift, so comparison correctly refuses a ratio. Brief neutral
 1.747s outer validation; actual Rapier0.042s. No real-time/FPS/full-port claim.
 
 - Main owns contracts, integration and serialized device queue; no game/build now.
-- Tram recovery resumes design only in existing rust-static-tram-r234 tree,
+- Tram recovery implements in existing rust-static-tram-r234 tree,
   codex/rust-native-step-dto-r238, physics target. Audit every-inner-tick Foot
   baseline, ownership/resource/failure observation before existing batch adoption.
-- Refresh review resumes bounded read-only causal R1 churn/duplicate-work audit
+- Refresh review finished bounded causal R1 churn/duplicate-work audit
   in rust-browser-scheduled-bus, codex/rust-native-cold-tram-snapshot-r238,
-  gameplay target. Genuine generations/bytes stay hashed; no retry-selection.
-- Water recovery resumes design only for Source-lifetime empty inventory and
+  gameplay target. No leak fix justified; genuine generations/bytes stay hashed.
+  Now implements disjoint typed M013/role checker for tram's complete guard.
+- Water recovery implements Source-lifetime empty inventory and
   near-selection parity in rust-water-credit, codex/rust-native-modeled-wall-r238,
   presentation target. Preserve caps, coarse shells, source proofs and failures.
 
-No worker owns a compiler/game/GPU. Earlier owner records are historical. Reuse
+Workers own focused checks only; Main owns game/GPU. Earlier records are historical. Reuse
 focused accepted evidence; native completion leads all deferred browser scope.
 
 ## Current native integration, shared R239 — 9 December

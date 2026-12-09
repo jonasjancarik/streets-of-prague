@@ -1,5 +1,45 @@
 # Rust engine port: remaining-stage ledger
 
+## Guarded Native batching and Source-empty lifetime integrated — 9 December
+
+R240 combines typed owner helper1d5f29c3d→2eeb1a4c5, complete per-real-tick Foot
+guardafd551b56→515d1b1e6 and Source-empty lifetime9c2eaa96e→0cd5c42e4. Root's
+close.first_error witness hook survives the merge. Root observer retains one
+immutable actual initial epoch/money/health/contact/body baseline for every short
+workload Step. It requires exact Native attempt/return/refresh/Status counts and
+first-failure proof on single and multistep commands, including readiness holds;
+all original JS guards and five exact census hashes remain mandatory. Count>1
+replies stay full; no actor, fixed tick, Source phase, callback or check is cut.
+
+Typed checks borrow actual Scene/Cache credits, authenticated six-prop owners,
+service/producer/navigation faults and M013 full-ID/donor/revision/credit state.
+Published ownership checks follow presentation refresh and the existing held
+Source exception. Same Cache funds bounded guard working storage. Actual guard
+timing is recorded; its inner checks overlap measured work time. Legacy commands
+omit the optional contract. Scoped Native strict24.34s, six guard/nine production
+projection/actual Scene/three parser/Navigation roster tests and seven independent
+helper tests pass. Cached shared App Wasm declarations pass3.10s. No runtime gain
+or FPS claim follows from these CPU/application checks.
+
+Source-owned packed empty flags retain genuine None classifications across row
+retirement/detail changes, reset on Source replacement and refill stationary near
+selection before unchanged54-row admission. Current wanted/uncancelled weak Source/
+full Key/map proof alone publishes; coarse/parent geometry and genuine errors stay.
+Actual same52_61 regression passes3.33s:290walls,37bitmap bytes,24header bytes,
+61B Source/packet delta and37 initialization operations. Positive4334 remains
+unchanged. Exact constructor/linked/join invoices use the existing8MiB Source/
+20M work bank; historical Shell prepayment already includes it. Four context,
+join, eight facade guards, Native strict58.61s and cached World Wasm19.65s pass.
+
+All feature owners returned quiescent. Main owns one combined strict/optimized
+Native candidate and frozen same-workload single/batched comparison before any
+expensive long route. Full coordinator/device acceptance remains pending. Earlier
+R239 samples and inconclusive ratio remain preserved. A separate unchanged
+Navigation bad_walk test expects GraphBudget0 while prepaid CityHold retains696B;
+failed navigation-tests-1.log is preserved and the Native unit gate stays open.
+Receipt roots: r239-foot-guard/, cargo-slots/gameplay/receipts/r239-avatar-guard/,
+source-empty-lifetime-r239-20261209/, r240-foot-observer/.
+
 ## Short full-world workload passes; remaining cost measured — 9 December
 
 R239 source40bcfab19 passes combined Native strict54.267s and optimized build
@@ -26,12 +66,14 @@ separate. Serialization/event dispatch residual is not independently timed.
 Cold settling19.949/4.257s uses zero ticks and remains outside ready stepping.
 Throughput0.2715x remains below real time. No expensive long-route replay yet.
 
-Main owns integration/device queue. Tram owner audits bounded multistep Foot
-guards before implementation: retain exact immutable initial money/health/contact/
-epoch/body baseline and meaningful checks on every real inner tick. Refresh owner
-audits genuine R1 churn without changing census. Water owner prepares bounded
-Source-lifetime empty inventory/near-selection parity. All are design/read-only
-assignments; no compiler/game/GPU ownership. All native and later browser/platform
+Main owns integration/device queue. Tram owner implements bounded multistep Foot
+guards: retain exact immutable initial money/health/contact/epoch/body baseline
+and meaningful checks on every real inner tick. Refresh owner's bounded R1 audit
+finds asynchronous ticket/Crowd cache history, with no justified leak correction;
+its disjoint typed M013/role checker supports the complete guard. Root observer
+baseline/count/census refusal tests pass; Native application wiring is pending.
+Water owner implements bounded Source-lifetime empty inventory/near-selection
+parity with exact funding and stationary refill. No game/GPU ownership. All native and later browser/platform
 requirements and accepted bounded evidence remain at their recorded scopes.
 
 ## Measured repair slices integrated; shared R239 next — 9 December

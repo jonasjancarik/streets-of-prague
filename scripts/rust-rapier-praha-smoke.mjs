@@ -248,7 +248,7 @@ export function sourcePlan(index,reference,mapped,tile){
     walking_point:project([78,-211]),
     route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
 }
-export async function selfTest(projectRoot=root){const root=resolve(projectRoot);selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();selfTestStartPlaces();await readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+export async function selfTest(projectRoot=root){const root=resolve(projectRoot);selfTestProductFootGuard();selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();selfTestStartPlaces();await readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point,p.contact_reverse_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert.throws(()=>sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),{drive:[]}));
@@ -331,6 +331,71 @@ export function throughputStep(mode,step,record=()=>{}){
 }
 const THROUGHPUT_CENSUS_VERSION=2;
 export const PRODUCT_STEP_SCOPE='praha_full_product_foot_step_v1';
+export const PRODUCT_FOOT_SCOPE='praha_full_product_foot_ticks_v1';
+export function productFootGuard(initial){
+  const expected={epoch:initial.physics?.epoch,money:initial.progress?.money,health:initial.progress?.health,collisions:initial.game?.collisions,body:initial.detailed_avatar?.body};
+  assert(Number.isSafeInteger(expected.epoch)&&expected.epoch>0,'Foot guard requires actual Scene epoch');
+  assert(Number.isFinite(expected.money)&&Number.isFinite(expected.health),'Foot guard requires actual finite progress');
+  assert(Number.isSafeInteger(expected.collisions)&&expected.collisions>=0,'Foot guard requires actual collision baseline');
+  assert(typeof expected.body==='string'&&expected.body.length>0&&expected.body.length<=64&&/^[\x00-\x7f]+$/.test(expected.body),'Foot guard requires actual Character');
+  assert(!initial.game.driving&&!initial.game.paused&&!initial.game.boarding?.play&&!initial.game.walker?.flight,'Foot guard requires ordinary Foot');
+  return Object.freeze({scope:PRODUCT_FOOT_SCOPE,expected:Object.freeze(expected)});
+}
+export function productFootCommand(command,guard){
+  if(!guard||command.op!=='step')return command;
+  assert(command.dt===1/60&&Number.isInteger(command.count)&&command.count>=1&&command.count<=120,'Foot guard only observes existing fixed bounded steps');
+  return{...command,product_foot_guard:guard};
+}
+export function validateProductFootReply(reply,command){
+  const guard=command.product_foot_guard,record=reply.batch?.product_foot_guard;
+  if(!guard){assert(record===undefined,'unrequested Foot guard receipt');return reply;}
+  assert(record&&typeof record==='object','requested every-inner-tick Foot observation missing');
+  assert.equal(record.scope,PRODUCT_FOOT_SCOPE,'unknown Foot observation scope');
+  assert.deepEqual(record.expected,guard.expected,'Foot baseline changed between requests');
+  assert.equal(record.passed,true,'Native Foot observation failed');assert.equal(record.failure,null,'Native Foot first-failure witness');
+  const batch=reply.batch;
+  assert.equal(batch.requested,command.count);assert.equal(batch.dt,1/60);
+  assert(batch.reason==='complete'?batch.completed===command.count:batch.completed<command.count,'Foot batch completion reason differs from actual count');
+  for(const key of ['attempts','before_attempt_checks','after_tick_checks','completed','after_refresh_checks'])assert(Number.isSafeInteger(record[key])&&record[key]>=0,'invalid Foot observation count: '+key);
+  assert(Number.isInteger(batch.completed)&&batch.completed>=0&&batch.completed<=command.count,'invalid guarded completed count');
+  assert.equal(record.completed,batch.completed);assert(record.attempts>=record.completed&&record.attempts<=command.count&&record.attempts<=record.completed+1,'Foot attempted/completed observation mismatch');
+  assert(record.before_attempt_checks>=record.attempts&&record.before_attempt_checks<=record.attempts+1,'Foot pre-readiness observation missing');
+  assert.equal(record.after_tick_checks,record.attempts,'Foot attempted return observation missing');
+  assert.equal(record.after_refresh_checks,record.completed,'Foot completed tick observation missing');
+  if(['complete','yield'].includes(batch.reason)){assert(record.completed>0&&record.attempts===record.completed&&record.before_attempt_checks===record.attempts,'successful Foot batch observation gap');}
+  else if(batch.reason==='ground'){assert(record.attempts===record.completed&&record.before_attempt_checks===record.attempts+1,'Foot ground boundary observation gap');}
+  else if(batch.reason==='preparing'){assert(record.attempts===record.completed+1&&record.before_attempt_checks===record.attempts,'Foot retained tail observation gap');}
+  else assert.fail('guarded Foot workload lost ordinary step lifecycle');
+  assert.equal(record.final_status_checked,true,'Foot final Status observation missing');
+  assert(Number.isSafeInteger(record.first_sequence)&&record.first_sequence>=0&&Number.isSafeInteger(record.last_sequence)&&record.last_sequence>=record.first_sequence,'actual Foot Scene sequence absent');
+  assert(Number.isFinite(record.wall_ms)&&record.wall_ms>=0,'Foot observation timing absent');
+  return reply;
+}
+function selfTestProductFootGuard(){
+  const initial={physics:{epoch:1},progress:{money:10000,health:100},game:{collisions:0,driving:false,paused:false,boarding:{play:null},walker:{flight:null}},detailed_avatar:{body:'male-adult-04'}};
+  const guard=productFootGuard(initial),command=productFootCommand({op:'step',dt:1/60,count:120,input:{}},guard);
+  const receipt={scope:PRODUCT_FOOT_SCOPE,expected:{...guard.expected},attempts:12,before_attempt_checks:12,after_tick_checks:12,completed:12,after_refresh_checks:12,final_status_checked:true,first_sequence:121,last_sequence:133,passed:true,failure:null,wall_ms:0.25};
+  const reply={batch:{requested:120,completed:12,dt:1/60,reason:'yield',product_foot_guard:receipt}};
+  assert.equal(validateProductFootReply(reply,command),reply);
+  const held=structuredClone(reply);Object.assign(held.batch,{completed:0,reason:'preparing'});Object.assign(held.batch.product_foot_guard,{attempts:1,before_attempt_checks:1,after_tick_checks:1,completed:0,after_refresh_checks:0,last_sequence:122});
+  assert.equal(validateProductFootReply(held,command),held,'actual retained Source tail may advance Scene without completing world tick');
+  const ground=structuredClone(held);ground.batch.reason='ground';Object.assign(ground.batch.product_foot_guard,{attempts:0,before_attempt_checks:1,after_tick_checks:0,last_sequence:121});
+  assert.equal(validateProductFootReply(ground,command),ground);
+  for(const [key,value]of [['scope','unknown'],['attempts',13],['before_attempt_checks',11],['after_tick_checks',11],['completed',11],['after_refresh_checks',11],['final_status_checked',false],['first_sequence',null],['last_sequence',120],['wall_ms',NaN],['passed',false],['failure',{phase:'after_tick',field:'money'}]]){const bad=structuredClone(reply);bad.batch.product_foot_guard[key]=value;assert.throws(()=>validateProductFootReply(bad,command),'refuse missing/failed inner observation '+key);}
+  for(const key of ['epoch','money','health','collisions','body']){const bad=structuredClone(reply);bad.batch.product_foot_guard.expected[key]=key==='body'?'other':-1;assert.throws(()=>validateProductFootReply(bad,command),'refuse rebased '+key);}
+  assert.throws(()=>validateProductFootReply({batch:{...reply.batch,product_foot_guard:undefined}},command));
+  assert.throws(()=>validateProductFootReply(reply,{op:'step',dt:1/60,count:120}));
+  const status={op:'status'};assert.equal(productFootCommand(status,guard),status);assert.equal(productFootCommand(command,null),command);
+  assert(Object.isFrozen(guard)&&Object.isFrozen(guard.expected));initial.progress.money=123;assert.equal(guard.expected.money,10000,'one baseline survives later snapshots');
+  for(const bad of [{...initial,physics:{epoch:0}},{...initial,progress:{money:Infinity,health:100}},{...initial,game:{...initial.game,driving:true}},{...initial,detailed_avatar:{body:''}}])assert.throws(()=>productFootGuard(bad));
+  const checkpoint={content_census_version:THROUGHPUT_CENSUS_VERSION,...Object.fromEntries(['state_sha256','population_sha256','prepared_content_sha256','resource_envelope_sha256','prepared_work_sha256'].map(k=>[k,'a'.repeat(64)]))};
+  const observed={requests:1,attempts:12,before_attempt_checks:12,after_tick_checks:12,completed:12,after_refresh_checks:12,final_status_checks:1,wall_ms:0.25};
+  const sample={complete:true,identity:{binary:'synthetic protocol fixture'},product_foot_guard:guard,initial:checkpoint,measured_start:checkpoint,final:checkpoint,logical_control_sha256:'b'.repeat(64),measured_wall_ms:10,phases:['warm','neutral','run'].map(label=>({label,end:checkpoint,stats:{requests:1,completed:12},product_foot_observations:{...observed}}))};
+  assert(compareThroughput(sample,structuredClone(sample)).comparable);
+  for(const key of ['state_sha256','population_sha256','prepared_content_sha256','resource_envelope_sha256','prepared_work_sha256']){const bad=structuredClone(sample);bad.phases[1].end={...checkpoint,[key]:'c'.repeat(64)};assert.equal(compareThroughput(sample,bad).wall_ratio_a_over_b,null,'intermediate real census remains mandatory: '+key);}
+  const missing=structuredClone(sample);delete missing.product_foot_guard;assert.equal(compareThroughput(sample,missing).checks.observations,false);
+  const skipped=structuredClone(sample);skipped.phases[1].product_foot_observations.after_refresh_checks--;assert.equal(compareThroughput(sample,skipped).checks.observations,false);
+}
 export function productStepCommand(command,enabled){
   return enabled&&command.op==='step'&&command.count===1?{...command,brief_product_step:true}:command;
 }
@@ -347,9 +412,10 @@ export function validateProductStepReply(reply,enabled,command){
 export function compareThroughput(a,b){
   const digest=(x,y)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x)&&x===y;
   const sameCheckpoint=(x,y)=>x?.content_census_version===THROUGHPUT_CENSUS_VERSION&&y?.content_census_version===THROUGHPUT_CENSUS_VERSION&&['state_sha256','population_sha256','prepared_content_sha256','resource_envelope_sha256','prepared_work_sha256'].every(k=>digest(x[k],y[k]));
-  const checks={identity:!!a.identity&&JSON.stringify(a.identity)===JSON.stringify(b.identity),start:sameCheckpoint(a.initial,b.initial),warm:sameCheckpoint(a.measured_start,b.measured_start),controls:digest(a.logical_control_sha256,b.logical_control_sha256),phases:Array.isArray(a.phases)&&a.phases.length===3&&a.phases.length===b.phases?.length&&a.phases.every((p,i)=>p.label===['warm','neutral','run'][i]&&p.label===b.phases[i].label&&sameCheckpoint(p.end,b.phases[i].end)),end:sameCheckpoint(a.final,b.final),wall:Number.isFinite(a.measured_wall_ms)&&a.measured_wall_ms>0&&Number.isFinite(b.measured_wall_ms)&&b.measured_wall_ms>0};
+  const observed=r=>r.product_foot_guard?.scope===PRODUCT_FOOT_SCOPE&&Array.isArray(r.phases)&&r.phases.length===3&&r.phases.every(p=>{const o=p.product_foot_observations;return o&&['requests','attempts','before_attempt_checks','after_tick_checks','completed','after_refresh_checks','final_status_checks'].every(k=>Number.isSafeInteger(o[k])&&o[k]>=0)&&o.requests>0&&o.requests===p.stats?.requests&&o.final_status_checks===o.requests&&o.completed===p.stats.completed&&o.after_refresh_checks===o.completed&&o.after_tick_checks===o.attempts&&o.attempts>=o.completed&&o.attempts<=o.completed+o.requests&&o.before_attempt_checks>=o.attempts&&o.before_attempt_checks<=o.attempts+o.requests;});
+  const checks={identity:!!a.identity&&JSON.stringify(a.identity)===JSON.stringify(b.identity),observations:observed(a)&&observed(b)&&JSON.stringify(a.product_foot_guard.expected)===JSON.stringify(b.product_foot_guard.expected),start:sameCheckpoint(a.initial,b.initial),warm:sameCheckpoint(a.measured_start,b.measured_start),controls:digest(a.logical_control_sha256,b.logical_control_sha256),phases:Array.isArray(a.phases)&&a.phases.length===3&&a.phases.length===b.phases?.length&&a.phases.every((p,i)=>p.label===['warm','neutral','run'][i]&&p.label===b.phases[i].label&&sameCheckpoint(p.end,b.phases[i].end)),end:sameCheckpoint(a.final,b.final),wall:Number.isFinite(a.measured_wall_ms)&&a.measured_wall_ms>0&&Number.isFinite(b.measured_wall_ms)&&b.measured_wall_ms>0};
   const comparable=Object.values(checks).every(Boolean)&&a.complete===true&&b.complete===true;
-  return{comparable,checks,wall_ratio_a_over_b:comparable?a.measured_wall_ms/b.measured_wall_ms:null,reason:comparable?'same recorded state, inputs and checkpoint content census; intermediate preparation may still differ':'missing census, state/input/content drift or incomplete run; no matched speedup claim'};
+  return{comparable,checks,wall_ratio_a_over_b:comparable?a.measured_wall_ms/b.measured_wall_ms:null,reason:comparable?'same recorded state, inputs, per-tick observations and checkpoint content census; intermediate preparation may still differ':'missing census/observations, state/input/content drift or incomplete run; no matched speedup claim'};
 }
 // Conservative checkpoint census, not an extra readiness wait. Keep complete
 // current producer rows (including ticket generations and packet ownership).
@@ -484,6 +550,8 @@ export async function main(argv,scenario=null){
   const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
   const briefProductStep=argv.includes('--brief-product-step');assert(!briefProductStep||productStartCheck&&throughputMode==='single','product Step projection requires the complete single-tick throughput workload');
   const productStepReplies={requested:0,projected:0,waiting:0,full:0};let lastProductStep=null;
+  let activeProductFootGuard=null,activeProductFootSequence=null;
+  const productFootObservations={requests:0,attempts:0,before_attempt_checks:0,after_tick_checks:0,completed:0,after_refresh_checks:0,final_status_checks:0,wall_ms:0};
   const queueRedrawBaseline=argv.includes('--product-throughput-queue-redraw');assert(!queueRedrawBaseline||throughputMode,'queue redraw baseline requires short throughput mode');
   assert(!throughputMode||productStartCheck&&argv.includes('--graphics=high')&&argv.includes('--brief-when-waiting')&&argv.includes('--test-step-budget-ms=250'),'short throughput uses complete product/manual High and existing brief/250ms batch contract');
   const observerProfile=productStartCheck?(throughputMode?'full_product_throughput_'+throughputMode:'full_product_start'):scenario?.profile??'r1',checkPhysics=productStartCheck?checkLocalR2:scenario?.check??checkR1;
@@ -543,7 +611,7 @@ export async function main(argv,scenario=null){
   for(const signal of signals)process.on(signal,interrupt);
   const bound=()=>assert(!interrupted&&Date.now()<deadline&&!active?.overflow,'bounded owned R1 scenario');
   async function call(command){active?.commands.signal.throwIfAborted();bound();assert(active?.confirmed&&!active.exited,'only confirmed owned child');let s;
-    command=productStepCommand(command,briefProductStep);
+    command=productFootCommand(productStepCommand(command,briefProductStep),activeProductFootGuard);
     try{s=await ownedCommand(active,command,{onTiming:transportTiming});}catch(error){
       // The server forces a full reply on a sticky fault. Preserve that actual
       // response before rethrowing the original refusal; cleanup may fail too.
@@ -555,6 +623,8 @@ export async function main(argv,scenario=null){
     }
     if(Object.hasOwn(s,'brief_product_step'))lastProductStep=s;
     validateProductStepReply(s,briefProductStep,command);
+    validateProductFootReply(s,command);
+    if(command.product_foot_guard){const record=s.batch.product_foot_guard;assert(record.first_sequence>=activeProductFootSequence,'Foot Scene regressed between commands');activeProductFootSequence=record.last_sequence;productFootObservations.requests++;productFootObservations.final_status_checks++;for(const key of ['attempts','before_attempt_checks','after_tick_checks','completed','after_refresh_checks','wall_ms'])productFootObservations[key]+=record[key];}
     if(command.op==='step'&&command.brief_product_step===true){productStepReplies.requested++;if(s.brief_product_step){productStepReplies.projected++;lastProductStep=s;}else if(s.brief_wait)productStepReplies.waiting++;else productStepReplies.full++;}
     if(productStartCheck&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&!s.brief_product_step&&(command.op==='status'||s.game))last=s;return s;}
   function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
@@ -681,6 +751,11 @@ export async function main(argv,scenario=null){
     const receipt={mode:throughputMode,product_step_projection:{requested:briefProductStep,scope:briefProductStep?PRODUCT_STEP_SCOPE:null,replies:productStepReplies},queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-before-and-after-warm-existing-ready-deadlines-census-v2'},phases:[],logical_controls:[],measured_wall_ms:0};
     if(initialTime){const fields=Object.fromEntries(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Prague',weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(Number(initialTime))).map(p=>[p.type,p.value]));const day=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].indexOf(fields.weekday);assert(day>=0);const expected=day*86400+Number(fields.hour)*3600+Number(fields.minute)*60+Number(fields.second);assert(Math.abs(initial.progress.clock-(expected+initial.game.elapsed))<1e-5,'recorded instant did not reach actual first Start');}
     const epoch=initial.physics.epoch,money=initial.progress.money,health=initial.progress.health,collisions=initial.game.collisions,body=initial.detailed_avatar.body;
+    assert.equal(activeProductFootGuard,null,'one active immutable Foot workload baseline');
+    assert(Number.isSafeInteger(initial.physics.scene.steps)&&initial.physics.scene.steps>=0,'actual initial Foot Scene sequence required');
+    activeProductFootSequence=initial.physics.scene.steps;
+    activeProductFootGuard=productFootGuard(initial);
+    receipt.product_foot_guard={...activeProductFootGuard,observations:productFootObservations};
     let total=0;
     function guard(reply){valid(reply);const v=reply.brief_wait?reply.validation:reply;assert.equal(v.physics.epoch,epoch,'short workload Scene changed');if(reply.brief_wait)return reply;
       assert(!v.game.driving&&!v.game.paused&&!v.game.boarding.play&&!v.game.walker.flight,'short workload lost ordinary Foot');assert.equal(v.progress.money,money);assert.equal(v.progress.health,health);assert.equal(v.game.collisions,collisions,'short workload real contact');assert.equal(v.detailed_avatar.body,body);return reply;}
@@ -703,9 +778,9 @@ export async function main(argv,scenario=null){
       transportTiming=row=>{const key=row.op==='step'?'step':row.op==='status'?'status':'controller',r=io.by_op[key]??={requests:0,request_bytes:0,response_bytes:0,connect_wall_ms:0,first_byte_wall_ms:0,first_byte_samples:0,decode_parse_wall_ms:0,client_wall_ms:0};for(const target of[io,r]){target.requests++;for(const k of['request_bytes','response_bytes','connect_wall_ms','first_byte_wall_ms','decode_parse_wall_ms','client_wall_ms'])if(Number.isFinite(row[k]))target[k]+=row[k];if(Number.isFinite(row.first_byte_wall_ms))target.first_byte_samples++;}};
       const steps=fixedStepper({call,validate:guard,fast:true,briefWhenWaiting:true});
       const logical=throughputStep(throughputMode,(input,count)=>steps.step(input,count), (input,count)=>{assert(total+count<=600,'short workload completed-step envelope');total+=count;assert(receipt.logical_controls.length<600);receipt.logical_controls.push({phase:label,input:{...input},count});});
-      const projectionBefore={...productStepReplies},row={label,stats:steps.stats,transport:io};receipt.phases.push(row);const began=performance.now();
+      const projectionBefore={...productStepReplies},footBefore={...productFootObservations},row={label,stats:steps.stats,transport:io};receipt.phases.push(row);const began=performance.now();
       try{await work(logical);row.controller_wall_ms=performance.now()-began;const readyAt=performance.now(),current=await ready('throughput-'+label);row.post_ready_wall_ms=performance.now()-readyAt;row.total_wall_ms=performance.now()-began;transportTiming=undefined;row.end=checkpoint(label,current);if(Number.isSafeInteger(previousCheckpoint.presentation_frames)&&Number.isSafeInteger(row.end.presentation_frames)){row.presentation_frames=row.end.presentation_frames-previousCheckpoint.presentation_frames;assert(row.presentation_frames>=0);row.presentation_cadence_hz=row.presentation_frames/(row.total_wall_ms/1000);}previousCheckpoint=row.end;if(label!=='warm')receipt.measured_wall_ms+=row.total_wall_ms;return current;}
-      finally{transportTiming=undefined;row.controller_wall_ms??=performance.now()-began;row.product_step_replies=Object.fromEntries(Object.keys(productStepReplies).map(k=>[k,productStepReplies[k]-projectionBefore[k]]));}
+      finally{transportTiming=undefined;row.controller_wall_ms??=performance.now()-began;row.product_step_replies=Object.fromEntries(Object.keys(productStepReplies).map(k=>[k,productStepReplies[k]-projectionBefore[k]]));row.product_foot_observations=Object.fromEntries(Object.keys(productFootObservations).map(k=>[k,productFootObservations[k]-footBefore[k]]));}
     }
     try{
       receipt.before_load=checkpoint('before-load',initial);
@@ -716,9 +791,11 @@ export async function main(argv,scenario=null){
       await phase('neutral',step=>step({},120));
       const tile=JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)),edge=tile.walk.find(e=>e.id==='8916155336>8916155339>0');assert(edge&&!edge.bridge&&!edge.tunnel&&(edge.level??0)===0);const goal=edge.pts.at(-1);assert.deepEqual(goal,[-4202.32,2267.69]);receipt.authored={tile:[52,61],edge:edge.id,goal};
       await phase('run',step=>walkSourceRoute({call,step,mark,recordWalkRoute},{goal,goalLevel:0,label:'short-full-product-run',pace:'run',endpointGap:.25,arrived:v=>Math.hypot(v.game.walker.x-goal[0],v.game.walker.y-goal[1])<.25,guard}));
-      receipt.final=receipt.phases.at(-1).end;if(briefProductStep)assert(productStepReplies.projected>0,'requested product Step projection was never applied');receipt.complete=true;
+      receipt.final=receipt.phases.at(-1).end;if(briefProductStep)assert(productStepReplies.projected>0,'requested product Step projection was never applied');
+      assert.equal(productFootObservations.completed,receipt.phases.reduce((sum,p)=>sum+p.stats.completed,0),'Native Foot observation missed a real workload tick');
+      receipt.complete=true;
     }catch(error){receipt.error=error.stack;throw error;}
-    finally{transportTiming=undefined;receipt.logical_control_sha256=hash(JSON.stringify(receipt.logical_controls));try{receipt.comparison=option('product-throughput-baseline')?compareThroughput(JSON.parse(read(resolve(root,option('product-throughput-baseline')),STATUS_JSON_LIMIT)),receipt):{comparable:false,reason:'baseline not supplied; pair only after recorded state/input checks'};json(join(out,'throughput.json'),receipt);}catch(artifactError){if(!receipt.error)throw artifactError;console.error('secondary throughput artifact error: '+artifactError.message);}}
+    finally{activeProductFootGuard=null;activeProductFootSequence=null;transportTiming=undefined;receipt.logical_control_sha256=hash(JSON.stringify(receipt.logical_controls));try{receipt.comparison=option('product-throughput-baseline')?compareThroughput(JSON.parse(read(resolve(root,option('product-throughput-baseline')),STATUS_JSON_LIMIT)),receipt):{comparable:false,reason:'baseline not supplied; pair only after recorded state/input checks'};json(join(out,'throughput.json'),receipt);}catch(artifactError){if(!receipt.error)throw artifactError;console.error('secondary throughput artifact error: '+artifactError.message);}}
     return receipt;
   }
   const helpPictures=[];
