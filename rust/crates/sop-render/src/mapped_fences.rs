@@ -106,7 +106,7 @@ impl Ready {
         q.write_buffer(&self.frame, 0, bytemuck::cast_slice(&input.values));
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,pages:&'a std::collections::BTreeMap<Ticket,crate::pages::Page>,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
-       for part in pages.values().filter(|p|p.ready&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[part.kind].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));if let Some(index)=&part.indices{pass.set_index_buffer(index.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..part.count,part.base,0..1);}else{pass.draw(0..part.count,0..1);}stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
+       for part in pages.values().filter(|p|p.ready&&p.fence_source).flat_map(|p|&p.fences){if !matches!(part.kind,1|3|4)||!part.visible(matrix){continue;}pass.set_pipeline(self.pipelines[part.kind].depth_ref());pass.set_bind_group(1,&self.binds[part.kind],&[]);pass.set_vertex_buffer(0,part.vertices.slice(..));pass.draw(0..part.count,0..part.instances);stats.world_draws+=1;stats.triangles+=u64::from(part.count)/3;}
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -139,15 +139,10 @@ impl Ready {
                 pass.set_pipeline(&self.pipelines[kind]);
                 pass.set_bind_group(1, &self.binds[kind], &[]);
                 pass.set_vertex_buffer(0, part.vertices.slice(..));
-                if let Some(index) = &part.indices {
-                    pass.set_index_buffer(index.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..part.count, part.base, 0..1);
-                } else {
-                    pass.draw(0..part.count, 0..1);
-                }
+                pass.draw(0..part.count, 0..part.instances);
                 stats.mapped_fence_draws += 1;
-                stats.mapped_fence_vertices += u64::from(part.count);
-                stats.triangles += u64::from(part.count) / 3;
+                stats.mapped_fence_vertices += u64::from(part.count) * u64::from(part.instances);
+                stats.triangles += u64::from(part.count) * u64::from(part.instances) / 3;
                 if kind == 5 {
                     stats.close_fence_draws += 1;
                 }
@@ -163,16 +158,15 @@ impl Ready {
 }
 pub(crate) struct GpuPart {
     vertices: wgpu::Buffer,
-    indices: Option<wgpu::Buffer>,
     count: u32,
-    base: i32,
+    instances: u32,
     kind: usize,
     bounds: [[f32; 3]; 2],
     patch: Option<[f64; 3]>,
 }
 impl GpuPart {
     pub fn bytes(&self) -> u64 {
-        self.vertices.size() + self.indices.as_ref().map_or(0, wgpu::Buffer::size)
+        self.vertices.size()
     }
     fn visible(&self, m: [[f32; 4]; 4]) -> bool {
         sop_world::chunks::Chunk {
@@ -223,8 +217,8 @@ impl crate::Renderer {
         ensure!(
             [1, 2, 4, 8].contains(&samples)
                 && l.max_texture_dimension_2d >= 1536
-                && l.max_vertex_buffer_array_stride >= 60
-                && l.max_vertex_attributes >= 5
+                && l.max_vertex_buffer_array_stride >= 88
+                && l.max_vertex_attributes >= 7
                 && l.max_bind_groups >= 4
                 && l.max_bindings_per_bind_group >= 8
                 && l.max_sampled_textures_per_shader_stage >= 5
@@ -418,7 +412,7 @@ impl crate::Renderer {
             textures.push(texture);
             materials.push(material);
             let attrs = if kind == 7 {
-                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2,4=>Float32x4].to_vec()
+                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x4,3=>Float32x3,4=>Float32x3,5=>Float32x3,6=>Float32x3].to_vec()
             } else if kind == 6 {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32].to_vec()
             } else {
@@ -440,13 +434,13 @@ impl crate::Renderer {
                             compilation_options: Default::default(),
                             buffers: &[Some(wgpu::VertexBufferLayout {
                                 array_stride: if kind == 7 {
-                                    60
+                                    88
                                 } else if kind == 6 {
                                     36
                                 } else {
                                     32
                                 },
-                                step_mode: wgpu::VertexStepMode::Vertex,
+                                step_mode: if kind==7 {wgpu::VertexStepMode::Instance}else{wgpu::VertexStepMode::Vertex},
                                 attributes: &attrs,
                             })],
                         },
@@ -585,29 +579,26 @@ impl crate::Renderer {
             "fence actual retired/foreign World"
         );
         let part = bank.upload_part(at)?;
-        let (kind, raw, count, indices, base, patch) = match &part {
+        let (kind, raw, count, instances, patch) = match &part {
             Part::Base(kind, v) => (
                 *kind as usize,
                 bytemuck::cast_slice(v),
                 v.len() as u32,
-                None,
-                0,
+                1,
                 None,
             ),
             Part::Skin(p, v) => (
                 6,
                 bytemuck::cast_slice(v),
                 v.len() as u32,
-                None,
-                0,
+                1,
                 Some([p.centre[0], p.centre[1], p.radius]),
             ),
-            Part::Leaves(p, v, i, b) => (
+            Part::Leaves(p, v) => (
                 7,
                 bytemuck::cast_slice(v),
-                i.len() as u32,
-                Some(*i),
-                -i32::try_from(*b)?,
+                sop_world::mapped_fences::HEDGE_QUAD_INDICES.len() as u32,
+                u32::try_from(v.len())?,
                 Some([p.centre[0], p.centre[1], p.radius]),
             ),
         };
@@ -629,7 +620,7 @@ impl crate::Renderer {
                     add(p.position, 0.)
                 }
             }
-            Part::Leaves(_, v, _, _) => {
+            Part::Leaves(_, v) => {
                 for p in v {
                     add(p.centre, 1.5)
                 }
@@ -643,22 +634,11 @@ impl crate::Renderer {
             raw,
             wgpu::BufferUsages::VERTEX,
         )?;
-        let indices = indices
-            .map(|v| {
-                crate::buffer_upload::create(
-                    &self.device,
-                    "Source hedge leaf indices",
-                    bytemuck::cast_slice(v),
-                    wgpu::BufferUsages::INDEX,
-                )
-            })
-            .transpose()?;
         self.poll_device_loss()?;
         self.pages.get_mut(&ticket).unwrap().fences.push(GpuPart {
             vertices,
-            indices,
             count,
-            base,
+            instances,
             kind,
             bounds,
             patch,

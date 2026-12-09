@@ -14,11 +14,13 @@ pub fn source_height(kind: &str, authored: Option<f64>) -> f64 {
     }
 }
 
+#[path = "mapped_fences/close.rs"]
 mod close;
+#[path = "mapped_fences/geometry.rs"]
 mod geometry;
 use crate::{bounded::World, streaming::TileId};
 use anyhow::{Context, Result, ensure};
-pub use close::{Leaf, Patch, Skin};
+pub use close::{Leaf, Patch, Skin, QUAD_INDICES as HEDGE_QUAD_INDICES};
 pub use geometry::{KINDS, Kind, Section, Vertex};
 use std::{
     mem::size_of,
@@ -58,6 +60,9 @@ pub struct Stats {
     pub hedge_skin_vertices: usize,
     pub hedge_leaf_vertices: usize,
     pub hedge_indices: usize,
+    /// Actual stored instances/topology; old counters above stay expanded.
+    pub hedge_leaf_records: usize,
+    pub hedge_stored_indices: usize,
 }
 pub struct Prepared {
     world: Weak<World>,
@@ -78,14 +83,14 @@ pub struct Identity {
 pub enum Part<'a> {
     Base(Kind, &'a [Vertex]),
     Skin(Patch, &'a [Skin]),
-    Leaves(Patch, &'a [Leaf], &'a [u32], u32),
+    Leaves(Patch, &'a [Leaf]),
 }
 impl Part<'_> {
     pub fn bytes(&self) -> usize {
         match self {
             Self::Base(_, v) => v.len() * 32,
             Self::Skin(_, v) => v.len() * 36,
-            Self::Leaves(_, v, i, _) => v.len() * 60 + i.len() * 4,
+            Self::Leaves(_, v) => std::mem::size_of_val(*v),
         }
     }
 }
@@ -126,15 +131,11 @@ impl Prepared {
                 &self.close.skin[first as usize..(first + count) as usize],
             ))
         } else {
-            let [first, count] = patch.indices;
-            let indices = &self.close.indices[first as usize..(first + count) as usize];
-            let base = *indices.first().context("empty hedge patch")?;
-            let end = indices.iter().copied().max().context("empty hedge patch")? + 1;
+            let [first, count] = patch.leaves;
+            let end = first.checked_add(count).context("hedge patch record domain")?;
             Ok(Part::Leaves(
                 patch,
-                &self.close.leaves[base as usize..end as usize],
-                indices,
-                base,
+                self.close.leaves.get(first as usize..end as usize).context("hedge patch record range")?,
             ))
         }
     }
@@ -158,8 +159,9 @@ impl Prepared {
     pub fn hedge_leaves(&self) -> &[Leaf] {
         &self.close.leaves
     }
+    /// Shared stored quad topology; expanded logical count is stats.hedge_indices.
     pub fn hedge_indices(&self) -> &[u32] {
-        &self.close.indices
+        &close::QUAD_INDICES
     }
     pub fn hedge_patches(&self) -> &[Patch] {
         &self.close.patches
@@ -238,8 +240,8 @@ pub fn prepare(
     let close_stats = (
         close.patches.len(),
         close.skin.len(),
-        close.leaves.len(),
-        close.indices.len(),
+        close.leaves.len() * 4,
+        close.leaves.len() * 6,
         close.work,
         close.peak,
     );
@@ -262,6 +264,8 @@ pub fn prepare(
             hedge_skin_vertices: close_stats.1,
             hedge_leaf_vertices: close_stats.2,
             hedge_indices: close_stats.3,
+            hedge_leaf_records: close_stats.2 / 4,
+            hedge_stored_indices: 0, // topology is shader constants, no index allocation
         },
     };
     p.stats.heap_bytes = p.heap_bytes();

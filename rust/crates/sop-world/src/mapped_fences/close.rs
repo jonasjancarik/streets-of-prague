@@ -12,6 +12,11 @@ const MAX_PATCHES: usize = 256;
 const MAX_SKIN: usize = 65536;
 const MAX_LEAVES: usize = 262144;
 const MAX_INDEX: usize = 393216;
+// Unchanged stored-buffer ceilings. Logical Source output has four vertices
+// and six corners per spray, without a second expanded allocation.
+const MAX_LEAF_BYTES: usize = MAX_LEAVES * 60;
+pub const QUAD_INDICES: [u32; 6] = [0, 1, 2, 0, 2, 3];
+const _: () = assert!(QUAD_INDICES.len() <= MAX_INDEX);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Skin {
@@ -24,24 +29,23 @@ pub struct Skin {
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Leaf {
     pub centre: [f32; 3],
-    pub corner: [f32; 3],
     pub normal: [f32; 3],
-    pub uv: [f32; 2],
     pub leaf: [f32; 4],
+    /// Original final-f32 corners: no GPU reconstruction or rounding.
+    pub corners: [[f32; 3]; 4],
 }
-const _: () = assert!(size_of::<Skin>() == 36 && size_of::<Leaf>() == 60);
+const _: () = assert!(size_of::<Skin>() == 36 && size_of::<Leaf>() == 88);
 #[derive(Clone, Copy, Debug)]
 pub struct Patch {
     pub centre: [f64; 2],
     pub radius: f64,
     pub skin: [u32; 2],
-    pub indices: [u32; 2],
+    pub leaves: [u32; 2],
 }
 #[derive(Default)]
 pub struct Prepared {
     pub skin: Vec<Skin>,
     pub leaves: Vec<Leaf>,
-    pub indices: Vec<u32>,
     pub patches: Vec<Patch>,
     pub work: u64,
     pub peak: usize,
@@ -49,12 +53,11 @@ pub struct Prepared {
 impl Prepared {
     pub fn heap_bytes(&self) -> usize {
         self.skin.capacity() * 36
-            + self.leaves.capacity() * 60
-            + self.indices.capacity() * 4
+            + self.leaves.capacity() * size_of::<Leaf>()
             + self.patches.capacity() * size_of::<Patch>()
     }
     pub fn gpu_bytes(&self) -> usize {
-        self.skin.len() * 36 + self.leaves.len() * 60 + self.indices.len() * 4
+        self.skin.len() * 36 + self.leaves.len() * size_of::<Leaf>()
     }
 }
 #[derive(Clone, Copy)]
@@ -217,31 +220,23 @@ pub(super) fn build(
     let mut out = Prepared::default();
     reserve(&mut out.skin, skins, MAX_SKIN, scratch, bytes)?;
     let live = scratch + out.heap_bytes();
-    reserve(
-        &mut out.leaves,
+    ensure!(
         sprays
-            .checked_mul(4)
-            .ok_or_else(|| anyhow::anyhow!("close hedge count overflow"))?,
-        MAX_LEAVES,
-        live,
-        bytes,
-    )?;
-    let live = scratch + out.heap_bytes();
-    reserve(
-        &mut out.indices,
-        sprays
-            .checked_mul(6)
-            .ok_or_else(|| anyhow::anyhow!("close hedge count overflow"))?,
-        MAX_INDEX,
-        live,
-        bytes,
-    )?;
+            .checked_mul(size_of::<Leaf>())
+            .is_some_and(|n| n <= MAX_LEAF_BYTES),
+        "close hedge stored leaf byte limit"
+    );
+    reserve(&mut out.leaves, sprays, MAX_LEAVES, live, bytes)?;
+    ensure!(
+        out.leaves.capacity() * size_of::<Leaf>() <= MAX_LEAF_BYTES,
+        "close hedge actual stored leaf byte limit"
+    );
     let live = scratch + out.heap_bytes();
     reserve(&mut out.patches, groups.len(), MAX_PATCHES, live, bytes)?;
     out.peak = scratch + out.heap_bytes();
     for (patch, group) in groups.iter().enumerate() {
         let skin = out.skin.len() as u32;
-        let first = out.indices.len() as u32;
+        let first = out.leaves.len() as u32;
         let mut ordinal = 0u32;
         for r in &refs {
             meter.tick(1)?;
@@ -320,22 +315,31 @@ pub(super) fn build(
             centre: [(b[0] + b[2]) / 2., (b[1] + b[3]) / 2.],
             radius: (b[2] - b[0]).hypot(b[3] - b[1]) / 2. + 1.,
             skin: [skin, out.skin.len() as u32 - skin],
-            indices: [first, out.indices.len() as u32 - first],
+            leaves: [first, out.leaves.len() as u32 - first],
         });
     }
     ensure!(
-        out.skin.len() == skins
-            && out.leaves.len() == sprays * 4
-            && out.indices.len() == sprays * 6,
+        out.skin.len() == skins && out.leaves.len() == sprays,
         "close hedge complete source counts"
     );
-    ensure!(
-        bytemuck::cast_slice::<Skin, f32>(&out.skin)
-            .iter()
-            .chain(bytemuck::cast_slice::<Leaf, f32>(&out.leaves))
-            .all(|v| v.is_finite()),
-        "close hedge finite attributes"
-    );
+    for skin in &out.skin {
+        meter.tick(1)?;
+        ensure!(
+            bytemuck::cast_slice::<Skin, f32>(std::slice::from_ref(skin))
+                .iter()
+                .all(|v| v.is_finite()),
+            "close hedge finite attributes"
+        );
+    }
+    for leaf in &out.leaves {
+        meter.tick(1)?;
+        ensure!(
+            bytemuck::cast_slice::<Leaf, f32>(std::slice::from_ref(leaf))
+                .iter()
+                .all(|v| v.is_finite()),
+            "close hedge finite attributes"
+        );
+    }
     out.work = meter.work;
     Ok(out)
 }
@@ -570,18 +574,17 @@ fn spray(
     let size = 0.34 + 0.48 * rng.next();
     let tone = rng.next();
     let rank = rng.next();
-    let base = out.leaves.len() as u32;
-    for [x, y] in [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] {
-        out.leaves.push(Leaf {
-            centre: [p[0] as f32, p[2] as f32, -p[1] as f32],
-            corner: ((r * x + u * y) * size).to_array().map(|x| x as f32),
-            normal: [normal.x as f32, (normal.y + 0.3) as f32, normal.z as f32],
-            uv: [(x + 0.5) as f32, (y + 0.5) as f32],
-            leaf: [tone as f32, height as f32, depth as f32, rank as f32],
-        });
-    }
-    for i in [0, 1, 2, 0, 2, 3] {
-        out.indices.push(base + i)
-    }
+    let corners = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
+        .map(|[x, y]| ((r * x + u * y) * size).to_array().map(|x| x as f32));
+    out.leaves.push(Leaf {
+        centre: [p[0] as f32, p[2] as f32, -p[1] as f32],
+        normal: [normal.x as f32, (normal.y + 0.3) as f32, normal.z as f32],
+        leaf: [tone as f32, height as f32, depth as f32, rank as f32],
+        corners,
+    });
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "close_tests.rs"]
+mod tests;

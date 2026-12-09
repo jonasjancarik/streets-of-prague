@@ -119,6 +119,21 @@ modelled railing and chain geometry are retained. The close hedge uses Source's
 and leaf-card topology. Native prepares these bounded immutable patches cold,
 rather than allocating one patch during a live frame. It never uses gameplay RNG.
 
+The R243 storage correction retains each spray as one88-byte instance containing
+the original four final-f32 corners and shared centre/normal/leaf attributes.
+The shader selects those stored corners and exact0/1 UVs in the original
+`0,1,2,0,2,3` order. It does not reconstruct or round a corner. Patch order,
+cosmetic seeds, skin, wind, culling and Source distance/LOD rules are unchanged.
+`hedge_leaf_vertices`/`hedge_indices` remain expanded logical Source counts;
+`hedge_leaf_records`/`hedge_stored_indices` report actual stored instances and
+index-buffer entries (zero: the six quad indices are shader constants).
+The numeric262144-record and393216-index storage ceilings remain, with an
+additional unchanged old leaf-buffer byte ceiling of262144×60B. The32MiB phase,
+10M work,256patch,4096section and4MiB upload bounds remain. No expanded leaf
+vertex/index buffer is allocated. The instance layout uses88B/seven vertex
+attributes; device/appearance acceptance of this changed representation is
+separate from its expanded-attribute CPU proof and shader/declaration checks.
+
 Page readiness includes all expected fence parts. Only then is the original
 mapped-fence panel fallback suppressed; walls retain their ordinary path.
 CPU/input/shared-kit refusal keeps actual old visible panels and explicit
