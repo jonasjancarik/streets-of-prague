@@ -1,5 +1,25 @@
 # Rust parallel implementation
 
+## R245 result and next compatible feature batch — 9 December
+
+Root collected R245 strict60.795s/optimized338.429s PASS, immutable61d6a605.
+ONE product1796817315470-43020 FAIL77.886s at ordinary New paved52_66:g54
+preparation. New now publishes Sceneepoch1 but cannot yet start a real tick;
+Start/Continue/controller checks complete,213Steprequests/2completed,
+three childrenexit0. Live-New/Tours tail remains unreached/unqualified.
+
+- Root owns integration and serialized build/device queue; no game/build active.
+- Tram: bounded exact52_66 paving preparation cause/correction, preserving all
+  geometry, Source phases, limits and failure receipts. Prior OSM review found
+  already integrated production and stale card wording; no duplicate work.
+- Water: Return to main menu through the existing fresh-held candidate and exact
+  current auto-write acknowledgement; existing target and focused checks only.
+- Refresh: live-New/Random-character/optional existing observer returned clean;
+  no active writer or device ownership.
+
+Compatible returns will share a candidate. All original native-first and later
+browser/platform/stabilization obligations remain. No broad suite or new harness.
+
 ## R245 combined implementation ready — 9 December
 
 Root `82a34cb81` integrates complete Source walking Tours and guide umbrellas,

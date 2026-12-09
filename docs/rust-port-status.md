@@ -1,5 +1,32 @@
 # Rust engine port: remaining-stage ledger
 
+## R245 published New Scene; paved preparation blocks play — 9 December
+
+Combined source `29e1494d6` passes strict60.7945s and optimized338.4292s;
+immutable binary `61d6a605` is preserved. The single product check
+`1796817315470-43020` fails77.886s at ordinary New's `52_66:g54` paved-material
+preparation. First Start/Continue each complete one real fixed tick; controller
+checks complete, manual saves remain unchanged.213Step requests complete2ticks;
+all three owned children exit zero and source/protected inputs stay unchanged.
+
+New now publishes a ready Rapier Scene at epoch1 with zero steps, clearing the
+previous pre-publication admission blockage in this sample. Its paving error
+records83,083source triangles, parent clip work108,318,832, work24/cap0,
+phase peak301,989,888B. CPU2,128,044,659B stays below the unchanged2GiB cap.
+This remains a failed ordinary startup check. Live-New/Midday/Tours tail is
+unreached; no positive runtime, motion or visual qualification is claimed.
+
+Tram owns the bounded actual-packet cause/correction for this ordinary blocker;
+Water independently completes Source Return to main menu with exact auto-write
+acknowledgement before publication. One next compatible batch, no helper-only
+production build, broad suite, raised limit or disabled failure check.
+
+Read-only OSM audit found the implementation instruction stale: authentic
+non-survey shells, roofs, facades and one physical authority are integrated.
+Existing real3_0 CPU and bounded shore Eye/TPV/top evidence are reused. Exact
+accepted close/fine subset GPU recovery stays unqualified; no duplicate producer
+or crop/bridge investigation was started. Audit `.codex-attachments/r245-osm-card-review.md`.
+
 ## R245 walking tours and live New game integrated — 9 December
 
 Native source `82a34cb81` adds genuine Source walking-tour groups over existing
