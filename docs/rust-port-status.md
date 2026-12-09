@@ -1,5 +1,33 @@
 # Rust engine port: remaining-stage ledger
 
+## Native continuation and lamp-reset cases actually execute — 9 December
+
+The current unchanged Main now executes the two previously unrun contracts:
+`r2_completed_step_survives_source_support_and_wall_debt_holds_until_acknowledged`
+passes one case in 0.20 s harness / 5.208 s outer, and
+`actual_reset_lamp_reference_uses_new_praha_world_at_zero_dt_and_32_updates`
+passes one case in 0.72 / 0.753 s. The former retains real solved contacts across
+Source waits until exact ACK and rejects foreign/premature continuations. The
+latter uses real Praha Worlds/Main Env and preserves the correct lamp reference
+through zero-dt relocation and 32 view updates, not simulation ticks.
+
+One explicit direct pinned Main test compile takes 82.936 s at test-only opt0,
+using authenticated current opt3 libraries; no production/Cargo/GPU operation.
+All 600 Native input and 283 dependency hashes remain unchanged. Two setup/compiler
+failures are retained, including the unused test-only wrapper warning. The test
+invocation allows dead code only; production strict and runtime guards remain
+unchanged. Receipt: `cargo-slots/gameplay/receipts/r241-main-ack/review.md`.
+The other 706 cases are not claimed passing; the same executable's broader
+default inventory is being checked before any suite run.
+
+The private A+B1 query candidate is held after focused cost measurement. Five
+exact contact/identity/order/refusal cases pass, but the per-iteration membership
+reuse saves only about 0.20 ms over 120 ticks in its isolated captured-ID kernel,
+against 1,775 ms of measured tick wall. Radius savings are also tiny. No production
+build or integrated/full-world gain is justified. The next proposal examines
+repeated membership inside contact closure, with complete IDs, callback mutation
+and explicit working-memory credit preserved.
+
 ## Saved Hatch setup also refuses tram shade preparation — 9 December
 
 The prepared positive Eye/overhead blur gate on unchanged `91a0efd8` fails before

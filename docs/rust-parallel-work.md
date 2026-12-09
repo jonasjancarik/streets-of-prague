@@ -1,5 +1,15 @@
 # Rust parallel implementation
 
+## Required native test cases pass; tiny query candidate held — 9 December
+
+Refresh executes actual current Main ACK and lamp-reset tests: one pass each,
+0.20 s and 0.72 s harness. One intentional direct test compile costs 82.936 s;
+current source/dependencies remain authenticated and unchanged. The other 706
+cases remain unrun pending default-inventory review; no full suite claim.
+Water holds private A+B1 because absolute saving is negligible, avoiding a
+counterproductive production rebuild. Its next membership proposal is read-only.
+Tram owns the exact New and cropped-map geometry fixtures; no game/GPU replay.
+
 ## Two actual tram shade failures now owned — 9 December
 
 The unchanged saved Hatch blur setup also fails before driving with MissingGround
