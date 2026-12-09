@@ -189,6 +189,12 @@ impl App {
         let pictures_ready=self.gpu.as_ref().is_some_and(|g|(g.renderer.source_simple_residency_bytes().is_none()||g.simple_people_credit.is_some())&&g.renderer.simple_people_owns(&mvp.avatar)&&g.renderer.simple_people_status().is_some_and(|s|s.capacity>=capacity+64+2)&&(!self.options.source_atmosphere||g.renderer.umbrella_status().is_some_and(|s|s.capacity>=capacity)));
         if names<capacity||!pictures_ready{self.source_crowd.wait=Some("actual prepaid Source population picture capacity");return Ok(false);}
 
+        // The sole immutable ConstructorGround consumer cannot run until the
+        // parking constructors have finished and their real homes are claimed.
+        if self.source_crowd.parking_epoch.is_some()&&!self.parking.constructor_support_ready(stream,epoch)?{
+            self.source_crowd.wait=Some("actual completed parking constructor support");return Ok(false);
+        }
+
         if self.source_crowd.cold.as_ref().is_some_and(|c| !c.matches(stream, epoch, target, kind)) {
             self.source_crowd.cold = None;
             self.source_crowd.support = None;
@@ -238,7 +244,7 @@ impl App {
             &mut |p| p.appearance.look.hex.iter().all(|&v| v <= 0xffffff))?;
         // Initial scatter starts a different, strict support lifetime. Never
         // clear it on later calls through the already-complete constructor.
-        if ready && was_constructing && self.source_crowd.parking_epoch.is_none() { pins.clear(); }
+        if ready && was_constructing { pins.release_constructor_membership(&stream.cache,stream.index(),epoch)?; }
         self.source_crowd.wait = (!ready).then_some("Source Crowd constructor support preparing");
         Ok(ready)
     }

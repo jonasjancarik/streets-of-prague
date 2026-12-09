@@ -262,6 +262,9 @@ impl Streaming {
     pub(crate) fn set_parking_source_homes(&mut self,tickets:&[Ticket])->Result<()>{
         if claim_parking_sources(&self.cache,&self.index,&mut self.parking_source_homes,tickets)?{self.last_demand=None;}Ok(())
     }
+    pub(crate) fn parking_source_home_current(&self,ticket:Ticket)->bool{
+        crate::native_crowd_main::support::claimed_source_home(&self.cache,&self.parking_source_homes,ticket,|p|p.world.source_ground&&p.world.standing.is_some()&&Arc::ptr_eq(&p.world.index,&self.index))
+    }
     pub(crate) fn clear_parking_source_claims(&mut self){
         let changed=self.parking_wire_home.take().is_some()||self.parking_source_homes.iter().any(Option::is_some);
         self.parking_source_homes.fill(None);if changed{self.last_demand=None;}

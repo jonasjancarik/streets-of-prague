@@ -131,6 +131,8 @@ impl Registry {
         Ok(Self{departures,max_radius,wait:None,epoch,map:Arc::downgrade(index),ids:pool,homes,accepted:census,promotions,demand:None,_memory:memory})
     }
     pub fn known_tiles(&self)->[Option<sop_world::streaming::TileId>;49]{let mut out=[None;49];for (i,h) in self.homes.iter().enumerate(){out[i]=Some(h.recipe.stamp.ticket().tile);}out}
+    pub fn source_tickets(&self)->impl Iterator<Item=sop_world::streaming::Ticket>+'_ {self.homes.iter().map(|h|h.recipe.stamp.ticket())}
+    pub fn source_homes_current(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>)->bool{self.homes.iter().all(|h|{let t=h.recipe.stamp.ticket();cache.resident(t.tile).filter(|r|r.ticket==t).and_then(|r|r.payload.as_ref()).is_some_and(|p|h.recipe.stamp.owns_payload(index,t,p))})}
     #[cfg(feature="rapier-physics")]
     pub fn stale_home(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,keep:&[Option<sop_world::streaming::TileId>;49])->Option<usize>{self.homes.iter().position(|h|{let t=h.recipe.stamp.ticket();!keep.contains(&Some(t.tile))||!cache.resident(t.tile).filter(|r|r.ticket==t).and_then(|r|r.payload.as_ref()).is_some_and(|p|h.recipe.stamp.owns_payload(index,t,p))})}
     #[cfg(feature="rapier-physics")]

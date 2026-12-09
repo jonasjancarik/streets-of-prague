@@ -3,6 +3,49 @@
 mod support;
 
 #[test]
+fn completed_parking_constructor_view_retires_once_before_new_scatter_pins(){
+    use sop_core::{network::{GraphBudget,GraphLimits},random::SessionRandom};
+    use sop_world::{MapIndex,streaming::{Budget,Cache,Coverage,Demand,TileId}};
+    use std::{path::PathBuf,sync::Arc};
+    let data=std::env::var_os("SOP_TEST_DATA").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let raw=std::fs::read(data.join("index.json")).unwrap();let map=Arc::new(MapIndex::decode(&raw).unwrap());let foreign=Arc::new(MapIndex::decode(&raw).unwrap());
+    let coverage=Coverage::new(&map);let budget=GraphBudget::new(GraphLimits{bytes:128*1024*1024,..Default::default()});
+    let mut pins=support::SupportPins::new(1,&map,&budget).unwrap();let paid=budget.usage().bytes;
+    let mut cache=Cache::<u8>::new(Budget{tiles:49,jobs:2,cpu_bytes:4096,gpu_bytes:4096}).unwrap();
+    let homes=[TileId(51,61),TileId(52,61)];
+    cache.reconcile(homes.map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+    let tickets=cache.requests();for t in &tickets{assert!(cache.finish(*t,Ok((1,1))));}
+    pins.capture_cohort(&cache).unwrap();let original=pins.tickets().to_vec();
+    let claimed:Vec<_>=tickets.iter().copied().map(Some).collect();
+    let current=|t|support::claimed_source_home(&cache,&claimed,t,|p|*p==1);
+    assert!(!support::parking_constructor_inputs_ready(true,tickets.iter().copied(),|_|panic!("unfinished parking must not inspect/publish")));
+    assert_eq!(pins.tickets(),original,"unfinished constructors retain exact immutable membership");
+    assert!(!support::claimed_source_home(&cache,&[],tickets[0],|_|true));
+    assert!(!support::claimed_source_home(&cache,&claimed,tickets[0],|_|false),"foreign Source payload rejected");
+    let wrong=sop_world::streaming::Ticket{generation:tickets[0].generation+1,..tickets[0]};
+    assert!(!support::claimed_source_home(&cache,&claimed,wrong,|_|true));
+    assert!(!support::parking_constructor_inputs_ready(false,[wrong].into_iter(),current));
+    assert!(pins.release_constructor_membership(&cache,&foreign,1).is_err());
+    assert!(pins.release_constructor_membership(&cache,&map,2).is_err());
+    assert_eq!(pins.tickets(),original);
+    assert!(support::parking_constructor_inputs_ready(false,tickets.iter().copied(),current));
+    let mut random=SessionRandom::default();for _ in 0..31{random.draw();}let mut reference=random;
+    pins.release_constructor_membership(&cache,&map,1).unwrap();
+    assert!(pins.tickets().is_empty());assert_eq!(budget.usage().bytes,paid);assert_eq!(cache.counts().collision_ready,2,"real parking homes stay current");
+    assert_eq!(random.draws(),reference.draws());assert_eq!(random.draw().to_bits(),reference.draw().to_bits(),"handoff consumes no Source draws");
+    let region=[[-4069.42,2885.24],[-4014.46,2949.39]];
+    let mut demand:Vec<_>=homes.into_iter().map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false}).collect();
+    coverage.require_source_support(&mut demand,region).unwrap();cache.reconcile(demand).unwrap();
+    loop{let requests=cache.requests();if requests.is_empty(){break;}for t in requests{assert!(cache.finish(t,Ok((1,1))));}}
+    pins.capture(&cache,&coverage,Some(region)).unwrap();let scatter=pins.tickets().to_vec();assert_eq!(scatter.len(),4);
+    // App uses ready&&was_constructing, so later already-complete polls do NOT
+    // call release again; repeated accepted-region observations retain all pins.
+    pins.capture(&cache,&coverage,Some(region)).unwrap();assert_eq!(pins.tickets(),scatter);
+    assert_eq!(budget.usage().bytes,paid);
+    cache.reconcile([]).unwrap();assert!(pins.release_constructor_membership(&cache,&map,1).is_err());assert_eq!(pins.tickets(),scatter);
+}
+
+#[test]
 fn actual_ujezd_scatter_support_preserves_indexed_tiles_and_bounds_known_absence() {
     use sop_core::network::{GraphBudget, GraphLimits};
     use sop_world::{

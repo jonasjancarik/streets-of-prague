@@ -12,6 +12,12 @@ use std::{
 };
 
 const CAPACITY: usize = 49;
+pub(crate) fn claimed_source_home<T>(cache:&Cache<T>,claimed:&[Option<Ticket>],ticket:Ticket,valid:impl FnOnce(&T)->bool)->bool{
+    claimed.contains(&Some(ticket))&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket&&r.payload.as_ref().is_some_and(valid))
+}
+pub(crate) fn parking_constructor_inputs_ready(pending:bool,mut tickets:impl Iterator<Item=Ticket>,current:impl FnMut(Ticket)->bool)->bool{
+    !pending&&tickets.all(current)
+}
 pub(super) struct SupportPins {
     epoch: u32,
     map: Weak<MapIndex>,
@@ -70,6 +76,13 @@ impl SupportPins {
         })
     }
     pub(super) fn clear(&mut self) { self.tickets.clear(); }
+    /// Once only at ready && was_constructing, before initial live support.
+    /// Parking's real recipe homes have independent current claims by then.
+    pub(super) fn release_constructor_membership<T>(&mut self,cache:&Cache<T>,map:&Arc<MapIndex>,epoch:u32)->Result<()>{
+        ensure!(self.matches(epoch,map)&&!self.published,"Source constructor completion map/epoch");
+        for ticket in &self.tickets{ensure!(cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor completion current ticket");}
+        self.clear();Ok(())
+    }
     pub(super) fn tickets(&self) -> &[Ticket] {
         &self.tickets
     }

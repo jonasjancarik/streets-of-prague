@@ -53,6 +53,11 @@ impl State {
     #[allow(clippy::too_many_arguments,reason="Reuses the genuine Population phase and live source owners without a second movement path")]
     pub fn on_pavement_life(&mut self,life:&native_traffic::CityLife,traffic:&mut sop_core::traffic::Traffic,motion:&mut native_motion::NativeMotion,graph:&sop_core::network::DriveGraph,world:&impl sop_core::play::Ground,at:[f64;2],available:usize,random:&mut dyn FnMut()->f64,seen:&mut impl FnMut(f64,f64)->bool,context:&native_parking_context::DepartureContext<'_>)->Result<bool>{let Some(registry)=&mut self.live else{return Ok(true);};anyhow::ensure!(registry.owns(context.stream.index(),context.epoch),"pavement live source epoch/map");let source=self.placement.as_ref().context("pavement authentic post placement owner")?;registry.pavement_life(life.sequence(),traffic,motion,graph,world,at,available,context.loose_original,random,seen,&mut|p,n,half|context.clear(&source.source,p,n,half))}
     pub fn primary_ids(&self)->Option<&CityIds>{self.candidate.as_ref().map(|c|&c.ids)}
+    pub(super) fn constructor_support_ready(&self,stream:&Streaming,epoch:u32)->Result<bool>{
+        let Some(c)=&self.candidate else{return Ok(false);};
+        anyhow::ensure!(c.epoch==epoch&&c.registry.owns(stream.index(),epoch),"completed parking constructor same map/epoch");
+        Ok(native_crowd_main::support::parking_constructor_inputs_ready(self.cold.is_some()||self.placement_pending.is_some(),c.registry.source_tickets(),|ticket|stream.parking_source_home_current(ticket))&&c.registry.source_homes_current(stream.index(),&stream.cache))
+    }
     pub fn candidate_ids(&self, epoch: u32, target: [f64; 2]) -> Option<&CityIds> {
         self.candidate.as_ref().filter(|c| c.epoch == epoch && c.target == target).map(|c| &c.ids)
     }
