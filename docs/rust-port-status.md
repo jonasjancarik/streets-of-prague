@@ -1,5 +1,28 @@
 # Rust engine port: remaining-stage ledger
 
+## R248 bounded early-Return run stopped at first tick — 9 December
+
+Observera871e8fb5 reuses unchanged47ea95c8 with explicitly changed Return
+timing. Product1796822868329-20548 FAIL41.083s at the unchanged15s first-Step
+idle/readiness guard, before Return. A Scene is published at epoch1/unpaused,
+but zero ticks complete. Return/New/Tours remain unqualified; no further replay
+is queued until the required admission path is reviewed.
+
+Exact live peak:48wanted/collisionready, no required missing, one pending job,
+CPU2,147,185,192B/headroom298,456B. R1 upgrade waits
+`replacement_retained_cook_headroom`, old51_61:g9→nextg60, capture/cpu_ready=true,
+retained25,736,976B and Generated worker385,875,968B; GPU quote8,281,284B,
+uploaded0. Required Scene reservation221,249,536B is lent, SharedMapScope
+13,357,413B; idle/direct/optional cook reservations are zero. Water reviews
+the actual worker/output/cook ownership handoff without assumed refunds or
+changed limits/geometry/actors. This is readiness hold, not FPS or solver timing.
+
+Tram separately corrects candidate Source semantic prepayment ordering before
+auto-write, with typed Cache/Graph credit state and independently paid owners.
+The older log's “Cache prepayment” label does not distinguish Graph refusal;
+post-rollback headroom cannot reconstruct that failed peak. Pending admission
+alone is not declared a proven fit or complete fix. All old failures stay required.
+
 ## R248 independent Continue admission refusal — 9 December
 
 Sourcea95892646 strict23.1650s/optimized192.4026s pass; immutable47ea95c8

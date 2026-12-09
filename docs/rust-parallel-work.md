@@ -1,5 +1,17 @@
 # Rust parallel implementation
 
+## R248 live admission paths; no more replay loop — 9 December
+
+Changed early-Return observera871 on same47ea95c8 failed41.083s firstStep
+readiness15s, zero ticks, beforeReturn. Actual R1replacement has25.7MB ready
+output/385.9MB worker,298456B Cacheheadroom, requiredScene221.2MB lent.
+Water owns bounded actual loan/handoff review (read-only cause first), preserving
+all current Scene/candidate/geometry/actor/49+2GiB constraints. No game/prod/suite.
+Tram owns independently funded semantic candidate prepay-before-auto-write and
+typed Cache/Graph pending reason; permanent fit remains a required runtime proof.
+Refresh returned clean observer; Root integration/device queue quiescent.
+Further replay waits for coherent admission correction, not a raised timeout.
+
 ## R248 result; independent feature qualification — 9 December
 
 R248 strict23.165s/optimized192.403s pass, frozen47ea95c8. ONE product
