@@ -18,6 +18,7 @@ struct Work<'a> {
     held: usize,
     peak: usize,
     work: u64,
+    max_work:u64,
     cancel: &'a dyn Fn() -> bool,
 }
 impl Work<'_> {
@@ -27,7 +28,7 @@ impl Work<'_> {
             .checked_add(n)
             .context("OSM Source work overflow")?;
         ensure!(
-            self.work <= crate::facade_route::MAX_WORK as u64 && !((self.cancel)()),
+            self.work <= self.max_work && !((self.cancel)()),
             "OSM Source work/cancellation"
         );
         Ok(())
@@ -44,6 +45,29 @@ impl Work<'_> {
         self.peak = self.peak.max(all);
         Ok(())
     }
+}
+
+/// A render-only IPR site borrows its exact Source grid. OSM continues to use
+/// its unchanged polygon Site and the same planner/emitter entry point.
+pub(crate) struct FlatDetailSite<'a>{
+    pub id:&'a str,pub z:f64,pub height:f64,pub area:f64,pub bounds:[f64;4],pub axis:f64,
+    pub contains:&'a dyn Fn(f64,f64)->bool,
+}
+pub(crate) struct FlatDetailParts{
+    pub vertices:Vec<Vertex>,pub attrs:Vec<[f32;4]>,pub count:usize,pub work:u64,pub peak:usize,
+}
+pub(crate) fn flat_details(site:FlatDetailSite<'_>,ground:&dyn Fn(f64,f64)->f64,size:[f64;2],origin:[f64;2],available:usize,max_work:u64,cancel:&dyn Fn()->bool)->Result<FlatDetailParts>{
+    let rings=Vec::new();
+    let inner=geometry::Site{id:site.id,kind:"",rings:&rings,z:site.z,height:site.height,area:site.area,bounds:site.bounds,axis:site.axis};
+    let mut work=Work{available,held:0,peak:0,work:0,max_work,cancel};
+    let mut out=geometry::Output::new(0,&mut work)?;
+    let headers=size_of::<FlatDetailSite<'_>>()+size_of::<FlatDetailParts>()+size_of::<Work<'_>>();
+    work.phase(headers)?;work.held+=headers;
+    let count=details::build_with_contains(&mut out,&inner,size,origin,ground,Some(site.contains),&mut work)?;
+    // This emitter's private f64 construction stream never becomes an IPR
+    // physics receipt. Only the original canonical IPR owns that authority.
+    drop(out.physical);
+    Ok(FlatDetailParts{vertices:out.vertices,attrs:out.attrs,count,work:work.work,peak:work.peak})
 }
 
 #[derive(Default, Debug, Clone, Copy, serde::Serialize)]
@@ -170,6 +194,7 @@ pub(crate) fn prepare(
         held: 0,
         peak: 0,
         work: 0,
+        max_work:crate::facade_route::MAX_WORK as u64,
         cancel,
     };
     let count = tile.buildings.len();

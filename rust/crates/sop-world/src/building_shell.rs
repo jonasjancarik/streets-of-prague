@@ -301,7 +301,7 @@ impl Prepared {
                     geometry,
                 }),
         );
-        chunks.extend(self.roof_chunks.into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::RoofClutter,geometry}));
+        let flat_chunks=self.stats.roof_clutter.flat_chunks;
         mesh.visibility
             .extend(ranges.into_iter().map(|(vertices,roof)| crate::VisibilityRange {
                 vertices,
@@ -313,6 +313,9 @@ impl Prepared {
         // Core roofs replace their own raw parents at every view; wall shell
         // visibility remains Source street-only. Exact ranges cannot overlap.
         chunks.extend(self.surface_chunks.into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::RoofSurface,geometry}));
+        // Source inserts unconditional flat equipment before the separately
+        // optional pitched clutter; both use the already retained roof kit.
+        chunks.extend(self.roof_chunks.into_iter().enumerate().map(|(i,geometry)|crate::facade_route::FacadeChunk{family:if i<flat_chunks{crate::facade_route::FacadeFamily::OsmBuilding}else{crate::facade_route::FacadeFamily::RoofClutter},geometry}));
         mesh.visibility.sort_unstable_by_key(|r| r.vertices.start);
         Ok((
             Receipt {
@@ -424,6 +427,11 @@ pub(crate) fn prepare_limited_with_sky(
     available: usize,
     sky: Option<&crate::sky_view::Field>,
 ) -> Result<Prepared> {
+    prepare_limited_with_sky_cancelled(world,input,raw,excluded,available,sky,&||false)
+}
+pub(crate) fn prepare_limited_with_sky_cancelled(
+    world:&World,input:&Inputs,raw:&[u8],excluded:&[u32],available:usize,sky:Option<&crate::sky_view::Field>,cancel:&dyn Fn()->bool,
+)->Result<Prepared>{
     ensure!(
         input.owner.ptr_eq(&Arc::downgrade(&world.index)),
         "shell actual map owner"
@@ -448,7 +456,7 @@ pub(crate) fn prepare_limited_with_sky(
         ..Default::default()
     };
     let (faces, attrs, parents, mapped,specs,roof_chunks,roof_stats) =
-        placement::place(world, input, raw, mesh.vertices, &mut stats,None)?;
+        placement::place_with_cancel(world, input, raw, mesh.vertices, &mut stats,None,cancel)?;
     finish_parts(world,input,(faces,attrs,parents,mapped,specs,roof_chunks,roof_stats),stats,crate::asset_hash::sha256(raw),excluded,sky,false)
 }
 #[allow(clippy::too_many_arguments,reason="One Source placement packet and its actual same-worker finishing context")]

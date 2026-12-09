@@ -60,7 +60,7 @@ fn overlap(p: Rect, q: Rect) -> bool {
     }
     true
 }
-fn on_roof(site: &Site<'_>, p: Part, margin: f64, work: &mut Work<'_>) -> Result<bool> {
+fn on_roof(site: &Site<'_>, contains:Option<&dyn Fn(f64,f64)->bool>, p: Part, margin: f64, work: &mut Work<'_>) -> Result<bool> {
     let hw = p.a / 2. + margin;
     let hd = p.b / 2. + margin;
     let nu = (2. * hw / 1.5).ceil().max(1.);
@@ -74,11 +74,8 @@ fn on_roof(site: &Site<'_>, p: Part, margin: f64, work: &mut Work<'_>) -> Result
             work.take(site.rings.iter().map(Vec::len).sum::<usize>() as u64+1)?;
             let u = -hw + 2. * hw * f64::from(i) / nu;
             let v = -hd + 2. * hd * f64::from(j) / nv;
-            if !crate::bounded::in_polygon(
-                site.rings,
-                p.x + p.c * u - p.s * v,
-                p.y + p.s * u + p.c * v,
-            ) {
+            let x=p.x+p.c*u-p.s*v;let y=p.y+p.s*u+p.c*v;
+            if !contains.map_or_else(||crate::bounded::in_polygon(site.rings,x,y),|inside|inside(x,y)) {
                 return Ok(false);
             }
         }
@@ -95,6 +92,7 @@ fn pick(palette: &[u32], u: f64) -> Rgb {
 }
 struct Plan<'a> {
     site: &'a Site<'a>,
+    contains:Option<&'a dyn Fn(f64,f64)->bool>,
     n: usize,
     parts: Vec<Part>,
     placed: Vec<Rect>,
@@ -122,7 +120,7 @@ impl Plan<'_> {
         work: &mut Work<'_>,
     ) -> Result<bool> {
         let rc = rect(part, gap / 2.);
-        if !on_roof(self.site, part, margin, work)? {
+        if !on_roof(self.site,self.contains,part,margin,work)? {
             return Ok(false);
         }
         for (i, p) in self.placed.iter().enumerate() {
@@ -148,9 +146,10 @@ impl Plan<'_> {
         Ok(true)
     }
 }
-fn plan<'a>(site: &'a Site<'a>, work: &mut Work<'_>) -> Result<Vec<Part>> {
+fn plan<'a>(site: &'a Site<'a>, contains:Option<&'a dyn Fn(f64,f64)->bool>, work: &mut Work<'_>) -> Result<Vec<Part>> {
     let mut p = Plan {
         site,
+        contains,
         n: 0,
         parts: Vec::new(),
         placed: Vec::new(),
@@ -254,7 +253,7 @@ fn plan<'a>(site: &'a Site<'a>, work: &mut Work<'_>) -> Result<Vec<Part>> {
                     side: rules::rgb(rules::DETAIL_METAL[0]),
                     top: 0.,
                 };
-                if !on_roof(site, whole, 0.9, work)?
+                if !on_roof(site,contains,whole,0.9,work)?
                     || p.occupied(whole, 0.4, work)?
                 {
                     continue;
@@ -399,7 +398,7 @@ fn plan<'a>(site: &'a Site<'a>, work: &mut Work<'_>) -> Result<Vec<Part>> {
             while x <= x1 - 0.9 {
                 work.take(1)?;
                 let one = cell(x + 0.5, y, 1.);
-                if on_roof(site, one, 0.4, work)?
+                if on_roof(site,contains,one,0.4,work)?
                     && !p.occupied(one, 0., work)?
                 {
                     if run == 0. {
@@ -614,7 +613,13 @@ pub(super) fn build(
     ground: &dyn Fn(f64, f64) -> f64,
     work: &mut Work<'_>,
 ) -> Result<usize> {
-    let parts = plan(site, work)?;
+    build_with_contains(out,site,size,origin,ground,None,work)
+}
+#[allow(clippy::too_many_arguments,reason="Same Source planner with an exact immutable IPR roof coverage callback")]
+pub(super) fn build_with_contains(
+    out:&mut Output,site:&Site<'_>,size:[f64;2],origin:[f64;2],ground:&dyn Fn(f64,f64)->f64,contains:Option<&dyn Fn(f64,f64)->bool>,work:&mut Work<'_>,
+)->Result<usize>{
+    let parts = plan(site,contains,work)?;
     let count = parts.len();
     for p in &parts {
         let z0 = site.z;

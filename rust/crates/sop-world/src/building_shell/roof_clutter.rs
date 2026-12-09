@@ -1,4 +1,5 @@
 //! Source map/roofClutter.ts, cold decoration only; no roof/support/rigid authority.
+mod ipr;
 pub(super) struct RoofWall { pub nx:f64,pub nz:f64,pub a:[f64;2],pub t:[f64;2],pub from:f64,pub length:f64,pub top:f64,pub bays:usize }
 use crate::{Vertex,  building_stone::FacadeVertex, facade_route::StoneChunk};
 use anyhow::{Context, Result, ensure};
@@ -45,6 +46,10 @@ fn rgb(h: u32) -> V {
 }
 #[derive(Default, Clone, Copy, serde::Serialize)]
 pub struct Stats {
+    pub flat_sites:usize,
+    pub flat_parts:usize,
+    pub flat_triangles:usize,
+    pub flat_chunks:usize,
     pub aerials: usize,
     pub pots: usize,
     pub slope_chimneys: usize,
@@ -57,6 +62,7 @@ pub struct Stats {
 }
 struct Out<'a> {
     ground:&'a dyn Fn(f64,f64)->f64,
+    cancel:&'a dyn Fn()->bool,
     vertices: Vec<Vertex>,
     attrs: Vec<[f32; 4]>,
     limit: usize,
@@ -70,7 +76,7 @@ impl Out<'_> {
             .work
             .checked_add(n as u64)
             .context("roof clutter work overflow")?;
-        ensure!(self.work <= 20_000_000, "roof clutter bounded Source work");
+        ensure!(self.work <= 20_000_000&&!(self.cancel)(), "roof clutter bounded Source work/cancellation");
         Ok(())
     }
     fn tri(&mut self, a: V, mut b: V, mut c: V, want: V, col: V, w: f64) -> Result<()> {
@@ -289,7 +295,9 @@ pub(super) fn prepare(
     codes: &[u8],
     walls: &[RoofWall],
     hidden: &[u32],
+    flat_hidden:&[u32],
     available: usize,
+    size:[f64;2],origin:[f64;2],pitched:bool,cancel:&dyn Fn()->bool,
 ) -> Result<(Vec<StoneChunk>, Stats)> {
     let n = vertices.len() / 3;
     ensure!(n == codes.len(), "roof clutter actual input count");
@@ -305,6 +313,7 @@ pub(super) fn prepare(
     );
     let mut out = Out {
         ground,
+        cancel,
         vertices: Vec::new(),
         attrs: Vec::new(),
         limit: available,
@@ -312,6 +321,9 @@ pub(super) fn prepare(
         work: 0,
         stats: Stats::default(),
     };
+    ipr::append(&mut out,vertices,codes,flat_hidden,size,origin)?;
+    let flat_end=out.vertices.len();
+    if pitched {
     let kept = |t: usize| hidden.binary_search(&(t as u32)).is_err();
     let material = |t: usize| codes[t] & 15;
     let mut order = Vec::new();
@@ -611,25 +623,28 @@ pub(super) fn prepare(
             }
         }
     }
+    }
     ensure!(
         out.vertices.len() == out.attrs.len(),
         "roof clutter complete attributes"
     );
     let sky = sky(&out.vertices, &out.attrs, &mut out.work)?;
     ensure!(out.work<=20_000_000,"roof clutter complete Source work");
-    let peak = base
+    ensure!(!(out.cancel)(),"cancelled roof clutter preparation");
+    let peak = (base
         + out.vertices.capacity() * 44
         + out.attrs.capacity() * 16
         + sky.capacity() * 4
         + out.vertices.len() * 3 * 84
-        + 4096;
+        + 4096).max(out.stats.preparation_bytes);
     ensure!(
         peak <= available,
         "roof clutter actual partition growth overlap"
     );
     let mut chunks = Vec::new();
-    for start in (0..out.vertices.len()).step_by(8192 * 3) {
-        let end = (start + 8192 * 3).min(out.vertices.len());
+    for (from,to) in [(0,flat_end),(flat_end,out.vertices.len())] {
+    for start in (from..to).step_by(8192 * 3) {
+        let end = (start + 8192 * 3).min(to);
         let vertices = out.vertices[start..end].to_vec();
         let attributes = (start..end)
             .map(|i| FacadeVertex {
@@ -653,8 +668,10 @@ pub(super) fn prepare(
             bounds,
             visibility: crate::Visibility::default(),
         });
+        if from==0&&to==flat_end{out.stats.flat_chunks+=1;}
     }
-    out.stats.triangles = out.vertices.len() / 3;
+    }
+    out.stats.triangles = (out.vertices.len()-flat_end) / 3;
     out.stats.work = out.work;
     out.stats.preparation_bytes = peak;
     out.stats.retained_bytes = chunks.capacity() * size_of::<StoneChunk>()

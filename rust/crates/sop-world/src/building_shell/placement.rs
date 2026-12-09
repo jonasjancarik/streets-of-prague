@@ -514,10 +514,15 @@ pub(super) fn place(
     world: &World,
     input: &Inputs,
     raw: &[u8],
-    mut vertices: Vec<Vertex>,
+    vertices: Vec<Vertex>,
     stats: &mut Stats,
     osm:Option<&crate::osm_buildings::Prepared>,
 ) -> Result<Placed> {
+    place_with_cancel(world,input,raw,vertices,stats,osm,&||false)
+}
+pub(super) fn place_with_cancel(
+    world:&World,input:&Inputs,raw:&[u8],mut vertices:Vec<Vertex>,stats:&mut Stats,osm:Option<&crate::osm_buildings::Prepared>,cancel:&dyn Fn()->bool,
+)->Result<Placed>{
     let n = vertices.len() / 3;
     charge(&mut stats.work, n as u64 * 64)?;
     let osm_codes;let osm_base;
@@ -643,6 +648,7 @@ pub(super) fn place(
             rows(&mut attrs, wall, s, 0.8 + fit * 0.45 / 31.);
         }
     }
+    let mut flat_hidden=world.landmarks.parents();flat_hidden.sort_unstable();flat_hidden.dedup();
     if osm.is_none(){
     // Source measured walls/chimneys retain their original linear photographic colour.
     let own = owner(&vertices, &attrs, base, |t| {
@@ -730,11 +736,10 @@ pub(super) fn place(
     if osm.is_none(){
         // Source computes roof attributes before openPassages cuts them. The
         // optional clutter keeps its existing separate cut-parent exclusions.
-        let mut roof_hidden=world.landmarks.parents();roof_hidden.sort_unstable();roof_hidden.dedup();
-        super::roof_surface::prepare(&mut vertices,&mut attrs,codes,&roof_hidden,&roof_walls,stats)?;
+        super::roof_surface::prepare(&mut vertices,&mut attrs,codes,&flat_hidden,&roof_walls,stats)?;
     }
     let roof_room=stats.preparation_limit.checked_sub(stats.preparation_bound).context("roof clutter same shell remaining credit")?;
-    let (roof,roof_stats)=if osm.is_some()||!world.render_roof_clutter{(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w),&vertices,codes,&roof_walls,&hidden,roof_room)?};
+    let (roof,roof_stats)=if osm.is_some(){(Vec::new(),super::roof_clutter::Stats::default())}else{super::roof_clutter::prepare(&|x,y|world.mapped_fence_height(x,y),&mut |v,a,w|input.detail_sky(world,v,a,w),&vertices,codes,&roof_walls,&hidden,&flat_hidden,roof_room,world.index.size,world.index.origin,world.render_roof_clutter,cancel)?};
     stats.preparation_bound=stats.preparation_bound.checked_add(roof_stats.preparation_bytes).context("roof clutter full shell peak")?;
     let (v, a, p) = split(vertices, attrs, walls, stats)?;
     Ok((v, a, p, mapped,specs,roof,roof_stats))
