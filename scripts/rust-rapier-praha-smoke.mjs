@@ -549,9 +549,10 @@ export async function main(argv,scenario=null){
   const throughputOptions=argv.filter(a=>a.startsWith('--product-throughput='));assert(throughputOptions.length<=1);const throughputMode=throughputOptions[0]?.split('=')[1]??null;assert(throughputMode===null||['single','batched'].includes(throughputMode));
   const throughputCharacter=throughputMode?'male-adult-04':null;
   const productStartCheck=argv.includes('--product-start-check');assert(!productStartCheck||scenario===null,'full product reuses this ordinary carrier directly');
+  const productPlayCheck=argv.includes('--product-play-check');assert(!productPlayCheck||productStartCheck&&!throughputMode,'ordinary play requires complete product startup');
   const productFeatureCheck=argv.includes('--product-feature-check');assert(!productFeatureCheck||productStartCheck&&!throughputMode,'product feature check requires ordinary complete Start/Continue/New, no throughput');
   const productToursCheck=argv.includes('--product-tours-check');assert(!productToursCheck||productFeatureCheck,'natural Tours tail requires the complete product feature check');
-  const productReturnMenuCheck=argv.includes('--product-return-menu-check');assert(!productReturnMenuCheck||productFeatureCheck,'Return Menu requires the complete product feature check');
+  const productReturnMenuCheck=argv.includes('--product-return-menu-check');assert(!productReturnMenuCheck||productFeatureCheck||productPlayCheck,'Return Menu requires the complete product feature check');
   const productReturnMenuFirstStart=argv.includes('--product-return-menu-first-start');assert(!productReturnMenuFirstStart||productReturnMenuCheck,'early Return timing requires --product-return-menu-check');
   const briefProductStep=argv.includes('--brief-product-step');assert(!briefProductStep||productStartCheck&&throughputMode==='single','product Step projection requires the complete single-tick throughput workload');
   const productStepReplies={requested:0,projected:0,waiting:0,full:0};let lastProductStep=null;
@@ -570,13 +571,13 @@ export async function main(argv,scenario=null){
   const briefWhenWaiting=argv.includes('--brief-when-waiting');
   const briefOwnedDrive=argv.includes('--brief-owned-drive');assert(!briefOwnedDrive||scenario?.ownedDriveProjection===true,'compact owned drive requires the ordinary parked observer');
   const fixedGraphics=graphicsInput(argv);
-  assert(!productFeatureCheck||fixedGraphics==='auto','product feature check preserves canonical Source Auto; no manual preset tour');
+  assert(!(productFeatureCheck||productPlayCheck)||fixedGraphics==='auto','product feature check preserves canonical Source Auto; no manual preset tour');
   const budgetOptions=argv.filter(a=>a.startsWith('--test-step-budget-ms='));assert(budgetOptions.length<=1,'one explicit scripted batch budget');
   const stepBudget=budgetOptions.length?Number(budgetOptions[0].split('=')[1]):null;
   assert(stepBudget===null||Number.isInteger(stepBudget)&&stepBudget>=25&&stepBudget<=250,'scripted batch budget25..250ms');
-  assert(argv.every(a=>a==='--product-start-check'||a==='--product-feature-check'||a==='--product-tours-check'||a==='--product-return-menu-check'||a==='--product-return-menu-first-start'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--product-throughput-recovery'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms|product-continue-character)=.+$/.test(a)),'unsupported R1 observer option');
+  assert(argv.every(a=>a==='--product-start-check'||a==='--product-play-check'||a==='--product-feature-check'||a==='--product-tours-check'||a==='--product-return-menu-check'||a==='--product-return-menu-first-start'||a==='--brief-owned-drive'||a==='--brief-when-waiting'||a==='--brief-product-step'||a==='--product-throughput-visuals'||a==='--product-throughput-recovery'||a==='--western-check'||a==='--controls-help-check'||a==='--resume-check'||a==='--ground-spacing-check'||a==='--look-check'||a==='--roof-quality-check'||a==='--canopy-check'||a==='--manual-quality-check'||a==='--product-throughput-queue-redraw'||/^--(binary|new-at|seed-profile|seed-slot|facade-cache|test-step-budget-ms|graphics|near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache|product-throughput|product-throughput-baseline|product-throughput-start-ms|product-continue-character)=.+$/.test(a)),'unsupported R1 observer option');
   const option=k=>argv.find(a=>a.startsWith('--'+k+'='))?.slice(k.length+3);assert(!option('product-throughput-baseline')||throughputMode,'comparison input requires short throughput mode');
-  const continueCharacter=option('product-continue-character')??null;assert(continueCharacter===null||productFeatureCheck&&continueCharacter==='female-adult-08','optional product Continue character uses the existing female-adult-08 UI picker');
+  const continueCharacter=option('product-continue-character')??null;assert(continueCharacter===null||(productFeatureCheck||productPlayCheck)&&continueCharacter==='female-adult-08','optional product Continue character uses the existing female-adult-08 UI picker');
   const initialTime=option('product-throughput-start-ms');assert(!initialTime||throughputMode&&/^\d+$/.test(initialTime)&&Number.isSafeInteger(Number(initialTime)),'recorded initial instant requires short throughput mode');
   if(!productStartCheck)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require --product-start-check');
   const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
@@ -839,6 +840,36 @@ export async function main(argv,scenario=null){
     finally{activeProductFootGuard=null;activeProductFootSequence=null;transportTiming=undefined;receipt.logical_control_sha256=hash(JSON.stringify(receipt.logical_controls));try{receipt.comparison=option('product-throughput-baseline')?compareThroughput(JSON.parse(read(resolve(root,option('product-throughput-baseline')),STATUS_JSON_LIMIT)),receipt):{comparable:false,reason:'baseline not supplied; pair only after recorded state/input checks'};json(join(out,'throughput.json'),receipt);}catch(artifactError){if(!receipt.error)throw artifactError;console.error('secondary throughput artifact error: '+artifactError.message);}}
     return receipt;
   }
+  // Short ordinary controls on the unchanged complete product launch.
+  async function productPlay(initial){
+    const receipt={complete:false,scope:'All18-family ordinary startup; short walk, original Hatch timed entry, Physical throttle/steer/brake/exit, manual Source save. Long traversal, audio and performance unqualified.'};
+    const path=join(out,'product-play.json'),speed=v=>Math.hypot(v.game.car.vx,v.game.car.vy);
+    let s=initial;const foot=[s.game.walker.x,s.game.walker.y],walked=s.game.distance_walked;
+    try{
+      originalHatch(s,{occupied:false});
+      s=await walkTo(nearestFrontDoor(s),'product-real-door-walk');
+      receipt.walk={from:foot,to:[s.game.walker.x,s.game.walker.y],distance:s.game.distance_walked-walked};
+      assert(receipt.walk.distance>.25,'ordinary walk produced no travel');
+      await shot('product-play-pedestrian-eye','eye');
+      s=await board();const key=originalHatch(s),origin=[s.game.car.x,s.game.car.y];
+      receipt.entry={key,sequence:s.physics.scene.steps,body:s.player_vehicle};mark('product-play-entered',s);
+      for(let n=0;n<240&&Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])<3;n+=4){s=await step({throttle:.25},4);assert.equal(originalHatch(s),key);}
+      assert(speed(s)>.2&&Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1])>=3,'Physical throttle produced no motion');
+      const heading=s.game.car.h;s=await step({throttle:.1,steer:.12},12);assert.equal(originalHatch(s),key);
+      assert(Math.abs(wrap(s.game.car.h-heading))>1e-5,'Physical steering produced no yaw');
+      const before=speed(s);let braking=false;
+      for(let n=0;n<120&&speed(s)>.15;n++){s=await step({throttle:-.5,handbrake:true},1);assert.equal(originalHatch(s),key);braking ||= s.game.car.braking;}
+      assert(braking&&speed(s)<before&&speed(s)<=.15,'actual braking did not stop the body');
+      receipt.drive={origin,to:[s.game.car.x,s.game.car.y],distance:Math.hypot(s.game.car.x-origin[0],s.game.car.y-origin[1]),speed_before_braking:before,stopped_speed:speed(s),heading_change:wrap(s.game.car.h-heading)};
+      mark('product-play-braked',s);await shot('product-play-driven-third','third');await shot('product-play-driven-overhead','overhead');
+      s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({},1);
+      assert(!s.game.driving&&!s.game.boarding.play,'ordinary timed exit failed');
+      s=await saved('hand:1');const snapshot=validator.upgrade(JSON.parse(savedRaw));assert(snapshot,'Source validator rejected manual save');
+      receipt.save={slot:'hand:1',sha256:hash(savedRaw),walker:[s.game.walker.x,s.game.walker.y],progress:s.progress,source:snapshot};
+      await shot('product-play-saved-third','third');receipt.complete=true;return receipt;
+    }catch(error){receipt.error=error.stack;throw error;}
+    finally{json(path,receipt);}
+  }
   async function productFeatures(){
     let s=valid(await call({op:'status'}));assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
     const receipt={complete:false,hardware_qualified:false,captures:[],observations:[]};json(join(out,'product-features.json'),receipt);
@@ -956,7 +987,7 @@ export async function main(argv,scenario=null){
   const helpPictures=[];
   try{await lease.take();deadline=Date.now()+scenarioAllowance;
     if(productStartCheck){
-      const completed=[];let throughput,features,tours;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,continueCharacter,liveNew:productToursCheck,returnMenu:productReturnMenuCheck,returnMenuAt:productReturnMenuFirstStart?'first-started':'continued',
+      const completed=[];let throughput,features,tours,play;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,continueCharacter,liveNew:productToursCheck||productPlayCheck,returnMenu:productReturnMenuCheck,returnMenuAt:productReturnMenuFirstStart?'first-started':'continued',
         validateLive:async label=>{const state=productFamilies(await ready('full-product-'+label));verifyGraphicsInput(state,fixedGraphics);return state;},
         afterLive:async(label,initial)=>{
           const guarded=productReturnMenuCheck&&label==='returned-continued';let stepped;
@@ -964,9 +995,9 @@ export async function main(argv,scenario=null){
           try{stepped=await step({},1);}finally{if(guarded){activeProductFootGuard=null;activeProductFootSequence=null;}}
           const next=productFamilies(await ready('full-product-'+label+'-step-current'));mark('full-product-'+label+'-completed-step',next);
           const row={label,epoch:next.physics.epoch,sequence:next.physics.scene.steps,clock:next.progress.clock,...(guarded?{native_guard:stepped.batch.product_foot_guard}:{})};completed.push(row);
-          if(throughputMode)throughput=await shortProductThroughput(next);if(productFeatureCheck&&label==='first-started')features=await productFeatures();if(productToursCheck&&label==='live-new-day')tours=await productTours(next);return row;
+          if(productPlayCheck&&label==='first-started')play=await productPlay(next);if(throughputMode)throughput=await shortProductThroughput(next);if(productFeatureCheck&&label==='first-started')features=await productFeatures();if(productToursCheck&&label==='live-new-day')tours=await productTours(next);return row;
         }});
-      result={seed_resume_used:false,scope:throughputMode?'Short ordinary first Start warm/neutral/authored-run throughput ONLY; no Continue/New/fullstartup/FPS acceptance':'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed,...(throughputMode?{throughput}: {}),...(productFeatureCheck?{features}: {}),...(productToursCheck?{tours}: {})};passed=true;
+      result={seed_resume_used:false,scope:throughputMode?'Short ordinary first Start warm/neutral/authored-run throughput ONLY; no Continue/New/fullstartup/FPS acceptance':'Canonical all18-family ordinary first Start/Continue/New, exact Source saves and real completed fixed step in each published Scene; no full-family gameplay/performance acceptance',runtime:{manifest_sha256:productRuntime.manifest_sha256,flags:productRuntime.flags,required_banks:productRuntime.required_banks,inputs:productRuntime.inputs,start:productRuntime.start},start_screen,completed,...(throughputMode?{throughput}: {}),...(productPlayCheck?{play}: {}),...(productFeatureCheck?{features}: {}),...(productToursCheck?{tours}: {})};passed=true;
     }else{
     let s=await start(seedSlot);verifyGraphicsInput(s,fixedGraphics);if(graphicsInputProof)graphicsInputProof.observed_choice=s.settings.graphics.stored.choice;if(newStart){checkStartupInputs(startupPlan,data);linkedConstructor=validateNewFoot(s,startupPlan);}else{assert.equal(s.progress.clock,seed.clock);assert.equal(s.game.driving,!!scenario?.ownedSeed);const actual=scenario?.ownedSeed?s.game.car:s.game.walker;assert(Math.hypot(actual.x-initial[0],actual.y-initial[1])<.003);}await shot('r1-cold-third','third');await shot('r1-cold-top','overhead');
     if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},'foot',{languages:true}));
