@@ -99,13 +99,14 @@ export function selfTestStartPlaces(){
  for(const edit of [q=>q.start_screen.place.held=[10,20],q=>q.start_screen.place.link=[3,4],q=>q.start_screen.screen.items[0].value='Random street',q=>q.start_screen.place.place='random']){const bad=structuredClone(linked);edit(bad);assert.throws(()=>initialStartPlace(bad,[1,2]));}
  assert.throws(()=>initialStartPlace(linked));linked.pause_menu.state.language='cs';linked.start_screen.screen.items[0].value='Místo z odkazu';assert.equal(initialStartPlace(linked,[1,2]).kind,'link');
 }
-export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false, continueCharacter = null, liveNew = false, returnMenu = false, returnMenuAt = 'continued'}) {
+export async function checkStartScreen({call, start, stop, out, profile, exited, pointerInput = false, focusWindow, validateLive, afterLive, freshFirst = false, linkedPoint = null, firstStartOnly = false, continueCharacter = null, liveNew = false, returnMenu = false, returnMenuAt = 'continued', coreNew = false}) {
   assert(!firstStartOnly||freshFirst&&typeof afterLive==='function','short throughput requires the real first Start');
   assert(continueCharacter===null||freshFirst&&!firstStartOnly&&continueCharacter==='female-adult-08','Continue character must use the ordinary existing picker');
   assert(!liveNew||freshFirst&&!firstStartOnly&&linkedPoint&&typeof afterLive==='function','live New requires the complete linked product lifecycle');
   assert(!returnMenu||freshFirst&&!firstStartOnly&&typeof afterLive==='function','Return Menu requires the complete product lifecycle');
   assert(['continued','first-started'].includes(returnMenuAt),'unsupported Return timing');
-  const receipt = {pointer_input:pointerInput};const ui=pointer(call);
+  assert(!coreNew||freshFirst&&!firstStartOnly&&linkedPoint,'core New requires the ordinary complete linked launch');
+  const receipt = {pointer_input:pointerInput,core_new_scope:coreNew?'ordinary linked New and live New; wider map qualification deferred':null};const ui=pointer(call);
   async function act(action) {
     const s = await call({op: 'start_screen', action});
     assert(!s.error, `start_screen ${action}: ${s.error}`);
@@ -463,6 +464,8 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
       await sleep(50);
     }
   }
+  let picked={point:[...launchPlace.point],name:launchPlace.kind};
+  if(!coreNew){
   s = await select(s, 'place');
   if(focusWindow)s=await startScreenFocus(s,{call,focusWindow});
   s = await act('activate');
@@ -494,7 +497,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
       s = await call({op: 'status'});
     }
   }
-  const picked = s.start_screen.place.map_view.selected;
+  picked = s.start_screen.place.map_view.selected;
   if(linkedPoint)assert.notDeepEqual(picked.point,launchPlace.point,'the map pick retained the linked launch point');
   else assert(!near(picked.point, random.at, 450), 'the pick did not leave the random street');
   receipt.map_capture = (await shot('start-screen-map')).capture_samples ?? null;
@@ -514,6 +517,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   }
   assert(s.start_screen.place.settled && s.start_screen.place.retargets === 1);
   assert(s.restoring && s.start_screen.holds, 'the re-aimed start published under the screen');
+  }
   s = await select(s, 'time');
   for (let i = 0; i < 4; i++) s = await act('right');
   assert.equal(s.start_screen.screen.items.find(i => i.item === 'time').value, L.night);
@@ -546,9 +550,10 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
   {
     const at = [s.game.walker.x, s.game.walker.y];
     assert(near(at, picked.point, 200), `walker ${at} is not at the picked spot ${picked.point}`);
-    assert.equal(s.start_screen.place.place,'map');assert.equal(s.start_screen.place.retargets,1);
+    assert.equal(s.start_screen.place.place,coreNew?launchPlace.kind:'map');assert.equal(s.start_screen.place.retargets,coreNew?0:1);
     assert.equal(s.start_screen.place.held,null,'published start retained its temporary cold owner');
-    assert(near(s.start_screen.place.moved_to,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6),'published Source map choice differs from the actual retarget');
+    if(coreNew){assert.equal(s.start_screen.place.moved_to,null);assert.equal(s.start_screen.place.spot,null);}
+    else assert(near(s.start_screen.place.moved_to,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6),'published Source map choice differs from the actual retarget');
     if(!linkedPoint)assert(!near(at, random.at, 250), 'the new game began at the random street');
     assert(s.ground_ready, 'no actual ground under the start');
     receipt.place = {launch:launchPlace,random: random.name, spot: picked.name, spot_point: picked.point, walker: at,
@@ -586,6 +591,7 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     assert.equal(s.physics.scene,null,'fresh held start retained the old Rapier Scene');assert.equal(s.player_vehicle.id,null);
     assert.equal(stored(autoPath(profile)),null,'confirmed New did not clear auto');assert.deepEqual(manuals(),manualBefore);
     const freshPlace=initialStartPlace(s,linkedPoint);
+    if(!coreNew){
     s=await select(s,'place');if(focusWindow)s=await startScreenFocus(s,{call,focusWindow});
     await act('activate');s=await map('open','live-new-map');
     for(let i=0;i<3;i++)s=await call({op:'map',action:'zoom_in'});
@@ -596,13 +602,15 @@ export async function checkStartScreen({call, start, stop, out, profile, exited,
     }
     assert.deepEqual(s.start_screen.place.map_view.selected.point,picked.point,'repeated ordinary map gesture changed the existing product point');
     await act('activate');s=await map('closed','live-new-map-start-here');
+    }
     s=await select(s,'time');s=await act('right');s=await act('right');
     assert.equal(s.start_screen.screen.items.find(i=>i.item==='time').value,lang==='cs'?'Poledne':'Midday');
     s=await select(s,'go');await act('activate');s=await live('live-new-day');
     assert.equal(s.pause_menu.scene_epoch,before.epoch+1);assert.equal(s.physics.epoch,before.epoch+1);
     assert(!s.game.driving&&!s.game.paused&&!s.game.boarding.play&&!s.player_vehicle.controlled);
     assert.equal(s.start_screen.place.held,null,'live New retained its temporary cold owner');
-    assert(near(s.start_screen.place.moved_to,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6));
+    if(coreNew){assert.equal(s.start_screen.place.place,'link');assert.equal(s.start_screen.place.retargets,0);assert.equal(s.start_screen.place.spot,null);assert.equal(s.start_screen.place.moved_to,null);assert(near([s.game.walker.x,s.game.walker.y],linkedPoint,200));}
+    else assert(near(s.start_screen.place.moved_to,picked.point,1e-6)&&near(s.start_screen.place.spot.point,picked.point,1e-6));
     assert(Math.abs(((s.progress.clock%86400)+86400)%86400-46800)<5,'Source Midday begins at13:00');
     assert.equal(stored(autoPath(profile)),null,'unplayed fresh scene rewrote auto');assert.deepEqual(manuals(),manualBefore);
     receipt.live_new={confirmation,previous_epoch:before.epoch,epoch:s.physics.epoch,auto_cleared:true,manual_sha256:manualBefore,launch_place:freshPlace,spot_point:picked.point,dressed:dressed(s,'live New'),capture_samples:(await shot('start-screen-live-new-day')).capture_samples??null};

@@ -987,7 +987,7 @@ export async function main(argv,scenario=null){
   const helpPictures=[];
   try{await lease.take();deadline=Date.now()+scenarioAllowance;
     if(productStartCheck){
-      const completed=[];let throughput,features,tours,play;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,continueCharacter,liveNew:productToursCheck||productPlayCheck,returnMenu:productReturnMenuCheck,returnMenuAt:productReturnMenuFirstStart?'first-started':'continued',
+      const completed=[];let throughput,features,tours,play;const start_screen=await checkStartScreen({call,start,stop,out,profile,exited:null,freshFirst:true,firstStartOnly:!!throughputMode,focusWindow,linkedPoint:productRuntime.start.at,continueCharacter,coreNew:productPlayCheck,liveNew:productToursCheck||productPlayCheck,returnMenu:productReturnMenuCheck,returnMenuAt:productReturnMenuFirstStart?'first-started':'continued',
         validateLive:async label=>{const state=productFamilies(await ready('full-product-'+label));verifyGraphicsInput(state,fixedGraphics);return state;},
         afterLive:async(label,initial)=>{
           const guarded=productReturnMenuCheck&&label==='returned-continued';let stepped;
