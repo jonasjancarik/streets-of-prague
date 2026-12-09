@@ -1030,10 +1030,13 @@ impl NativeCrowd {
         }
     }
     pub fn status(&self) -> serde_json::Value {
+        let native_tours=cfg!(not(target_arch="wasm32"))&&self.source_population_enabled()&&self.tours.is_some();
         serde_json::json!({"profile":if self.source_population_enabled(){"source_logical_crowd_local_query_physics"}else{"native_known_ordinary_crowd"},"source":self.source_population_status(),"limit":self.limit,"capacity":self.capacity,"ordinary_capacity":self.base_capacity,"source_birth_reserved":self.source_birth_kind().is_some(),"tram_reserved":self.tram_reserved,"tram_extra_live":self.tram_extra_live(),"ambient":self.ambient_actors.len(),"spare_ejections":self.spare_ejections(),"active":self.poses.len(),"steps":self.steps,
             "shared_admission":self.shared_admission,"pending":self.pending().map(|p|serde_json::json!({"appearance":p.appearance,"x":p.x,"y":p.y,"edge":p.edge.raw().id,"station":p.station})),
             "poses":self.poses,"held":self.poses.iter().filter(|p|p.held).count(),"logical_cpu_bytes":self.retained_bytes(),"work":self.core.last_work(),
-            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"tours":self.tours_status(),"missing":["source_base_grid","complete_fences","injury_responders"]})
+            "fault":self.fault().map(|e|format!("{e:?}")),"mission":self.mission_status(),"tours":self.tours_status(),
+            "tours_scope":if cfg!(target_arch="wasm32"){"browser_deferred"}else if self.source_population_enabled(){"native_source_host"}else{"native_known_not_requested"},
+            "missing":if native_tours{["source_base_grid","complete_fences","injury_responders"].as_slice()}else{["source_base_grid","complete_fences","tours_passengers","injury_responders","tour_guide_umbrellas"].as_slice()}})
     }
 }
 fn support(ground: &impl Ground, p: &Person) -> Result<Option<Support>, NetworkError> {
