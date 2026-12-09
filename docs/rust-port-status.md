@@ -1,5 +1,35 @@
 # Rust engine port: remaining-stage ledger
 
+## Default mixed rail adapter integrated; combined candidate next — 9 December
+
+Reviewed return `b8b176504` is integrated as `7b6323dbc`. Ground uses the actual
+World-owned render witness first, with no duplicate IR Arc/loan/weak dependency.
+Only an identical default stream without a render witness may use authenticated
+physical IR; explicit refinement without its render witness has no such fallback.
+Ground, Native Seen identity and loan billing share the same selection rule.
+
+The named default matrix passes all four homes with the actual seven captured
+R1 tiles plus ordinary receivers, including empty-track neighbors. All four
+shared auxiliary caps pass; maximum total work is9,792,929 under10M and maximum
+bank including Arc is825,732B under1MiB. Level0 bed source is absent here.
+The real default mixed ownership/cancellation/retry/cap/release check passes in
+5.89s, with unchanged IR strong counts and exact World-only loans. Seven guard
+tests and strict World Clippy pass. Receipt:
+`.codex-attachments/r235-tram-repair/mixed-render-proof-result.json`.
+
+The full default-plus-explicit8/2 asserting matrix remains required and failing:
+52_61 has an Uncovered cell in the streamed finish path. Its exact source cause
+is unproven; guard, quality flags and geometry remain unchanged. Other captured
+quality recipes expose the separately recorded old paved headroom failures.
+No positive quality, bed-family, native GPU/runtime or throughput pass follows.
+
+Further quality fixture investigation is bounded for now. Main will build one
+combined candidate and use the unchanged canonical full-product/manualHigh
+recipe. Full per-tile status now exposes actual render_spacing and witness
+presence, so requested settings cannot substitute for produced content. If
+that canonical runtime reaches a remaining failure it must abort visibly;
+there is no quality downgrade or ignored failure exception.
+
 ## Actual render-ground witness producer integrated — 9 December
 
 Producer `954228d6d` is integrated as `304fc5614`; requesting-consumer gate
