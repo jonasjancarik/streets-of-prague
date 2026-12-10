@@ -42,13 +42,21 @@ fn actual_praha_water_packets(native:bool) -> Result<()> {
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
     let catalogue = Arc::new(crate::native_bins::Catalogue::decode(index.clone(), &ready(files.read("street-furniture.json"))?, &ready(files.read("lamps.bin.gz"))?)?);
-    for (id,captured) in [TileId(53,61), TileId(53,59), TileId(50,61)].into_iter().flat_map(|id|[false,true].map(|captured|(id,captured))) {
+    let receipt=std::env::var_os("SOP_WATER_NATIVE_RECEIPT").map(|path|->Result<serde_json::Value>{Ok(serde_json::from_slice(&std::fs::read(path)?)?)}).transpose()?;
+    let reply=receipt.as_ref().map(|r|r.get("reply").unwrap_or(r));
+    let exact=reply.map(|r|->Result<&serde_json::Value>{
+        let error=r["mapped_water"]["cpu"]["tiles"].as_array().context("actual water rows")?.iter().find(|r|!r["error"].is_null()).context("actual failed water tile")?;
+        r["static_tram"]["layers"].as_array().context("actual render input rows")?.iter().find(|r|r["ticket"]["tile"]==error["ticket"]["tile"]).context("actual water render input")
+    }).transpose()?;
+    let cases=if let Some(row)=exact {let id:[i32;2]=serde_json::from_value(row["ticket"]["tile"].clone())?;vec![(TileId(id[0],id[1]),row["r1_captured"]==true)]}
+        else {[TileId(53,61),TileId(53,59),TileId(50,61)].into_iter().flat_map(|id|[false,true].map(|captured|(id,captured))).collect()};
+    for (id,captured) in cases {
         let input = ready(TileBytes::fetch(&files,&index,id))?
             .with_standing_request(crate::standing_trees::Request::Requested)
             .with_land_use_request(crate::land_use::Request::Requested)
             .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
             .with_static_tram_request(crate::static_tram::Request::Requested);
-        let input=if native {
+        let mut input=if native {
             #[cfg(target_arch="wasm32")]
             { anyhow::bail!("Native water constructor is unavailable on wasm32"); }
             #[cfg(not(target_arch="wasm32"))]
@@ -63,10 +71,12 @@ fn actual_praha_water_packets(native:bool) -> Result<()> {
             input
             }
         }else{input.with_ground_spacing(crate::ground_quality::Spacing::default())?};
+        if let Some(row)=exact && !row["render_spacing"].is_null(){input=input.with_ground_spacing(crate::ground_quality::Spacing{fine:row["render_spacing"]["fine"].as_f64().context("actual fine spacing")?,flat:row["render_spacing"]["flat"].as_f64().context("actual flat spacing")?})?;}
         let p=if captured {input.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false)?}
             else {input.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false)?};
         if native {
-            assert!(p.world.source_ground&&p.world.render_spacing.is_none()&&p.world.render_roof_clutter&&p.shell_requested);
+            assert!(p.world.source_ground&&(exact.is_some()||p.world.render_spacing.is_none())&&p.world.render_roof_clutter&&p.shell_requested);
+            if let Some(row)=exact {assert_eq!(row["source_digest"],serde_json::to_value(p.source_digest)?);assert_eq!(row["stats"],serde_json::to_value(p.static_tram.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual tram Source bank")?.stats)?);}
             assert_eq!(p.world.standing_request,crate::standing_trees::Request::Requested);
             assert_eq!(p.world.land_use_request,crate::land_use::Request::Requested);
             assert_eq!(p.world.mapped_fences_request,crate::mapped_fences::Request::Requested);

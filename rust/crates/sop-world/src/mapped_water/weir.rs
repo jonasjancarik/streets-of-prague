@@ -323,6 +323,17 @@ fn slice(
             indices: Indices::new(Vec::new()),
         });
     }
+    // Classify immutable cutter faces once, then reserve their EXACT raw
+    // boundary capacities. Geometric Vec growth must not consume the retained
+    // output envelope before the existing lossless indexer can run.
+    let face_count=geometry.indices.len()/3;
+    m.phase(external+fixed+geometry.retained_bytes()+2*OUTPUT_BYTES+face_count+chunks.len()*size_of::<usize>())?;
+    let mut classes=Vec::<u8>::new();classes.try_reserve_exact(face_count)?;
+    let mut raw_counts=Vec::<usize>::new();raw_counts.try_reserve_exact(chunks.len())?;
+    m.work(chunks.len() as u64)?;raw_counts.resize(chunks.len(),0);
+    let scratch=classes.capacity()+raw_counts.capacity()*size_of::<usize>();
+    let fixed=fixed.checked_add(scratch).context("water classification storage")?;
+    m.phase(external+fixed+geometry.retained_bytes()+2*OUTPUT_BYTES)?;
     for ids in geometry.indices.as_chunks::<3>().0 {
         m.work(8)?;
         let k = extras[ids[0]];
@@ -339,6 +350,7 @@ fn slice(
         );
         if (a.sides[ids[0]] == 1) != wet {
             out.dropped += 1;
+            classes.push(0);
             continue;
         }
         m.phase(external + fixed + geometry.retained_bytes() + 2 * OUTPUT_BYTES)?;
@@ -351,16 +363,26 @@ fn slice(
                     && geometry.positions[ids[j]][2] == f64::from(t[(j + rotation) % 3].position[2])
             })
         });
-        if same {
-            old_kept[k as usize] = true;
-        } else {
-            let vertices = &mut out
-                .boundary
-                .iter_mut()
-                .find(|p| p.chunk == ci)
-                .unwrap()
-                .vertices;
-            vertices.try_reserve(3)?;
+        if same { old_kept[k as usize]=true; classes.push(1); }
+        else { raw_counts[ci]=raw_counts[ci].checked_add(3).context("water exact boundary count")?;classes.push(2); }
+    }
+    for i in 0..out.boundary.len() {
+        let count=raw_counts[out.boundary[i].chunk];
+        let bytes=count.checked_mul(size_of::<GeneralVertex>()).context("water exact boundary bytes")?;
+        let planned=out.bytes().checked_add(bytes).context("water exact output bytes")?;
+        ensure!(planned<=OUTPUT_BYTES,"water base boundary/index output: exact raw {planned} > {OUTPUT_BYTES}");
+        m.phase(external+fixed+geometry.retained_bytes()+a.sides.capacity()*2+planned)?;
+        out.boundary[i].vertices.try_reserve_exact(count)?;
+        m.phase(external+fixed+geometry.retained_bytes()+a.sides.capacity()*2+out.bytes())?;
+        ensure!(out.bytes()<=OUTPUT_BYTES,"water actual boundary capacity");
+    }
+    for (ids,&class) in geometry.indices.as_chunks::<3>().0.iter().zip(&classes) {
+        if class!=2 {continue;}
+        m.work(1)?;
+        let k=extras[ids[0]] as usize;
+        let (ci,original)=origins[k];
+        let t=original.map(|i|chunks[ci].vertices[i as usize]);
+        let vertices=&mut out.boundary.iter_mut().find(|p|p.chunk==ci).context("water counted boundary chunk")?.vertices;
             for &i in ids {
                 m.work(48)?;
                 let p = geometry.positions[i];
@@ -388,15 +410,11 @@ fn slice(
                     }),
                 });
             }
-        }
-        m.phase(
-            external + fixed + geometry.retained_bytes() + a.sides.capacity() * 2 + out.bytes(),
-        )?;
-        ensure!(
-            out.bytes() <= OUTPUT_BYTES,
-            "water base boundary/index output"
-        );
     }
+    ensure!(out.boundary.iter().all(|p|p.vertices.len()==raw_counts[p.chunk]),"water counted boundary cardinality");
+    ensure!(out.bytes()<=OUTPUT_BYTES,"water emitted boundary capacity");
+    drop(classes);drop(raw_counts);
+    let fixed=fixed.checked_sub(scratch).context("water classification release")?;
     for ((ci, tri), keep) in origins.into_iter().zip(old_kept) {
         if keep {
             m.work(3)?;
@@ -466,12 +484,31 @@ fn index_boundary(p: &mut Boundary, live: usize, m: &mut Meter<'_>) -> Result<()
     for (old, v) in p.vertices.iter().enumerate() {
         entries.push((crate::chunks::vertex_key(v, false), old));
     }
+    // Group exact position words first. Only coincident positions need the
+    // remaining eight attribute words sorted; every seam still participates.
+    // The resulting order is the same full eleven-word lexicographic order.
     let comparisons = std::cell::Cell::new(0_u64);
     entries.sort_unstable_by(|a, b| {
         comparisons.set(comparisons.get() + 1);
-        a.0.cmp(&b.0)
+        a.0[..3].cmp(&b.0[..3])
     });
-    m.work(comparisons.get() * 11 + n as u64 * 3)?;
+    m.work(comparisons.get() * 3 + n as u64 * 3)?;
+    let mut first=0;
+    while first<n {
+        let mut end=first+1;
+        while end<n {
+            m.work(3)?;
+            if entries[first].0[..3]!=entries[end].0[..3] {break;}
+            end+=1;
+        }
+        comparisons.set(0);
+        entries[first..end].sort_unstable_by(|a,b| {
+            comparisons.set(comparisons.get()+1);
+            a.0[3..].cmp(&b.0[3..])
+        });
+        m.work(comparisons.get()*8)?;
+        first=end;
+    }
     let count =
         entries.windows(2).filter(|p| p[0].0 != p[1].0).count() + usize::from(!entries.is_empty());
     // Both representations own the same Boundary/Vec headers. Index only when

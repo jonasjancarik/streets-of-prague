@@ -212,6 +212,8 @@ impl State {
                 );
             }
         }
+        // Destroy real CPU ownership before returning its resident credit.
+        r.ready = None;
         if r.cpu != 0 {
             if current {
                 ensure!(
@@ -222,7 +224,6 @@ impl State {
             r.cpu = 0;
             r.cpu_meta = 0;
         }
-        r.ready = None;
         Ok(())
     }
     pub fn before_replace(
@@ -355,9 +356,9 @@ impl State {
             permit,
         }))
     }
-    pub fn complete<R>(
+    pub fn complete(
         &mut self,
-        mut done: Finished<R>,
+        mut done: Finished<TemporaryCpu>,
         cache: &mut Cache<PreparedTile>,
     ) -> Result<bool> {
         ensure!(
@@ -365,7 +366,6 @@ impl State {
             "water stale completion"
         );
         let pending = self.pending.take().unwrap();
-        drop(done.permit.take());
         if pending.cancel.load(Ordering::Acquire) || !done.seen.current(cache) {
             return Ok(false);
         }
@@ -378,16 +378,17 @@ impl State {
         };
         match done.result {
             Ok(p) => {
+                let bytes=p.retained_bytes().checked_add(2*std::mem::size_of::<usize>()).context("water actual Arc retained bytes")?;
                 ensure!(
-                    p.retained_bytes() <= mapped_water::OUTPUT_BYTES
+                    bytes <= mapped_water::OUTPUT_BYTES
                         && p.pair().is_some_and(|pair| pair.matches(&r.seen.chunks)),
                     "water SourceAux output bound"
                 );
-                if !cache.add_fine_cpu_bytes(r.seen.ticket, p.retained_bytes()) {
+                if !cache.add_fine_cpu_from_permit(r.seen.ticket, bytes, done.permit.as_mut().context("water missing worker reservation")?) {
                     r.error = Some("shared CPU admission unavailable".into());
                     return Ok(false);
                 }
-                r.cpu = p.retained_bytes();
+                r.cpu = bytes;
                 r.ready = Some(p);
                 Ok(true)
             }
