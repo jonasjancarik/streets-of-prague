@@ -294,3 +294,22 @@ fn bounded_wrapper_packet(id:TileId,spacing:Option<crate::ground_quality::Spacin
     assert!(invalid.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).is_err());
     assert!(input().with_worker_budget(actual).build_r1(index,Some(sources),Some(catalogue),||true).is_err());
 }
+
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+#[ignore="exact R27355_56 ground render failure, real full packet4/8/no-roof detail; CPU only"]
+fn actual_native_55_56_render_source_packet(){
+ let files=Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").expect("actual Prague input path")));
+ let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+ let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+ let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+ let id=TileId(55,56);
+ let mut b=bytes(&files,&index,id).with_source_ground().with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+ .with_roof_clutter(false).with_ground_relief_request(crate::ground_relief::Request::Requested)
+ .with_ground_spacing(crate::ground_quality::Spacing{fine:4.,flat:8.}).unwrap();
+ ready(b.fetch_ground_relief(&files,&index));ready(b.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false)).unwrap();
+ assert_eq!(b.source_digest(),[112,225,84,157,204,26,211,241,141,38,68,27,123,6,40,138,55,169,100,188,175,2,207,4,104,229,171,219,227,123,1,52]);
+ let p=b.with_worker_budget(WorkerBudget::Generated).build_with_sources_and_coverage_and_bins(index,Some(sources),&[],Some(catalogue),||false).unwrap();
+ assert!(p.world.source_ground);assert_eq!(p.world.render_spacing,Some(crate::ground_quality::Spacing{fine:4.,flat:8.}));
+ assert!(!p.world.render_roof_clutter);assert!(p.physics.as_ref().unwrap().is_none());
+}

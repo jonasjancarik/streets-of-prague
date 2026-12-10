@@ -218,6 +218,30 @@ impl Output {
         self.ids.insert(key, id, b)?;
         Ok(id)
     }
+    /// Unjoined cells are authenticated pieces of the same original triangle.
+    /// Keep their exact corner/scalar words: the ordinary rounded vertex map
+    /// can collapse the thin cell that made the outline join ambiguous.
+    fn emit_cells<E>(&mut self,cells:&[&[Vertex]],label:u8,winding:f64,b:&mut Budget)->Result<(),E>{
+        b.check_cancel()?;
+        for cell in cells {
+            b.take(1)?;
+            if cell.len()<3{return Err(Error::Invalid);}
+            for i in 1..cell.len()-1 {
+                b.take(1)?;
+                let mut tri=[cell[0],cell[i],cell[i+1]];
+                let signed=cross(tri[0],tri[1],tri[2]);
+                if signed!=0. && sign(signed)!=winding{tri.swap(1,2);}
+                for v in tri {
+                    let id=self.geometry.positions.len();
+                    push(&mut self.geometry.positions,[v.p[0],0.,-v.p[1]],b.limits.vertices,b)?;
+                    push(&mut self.sides,label,b.limits.vertices,b)?;
+                    if let Some(alpha)=&mut self.geometry.extra{push(alpha,v.alpha,b.limits.vertices,b)?;}
+                    push(&mut self.geometry.indices,id,b.limits.indices,b)?;
+                }
+            }
+        }
+        b.check_cancel()?;Ok(())
+    }
     fn emit<E>(
         &mut self,
         label: u8,
@@ -441,7 +465,15 @@ fn triangle<P: CutSource>(
         let joined_bytes = joined.retained_bytes();
         drop(joined);
         b.bytes = before - joined_bytes - previous + out.retained_bytes();
-        result?;
+        if !result? {
+            // These are the original convex cells of THIS Source triangle,
+            // already classified by the real label provider. They certify the
+            // complete union (including holes made by other labels) without a
+            // guessed outer owner or quantized outline. Publish no joined
+            // faces before this decision; retain every original cell instead.
+            #[cfg(test)] eprintln!("ACTUAL_CUT_CELL_UNION side={side} parent={:?} cells={:?}",tri.map(|v|v.p),cells.iter().map(|r|r.iter().map(|v|v.p).collect::<Vec<_>>()).collect::<Vec<_>>());
+            out.emit_cells(&cells,side,winding,b)?;
+        }
     }
     Ok(())
 }
@@ -451,7 +483,7 @@ fn joined_triangles<E>(
     winding: f64,
     out: &mut Output,
     b: &mut Budget,
-) -> Result<(), E> {
+) -> Result<bool, E> {
     b.add(
         size_of::<Vec<&[Vertex]>>()
             + size_of::<Vec<f64>>()
@@ -489,7 +521,9 @@ fn joined_triangles<E>(
                 best = Some(candidate);
             }
         }
-        owners[id] = best.ok_or(Error::Invalid)?;
+        #[cfg(test)] if best.is_none(){eprintln!("ACTUAL_CUT_ORPHAN side={side} winding={winding} id={id} areas={areas:?} ring={:?} outers={:?}",ring.iter().map(|v|v.p).collect::<Vec<_>>(),outer.iter().map(|&i|rings[i].iter().map(|v|v.p).collect::<Vec<_>>()).collect::<Vec<_>>());}
+        let Some(owner)=best else{return Ok(false);};
+        owners[id] = owner;
     }
     let mut flat = Vec::new();
     let mut holes = Vec::new();
@@ -528,7 +562,7 @@ fn joined_triangles<E>(
         drop(ids);
         b.release(charge);
     }
-    Ok(())
+    Ok(true)
 }
 /// Consumes unpublished geometry and owned outlines. Source/provider ownership,
 /// cancellation and a complete tile-generation publication remain host gates.
@@ -649,4 +683,28 @@ fn prepare<P: CutSource>(
         },
         sides: out.sides,
     })
+}
+
+#[cfg(test)]
+mod cell_union_tests {
+ use super::*;
+ #[test]
+ fn actual_55_56_thin_cells_keep_every_exact_corner_scalar_and_fan(){
+  let xy=[
+   [[-3313.84,1023.71],[-3316.622632959679,1024.7731713527746],[-3316.6226329748265,1024.7731713134897],[-3315.0692950439457,1024.1796813964843]],
+   [[-3316.622632959679,1024.7731713527746],[-3316.6226358362833,1024.7731724518499],[-3316.622635851447,1024.7731724125713],[-3316.6226329748265,1024.7731713134897]]];
+  let cells=xy.map(|r|std::array::from_fn::<_,4,_>(|i|Vertex{p:r[i],alpha:i as f64/8.,original:usize::MAX}));
+  let refs=cells.each_ref().map(|r|r.as_slice());
+  let new=||Output{geometry:Geometry{extra:Some(Vec::new()),..Default::default()},sides:Vec::new(),ids:Ids{table:Vec::new(),len:0}};
+  let mut out=new();let mut b=Budget{cancel:None,limits:Limits::default(),bytes:out.retained_bytes(),peak:0,work:0};
+  out.emit_cells::<Infallible>(&refs,2,1.,&mut b).unwrap();
+  let expected=cells.iter().flat_map(|r|[[r[0],r[1],r[2]],[r[0],r[2],r[3]]]).flatten().collect::<Vec<_>>();
+  assert_eq!(out.geometry.positions.len(),12);assert_eq!(out.geometry.indices,(0..12).collect::<Vec<_>>());
+  for (i,v) in expected.iter().enumerate(){assert_eq!(out.geometry.positions[i].map(f64::to_bits),[v.p[0],0.,-v.p[1]].map(f64::to_bits));assert_eq!(out.geometry.extra.as_ref().unwrap()[i].to_bits(),v.alpha.to_bits());}
+  assert!(out.sides.iter().all(|&s|s==2));assert!(out.ids.table.is_empty());
+  // The actual sub-EPS-wide cell remains two genuine triangles, not a line.
+  for tri in out.geometry.indices.as_chunks::<3>().0{let t=tri.map(|i|out.geometry.positions[i]);assert!((t[1][0]-t[0][0])*(t[2][2]-t[0][2])-(t[1][2]-t[0][2])*(t[2][0]-t[0][0])!=0.);}
+  let mut low=new();let mut cap=Budget{cancel:None,limits:Limits{vertices:11,..Limits::default()},bytes:low.retained_bytes(),peak:0,work:0};assert_eq!(low.emit_cells::<Infallible>(&refs,2,1.,&mut cap),Err(Error::Limit));
+  let mut low=new();let mut cap=Budget{cancel:None,limits:Limits{work:1,..Limits::default()},bytes:low.retained_bytes(),peak:0,work:0};assert_eq!(low.emit_cells::<Infallible>(&refs,2,1.,&mut cap),Err(Error::Limit));
+ }
 }
