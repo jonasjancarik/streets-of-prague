@@ -571,9 +571,9 @@ impl State {
             cancel,
         })
     }
-    pub fn complete<R>(
+    pub fn complete(
         &mut self,
-        mut finished: Finished<R>,
+        mut finished: Finished<sop_world::streaming::TemporaryCpu>,
         cache: &mut Cache<PreparedTile>,
         other_projection_bytes: usize,
     ) -> Result<bool, Error> {
@@ -585,7 +585,6 @@ impl State {
             return Err(Error::Stale);
         }
         let pending = self.pending.take().unwrap();
-        drop(finished.permit.take());
         if pending.cancel.load(Ordering::Acquire)
             || !pending.signature.current(cache)
             || !finished.signature.current(cache)
@@ -613,7 +612,11 @@ impl State {
                     ));
                     return Ok(false);
                 }
-                if !cache.add_fine_cpu_bytes(row.home.ticket, bytes) {
+                // The actual worker loan covers the unpublished mesh through
+                // every owner/cap refusal. Transfer only this output's bytes
+                // into its resident owner before releasing the unused loan.
+                let permit = finished.permit.as_mut().ok_or(Error::Accounting)?;
+                if !cache.add_fine_cpu_from_permit(row.home.ticket, bytes, permit) {
                     row.error = Some("shared CPU budget".into());
                     return Ok(false);
                 }
