@@ -244,6 +244,25 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
         source.retained_bytes(),
         owners.len()
     );
+    if std::env::var_os("SOP_NATIVE_RASTER").is_some() {
+        let projected = crate::facade_shade::prepare_raster(&source, &owners, Limits::default(), 1024 * 1024 - 2 * std::mem::size_of::<usize>(), &|| false);
+        eprintln!("ACTUAL_RASTER {:?}", projected.as_ref().map(|p| (p.metrics(), p.retained_bytes(), p.stored_vertices(), p.draw_indices(), p.sources().len(), p.pieces().len(), p.receivers().len(), p.references().len(), p.patches.vertices().len(), p.patches.indices().len())));
+        let p = projected.expect("complete real raster preparation and retained input caps");
+        assert_eq!(p.sources(), source.triangles);
+        assert_eq!(p.metrics().source_triangles, source.triangles.len());
+        for piece in p.pieces() {
+            assert!(piece.count > 0);
+            let refs = &p.references()[piece.first as usize..(piece.first + piece.count) as usize];
+            assert!(refs.windows(2).all(|ids| p.receivers()[ids[0] as usize].order < p.receivers()[ids[1] as usize].order));
+            let t = p.source_piece(piece).unwrap();
+            assert!(t.iter().flatten().all(|v| v.is_finite()));
+        }
+        assert!(matches!(crate::facade_shade::prepare_raster(&source, &[], Limits::default(), 1024 * 1024 - 16, &|| false), Err(super::super::Error::Foreign)));
+        assert!(matches!(crate::facade_shade::prepare_raster(&source, &owners, Limits::default(), 1024 * 1024 - 16, &|| true), Err(super::super::Error::Cancelled)));
+        let unproven=tiles.iter().map(|(ticket,tile)|Ground::from_tile(*ticket,tile).unwrap()).collect::<Vec<_>>();
+        assert!(matches!(crate::facade_shade::prepare_raster(&source,&unproven,Limits::default(),1024*1024-16,&||false),Err(super::super::Error::Foreign)),"new native visibility API requires authenticated producer provenance");
+        return;
+    }
     let projected = prepare(&source, &owners, Limits::default(), &|| false);
     eprintln!(
         "ACTUAL_NATIVE_BANK {:?}",

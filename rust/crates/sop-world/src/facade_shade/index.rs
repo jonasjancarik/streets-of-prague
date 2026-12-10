@@ -75,6 +75,11 @@ impl Ground {
             self.source.as_ref().map(|p| p.layers())
         }
     }
+    /// Authenticated actual render producer, independent of any one face's
+    /// optional pre-cast seam witness. Native visibility inputs require this.
+    pub(crate) fn has_source_producer(&self) -> bool {
+        self.render_proof || self.source.is_some()
+    }
     pub fn pin_bytes(&self) -> usize {
         self.pin_bytes
     }

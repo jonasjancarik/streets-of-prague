@@ -8,7 +8,9 @@ use std::{
 mod geometry;
 mod index;
 mod retained;
-pub use geometry::{Prepared, Vertex, prepare};
+mod raster;
+pub use geometry::{Prepared, Vertex, prepare, prepare_raster};
+pub use raster::{Piece as RasterPiece, RasterProjection, Receiver as RasterReceiver};
 pub use index::{Ground, GroundIndex, GroundTriangle};
 pub use retained::{ProjectionMetrics, Retained};
 #[derive(Clone, Copy, Debug)]

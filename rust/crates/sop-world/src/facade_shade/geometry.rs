@@ -486,6 +486,68 @@ fn push(out: &mut Vec<Cell>, c: Cell) -> Result<()> {
     out.push(c);
     Ok(())
 }
+/// Native shader arithmetic is admitted only when the original receiver basis
+/// and the complete original Source domain give finite f32 projections. This
+/// is an eligibility proof, never a clamp: otherwise use the complete CPU mesh.
+fn raster_numeric(root: [[f32;4];3], candidates: &[GroundTriangle], meter: &mut Meter<'_>) -> Result<bool> {
+    for t in candidates {
+        meter.tick(12)?;
+        if t.points.iter().flatten().any(|v| !v.is_finite()) { return Err(Error::Invalid); }
+        let [a,b,c] = t.points.map(|p|p.map(|v|v as f32));
+        let u=[b[0]-a[0],b[2]-a[2]]; let v=[c[0]-a[0],c[2]-a[2]];
+        let d=u[0]*v[1]-u[1]*v[0];
+        if d==0. || !d.is_finite() { return Ok(false); }
+        let dx=((b[1]-a[1])*v[1]-(c[1]-a[1])*u[1])/d;
+        let dz=(u[0]*(c[1]-a[1])-v[0]*(b[1]-a[1]))/d;
+        if !dx.is_finite() || !dz.is_finite() { return Ok(false); }
+        let mx=root.iter().map(|p|(p[0]-a[0]).abs()).fold(0.,f32::max);
+        let mz=root.iter().map(|p|(p[2]-a[2]).abs()).fold(0.,f32::max);
+        let magnitude=f64::from(a[1].abs())+f64::from(dx.abs())*f64::from(mx)+f64::from(dz.abs())*f64::from(mz);
+        // Fourfold numerical headroom covers the shader's ordered sum and
+        // convex dyadic subdivisions. This only narrows the new fast path.
+        if !magnitude.is_finite() || magnitude>f64::from(f32::MAX)*0.25 { return Ok(false); }
+    }
+    Ok(true)
+}
+/// Native draw clips original receiver triangles and resolves their visibility.
+/// CPU admission still proves the entire Source footprint against actual final
+/// geometry. An unsupported footprint requests the complete legacy seam path;
+/// cancellation, invalid input, partition and work failures never retry.
+fn raster_coverage(
+    source: [[f64; 4]; 3], candidates: &[GroundTriangle], current: &mut Vec<Cell>, next: &mut Vec<Cell>,
+    input_ulp: f64, close_quantization: bool, meter: &mut Meter<'_>,
+) -> Result<Option<Slivers>> {
+    current.clear();
+    let mut first = Cell::empty(None);
+    for p in source { first.push([p[0], p[2], p[3]])?; }
+    push(current, first)?;
+    for (ci, t) in candidates.iter().enumerate() {
+        meter.tick(9)?;
+        if t.points.iter().flatten().any(|v| !v.is_finite()) { return Err(Error::Invalid); }
+        let [a,b,c] = t.points;
+        let area = cross([b[0]-a[0], b[2]-a[2]], [c[0]-a[0], c[2]-a[2]]);
+        if !area.is_finite() || area.abs() <= AREA_EPS { return Err(Error::Invalid); }
+        let sign = area.signum();
+        next.clear();
+        for &cell in current.iter() {
+            meter.tick(1)?;
+            if cell.winner.is_some() { push(next, cell)?; continue; }
+            let mut inside = cell;
+            for i in 0..3 {
+                if inside.len < 3 { break; }
+                let (yes,no) = split(inside, t.points[i], t.points[(i+1)%3], sign, meter)?;
+                push(next,no)?; inside=yes;
+            }
+            inside.winner=Some(ci); push(next,inside)?;
+        }
+        std::mem::swap(current,next);
+    }
+    match finish_cells(current,input_ulp,close_quantization,0,first.area().abs()) {
+        Ok(proof) => Ok(Some(proof)),
+        Err(Error::Uncovered{..}) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 #[allow(clippy::too_many_arguments)]
 fn cells_with_source(
     source: [[f64; 4]; 3],
@@ -902,6 +964,9 @@ struct Slivers {
 #[derive(Default)]
 struct Stats {
     output_peak: usize,
+    raster: Option<super::raster::Builder>,
+    source_face: u32,
+    root_source: [[f32;4];3],
     output_index: Option<OutputIndex>,
     attempts: usize,
     subfaces: usize,
@@ -1012,6 +1077,27 @@ fn emit_cells(
         None,
     )
 }
+fn projection_vertex(ground: &GroundTriangle, p: [f64; 3]) -> Result<Vertex> {
+    let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
+    if position.iter().any(|v| !v.is_finite()) {
+        return Err(Error::Invalid);
+    }
+    Ok(Vertex { position, alpha: p[2] as f32 })
+}
+/// Preserve the original scalar/f32 checks on CPU coverage witnesses. The native
+/// draw uses finite original receiver vertices and resolves visibility itself.
+fn raster_winners(current: &[Cell], candidates: &[GroundTriangle], meter: &mut Meter<'_>) -> Result<u32> {
+    let mut visible = 0u32;
+    for cell in current {
+        meter.tick(1)?;
+        let winner = cell.winner.ok_or(Error::MissingGround)?;
+        visible |= 1u32.checked_shl(winner.try_into().map_err(|_| Error::Invalid)?).ok_or(Error::Invalid)?;
+        let ground = candidates.get(winner).ok_or(Error::Invalid)?;
+        // Preserve the exact scalar/f32 finite checks from mesh emission.
+        for &p in &cell.points[..cell.len] { meter.tick(1)?; projection_vertex(ground, p)?; }
+    }
+    Ok(visible)
+}
 #[allow(clippy::too_many_arguments)]
 fn emit_cells_indexed(
     current: &[Cell],
@@ -1095,18 +1181,12 @@ fn emit_cells_indexed(
         }
         let mut corner_ids = [0u32; MAX_POINTS];
         for (corner, &p) in cell.points[..cell.len].iter().enumerate() {
-            let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
-            if position.iter().any(|v| !v.is_finite()) {
-                return Err(Error::Invalid);
-            }
+            let vertex = projection_vertex(ground, p)?;
+            let position = vertex.position;
             for k in 0..3 {
                 bounds[0][k] = bounds[0][k].min(position[k]);
                 bounds[1][k] = bounds[1][k].max(position[k]);
             }
-            let vertex = Vertex {
-                position,
-                alpha: p[2] as f32,
-            };
             corner_ids[corner] = if let Some(index) = output_index.as_deref_mut() {
                 index.intern(vertex, vertices, meter)?
             } else {
@@ -1126,6 +1206,7 @@ fn project_piece(
     index: &GroundIndex<'_>,
     t: [[f64; 4]; 3],
     depth: u32,
+    path: u32,
     source_neighbours: bool,
     resolve_crossings: bool,
     combined_quantization: bool,
@@ -1189,6 +1270,7 @@ fn project_piece(
                 index,
                 [t[edge], mid, t[k]],
                 depth + 1,
+                path | ((edge as u32 * 2) << (3 * depth)),
                 source_neighbours,
                 resolve_crossings,
                 combined_quantization,
@@ -1207,6 +1289,7 @@ fn project_piece(
                 index,
                 [mid, t[j], t[k]],
                 depth + 1,
+                path | ((edge as u32 * 2 + 1) << (3 * depth)),
                 source_neighbours,
                 resolve_crossings,
                 combined_quantization,
@@ -1236,18 +1319,14 @@ fn project_piece(
             input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
         }
     }
-    let projected = cells_with_source(
-        t,
-        candidates,
-        current,
-        next,
-        input_ulp,
-        resolve_crossings,
-        combined_quantization,
-        &|t| index.source(t),
-        Some(index),
-        meter,
-    );
+    let raster_proof = if stats.raster.is_some() && raster_numeric(stats.root_source,candidates,meter)? {
+        raster_coverage(t,candidates,current,next,input_ulp,combined_quantization,meter)?
+    } else { None };
+    let raster_direct = raster_proof.is_some();
+    let projected = if let Some(proof) = raster_proof { Ok(proof) } else { cells_with_source(
+        t, candidates, current, next, input_ulp, resolve_crossings, combined_quantization,
+        &|t| index.source(t), Some(index), meter,
+    ) };
     if !source_neighbours && matches!(projected, Err(Error::Uncovered { .. })) {
         // Most faces need only final-render intersections. An unsupported
         // footprint additionally needs pre-cast neighbors for exact seam proof.
@@ -1256,6 +1335,7 @@ fn project_piece(
             index,
             t,
             depth,
+            path,
             true,
             resolve_crossings,
             combined_quantization,
@@ -1285,6 +1365,15 @@ fn project_piece(
     stats.skipped.max_width = stats.skipped.max_width.max(skipped.max_width);
     stats.skipped.max_ulp = stats.skipped.max_ulp.max(skipped.max_ulp);
     stats.covered_area += current.iter().map(|c| c.area().abs()).sum::<f64>();
+    if raster_direct && let Some(raster) = stats.raster.as_mut() {
+        raster_winners(current, candidates, meter)?;
+        if current.is_empty() { return Ok(()); }
+        // Every actual receiver remains available for highest-plane selection
+        // in the native draw; CPU coverage witnesses are not visibility masks.
+        let visible = ((1u64 << candidates.len()) - 1) as u32;
+        return raster.record(stats.source_face, path | (depth << 24), t, candidates, visible, meter, &mut stats.output_peak);
+    }
+
     #[cfg(test)]
     let emit_start = meter.work;
     let emitted = emit_cells_indexed(
@@ -1540,11 +1629,27 @@ fn project_streamed(
 }
 /// All-or-none output: callers publish only this successful whole receipt.
 pub fn prepare(
+    source: &Source, owners: &[Ground], limits: Limits, cancelled: &dyn Fn() -> bool,
+) -> Result<Prepared> {
+    prepare_internal(source, owners, limits, cancelled, false).map(|p| p.0)
+}
+/// Complete CPU coverage/seam proof with separate native visibility inputs. Renderer integration
+/// and actual picture qualification are required before a native caller uses it.
+pub fn prepare_raster(
+    source: &Source, owners: &[Ground], limits: Limits, retained_limit: usize, cancelled: &dyn Fn() -> bool,
+) -> Result<super::raster::RasterProjection> {
+    if source.tram.is_none() || retained_limit > limits.bytes { return Err(Error::Invalid); }
+    if owners.iter().any(|o| !o.has_source_producer()) { return Err(Error::Foreign); }
+    let (patches, builder) = prepare_internal(source, owners, limits, cancelled, true)?;
+    builder.ok_or(Error::Invalid)?.finish(patches, limits, source.retained_bytes(), retained_limit, cancelled)
+}
+fn prepare_internal(
     source: &Source,
     owners: &[Ground],
     limits: Limits,
     cancelled: &dyn Fn() -> bool,
-) -> Result<Prepared> {
+    raster_requested: bool,
+) -> Result<(Prepared, Option<super::raster::Builder>)> {
     #[cfg(test)]
     work_probe::reset();
     limits.validate()?;
@@ -1578,7 +1683,7 @@ pub fn prepare(
         return Err(Error::Foreign);
     }
     if source.needed.is_empty() {
-        return Ok(Prepared {
+        return Ok((Prepared {
             vertices: Vec::new(),
             indices: Vec::new(),
             unique_vertices: true,
@@ -1603,7 +1708,7 @@ pub fn prepare(
             max_streamed_candidates: 0,
             source_seam_cells: 0,
             source_seam_area: 0.,
-        });
+        }, if raster_requested { Some(super::raster::Builder::new(source, &mut meter, &mut 0)?) } else { None }));
     }
     let mut vertices = Vec::new();
     meter.reserve(&mut vertices, limits.output_vertices)?;
@@ -1690,9 +1795,14 @@ pub fn prepare(
             meter.bytes = meter.bytes.checked_sub(old_bytes).ok_or(Error::Invalid)?;
         }
     }
+    if raster_requested {
+        stats.raster = Some(super::raster::Builder::new(source, &mut meter, &mut stats.output_peak)?);
+    }
     let mut source_area = 0.;
     for &t in &source.triangles {
         meter.tick(1)?;
+        stats.source_face = count as u32;
+        if raster_requested { meter.tick(12)?; stats.root_source = t; }
         count += 1;
         if count > limits.source_triangles {
             return Err(Error::Limit);
@@ -1707,6 +1817,7 @@ pub fn prepare(
         project_piece(
             &index,
             t.map(|p| p.map(f64::from)),
+            0,
             0,
             false,
             true,
@@ -1769,6 +1880,9 @@ pub fn prepare(
                 e
             }
         })?;
+        if let Some(raster) = &stats.raster {
+            raster.check_output(vertices.len(), indices.len(), limits)?;
+        }
     }
     if (source_area - stats.covered_area - stats.skipped.area - stats.skipped.collapsed_area).abs()
         > 1e-9 * (1. + source_area)
@@ -1800,7 +1914,7 @@ pub fn prepare(
     }
     #[cfg(test)]
     work_probe::report(index.work(), meter.work);
-    Ok(Prepared {
+    Ok((Prepared {
         vertices,
         indices,
         unique_vertices,
@@ -1825,7 +1939,7 @@ pub fn prepare(
         max_streamed_candidates: stats.max_streamed_candidates,
         source_seam_cells: stats.skipped.seam_cells,
         source_seam_area: stats.skipped.seam_area,
-    })
+    }, stats.raster))
 }
 #[cfg(test)]
 pub(super) fn retention_fixture(vertices: Vec<Vertex>, indices: Vec<u32>) -> Prepared {
@@ -2294,6 +2408,50 @@ mod tests {
             points: [[0., h, 0.], [2., h, 0.], [0., h, 2.]],
             order: 0,
         }
+    }
+    #[test]
+    fn native_projection_numeric_eligibility_falls_back_without_clamping_geometry() {
+        let root=[[0.,0.,0.,0.],[1.,0.,0.,1.],[0.,0.,1.,0.5]];
+        let mut meter=Meter{limits:Limits::default(),work:0,bytes:0,cancelled:&||false};
+        assert_eq!(raster_numeric(root,&[tri(1.)],&mut meter),Ok(true));
+        let mut thin=tri(0.);
+        thin.points=[[0.,0.,0.],[4096.,0.,4095.999755859375],[4095.999755859375,0.,4095.99951171875]];
+        let [a,b,c]=thin.points;
+        assert!(cross([b[0]-a[0],b[2]-a[2]],[c[0]-a[0],c[2]-a[2]]).abs()>AREA_EPS);
+        assert_eq!(raster_numeric(root,&[thin],&mut meter),Ok(false),"real f64 geometry must retain complete CPU path when shader basis collapses");
+        let mut bad=tri(1.);bad.points[1][1]=f64::INFINITY;
+        assert_eq!(raster_numeric(root,&[bad],&mut meter),Err(Error::Invalid));
+        meter.cancelled=&||true;
+        assert_eq!(raster_numeric(root,&[tri(1.)],&mut meter),Err(Error::Cancelled));
+    }
+    #[test]
+    fn raster_coverage_preserves_whole_source_and_requests_real_seam_proof_for_holes() {
+        let source = [[0.,0.,0.,0.],[1.,0.,0.,1.],[0.,0.,1.,0.5]];
+        let mut meter = Meter { limits: Limits::default(), work: 0, bytes: 0, cancelled: &|| false };
+        let mut current = Vec::with_capacity(MAX_CELLS); let mut next = Vec::with_capacity(MAX_CELLS);
+        let proof = raster_coverage(source,&[tri(0.),tri(2.)],&mut current,&mut next,0.,false,&mut meter).unwrap().unwrap();
+        assert_eq!(proof.seam_cells,0);
+        assert_eq!(current.iter().map(|c|c.area().abs()).sum::<f64>(),0.5);
+        assert!(current.iter().all(|c|c.winner==Some(0)),"coverage witness is independent of later GPU visibility");
+        let mut missing=tri(0.); for p in &mut missing.points {p[0]+=4.;}
+        assert!(raster_coverage(source,&[missing],&mut current,&mut next,0.,false,&mut meter).unwrap().is_none());
+        let mut invalid=tri(0.); invalid.points[0][1]=f64::NAN;
+        assert_eq!(raster_coverage(source,&[invalid],&mut current,&mut next,0.,false,&mut meter),Err(Error::Invalid));
+        meter.cancelled=&||true;
+        assert_eq!(raster_coverage(source,&[tri(0.)],&mut current,&mut next,0.,false,&mut meter),Err(Error::Cancelled));
+    }
+    #[test]
+    fn raster_winners_follow_complete_visible_cells_and_preserve_finite_refusal() {
+        let source = [[0.,0.,0.,0.],[1.,0.,0.,1.],[0.,0.,1.,0.5]];
+        let candidates = [tri(0.), tri(1.)];
+        let mut meter = Meter { limits: Limits::default(), work: 0, bytes: 0, cancelled: &|| false };
+        let mut current = Vec::with_capacity(MAX_CELLS); let mut next = Vec::with_capacity(MAX_CELLS);
+        cells(source, &candidates, &mut current, &mut next, 0., true, false, &mut meter).unwrap();
+        assert_eq!(raster_winners(&current, &candidates, &mut meter).unwrap(), 2);
+        let mut bad = candidates; bad[1].points[0][1] = f64::INFINITY;
+        assert_eq!(raster_winners(&current, &bad, &mut meter), Err(Error::Invalid));
+        meter.cancelled = &|| true;
+        assert_eq!(raster_winners(&current, &candidates, &mut meter), Err(Error::Cancelled));
     }
     #[test]
     fn hidden_overlap_defers_area_without_hiding_invalid_visible_planes() {
