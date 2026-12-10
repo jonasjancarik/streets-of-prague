@@ -285,6 +285,11 @@ impl Ready {
 }
 impl crate::Renderer {
     pub fn mapped_water_upload_cpu_bytes(&self, bank: &Prepared) -> usize {
+        Self::mapped_water_upload_cpu_requirement(bank)
+    }
+    /// Pure complete uploader metadata quote, available while the real worker
+    /// loan is still held. Device initialization changes no row layout.
+    pub fn mapped_water_upload_cpu_requirement(bank: &Prepared) -> usize {
         std::mem::size_of::<Overlay>()
             + bank.parts.len() * std::mem::size_of::<GpuPart>()
             + bank.pair().map_or(0, GpuPair::cpu_requirement)

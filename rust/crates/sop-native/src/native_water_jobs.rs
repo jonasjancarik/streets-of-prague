@@ -378,7 +378,8 @@ impl State {
         };
         match done.result {
             Ok(p) => {
-                let bytes=p.retained_bytes().checked_add(2*std::mem::size_of::<usize>()).context("water actual Arc retained bytes")?;
+                let meta=Renderer::mapped_water_upload_cpu_requirement(&p);
+                let bytes=p.retained_bytes().checked_add(2*std::mem::size_of::<usize>()).and_then(|b|b.checked_add(meta)).context("water complete retained and uploader reservation")?;
                 ensure!(
                     bytes <= mapped_water::OUTPUT_BYTES
                         && p.pair().is_some_and(|pair| pair.matches(&r.seen.chunks)),
@@ -389,6 +390,7 @@ impl State {
                     return Ok(false);
                 }
                 r.cpu = bytes;
+                r.cpu_meta = meta;
                 r.ready = Some(p);
                 Ok(true)
             }
@@ -440,30 +442,15 @@ impl State {
                 self.backpressure = Some("frame upload allowance");
                 break;
             }
+            let meta = renderer.mapped_water_upload_cpu_bytes(bank);
+            // Metadata was included in the authenticated worker-to-resident
+            // transfer. Other active jobs may now hold all remaining headroom.
+            // GPU reset/retirement keeps this reservation for repeat upload.
+            ensure!(meta <= r.cpu_meta, "water GPU metadata reservation changed");
             if !cache.add_fine_gpu_bytes(r.seen.ticket, bytes) {
                 self.backpressure = Some("shared GPU budget");
                 break;
             }
-            let meta = renderer.mapped_water_upload_cpu_bytes(bank);
-            let new_meta = r.cpu_meta == 0;
-            if new_meta {
-                if r.cpu
-                    .checked_add(meta)
-                    .is_none_or(|b| b > mapped_water::OUTPUT_BYTES)
-                    || !cache.add_fine_cpu_bytes(r.seen.ticket, meta)
-                {
-                    ensure!(
-                        cache.release_fine_gpu_bytes(r.seen.ticket, bytes),
-                        "water metadata refusal rollback"
-                    );
-                    r.gpu_error =
-                        Some("complete water SourceAux including GPU metadata unavailable".into());
-                    continue;
-                }
-                r.cpu += meta;
-                r.cpu_meta = meta;
-            }
-            ensure!(meta <= r.cpu_meta, "water GPU metadata reservation changed");
             match renderer.install_mapped_water(r.seen.ticket, bank) {
                 Ok(u) => {
                     r.gpu = Some(u);
@@ -474,14 +461,6 @@ impl State {
                         cache.release_fine_gpu_bytes(r.seen.ticket, bytes),
                         "water failed upload release"
                     );
-                    if new_meta {
-                        ensure!(
-                            cache.release_fine_cpu_bytes(r.seen.ticket, r.cpu_meta),
-                            "water failed metadata release"
-                        );
-                        r.cpu -= r.cpu_meta;
-                        r.cpu_meta = 0;
-                    }
                     r.gpu_error = Some(message(e));
                 }
             }
