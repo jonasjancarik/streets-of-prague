@@ -8,6 +8,13 @@ const MAX_POINTS: usize = 16;
 const AREA_EPS: f64 = 1e-14;
 const HEIGHT_EPS: f64 = 1e-8;
 mod source_seam;
+#[cfg(test)]
+mod work_probe {
+    thread_local!{static WORK:std::cell::Cell<[u64;5]>=const{std::cell::Cell::new([0;5])};}
+    pub(super) fn reset(){WORK.set([0;5]);}
+    pub(super) fn add(phase:usize,start:u64,end:u64){WORK.with(|w|{let mut v=w.get();v[phase]+=end-start;w.set(v);});}
+    pub(super) fn report(index:u64,total:u64){if std::env::var_os("SOP_RAIL_INDEX_PROBE").is_some(){WORK.with(|w|eprintln!("PROJECTION_WORK index={index} query_overlay_repair_union_steps={:?} total={total}",w.get()));}}
+}
 type SourceProof<'a> = dyn Fn(&GroundTriangle) -> Result<Option<[[f64; 3]; 3]>> + 'a;
 fn capacity_limit(stage: &'static str) -> Error {
     Error::ProjectionLimit {
@@ -58,6 +65,23 @@ fn compact_hash(key: [u32; 4]) -> u64 {
     // comparison still establishes identity. Shift+xor are charged below.
     hash ^ (hash >> 32)
 }
+fn grow_compact_slots(slots:&mut Vec<u32>,capacity:usize,vertices:&[Vertex],key:&impl Fn(&Vertex)->[u32;4],meter:&mut Meter<'_>,peak:&mut usize)->Result<()>{
+    let old_bytes=slots.capacity()*size_of::<u32>();
+    let mut next=Vec::<u32>::new();
+    // Both complete tables remain owned and paid until rehash succeeds.
+    meter.reserve(&mut next,capacity)?;*peak=(*peak).max(meter.bytes);
+    meter.tick(capacity as u64)?;next.resize(capacity,0);
+    for &old in slots.iter(){
+        meter.tick(1)?;if old==0{continue;}
+        meter.tick(11)?;
+        let vertex=vertices.get((old-1)as usize).ok_or(Error::Invalid)?;
+        let mut at=compact_hash(key(vertex))as usize&(capacity-1);
+        loop{meter.tick(1)?;if next[at]==0{next[at]=old;break;}at=(at+1)&(capacity-1);}
+    }
+    *slots=next;
+    meter.bytes=meter.bytes.checked_sub(old_bytes).ok_or(Error::Invalid)?;
+    Ok(())
+}
 impl Prepared {
     /// Lossless final-f32 index compaction for retained surface projections.
     /// Triangle order and all position/coordinate bit patterns are preserved.
@@ -94,19 +118,21 @@ impl Prepared {
             // Fixed-capacity exact-word table; no HashMap growth or lossy key.
             // Slots name original vertices, so the table can be released before
             // allocating the compact output. First appearance sets unique order.
-            let capacity = n
-                .checked_mul(2)
+            let maximum=n.checked_mul(2).and_then(usize::checked_next_power_of_two).ok_or(Error::Limit)?.max(1);
+            let mut capacity = n
+                .checked_add(n.div_ceil(2))
                 .and_then(usize::checked_next_power_of_two)
                 .ok_or(Error::Limit)?
                 .max(1);
+            // At least50% spare slots even when every input is unique. This
+            // avoids zeroing an otherwise unused extra power-of-two table.
             let mut slots = Vec::<u32>::new();
             let mut remap = Vec::<u32>::new();
             meter.reserve(&mut slots, capacity)?;
             meter.reserve(&mut remap, n)?;
             peak = peak.max(meter.bytes);
-            meter.tick((capacity + n) as u64)?;
+            meter.tick(capacity as u64)?;
             slots.resize(capacity, 0);
-            remap.resize(n, 0);
             let key = |v: &Vertex| {
                 [
                     v.position[0].to_bits(),
@@ -121,20 +147,27 @@ impl Prepared {
                 let k = key(v);
                 let hash = compact_hash(k);
                 let mut at = hash as usize & (capacity - 1);
+                let mut collisions=0;
                 loop {
                     meter.tick(1)?;
                     let old = slots[at];
                     if old == 0 {
                         slots[at] = u32::try_from(i + 1).map_err(|_| Error::Limit)?;
-                        remap[i] = u32::try_from(unique).map_err(|_| Error::Limit)?;
+                        remap.push(u32::try_from(unique).map_err(|_| Error::Limit)?);
                         unique += 1;
                         break;
                     }
                     meter.tick(4)?;
                     let old = (old - 1) as usize;
                     if key(&self.vertices[old]) == k {
-                        remap[i] = remap[old];
+                        remap.push(remap[old]);
                         break;
+                    }
+                    collisions+=1;
+                    if collisions==8&&capacity<maximum{
+                        capacity=capacity.checked_mul(2).ok_or(Error::Limit)?.min(maximum);
+                        grow_compact_slots(&mut slots,capacity,&self.vertices,&key,&mut meter,&mut peak)?;
+                        at=hash as usize&(capacity-1);collisions=0;continue;
                     }
                     at = (at + 1) & (capacity - 1);
                 }
@@ -396,7 +429,10 @@ fn cells_with_source(
             meter,
         )?;
     }
-    let mut seams = source_seam::repair(current, candidates, source_proof, meter)?;
+    let domain=candidates.len();
+    let mut seam_cache=None;
+    let mut edges=source_seam::Cache::for_uncovered(current,&mut seam_cache,domain,meter)?;
+    let mut seams = match edges.as_mut(){Some(edges)=>source_seam::repair(current,candidates,source_proof,edges,meter)?,None=>(0,0.)};
     let finished = finish_cells(
         current,
         input_ulp,
@@ -408,10 +444,11 @@ fn cells_with_source(
     // final footprint asks for the additional authored curb certificate.
     let mut result = match (finished, step_index) {
         (Err(Error::Uncovered { .. }), Some(index)) => {
-            let union = source_seam::repair_union(current, next, candidates, source_proof, meter)?;
+            let edges=edges.as_mut().ok_or(Error::Invalid)?;
+            let union = source_seam::repair_union(current, next, candidates, source_proof, edges, meter)?;
             seams.0 += union.0;
             seams.1 += union.1;
-            let steps = source_seam::repair_steps(current, candidates, index, meter)?;
+            let steps = source_seam::repair_steps(current, candidates, index, edges, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
             charge_refinish(current, meter)?;
@@ -465,12 +502,17 @@ fn overlay_candidate(
     covered_only: bool,
     meter: &mut Meter<'_>,
 ) -> Result<usize> {
+    #[cfg(test)]let work_start=meter.work;
     let t = &candidates[ci];
     let mut crossings = 0;
     next.clear();
     let [a, b, c] = t.points;
     let sign = cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]]).signum();
     for &cell in current.iter() {
+        let mut clipped=None;
+        let mut outside=[Cell::empty(None);3];
+        let mut outside_count=0;
+        let mut relation=None;
         // The local authenticated path keeps every uncovered/unproven cut.
         // Only a source-backed current receiver may avoid irrelevant cuts.
         if elide_hidden
@@ -485,51 +527,63 @@ fn overlay_candidate(
                 if overlap.len < 3 {
                     break;
                 }
-                overlap = split(overlap, t.points[i], t.points[(i + 1) % 3], sign, meter)?.0;
+                let (yes,no)=split(overlap, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
+                outside[outside_count]=no;outside_count+=1;overlap=yes;
             }
             meter.tick(1 + 8 * overlap.len.saturating_sub(2) as u64)?;
             let mut unchanged = overlap.len < 3 || overlap.area().abs() <= AREA_EPS;
             if !unchanged && let Some(old) = cell.winner {
                 let mut lower = true;
+                let mut higher = true;
                 for &p in &overlap.points[..overlap.len] {
-                    meter.tick(1)?;
+                    meter.tick(2)?;
                     let delta = plane(t, p) - plane(&candidates[old], p);
                     if !delta.is_finite() {
                         return Err(Error::Invalid);
                     }
                     lower &= delta <= HEIGHT_EPS;
+                    higher &= delta >= -HEIGHT_EPS;
                 }
                 unchanged = lower;
+                relation=Some((lower,higher));
             }
             if unchanged {
                 push(next, cell)?;
                 continue;
             }
+            clipped=Some(overlap);
         }
-        let mut inside = cell;
-        for i in 0..3 {
-            if inside.len < 3 {
-                break;
+        // The visibility proof just performed these exact splits. Retain its
+        // three outside cells and inside result instead of clipping the same
+        // source footprint again. Publish them in the original split order.
+        let mut inside=if let Some(overlap)=clipped{
+            for &no in &outside[..outside_count]{push(next,no)?;}
+            overlap
+        }else{
+            let mut inside=cell;
+            for i in 0..3 {
+                if inside.len < 3 {break;}
+                let (yes, no) = split(inside, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
+                push(next, no)?;inside = yes;
             }
-            let (yes, no) = split(inside, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
-            push(next, no)?;
-            inside = yes;
-        }
+            inside
+        };
         if inside.len < 3 || inside.area().abs() <= AREA_EPS {
             continue;
         }
         if let Some(old) = inside.winner {
-            let mut lower = true;
-            let mut higher = true;
-            for &p in &inside.points[..inside.len] {
-                meter.tick(1)?;
-                let delta = plane(t, p) - plane(&candidates[old], p);
-                if !delta.is_finite() {
-                    return Err(Error::Invalid);
+            let (lower,higher)=if let Some(pair)=relation{pair}else{
+                let mut lower = true;
+                let mut higher = true;
+                for &p in &inside.points[..inside.len] {
+                    meter.tick(1)?;
+                    let delta = plane(t, p) - plane(&candidates[old], p);
+                    if !delta.is_finite() {return Err(Error::Invalid);}
+                    lower &= delta <= HEIGHT_EPS;
+                    higher &= delta >= -HEIGHT_EPS;
                 }
-                lower &= delta <= HEIGHT_EPS;
-                higher &= delta >= -HEIGHT_EPS;
-            }
+                (lower,higher)
+            };
             if !lower && !higher {
                 if !resolve_crossings {
                     let mut range = [f64::INFINITY, f64::NEG_INFINITY];
@@ -583,6 +637,7 @@ fn overlay_candidate(
         push(next, inside)?;
     }
     std::mem::swap(current, next);
+    #[cfg(test)]work_probe::add(1,work_start,meter.work);
     Ok(crossings)
 }
 fn finish_cells(
@@ -693,6 +748,7 @@ struct Slivers {
 }
 #[derive(Default)]
 struct Stats {
+    output_peak: usize,
     attempts: usize,
     subfaces: usize,
     max_candidates: usize,
@@ -709,19 +765,43 @@ fn emit_cells(
     vertices: &mut Vec<Vertex>,
     indices: &mut Vec<u32>,
     bounds: &mut [[f32; 3]; 2],
+    output_peak: &mut usize,
 ) -> Result<()> {
     for cell in current.iter() {
         let ground = &candidates[cell.winner.ok_or(Error::MissingGround)?];
-        for i in 1..cell.len - 1 {
-            meter.tick(3)?;
-            if vertices
+        let triangles=cell.len.checked_sub(2).filter(|n|*n>0).ok_or(Error::Invalid)?;
+        // Keep the original per-triangle cancellation polls while sharing the
+        // stored corner words. No triangle/cancellation check is coalesced.
+        for _ in 0..triangles{meter.tick(3)?;}
+        if vertices
                 .len()
-                .checked_add(3)
+                .checked_add(cell.len)
                 .is_none_or(|n| n > meter.limits.output_vertices)
             {
                 return Err(capacity_limit("output vertices"));
             }
-            for p in [cell.points[0], cell.points[i], cell.points[i + 1]] {
+        // A cell's fan reuses its exact original corner words. Every expanded
+        // triangle stays in the same order, without first storing duplicates.
+        let needed=indices.len().checked_add(triangles*3).ok_or(Error::Limit)?;
+        let index_limit=meter.limits.output_vertices.checked_mul(3).ok_or(Error::Limit)?;
+        if needed>index_limit{return Err(capacity_limit("output indices"));}
+        if needed>indices.capacity(){
+            let old=indices.capacity()*size_of::<u32>();
+            let capacity=indices.capacity().checked_add(4096).ok_or(Error::Limit)?.max(needed).min(index_limit);
+            // Prepay BOTH buffers before a possible realloc/copy. Only the
+            // real old buffer is released afterward; keep its actual peak.
+            let peak=meter.bytes.checked_add(capacity*size_of::<u32>()).ok_or(Error::Limit)?;
+            if peak>meter.limits.bytes{return Err(capacity_limit("output index overlap"));}
+            meter.tick(indices.len() as u64)?;
+            indices.try_reserve_exact(capacity-indices.len()).map_err(|_|Error::Allocation)?;
+            let new=indices.capacity()*size_of::<u32>();
+            let peak=meter.bytes.checked_add(new).ok_or(Error::Limit)?;
+            if peak>meter.limits.bytes{return Err(Error::Limit);}
+            *output_peak=(*output_peak).max(peak);
+            meter.bytes=meter.bytes.checked_sub(old).and_then(|b|b.checked_add(new)).ok_or(Error::Limit)?;
+        }
+        let base=vertices.len() as u32;
+        for &p in &cell.points[..cell.len] {
                 let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
                 if position.iter().any(|v| !v.is_finite()) {
                     return Err(Error::Invalid);
@@ -730,12 +810,13 @@ fn emit_cells(
                     bounds[0][k] = bounds[0][k].min(position[k]);
                     bounds[1][k] = bounds[1][k].max(position[k]);
                 }
-                indices.push(vertices.len() as u32);
                 vertices.push(Vertex {
                     position,
                     alpha: p[2] as f32,
                 });
-            }
+        }
+        for i in 1..cell.len-1{
+            indices.extend_from_slice(&[base,base+i as u32,base+i as u32+1]);
         }
     }
     Ok(())
@@ -764,7 +845,10 @@ fn project_piece(
     if stats.attempts > 65536 {
         return Err(capacity_limit("dyadic attempts"));
     }
-    match index.query_mode_meter(t, candidates, source_neighbours, meter) {
+    #[cfg(test)]let query_start=meter.work;
+    let query=index.query_mode_meter(t, candidates, source_neighbours, meter);
+    #[cfg(test)]work_probe::add(0,query_start,meter.work);
+    match query {
         Ok(()) => {}
         Err(Error::LocalCandidates) => {
             if depth == 8 {
@@ -899,14 +983,16 @@ fn project_piece(
     stats.skipped.max_width = stats.skipped.max_width.max(skipped.max_width);
     stats.skipped.max_ulp = stats.skipped.max_ulp.max(skipped.max_ulp);
     stats.covered_area += current.iter().map(|c| c.area().abs()).sum::<f64>();
-    emit_cells(current, candidates, meter, vertices, indices, bounds)?;
+    emit_cells(current, candidates, meter, vertices, indices, bounds,&mut stats.output_peak)?;
     Ok(())
 }
 // The existing64KiB stack reservation also covers this overflow-only stamp
 // array and the live clipping records; no extra uncharged scratch allocation.
 const _: () = assert!(
     std::mem::size_of::<[usize; MAX_CELLS + 1]>()
-        + 6 * std::mem::size_of::<Cell>()
+        + 9 * std::mem::size_of::<Cell>()
+        + std::mem::size_of::<[(u8,u8);96]>()
+        + std::mem::size_of::<Option<source_seam::Cache>>()
         + 3 * std::mem::size_of::<GroundTriangle>()
         < STACK_ALLOWANCE / 2
 );
@@ -1006,7 +1092,9 @@ fn project_streamed(
     if stats.subfaces > 32768 {
         return Err(capacity_limit("projected subfaces"));
     }
-    let mut seams = source_seam::repair(current, winners, &|t| index.source(t), meter)?;
+    let mut seam_cache=None;
+    let mut edges=source_seam::Cache::for_uncovered(current,&mut seam_cache,winners.len(),meter)?;
+    let mut seams = match edges.as_mut(){Some(edges)=>source_seam::repair(current,winners,&|t|index.source(t),edges,meter)?,None=>(0,0.)};
     let finished = finish_cells(
         current,
         input_ulp,
@@ -1016,11 +1104,12 @@ fn project_streamed(
     );
     let skipped = match finished {
         Err(Error::Uncovered { .. }) => {
+            let edges=edges.as_mut().ok_or(Error::Invalid)?;
             let union =
-                source_seam::repair_union(current, next, winners, &|t| index.source(t), meter)?;
+                source_seam::repair_union(current, next, winners, &|t| index.source(t), edges, meter)?;
             seams.0 += union.0;
             seams.1 += union.1;
-            let steps = source_seam::repair_steps(current, winners, index, meter)?;
+            let steps = source_seam::repair_steps(current, winners, index, edges, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
             charge_refinish(current, meter)?;
@@ -1070,7 +1159,7 @@ fn project_streamed(
     stats.skipped.max_width = stats.skipped.max_width.max(skipped.max_width);
     stats.skipped.max_ulp = stats.skipped.max_ulp.max(skipped.max_ulp);
     stats.covered_area += current.iter().map(|c| c.area().abs()).sum::<f64>();
-    emit_cells(current, winners, meter, vertices, indices, bounds)
+    emit_cells(current, winners, meter, vertices, indices, bounds,&mut stats.output_peak)
 }
 /// All-or-none output: callers publish only this successful whole receipt.
 pub fn prepare(
@@ -1079,6 +1168,7 @@ pub fn prepare(
     limits: Limits,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
+    #[cfg(test)]work_probe::reset();
     limits.validate()?;
     // Every GroundIndex candidate is authentic visible ground_level0. Legacy
     // facade shade can cross the same base/overlay planes as close/tram shade;
@@ -1295,6 +1385,7 @@ pub fn prepare(
         });
     }
     let bounds = (!vertices.is_empty()).then_some(bounds);
+    #[cfg(test)]work_probe::report(index.work(),meter.work);
     Ok(Prepared {
         vertices,
         indices,
@@ -1302,7 +1393,7 @@ pub fn prepare(
         source_triangles: count,
         ground_triangles: index.triangles(),
         work: meter.work,
-        preparation_bytes: meter.bytes.max(preparation_peak),
+        preparation_bytes: meter.bytes.max(preparation_peak).max(stats.output_peak),
         max_candidates: stats.max_candidates,
         subfaces: stats.subfaces,
         source_area,
@@ -1645,6 +1736,47 @@ mod tests {
         )
         .unwrap();
         assert_eq!(actual.len(), reference.len());
+    }
+    #[test]
+    fn authenticated_replacement_reuses_exact_clips_and_plane_crossings() {
+        let source=[[0.,5.,0.,0.4],[2.,5.,0.,0.4],[0.,5.,2.,0.]];
+        let mut base=tri(1.);base.source_code=1;
+        for heights in [[3.;3],[0.,3.,3.]]{
+            let incoming=GroundTriangle{source_code:2,order:1,points:[[0.2,heights[0],0.2],[1.3,heights[1],0.2],[0.2,heights[2],1.3]]};
+            let planes=[base,incoming];let mut first=Cell::empty(None);
+            for p in source{first.push([p[0],p[2],p[3]]).unwrap();}
+            let mut reference=vec![first];let mut cached=vec![first];
+            let mut scratch=Vec::with_capacity(MAX_CELLS);
+            let mut meter=Meter{limits:Limits::default(),work:0,bytes:0,cancelled:&||false};
+            let mut reference_crossings=0;let mut cached_crossings=0;
+            for ci in 0..planes.len(){reference_crossings+=overlay_candidate(ci,&planes,&mut reference,&mut scratch,true,false,false,&mut meter).unwrap();}
+            for ci in 0..planes.len(){cached_crossings+=overlay_candidate(ci,&planes,&mut cached,&mut scratch,true,true,true,&mut meter).unwrap();}
+            assert_eq!(cached_crossings,reference_crossings);assert_eq!(cached.len(),reference.len());
+            for (a,b) in cached.iter().zip(&reference){assert_eq!(a.len,b.len);assert_eq!(a.winner,b.winner);
+                assert_eq!(a.points.map(|p|p.map(f64::to_bits)),b.points.map(|p|p.map(f64::to_bits)));}
+        }
+    }
+    #[test]
+    fn indexed_cell_keeps_both_triangles_and_prepays_index_reallocation() {
+        let mut cell=Cell::empty(Some(0));
+        for p in [[0.25,0.25,0.1],[0.5,0.25,0.2],[0.5,0.5,0.3],[0.25,0.5,0.4]]{cell.push(p).unwrap();}
+        let limits=Limits{output_vertices:4,..Limits::default()};
+        let mut vertices=Vec::with_capacity(4);let mut indices=Vec::with_capacity(4);
+        let mut bounds=[[f32::INFINITY;3],[f32::NEG_INFINITY;3]];let mut peak=0;
+        let polls=std::cell::Cell::new(0);let cancelled=||{polls.set(polls.get()+1);false};
+        let mut meter=Meter{limits,work:0,bytes:4*size_of::<Vertex>()+4*4,cancelled:&cancelled};
+        emit_cells(&[cell],&[tri(5.)],&mut meter,&mut vertices,&mut indices,&mut bounds,&mut peak).unwrap();
+        assert_eq!(vertices.len(),4);assert_eq!(indices,[0,1,2,0,2,3]);
+        let expected=[[0.25,5.,0.25,0.1],[0.5,5.,0.25,0.2],[0.5,5.,0.5,0.3],[0.25,5.,0.25,0.1],[0.5,5.,0.5,0.3],[0.25,5.,0.5,0.4]];
+        let actual:Vec<_>=indices.iter().map(|&i|{let v=vertices[i as usize];[v.position[0],v.position[1],v.position[2],v.alpha].map(f32::to_bits)}).collect();
+        assert_eq!(actual,expected.map(|p:[f32;4]|p.map(f32::to_bits)));
+        assert_eq!(peak,4*size_of::<Vertex>()+4*4+indices.capacity()*4);
+        assert_eq!(meter.bytes,vertices.capacity()*size_of::<Vertex>()+indices.capacity()*4);
+        assert_eq!(polls.get(),3,"two original triangle polls plus the new paid realloc/copy poll");
+        let mut vertices=Vec::with_capacity(4);let mut indices=Vec::with_capacity(4);
+        meter=Meter{limits:Limits{bytes:peak-1,..limits},work:0,bytes:4*size_of::<Vertex>()+4*4,cancelled:&||false};
+        assert!(matches!(emit_cells(&[cell],&[tri(5.)],&mut meter,&mut vertices,&mut indices,&mut bounds,&mut peak),Err(Error::ProjectionLimit{stage:"output index overlap",..})));
+        assert!(vertices.is_empty()&&indices.is_empty());assert_eq!(indices.capacity(),4);
     }
     #[test]
     fn actual_highest_plane_preserves_xy_alpha_and_refuses_holes_crossings_and_limits() {

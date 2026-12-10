@@ -2,6 +2,8 @@ use super::{Error, Limits, Meter, Result};
 use crate::{bounded::World, chunks::Chunk, streaming::Ticket, tile_job::PreparedTile};
 use std::sync::Arc;
 mod source_bounds;
+mod selected;
+mod triangle_query;
 type KerbPairVisit<'a> =
     dyn FnMut([[f64; 3]; 3], [[f64; 3]; 3], &mut Meter<'_>) -> Result<bool> + 'a;
 /// Strong immutable owners for an admitted worker. Reserve pin_bytes before
@@ -301,20 +303,17 @@ impl<'a> GroundIndex<'a> {
             for (ci, c) in o.chunks.iter().enumerate().filter(|(_, c)| {
                 c.role.ground_level() == Some(0) && c.visibility.visible(true, false)
             }) {
-                for (ti, t) in c.indices.as_chunks::<3>().0.iter().enumerate() {
-                    meter.tick(1)?;
-                    let selected = profile
-                        .as_ref()
-                        .map(|_| included[ordinal / 8] & (1 << (ordinal % 8)) != 0);
-                    ordinal += 1;
-                    if selected == Some(false) {
-                        continue;
-                    }
+                let first=ordinal;
+                ordinal=ordinal.checked_add(c.indices.len()/3).ok_or(Error::Limit)?;
+                let mut selected=selected::Selected::new(profile.as_ref().map(|_|included.as_slice()),first,ordinal).ok_or(Error::Invalid)?;
+                while let Some(face)=selected.next(&mut |n|meter.tick(n))? {
+                    let ti=face-first;
+                    let t=&c.indices.as_chunks::<3>().0[ti];
                     let p = t.map(|i| c.vertices[i as usize].position);
                     let wall = o.render_proof
                         && c.role == crate::render_roles::Role::GroundKerb
                         && !nonvertical(p);
-                    if selected.is_none()
+                    if profile.is_none()
                         && ((!nonvertical(p) && !wall)
                             || source_bounds.is_some_and(|b| !overlaps(bounds(p), b)))
                     {
@@ -337,6 +336,7 @@ impl<'a> GroundIndex<'a> {
                 }
             }
         }
+        if triangles.len()!=count{return Err(Error::Invalid);}
         if count == 0 {
             return Err(Error::MissingGround);
         }
@@ -668,27 +668,12 @@ impl<'a> GroundIndex<'a> {
     }
     /// Actual unrounded World road-drape owner/layer, never a physics fallback.
     pub(crate) fn road_drape(&self, t: &GroundTriangle) -> Option<(usize, usize)> {
-        use crate::physics_source::{Kind, Provenance};
-        let owner = (t.source_code >> 28) as usize;
-        let tag = t.source_code & SOURCE_MASK;
-        (tag != 0
-            && self
-                .owners
-                .get(owner)
-                .filter(|o| o.render_proof)
-                .and_then(|o| o.world.render_ground_layers())
-                .and_then(|l| l.get((tag >> TRIANGLE_BITS) as usize))
-                .is_some_and(|l| {
-                    l.kind() == Kind::Road
-                        && l.provenance() == Provenance::RoadDrape
-                        && l.level() == 0
-                }))
-        .then_some((owner, (tag >> TRIANGLE_BITS) as usize))
+        self.source_partition(t).filter(|p|p.2==crate::physics_source::Kind::Road).map(|(owner,layer,_)|(owner,layer))
     }
-    /// Two faces of the same actual TIN are a single authored XY partition,
-    /// including its real terrace height discontinuities. Other owners, layers,
-    /// legacy physics receipts and road overlays cannot establish this proof.
-    pub(crate) fn terrain_tin(&self, t: &GroundTriangle) -> Option<(usize, usize)> {
+    /// Typed unrounded level-zero producers from one actual render packet.
+    /// This is eligibility only: independent exact edge/opposite-interior and
+    /// endpoint-cast proofs must establish every repaired footprint fragment.
+    pub(crate) fn source_partition(&self,t:&GroundTriangle)->Option<(usize,usize,crate::physics_source::Kind)>{
         use crate::physics_source::{Kind, Provenance};
         let owner = (t.source_code >> 28) as usize;
         let tag = t.source_code & SOURCE_MASK;
@@ -696,17 +681,13 @@ impl<'a> GroundIndex<'a> {
             return None;
         }
         let layer = (tag >> TRIANGLE_BITS) as usize;
-        self.owners
+        let l=self.owners
             .get(owner)
             .filter(|o| o.render_proof)
             .and_then(|o| o.world.render_ground_layers())
-            .and_then(|l| l.get(layer))
-            .is_some_and(|l| {
-                l.kind() == Kind::Terrain
-                    && l.provenance() == Provenance::TerrainTin
-                    && l.level() == 0
-            })
-            .then_some((owner, layer))
+            .and_then(|l| l.get(layer))?;
+        (l.level()==0&&matches!((l.kind(),l.provenance()),(Kind::Terrain,Provenance::TerrainTin)|(Kind::Road,Provenance::RoadDrape)))
+            .then_some((owner,layer,l.kind()))
     }
     pub(crate) fn kerb_pair(
         &self,
@@ -1033,20 +1014,20 @@ impl<'a> GroundIndex<'a> {
         source_neighbours: bool,
         meter: &mut Meter<'_>,
     ) -> Result<bool> {
-        meter.tick(32)?;
-        if super::intersects_triangle(source, points.map(|p| [p[0], p[2]])) {
+        if triangle_query::intersects(source, points.map(|p| [p[0], p[2]]), &mut |work|meter.tick(work))? {
             return Ok(true);
         }
         let tag = t.owner_source & SOURCE_MASK;
         if !source_neighbours || tag == 0 {
             return Ok(false);
         }
-        meter.tick(9 + 32)?;
+        meter.tick(9)?;
         let original = captured_points(self.owners, t.owner(), tag)?;
-        Ok(super::intersects_triangle(
+        triangle_query::intersects(
             source,
             original.map(|p| [p[0], p[2]]),
-        ))
+            &mut |work|meter.tick(work),
+        )
     }
 }
 

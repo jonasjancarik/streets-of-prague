@@ -62,7 +62,14 @@ fn quad(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> Option<[[f64; 3]; 4]> {
 fn flat(p: [f64; 3]) -> [f64; 3] {
     [p[0], 0., p[2]]
 }
-fn near_edge(centre: [f64; 2], t: &GroundTriangle, e: usize) -> bool {
+#[derive(Clone, Copy)]
+struct Edge {
+    origin: [f64; 2],
+    delta: [f64; 2],
+    band: f64,
+    bounds: [f64; 4],
+}
+fn edge(t: &GroundTriangle, e: usize) -> Edge {
     let a = t.points[e];
     let b = t.points[(e + 1) % 3];
     let radius = [a[0], a[2], b[0], b[2]]
@@ -72,11 +79,85 @@ fn near_edge(centre: [f64; 2], t: &GroundTriangle, e: usize) -> bool {
         * 2.;
     let dx = b[0] - a[0];
     let dz = b[2] - a[2];
-    cross([dx, dz], [centre[0] - a[0], centre[1] - a[2]]).abs() <= radius * (dx.abs() + dz.abs())
-        && (0..2).all(|k| {
-            let j = k * 2;
-            centre[k] >= a[j].min(b[j]) - radius && centre[k] <= a[j].max(b[j]) + radius
-        })
+    Edge {
+        origin: [a[0], a[2]], delta: [dx, dz], band: radius * (dx.abs() + dz.abs()),
+        bounds: [a[0].min(b[0])-radius,a[2].min(b[2])-radius,a[0].max(b[0])+radius,a[2].max(b[2])+radius],
+    }
+}
+impl Edge {
+    fn near(&self, centre:[f64;2])->bool {
+        cross(self.delta,[centre[0]-self.origin[0],centre[1]-self.origin[1]]).abs()<=self.band
+            && (0..2).all(|k|centre[k]>=self.bounds[k]&&centre[k]<=self.bounds[k+2])
+    }
+}
+#[derive(Clone,Copy)]
+struct CastSource<'a>{ground:&'a GroundTriangle,points:[[f64;3];3]}
+#[derive(Clone,Copy)]
+struct Row {
+    key:Option<[u32;2]>,
+    edges:[Option<Edge>;3],
+    original:Option<Option<[[f64;3];3]>>,
+    proven:Option<Option<[[f64;3];3]>>,
+}
+impl Row{const EMPTY:Self=Self{key:None,edges:[None;3],original:None,proven:None};}
+/// Scoped to ONE immutable local candidate bank. Every row authenticates its
+/// original ground order and Source code. Larger streamed banks use the full
+/// uncached calculation after these slots; no candidate is omitted.
+pub(super) struct Cache {
+    rows:[Row;32],
+    domain:usize,
+    no_bands:Option<[u64;144]>,
+}
+impl Cache {
+    pub(super) fn for_uncovered<'a>(current:&[Cell],cache:&'a mut Option<Self>,domain:usize,meter:&mut Meter<'_>)->Result<Option<&'a mut Self>>{
+        for cell in current{meter.tick(1)?;if cell.winner.is_none(){if cache.is_none(){*cache=Some(Self::new(domain,meter)?);}return Ok(cache.as_mut());}}
+        Ok(None)
+    }
+    pub(super) fn new(domain:usize,meter:&mut Meter<'_>)->Result<Self>{
+        meter.tick(194)?;
+        Ok(Self{rows:[Row::EMPTY;32],domain,no_bands:None})
+    }
+    fn row(&mut self,t:&GroundTriangle,slot:usize,meter:&mut Meter<'_>)->Result<Option<&mut Row>>{
+        meter.tick(2)?;let key=[t.order,t.source_code];
+        if slot>=self.domain{return Err(super::Error::Foreign);}
+        let Some(row)=self.rows.get_mut(slot) else{return Ok(None);};
+        match row.key{
+            None=>{meter.tick(1)?;row.key=Some(key);}
+            Some(old)if old!=key=>return Err(super::Error::Foreign),
+            _=>{}
+        }
+        Ok(Some(row))
+    }
+    fn near(&mut self,centre:[f64;2],t:&GroundTriangle,local_slot:usize,e:usize,meter:&mut Meter<'_>)->Result<bool>{
+        if let Some(row)=self.row(t,local_slot,meter)?{
+            let value=if let Some(edge)=row.edges[e]{meter.tick(4)?;edge}else{meter.tick(12)?;let value=edge(t,e);row.edges[e]=Some(value);value};
+            Ok(value.near(centre))
+        }else{meter.tick(12)?;Ok(edge(t,e).near(centre))}
+    }
+    fn source(&mut self,t:&GroundTriangle,local_slot:usize,source:&super::SourceProof<'_>,meter:&mut Meter<'_>)->Result<Option<[[f64;3];3]>>{
+        if let Some(row)=self.row(t,local_slot,meter)?{
+            if let Some(proof)=row.original{meter.tick(1)?;return Ok(proof);}
+            meter.tick(9)?;let proof=source(t)?;row.original=Some(proof);Ok(proof)
+        }else{meter.tick(9)?;source(t)}
+    }
+    fn cast_source<'a>(&mut self,t:&'a GroundTriangle,slot:usize,source:&super::SourceProof<'_>,meter:&mut Meter<'_>)->Result<Option<CastSource<'a>>>{
+        if let Some(row)=self.row(t,slot,meter)?{
+            if let Some(proof)=row.proven{meter.tick(1)?;return Ok(proof.map(|points|CastSource{ground:t,points}));}
+            let raw=if let Some(raw)=row.original{meter.tick(1)?;raw}else{meter.tick(9)?;let raw=source(t)?;row.original=Some(raw);raw};
+            meter.tick(9)?;
+            let proof=raw.filter(|p|cast_matches(t,*p));
+            row.proven=Some(proof);Ok(proof.map(|points|CastSource{ground:t,points}))
+        }else{
+            meter.tick(18)?;Ok(source(t)?.filter(|p|cast_matches(t,*p)).map(|points|CastSource{ground:t,points}))
+        }
+    }
+    fn absent(&self,key:usize,meter:&mut Meter<'_>)->Result<bool>{
+        meter.tick(2)?;Ok(self.no_bands.as_ref().is_some_and(|bits|bits[key/64]&(1_u64<<(key%64))!=0))
+    }
+    fn remember_absent(&mut self,key:usize,meter:&mut Meter<'_>)->Result<()>{
+        if self.no_bands.is_none(){meter.tick(144)?;self.no_bands=Some([0;144]);}
+        meter.tick(1)?;self.no_bands.as_mut().ok_or(super::Error::Invalid)?[key/64]|=1_u64<<(key%64);Ok(())
+    }
 }
 fn step_wedge(
     top: &GroundTriangle,
@@ -162,8 +243,10 @@ pub(super) fn repair_steps(
     current: &mut Vec<Cell>,
     candidates: &[GroundTriangle],
     index: &super::GroundIndex<'_>,
+    edges: &mut Cache,
     meter: &mut Meter<'_>,
 ) -> Result<(usize, f64)> {
+    #[cfg(test)]let work_start=meter.work;
     let mut count = 0;
     let mut area = 0.;
     let end = current.len();
@@ -183,15 +266,13 @@ pub(super) fn repair_steps(
         {
             meter.tick(1)?;
             meter.tick(24)?;
-            let kerb_owner = index.curb_feature(top).map(|p| p.0);
-            let tin_owner = index.terrain_tin(top);
-            let road_owner = index.road_drape(top);
-            if kerb_owner.is_none() && tin_owner.is_none() && road_owner.is_none() {
+            let kerb_owner = index.curb_feature(top).map(|p|p.0);
+            let partition_owner = index.source_partition(top);
+            if kerb_owner.is_none() && partition_owner.is_none() {
                 continue;
             }
             for te in 0..3 {
-                meter.tick(12)?;
-                if !near_edge(centre, top, te) {
+                if !edges.near(centre, top, ti, te, meter)? {
                     continue;
                 }
                 meter.tick(9)?;
@@ -204,17 +285,18 @@ pub(super) fn repair_steps(
                     .filter(|(_, t)| t.has_source() && t.order != top.order)
                 {
                     meter.tick(24)?;
-                    let tin = tin_owner.is_some_and(|key| index.terrain_tin(road) == Some(key));
-                    let drape = road_owner.is_some_and(|key| index.road_drape(road) == Some(key));
-                    if !tin
-                        && !drape
-                        && !kerb_owner.is_some_and(|owner| index.curb_road(owner, road))
+                    let partition_peer=partition_owner.and_then(|_|index.source_partition(road));
+                    // Same-layer partitions retain their existing certificate.
+                    // A TIN/road pair must belong to this same actual World;
+                    // the later exact XY proof certifies its clipped boundary.
+                    let partition_pair=partition_owner.zip(partition_peer).is_some_and(|(a,b)|a.0==b.0&&(a.1==b.1||a.2!=b.2));
+                    if !partition_pair
+                        && !kerb_owner.is_some_and(|owner| index.curb_road(owner,road))
                     {
                         continue;
                     }
                     for re in 0..3 {
-                        meter.tick(12)?;
-                        if !near_edge(centre, road, re) {
+                        if !edges.near(centre, road, ri, re, meter)? {
                             continue;
                         }
                         meter.tick(9)?;
@@ -239,12 +321,11 @@ pub(super) fn repair_steps(
                         if !w.iter().any(|w| w.len >= 3 && contains(w, &c)) {
                             continue;
                         }
-                        // The same captured TIN or RoadDrape producer owns both
-                        // real faces. `bands` still requires exact source-edge
+                        // The same captured TIN, RoadDrape or their real clipped
+                        // boundary owns both faces. `bands` requires source-edge
                         // collinearity, opposite interiors and matching casts.
                         // Keep both original receiver planes across the step.
-                        let certified = tin
-                            || drape
+                        let certified = partition_pair
                             || index.kerb_pair(top, road, meter, &mut |x, y, meter| {
                                 meter.tick(100)?;
                                 Ok(quad(x, y)
@@ -263,6 +344,7 @@ pub(super) fn repair_steps(
             }
         }
     }
+    #[cfg(test)]super::work_probe::add(4,work_start,meter.work);
     Ok((count, area))
 }
 
@@ -314,7 +396,7 @@ fn bands(
     fe: usize,
     b: [[f64; 3]; 3],
 ) -> Option<[Cell; 2]> {
-    cast_band::<false>(coarse, ce, a, fine, fe, b)
+    cast_band::<false,false>(coarse, ce, a, fine, fe, b)
 }
 fn bands_overlapping(
     coarse: &GroundTriangle,
@@ -324,9 +406,9 @@ fn bands_overlapping(
     fe: usize,
     b: [[f64; 3]; 3],
 ) -> Option<[Cell; 2]> {
-    cast_band::<true>(coarse, ce, a, fine, fe, b)
+    cast_band::<true,false>(coarse, ce, a, fine, fe, b)
 }
-fn cast_band<const PARTIAL: bool>(
+fn cast_band<const PARTIAL: bool,const CAST_PROVEN:bool>(
     coarse: &GroundTriangle,
     ce: usize,
     a: [[f64; 3]; 3],
@@ -334,7 +416,7 @@ fn cast_band<const PARTIAL: bool>(
     fe: usize,
     b: [[f64; 3]; 3],
 ) -> Option<[Cell; 2]> {
-    if !cast_matches(coarse, a) || !cast_matches(fine, b) {
+    if !CAST_PROVEN&&(!cast_matches(coarse, a) || !cast_matches(fine, b)) {
         return None;
     }
     let (a0, a1) = (a[ce], a[(ce + 1) % 3]);
@@ -496,8 +578,68 @@ pub(super) fn repair(
     current: &mut [Cell],
     candidates: &[GroundTriangle],
     source: &super::SourceProof<'_>,
+    edges: &mut Cache,
     meter: &mut Meter<'_>,
 ) -> Result<(usize, f64)> {
+    #[cfg(test)]let work_start=meter.work;
+    let result=if candidates.len()<=32{repair_bounded(current,candidates,source,edges,meter)}else{repair_scan(current,candidates,source,edges,meter)};
+    #[cfg(test)]super::work_probe::add(2,work_start,meter.work);
+    result
+}
+#[allow(clippy::too_many_arguments)]
+fn owns_pair(c:&Cell,coarse:&GroundTriangle,ce:usize,a:[[f64;3];3],fine:&GroundTriangle,fe:usize,b:[[f64;3];3],meter:&mut Meter<'_>)->Result<Option<bool>>{
+    meter.tick(64)?;
+    contains_band(c,bands(coarse,ce,a,fine,fe,b),meter)
+}
+#[allow(clippy::too_many_arguments)]
+fn owns_proven_pair(c:&Cell,ce:usize,a:CastSource<'_>,fe:usize,b:CastSource<'_>,meter:&mut Meter<'_>)->Result<Option<bool>>{
+    // Both nine-coordinate cast checks were paid and executed by cast_source.
+    // The checked token carries its own immutable receiver. The API cannot
+    // supply another receiver independently of that coupled proof.
+    meter.tick(46)?;
+    contains_band(c,cast_band::<false,true>(a.ground,ce,a.points,b.ground,fe,b.points),meter)
+}
+fn contains_band(c:&Cell,w:Option<[Cell;2]>,meter:&mut Meter<'_>)->Result<Option<bool>>{
+    if let Some(w)=w{
+        meter.tick((w.iter().map(|w|w.len).sum::<usize>()*c.len)as u64+u64::from(w[1].len!=0)*16)?;
+        return Ok(Some(w.iter().any(|w|w.len>=3&&contains(w,c))));
+    }
+    Ok(None)
+}
+fn repair_bounded(current:&mut[Cell],candidates:&[GroundTriangle],source:&super::SourceProof<'_>,edges:&mut Cache,meter:&mut Meter<'_>)->Result<(usize,f64)>{
+    let mut count=0;let mut area=0.;
+    if !candidates.iter().any(GroundTriangle::has_source){return Ok((0,0.));}
+    for c in current.iter_mut().filter(|c|c.winner.is_none()){
+        let centre=[c.points[..c.len].iter().map(|p|p[0]).sum::<f64>()/c.len as f64,c.points[..c.len].iter().map(|p|p[1]).sum::<f64>()/c.len as f64];
+        // Preserve candidate/edge order, but evaluate each immutable edge
+        // against this centre once instead of rescanning all false edges for
+        // every nearby coarse edge. This list establishes no coverage.
+        meter.tick(96)?;let mut nearby=[(0_u8,0_u8);96];let mut len=0;
+        for (ci,t) in candidates.iter().enumerate().filter(|(_,t)|t.has_source()){
+            for e in 0..3{if edges.near(centre,t,ci,e,meter)?{nearby[len]=(ci as u8,e as u8);len+=1;}}
+        }
+        'owned:for &(ci,ce) in &nearby[..len]{
+            meter.tick(1)?;let ci=usize::from(ci);let coarse=&candidates[ci];
+            let Some(a)=edges.cast_source(coarse,ci,source,meter)? else{continue;};
+            for &(fi,fe) in &nearby[..len]{
+                meter.tick(1)?;let fi=usize::from(fi);let fine=&candidates[fi];
+                if fine.order==coarse.order{continue;}
+                let Some(b)=edges.cast_source(fine,fi,source,meter)? else{continue;};
+                // Only absence of an immutable pair certificate is cached.
+                // A positive band is still tested against every real cell.
+                let key=(ci*3+usize::from(ce))*96+fi*3+usize::from(fe);
+                if edges.absent(key,meter)?{continue;}
+                let owned=owns_proven_pair(c,usize::from(ce),a,usize::from(fe),b,meter)?;
+                if owned.is_none(){edges.remember_absent(key,meter)?;}
+                if owned==Some(true){
+                    c.winner=Some(ci);count+=1;area+=c.area().abs();break 'owned;
+                }
+            }
+        }
+    }
+    Ok((count,area))
+}
+fn repair_scan(current:&mut[Cell],candidates:&[GroundTriangle],source:&super::SourceProof<'_>,edges:&mut Cache,meter:&mut Meter<'_>)->Result<(usize,f64)>{
     let mut count = 0;
     let mut area = 0.;
     for c in current.iter_mut().filter(|c| c.winner.is_none()) {
@@ -505,64 +647,35 @@ pub(super) fn repair(
             c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
             c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
         ];
-        // A rejecting broad phase only. A cast wedge cannot be farther from
-        // either authentic edge than their combined coordinate-rounding band.
-        let near = |t: &GroundTriangle, e: usize| {
-            let a = t.points[e];
-            let b = t.points[(e + 1) % 3];
-            let radius = [a[0], a[2], b[0], b[2]]
-                .into_iter()
-                .map(|v| super::ulp(v as f32))
-                .fold(0., f64::max)
-                * 2.;
-            let dx = b[0] - a[0];
-            let dz = b[2] - a[2];
-            cross([dx, dz], [centre[0] - a[0], centre[1] - a[2]]).abs()
-                <= radius * (dx.abs() + dz.abs())
-                && (0..2).all(|k| {
-                    let j = k * 2;
-                    centre[k] >= a[j].min(b[j]) - radius && centre[k] <= a[j].max(b[j]) + radius
-                })
-        };
         'owned: for (ci, coarse) in candidates
             .iter()
             .enumerate()
             .filter(|(_, t)| t.has_source())
         {
             for ce in 0..3 {
-                meter.tick(12)?;
-                if !near(coarse, ce) {
+                if !edges.near(centre, coarse, ci, ce, meter)? {
                     continue;
                 }
-                meter.tick(9)?;
-                let Some(a) = source(coarse)? else {
+                let Some(a) = edges.source(coarse,ci,source,meter)? else {
                     continue;
                 };
-                for fine in candidates
+                for (fi,fine) in candidates
                     .iter()
-                    .filter(|t| t.has_source() && t.order != coarse.order)
+                    .enumerate()
+                    .filter(|(_,t)| t.has_source() && t.order != coarse.order)
                 {
                     for fe in 0..3 {
-                        meter.tick(12)?;
-                        if !near(fine, fe) {
+                        if !edges.near(centre, fine, fi, fe, meter)? {
                             continue;
                         }
-                        meter.tick(9)?;
-                        let Some(b) = source(fine)? else {
+                        let Some(b) = edges.source(fine,fi,source,meter)? else {
                             continue;
                         };
-                        meter.tick(64)?;
-                        if let Some(w) = bands(coarse, ce, a, fine, fe, b) {
-                            meter.tick(
-                                (w.iter().map(|w| w.len).sum::<usize>() * c.len) as u64
-                                    + u64::from(w[1].len != 0) * 16,
-                            )?;
-                            if w.iter().any(|w| w.len >= 3 && contains(w, c)) {
+                        if owns_pair(c,coarse,ce,a,fine,fe,b,meter)?==Some(true) {
                                 c.winner = Some(ci);
                                 count += 1;
                                 area += c.area().abs();
                                 break 'owned;
-                            }
                         }
                     }
                 }
@@ -654,8 +767,10 @@ pub(super) fn repair_union(
     pending: &mut Vec<Cell>,
     candidates: &[GroundTriangle],
     source: &super::SourceProof<'_>,
+    edges: &mut Cache,
     meter: &mut Meter<'_>,
 ) -> Result<(usize, f64)> {
+    #[cfg(test)]let work_start=meter.work;
     meter.tick(1)?;
     if meter.bytes > meter.limits.bytes {
         return Err(super::Error::Limit);
@@ -682,21 +797,20 @@ pub(super) fn repair_union(
                     meter.tick(1)?;
                     let mut near = false;
                     for c in pending.iter() {
-                        meter.tick(12 + 2 * c.len as u64)?;
+                        meter.tick(2 * c.len as u64)?;
                         let centre = [
                             c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
                             c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
                         ];
-                        near |= near_edge(centre, coarse, ce);
+                        near |= edges.near(centre, coarse, ci, ce, meter)?;
                     }
                     if !near {
                         continue;
                     }
-                    meter.tick(9)?;
-                    let Some(a) = source(coarse)? else {
+                    let Some(a) = edges.source(coarse,ci,source,meter)? else {
                         continue;
                     };
-                    for fine in candidates.iter() {
+                    for (fi,fine) in candidates.iter().enumerate() {
                         meter.tick(1)?;
                         if !fine.has_source() || fine.order == coarse.order {
                             continue;
@@ -705,20 +819,19 @@ pub(super) fn repair_union(
                             meter.tick(1)?;
                             let mut near = false;
                             for c in pending.iter() {
-                                meter.tick(12 + 2 * c.len as u64)?;
+                                meter.tick(2 * c.len as u64)?;
                                 let centre = [
                                     c.points[..c.len].iter().map(|p| p[0]).sum::<f64>()
                                         / c.len as f64,
                                     c.points[..c.len].iter().map(|p| p[1]).sum::<f64>()
                                         / c.len as f64,
                                 ];
-                                near |= near_edge(centre, fine, fe);
+                                near |= edges.near(centre, fine, fi, fe, meter)?;
                             }
                             if !near {
                                 continue;
                             }
-                            meter.tick(9)?;
-                            let Some(b) = source(fine)? else {
+                            let Some(b) = edges.source(fine,fi,source,meter)? else {
                                 continue;
                             };
                             meter.tick(64)?;
@@ -752,6 +865,7 @@ pub(super) fn repair_union(
         }
     }
     pending.clear();
+    #[cfg(test)]super::work_probe::add(3,work_start,meter.work);
     Ok((count, area))
 }
 
@@ -761,6 +875,41 @@ mod union_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cached_edges_preserve_exact_side_tests_and_pay_cold_and_reused_work() {
+        let t=GroundTriangle{points:[[-3738.343505859375,11.,-2321.09716796875],[-3736.192138671875,11.,-2316.31103515625],[-3736.126220703125,11.,-2316.339599609375]],order:7,source_code:1};
+        let original=|centre:[f64;2],e:usize|{
+            let a=t.points[e];let b=t.points[(e+1)%3];
+            let radius=[a[0],a[2],b[0],b[2]].into_iter().map(|v|super::super::ulp(v as f32)).fold(0.,f64::max)*2.;
+            let dx=b[0]-a[0];let dz=b[2]-a[2];
+            cross([dx,dz],[centre[0]-a[0],centre[1]-a[2]]).abs()<=radius*(dx.abs()+dz.abs())
+                &&(0..2).all(|k|{let j=k*2;centre[k]>=a[j].min(b[j])-radius&&centre[k]<=a[j].max(b[j])+radius})
+        };
+        let mut meter=Meter{limits:super::super::Limits::default(),work:0,bytes:0,cancelled:&||false};
+        let mut cache=Cache::new(40,&mut meter).unwrap();assert_eq!(cache.rows.len(),32);assert_eq!(meter.bytes,0,"memo stays in the existing paid stack allowance");
+        for e in 0..3{let p=t.points[e];let centre=[p[0],p[2]];let at=meter.work;
+            assert_eq!(cache.near(centre,&t,0,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,if e==0{15}else{14});
+            let at=meter.work;assert_eq!(cache.near(centre,&t,0,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,6);
+            for centre in [[centre[0]+0.0001,centre[1]-0.0001],[-3000.,-2000.]]{let at=meter.work;
+                assert_eq!(cache.near(centre,&t,0,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,6);}
+            let at=meter.work;assert_eq!(cache.near(centre,&t,32,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,14);
+        }
+        let calls=std::cell::Cell::new(0);let proof=|t:&GroundTriangle|{calls.set(calls.get()+1);Ok(Some(t.points))};
+        let at=meter.work;assert_eq!(cache.source(&t,0,&proof,&mut meter).unwrap(),Some(t.points));assert_eq!(meter.work-at,11);
+        let at=meter.work;assert_eq!(cache.source(&t,0,&proof,&mut meter).unwrap(),Some(t.points));assert_eq!(meter.work-at,3);assert_eq!(calls.get(),1);
+        let other=GroundTriangle{order:39,points:t.points.map(|p|[p[0]+100.,p[1],p[2]]),..t};
+        assert_eq!(cache.source(&other,1,&proof,&mut meter).unwrap(),Some(other.points));
+        assert_eq!(cache.source(&t,0,&proof,&mut meter).unwrap(),Some(t.points));assert_eq!(calls.get(),2);
+        assert_eq!(cache.source(&GroundTriangle{source_code:2,..t},0,&proof,&mut meter),Err(super::super::Error::Foreign));
+        assert_eq!(cache.source(&t,40,&proof,&mut meter),Err(super::super::Error::Foreign));
+        assert_eq!(cache.near([t.points[0][0],t.points[0][2]],&t,32,0,&mut meter).unwrap(),original([t.points[0][0],t.points[0][2]],0));
+        meter.cancelled=&||true;assert_eq!(cache.near([0.,0.],&t,0,0,&mut meter),Err(super::super::Error::Cancelled));
+        let mut meter=Meter{limits:super::super::Limits{work:1,..Default::default()},work:0,bytes:0,cancelled:&||false};
+        assert!(Cache::for_uncovered(&[Cell::empty(Some(0))],&mut None,40,&mut meter).unwrap().is_none());assert_eq!(meter.work,1);
+        let mut meter=Meter{limits:super::super::Limits{bytes:10000,..Default::default()},work:0,bytes:0,cancelled:&||false};
+        let mut partial=Cache::new(100,&mut meter).unwrap();assert!(partial.rows.len()<other.order as usize);assert_eq!(meter.bytes,0);
+        let at=calls.get();for _ in 0..2{assert_eq!(partial.source(&other,39,&proof,&mut meter).unwrap(),Some(other.points));}assert_eq!(calls.get()-at,2,"valid uncached tail still executes the complete Source lookup");
+    }
     #[test]
     fn actual_auto_road_partial_edges_keep_exact_common_cast_band() {
         // Exact R25852_61 producer XY; grade heights are deliberately flattened
@@ -1098,12 +1247,20 @@ mod tests {
         pair: &[Receiver; 2],
         meter: &mut Meter<'_>,
     ) -> Result<(usize, f64)> {
-        repair(
+        let candidates=pair.map(|r|r.tri);
+        let source=|t:&GroundTriangle|Ok(pair[t.order as usize].source);
+        let mut reference=cells.to_vec();let mut reference_meter=Meter{limits:super::super::Limits::default(),work:0,bytes:0,cancelled:&||false};
+        let mut reference_cache=Cache::new(pair.len(),&mut reference_meter)?;
+        let expected=repair_scan(&mut reference,&candidates,&source,&mut reference_cache,&mut reference_meter)?;
+        let result=repair(
             cells,
-            &pair.map(|r| r.tri),
-            &|t| Ok(pair[t.order as usize].source),
+            &candidates,
+            &source,
+            &mut Cache::new(pair.len(),meter)?,
             meter,
-        )
+        );
+        if let Ok(actual)=result{assert_eq!(actual,expected);for (a,b) in cells.iter().zip(&reference){assert_eq!(a.len,b.len);assert_eq!(a.winner,b.winner);assert_eq!(a.points.map(|p|p.map(f64::to_bits)),b.points.map(|p|p.map(f64::to_bits)),"near-edge list preserves the original ordered scan exactly");}}
+        result
     }
     #[test]
     fn captured_source_adjacency_preserves_every_fragment_and_refuses_unowned_gaps() {

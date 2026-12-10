@@ -483,43 +483,6 @@ fn intersects_rect(p: [[f64; 2]; 3], b: [f64; 4]) -> bool {
     n >= 3 && area(&a[..n]).abs() > 1e-14
 }
 
-pub(crate) fn intersects_triangle(p: [[f64; 2]; 3], q: [[f64; 2]; 3]) -> bool {
-    let mut a = [[0.; 2]; 8];
-    a[..3].copy_from_slice(&p);
-    let mut n = 3;
-    let sign = area(&q).signum();
-    for i in 0..3 {
-        if n < 3 {
-            return false;
-        }
-        let origin = q[i];
-        let end = q[(i + 1) % 3];
-        let d = |p: [f64; 2]| {
-            ((end[0] - origin[0]) * (p[1] - origin[1]) - (end[1] - origin[1]) * (p[0] - origin[0]))
-                * sign
-        };
-        let old = a;
-        let old_n = n;
-        n = 0;
-        for k in 0..old_n {
-            let p = old[k];
-            let q = old[(k + 1) % old_n];
-            let dp = d(p);
-            let dq = d(q);
-            if dp >= 0. {
-                a[n] = p;
-                n += 1
-            }
-            if (dp < 0. && dq > 0.) || (dp > 0. && dq < 0.) {
-                let t = dp / (dp - dq);
-                a[n] = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
-                n += 1
-            }
-        }
-    }
-    n >= 3 && area(&a[..n]).abs() > 1e-14
-}
-
 fn tram_triangles(
     bank: &crate::static_tram::Prepared,
     kind: crate::static_tram::Kind,

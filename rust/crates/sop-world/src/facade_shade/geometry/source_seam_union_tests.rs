@@ -56,9 +56,10 @@ fn exact_three_face_junction_uses_polygon_union_and_keeps_source_xy_alpha() {
         cancelled: &|| false,
     };
     let (mut a, mut b) = banks(&mut m, c);
+    let mut cache=Cache::new(tri.len(),&mut m).unwrap();
     let bytes = m.bytes;
     assert_eq!(
-        repair(&mut a, &tri, &|t| Ok(Some(raw[t.order as usize])), &mut m).unwrap(),
+        repair(&mut a, &tri, &|t| Ok(Some(raw[t.order as usize])), &mut cache, &mut m).unwrap(),
         (0, 0.)
     );
     assert_eq!(
@@ -67,6 +68,7 @@ fn exact_three_face_junction_uses_polygon_union_and_keeps_source_xy_alpha() {
             &mut b,
             &tri,
             &|t| Ok(Some(raw[t.order as usize])),
+            &mut cache,
             &mut m
         )
         .unwrap(),
@@ -118,6 +120,7 @@ fn partial_union_cannot_quantize_away_thin_holes_missing_lineage_or_height_steps
             cancelled: &|| false,
         };
         let (mut a, mut b) = banks(&mut m, c);
+    let mut cache=Cache::new(tri.len(),&mut m).unwrap();
         let fixed = a[0];
         let result = repair_union(
             &mut a,
@@ -130,6 +133,7 @@ fn partial_union_cannot_quantize_away_thin_holes_missing_lineage_or_height_steps
                     Some(raw[t.order as usize])
                 })
             },
+            &mut cache,
             &mut m,
         )
         .unwrap();
@@ -159,6 +163,7 @@ fn union_refuses_foreign_cancelled_work_and_unfunded_fragment_banks() {
             cancelled: &|| false,
         };
         let (mut a, mut b) = banks(&mut m, c);
+    let mut cache=Cache::new(tri.len(),&mut m).unwrap();
         if variant == "cancelled" {
             m.cancelled = &|| true;
         }
@@ -182,6 +187,7 @@ fn union_refuses_foreign_cancelled_work_and_unfunded_fragment_banks() {
                     Ok(Some(raw[t.order as usize]))
                 }
             },
+            &mut cache,
             &mut m,
         )
         .unwrap_err();
@@ -208,6 +214,7 @@ fn union_keeps_prepaid_cell_and_point_limits_and_existing_winners() {
         cancelled: &|| false,
     };
     let (mut a, mut b) = banks(&mut m, c);
+    let mut cache=Cache::new(tri.len(),&mut m).unwrap();
     a[0].winner = Some(2);
     let prior = a[0];
     assert_eq!(
@@ -216,6 +223,7 @@ fn union_keeps_prepaid_cell_and_point_limits_and_existing_winners() {
             &mut b,
             &tri,
             &|t| Ok(Some(raw[t.order as usize])),
+            &mut cache,
             &mut m
         )
         .unwrap(),
@@ -231,6 +239,7 @@ fn union_keeps_prepaid_cell_and_point_limits_and_existing_winners() {
             &mut b,
             &tri,
             &|t| Ok(Some(raw[t.order as usize])),
+            &mut cache,
             &mut m
         ),
         Err(super::super::Error::ProjectionLimit { .. })
