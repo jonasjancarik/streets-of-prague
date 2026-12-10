@@ -3,6 +3,8 @@ use super::{BodyKey,Circle,Snapshot};
 use sop_core::{city_identity::{CityActorId,CityIds},driving::Car,network::NetworkError,person_contact::Capsule,support::Support,traffic::{CarKey,CarMode,ExternalCar}};
 use sop_world::{MapIndex,streaming::{Cache,TemporaryCpu}};
 use std::{mem::size_of,sync::{Arc,Weak,atomic::{AtomicU64,Ordering}}};
+#[path="native_parking_retirement.rs"]
+mod retirement;
 struct Row{id:CityActorId,source_row:usize,capsule:Capsule,car:ExternalCar}
 pub(crate) struct Builder{rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,count:usize,_memory:TemporaryCpu}
 pub(crate) struct Bank{epoch:u32,map:Weak<MapIndex>,ids:CityIds,rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,revision:AtomicU64,_memory:TemporaryCpu}
@@ -38,6 +40,11 @@ impl Builder{
     }
 }
 impl Bank{
+    pub(crate) fn prepare_departure(&self,id:CityActorId,source_row:usize,logical:bool)->Result<retirement::Departure<'_>,NetworkError>{
+        if !self.ids.contains(id)||!self.ids.is_live(id){return Err(NetworkError::Invalid("pavement departure live full ID"));}
+        let row=self.lookup.binary_search_by_key(&id.encoded(),|r|r.0).ok().map(|i|self.lookup[i].1).map(|row|(self.rows[row].source_row,&self.retired[row]));
+        retirement::prepare(row,source_row,logical,&self.revision)
+    }
     #[cfg(feature="rapier-physics")]
     pub fn visit_near(&self,point:[f64;2],radius:f64,visit:&mut impl FnMut(usize)->anyhow::Result<()>)->anyhow::Result<()>{
         let mut failure=None;

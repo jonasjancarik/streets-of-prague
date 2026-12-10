@@ -388,6 +388,10 @@ impl Registry {
                 state.chosen = None;
                 continue;
             }
+            let bank = self.homes[chosen.home].bank.as_ref().unwrap().clone();
+            ensure!(bank.owns(&self.map.upgrade().context("pavement live map")?,self.epoch,&self.ids),"pavement same scene/namespace DTO bank");
+            let logical=self.homes[chosen.home].cars[chosen.row].owner.is_some();
+            let retirement=bank.prepare_departure(id,chosen.row,logical)?;
             let activation = if let Some(p) = &self.homes[chosen.home].cars[chosen.row].owner {
                 match p.prepare_activation(graph.budget()) {
                     Ok(p) => Some(p),
@@ -409,7 +413,6 @@ impl Registry {
                     }
                     Err(e) => return Err(e.into()),
                 };
-            let bank = self.homes[chosen.home].bank.as_ref().unwrap().clone();
             let e = &mut self.homes[chosen.home].cars[chosen.row];
             let vehicle = if let Some(p) = e.owner.take() {
                 p.activate(activation.context("pavement prepaid activation")?)
@@ -422,7 +425,7 @@ impl Registry {
             traffic
                 .adopt_pavement(vehicle, adoption)
                 .map_err(|r| anyhow::anyhow!("pavement same Traffic lease: {:?}", r.error))?;
-            bank.invalidate(id)?;
+            retirement.commit()?;
             e.active = None;
             e.pavement = None;
             state.wait = Some(25. + sample(random)? * 35.);
