@@ -1,6 +1,6 @@
 //! Ground-cohort projection uploads retain only weak CPU geometry ownership.
 use super::*;
-use sop_world::facade_shade::Retained as Geometry;
+use sop_world::facade_shade::RasterProjection as Geometry;
 use std::sync::Weak;
 pub struct Upload {
     owner: Weak<()>,
@@ -23,10 +23,12 @@ pub(crate) struct Overlay {
     pub kind: Kind,
     // Pages share one vertex allocation; ordered index buffers retain every fan.
     pub parts: Vec<GpuPart>,
+    pub(super) projection: Option<super::projection::Gpu>,
+    pub bounds: Option<[[f32;3];2]>,
 }
 impl Overlay {
     fn bytes(&self) -> usize {
-        self.parts.first().map_or(0, |p| p.vertices.size() as usize)
+        self.projection.as_ref().map_or(0,super::projection::Gpu::bytes) + self.parts.first().map_or(0, |p| p.vertices.size() as usize)
             + self.parts.iter().map(|p| p.indices.size() as usize).sum::<usize>()
     }
 }
@@ -52,8 +54,7 @@ impl crate::Renderer {
             matches!(kind, Kind::Rail | Kind::Trambed),
             "tram projection kind"
         );
-        let plan = crate::projection_pages::Plan::retained(geometry)
-            .map_err(anyhow::Error::msg)?;
+        let plan = super::projection::Plan::new(geometry)?;
         ensure!(
             self.pages
                 .get(&ticket)
@@ -81,42 +82,20 @@ impl crate::Renderer {
         geometry: &Arc<Geometry>,
     ) -> Result<Upload> {
         let bytes = self.can_install_static_tram_overlay(ticket, kind, geometry)?;
-        let bounds = geometry
-            .bounds()
-            .context("tram projection has no real coverage")?;
-        let vertices = crate::buffer_upload::create_filled(
-            &self.device,
-            "tram actual visible-ground projection16",
-            geometry.vertex_count() * 16,
-            wgpu::BufferUsages::VERTEX,
-            |bytes| geometry.vertex_words(|i, word| bytes.slice(i * 4..i * 4 + 4).copy_from_slice(&word.to_ne_bytes())).map_err(|e| e.to_string()),
-        )?;
-        let plan = crate::projection_pages::Plan::retained(geometry)
-            .map_err(anyhow::Error::msg)?;
-        let mut parts = Vec::new();
-        parts.try_reserve_exact(plan.len())?;
-        for (page, range) in plan.ranges().enumerate() {
-            ensure!(geometry.index_range(page).map_err(anyhow::Error::msg)? == range, "projection page range");
-            let indices = crate::buffer_upload::create_filled(
-                &self.device,
-                "tram actual projected index page",
-                range.len() * 4,
-                wgpu::BufferUsages::INDEX,
-                |bytes| geometry.index_words(page, |i, word| bytes.slice(i * 4..i * 4 + 4).copy_from_slice(&word.to_ne_bytes())).map_err(|e| e.to_string()),
-            )?;
-            parts.push(GpuPart {
-                hold: None,
-                top_only: false,
-                vertices: vertices.clone(),
-                indices,
-                index_format: wgpu::IndexFormat::Uint32,
-                count: u32::try_from(range.len())?,
-                charles_setts: 0,
-                bounds,
-                kind,
-                level: 0,
-            });
+        let complete_plan=super::projection::Plan::new(geometry)?;
+        let patch=&geometry.patches;
+        let plan=crate::projection_pages::Plan::new(patch.vertices().len(),patch.indices()).map_err(anyhow::Error::msg)?;
+        let mut parts=Vec::new();parts.try_reserve_exact(plan.len())?;
+        if plan.len()>0 {
+            let vertices=crate::buffer_upload::create(&self.device,"tram exact certified seam vertices",bytemuck::cast_slice(patch.vertices()),wgpu::BufferUsages::VERTEX)?;
+            let bounds=patch.bounds().context("tram exact seam bounds")?;
+            for range in plan.ranges() {
+                let indices=crate::buffer_upload::create(&self.device,"tram exact certified seam index page",bytemuck::cast_slice(&patch.indices()[range.clone()]),wgpu::BufferUsages::INDEX)?;
+                parts.push(GpuPart{hold:None,top_only:false,vertices:vertices.clone(),indices,index_format:wgpu::IndexFormat::Uint32,count:range.len() as u32,charles_setts:0,bounds,kind,level:0});
+            }
         }
+        let projection=super::projection::upload(self,geometry,&complete_plan)?;
+        ensure!(bytes==parts.first().map_or(0,|p|p.vertices.size() as usize)+parts.iter().map(|p|p.indices.size() as usize).sum::<usize>()+projection.as_ref().map_or(0,super::projection::Gpu::bytes),"tram actual complete upload invoice");
         self.poll_device_loss()?;
         let ready = self.static_tram.as_mut().unwrap();
         ready.overlays.retain(|p| p.geometry.strong_count() > 0);
@@ -130,6 +109,8 @@ impl crate::Renderer {
             geometry: weak.clone(),
             kind,
             parts,
+            projection,
+            bounds:complete_plan.bounds,
         });
         Ok(Upload {
             owner: Arc::downgrade(&ready.owner),

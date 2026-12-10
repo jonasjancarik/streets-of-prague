@@ -5,7 +5,7 @@ use sop_world::static_tram::Kind;
 use sop_world::{
     bounded::World,
     chunks::Chunk,
-    facade_shade::{self, Ground, Limits, Retained, Source},
+    facade_shade::{self, Ground, Limits, RasterProjection, Source},
     streaming::{Cache, Ticket, TileId},
     tile_job::PreparedTile,
 };
@@ -167,7 +167,7 @@ struct Row {
     home: Seen,
     needed: Vec<TileId>,
     attempted: bool,
-    ready: Option<Arc<Retained>>,
+    ready: Option<Arc<RasterProjection>>,
     signature: Option<Signature>,
     cpu_bytes: usize,
     gpu: Option<Upload>,
@@ -202,14 +202,8 @@ impl<R> Work<R> {
             cancel,
         } = self;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let p = facade_shade::prepare(&source, &grounds, Limits::default(), &|| {
-                cancel.load(Ordering::Acquire)
-            })
-            .map_err(|e| format!("tram ground projection: {e}"))?;
-            Retained::pack(p, Limits::default(), source.retained_bytes(), MAX_OUTPUT_CPU_BYTES - 2 * std::mem::size_of::<usize>(), &|| {
-                cancel.load(Ordering::Acquire)
-            })
-            .map_err(|e| format!("tram lossless retained projection: {e}"))
+            facade_shade::prepare_raster(&source,&grounds,Limits::default(),MAX_OUTPUT_CPU_BYTES-2*std::mem::size_of::<usize>(),&||cancel.load(Ordering::Acquire))
+                .map_err(|e|format!("tram actual coverage/visibility inputs: {e}"))
         }))
         .map_err(|_| "static tram projection worker panicked".to_owned())
         .and_then(|r| r.map(Arc::new).map_err(message));
@@ -234,7 +228,7 @@ impl<R> Finished<R> {
 pub struct Finished<R> {
     key: Key,
     signature: Signature,
-    result: Result<Arc<Retained>, String>,
+    result: Result<Arc<RasterProjection>, String>,
     permit: Option<R>,
 }
 pub struct State {
@@ -725,7 +719,7 @@ impl State {
     }
     pub fn status(&self) -> serde_json::Value {
         let ready = self.rows.iter().filter_map(|r| r.ready.as_ref());
-        serde_json::json!({"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.metrics.source_triangles).sum::<usize>(),"plane_crossings":ready.clone().map(|r|r.metrics.plane_crossings).sum::<usize>(),"subfaces":ready.clone().map(|r|r.metrics.subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.vertex_count()).sum::<usize>(),"indices":ready.clone().map(|r|r.index_count()).sum::<usize>(),"preparation_peak":ready.clone().map(|r|r.metrics.preparation_bytes).max().unwrap_or(0),"work":ready.clone().map(|r|r.metrics.work).sum::<u64>(),"source_seam_cells":ready.clone().map(|r|r.metrics.source_seam_cells).sum::<usize>(),"source_seam_area":ready.clone().map(|r|r.metrics.source_seam_area).sum::<f64>(),"quantized_area":ready.clone().map(|r|r.metrics.quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.metrics.collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.metrics.max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.metrics.max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
+        serde_json::json!({"projection_representation":"Source/actual receivers + exact seam meshes","gpu_visibility_pieces":ready.clone().map(|r|r.pieces().len()).sum::<usize>(),"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.metrics().source_triangles).sum::<usize>(),"plane_crossings":ready.clone().map(|r|r.metrics().plane_crossings).sum::<usize>(),"subfaces":ready.clone().map(|r|r.metrics().subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.stored_vertices()).sum::<usize>(),"indices":ready.clone().map(|r|r.draw_indices()).sum::<usize>(),"preparation_peak":ready.clone().map(|r|r.metrics().preparation_bytes).max().unwrap_or(0),"work":ready.clone().map(|r|r.metrics().work).sum::<u64>(),"source_seam_cells":ready.clone().map(|r|r.metrics().source_seam_cells).sum::<usize>(),"source_seam_area":ready.clone().map(|r|r.metrics().source_seam_area).sum::<f64>(),"quantized_area":ready.clone().map(|r|r.metrics().quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.metrics().collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.metrics().max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.metrics().max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

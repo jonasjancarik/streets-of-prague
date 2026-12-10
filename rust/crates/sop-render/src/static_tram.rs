@@ -1,5 +1,5 @@
 //! Retained static Source tram surface pages; no moving tram or physics owner.
-crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; pipeline,projection; owner,samples=>{owner.samples=samples;});
 use anyhow::{Context, Result, ensure};
 use sop_world::{
     static_tram::{Kind, Prepared},
@@ -7,6 +7,7 @@ use sop_world::{
 };
 use std::sync::Arc;
 mod overlay;
+mod projection;
 pub use overlay::Upload;
 #[derive(Clone, Copy, Debug)]
 pub struct Input {
@@ -100,6 +101,7 @@ pub(crate) struct Ready {
     shared: Arc<()>,
     samples: u32,
     pipeline: Vec<crate::antialiasing::Pipeline>,
+    projection: projection::Ready,
     asphalt: wgpu::BindGroup,
     pavement: wgpu::BindGroup,
     pub(crate) layout: wgpu::BindGroupLayout,
@@ -130,17 +132,20 @@ impl GpuPart {
         self.vertices.size() + self.indices.size() + self.hold.as_ref().map_or(0, |h| h.size())
     }
     fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
+        bounds_visible(self.bounds,matrix)
+    }
+}
+fn bounds_visible(bounds: [[f32;3];2], matrix: [[f32;4];4]) -> bool {
         sop_world::chunks::Chunk {
             vertices: Vec::new(),
             indices: Vec::new(),
-            bounds: self.bounds,
+            bounds,
             double_sided: false,
             visibility: Default::default(),
             material: Default::default(),
             role: Default::default(),
         }
         .visible(matrix)
-    }
 }
 impl Mask {
     pub(crate) fn bytes(&self) -> u64 {
@@ -225,6 +230,12 @@ impl Ready {
                 for o in self.overlays.iter().filter(|o| {
                     o.ticket == *ticket && o.kind == kind && o.geometry.strong_count() > 0
                 }) {
+                    if let Some(projected)=&o.projection
+                        && o.bounds.is_some_and(|bounds|bounds_visible(bounds,view.camera)) {
+                        p.set_bind_group(1,&self.asphalt,&[]);
+                        if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}
+                        projected.draw(&self.projection,p,kind,stats);
+                    }
                     for part in &o.parts {
                         self.draw_part(p, part, &self.ground, view, stats);
                     }
@@ -514,7 +525,8 @@ impl crate::Renderer {
             }
         }
         let ground = mask(self, &layout, &cut, 0, None)?;
-        Ok((pipelines,layout,cut,ground))
+        let projection=projection::prepare(self,samples)?;
+        Ok((pipelines,layout,cut,ground,projection))
         })();
         let validation = validation.pop();
         let oom = oom.pop();
@@ -530,13 +542,14 @@ impl crate::Renderer {
             validation.is_none() && oom.is_none(),
             "tram prepare {validation:?} {oom:?}"
         );
-        let (pipelines,layout,cut,ground)=result?;
+        let (pipelines,layout,cut,ground,projection)=result?;
         self.static_tram = Some(Ready {
             overlays: Vec::new(),
             owner: self.lighting_owner.clone(),
             shared: shared.token.clone(),
             samples,
             pipeline: pipelines,
+            projection,
             asphalt: asphalt.bind.clone(),
             pavement: pavement.bind.clone(),
             layout,
