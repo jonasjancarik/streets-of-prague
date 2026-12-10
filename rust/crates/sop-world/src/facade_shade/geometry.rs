@@ -655,8 +655,9 @@ fn overlay_candidate(
                 outside_count += 1;
                 overlap = yes;
             }
-            meter.tick(1 + 8 * overlap.len.saturating_sub(2) as u64)?;
-            let mut unchanged = overlap.len < 3 || overlap.area().abs() <= AREA_EPS;
+            meter.tick(1)?;
+            let mut unchanged = overlap.len < 3;
+            let mut invalid_plane = false;
             if !unchanged && let Some(old) = cell.winner {
                 let mut lower = true;
                 let mut higher = true;
@@ -664,13 +665,30 @@ fn overlay_candidate(
                     meter.tick(2)?;
                     let delta = plane(t, p) - plane(&candidates[old], p);
                     if !delta.is_finite() {
-                        return Err(Error::Invalid);
+                        invalid_plane = true;
+                        break;
                     }
                     lower &= delta <= HEIGHT_EPS;
                     higher &= delta >= -HEIGHT_EPS;
                 }
-                unchanged = lower;
-                relation = Some((lower, higher));
+                unchanged = !invalid_plane && lower;
+                if !invalid_plane {
+                    relation = Some((lower, higher));
+                }
+            }
+            if !unchanged {
+                // The exact same lower-plane decision already preserves the
+                // whole cell regardless of overlap area. Only a potential
+                // replacement needs this area calculation; no eight-op fan
+                // products are executed or billed for a proven hidden face.
+                meter.tick(8 * overlap.len.saturating_sub(2) as u64)?;
+                unchanged = overlap.area().abs() <= AREA_EPS;
+                // Preserve the original error boundary: a sub-epsilon overlap
+                // never evaluated its receiver plane. A real overlap still
+                // refuses the same non-finite scalar result.
+                if !unchanged && invalid_plane {
+                    return Err(Error::Invalid);
+                }
             }
             if unchanged {
                 push(next, cell)?;
@@ -2256,6 +2274,82 @@ mod tests {
             points: [[0., h, 0.], [2., h, 0.], [0., h, 2.]],
             order: 0,
         }
+    }
+    #[test]
+    fn hidden_overlap_defers_area_without_hiding_invalid_visible_planes() {
+        let mut base = tri(2.);
+        base.source_code = 1;
+        let mut first = Cell::empty(Some(0));
+        for p in [[0., 0., 0.4], [2., 0., 0.4], [0., 2., 0.]] {
+            first.push(p).unwrap();
+        }
+        let tiny = GroundTriangle {
+            source_code: 2,
+            order: 1,
+            points: [
+                [2. - 1e-8, f64::NAN, 0.],
+                [2. + 1e-8, f64::NAN, 0.],
+                [2. - 1e-8, f64::NAN, 1e-8],
+            ],
+        };
+        let mut a = vec![first];
+        let mut b = Vec::with_capacity(MAX_CELLS);
+        let mut meter = Meter {
+            limits: Limits::default(),
+            work: 0,
+            bytes: 0,
+            cancelled: &|| false,
+        };
+        overlay_candidate(
+            1,
+            &[base, tiny],
+            &mut a,
+            &mut b,
+            true,
+            true,
+            true,
+            &mut meter,
+        )
+        .unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].winner, first.winner);
+        assert_eq!(a[0].points, first.points);
+        let visible = GroundTriangle {
+            points: tri(f64::NAN).points,
+            ..tiny
+        };
+        assert!(matches!(
+            overlay_candidate(
+                1,
+                &[base, visible],
+                &mut a,
+                &mut b,
+                true,
+                true,
+                true,
+                &mut meter
+            ),
+            Err(Error::Invalid)
+        ));
+        let hidden = GroundTriangle {
+            points: tri(0.).points,
+            ..tiny
+        };
+        a = vec![first];
+        overlay_candidate(
+            1,
+            &[base, hidden],
+            &mut a,
+            &mut b,
+            true,
+            true,
+            true,
+            &mut meter,
+        )
+        .unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].points, first.points);
+        assert_eq!(a[0].winner, Some(0));
     }
     #[test]
     fn authenticated_covered_elision_preserves_xy_alpha_height_and_refuses_holes() {
