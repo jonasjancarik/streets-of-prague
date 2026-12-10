@@ -75,6 +75,11 @@ impl Frame{
     }
     pub fn capsule(&self,id:CityActorId)->Result<Option<Capsule>,NetworkError>{Ok(self.row(id)?.map(|r|r.capsule))}
     pub fn car(&self,key:CarKey)->Option<ExternalCar>{let at=self.bank.lookup.binary_search_by_key(&key.0,|r|r.0).ok()?;let id=self.bank.rows[self.bank.lookup[at].1].id;self.row(id).ok().flatten().map(|r|r.car)}
+    fn position(&self,key:CarKey)->Result<Option<[f64;2]>,NetworkError>{
+        let Ok(at)=self.bank.lookup.binary_search_by_key(&key.0,|r|r.0)else{return Ok(None)};
+        let id=self.bank.rows[self.bank.lookup[at].1].id;
+        Ok(self.row(id)?.map(|r|r.capsule.position))
+    }
     pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let at=self.bank.snapshot.circles.partition_point(|c|c.cell<key);
         for c in &self.bank.snapshot.circles[at..]{if c.cell!=key{break;}let Some(BodyKey::City(id))=c.body else{return Err(NetworkError::Invalid("parked query car identity"))};if self.row(id)?.is_some(){visit(c)?;}}
@@ -124,5 +129,16 @@ impl super::NativeTraffic{
     }
     pub(crate) fn parked_capsule(&self,id:CityActorId)->Result<Option<Capsule>,NetworkError>{for frame in &self.parking_frozen{if let Some(c)=frame.capsule(id)?{return Ok(Some(c));}}Ok(None)}
     pub(crate) fn parked_velocity(&self,id:CityActorId)->Result<Option<[f64;2]>,NetworkError>{Ok(self.parked_capsule(id)?.map(|c|c.velocity))}
+    /// Read only the current authenticated logical owner. A retained frozen
+    /// obstacle may predate promotion; its old DTO cannot impersonate the car.
+    pub(crate) fn logical_parked_position(&self,key:CarKey)->Result<Option<[f64;2]>,NetworkError>{
+        let mut found=None;
+        for bank in &self.parking_sources {
+            if let Some(point)=bank.frame().position(key)? && found.replace(point).is_some() {
+                return Err(NetworkError::Invalid("duplicate logical parked blocker owner"));
+            }
+        }
+        Ok(found)
+    }
     pub(crate) fn parked_query_credit_bytes(&self)->usize{self.query.borrow()._memory.bytes()}
 }
