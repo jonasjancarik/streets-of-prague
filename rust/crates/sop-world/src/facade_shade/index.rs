@@ -117,6 +117,8 @@ impl Tri {
 }
 const WALL: u32 = 1 << 31;
 const SOURCE_MASK: u32 = 0x0fff_ffff;
+// Outside the existing one-million-face capture range, distinct from ambiguity.
+const BORE_SOURCE:u32=SOURCE_MASK-1;
 const TRIANGLE_BITS: u32 = 21;
 const TRIANGLE_MASK: u32 = (1 << TRIANGLE_BITS) - 1;
 const _: () = assert!(std::mem::size_of::<Tri>() == 32);
@@ -156,6 +158,7 @@ pub struct GroundTriangle {
     pub(crate) source_code: u32,
 }
 impl GroundTriangle {
+    pub(crate) fn has_bore_source(&self)->bool{self.source_code&SOURCE_MASK==BORE_SOURCE}
     pub(crate) fn has_source(&self) -> bool {
         self.source_code & SOURCE_MASK != 0
     }
@@ -193,6 +196,7 @@ pub struct GroundIndex<'a> {
     owners: &'a [Ground],
     triangles: Vec<Tri>,
     walls: Vec<Tri>,
+    bore_sources:Vec<(u32,u32,u32)>,
     nodes: Vec<Node>,
     work: u64,
     bytes: usize,
@@ -232,6 +236,14 @@ impl<'a> GroundIndex<'a> {
         source_bounds: Option<[f32; 4]>,
         source_faces: Option<&[[[f32; 4]; 3]]>,
     ) -> Result<Self> {
+        Self::prepare_in_bounds_mode(owners,limits,cancelled,source_bounds,source_faces,false)
+    }
+    /// Only the native Source/receiver representation consumes final bore-cut
+    /// proof. The conservative legacy API keeps its original index and invoice.
+    pub(crate) fn prepare_in_bounds_mode(
+        owners:&'a [Ground],limits:Limits,cancelled:&dyn Fn()->bool,
+        source_bounds:Option<[f32;4]>,source_faces:Option<&[[[f32;4];3]]>,bore:bool,
+    )->Result<Self>{
         limits.validate()?;
         if owners.is_empty() || owners.len() > 9 {
             return Err(Error::MissingGround);
@@ -349,6 +361,7 @@ impl<'a> GroundIndex<'a> {
         // faces to authenticated IR lineage. No source geometry is copied and
         // no sorting/nearest truncation is needed. The SAME8MiB cap prepays
         // this table along with the original32-byte BVH rows and all nodes.
+        let mut bore_sources=Vec::new();
         let mut peak_bytes = meter.bytes;
         if owners.iter().any(|o| o.source_layers().is_some()) {
             let capacity = count
@@ -398,7 +411,7 @@ impl<'a> GroundIndex<'a> {
                             let tag = (u32::try_from(li).map_err(|_| Error::Limit)?
                                 << TRIANGLE_BITS)
                                 | u32::try_from(ti + 1).map_err(|_| Error::Limit)?;
-                            if li >= 128 || ti + 1 > TRIANGLE_MASK as usize || tag == SOURCE_MASK {
+                            if li >= 128 || ti + 1 > TRIANGLE_MASK as usize || tag == SOURCE_MASK || tag==BORE_SOURCE {
                                 return Err(Error::Limit);
                             }
                             let source =
@@ -447,6 +460,47 @@ impl<'a> GroundIndex<'a> {
                         }
                     }
                 }
+            }
+            // The real tunnel cutter supplies its own pre-final-cast floor
+            // corners. Authenticate every final XYZ word against that private
+            // immutable World witness; no nearest-parent or physical fallback.
+            if bore&&owners.iter().any(|o|o.render_proof&&!o.world.render_bore.triangles().is_empty()){
+                let mut tags=Vec::new();meter.reserve(&mut tags,count)?;meter.tick(count as u64)?;tags.resize(count,0_u32);
+                meter.reserve(&mut bore_sources,count)?;
+                for (oi,o) in owners.iter().enumerate().filter(|(_,o)|o.render_proof){
+                    for (bi,proof) in o.world.render_bore.triangles().iter().enumerate(){
+                        meter.tick(1)?;
+                        let cast=proof.map(|p|p.map(|v|v as f32));
+                        if source_bounds.is_some_and(|b|!overlaps(bounds(cast),b)){continue;}
+                        meter.tick(9)?;let exact=key(cast);let mut at=slot(oi,exact);
+                        while slots[at]!=0 {
+                            meter.tick(10)?;let ti=(slots[at]-1) as usize;let t=&triangles[ti];
+                            if t.owner()==oi&&t.chunk&WALL==0&&key(points(t)?)==exact {
+                                let tag=u32::try_from(bi+1).map_err(|_|Error::Limit)?;
+                                if tags[ti]==0 {tags[ti]=tag;}
+                                else if tags[ti]!=u32::MAX&&tags[ti]!=tag {
+                                    meter.tick(30)?;
+                                    let mut a=o.world.render_bore.triangles()[(tags[ti]-1) as usize].map(|p|p.map(f64::to_bits));
+                                    let mut b=proof.map(|p|p.map(f64::to_bits));a.sort_unstable();b.sort_unstable();
+                                    if a!=b {tags[ti]=u32::MAX;}
+                                }
+                            }
+                            at=(at+1)&(capacity-1);
+                        }
+                    }
+                }
+                meter.tick(count as u64*2)?;
+                for (t,tag) in triangles.iter_mut().zip(&tags){
+                    if *tag!=0&&*tag!=u32::MAX {
+                        bore_sources.push((t.order,t.owner() as u32,*tag));
+                        if t.owner_source&SOURCE_MASK==0 {t.owner_source|=BORE_SOURCE;}
+                    }
+                }
+                let comparisons=std::cell::Cell::new(0_u64);
+                bore_sources.sort_unstable_by(|a,b|{comparisons.set(comparisons.get()+1);a.0.cmp(&b.0)});
+                meter.tick(comparisons.get())?;
+                peak_bytes=peak_bytes.max(meter.bytes);
+                let bytes=tags.capacity()*std::mem::size_of::<u32>();drop(tags);meter.bytes=meter.bytes.checked_sub(bytes).ok_or(Error::Invalid)?;
             }
             // Rounded duplicates with ambiguous IR lineage remain unproven.
             for t in &mut triangles {
@@ -509,6 +563,7 @@ impl<'a> GroundIndex<'a> {
             owners,
             triangles,
             walls,
+            bore_sources,
             nodes,
             work: meter.work,
             bytes: meter.bytes,
@@ -630,6 +685,7 @@ impl<'a> GroundIndex<'a> {
         self.triangles.len()
     }
     pub(crate) fn source(&self, t: &GroundTriangle) -> Result<Option<[[f64; 3]; 3]>> {
+        if t.source_code&SOURCE_MASK==BORE_SOURCE{return self.bore_source(t);}
         let tag = t.source_code & SOURCE_MASK;
         if tag == 0 {
             return Ok(None);
@@ -645,6 +701,27 @@ impl<'a> GroundIndex<'a> {
                 .ok_or(Error::Invalid)?;
         }
         Ok(Some(mapped))
+    }
+    /// A separate proof namespace for the real final bore cast. Reset seam
+    /// caches before using it: the ordinary pre-ground witness stays unchanged.
+    pub(crate) fn bore_source(&self,t:&GroundTriangle)->Result<Option<[[f64;3];3]>>{
+        if self.bore_sources.is_empty(){return Ok(None);}
+        let owner=(t.source_code>>28) as usize;
+        let o=self.owners.get(owner).ok_or(Error::Foreign)?;
+        if !o.render_proof||o.world.render_bore.triangles().is_empty(){return Ok(None);}
+        if let Ok(i)=self.bore_sources.binary_search_by_key(&t.order,|p|p.0){
+            if self.bore_sources[i].1 as usize!=owner{return Err(Error::Foreign);}
+            let proof=*o.world.render_bore.triangles().get((self.bore_sources[i].2-1) as usize).ok_or(Error::Invalid)?;
+            let mut mapped=[[0.;3];3];
+            for (i,p) in t.points.iter().enumerate(){mapped[i] = *proof.iter().find(|q|q.map(|v|v as f32).map(f32::to_bits)==p.map(|v|v as f32).map(f32::to_bits)).ok_or(Error::Foreign)?;}
+            return Ok(Some(mapped));
+        }
+        // An unchanged genuine Terrain/Road face is already the exact f32
+        // input to the native bore stage. Authenticate the original producer
+        // first; kerbs, unproved floors and other families remain ineligible.
+        if t.source_code&SOURCE_MASK==BORE_SOURCE{return Err(Error::Invalid);}
+        if self.source_partition(t).is_some_and(|p|matches!(p.2,crate::physics_source::Kind::Terrain|crate::physics_source::Kind::Road))&&self.source(t)?.is_some(){return Ok(Some(t.points));}
+        Ok(None)
     }
     /// Only actual World render witnesses carry authored curb topology. The
     /// token is private producer data and is scoped to the pinned World, never
@@ -1036,8 +1113,10 @@ impl<'a> GroundIndex<'a> {
         if !source_neighbours || tag == 0 {
             return Ok(false);
         }
-        meter.tick(9)?;
-        let original = captured_points(self.owners, t.owner(), tag)?;
+        meter.tick(if tag==BORE_SOURCE{64}else{9})?;
+        let original = if tag==BORE_SOURCE {
+            self.bore_source(&GroundTriangle{points,order:t.order,source_code:t.owner_source})?.ok_or(Error::Invalid)?
+        }else{captured_points(self.owners, t.owner(), tag)?};
         triangle_query::intersects(
             source,
             original.map(|p| [p[0], p[2]]),

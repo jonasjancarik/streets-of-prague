@@ -170,6 +170,19 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
         b[2].next_up(),
         b[3].next_up(),
     ]);
+    if home_id==[50,57] {
+        let index=super::super::GroundIndex::prepare_in_bounds_mode(&owners,Limits::default(),&||false,bounds,Some(&source.triangles),true).unwrap();
+        let tri=source.triangles.iter().find(|t|t[0][0]==-4616.1962890625_f32&&t[0][2]==-1274.4625244140625_f32&&t[2][3]==0.125).expect("exact failed Source face");
+        let mut candidates=Vec::with_capacity(32);
+        index.query_page(tri.map(|p|p.map(f64::from)),None,&mut candidates,&||false).unwrap();
+        let cut=*candidates.iter().find(|t|t.has_bore_source()).expect("actual cut receiver carries private cutter proof");
+        let original=index.source(&cut).unwrap().unwrap();
+        assert_eq!(original.map(|p|p.map(|v|(v as f32).to_bits())),cut.points.map(|p|p.map(|v|(v as f32).to_bits())));
+        let mut changed=cut;changed.points[0][0]+=0.01;
+        assert!(index.source(&changed).is_err(),"bore proof authenticates every final word");
+        let mut foreign=cut;foreign.source_code^=1<<28;
+        assert!(index.source(&foreign).is_err(),"bore order does not authorize another owner");
+    }
     if home_id == [53, 58] {
         let a = super::super::GroundIndex::prepare_in_bounds(
             &owners,

@@ -13,12 +13,21 @@ impl StageScope{fn child(self)->Result<usize>{Ok(self.limit.checked_sub(self.hel
 #[derive(Default)]
 pub(crate) struct RenderParts {
     support_only: bool,
+    bore_witness_enabled:bool,
+    bore_witness:crate::tunnel_earth::Witness,
     chunks: Vec<crate::chunks::Chunk>,
     processed_corners: usize,
     #[cfg(test)]
     reference: Mesh,
 }
 impl RenderParts {
+    pub(crate) fn enable_bore_witness(&mut self,enabled:bool){self.bore_witness_enabled=enabled;}
+    pub(crate) fn take_bore_witness(&mut self)->crate::tunnel_earth::Witness{std::mem::take(&mut self.bore_witness)}
+    pub(crate) fn bore_witness_enabled(&self)->bool{self.bore_witness_enabled&&!self.support_only}
+    pub(crate) fn split_structural_bore(&mut self,mesh:Mesh,index:&crate::tunnel_earth::Index,scope:StageScope)->Result<Mesh>{
+        let available=scope.child()?.min(128*1024*1024).checked_sub(self.retained_bytes()).context("Source final bore actual phase")?;
+        crate::tunnel_earth::split_captured_witness(mesh,index,available,&mut self.bore_witness)
+    }
     pub(crate) fn is_support_only(&self)->bool{self.support_only}
     pub(crate) fn support_only()->Self{Self{support_only:true,..Self::default()}}
     pub(crate) fn stage_visible(
@@ -34,14 +43,16 @@ impl RenderParts {
             let available = scope.child()?.min(128*1024*1024)
                 .checked_sub(self.retained_bytes())
                 .context("R1 staged tunnel phase budget")?;
-            crate::tunnel_earth::split_captured(mesh, index, available)?
+            if self.bore_witness_enabled&&!self.support_only {
+                crate::tunnel_earth::split_captured_witness(mesh,index,available,&mut self.bore_witness)?
+            }else{crate::tunnel_earth::split_captured(mesh,index,available)?}
         } else {
             mesh
         };
         self.stage(mesh,scope,profile,cancel)
     }
     pub(crate) fn retained_bytes(&self) -> usize {
-        self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>()
+        self.bore_witness.retained_bytes()+self.chunks.capacity() * std::mem::size_of::<crate::chunks::Chunk>()
             + self
                 .chunks
                 .iter()

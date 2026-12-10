@@ -633,13 +633,19 @@ fn cells_with_source(
                 seams.0 += union.0;
                 seams.1 += union.1;
                 charge_refinish(current, meter)?;
-                finish_cells(
-                    current,
-                    input_ulp,
-                    close_quantization,
-                    crossings,
-                    first.area().abs(),
-                )?
+                let finished=finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs());
+                if matches!(finished,Err(Error::Uncovered{..})){
+                    // This is the cutter's own actual pre-final-cast namespace,
+                    // never a guessed parent or a relaxed coverage tolerance.
+                    **edges=source_seam::Cache::for_bore(domain,meter)?;
+                    let proof=|t:&GroundTriangle|index.bore_source(t);
+                    let repaired=source_seam::repair(current,candidates,&proof,edges,meter)?;
+                    seams.0+=repaired.0;seams.1+=repaired.1;
+                    let union=source_seam::repair_union(current,next,candidates,&proof,edges,meter)?;
+                    seams.0+=union.0;seams.1+=union.1;
+                    charge_refinish(current,meter)?;
+                    finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs())?
+                }else{finished?}
             } else {
                 finished?
             }
@@ -1748,12 +1754,13 @@ fn prepare_internal(
     } else {
         None
     };
-    let index = GroundIndex::prepare_in_bounds(
+    let index = GroundIndex::prepare_in_bounds_mode(
         owners,
         index_limits,
         cancelled,
         source_bounds,
         source.tram.map(|_| source.triangles.as_slice()),
+        raster_requested,
     )
     .map_err(|e| {
         if e == Error::Limit {

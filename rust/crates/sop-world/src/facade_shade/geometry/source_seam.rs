@@ -119,6 +119,7 @@ struct Partitions {index:usize,rows:[PartitionRow;32]}
 /// original ground order and Source code. Larger streamed banks use the full
 /// uncached calculation after these slots; no candidate is omitted.
 pub(super) struct Cache {
+    lookup_work:u64,
     rows:[Row;32],
     domain:usize,
     no_bands:Option<Absences>,
@@ -133,8 +134,9 @@ impl Cache {
         // Only keys are initially meaningful. Each row's other five fields
         // are initialized and paid on first use, inside the same stack bank.
         meter.tick(35)?;
-        Ok(Self{rows:[Row::EMPTY;32],domain,no_bands:None,partitions:None})
+        Ok(Self{lookup_work:9,rows:[Row::EMPTY;32],domain,no_bands:None,partitions:None})
     }
+    pub(super) fn for_bore(domain:usize,meter:&mut Meter<'_>)->Result<Self>{let mut out=Self::new(domain,meter)?;meter.tick(1)?;out.lookup_work=64;Ok(out)}
     fn partition(&mut self,index:&super::GroundIndex<'_>,t:&GroundTriangle,meter:&mut Meter<'_>)->Result<Option<Partition>>{
         // Only immutable owner/layer eligibility is shared. Every actual face
         // still authenticates its own nine original XYZ words through Source.
@@ -182,20 +184,22 @@ impl Cache {
         }else{meter.tick(12)?;Ok(edge(t,e).near(centre))}
     }
     fn source(&mut self,t:&GroundTriangle,local_slot:usize,source:&super::SourceProof<'_>,meter:&mut Meter<'_>)->Result<Option<[[f64;3];3]>>{
+        let cost=if t.has_bore_source(){64}else{self.lookup_work};
         if let Some(row)=self.row(t,local_slot,meter)?{
             if let Some(proof)=row.original{meter.tick(1)?;return Ok(proof);}
-            meter.tick(9)?;let proof=source(t)?;row.original=Some(proof);Ok(proof)
-        }else{meter.tick(9)?;source(t)}
+            meter.tick(cost)?;let proof=source(t)?;row.original=Some(proof);Ok(proof)
+        }else{meter.tick(cost)?;source(t)}
     }
     fn cast_source<'a>(&mut self,t:&'a GroundTriangle,slot:usize,source:&super::SourceProof<'_>,meter:&mut Meter<'_>)->Result<Option<CastSource<'a>>>{
+        let cost=if t.has_bore_source(){64}else{self.lookup_work};
         if let Some(row)=self.row(t,slot,meter)?{
             if let Some(proof)=row.proven{meter.tick(1)?;return Ok(proof.map(|points|CastSource{ground:t,points}));}
-            let raw=if let Some(raw)=row.original{meter.tick(1)?;raw}else{meter.tick(9)?;let raw=source(t)?;row.original=Some(raw);raw};
+            let raw=if let Some(raw)=row.original{meter.tick(1)?;raw}else{meter.tick(cost)?;let raw=source(t)?;row.original=Some(raw);raw};
             meter.tick(9)?;
             let proof=raw.filter(|p|cast_matches(t,*p));
             row.proven=Some(proof);Ok(proof.map(|points|CastSource{ground:t,points}))
         }else{
-            meter.tick(18)?;Ok(source(t)?.filter(|p|cast_matches(t,*p)).map(|points|CastSource{ground:t,points}))
+            meter.tick(cost+9)?;Ok(source(t)?.filter(|p|cast_matches(t,*p)).map(|points|CastSource{ground:t,points}))
         }
     }
     fn absent(&self,key:usize,meter:&mut Meter<'_>)->Result<bool>{

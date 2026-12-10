@@ -3,9 +3,11 @@
 //! A retained visibility range hides bore earth only from an underground street
 //! camera; the overhead surface stays whole without rebuilding or uploading it.
 use crate::{Mesh, Vertex, Visibility, VisibilityRange, bounded::Polygon};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{cell::Cell, mem::size_of, ops::Deref};
+mod witness;
+pub(crate) use witness::Witness;
 const EPS: f64 = 1e-7;
 const MAX_VERTICES: usize = 1_048_576;
 const MAX_FACES: usize = 2_097_152;
@@ -431,7 +433,7 @@ fn fan(
     Ok(())
 }
 pub fn split(mesh: Mesh, index: &Index) -> Result<Mesh> {
-    split_inner(mesh, index, None)
+    split_inner(mesh, index, None, None)
 }
 /// Same render-only cuts, bounded beside source/IR owners in the existing cold
 /// component scratch phase. No physics layer is removed by these visibility cuts.
@@ -454,7 +456,16 @@ pub(crate) fn split_captured(mesh: Mesh, index: &Index, limit: usize) -> Result<
         memory.held.saturating_add(mesh.vertices.len() * 88) <= limit,
         "R1 tunnel split phase byte limit"
     );
-    split_inner(mesh, index, Some(memory))
+    split_inner(mesh, index, Some(memory), None)
+}
+/// Same cutter and unchanged geometry, with private final-cast floor proof.
+pub(crate) fn split_captured_witness(mesh:Mesh,index:&Index,limit:usize,witness:&mut Witness)->Result<Mesh>{
+    if index.prisms.is_empty(){return Ok(mesh);}
+    ensure!(limit<=128*1024*1024,"R1 tunnel split phase allowance");
+    let temporary=temporary_bytes(&mesh,index,limit)?;
+    let memory=Memory{limit,held:mesh_bytes(&mesh).saturating_add(index.retained_bytes()).saturating_add(temporary)};
+    ensure!(memory.held.saturating_add(mesh.vertices.len()*88)<=limit,"R1 tunnel split phase byte limit");
+    split_inner(mesh,index,Some(memory),Some(witness))
 }
 fn temporary_bytes(mesh: &Mesh, index: &Index, limit: usize) -> Result<usize> {
     const LIMIT: usize = 32 * 1024 * 1024;
@@ -540,7 +551,7 @@ impl Bounds {
             && self.hi >= p.bottom
     }
 }
-fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh> {
+fn split_inner(mesh: Mesh, index: &Index, mut memory: Option<Memory>, mut witness:Option<&mut Witness>) -> Result<Mesh> {
     mesh.validate_materials()?;
     crate::render_roles::validate(&mesh.render_roles, mesh.vertices.len())?;
     if index.prisms.is_empty() {
@@ -738,6 +749,25 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
     if inside.is_empty() {
         return Ok(mesh);
     }
+    // The old witness is already an external Stage owner. Prepay the entire
+    // replacement allocation beside all live points/faces and upcoming output.
+    // Only actual visible floor faces get proof; hidden bore interiors do not.
+    if let Some(w)=witness.as_mut(){
+        let count=outside.iter().chain(&inside).filter(|f| f.role.ground_level()==Some(0)&&f.policy.visible(true,false)).count();
+        work=work.checked_add(count.checked_mul(10).context("bore witness work overflow")?).context("bore witness work overflow")?;
+        ensure!(work<=MAX_WORK,"tunnel cuts exceed work budget");
+        let old=w.retained_bytes();
+        let needed=w.triangles.len().checked_add(count).context("bore witness count overflow")?;
+        let quote=needed.max(w.triangles.capacity()).checked_mul(72).context("bore witness bytes overflow")?;
+        if let Some(m)=memory{
+            let faces=outside.len()+inside.len();
+            let ranges=size_of::<std::ops::Range<usize>>()+size_of::<VisibilityRange>()+size_of::<crate::MaterialRange>()+size_of::<crate::render_roles::Range>();
+            let live=points.capacity()*88+(outside.capacity()+inside.capacity())*size_of::<Face>()+faces*(3*size_of::<Vertex>()+2*ranges);
+            ensure!(m.held.checked_add(live).and_then(|b|b.checked_add(quote)).is_some_and(|b|b<=m.limit),"bore witness output overlap");
+        }
+        w.triangles.try_reserve_exact(count)?;
+        if let Some(m)=memory.as_mut(){m.held=m.held.checked_add(w.retained_bytes()-old).context("bore witness retained overlap")?;}
+    }
     let mut out = Mesh::default();
     if let Some(m) = memory {
         let faces = outside.len().saturating_add(inside.len());
@@ -758,6 +788,9 @@ fn split_inner(mesh: Mesh, index: &Index, memory: Option<Memory>) -> Result<Mesh
         out.render_roles.try_reserve_exact(faces)?;
     }
     for face in outside.into_iter().chain(inside) {
+        if face.role.ground_level()==Some(0)&&face.policy.visible(true,false)&&let Some(w)=witness.as_mut(){
+            w.triangles.push(face.ids.map(|id|{let p=points[id];[p[0],p[1],p[2]]}));
+        }
         let start = out.vertices.len();
         for id in face.ids {
             let p = points[id];
@@ -937,6 +970,13 @@ mod capture_tests {
         };
         let old = split(make(), &index).unwrap();
         let new = split_captured(make(), &index, 128 * 1024 * 1024).unwrap();
+        let mut witness=Witness::default();
+        let traced=split_captured_witness(make(),&index,128*1024*1024,&mut witness).unwrap();
+        assert_eq!(bytemuck::cast_slice::<_,u8>(&new.vertices),bytemuck::cast_slice::<_,u8>(&traced.vertices),"proof capture changes no original attribute");
+        assert!(!witness.triangles().is_empty());
+        let expected=traced.vertices.as_chunks::<3>().0.iter().enumerate().filter(|(i,_)|traced.visibility.iter().find(|r|r.vertices.contains(&(i*3))).map_or(Visibility::default(),|r|r.policy).visible(true,false)).map(|(_,t)|t.map(|v|v.position.map(f32::to_bits))).collect::<Vec<_>>();
+        assert_eq!(witness.triangles().iter().map(|t|t.map(|p|p.map(|v|(v as f32).to_bits()))).collect::<Vec<_>>(),expected,"every visible final triangle maps to its actual pre-cast corners");
+        assert!(split_captured_witness(make(),&index,1,&mut Witness::default()).is_err(),"proof remains inside the unchanged actual overlap budget");
         assert_eq!(
             bytemuck::cast_slice::<_, u8>(&old.vertices),
             bytemuck::cast_slice::<_, u8>(&new.vertices)

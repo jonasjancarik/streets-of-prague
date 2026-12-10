@@ -116,6 +116,7 @@ pub struct World {
     /// Actual shared f64 ground/render producer; independent of IR emission.
     pub source_ground:bool,
     render_ground:Option<crate::physics_source::render_ground::Witness>,
+    pub(crate) render_bore:crate::tunnel_earth::Witness,
     pub passages:crate::passages::State,
     pub index: Arc<MapIndex>,
     pub standing_request:crate::standing_trees::Request,
@@ -450,6 +451,7 @@ impl World {
             shelters:None,
             source_ground,
             render_ground:None,
+            render_bore:Default::default(),
             index,
             tiles,
             mesh,
@@ -606,6 +608,7 @@ impl World {
                 let physical=if world.render_spacing.is_some(){None}else{capture.as_deref_mut()};
                 let mut ground=world.source_ground_mode(physical,k,&stair_coverage,&mut cut_index,source_cancel,picture,budget.ground_work,surfaces.render_ground_witness&&render_parts.as_ref().is_none_or(|p|!p.is_support_only())&&crate::physics_source::render_ground::requested())?;
                 world.render_ground=ground.witness.take();
+                if let Some(parts)=render_parts.as_deref_mut(){parts.enable_bore_witness(world.render_ground.is_some());}
                 let render_work=ground.work;
                 ground.work=ground.work.checked_add(physical_work).context("ground physical/render combined work")?;
                 ensure!(ground.work<=budget.ground_work.limit(),"ground physical/render combined work limit; physical={physical_work},render={render_work},combined={},limit={},render_mask={},render_refine={}",ground.work,budget.ground_work.limit(),ground.mask_work,ground.refine_work);
@@ -1031,7 +1034,14 @@ impl World {
         if !perimeter {
             world.add_steps(capture.as_deref_mut(),render_profile)?;
             let bores = if let Some(index)=captured_bores.take(){index}else{world.tunnel_index()?};
-            world.mesh = if captured {
+            world.mesh = if render_parts.as_ref().is_some_and(|p|p.bore_witness_enabled()) {
+                // Ordinary Source-ground tiles retain their road in this raw
+                // sibling until the final bore cut. Detach it before quoting
+                // World so the same input is paid once, beside every real owner.
+                let mesh=std::mem::take(&mut world.mesh);
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas)]);
+                render_parts.as_deref_mut().context("Source bore output owner")?.split_structural_bore(mesh,&bores,scope)?
+            }else if captured {
                 let available=(128usize*1024*1024).checked_sub(render_parts.as_ref().map_or(0,|p|p.retained_bytes())).context("R1 structural bore phase budget")?;
                 crate::tunnel_earth::split_captured(std::mem::take(&mut world.mesh), &bores,available)?
             }else{crate::tunnel_earth::split(std::mem::take(&mut world.mesh), &bores)?};
@@ -1829,6 +1839,7 @@ impl World {
         // estimated by serialised source bytes in PreparedTile, not omitted here.
         crate::streaming::checked_bytes([
             self.render_ground.as_ref().map_or(0,crate::physics_source::render_ground::Witness::heap_bytes),
+            self.render_bore.retained_bytes(),
             self.osm_buildings.as_ref().map_or(0,|p|p.retained_bytes()+2*std::mem::size_of::<usize>()),
             self.built_up.capacity()*std::mem::size_of::<crate::built_up::Receipt>(),
             self.landmarks.retained_bytes(),

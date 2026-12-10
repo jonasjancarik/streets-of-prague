@@ -1010,7 +1010,8 @@ impl TileBytes {
             world.landmarks.apply_render(&mut world.mesh,start,world.tiles[0].metadata.ipr.as_ref().context("landmark original parent count")?.triangles as usize,world.passages.prepared.as_deref())?;
             world.building_triangles=world.building_triangles.checked_sub(world.landmarks.parents().len()).and_then(|n|n.checked_add(world.landmarks.replacements.iter().map(|p|p.model.triangles.len()).sum())).context("landmark complete building triangle accounting")?;
         }
-        let chunks = if let Some(parts) = render_parts {
+        let chunks = if let Some(mut parts) = render_parts {
+            world.render_bore=parts.take_bore_witness();
             // This SAME allocation is the final partition/drop input below.
             // Detach it before invoicing World: retained_bytes includes its
             // mesh capacities, while finish separately pays the complete raw
