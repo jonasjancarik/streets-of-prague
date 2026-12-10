@@ -96,6 +96,14 @@ fn wood_shape_bytes(kind: usize) -> usize {
     let (v, t) = WOOD_COUNTS[kind];
     v * 48 + t * 256 + 4096
 }
+// Construction keeps the historical full invoice. Only a completed immutable
+// collider can use the same pinned-Parry owned-capacity proof as static Source
+// meshes; partial fitting/ID maps stay paid until CookingWood is really dropped.
+fn retained_wood_bytes(collider:&Collider,kind:usize)->Result<usize,Error>{
+    let bound=wood_shape_bytes(kind);
+    let bytes=if kind>=2{bound}else{super::cook::retained_mesh_bytes(collider.shape().as_trimesh().ok_or(Error::Invalid)?).map_err(|_|Error::Invalid)?};
+    if bytes>bound{return Err(Error::Limit);}Ok(bytes)
+}
 /// A broad crown box includes empty space between branches. This narrow proof
 /// uses only the actual shared canonical wood triangles and Source rest fit;
 /// it never installs a fake crown or waives a genuine upper-wood intersection.
@@ -1007,6 +1015,7 @@ struct PreparedWood {
     candidate: Candidate,
     world: std::sync::Weak<World>,
     collider: Collider,
+    shape_bytes: usize,
 }
 fn same_recipe(a:&Candidate,world:&std::sync::Weak<World>,c:&Candidate,chunks:&[Chunk])->bool{
     a.ticket==c.ticket&&a.ordinal==c.ordinal&&a.kind==c.kind
@@ -1031,6 +1040,7 @@ struct Installed {
     digest: [u8; 32],
     kind: usize,
     collider: Option<ColliderHandle>,
+    shape_bytes: usize,
     fall_s:Option<f64>,
 }
 impl Installed {
@@ -1164,11 +1174,16 @@ impl Trunks {
         self.slots
             .iter()
             .flatten()
-            .filter(|s|s.collider.is_some()).map(|s| wood_shape_bytes(s.kind))
+            .filter(|s|s.collider.is_some()).map(|s|s.shape_bytes)
             .sum::<usize>()+self.pending_bytes()
     }
-    fn pending_bytes(&self)->usize{self.prepared.iter().flatten().map(|p|wood_shape_bytes(p.candidate.kind)).sum::<usize>()
+    fn pending_bytes(&self)->usize{self.prepared.iter().flatten().map(|p|p.shape_bytes).sum::<usize>()
         +self.cooking.as_ref().map_or(0,|p|wood_shape_bytes(p.candidate.kind))}
+    fn candidate_shape_bytes(&self,c:&Candidate,chunks:&[Chunk])->usize{
+        self.slots.iter().flatten().find(|s|s.matches(c,chunks)).map(|s|if s.collider.is_some(){s.shape_bytes}else{0})
+            .or_else(||self.prepared.iter().flatten().find(|p|p.matches(c,chunks)).map(|p|p.shape_bytes))
+            .unwrap_or_else(||wood_shape_bytes(c.kind))
+    }
     pub(super) fn retire_prepared(&mut self,ticket:Ticket){
         for p in &mut self.prepared{if p.as_ref().is_some_and(|p|p.candidate.ticket==ticket){*p=None;}}
         if self.cooking.as_ref().is_some_and(|p|p.candidate.ticket==ticket){self.cooking=None;}
@@ -1204,7 +1219,8 @@ impl Trunks {
                 self.cooking=None;collider
             };
             let output=self.prepared.iter_mut().find(|p|p.is_none()).ok_or(Error::Limit)?;
-            *output=Some(PreparedWood{candidate:*c,world:Arc::downgrade(&chunks[c.chunk].world),collider});
+            let shape_bytes=retained_wood_bytes(&collider,c.kind)?;
+            *output=Some(PreparedWood{candidate:*c,world:Arc::downgrade(&chunks[c.chunk].world),collider,shape_bytes});
         }
         Ok(None)
     }
@@ -1392,7 +1408,7 @@ impl Trunks {
             "shared_model_bytes":self.source.retained_bytes(),"shared_model_counted_by":"App.standing_source","wait":self.wait,"pending_cooks":self.prepared.iter().flatten().count()+usize::from(self.cooking.is_some()),
             "installed":self.installed,"retired":self.retired,"solved":self.solved,"contacts":&self.contacts[..self.capacity],"last_wall":self.last_wall,
             "receipt":"selected_solver_point_normal_impulse; existing max Wall notification",
-            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){wood_shape_bytes(s.kind)}else{0},"fall_s":s.fall_s,"source_kind":s.world.standing.as_ref().and_then(|t|t.source_kind(s.ordinal)),"horizontal_source_proxy":s.kind>=2})).collect::<Vec<_>>(),
+            "active":self.slots.iter().flatten().map(|s|serde_json::json!({"ticket":s.ticket,"ordinal":s.ordinal,"root":[s.matrix[12],s.matrix[13],-s.matrix[14]],"yearly":s.year,"shape_bytes":if s.collider.is_some(){s.shape_bytes}else{0},"fall_s":s.fall_s,"source_kind":s.world.standing.as_ref().and_then(|t|t.source_kind(s.ordinal)),"horizontal_source_proxy":s.kind>=2})).collect::<Vec<_>>(),
             "source_root_contact":true,"wind_deformation":false,"upper_wood":true,"falling":self.slots.iter().flatten().any(|s|s.fall_s.is_some_and(|t|t<1.2)),"destruction":true,"knocks":&self.knocks[..self.capacity],"snapped":self.snapped,"last_snap":self.last_snap})
     }
 }
@@ -1654,7 +1670,7 @@ impl Scene {
             .iter()
             .flatten()
             .filter(|c|!self.chunks[c.chunk].world.standing.as_ref().unwrap().down(c.ordinal))
-            .map(|c| wood_shape_bytes(c.kind))
+            .map(|c|bank.candidate_shape_bytes(c,&self.chunks))
             .sum::<usize>();
         let new_bytes = selected
             .iter()
@@ -1666,7 +1682,7 @@ impl Scene {
                     .flatten()
                     .any(|s| s.matches(c, &self.chunks))
             })
-            .map(|c| wood_shape_bytes(c.kind))
+            .map(|c|bank.candidate_shape_bytes(c,&self.chunks))
             .sum::<usize>();
         let cold_work = selected
             .iter()
@@ -1746,7 +1762,8 @@ impl Scene {
         for c in selected.iter().flatten().copied() {
             if bank.slots.iter().flatten().any(|s|s.matches(&c,&self.chunks)){continue;}
             let at=bank.prepared.iter().position(|p|p.as_ref().is_some_and(|p|p.matches(&c,&self.chunks))).ok_or(Error::Backend)?;
-            let collider=bank.prepared[at].take().ok_or(Error::Backend)?.collider;
+            let prepared=bank.prepared[at].take().ok_or(Error::Backend)?;
+            let shape_bytes=prepared.shape_bytes;let collider=prepared.collider;
             let handle = self.backend.insert_static(collider);
             let aabb = self.backend.world.colliders[handle].compute_aabb();
             self.backend.world.broad_phase.set_aabb(
@@ -1768,6 +1785,7 @@ impl Scene {
                 digest: self.chunks[c.chunk].digest,
                 kind: c.kind,
                 collider: Some(handle),
+                shape_bytes,
                 fall_s:None,
             });
             bank.installed += 1;

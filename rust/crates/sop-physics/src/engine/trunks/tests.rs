@@ -280,7 +280,7 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
         let mut partial_bank=Trunks::prepare(&source,CAPACITY).unwrap();
         let one=[Some(*candidate)];let mut paid=0;let mut calls=0;
         loop{let mut work=query_work;let held=partial_bank.prepare_cooks(&source,&chunks,&one,&mut work).unwrap();paid+=work-query_work;calls+=1;
-            assert!(work<=65536);assert_eq!(partial_bank.count(),0);assert_eq!(partial_bank.bytes(),wood_shape_bytes(candidate.kind));assert_eq!(Arc::strong_count(&tile.world),owners);
+            assert!(work<=65536);assert_eq!(partial_bank.count(),0);assert_eq!(partial_bank.bytes(),if held.is_some(){wood_shape_bytes(candidate.kind)}else{retained_wood_bytes(&expected,candidate.kind).unwrap()});assert_eq!(Arc::strong_count(&tile.world),owners);
             if held.is_none(){break;}assert!(partial_bank.cooking.is_some());assert!(calls<=cook_work(&source,&bank.templates,candidate));
             partial_bank.reconcile_prepared(&one,&chunks);
         }
@@ -298,12 +298,19 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
     let mut work=65536-cook_work(&source,&bank.templates,&first);
     assert_eq!(bank.prepare_cooks(&source,&chunks,&selected,&mut work).unwrap(),Some((ticket.tile,second.ordinal)));
     assert_eq!(work,65536);assert_eq!(bank.prepared.iter().flatten().count(),1);
-    assert_eq!(bank.bytes(),wood_shape_bytes(first.kind));assert_eq!(bank.count(),0);
+    assert_eq!(bank.bytes(),bank.prepared.iter().flatten().map(|p|p.shape_bytes).sum::<usize>());assert_eq!(bank.count(),0);
     assert_eq!(backend.world.colliders.len(),2);assert_eq!(Arc::strong_count(&tile.world),owners);
     bank.reconcile_prepared(&selected,&chunks);work=0;
     assert_eq!(bank.prepare_cooks(&source,&chunks,&selected,&mut work).unwrap(),None);
     assert_eq!(work,cook_work(&source,&bank.templates,&second),"retry recooked already paid geometry");
-    assert_eq!(bank.bytes(),wood_shape_bytes(first.kind)+wood_shape_bytes(second.kind));
+    assert_eq!(bank.bytes(),bank.prepared.iter().flatten().map(|p|p.shape_bytes).sum::<usize>());
+    assert!(bank.bytes()<wood_shape_bytes(first.kind)+wood_shape_bytes(second.kind));
+    for c in selected.iter().flatten(){let p=bank.prepared.iter().flatten().find(|p|p.matches(c,&chunks)).unwrap();assert_eq!(p.shape_bytes,super::super::cook::retained_mesh_bytes(p.collider.shape().as_trimesh().unwrap()).unwrap());assert_eq!(bank.candidate_shape_bytes(c,&chunks),p.shape_bytes);}
+    // A ready candidate does not need its construction overlap a second time.
+    let next=selected.iter().flatten().map(|c|bank.candidate_shape_bytes(c,&chunks)).sum::<usize>();
+    assert_eq!(next,bank.pending_bytes());
+    assert_eq!(bank.bytes()+next-bank.pending_bytes(),bank.bytes());
+    eprintln!("ACTUAL_WOOD_INVOICE retained={} cold={}",bank.bytes(),wood_shape_bytes(first.kind)+wood_shape_bytes(second.kind));
     assert_eq!(bank.prepared.iter().flatten().count(),2);assert_eq!(bank.count(),0);
     for p in bank.prepared.iter().flatten(){let mesh=p.collider.shape().as_trimesh().unwrap();assert_eq!((mesh.vertices().len(),mesh.indices().len()),WOOD_COUNTS[p.candidate.kind]);}
     let mut changed=selected;changed[0].as_mut().unwrap().matrix[13]+=1.;
@@ -394,6 +401,7 @@ fn actual_coarse_tree_ground_upgrade_preserves_live_shape_and_fallen_pose() {
             digest: coarse.source_digest,
             kind: 0,
             collider: Some(handle),
+            shape_bytes:retained_wood_bytes(&backend.world.colliders[handle],0).unwrap(),
             fall_s: None,
         });
     }
@@ -981,7 +989,7 @@ fn complete_canonical_lower_stem_and_pair_reservation_use_existing_envelopes() {
     // The existing Scene record reservation sees the complete new size before
     // Trunks::prepare allocates; no vertices, shapes or per-frame Vec added.
     assert_eq!(std::mem::size_of::<UpperNode>(), 64);
-    let historical=10_984 + 2*(UPPER_NODES*64+std::mem::size_of::<usize>());
+    let historical=10_984 + CAPACITY*std::mem::size_of::<usize>() + 2*(UPPER_NODES*64+std::mem::size_of::<usize>());
     let room_delta=(STORAGE_CAPACITY-CAPACITY)*(std::mem::size_of::<Option<Installed>>()+std::mem::size_of::<Option<Contact>>()+std::mem::size_of::<Option<TreeKnock>>());
     // Frozen bank alignment before Collider preparation moved into records.
     let metadata=(std::mem::size_of::<usize>()+std::mem::size_of::<[usize;5]>()+std::mem::size_of::<bool>()).next_multiple_of(std::mem::align_of::<UpperNode>());
