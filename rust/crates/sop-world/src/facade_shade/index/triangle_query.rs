@@ -1,5 +1,23 @@
 //! The same positive-area clipping query, with endpoint distances computed once.
 //! Contained/rejected polygons need no temporary polygon or vertex rewrites.
+struct Polygon {
+    points: [std::mem::MaybeUninit<[f64; 2]>; 8],
+    len: usize,
+}
+impl Polygon {
+    fn new() -> Self { Self { points: [std::mem::MaybeUninit::uninit(); 8], len: 0 } }
+    fn push(&mut self, p: [f64; 2]) {
+        // The same eight-slot checked indexing as the original scratch bank.
+        self.points[self.len].write(p);
+        self.len += 1;
+    }
+    fn slice(&self) -> &[[f64; 2]] {
+        // SAFETY: len starts at zero; push writes before extending it. Reset
+        // only shortens the initialized prefix. The private bank never exposes
+        // its unwritten suffix, and its elements have no destructor.
+        unsafe { std::slice::from_raw_parts(self.points.as_ptr().cast(), self.len) }
+    }
+}
 fn area(p:&[[f64;2]])->f64{
     if p.len()<3{return 0.;}
     let a=p[0];
@@ -23,32 +41,34 @@ pub(crate) fn intersects<E>(p:[[f64;2];3],q:[[f64;2];3],tick:&mut impl FnMut(u64
         if !inside{first=Some(i);break;}
     }
     let Some(first)=first else{tick(1)?;return Ok(area(&p).abs()>1e-14);};
-    // Both fixed scratch arrays and the three initial copies are cold work.
-    // A wholly inside/outside query never creates either clipping buffer.
-    tick(19)?;
-    let mut a=[[0.;2];8];let mut b=[[0.;2];8];a[..3].copy_from_slice(&p);
-    let mut current=&mut a;let mut scratch=&mut b;let mut n=3;
+    // Keep the original eight-slot stack banks and every ordered clipping
+    // operation, but initialize only the prefix actually written/read. Sixteen
+    // unused zero-point stores no longer happen; all three real input copies
+    // and every subsequent emitted vertex remain paid and cancellable.
+    tick(3)?;
+    let mut a=Polygon::new();let mut b=Polygon::new();for v in p {a.push(v);}
+    let mut current=&mut a;let mut scratch=&mut b;
     for i in first..3{
-        if n<3{return Ok(false);}
+        if current.len<3{return Ok(false);}
         if i!=first{
-            tick(n as u64)?;
-            let (inside,outside)=distances(&current[..n],q[i],q[(i+1)%3],sign,&mut ds);
+            tick(current.len as u64)?;
+            let (inside,outside)=distances(current.slice(),q[i],q[(i+1)%3],sign,&mut ds);
             if outside{return Ok(false);}
             if inside{continue;}
         }
-        let old_n=n;n=0;
+        let old_n=current.len;scratch.len=0;
         for k in 0..old_n{
-            let p=current[k];let q=current[(k+1)%old_n];let dp=ds[k];let dq=ds[(k+1)%old_n];
-            if dp>=0.{tick(1)?;scratch[n]=p;n+=1;}
+            let p=current.slice()[k];let q=current.slice()[(k+1)%old_n];let dp=ds[k];let dq=ds[(k+1)%old_n];
+            if dp>=0.{tick(1)?;scratch.push(p);}
             if (dp<0.&&dq>0.)||(dp>0.&&dq<0.){
                 tick(1)?;let t=dp/(dp-dq);
-                scratch[n]=[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];n+=1;
+                scratch.push([p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t]);
             }
         }
         std::mem::swap(&mut current,&mut scratch);
     }
-    tick(n.saturating_sub(2) as u64)?;
-    Ok(n>=3&&area(&current[..n]).abs()>1e-14)
+    tick(current.len.saturating_sub(2) as u64)?;
+    Ok(current.len>=3&&area(current.slice()).abs()>1e-14)
 }
 
 #[cfg(test)]
@@ -77,6 +97,19 @@ mod tests{
             let q=p.map(|v|[p[0][0]+(v[0]-p[0][0])*scale+offset[0],p[0][1]+(v[1]-p[0][1])*scale+offset[1]]);
             for q in [q,[q[0],q[2],q[1]]]{let mut work=0;let got=intersects(p,q,&mut|n|{work+=n;Ok::<_,()>(())}).unwrap();assert_eq!(got,legacy(p,q),"p={p:?} q={q:?}");assert!(work<=80);}
         }}}
+    }
+    #[test]
+    fn clipped_queries_only_initialize_written_prefixes(){
+        let p=[[0.,0.],[1.,0.],[0.,1.]];
+        let q=[[2.,-0.5],[2.,2.],[0.8,0.8]];
+        let mut work=0;
+        assert_eq!(intersects(p,q,&mut|n|{work+=n;Ok::<_,()>(())}).unwrap(),legacy(p,q));
+        assert!(!legacy(p,q));assert!(work<30,"unused scratch must not be initialized: {work}");
+        // A touching/near-touching receiver retains the complete old predicate.
+        for corner in [0.5,0.5+f64::EPSILON,0.5-f64::EPSILON]{
+            let q=[[2.,-0.5],[2.,2.],[corner,corner]];
+            assert_eq!(intersects(p,q,&mut|_|Ok::<_,()>(())).unwrap(),legacy(p,q));
+        }
     }
     #[test]
     fn contained_and_rejected_queries_do_not_materialize_polygons_and_obey_work_stop(){

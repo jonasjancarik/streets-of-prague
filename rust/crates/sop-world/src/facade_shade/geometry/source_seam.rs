@@ -95,18 +95,34 @@ struct CastSource<'a>{ground:&'a GroundTriangle,points:[[f64;3];3]}
 #[derive(Clone,Copy)]
 struct Row {
     key:Option<[u32;2]>,
+    fields:std::mem::MaybeUninit<RowFields>,
+}
+#[derive(Clone,Copy)]
+struct RowFields {
     edges:[Option<Edge>;3],
     original:Option<Option<[[f64;3];3]>>,
     proven:Option<Option<[[f64;3];3]>>,
 }
-impl Row{const EMPTY:Self=Self{key:None,edges:[None;3],original:None,proven:None};}
+impl RowFields {const EMPTY:Self=Self{edges:[None;3],original:None,proven:None};}
+impl Row{const EMPTY:Self=Self{key:None,fields:std::mem::MaybeUninit::uninit()};}
+struct Absences {
+    words:[std::mem::MaybeUninit<u64>;144],
+    initialized:[u64;3],
+}
+impl Absences {fn new()->Self{Self{words:[std::mem::MaybeUninit::uninit();144],initialized:[0;3]}}}
+type Partition = (usize,usize,crate::physics_source::Kind);
+#[derive(Clone,Copy)]
+struct PartitionRow {key:Option<u32>,proof:Option<Partition>}
+impl PartitionRow {const EMPTY:Self=Self{key:None,proof:None};}
+struct Partitions {index:usize,rows:[PartitionRow;32]}
 /// Scoped to ONE immutable local candidate bank. Every row authenticates its
 /// original ground order and Source code. Larger streamed banks use the full
 /// uncached calculation after these slots; no candidate is omitted.
 pub(super) struct Cache {
     rows:[Row;32],
     domain:usize,
-    no_bands:Option<[u64;144]>,
+    no_bands:Option<Absences>,
+    partitions:Option<Partitions>,
 }
 impl Cache {
     pub(super) fn for_uncovered<'a>(current:&[Cell],cache:&'a mut Option<Self>,domain:usize,meter:&mut Meter<'_>)->Result<Option<&'a mut Self>>{
@@ -114,19 +130,50 @@ impl Cache {
         Ok(None)
     }
     pub(super) fn new(domain:usize,meter:&mut Meter<'_>)->Result<Self>{
-        meter.tick(194)?;
-        Ok(Self{rows:[Row::EMPTY;32],domain,no_bands:None})
+        // Only keys are initially meaningful. Each row's other five fields
+        // are initialized and paid on first use, inside the same stack bank.
+        meter.tick(35)?;
+        Ok(Self{rows:[Row::EMPTY;32],domain,no_bands:None,partitions:None})
     }
-    fn row(&mut self,t:&GroundTriangle,slot:usize,meter:&mut Meter<'_>)->Result<Option<&mut Row>>{
+    fn partition(&mut self,index:&super::GroundIndex<'_>,t:&GroundTriangle,meter:&mut Meter<'_>)->Result<Option<Partition>>{
+        // Only immutable owner/layer eligibility is shared. Every actual face
+        // still authenticates its own nine original XYZ words through Source.
+        meter.tick(3)?;
+        let Some(key)=index.partition_key(t) else{return Ok(None);};
+        let owner=index as *const _ as usize;
+        if self.partitions.is_none(){
+            meter.tick(1+(std::mem::size_of::<[PartitionRow;32]>()/std::mem::size_of::<usize>()) as u64)?;
+            self.partitions=Some(Partitions{index:owner,rows:[PartitionRow::EMPTY;32]});
+        }
+        let cache=self.partitions.as_mut().ok_or(super::Error::Invalid)?;
+        if cache.index!=owner{return Err(super::Error::Foreign);}
+        meter.tick(1)?;
+        let start=(key.wrapping_mul(0x9e3779b9)>>27) as usize;
+        for offset in 0..32 {
+            meter.tick(1)?;
+            let row=&mut cache.rows[(start+offset)&31];
+            if row.key==Some(key){meter.tick(3)?;return Ok(row.proof);}
+            if row.key.is_none(){
+                meter.tick(28)?;let proof=index.refined_curb_partition(t);
+                *row=PartitionRow{key:Some(key),proof};return Ok(proof);
+            }
+        }
+        // The entire uncached tail remains eligible; no layer is truncated.
+        meter.tick(28)?;Ok(index.refined_curb_partition(t))
+    }
+    fn row(&mut self,t:&GroundTriangle,slot:usize,meter:&mut Meter<'_>)->Result<Option<&mut RowFields>>{
         meter.tick(2)?;let key=[t.order,t.source_code];
         if slot>=self.domain{return Err(super::Error::Foreign);}
         let Some(row)=self.rows.get_mut(slot) else{return Ok(None);};
         match row.key{
-            None=>{meter.tick(1)?;row.key=Some(key);}
+            None=>{meter.tick(5)?;row.fields.write(RowFields::EMPTY);meter.tick(1)?;row.key=Some(key);}
             Some(old)if old!=key=>return Err(super::Error::Foreign),
             _=>{}
         }
-        Ok(Some(row))
+        // SAFETY: a matching key is installed only after its complete fields
+        // are written. A cancelled initialization leaves key=None; a foreign
+        // key returns above. No unwritten payload is ever inspected.
+        Ok(Some(unsafe{row.fields.assume_init_mut()}))
     }
     fn near(&mut self,centre:[f64;2],t:&GroundTriangle,local_slot:usize,e:usize,meter:&mut Meter<'_>)->Result<bool>{
         if let Some(row)=self.row(t,local_slot,meter)?{
@@ -152,11 +199,28 @@ impl Cache {
         }
     }
     fn absent(&self,key:usize,meter:&mut Meter<'_>)->Result<bool>{
-        meter.tick(2)?;Ok(self.no_bands.as_ref().is_some_and(|bits|bits[key/64]&(1_u64<<(key%64))!=0))
+        meter.tick(2)?;
+        let word=key/64;if word>=144{return Err(super::Error::Invalid);}
+        let Some(bits)=self.no_bands.as_ref()else{return Ok(false);};
+        meter.tick(1)?;
+        if bits.initialized[word/64]&(1_u64<<(word%64))==0{return Ok(false);}
+        // SAFETY: the initialized bit is set only after this exact word is
+        // written; the array is private and no other operation sets that bit.
+        Ok(unsafe{bits.words[word].assume_init()}&(1_u64<<(key%64))!=0)
     }
     fn remember_absent(&mut self,key:usize,meter:&mut Meter<'_>)->Result<()>{
-        if self.no_bands.is_none(){meter.tick(144)?;self.no_bands=Some([0;144]);}
-        meter.tick(1)?;self.no_bands.as_mut().ok_or(super::Error::Invalid)?[key/64]|=1_u64<<(key%64);Ok(())
+        let word=key/64;if word>=144{return Err(super::Error::Invalid);}
+        if self.no_bands.is_none(){meter.tick(3)?;self.no_bands=Some(Absences::new());}
+        meter.tick(1)?;let bits=self.no_bands.as_mut().ok_or(super::Error::Invalid)?;
+        let initialized=1_u64<<(word%64);let value=1_u64<<(key%64);
+        if bits.initialized[word/64]&initialized==0{
+            meter.tick(1)?;bits.words[word].write(value);bits.initialized[word/64]|=initialized;
+        }else{
+            // SAFETY: only initialized words reach this branch; writes above
+            // precede the corresponding bit. No partial proof is published.
+            unsafe{*bits.words[word].assume_init_mut()|=value;}
+        }
+        Ok(())
     }
 }
 fn step_wedge(
@@ -246,6 +310,24 @@ pub(super) fn repair_steps(
     edges: &mut Cache,
     meter: &mut Meter<'_>,
 ) -> Result<(usize, f64)> {
+    repair_steps_mode::<false>(current,candidates,index,edges,meter)
+}
+pub(super) fn repair_refined_steps(
+    current: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &super::GroundIndex<'_>,
+    edges: &mut Cache,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
+    repair_steps_mode::<true>(current,candidates,index,edges,meter)
+}
+fn repair_steps_mode<const REFINED_CURB:bool>(
+    current: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &super::GroundIndex<'_>,
+    edges: &mut Cache,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
     #[cfg(test)]let work_start=meter.work;
     let mut count = 0;
     let mut area = 0.;
@@ -265,9 +347,10 @@ pub(super) fn repair_steps(
             .filter(|(_, t)| t.has_source())
         {
             meter.tick(1)?;
-            meter.tick(24)?;
-            let kerb_owner = index.curb_feature(top).map(|p|p.0);
-            let partition_owner = index.source_partition(top);
+            if !REFINED_CURB {meter.tick(24)?;}
+            let kerb_owner = if REFINED_CURB{None}else{index.curb_feature(top).map(|p|p.0)};
+            let partition_owner = if REFINED_CURB{edges.partition(index,top,meter)?}else{index.source_partition(top)};
+            if REFINED_CURB&&partition_owner.is_none_or(|p|!matches!(p.2,crate::physics_source::Kind::Road|crate::physics_source::Kind::Kerb)){continue;}
             if kerb_owner.is_none() && partition_owner.is_none() {
                 continue;
             }
@@ -284,12 +367,19 @@ pub(super) fn repair_steps(
                     .enumerate()
                     .filter(|(_, t)| t.has_source() && t.order != top.order)
                 {
-                    meter.tick(24)?;
-                    let partition_peer=partition_owner.and_then(|_|index.source_partition(road));
-                    // Same-layer partitions retain their existing certificate.
-                    // A TIN/road pair must belong to this same actual World;
-                    // the later exact XY proof certifies its clipped boundary.
-                    let partition_pair=partition_owner.zip(partition_peer).is_some_and(|(a,b)|a.0==b.0&&(a.1==b.1||a.2!=b.2));
+                    let partition_peer=if REFINED_CURB{edges.partition(index,road,meter)?}else{meter.tick(24)?;partition_owner.and_then(|_|index.source_partition(road))};
+                    // Refined kerbs have no invented discrete feature ID. Their
+                    // actual same-World RoadDrape/Kerb lineage can independently
+                    // certify an exact shared XY boundary, just as TIN/Road does.
+                    // Other new family combinations remain ineligible. Below,
+                    // opposite interiors, casts, finite bands and both original
+                    // receiver planes are still required; proximity proves none.
+                    let partition_pair=partition_owner.zip(partition_peer).is_some_and(|(a,b)|{
+                        use crate::physics_source::Kind;
+                        a.0==b.0&&if REFINED_CURB{
+                            matches!((a.2,b.2),(Kind::Kerb,Kind::Road)|(Kind::Road,Kind::Kerb))
+                        }else{a.1==b.1||a.2!=b.2}
+                    });
                     if !partition_pair
                         && !kerb_owner.is_some_and(|owner| index.curb_road(owner,road))
                     {
@@ -582,14 +672,14 @@ pub(super) fn repair(
     meter: &mut Meter<'_>,
 ) -> Result<(usize, f64)> {
     #[cfg(test)]let work_start=meter.work;
-    let result=if candidates.len()<=32{repair_bounded(current,candidates,source,edges,meter)}else{repair_scan(current,candidates,source,edges,meter)};
+    let result=if candidates.len()<=32{repair_bounded(current,candidates,source,edges,meter)}else{repair_scan::<false>(current,candidates,source,edges,meter)};
     #[cfg(test)]super::work_probe::add(2,work_start,meter.work);
     result
 }
 #[allow(clippy::too_many_arguments)]
-fn owns_pair(c:&Cell,coarse:&GroundTriangle,ce:usize,a:[[f64;3];3],fine:&GroundTriangle,fe:usize,b:[[f64;3];3],meter:&mut Meter<'_>)->Result<Option<bool>>{
-    meter.tick(64)?;
-    contains_band(c,bands(coarse,ce,a,fine,fe,b),meter)
+fn owns_pair<const PARTIAL:bool>(c:&Cell,coarse:&GroundTriangle,ce:usize,a:[[f64;3];3],fine:&GroundTriangle,fe:usize,b:[[f64;3];3],meter:&mut Meter<'_>)->Result<Option<bool>>{
+    meter.tick(if PARTIAL{112}else{64})?;
+    contains_band(c,if PARTIAL{bands_overlapping(coarse,ce,a,fine,fe,b)}else{bands(coarse,ce,a,fine,fe,b)},meter)
 }
 #[allow(clippy::too_many_arguments)]
 fn owns_proven_pair(c:&Cell,ce:usize,a:CastSource<'_>,fe:usize,b:CastSource<'_>,meter:&mut Meter<'_>)->Result<Option<bool>>{
@@ -639,7 +729,7 @@ fn repair_bounded(current:&mut[Cell],candidates:&[GroundTriangle],source:&super:
     }
     Ok((count,area))
 }
-fn repair_scan(current:&mut[Cell],candidates:&[GroundTriangle],source:&super::SourceProof<'_>,edges:&mut Cache,meter:&mut Meter<'_>)->Result<(usize,f64)>{
+fn repair_scan<const PARTIAL:bool>(current:&mut[Cell],candidates:&[GroundTriangle],source:&super::SourceProof<'_>,edges:&mut Cache,meter:&mut Meter<'_>)->Result<(usize,f64)>{
     let mut count = 0;
     let mut area = 0.;
     for c in current.iter_mut().filter(|c| c.winner.is_none()) {
@@ -671,7 +761,7 @@ fn repair_scan(current:&mut[Cell],candidates:&[GroundTriangle],source:&super::So
                         let Some(b) = edges.source(fine,fi,source,meter)? else {
                             continue;
                         };
-                        if owns_pair(c,coarse,ce,a,fine,fe,b,meter)?==Some(true) {
+                        if owns_pair::<PARTIAL>(c,coarse,ce,a,fine,fe,b,meter)?==Some(true) {
                                 c.winner = Some(ci);
                                 count += 1;
                                 area += c.area().abs();
@@ -713,7 +803,7 @@ fn overlap(mut c: Cell, w: &Cell, meter: &mut Meter<'_>) -> Result<Cell> {
 }
 /// Subtract ONE exact convex certificate from pending polygons. Covered and
 /// outside fragments partition the original XY/alpha polygon; no hull/area vote.
-fn subtract(
+fn subtract<const WHOLE:bool>(
     pending: &mut Vec<Cell>,
     covered: &mut Vec<Cell>,
     w: &Cell,
@@ -724,6 +814,37 @@ fn subtract(
     let end = pending.len();
     for at in (0..end).rev() {
         let original = pending[at];
+        if WHOLE {
+            meter.tick((w.len*original.len) as u64)?;
+            if contains(w,&original) {
+                meter.tick((pending.len()-at) as u64)?;
+                pending.remove(at);
+                let mut inside=original;inside.winner=Some(winner);
+                keep_fragment(covered,inside,meter)?;
+                if pending.len()+covered.len()-1>super::MAX_CELLS {
+                    return Err(super::capacity_limit("seam union partition"));
+                }
+                progress=true;continue;
+            }
+            // A near-collinear remainder can have zero rounded intersection
+            // area while still spanning two adjoining finite certificates.
+            // Partition BOTH sides once and classify every retained fragment
+            // with the same bounded arithmetic containment proof. Never use
+            // an area epsilon to discard an unproved remainder.
+            meter.tick((pending.len()-at) as u64)?;
+            pending.remove(at);
+            let mut rest=original;
+            let sign=w.area().signum();
+            for i in 0..w.len {
+                if rest.len<3||rest.area()==0. {break;}
+                let a=w.points[i];let b=w.points[(i+1)%w.len];
+                let (yes,no)=super::split(rest,[a[0],0.,a[1]],[b[0],0.,b[1]],sign,meter)?;
+                progress|=classify_fragment(pending,covered,no,w,winner,meter)?;
+                rest=yes;
+            }
+            progress|=classify_fragment(pending,covered,rest,w,winner,meter)?;
+            continue;
+        }
         let inside = overlap(original, w, meter)?;
         if inside.len < 3 || inside.area() == 0. {
             continue;
@@ -758,6 +879,20 @@ fn subtract(
     }
     Ok(progress)
 }
+fn classify_fragment(
+    pending:&mut Vec<Cell>,covered:&mut Vec<Cell>,mut c:Cell,w:&Cell,winner:usize,meter:&mut Meter<'_>,
+) -> Result<bool> {
+    meter.tick(1+c.len as u64)?;
+    if c.len<3||c.area()==0. {return Ok(false);}
+    meter.tick((c.len*w.len) as u64)?;
+    let owned=contains(w,&c);
+    if owned {c.winner=Some(winner);keep_fragment(covered,c,meter)?;}
+    else {keep_fragment(pending,c,meter)?;}
+    if pending.len()+covered.len()-1>super::MAX_CELLS {
+        return Err(super::capacity_limit("seam union partition"));
+    }
+    Ok(owned)
+}
 /// Error-only extension for a T junction spanning several individually proven
 /// cast wedges. Reuses the TWO already paid512-cell banks; no new allocation.
 /// A partially proved original cell is restored unchanged, so fragmenting a
@@ -767,6 +902,28 @@ pub(super) fn repair_union(
     pending: &mut Vec<Cell>,
     candidates: &[GroundTriangle],
     source: &super::SourceProof<'_>,
+    edges: &mut Cache,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
+    repair_union_mode::<false>(current,pending,candidates,source,None,edges,meter)
+}
+pub(super) fn repair_refined_union(
+    current: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    source: &super::SourceProof<'_>,
+    index: &super::GroundIndex<'_>,
+    edges: &mut Cache,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
+    repair_union_mode::<true>(current,pending,candidates,source,Some(index),edges,meter)
+}
+fn repair_union_mode<const REFINED:bool>(
+    current: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    source: &super::SourceProof<'_>,
+    index: Option<&super::GroundIndex<'_>>,
     edges: &mut Cache,
     meter: &mut Meter<'_>,
 ) -> Result<(usize, f64)> {
@@ -807,7 +964,11 @@ pub(super) fn repair_union(
                     if !near {
                         continue;
                     }
-                    let Some(a) = edges.source(coarse,ci,source,meter)? else {
+                    let original=if REFINED {
+                        meter.tick(9)?;
+                        index.ok_or(super::Error::Foreign)?.source(coarse)?
+                    }else{edges.source(coarse,ci,source,meter)?};
+                    let Some(a) = original else {
                         continue;
                     };
                     for (fi,fine) in candidates.iter().enumerate() {
@@ -831,16 +992,47 @@ pub(super) fn repair_union(
                             if !near {
                                 continue;
                             }
-                            let Some(b) = edges.source(fine,fi,source,meter)? else {
+                            let original=if REFINED {
+                                meter.tick(9)?;
+                                index.ok_or(super::Error::Foreign)?.source(fine)?
+                            }else{edges.source(fine,fi,source,meter)?};
+                            let Some(b) = original else {
                                 continue;
                             };
-                            meter.tick(64)?;
-                            if let Some(wedges) = bands(coarse, ce, a, fine, fe, b) {
+                            let mut stepped=false;
+                            let wedges=if REFINED {
+                                let index=index.ok_or(super::Error::Foreign)?;
+                                stepped=edges.partition(index,coarse,meter)?.zip(edges.partition(index,fine,meter)?)
+                                        .is_some_and(|(x,y)| {
+                                            use crate::physics_source::Kind;
+                                            x.0==y.0&&if x.2==Kind::Kerb||y.2==Kind::Kerb {
+                                                matches!((x.2,y.2),(Kind::Kerb,Kind::Road)|(Kind::Road,Kind::Kerb))
+                                            }else{x.1==y.1||x.2!=y.2}
+                                        });
+                                meter.tick(112)?;
+                                if stepped {
+                                    // Source() already authenticated all XYZ
+                                    // casts. Only same-World typed partitions
+                                    // may use the exact shared XY step edge.
+                                    let mut c=*coarse;c.points=c.points.map(flat);
+                                    let mut f=*fine;f.points=f.points.map(flat);
+                                    bands_overlapping(&c,ce,a.map(flat),&f,fe,b.map(flat))
+                                }else{bands_overlapping(coarse,ce,a,fine,fe,b)}
+                            }else{meter.tick(64)?;bands(coarse,ce,a,fine,fe,b)};
+                            if let Some(wedges) = wedges {
                                 for w in &wedges {
                                     if w.len < 3 {
                                         continue;
                                     }
-                                    progress |= subtract(pending, current, w, ci, meter)?;
+                                    let first=current.len();
+                                    progress |= subtract::<REFINED>(pending, current, w, ci, meter)?;
+                                    if stepped {
+                                        let end=current.len();
+                                        for at in first..end {partition(current,at,ci,fi,a,ce,meter)?;}
+                                        if pending.len()+current.len()-1>super::MAX_CELLS {
+                                            return Err(super::capacity_limit("seam step union partition"));
+                                        }
+                                    }
                                     if pending.is_empty() {
                                         break 'pairs;
                                     }
@@ -869,12 +1061,55 @@ pub(super) fn repair_union(
     Ok((count, area))
 }
 
+/// Error-only final fallback AFTER the established union and authored steps.
+/// Keep an entire footprint already proved inside one exact partial XYZ band;
+/// no height flattening, polygon re-clipping, new bank or tolerance is involved.
+#[cfg(test)]
+pub(super) fn repair_partial(
+    current: &mut [Cell],
+    candidates: &[GroundTriangle],
+    source: &super::SourceProof<'_>,
+    edges: &mut Cache,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
+    meter.tick(current.len() as u64)?;
+    repair_scan::<true>(current,candidates,source,edges,meter)
+}
+
 #[cfg(test)]
 #[path = "source_seam_union_tests.rs"]
 mod union_tests;
 #[cfg(test)]
+#[path = "source_seam_native_tests.rs"]
+mod native_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lazy_scratch_pays_each_initialization_and_cancellation_keeps_it_unreadable(){
+        let mut meter=Meter{limits:super::super::Limits::default(),work:0,bytes:0,cancelled:&||false};
+        let mut cache=Cache::new(32,&mut meter).unwrap();
+        for key in [0,63,64,127,128,9215]{assert!(!cache.absent(key,&mut meter).unwrap());}
+        let start=meter.work;cache.remember_absent(0,&mut meter).unwrap();
+        assert_eq!(meter.work-start,5,"three valid-mask words plus one data word and its valid bit");
+        for key in [63,64,127,128,9215]{cache.remember_absent(key,&mut meter).unwrap();}
+        for key in [0,63,64,127,128,9215]{assert!(cache.absent(key,&mut meter).unwrap());}
+        for key in [1,62,65,126,129,9214]{assert!(!cache.absent(key,&mut meter).unwrap());}
+        assert_eq!(cache.absent(9216,&mut meter),Err(super::super::Error::Invalid));
+        let t=GroundTriangle{points:[[0.,0.,0.],[1.,0.,0.],[0.,0.,1.]],order:7,source_code:1};
+        let calls=std::cell::Cell::new(0);let cancel=||{calls.set(calls.get()+1);calls.get()==3};
+        meter.cancelled=&cancel;
+        assert!(matches!(cache.source(&t,0,&|t|Ok(Some(t.points)),&mut meter),Err(super::super::Error::Cancelled)));
+        assert!(cache.rows[0].key.is_none(),"cancelled fields must not acquire a readable key");
+        meter.cancelled=&||false;
+        assert_eq!(cache.source(&t,0,&|t|Ok(Some(t.points)),&mut meter).unwrap(),Some(t.points));
+        assert_eq!(cache.source(&GroundTriangle{order:8,..t},0,&|t|Ok(Some(t.points)),&mut meter),Err(super::super::Error::Foreign));
+        let mut cache=Cache::new(32,&mut meter).unwrap();calls.set(0);meter.cancelled=&cancel;
+        assert_eq!(cache.remember_absent(9215,&mut meter),Err(super::super::Error::Cancelled));
+        meter.cancelled=&||false;
+        assert!(!cache.absent(9215,&mut meter).unwrap());
+        cache.remember_absent(9215,&mut meter).unwrap();assert!(cache.absent(9215,&mut meter).unwrap());
+    }
     #[test]
     fn cached_edges_preserve_exact_side_tests_and_pay_cold_and_reused_work() {
         let t=GroundTriangle{points:[[-3738.343505859375,11.,-2321.09716796875],[-3736.192138671875,11.,-2316.31103515625],[-3736.126220703125,11.,-2316.339599609375]],order:7,source_code:1};
@@ -886,9 +1121,9 @@ mod tests {
                 &&(0..2).all(|k|{let j=k*2;centre[k]>=a[j].min(b[j])-radius&&centre[k]<=a[j].max(b[j])+radius})
         };
         let mut meter=Meter{limits:super::super::Limits::default(),work:0,bytes:0,cancelled:&||false};
-        let mut cache=Cache::new(40,&mut meter).unwrap();assert_eq!(cache.rows.len(),32);assert_eq!(meter.bytes,0,"memo stays in the existing paid stack allowance");
+        let mut cache=Cache::new(40,&mut meter).unwrap();assert_eq!(cache.rows.len(),32);assert_eq!(meter.work,35,"only row keys and cache headers are initialized");assert_eq!(meter.bytes,0,"memo stays in the existing paid stack allowance");
         for e in 0..3{let p=t.points[e];let centre=[p[0],p[2]];let at=meter.work;
-            assert_eq!(cache.near(centre,&t,0,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,if e==0{15}else{14});
+            assert_eq!(cache.near(centre,&t,0,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,if e==0{20}else{14});
             let at=meter.work;assert_eq!(cache.near(centre,&t,0,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,6);
             for centre in [[centre[0]+0.0001,centre[1]-0.0001],[-3000.,-2000.]]{let at=meter.work;
                 assert_eq!(cache.near(centre,&t,0,e,&mut meter).unwrap(),original(centre,e));assert_eq!(meter.work-at,6);}
@@ -1251,7 +1486,7 @@ mod tests {
         let source=|t:&GroundTriangle|Ok(pair[t.order as usize].source);
         let mut reference=cells.to_vec();let mut reference_meter=Meter{limits:super::super::Limits::default(),work:0,bytes:0,cancelled:&||false};
         let mut reference_cache=Cache::new(pair.len(),&mut reference_meter)?;
-        let expected=repair_scan(&mut reference,&candidates,&source,&mut reference_cache,&mut reference_meter)?;
+        let expected=repair_scan::<false>(&mut reference,&candidates,&source,&mut reference_cache,&mut reference_meter)?;
         let result=repair(
             cells,
             &candidates,

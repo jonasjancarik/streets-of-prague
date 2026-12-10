@@ -674,6 +674,15 @@ impl<'a> GroundIndex<'a> {
     /// This is eligibility only: independent exact edge/opposite-interior and
     /// endpoint-cast proofs must establish every repaired footprint fragment.
     pub(crate) fn source_partition(&self,t:&GroundTriangle)->Option<(usize,usize,crate::physics_source::Kind)>{
+        self.partition::<false>(t)
+    }
+    pub(crate) fn refined_curb_partition(&self,t:&GroundTriangle)->Option<(usize,usize,crate::physics_source::Kind)>{
+        self.partition::<true>(t)
+    }
+    pub(crate) fn partition_key(&self,t:&GroundTriangle)->Option<u32>{
+        (t.source_code&SOURCE_MASK!=0).then_some(t.source_code>>TRIANGLE_BITS)
+    }
+    fn partition<const CURB:bool>(&self,t:&GroundTriangle)->Option<(usize,usize,crate::physics_source::Kind)>{
         use crate::physics_source::{Kind, Provenance};
         let owner = (t.source_code >> 28) as usize;
         let tag = t.source_code & SOURCE_MASK;
@@ -686,7 +695,8 @@ impl<'a> GroundIndex<'a> {
             .filter(|o| o.render_proof)
             .and_then(|o| o.world.render_ground_layers())
             .and_then(|l| l.get(layer))?;
-        (l.level()==0&&matches!((l.kind(),l.provenance()),(Kind::Terrain,Provenance::TerrainTin)|(Kind::Road,Provenance::RoadDrape)))
+        (l.level()==0&&(matches!((l.kind(),l.provenance()),(Kind::Terrain,Provenance::TerrainTin)|(Kind::Road,Provenance::RoadDrape))
+            ||CURB&&matches!((l.kind(),l.provenance()),(Kind::Kerb,Provenance::Kerb))))
             .then_some((owner,layer,l.kind()))
     }
     pub(crate) fn kerb_pair(

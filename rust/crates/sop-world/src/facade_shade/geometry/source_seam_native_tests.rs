@@ -1,0 +1,317 @@
+//! One explicit actual-receipt regression, using the existing native replay inputs.
+use super::*;
+use crate::{
+    AssetSource, MapIndex,
+    facade_shade::{Ground, Limits, Source, prepare},
+    streaming::{Ticket, TileId},
+    tile_job::TileBytes,
+    tile_sources::TileSources,
+};
+use std::{
+    future::Future,
+    path::PathBuf,
+    sync::Arc,
+    task::{Context, Poll, Waker},
+};
+struct Disk(PathBuf);
+impl AssetSource for Disk {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<T>(f: impl Future<Output = T>) -> T {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        _ => panic!("immediate actual input"),
+    }
+}
+#[test]
+#[ignore = "explicit actual native receipt/home and existing Prague assets required; no game/GPU"]
+fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
+    let files = Disk(PathBuf::from(
+        std::env::var_os("SOP_ACTUAL_PRAHA").expect("actual Prague data"),
+    ));
+    let raw: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(std::env::var_os("SOP_NATIVE_TRAM_ERROR").expect("actual native receipt"))
+            .unwrap(),
+    )
+    .unwrap();
+    let reply = raw.get("reply").unwrap_or(&raw);
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let bins = Arc::new(
+        crate::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let rows = reply["static_tram"]["layers"].as_array().unwrap();
+    let build = |id: TileId| {
+        let row = rows
+            .iter()
+            .find(|r| r["ticket"]["tile"] == serde_json::json!([id.0, id.1]))
+            .expect("actual receiver row");
+        let mut b = ready(TileBytes::fetch(&files, &index, id))
+            .unwrap()
+            .with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_roof_clutter(true)
+            .with_standing_request(crate::standing_trees::Request::Requested)
+            .with_land_use_request(crate::land_use::Request::Requested)
+            .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        let spacing = &row["render_spacing"];
+        if !spacing.is_null() {
+            b = b
+                .with_ground_spacing(crate::ground_quality::Spacing {
+                    fine: spacing["fine"].as_f64().unwrap(),
+                    flat: spacing["flat"].as_f64().unwrap(),
+                })
+                .unwrap();
+        }
+        ready(b.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+        ready(b.fetch_ground_relief(&files, &index));
+        ready(b.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))
+            .unwrap();
+        let captured = row["r1_captured"] == true;
+        if !captured {
+            b = b.with_worker_budget(
+                crate::tile_job::physics_budget::WorkerBudget::for_facade_cache(false),
+            );
+        }
+        let p = if captured {
+            b.build_r1(
+                index.clone(),
+                Some(sources.clone()),
+                Some(bins.clone()),
+                || false,
+            )
+        } else {
+            b.build_with_sources_and_coverage_and_bins(
+                index.clone(),
+                Some(sources.clone()),
+                &[],
+                Some(bins.clone()),
+                || false,
+            )
+        }
+        .unwrap();
+        assert_eq!(
+            row["source_digest"],
+            serde_json::to_value(p.source_digest).unwrap()
+        );
+        assert_eq!(
+            row["stats"],
+            serde_json::to_value(p.static_tram.as_ref().unwrap().as_ref().unwrap().stats).unwrap()
+        );
+        (
+            Ticket {
+                tile: id,
+                generation: row["ticket"]["generation"].as_u64().unwrap(),
+            },
+            p,
+        )
+    };
+    let home_id = std::env::var("SOP_RAIL_HOME")
+        .ok()
+        .map(|s| serde_json::from_str::<[i32; 2]>(&s).unwrap())
+        .unwrap_or([53, 58]);
+    let home = build(TileId(home_id[0], home_id[1]));
+    let source = Source::from_tram(
+        home.0,
+        &home.1,
+        crate::static_tram::Kind::Rail,
+        Limits::default(),
+        &|| false,
+    )
+    .unwrap();
+    let mut tiles = vec![home];
+    for &id in source.needed_tiles() {
+        if !tiles.iter().any(|(t, _)| t.tile == id) {
+            tiles.push(build(id));
+        }
+    }
+    let owners = source
+        .needed_tiles()
+        .iter()
+        .map(|id| {
+            let (ticket, tile) = tiles.iter().find(|(t, _)| t.tile == *id).unwrap();
+            Ground::from_tile_with_source_proof(*ticket, tile).unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut b = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for t in &source.triangles {
+        for p in t {
+            b[0] = b[0].min(p[0]);
+            b[1] = b[1].min(p[2]);
+            b[2] = b[2].max(p[0]);
+            b[3] = b[3].max(p[2]);
+        }
+    }
+    let bounds = Some([
+        b[0].next_down(),
+        b[1].next_down(),
+        b[2].next_up(),
+        b[3].next_up(),
+    ]);
+    if home_id == [53, 58] {
+        let a = super::super::GroundIndex::prepare_in_bounds(
+            &owners,
+            Limits::default(),
+            &|| false,
+            bounds,
+            Some(&source.triangles),
+        )
+        .unwrap();
+        let other = super::super::GroundIndex::prepare_in_bounds(
+            &owners,
+            Limits::default(),
+            &|| false,
+            bounds,
+            Some(&source.triangles),
+        )
+        .unwrap();
+        let mut candidates = Vec::with_capacity(32);
+        a.query_page(
+            source.triangles[1492].map(|p| p.map(f64::from)),
+            None,
+            &mut candidates,
+            &|| false,
+        )
+        .unwrap();
+        let t = candidates
+            .iter()
+            .find(|t| {
+                a.refined_curb_partition(t)
+                    .is_some_and(|p| p.2 == crate::physics_source::Kind::Kerb)
+            })
+            .unwrap();
+        assert!(
+            a.curb_feature(t).is_none(),
+            "actual refined face carries no invented discrete ID"
+        );
+        let mut meter = Meter {
+            limits: Limits::default(),
+            work: 0,
+            bytes: 0,
+            cancelled: &|| false,
+        };
+        let mut cache = Cache::new(candidates.len(), &mut meter).unwrap();
+        let before = meter.work;
+        let expected = cache.partition(&a, t, &mut meter).unwrap();
+        let cold = meter.work - before;
+        let before = meter.work;
+        assert_eq!(cache.partition(&a, t, &mut meter).unwrap(), expected);
+        assert!(
+            meter.work - before < cold,
+            "same actual immutable layer proof reused"
+        );
+        assert_eq!(
+            cache.partition(&other, t, &mut meter),
+            Err(super::super::Error::Foreign)
+        );
+        let mut changed = *t;
+        changed.points[0][0] += 0.01;
+        assert_eq!(
+            cache.partition(&a, &changed, &mut meter).unwrap(),
+            expected,
+            "layer eligibility is not face authority"
+        );
+        assert!(
+            a.source(&changed).is_err(),
+            "each actual XYZ face must still authenticate independently"
+        );
+    }
+    eprintln!(
+        "ACTUAL_NATIVE_INPUT source_faces={} source_bytes={} owners={}",
+        source.triangles.len(),
+        source.retained_bytes(),
+        owners.len()
+    );
+    let projected = prepare(&source, &owners, Limits::default(), &|| false);
+    eprintln!(
+        "ACTUAL_NATIVE_BANK {:?}",
+        projected.as_ref().map(|p| (
+            p.source_triangles,
+            p.work,
+            p.vertices().len(),
+            p.indices().len()
+        ))
+    );
+    let prepared = projected.expect("complete actual bank under unchanged preparation limits");
+    let expanded = |p: &crate::facade_shade::Prepared| {
+        p.indices().iter().fold(0xcbf29ce484222325u64, |h, &i| {
+            let v = p.vertices()[i as usize];
+            [
+                v.position[0].to_bits(),
+                v.position[1].to_bits(),
+                v.position[2].to_bits(),
+                v.alpha.to_bits(),
+            ]
+            .into_iter()
+            .fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3))
+        })
+    };
+    let expected = (
+        expanded(&prepared),
+        prepared.indices().len(),
+        prepared.bounds(),
+    );
+    eprintln!(
+        "ACTUAL_EXPANDED home={home_id:?} fingerprint={} triangles={} bounds={:?}",
+        expected.0,
+        expected.1 / 3,
+        expected.2
+    );
+    let prior = match home_id {
+        [52, 61] => Some(1173226019750391856_u64),
+        [53, 61] => Some(14763754933032001334_u64),
+        [54, 61] => Some(1535472375797542313_u64),
+        _ => None,
+    };
+    if let Some(prior) = prior {
+        assert_eq!(expected.0, prior, "original accepted expanded geometry");
+    }
+    let compact = prepared
+        .compact(Limits::default(), source.retained_bytes(), &|| false)
+        .unwrap();
+    assert_eq!(
+        (
+            expanded(&compact),
+            compact.indices().len(),
+            compact.bounds()
+        ),
+        expected
+    );
+    assert!(
+        compact.retained_bytes() <= 1024 * 1024,
+        "unchanged Native tile auxiliary CPU cap"
+    );
+    let unproven = tiles
+        .iter()
+        .map(|(ticket, tile)| Ground::from_tile(*ticket, tile).unwrap())
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            prepare(&source, &unproven, Limits::default(), &|| false),
+            Err(super::super::Error::Uncovered { .. })
+        ),
+        "missing original lineage must refuse"
+    );
+}
