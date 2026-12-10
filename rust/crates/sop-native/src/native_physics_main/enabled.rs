@@ -493,6 +493,16 @@ impl State {
         self.scene.as_deref_mut().context("R2 NPC prop Scene absent")?.take_r2_npc_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 NPC prop receipt: {e:?}"))
     }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
+    /// Population resumes after its physical/contact work. Only the exact
+    /// acknowledged frame may stop pinning far logical actors' old Cache
+    /// surfaces; Scene pins, chosen Source support and pictures remain owned.
+    pub(crate) fn population_world_support_consumed(&self,scope:(u64,u64))->Result<bool>{
+        if !self.r2_requested || scope.0!=self.epoch || scope.1==0 || self.before.is_some()
+            || self.r2_consumer_wait!=Some("actual_source_crowd_place"){return Ok(false);}
+        let scene=self.scene.as_deref().context("Population Source support Scene absent")?;
+        if scene.r2_contacts_stamp().map_err(|e|anyhow::anyhow!("Population Source support stamp: {e:?}"))?!=scope{return Ok(false);}
+        scene.r2_acknowledged(scope.0).map_err(|e|anyhow::anyhow!("Population Source support ACK: {e:?}"))
+    }
     /// Only these completed Source consumers may release their own wait. The
     /// physical/support readiness and all other consumer holds remain intact.
     pub fn finish_source_tail_wait(&mut self,scope:(u64,u64))->Result<()> {

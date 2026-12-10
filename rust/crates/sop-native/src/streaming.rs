@@ -970,6 +970,12 @@ impl Streaming {
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
         {
+            #[cfg(feature="rapier-physics")]
+            let population_support_consumed=if let Some((scope,p))=continuation.zip(physics.as_deref()){
+                p.population_world_support_consumed(scope)?
+            }else{false};
+            #[cfg(not(feature="rapier-physics"))]
+            let population_support_consumed=false;
             let mut demand = actor_demands_with_current_support(
                 &self.coverage,
                 game,
@@ -982,6 +988,7 @@ impl Streaming {
                 },
                 city,
                 options,
+                population_support_consumed,
                 // GPU reset retains these accepted CPU/collision payloads while
                 // Coarse/Fine becomes Collision. Their actual current actors
                 // must keep the same support ticket until reupload completes.
@@ -1739,7 +1746,7 @@ fn actor_demands(
     city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
     options: sop_core::play::PlayOptions,
 ) -> Result<Vec<sop_world::streaming::Demand>> {
-    actor_demands_with_current_support(coverage, game, view, city, options, |_| false)
+    actor_demands_with_current_support(coverage, game, view, city, options, false, |_| false)
 }
 
 fn actor_demands_with_current_support(
@@ -1748,6 +1755,7 @@ fn actor_demands_with_current_support(
     view: StreamView,
     city: impl IntoIterator<Item = ([f64; 2], [f64; 2])>,
     options: sop_core::play::PlayOptions,
+    population_support_consumed: bool,
     retain_current: impl Fn(TileId) -> bool,
 ) -> Result<Vec<sop_world::streaming::Demand>> {
     let StreamView {
@@ -1850,7 +1858,12 @@ fn actor_demands_with_current_support(
             for x in [-8., 8.] {
                 for y in [-8., 8.] {
                     if let Some(tile) = coverage.at([point[0] + x, point[1] + y]) {
-                        let required=tier==1500&&retain_current(tile);
+                        // The acknowledged Population tail still owns its
+                        // topology and pending choice, but no longer queries
+                        // far logical actors' old floors in this same frame.
+                        // Actual Scene/constructor/chosen-support/render pins
+                        // are added independently by their existing owners.
+                        let required=tier==1500&&!population_support_consumed&&retain_current(tile);
                         if let Some(row)=demand.iter_mut().find(|row|row.tile==tile){row.priority=row.priority.min(tier);row.cpu_required|=required;}
                         else{demand.push(sop_world::streaming::Demand{ cpu_required: required, gpu_requested: false,tile,priority:tier,required:false});}
                     }
@@ -2525,7 +2538,7 @@ mod tests {
             let mut rows = actor_demands_with_current_support(
                 &coverage, &game, view(),
                 [([450.,50.],[550.,50.]),([650.,50.],[650.,50.])],
-                local(), |tile| cache.resident(tile).is_some_and(|r|r.payload.is_some()),
+                local(), false, |tile| cache.resident(tile).is_some_and(|r|r.payload.is_some()),
             ).unwrap();
             // Same mandatory-residency pruning as a real held contact.
             rows.push(Demand { cpu_required: false, gpu_requested: true, tile: TileId(2,0), priority: 0, required: true });
@@ -2558,9 +2571,19 @@ mod tests {
         assert!(cache.playable(TileId(2,0)));
         assert!(!cache.playable(floor.tile));
         assert!(cache.resident(floor.tile).unwrap().payload.is_some());
-        let ordinary = actor_demands(&coverage,&game,view(),[],local()).unwrap();
-        assert!(cache.reconcile(ordinary).unwrap().contains(&floor));
-        assert!(cache.resident(floor.tile).is_none(), "no source-floor pin after actor/hold release");
+        // The real post-ACK Population proof changes only the consumed logical
+        // floor claim. Keep the same actor, foreground support and held graph;
+        // let its retained Source choice request a different CPU-only page.
+        let mut tail=actor_demands_with_current_support(&coverage,&game,view(),
+            [([450.,50.],[550.,50.])],local(),true,
+            |tile|cache.resident(tile).is_some_and(|r|r.payload.is_some())).unwrap();
+        tail.retain(|d|d.required||d.cpu_required);
+        tail.push(Demand{tile:TileId(6,0),priority:0,required:false,cpu_required:true,gpu_requested:false});
+        let retired=cache.reconcile(tail).unwrap();assert!(retired.contains(&floor));
+        assert!(cache.resident(floor.tile).is_none(),"consumed far logical floor cannot block the retained Source choice");
+        assert!(cache.resident(TileId(0,0)).unwrap().payload.is_some(),"foreground floor remains owned");
+        let chosen=cache.resident(TileId(6,0)).unwrap();assert!(chosen.cpu_required());assert!(!chosen.gpu_requested());
+        assert!(cache.requests().iter().any(|t|t.tile==TileId(6,0)));
     }
 
     #[test]
