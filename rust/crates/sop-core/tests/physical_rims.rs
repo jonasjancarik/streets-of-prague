@@ -510,3 +510,21 @@ fn rim_preflight_is_clean_and_callback_failure_is_fatal_until_owner_replacement(
         "never fabricate clearance from absent terrain"
     );
 }
+
+#[test]
+fn actual_fire_perimeter_keeps_full_query_preflight_and_physical_motion() {
+    let profile=vehicle::profile(FourWheelClass::Fire,None).unwrap();
+    let mut car=Car::from_profile(profile,0.,0.,0.).unwrap();
+    let mut ph=Physics::new(&mut car,&Flat(0.)).unwrap();
+    let bound=Physics::rim_query_bound(car.dimensions(),1./60.).unwrap();
+    // 24*12 nearby queries + four substeps, including all 264 body probes.
+    assert_eq!(bound,288+4*(4+264+20));
+    let calls=Cell::new(0);
+    let mut clear=|_,_|{calls.set(calls.get()+1);Ok(Rim::Air)};
+    let before=serde_json::to_value(&car).unwrap();
+    let state=format!("{ph:?}");
+    assert_eq!(ph.advance_contact_rims_on(&mut car,Controls::default(),1./60.,&Flat(0.),1.,RimInput{callback:Some(&mut clear),limits:RimLimits{queries:bound-1}}),Err(RimError::Limit));
+    assert_eq!(calls.get(),0);assert_eq!(serde_json::to_value(&car).unwrap(),before);assert_eq!(format!("{ph:?}"),state);
+    assert!(ph.advance_contact_rims_on(&mut car,Controls{throttle:1.,steer:-0.8593340732363527,..Default::default()},1./60.,&Flat(0.),1.,RimInput{callback:Some(&mut clear),limits:RimLimits{queries:bound}}).is_ok());
+    assert!(calls.get()>=1+4*264&&calls.get()<=bound);assert!(ph.fatal_rim().is_none());
+}

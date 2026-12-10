@@ -8,6 +8,9 @@ use crate::{
 use glam::{DMat3, DQuat, DVec3 as V};
 #[path = "physical_rims.rs"]
 mod rims;
+#[path = "physical_perimeter.rs"]
+mod perimeter;
+use perimeter::Perimeter;
 use rims::Queries;
 pub use rims::{LiveRimInput, LiveRims, Rim, RimError, RimFault, RimInput, RimLimits, Rims};
 #[path = "physical_handoff.rs"]
@@ -69,7 +72,7 @@ pub struct Physics {
     springs: [Spring; 2],
     statics: [f64; 4],
     hull: Vec<V>,
-    around: Vec<V>,
+    around: Perimeter,
     steer: f64,
     pedal: f64,
     rear_lock: f64,
@@ -155,8 +158,8 @@ impl Physics {
     }
     pub fn low_at(&self, x: f64, y: f64) -> f64 {
         let mut low = f64::INFINITY;
-        for p in &self.around {
-            let at = self.point(*p);
+        for p in self.around.points() {
+            let at = self.point(p);
             if (at.x - x).abs() < 0.45 && (at.y - y).abs() < 0.45 {
                 low = low.min(at.z);
             }
@@ -184,11 +187,7 @@ impl Physics {
         {
             return Err(RimError::Invalid);
         }
-        let around =
-            4. * (2. * ((d.length / 0.35).ceil() + 1.) + 2. * ((d.width / 0.35).ceil() - 1.));
-        if around > 256. {
-            return Err(RimError::Limit);
-        }
+        let around = Perimeter::sample_count(d)? as f64;
         let near = ((d.length + 3.) / 0.5).ceil() + 1.;
         let across = ((d.width + 3.) / 0.5).ceil() + 1.;
         let n = (dt * 240. - 1e-9).ceil().max(1.);
@@ -350,31 +349,7 @@ impl Physics {
                 hull.push(V::new(x, y, shape.height));
             }
         }
-        let along = (shape.length / 0.35).ceil();
-        let across = (shape.width / 0.35).ceil();
-        let points = 4. * (2. * (along + 1.) + 2. * (across - 1.));
-        if !points.is_finite() || points > 256. || along < 1. || across < 1. {
-            return Err(crate::driving::RequiresFourWheel);
-        }
-        let (along, across) = (along as usize, across as usize);
-        let mut around = Vec::with_capacity(points as usize);
-        for z in [floor, floor + 0.3, shape.height * 0.6, shape.height] {
-            let (wide, long) = if z == shape.height {
-                (w * 0.86, l * 0.55)
-            } else {
-                (w, l)
-            };
-            for i in 0..=along {
-                let x = -long + 2. * long * i as f64 / along as f64;
-                around.push(V::new(x, wide, z));
-                around.push(V::new(x, -wide, z));
-            }
-            for i in 1..across {
-                let y = -wide + 2. * wide * i as f64 / across as f64;
-                around.push(V::new(long, y, z));
-                around.push(V::new(-long, y, z));
-            }
-        }
+        let around = Perimeter::new(shape).map_err(|_| crate::driving::RequiresFourWheel)?;
         let this = Self {
             mass: m,
             spec,
@@ -977,7 +952,7 @@ impl Physics {
                 }
             }
             for i in 0..self.around.len() {
-                let at = self.point(self.around[i]);
+                let at = self.point(self.around.at(i));
                 if let Some([nx, ny]) = self.parapet(car, at - self.p, q)? {
                     wall += 1;
                     wx += nx;
