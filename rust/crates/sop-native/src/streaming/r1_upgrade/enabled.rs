@@ -290,25 +290,34 @@ impl Work {
         }
     }
 }
+fn required_within_sources(
+    cache:&Cache<PreparedTile>,required:impl IntoIterator<Item=TileId>,selected:Option<TileId>,
+    spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,landmarks:bool,
+)->Result<bool>{
+    for id in required {
+        // The selected OLD descriptor is precisely what this transaction will
+        // replace. Its new recipe is authenticated by the private worker, not
+        // by requiring the already-ready outcome before starting that worker.
+        if selected==Some(id){continue;}
+        let Some(tile)=cache.resident(id).and_then(|r|r.payload.as_ref())else{return Ok(false);};
+        if tile.world.render_spacing!=spacing||tile.world.render_roof_clutter!=roof_clutter{return Ok(false);}
+        if passage_neighbors::uses_ground_neighbors(tile,landmarks)?{return Ok(false);}
+        if tile.physics.is_err(){return Ok(false);}
+    }
+    Ok(true)
+}
 impl Streaming {
     /// Only complete ordinary generated captures with no coupled donor work
     /// can use the existing actual-phase recipe, including validated render
     /// spacing whose physical/render phases quote the actual complete loan.
     /// This borrowed census neither
     /// allocates donor copies nor changes the current Source demand/order.
-    fn required_within_eligible(&self,physics:&Physics,renderer:&Renderer,completed:Option<TileId>)->Result<bool>{
+    fn required_within_eligible(&self,physics:&Physics,renderer:&Renderer,selected:Option<TileId>)->Result<bool>{
         if self.facades.is_some()||self.source.inner.dynamic_country().is_some(){return Ok(false);}
         let landmarks=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
-        for demand in physics.demands(){
-            if completed==Some(demand.tile){continue;}
-            let Some(tile)=self.cache.resident(demand.tile).and_then(|r|r.payload.as_ref())else{return Ok(false);};
-            if tile.world.render_spacing!=self.ground_spacing||tile.world.render_roof_clutter!=self.roof_clutter{return Ok(false);}
-            if passage_neighbors::uses_ground_neighbors(tile,landmarks)?{return Ok(false);}
-            // Sealed sources still pass recipe/coupled checks above. Their
-            // actual uninstalled cook floor is independently quoted by Physics.
-            if tile.physics.is_err(){return Ok(false);}
-        }
-        Ok(true)
+        // Sealed sources still pass recipe/coupled checks. Physics separately
+        // quotes every actual uninstalled cook and the next worker loan.
+        required_within_sources(&self.cache,physics.demands().iter().map(|d|d.tile),selected,self.ground_spacing,self.roof_clutter,landmarks)
     }
     fn required_coarse_cpu(&self)->bool{required_cpu_packet(&self.cache,|t|self.required_gpu.protected(t))}
 
@@ -861,7 +870,7 @@ impl Streaming {
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
         let mut budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
         let base_budget=budget;
-        let within_eligible=capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,None)?;
+        let within_eligible=capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,Some(old.tile))?;
         let mut permit=self.take_r1_worker();
         // Every replacement pays its later ACK record before reserving a new
         // worker. Otherwise a bounded fresh worker can consume that last byte.
@@ -910,6 +919,9 @@ impl Streaming {
                 // detail, retaining every real required support/source owner.
                 self.upgrades.required_credit_wait=self.cache.resident(old.tile)
                     .filter(|r|r.ticket==old&&r.required()).map(|r|r.ticket);
+                if self.upgrades.wait!=Some("required_gameplay_or_camera_cpu_pins"){
+                    tracing::warn!(target:"sop_native::r1",?old,capture,scene,donors=pins.len(),within_eligible,?budget,headroom=self.cache.cpu_headroom(),"required Source worker admission held");
+                }
                 self.upgrades.wait = Some("required_gameplay_or_camera_cpu_pins");
                 return Ok(());
             }

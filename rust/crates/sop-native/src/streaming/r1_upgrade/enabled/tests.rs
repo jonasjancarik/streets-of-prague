@@ -9,6 +9,52 @@ use std::{
     path::PathBuf,
     task::{Context as TaskContext, Poll, Waker},
 };
+
+#[test]
+fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let spacing=sop_world::ground_quality::Spacing{fine:4.,flat:8.};
+    let build=|id,spacing:Option<sop_world::ground_quality::Spacing>,capture,budget|{
+        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49).with_worker_budget(budget).with_roof_clutter(false)
+            .with_standing_request(sop_world::standing_trees::Request::Requested).with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .with_land_use_request(sop_world::land_use::Request::Requested).with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+            .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        if let Some(spacing)=spacing{bytes=bytes.with_ground_spacing(spacing).unwrap();}
+        ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));ready(bytes.fetch_ground_relief(&files,&index));
+        ready(bytes.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false)).unwrap();
+        if capture{bytes.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap()}
+        else{bytes.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false).unwrap()}
+    };
+    let selected=TileId(53,57);let other=TileId(52,59);
+    let old=build(selected,None,false,WorkerBudget::Generated);
+    let current=build(other,Some(spacing),true,WorkerBudget::Generated);
+    assert_eq!(old.world.render_spacing,None);assert!(matches!(old.physics,Ok(None)));
+    let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:2*1024*1024*1024,gpu_bytes:1}).unwrap();
+    cache.reconcile([selected,other].map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
+    for ticket in cache.requests(){let tile=if ticket.tile==selected{&old}else{&current};let bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((if ticket.tile==selected{build(selected,None,false,WorkerBudget::Generated)}else{build(other,Some(spacing),true,WorkerBudget::Generated)},bytes))));}
+    assert!(!required_within_sources(&cache,[selected,other],None,Some(spacing),false,false).unwrap());
+    assert!(required_within_sources(&cache,[selected,other],Some(selected),Some(spacing),false,false).unwrap());
+    assert!(!required_within_sources(&cache,[selected,other],Some(other),Some(spacing),false,false).unwrap());
+    assert!(!required_within_sources(&cache,[selected,other,TileId(58,50)],Some(selected),Some(spacing),false,false).unwrap());
+    let available=308_844_749usize;
+    let pressure=cache.reserve_temporary_cpu(cache.cpu_headroom()-available).unwrap();
+    assert!(cache.reserve_temporary_cpu(WorkerBudget::Generated.bytes()).is_none());
+    let mut idle=None;let(worker,budget)=worker_pool::reserve_available_worker(&cache,WorkerBudget::Generated,&mut idle).unwrap();
+    assert_eq!(worker.bytes(),available);assert!(matches!(budget,WorkerBudget::GeneratedWithin{bytes}if bytes==available));
+    let full=build(selected,Some(spacing),true,WorkerBudget::Generated);
+    let bounded=build(selected,Some(spacing),true,budget);
+    assert_eq!(full.source_digest,old.source_digest);assert_eq!(bounded.source_digest,full.source_digest);
+    assert_eq!(full.cpu_budget_bytes,bounded.cpu_budget_bytes);
+    assert!(full.physics.as_ref().unwrap().as_ref().unwrap().same_geometry(bounded.physics.as_ref().unwrap().as_ref().unwrap()));
+    assert_eq!(bounded.world.render_spacing,Some(spacing));assert!(!bounded.world.render_roof_clutter);
+    eprintln!("ACTUAL_SELECTED_SOURCE worker={} retained={} old_render=None requested=4/8",worker.bytes(),bounded.cpu_budget_bytes);
+    drop(bounded);drop(full);drop(worker);drop(pressure);
+}
 pub(super) struct Files(pub(super) PathBuf);
 impl AssetSource for Files {
     async fn read(&self, key: &str) -> Result<Vec<u8>> {
