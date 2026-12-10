@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct CookingWood {
     pub(super) candidate: Candidate,
     world: std::sync::Weak<World>,
+    validated: usize,
+    crown: f64,
     cursor: usize,
     triangle: Option<[u32;3]>,
     corner: usize,
@@ -18,16 +20,32 @@ impl CookingWood {
         same_recipe(&self.candidate,&self.world,c,chunks)
     }
     pub(super) fn start(c:&Candidate,world:&Arc<World>,template:&Template)->Result<Self,Error>{
-        template.positions(c.matrix,c.year)?;
+        Template::fitting(c.matrix,c.year)?;
         let mut vertices=Vec::new();vertices.try_reserve_exact(WOOD_COUNTS[c.kind].0).map_err(|_|Error::Limit)?;
         let mut triangles=Vec::new();triangles.try_reserve_exact(WOOD_COUNTS[c.kind].1).map_err(|_|Error::Limit)?;
         let mut ids=Vec::new();ids.try_reserve_exact(template.wood_vertices.len()).map_err(|_|Error::Limit)?;
-        ids.resize(template.wood_vertices.len(),u32::MAX);
-        Ok(Self{candidate:*c,world:Arc::downgrade(world),cursor:0,triangle:None,corner:0,output:[0;3],vertices,triangles,ids})
+        Ok(Self{candidate:*c,world:Arc::downgrade(world),validated:0,crown:f64::INFINITY,cursor:0,triangle:None,corner:0,output:[0;3],vertices,triangles,ids})
     }
     pub(super) fn advance(&mut self,source:&PreparedTrees,template:&Template,outline:[f32;8],work:&mut usize)->Result<Option<Collider>,Error>{
         let c=&self.candidate;
-        let m=DMat4::from_cols_array(&c.matrix.map(f64::from));
+        let (m,fit_stem,fit_top)=Template::fitting(c.matrix,c.year)?;
+        // Initial validation and ID-map filling are real bounded cook work too.
+        // A complete query can leave just one unit; retain that progress under
+        // the same full shape payment, before any backend publication.
+        while self.validated<VERTICES {
+            if *work>=65536{return Ok(None);}
+            let v=template.vertices[self.validated];
+            let y=(-fit_stem-0.01)*(1.-v.rise)+fit_top*v.rise;
+            let p=m.transform_point3(DVec3::new(v.position[0],y,v.position[2]));
+            if !p.is_finite(){return Err(Error::Invalid);}
+            if v.rise==1.{self.crown=self.crown.min(p.y);}
+            self.validated+=1;*work+=1;
+        }
+        if !self.crown.is_finite(){return Err(Error::Invalid);}
+        while self.ids.len()<template.wood_vertices.len(){
+            if *work>=65536{return Ok(None);}
+            self.ids.push(u32::MAX);*work+=1;
+        }
         let stem=(f64::from(c.year)/4.).floor()/128.;
         let top=((stem+0.52)*0.17).max(2.2/m.y_axis.y.max(0.1))-stem;
         let rise=(0.2-top)/1.5;

@@ -275,12 +275,13 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
     // Every retry must make real geometry progress without a partial backend
     // publication, additional World owner, or a larger work/shape allowance.
     for candidate in selected.iter().flatten(){
+      for query_work in [61585,64730,65535] {
         let expected=bank.templates[candidate.kind].cook(&source,candidate,trees.outlines[candidate.ordinal]).unwrap();
         let mut partial_bank=Trunks::prepare(&source,CAPACITY).unwrap();
         let one=[Some(*candidate)];let mut paid=0;let mut calls=0;
-        loop{let mut work=61585;let held=partial_bank.prepare_cooks(&source,&chunks,&one,&mut work).unwrap();paid+=work-61585;calls+=1;
+        loop{let mut work=query_work;let held=partial_bank.prepare_cooks(&source,&chunks,&one,&mut work).unwrap();paid+=work-query_work;calls+=1;
             assert!(work<=65536);assert_eq!(partial_bank.count(),0);assert_eq!(partial_bank.bytes(),wood_shape_bytes(candidate.kind));assert_eq!(Arc::strong_count(&tile.world),owners);
-            if held.is_none(){break;}assert!(partial_bank.cooking.is_some());assert!(calls<8);
+            if held.is_none(){break;}assert!(partial_bank.cooking.is_some());assert!(calls<=cook_work(&source,&bank.templates,candidate));
             partial_bank.reconcile_prepared(&one,&chunks);
         }
         assert_eq!(paid,cook_work(&source,&bank.templates,candidate));
@@ -292,6 +293,7 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
         let mut changed=one;changed[0].as_mut().unwrap().year+=1.;partial_bank.reconcile_prepared(&changed,&chunks);assert_eq!(partial_bank.bytes(),0);
         let mut work=64000;partial_bank.prepare_cooks(&source,&chunks,&one,&mut work).unwrap();
         partial_bank.retire_prepared(Ticket{generation:2,..ticket});assert!(partial_bank.cooking.is_some());partial_bank.retire_prepared(ticket);assert_eq!(partial_bank.bytes(),0);
+      }
     }
     let mut work=65536-cook_work(&source,&bank.templates,&first);
     assert_eq!(bank.prepare_cooks(&source,&chunks,&selected,&mut work).unwrap(),Some((ticket.tile,second.ordinal)));

@@ -845,7 +845,7 @@ impl Template {
         });
         Ok(Bounds::points(corners.chain(junction)))
     }
-    fn positions(&self, matrix: [f32; 16], year: f32) -> Result<([DVec3; VERTICES], f64), Error> {
+    fn fitting(matrix:[f32;16],year:f32)->Result<(DMat4,f64,f64),Error>{
         let m = DMat4::from_cols_array(&matrix.map(f64::from));
         if !m.is_finite()
             || m.determinant() <= 0.
@@ -866,6 +866,10 @@ impl Template {
         // Source streetTree crown_base/fit(-1.3). The canonical lower stem's
         // radius<.15 means Source outline fitting leaves its X/Z unchanged.
         let top = ((stem + 0.52) * 0.17).max(2.2 / unit.max(0.1)) - stem;
+        Ok((m,stem,top))
+    }
+    fn positions(&self, matrix: [f32; 16], year: f32) -> Result<([DVec3; VERTICES], f64), Error> {
+        let (m,stem,top)=Self::fitting(matrix,year)?;
         let mut crown = f64::INFINITY;
         let positions = std::array::from_fn(|i| {
             let v = self.vertices[i];
@@ -1191,9 +1195,8 @@ impl Trunks {
             }else{
                 let template=&self.templates[c.kind];
                 if self.cooking.is_none(){
-                    let cost=VERTICES+template.wood_vertices.len();
-                    if work.checked_add(cost).is_none_or(|n|n>65536){return Ok(Some((c.ticket.tile,c.ordinal)));}
-                    self.cooking=Some(CookingWood::start(c,&chunks[c.chunk].world,template)?);*work+=cost;
+                    if *work>=65536{return Ok(Some((c.ticket.tile,c.ordinal)));}
+                    self.cooking=Some(CookingWood::start(c,&chunks[c.chunk].world,template)?);
                 }
                 let pending=self.cooking.as_mut().ok_or(Error::Backend)?;
                 if !pending.matches(c,chunks){return Err(Error::ForeignSource);}
