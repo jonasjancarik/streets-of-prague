@@ -770,12 +770,7 @@ fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
     if stats.triangles-stats.overlap_triangles>262_144 {assert!(matches!(Cooked::prepare_with_conversion(&source,CookLimits::default(),conversion,||false),Err(CookError::Limit)),"historical solid count limit must still refuse");}
     let cooked=Cooked::prepare_with_conversion(&source,limits,conversion,||false).unwrap();
     eprintln!("actual47_60 cooked {:?}; conversion={conversion}",cooked.stats());
-    for (collider,layer) in cooked.colliders.iter().zip(source.layers().iter().filter(|l|l.role()==sop_world::physics_source::Role::Solid)) {
-        let mesh=collider.shape().as_trimesh().unwrap();
-        assert_eq!(mesh.indices(),layer.triangles(),"original Source layer/index/winding order after private cold staging");
-        assert_eq!(mesh.vertices().len(),layer.positions().len());
-        for (v,p) in mesh.vertices().iter().zip(layer.positions()){assert_eq!(v.to_array().map(f64::to_bits),[p[0],p[2],-p[1]].map(f64::to_bits));}
-    }
+    assert_exact_source_groups(&source,&cooked);
     assert!(cooked.stats().construction_live_peak_bytes<=64*1024*1024);
     assert!(Arc::ptr_eq(&cooked.world,&tile.world));
     let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
@@ -793,6 +788,39 @@ fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
     drop(worker);drop(scene_credit);assert_eq!(cache.cpu_headroom(),baseline);
 }
 
+
+// Verify the escaping collider recipe independently of its grouping planner.
+// Walk every Source layer in original order, checking complete local f64 words,
+// index offsets/winding, exact origin and the separate parapet hook boundary.
+fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked:&Cooked){
+    use sop_world::physics_source::{Role,Provenance};
+    let mut layers=source.layers().iter().filter(|l|l.role()==Role::Solid).peekable();
+    let mut groups=0;
+    for collider in &cooked.colliders {
+        if layers.peek().is_none(){break;}
+        let mesh=collider.shape().as_trimesh().unwrap();assert!(mesh.flags().is_empty());
+        let mut v=0;let mut t=0;let mut count=0;let mut parapet=false;
+        while v<mesh.vertices().len(){
+            let layer=layers.next().expect("group must not add geometry");count+=1;
+            let [e,n,h]=layer.origin();assert_eq!(collider.translation().to_array().map(f64::to_bits),[e,h,-n].map(f64::to_bits));
+            for (actual,p) in mesh.vertices()[v..v+layer.positions().len()].iter().zip(layer.positions()){
+                assert_eq!(actual.to_array().map(f64::to_bits),[p[0],p[2],-p[1]].map(f64::to_bits));
+            }
+            for (actual,triangle) in mesh.indices()[t..t+layer.triangles().len()].iter().zip(layer.triangles()){
+                assert_eq!(*actual,triangle.map(|i|i+v as u32));
+            }
+            parapet|=layer.provenance()==Provenance::BridgeGroundParapet;
+            v+=layer.positions().len();t+=layer.triangles().len();
+        }
+        assert_eq!(v,mesh.vertices().len());assert_eq!(t,mesh.indices().len());
+        if parapet{assert_eq!(count,1);assert_eq!(collider.user_data,super::bridge_opening::parapet_tag(source.tile()));assert_eq!(collider.active_hooks(),rapier3d_f64::prelude::ActiveHooks::MODIFY_SOLVER_CONTACTS);}
+        else{assert_eq!(collider.user_data,0);assert!(collider.active_hooks().is_empty());}
+        groups+=1;
+    }
+    assert!(layers.next().is_none(),"group must not omit a Source layer");
+    for pane in &cooked.panes{if let Some(index)=pane.collider_index{assert!(index>=groups,"mutable glass must stay outside immutable Source groups");}}
+}
+
 #[cfg(not(target_arch="wasm32"))]
 #[test]
 fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
@@ -808,23 +836,39 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
     let files=Files(public.join("data/praha_now"));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
-    let ids=[TileId(52,61),TileId(52,60),TileId(51,61),TileId(51,58),TileId(51,60),TileId(51,59),TileId(52,59),TileId(52,58),TileId(53,59),TileId(53,58),TileId(50,59),TileId(52,57)];
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let build=|id|{
+        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground().with_ground_work(Profile::NativeFullCityCache49)
+            .with_static_tram_request(sop_world::static_tram::Request::Requested).with_roof_clutter(false)
+            .with_standing_request(sop_world::standing_trees::Request::Requested).with_land_use_request(sop_world::land_use::Request::Requested)
+            .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested).with_ground_relief_request(sop_world::ground_relief::Request::Requested)
+            .with_ground_spacing(sop_world::ground_quality::Spacing{fine:4.,flat:8.}).unwrap();
+        ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));ready(bytes.fetch_ground_relief(&files,&index));
+        ready(bytes.fetch_traffic_signs(&files,&index,&context,Default::default(),&||false)).unwrap();
+        bytes.build_r1(index.clone(),Some(context.clone()),Some(catalogue.clone()),||false).unwrap()
+    };
+    let ids=[TileId(52,61),TileId(52,60),TileId(51,61),TileId(51,58),TileId(51,60),TileId(51,59),TileId(52,59),TileId(52,58),TileId(53,59),TileId(53,58),TileId(54,59),TileId(52,57),TileId(53,57)];
     let mut cache=Cache::new(Budget{tiles:49,jobs:1,cpu_bytes:2*1024*1024*1024,gpu_bytes:1024*1024*1024}).unwrap();let baseline=cache.cpu_headroom();
     cache.reconcile(ids.into_iter().enumerate().map(|(i,tile)|Demand{tile,required:false,cpu_required:true,gpu_requested:false,priority:i as u64})).unwrap();
     let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
     let mut scene=Scene::new_with_memory_profile(2,index.clone(),assets,Limits{chunks:49,props:NATIVE_R2_PROP_CAPACITY,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();
     let scene_credit=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
     scene.configure_r2_budget().unwrap();
-    let mut worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes()).unwrap();let mut published=Vec::new();let mut sum=0;let mut funded=0;
+    let mut worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes()).unwrap();let mut published=Vec::new();let mut sum=0;let mut funded=0;let mut original_layers=0;let mut installed_colliders=0;
     for id in ids{
         let old=cache.requests().into_iter().find(|t|t.tile==id).unwrap();
-        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_ground_work(Profile::NativeFullCityCache49);ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
-        let prior=bytes.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let prior_bytes=prior.cpu_budget_bytes;assert!(cache.finish(old,Ok((prior,prior_bytes))));
+        let prior=build(id);let prior_bytes=prior.cpu_budget_bytes;assert!(cache.finish(old,Ok((prior,prior_bytes))));
         drop(worker);worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::Generated.bytes()).unwrap();
-        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_ground_work(Profile::NativeFullCityCache49);ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
-        let tile=bytes.build_r1(index.clone(),Some(context.clone()),None,||false).unwrap();let source=tile.physics.as_ref().unwrap().as_ref().unwrap().clone();let limits=CookLimits::for_source(&source);
+        let tile=build(id);let source=tile.physics.as_ref().unwrap().as_ref().unwrap().clone();let limits=CookLimits::for_source(&source);
         assert!(matches!(Cooked::prepare(&source,limits,||true),Err(CookError::Cancelled)));
-        let mut cooked=Cooked::prepare(&source,limits,||false).unwrap();sum+=cooked.shape_bytes;eprintln!("district real {id:?}: {:?}; accumulated shapes={sum}",cooked.stats());
+        let mut cooked=Cooked::prepare(&source,limits,||false).unwrap();assert_exact_source_groups(&source,&cooked);if published.is_empty(){
+            let owners=Arc::strong_count(&tile.world);let checks=std::cell::Cell::new(0);
+            assert!(matches!(Cooked::prepare(&source,limits,||{let n=checks.get()+1;checks.set(n);n==5}),Err(CookError::Cancelled)));
+            assert_eq!(Arc::strong_count(&tile.world),owners,"cancelled private groups cannot retain World");
+            let mut short=limits;short.reservation_bytes=cooked.stats().construction_live_peak_bytes-1;
+            assert!(matches!(Cooked::prepare(&source,short,||false),Err(CookError::Limit)),"actual cold peak minus one must still refuse");
+        }
+        original_layers+=cooked.stats().layers;installed_colliders+=cooked.colliders.len();sum+=cooked.shape_bytes;eprintln!("district real {id:?}: {:?}; accumulated shapes={sum}",cooked.stats());
         let key=cache.begin_replacement(old,0).unwrap();let next=key.next();scene.expect(2,next).unwrap();
         let mut token=cache.prepare_reserved_replacement(&key,tile.cpu_budget_bytes,0,&mut worker).unwrap();let (view,backing)=token.staging();
         let need=scene.staged_shape_supplement(2,next,&cooked,&backing).unwrap();
@@ -848,7 +892,11 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
         scene.prepare_install_staged_funded(2,next,cooked,backing,credit).unwrap().publish();token.publish(tile);published.push(next);
         assert_eq!(scene.status().shape_limit_bytes,NATIVE_R2_SHAPE_BYTES+scene.supplementary_shape_bytes());assert!(scene.status().shape_reservation_bytes<=scene.status().shape_limit_bytes);
     }
-    assert!(funded>0,"actual12-page Source union must exercise supplementary ownership");assert_eq!(scene.status().chunks,12);assert!(scene.supplementary_shape_bytes()>0);eprintln!("district complete real12 shape={} supplementary={} retainedcpu={}",scene.status().shape_reservation_bytes,scene.supplementary_shape_bytes(),baseline-cache.cpu_headroom());
+    assert!(funded>0,"actual13-page Source union must exercise supplementary ownership");assert_eq!(scene.status().chunks,13);assert!(scene.supplementary_shape_bytes()>0);eprintln!("district complete real13 shape={} supplementary={} retainedcpu={}",scene.status().shape_reservation_bytes,scene.supplementary_shape_bytes(),baseline-cache.cpu_headroom());
+    assert!(original_layers+17>128,"actual Source layers plus observed8trees/9benches must reproduce the old collider pressure");
+    assert!(installed_colliders+17<=128,"complete district and observed dynamic banks must fit original collider ceiling");
+    assert!(installed_colliders<original_layers);
+    eprintln!("ACTUAL_DISTRICT_COLLIDERS original={original_layers} grouped={installed_colliders} observed_tree_bench=17 limit=128");
     // R227 ordinary resident recook completion is a DIFFERENT publication
     // path from a staged World replacement. Keep its full old+candidate peak.
     {
@@ -878,7 +926,7 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
             resident.prepare_install_resident_funded(2,ticket,cooked,&cache,&owner,credit).unwrap().publish();
             assert!(resident.matches_source(ticket,source));assert!(resident.status().shape_reservation_bytes<=resident.status().shape_limit_bytes);
         }
-        assert!(reached>0);assert_eq!(resident.status().chunks,12);
+        assert!(reached>0);assert_eq!(resident.status().chunks,13);
         let ticket=*published.last().unwrap();let source=cache.resident(ticket.tile).unwrap().payload.as_ref().unwrap().physics.as_ref().unwrap().as_ref().unwrap();
         resident.expect(2,ticket).unwrap();let cooked=Cooked::prepare(source,CookLimits::for_source(source),||false).unwrap();let need=resident.resident_shape_supplement(2,ticket,&cooked,&cache,&owner).unwrap();
         assert_eq!(need,cooked.shape_bytes,"resident old+candidate overlap is fully paid, never staged-old subtraction");

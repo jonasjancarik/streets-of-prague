@@ -253,10 +253,41 @@ impl Cooked {
         // Native cold construction is private. Build largest scratch first,
         // then restore the exact original Source order before any publication.
         #[derive(Clone,Copy,Default)]
-        struct LayerPlan{source:usize,ordinal:usize,construction:usize}
-        let mut plans=[LayerPlan::default();64];let mut planned=0;
+        struct LayerPlan {
+            source: usize,
+            end: usize,
+            ordinal: usize,
+            vertices: usize,
+            triangles: usize,
+            construction: usize,
+        }
+        let mut plans=[LayerPlan::default();64];let mut planned=0usize;
         for (i,layer) in source.layers().iter().enumerate().filter(|(_,l)|l.role()==Role::Solid){
-            plans[planned]=LayerPlan{source:i,ordinal:planned,construction:layer_construction_bytes(layer.positions().len(),layer.triangles().len())?};planned+=1;
+            // Source provenance layers need not be distinct rigid owners.
+            // Native small groups retain every original vertex/index in order
+            // at their identical exact origin: no welding or coordinate change.
+            // The original 64MiB cold envelope still decides admission.
+            // Parapet hooks and later mutable shelter glass remain separate.
+            let previous = planned.checked_sub(1).map(|p| plans[p]);
+            if sequential && let Some(previous) = previous {
+                let first = &source.layers()[previous.source];
+                let vertices = previous.vertices.checked_add(layer.positions().len()).ok_or(CookError::Limit)?;
+                let triangles = previous.triangles.checked_add(layer.triangles().len()).ok_or(CookError::Limit)?;
+                let construction = layer_construction_bytes(vertices, triangles)?;
+                if first.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
+                    && layer.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
+                    && first.origin().map(f64::to_bits) == layer.origin().map(f64::to_bits)
+                    && construction <= 8 * 1024 * 1024
+                {
+                    let group = &mut plans[planned - 1];
+                    group.end = i + 1;
+                    group.vertices = vertices;
+                    group.triangles = triangles;
+                    group.construction = construction;
+                    continue;
+                }
+            }
+            plans[planned]=LayerPlan{source:i,end:i+1,ordinal:planned,vertices:layer.positions().len(),triangles:layer.triangles().len(),construction:layer_construction_bytes(layer.positions().len(),layer.triangles().len())?};planned+=1;
         }
         if sequential {plans[..planned].sort_unstable_by_key(|p|(std::cmp::Reverse(p.construction),p.ordinal));}
         let mut original_order=[0usize;64];
@@ -281,7 +312,7 @@ impl Cooked {
             }
             if sequential {
                 let live=stats.shape_reservation_bytes
-                    .checked_add(headers).and_then(|b|b.checked_add(layer_construction_bytes(layer.positions().len(),layer.triangles().len()).ok()?))
+                    .checked_add(headers).and_then(|b|b.checked_add(plan.construction))
                     .and_then(|b|b.checked_add(shelters.construction))
                     .and_then(|b|b.checked_add(conversion_overlap)).ok_or(CookError::Limit)?;
                 if live>limits.reservation_bytes{
@@ -292,16 +323,26 @@ impl Cooked {
             }
             let mut vertices = Vec::new();
             vertices
-                .try_reserve_exact(layer.positions().len())
+                .try_reserve_exact(plan.vertices)
                 .map_err(|_| CookError::Limit)?;
-            for &[e, n, h] in layer.positions() {
-                vertices.push(Vector::new(e, h, -n));
-            }
             let mut triangles = Vec::new();
             triangles
-                .try_reserve_exact(layer.triangles().len())
+                .try_reserve_exact(plan.triangles)
                 .map_err(|_| CookError::Limit)?;
-            triangles.extend_from_slice(layer.triangles());
+            for part in source.layers()[plan.source..plan.end].iter().filter(|l|l.role()==Role::Solid) {
+                if cancelled() { return Err(CookError::Cancelled); }
+                let base = u32::try_from(vertices.len()).map_err(|_| CookError::Limit)?;
+                for &[e, n, h] in part.positions() {
+                    vertices.push(Vector::new(e, h, -n));
+                }
+                for triangle in part.triangles() {
+                    triangles.push([
+                        triangle[0].checked_add(base).ok_or(CookError::Limit)?,
+                        triangle[1].checked_add(base).ok_or(CookError::Limit)?,
+                        triangle[2].checked_add(base).ok_or(CookError::Limit)?,
+                    ]);
+                }
+            }
             // This proper rotation has determinant+1. Winding is unchanged.
             // Preserve degenerates for the actual shape builder; errors refuse
             // the candidate instead of silently rewriting source geometry.
