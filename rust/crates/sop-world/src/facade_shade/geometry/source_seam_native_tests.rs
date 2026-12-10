@@ -288,19 +288,28 @@ fn actual_native_receipt_owner_cache_and_complete_rail_bank() {
     if let Some(prior) = prior {
         assert_eq!(expected.0, prior, "original accepted expanded geometry");
     }
-    let compact = prepared
-        .compact(Limits::default(), source.retained_bytes(), &|| false)
-        .unwrap();
-    assert_eq!(
-        (
-            expanded(&compact),
-            compact.indices().len(),
-            compact.bounds()
-        ),
-        expected
-    );
+    let compact = crate::facade_shade::Retained::pack(prepared, Limits::default(), source.retained_bytes(), 1024 * 1024 - 2 * std::mem::size_of::<usize>(), &|| false).unwrap();
+    compact.validate().unwrap();
+    let mut vertices = vec![0; compact.vertex_count() * 16];
+    compact.write_vertices(&mut vertices).unwrap();
+    let mut fingerprint = 0xcbf29ce484222325u64;
+    let mut decoded_indices = 0;
+    for page in 0..compact.index_pages() {
+        let range = compact.index_range(page).unwrap();
+        let mut indices = vec![0; range.len() * 4];
+        compact.write_index_page(page, &mut indices).unwrap();
+        for word in indices.chunks_exact(4) {
+            let index = u32::from_ne_bytes(word.try_into().unwrap()) as usize;
+            for word in vertices[index * 16..index * 16 + 16].chunks_exact(4) {
+                fingerprint = (fingerprint ^ u64::from(u32::from_ne_bytes(word.try_into().unwrap()))).wrapping_mul(0x100000001b3);
+            }
+            decoded_indices += 1;
+        }
+    }
+    assert_eq!((fingerprint, decoded_indices, compact.bounds()), expected, "every original ordered position/alpha/index word survives actual retained encoding");
+    eprintln!("ACTUAL_RETAINED work={} bytes={} vertices={} indices={}",compact.metrics.work,compact.retained_bytes(),compact.vertex_count(),compact.index_count());
     assert!(
-        compact.retained_bytes() <= 1024 * 1024,
+        compact.retained_bytes() + 2 * std::mem::size_of::<usize>() <= 1024 * 1024,
         "unchanged Native tile auxiliary CPU cap"
     );
     let unproven = tiles

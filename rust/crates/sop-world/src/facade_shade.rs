@@ -7,8 +7,10 @@ use std::{
 };
 mod geometry;
 mod index;
+mod retained;
 pub use geometry::{Prepared, Vertex, prepare};
 pub use index::{Ground, GroundIndex, GroundTriangle};
+pub use retained::{ProjectionMetrics, Retained};
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub source_triangles: usize,
@@ -396,6 +398,18 @@ fn needed_geometry_work(
         }
         for y in y0..=y1 {
             for x in x0..=x1 {
+                let id = TileId(x, y);
+                // This is the union of required owners, not a coverage proof
+                // for this face. A prior positive intersection has already
+                // included this immutable tile. Every face's validity, map
+                // bounds and span were still checked above; actual projection
+                // independently proves its complete support later.
+                let mut known = false;
+                for &included in &ids {
+                    meter.tick(1)?;
+                    if included == id { known = true; break; }
+                }
+                if known { continue; }
                 meter.tick(32)?;
                 let min = [
                     f64::from(x) * index.tile - index.origin[0],
@@ -407,13 +421,10 @@ fn needed_geometry_work(
                 ) {
                     continue;
                 }
-                let id = TileId(x, y);
-                if !ids.contains(&id) {
-                    if ids.len() == 9 {
-                        return Err(Error::Limit);
-                    }
-                    ids.push(id)
+                if ids.len() == 9 {
+                    return Err(Error::Limit);
                 }
+                ids.push(id)
             }
         }
     }
@@ -442,6 +453,35 @@ fn needed_geometry_work(
     }
     ids.sort_unstable();
     Ok((ids, meter.work))
+}
+
+#[cfg(test)]
+mod needed_union_tests {
+    use super::*;
+    #[test]
+    fn known_needed_owner_never_elides_later_face_or_missing_map_validation() {
+        let index = MapIndex {
+            countryside: None, format: 2, area: "needed union".into(), built: String::new(),
+            size: [20., 10.], origin: [0.; 2], bbox_wgs84: None, tile: 10., cols: 2, rows: 1,
+            tiles: vec![vec![0, 0], vec![1, 0]],
+            terrain: crate::TerrainMetadata { n: 2, step: 10., unit: 1., structures: None },
+            ipr_ref: None, gzip: false, tin: None,
+        };
+        let a = [[1., 0., -1., 0.4], [9., 0., -1., 0.4], [1., 0., -9., 0.]];
+        let mut faces = vec![a; 100];
+        let (needed, work) = needed_geometry_work(&index, faces.iter().copied(), Limits::default()).unwrap();
+        assert_eq!(needed, [TileId(0, 0)]);
+        assert!(work < 500, "already included owner needs no repeated rectangle clip");
+        let b = a.map(|p| [p[0] + 10., p[1], p[2], p[3]]);
+        faces.push(b);
+        assert_eq!(needed_geometry_work(&index, faces.iter().copied(), Limits::default()).unwrap().0, [TileId(0, 0), TileId(1, 0)]);
+        let mut missing = index.clone(); missing.tiles.pop();
+        assert!(matches!(needed_geometry_work(&missing, faces.iter().copied(), Limits::default()), Err(Error::MissingGround)));
+        let mut invalid = a; invalid[0][3] = f32::NAN; faces.push(invalid);
+        assert!(matches!(needed_geometry_work(&index, faces.iter().copied(), Limits::default()), Err(Error::Invalid)));
+        faces.pop(); let mut outside = a; outside[0][0] = -1.; faces.push(outside);
+        assert!(matches!(needed_geometry_work(&index, faces.iter().copied(), Limits::default()), Err(Error::MissingGround)));
+    }
 }
 pub(crate) fn area(p: &[[f64; 2]]) -> f64 {
     if p.len() < 3 {

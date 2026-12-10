@@ -1,6 +1,6 @@
 //! Ground-cohort projection uploads retain only weak CPU geometry ownership.
 use super::*;
-use sop_world::facade_shade::Prepared as Geometry;
+use sop_world::facade_shade::Retained as Geometry;
 use std::sync::Weak;
 pub struct Upload {
     owner: Weak<()>,
@@ -52,7 +52,7 @@ impl crate::Renderer {
             matches!(kind, Kind::Rail | Kind::Trambed),
             "tram projection kind"
         );
-        let plan = crate::projection_pages::Plan::new(geometry.vertices().len(), geometry.indices())
+        let plan = crate::projection_pages::Plan::retained(geometry)
             .map_err(anyhow::Error::msg)?;
         ensure!(
             self.pages
@@ -84,22 +84,25 @@ impl crate::Renderer {
         let bounds = geometry
             .bounds()
             .context("tram projection has no real coverage")?;
-        let vertices = crate::buffer_upload::create(
+        let vertices = crate::buffer_upload::create_filled(
             &self.device,
             "tram actual visible-ground projection16",
-            bytemuck::cast_slice(geometry.vertices()),
+            geometry.vertex_count() * 16,
             wgpu::BufferUsages::VERTEX,
+            |bytes| geometry.vertex_words(|i, word| bytes.slice(i * 4..i * 4 + 4).copy_from_slice(&word.to_ne_bytes())).map_err(|e| e.to_string()),
         )?;
-        let plan = crate::projection_pages::Plan::new(geometry.vertices().len(), geometry.indices())
+        let plan = crate::projection_pages::Plan::retained(geometry)
             .map_err(anyhow::Error::msg)?;
         let mut parts = Vec::new();
         parts.try_reserve_exact(plan.len())?;
-        for range in plan.ranges() {
-            let indices = crate::buffer_upload::create(
+        for (page, range) in plan.ranges().enumerate() {
+            ensure!(geometry.index_range(page).map_err(anyhow::Error::msg)? == range, "projection page range");
+            let indices = crate::buffer_upload::create_filled(
                 &self.device,
                 "tram actual projected index page",
-                bytemuck::cast_slice(&geometry.indices()[range.clone()]),
+                range.len() * 4,
                 wgpu::BufferUsages::INDEX,
+                |bytes| geometry.index_words(page, |i, word| bytes.slice(i * 4..i * 4 + 4).copy_from_slice(&word.to_ne_bytes())).map_err(|e| e.to_string()),
             )?;
             parts.push(GpuPart {
                 hold: None,

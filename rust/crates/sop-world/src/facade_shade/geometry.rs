@@ -1673,6 +1673,22 @@ pub fn prepare(
         // words during emission so temporary duplicate corners cannot exhaust
         // the stored-vertex cap before lossless finalization can run.
         stats.output_index = Some(OutputIndex::new(&mut meter, &mut stats.output_peak)?);
+        // Keep the original receiver-index admission headroom. Once that real
+        // index is built and paid, an empty output may acquire its complete
+        // existing index bound without copying any initialized prefix. Both
+        // allocations stay charged until the old empty buffer is destroyed.
+        let capacity = limits.output_vertices.checked_mul(3).ok_or(Error::Limit)?;
+        if meter.bytes.checked_add(capacity * size_of::<u32>())
+            .is_some_and(|bytes| bytes <= limits.bytes)
+        {
+            let mut next = Vec::new();
+            meter.reserve(&mut next, capacity)?;
+            stats.output_peak = stats.output_peak.max(meter.bytes);
+            let old = std::mem::replace(&mut indices, next);
+            let old_bytes = old.capacity() * size_of::<u32>();
+            drop(old);
+            meter.bytes = meter.bytes.checked_sub(old_bytes).ok_or(Error::Invalid)?;
+        }
     }
     let mut source_area = 0.;
     for &t in &source.triangles {
@@ -1810,6 +1826,10 @@ pub fn prepare(
         source_seam_cells: stats.skipped.seam_cells,
         source_seam_area: stats.skipped.seam_area,
     })
+}
+#[cfg(test)]
+pub(super) fn retention_fixture(vertices: Vec<Vertex>, indices: Vec<u32>) -> Prepared {
+    Prepared { vertices, indices, bounds: Some([[42.; 3]; 2]), work: 37, ..Prepared::default() }
 }
 #[cfg(test)]
 mod tests {

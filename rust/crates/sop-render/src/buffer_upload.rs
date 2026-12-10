@@ -6,6 +6,7 @@ use std::fmt;
 pub enum Error {
     Size { label: &'static str },
     Mapping { label: &'static str, reason: String },
+    Contents { label: &'static str, reason: String },
 }
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -14,6 +15,7 @@ impl fmt::Display for Error {
             Self::Mapping { label, reason } => {
                 write!(f, "{label}: mapped upload unavailable: {reason}")
             }
+            Self::Contents { label, reason } => write!(f, "{label}: upload contents refused: {reason}"),
         }
     }
 }
@@ -52,6 +54,30 @@ pub(crate) fn create(
         mapped.slice(..contents.len()).copy_from_slice(contents);
         drop(mapped);
         buffer.unmap();
+    }
+    Ok(buffer)
+}
+/// Fill the already-paid final mapped allocation without a second full CPU
+/// decoding buffer. A failed writer is unmapped and destroyed before return.
+pub(crate) fn create_filled(
+    device: &wgpu::Device,
+    label: &'static str,
+    len: usize,
+    usage: wgpu::BufferUsages,
+    fill: impl FnOnce(&mut wgpu::WriteOnly<'_, [u8]>) -> Result<(), String>,
+) -> Result<wgpu::Buffer, Error> {
+    let size = padded_size(len, device.limits().max_buffer_size, label)?;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label), size, usage, mapped_at_creation: size != 0,
+    });
+    if size != 0 {
+        let mut mapped = buffer.get_mapped_range_mut(..).map_err(|error| Error::Mapping {
+            label, reason: error.to_string(),
+        })?;
+        let result = fill(&mut mapped.slice(..len));
+        drop(mapped);
+        buffer.unmap();
+        result.map_err(|reason| Error::Contents { label, reason })?;
     }
     Ok(buffer)
 }
