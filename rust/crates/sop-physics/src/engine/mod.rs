@@ -686,7 +686,8 @@ impl Scene {
         }
         if let Some(source)=&cooked.world.shelters{source.bind_scene(&cooked.world,self.epoch).map_err(|_|Error::ForeignSource)?;}
         if let Some(i)=old{match(&self.chunks[i].world.shelters,&cooked.world.shelters){(Some(old),Some(new))=>new.transfer_runtime(old).map_err(|_|Error::ForeignSource)?,(Some(_),None)=>return Err(Error::ForeignSource),_=>{}}}
-        if self.chunks.iter().enumerate().filter(|(i,_)|Some(*i)!=old).map(|(_,c)|c.panes.len()).sum::<usize>()+cooked.panes.len()>shelters::CAPACITY{return Err(Error::Limit);}
+        let panes=self.chunks.iter().enumerate().filter(|(i,_)|Some(*i)!=old).map(|(_,c)|c.panes.len()).sum::<usize>()+cooked.panes.len();
+        if panes>shelters::CAPACITY{tracing::error!(target:"sop_physics::install",?ticket,panes,limit=shelters::CAPACITY,"Source install pane capacity refused");return Err(Error::Limit);}
         if let Some(i) = old
             && let Some(trunks) = &self.trunks
         {
@@ -699,9 +700,10 @@ impl Scene {
         }
         if let Some(i)=old&&let Some(b)=&self.benches{b.check_replace(self.chunks[i].ticket,&cooked.world,cooked.digest)?;}
         if old.is_none() && self.chunks.len() == self.limits.chunks {
+            tracing::error!(target:"sop_physics::install",?ticket,chunks=self.chunks.len(),limit=self.limits.chunks,"Source install chunk capacity refused");
             return Err(Error::Limit);
         }
-        if self
+        let colliders=self
             .chunks
             .iter()
             .map(|c| c.colliders.len())
@@ -709,9 +711,9 @@ impl Scene {
             .checked_add(self.trunks.as_ref().map_or(0, |t| t.count())+self.benches.as_ref().map_or(0,|b|b.count()))
             .and_then(|n| n.checked_add(self.doorsteps.as_ref().map_or(0, |s| s.count())))
             .ok_or(Error::Limit)?
-            .checked_add(cooked.colliders.len())
-            .is_none_or(|n| n > self.limits.colliders)
-        {
+            .checked_add(cooked.colliders.len());
+        if colliders.is_none_or(|n| n > self.limits.colliders) {
+            tracing::error!(target:"sop_physics::install",?ticket,?colliders,candidate=cooked.colliders.len(),trunks=self.trunks.as_ref().map_or(0,|t|t.count()),benches=self.benches.as_ref().map_or(0,|b|b.count()),limit=self.limits.colliders,"Source install collider capacity refused");
             return Err(Error::Limit);
         }
         let staged_old = if let Some(backing) = backing {
@@ -724,6 +726,7 @@ impl Scene {
                 .checked_add(CookLimits::default().reservation_bytes)
                 .ok_or(Error::Limit)?;
             if needed > backing.remaining_bytes() {
+                tracing::error!(target:"sop_physics::install",?ticket,needed,remaining=backing.remaining_bytes(),converted=cooked.stats.converted_input_bytes,"Source install staging capacity refused");
                 return Err(Error::Limit);
             }
             if let Some(i) = old {
@@ -745,7 +748,7 @@ impl Scene {
         // Unbacked installs retain old/new overlap. A checked staging token
         // covers the candidate through synchronous old-collider destruction;
         // the final published Scene invoice remains inside the SAME cap.
-        if self
+        let shape=self
             .chunks
             .iter()
             .map(|c| c.bytes)
@@ -760,9 +763,9 @@ impl Scene {
             .and_then(|b| b.checked_add(self.player_air_hull.as_ref().map_or(0,|h|h.bytes())))
             .and_then(|b| {
                 b.checked_add(self.reserved_r2_shapes())
-            })
-            .is_none_or(|b| b > shape_limit)
-        {
+            });
+        if shape.is_none_or(|b| b > shape_limit) {
+            tracing::error!(target:"sop_physics::install",?ticket,?shape,shape_limit,staged_old,candidate=cooked.shape_bytes,"Source install shape capacity refused");
             return Err(Error::Limit);
         }
         Ok(old)

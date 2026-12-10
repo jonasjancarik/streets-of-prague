@@ -1,5 +1,10 @@
 # Rust engine port: remaining-stage ledger
 
+## R1 staged Source preflight under investigation — 10 December
+
+R275 source0455a000c optimized75bd26d4 full18 actual Estate route FAIL270.3398s/3515completed ticks, receipt1796940871156-22652. Authoritative first result.error Physics: held Source prefix, Scene197008452/201326592B over11chunks, tree waitnull/pending0 with actual retained tree1750592B; R1 error is exact supplementary preflight Limit for52_57 generation176, while later53_57 generation177 capture worker is pending. This preflight shares all chunk/collider/pane/staging/shape guards: exact failed guard is not yet identified; low29468649B current Cache headroom is not proof of cause. No DormantContact observed before failure; prior contact failure remains open. Owned PID3920 requiresSIGTERM/no fatal, final autosave unavailable, route/save/menu/fresh tail unreached. Targeted production-linked CPU replay examines actual11 installed Source pages plus the failed52_57 packet and complete invoice/collider envelope; no build solely for diagnostics, content or limit cuts. R262 remains verified player; full native parity unfinished, browser deferred.
+
+
 ## Actual retained tree-shape ownership under repair — 10 December
 
 Same immutableR274 diagnostic replay FAIL293.0793s/3614completed ticks on15s R2 hold, receipt1796939283285-30764. Newly enabled shared logs identify scene_trunk_shape_capacity: required10/new3,299body witnesses, query39831+cold11381, current201109412B, peak202293412B above unchanged201326592B. Cache headroom393633955B; no missing world/worker credit. Owned PID25952 requiresSIGTERM, no fatal; route/save/menu/fresh tail unreached. DormantContact3032 failure remains OPEN; it did not recur before this different blocker. R275 applies existing pinned-Parry actual retained-mesh capacity proof to completed immutable canonical tree colliders. Full cold invoice remains through partial validation/fitting/ID maps and construction; actual bytes are recorded only after completion and temporary cook owner destruction. Original shape/collider/work limits, all geometry, Source selection, ownership and cancellation remain; no hypothetical Scene/worker loan refund. Exact ready/installed candidate invoices and complete old/new peak preflight are reviewed together. Focused Physics unit compilation underway, no new native build yet. R262 remains verified player, full native parity unfinished, browser deferred.
@@ -9422,3 +9427,6 @@ existing bounded Canvas base occupancy. No mesh-to-collider recovery, new model
 bank or actor/Scene cap. Existing public Praha48_57 walk/three-view/recovery
 harness uses `--sheds` and real shed receipts. Actual World/device acceptance
 remains Root-batched. See `docs/rust-garden-sheds.md`.
+
+
+R276 targeted production-linked actual Source CPU replay PASS6.5603s after7.2644s compile: all11 installed pages plus52_57 full requested Source packet cook,103 existing Source layers plus7 candidate, exact candidate11457688B retained/2143536B conversion/17892817B packet. This does not identify the live preflight branch: Scene also owns dynamic tree/bench/doorstep records and the exact old worker loan. A single diagnostic candidate records pane/chunk/collider/staging/final-shape refusal invoices at the original shared boundary; unchanged predicates, Error::Limit and all guards/caps. No speculative cap/resource adjustment or claimed fix. Prior3515 failure/SIGTERM and3032 DormantContact remain open. R262 player retained, native parity unfinished, browser deferred.
