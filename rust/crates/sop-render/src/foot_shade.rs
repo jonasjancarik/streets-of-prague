@@ -8,7 +8,6 @@ use std::{
     sync::{Arc, Weak},
     time::Duration,
 };
-use wgpu::util::DeviceExt;
 pub const MAX_TILES: usize = 49;
 pub const STRIDE: u64 = 16;
 pub fn shader() -> String {
@@ -45,10 +44,13 @@ struct Tile {
     ticket: Ticket,
     geometry: Weak<Prepared>,
     vertices: Option<wgpu::Buffer>,
-    indices: Option<wgpu::Buffer>,
-    count: u32,
+    indices: Vec<IndexPage>,
     bounds: Option<[[f32; 3]; 2]>,
     bytes: usize,
+}
+struct IndexPage {
+    buffer: wgpu::Buffer,
+    count: u32,
 }
 pub(crate) struct Ready {
     token: Arc<()>,
@@ -184,34 +186,20 @@ impl Ready {
             self.tiles.len() < MAX_TILES && !self.tiles.iter().any(|t| t.ticket == ticket),
             "contact shade bank full or repeat ticket"
         );
-        ensure!(
-            geometry.vertices().len() <= 131072
-                && geometry.indices().len() <= 131072
-                && geometry.indices().len().is_multiple_of(3),
-            "contact shade geometry cap/alignment"
-        );
-        let bytes = geometry
-            .vertices()
-            .len()
-            .checked_mul(STRIDE as usize)
-            .and_then(|b| b.checked_add(geometry.indices().len() * 4))
-            .context("contact shade byte overflow")?;
+        let plan = crate::projection_pages::Plan::new(geometry.vertices().len(), geometry.indices())
+            .map_err(anyhow::Error::msg)?;
         ensure!(
             geometry
                 .vertices()
                 .iter()
-                .all(|v| v.position.iter().all(|v| v.is_finite()) && (0. ..=1.).contains(&v.alpha))
-                && geometry
-                    .indices()
-                    .iter()
-                    .all(|&i| (i as usize) < geometry.vertices().len()),
+                .all(|v| v.position.iter().all(|v| v.is_finite()) && (0. ..=1.).contains(&v.alpha)),
             "contact shade invalid vertices/indices"
         );
         ensure!(
             geometry.bounds().is_some() == !geometry.indices().is_empty(),
             "contact shade bounds/empty mismatch"
         );
-        Ok(bytes)
+        Ok(plan.bytes)
     }
     pub(crate) fn draw<'a>(
         &'a self,
@@ -246,14 +234,13 @@ impl Ready {
                 continue;
             }
             pass.set_vertex_buffer(0, tile.vertices.as_ref().unwrap().slice(..));
-            pass.set_index_buffer(
-                tile.indices.as_ref().unwrap().slice(..),
-                wgpu::IndexFormat::Uint32,
-            );
-            pass.draw_indexed(0..tile.count, 0, 0..1);
-            stats.foot_shade_draws += 1;
-            stats.foot_shade_triangles += u64::from(tile.count) / 3;
-            stats.triangles += u64::from(tile.count) / 3;
+            for page in &tile.indices {
+                pass.set_index_buffer(page.buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..page.count, 0, 0..1);
+                stats.foot_shade_draws += 1;
+                stats.foot_shade_triangles += u64::from(page.count) / 3;
+                stats.triangles += u64::from(page.count) / 3;
+            }
         }
     }
 }
@@ -316,31 +303,33 @@ impl crate::Renderer {
         geometry: &Arc<Prepared>,
     ) -> Result<Upload> {
         let bytes = self.can_install_foot_shade(ticket, geometry)?;
-        let kit = self.foot_shade.as_mut().unwrap();
-        let make = |label, contents, usage| {
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some(label),
-                    contents,
-                    usage,
-                })
-        };
-        let (vertices, indices) = if bytes == 0 {
-            (None, None)
+        let plan = crate::projection_pages::Plan::new(geometry.vertices().len(), geometry.indices())
+            .map_err(anyhow::Error::msg)?;
+        let vertices = if bytes == 0 {
+            None
         } else {
-            (
-                Some(make(
-                    "contact shade16",
-                    bytemuck::cast_slice(geometry.vertices()),
-                    wgpu::BufferUsages::VERTEX,
-                )),
-                Some(make(
-                    "contact shade indices",
-                    bytemuck::cast_slice(geometry.indices()),
-                    wgpu::BufferUsages::INDEX,
-                )),
-            )
+            Some(crate::buffer_upload::create(
+                &self.device,
+                "contact shade16",
+                bytemuck::cast_slice(geometry.vertices()),
+                wgpu::BufferUsages::VERTEX,
+            )?)
         };
+        let mut indices = Vec::new();
+        indices.try_reserve_exact(plan.len())?;
+        for range in plan.ranges() {
+            indices.push(IndexPage {
+                buffer: crate::buffer_upload::create(
+                    &self.device,
+                    "contact shade index page",
+                    bytemuck::cast_slice(&geometry.indices()[range.clone()]),
+                    wgpu::BufferUsages::INDEX,
+                )?,
+                count: u32::try_from(range.len())?,
+            });
+        }
+        self.poll_device_loss()?;
+        let kit = self.foot_shade.as_mut().unwrap();
         let weak = Arc::downgrade(geometry);
         let at = kit
             .tiles
@@ -353,7 +342,6 @@ impl crate::Renderer {
                 geometry: weak.clone(),
                 vertices,
                 indices,
-                count: geometry.indices().len() as u32,
                 bounds: geometry.bounds(),
                 bytes,
             },
@@ -397,6 +385,7 @@ impl crate::Renderer {
         self.foot_shade.as_ref().map_or(0, |k| {
             std::mem::size_of::<Ready>()
                 + k.tiles.capacity() * std::mem::size_of::<Tile>()
+                + k.tiles.iter().map(|t| t.indices.capacity() * std::mem::size_of::<IndexPage>()).sum::<usize>()
                 + k.tiles.len()
                     * (std::mem::size_of::<Prepared>() + 2 * std::mem::size_of::<usize>())
         })

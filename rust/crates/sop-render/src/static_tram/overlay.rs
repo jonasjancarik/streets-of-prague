@@ -20,7 +20,15 @@ impl Upload {
 pub(crate) struct Overlay {
     pub ticket: Ticket,
     pub geometry: Weak<Geometry>,
-    pub part: GpuPart,
+    pub kind: Kind,
+    // Pages share one vertex allocation; ordered index buffers retain every fan.
+    pub parts: Vec<GpuPart>,
+}
+impl Overlay {
+    fn bytes(&self) -> usize {
+        self.parts.first().map_or(0, |p| p.vertices.size() as usize)
+            + self.parts.iter().map(|p| p.indices.size() as usize).sum::<usize>()
+    }
 }
 impl crate::Renderer {
     pub fn static_tram_page_ready(&self, ticket: Ticket) -> bool {
@@ -44,10 +52,8 @@ impl crate::Renderer {
             matches!(kind, Kind::Rail | Kind::Trambed),
             "tram projection kind"
         );
-        ensure!(
-            geometry.vertices().len() <= 131072 && geometry.indices().len() <= 131072,
-            "tram projected geometry bound"
-        );
+        let plan = crate::projection_pages::Plan::new(geometry.vertices().len(), geometry.indices())
+            .map_err(anyhow::Error::msg)?;
         ensure!(
             self.pages
                 .get(&ticket)
@@ -62,11 +68,11 @@ impl crate::Renderer {
                 .overlays
                 .iter()
                 .any(|o| o.ticket == ticket
-                    && o.part.kind == kind
+                    && o.kind == kind
                     && o.geometry.strong_count() > 0),
             "tram projection already installed"
         );
-        Ok(geometry.vertices().len() * 16 + geometry.indices().len() * 4)
+        Ok(plan.bytes)
     }
     pub fn install_static_tram_overlay(
         &mut self,
@@ -84,12 +90,30 @@ impl crate::Renderer {
             bytemuck::cast_slice(geometry.vertices()),
             wgpu::BufferUsages::VERTEX,
         )?;
-        let indices = crate::buffer_upload::create(
-            &self.device,
-            "tram actual projected indices",
-            bytemuck::cast_slice(geometry.indices()),
-            wgpu::BufferUsages::INDEX,
-        )?;
+        let plan = crate::projection_pages::Plan::new(geometry.vertices().len(), geometry.indices())
+            .map_err(anyhow::Error::msg)?;
+        let mut parts = Vec::new();
+        parts.try_reserve_exact(plan.len())?;
+        for range in plan.ranges() {
+            let indices = crate::buffer_upload::create(
+                &self.device,
+                "tram actual projected index page",
+                bytemuck::cast_slice(&geometry.indices()[range.clone()]),
+                wgpu::BufferUsages::INDEX,
+            )?;
+            parts.push(GpuPart {
+                hold: None,
+                top_only: false,
+                vertices: vertices.clone(),
+                indices,
+                index_format: wgpu::IndexFormat::Uint32,
+                count: u32::try_from(range.len())?,
+                charles_setts: 0,
+                bounds,
+                kind,
+                level: 0,
+            });
+        }
         self.poll_device_loss()?;
         let ready = self.static_tram.as_mut().unwrap();
         ready.overlays.retain(|p| p.geometry.strong_count() > 0);
@@ -101,18 +125,8 @@ impl crate::Renderer {
         ready.overlays.push(Overlay {
             ticket,
             geometry: weak.clone(),
-            part: GpuPart {
-                hold: None,
-                top_only: false,
-                vertices,
-                indices,
-                index_format: wgpu::IndexFormat::Uint32,
-                count: u32::try_from(geometry.indices().len())?,
-                charles_setts:0,
-                bounds,
-                kind,
-                level: 0,
-            },
+            kind,
+            parts,
         });
         Ok(Upload {
             owner: Arc::downgrade(&ready.owner),
@@ -137,7 +151,7 @@ impl crate::Renderer {
         };
         let Some(i) = ready.overlays.iter().position(|p| {
             p.ticket == upload.ticket
-                && p.part.kind == upload.kind
+                && p.kind == upload.kind
                 && p.geometry.ptr_eq(&upload.geometry)
         }) else {
             return false;
@@ -147,13 +161,14 @@ impl crate::Renderer {
     }
     pub fn static_tram_overlay_bytes(&self) -> usize {
         self.static_tram.as_ref().map_or(0, |p| {
-            p.overlays.iter().map(|p| p.part.bytes() as usize).sum()
+            p.overlays.iter().map(Overlay::bytes).sum()
         })
     }
     pub fn static_tram_cpu_bytes(&self) -> usize {
         self.static_tram.as_ref().map_or(0, |p| {
             std::mem::size_of::<Ready>()
                 + p.overlays.capacity() * std::mem::size_of::<Overlay>()
+                + p.overlays.iter().map(|o| o.parts.capacity() * std::mem::size_of::<GpuPart>()).sum::<usize>()
                 + p.pipeline.capacity() * std::mem::size_of::<wgpu::RenderPipeline>()
         })
     }

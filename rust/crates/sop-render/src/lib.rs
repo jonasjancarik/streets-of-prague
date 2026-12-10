@@ -134,6 +134,7 @@ pub mod native_masonry;
 pub mod native_metals;
 pub mod native_finish;
 pub mod foot_shade;
+mod projection_pages;
 pub mod car_shade;
 pub mod native_asphalt;
 pub mod pavement_assets;

@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## Native drive reaches rail upload; bounded draw pages under repair
+
+R264b optimized2bb87119 passes strict compilation (R26456.346s reused) and production192.904s. The actual full18 Estate route passes the previous tree and rail preparation blockers, reaching about196m/1933 completed ticks before the renderer rejects53_61's140331 indices as one buffer. Receipt1796867656006-46568 FAIL163.572s; owned process exits0 with no fatal error. Save/menu/fresh-process tail was not reached. Earlier storage-guard and observer sandbox attempts remain recorded as failures. The verified R262 player launcher remains unchanged.
+
+R265 keeps one shared vertex buffer and splits ordered triangle indices into physical pages of at most131070 indices. Both rail and facade contact-shade consumers use the same validated plan. All vertices/triangles/order, per-buffer limits, total GPU payment,49/98 owner caps, weak ownership, atomic publication and device-loss checks remain intact; page metadata is included in retained CPU accounting. The actual planning module's two focused guards PASS1.587s compile-and-test, including the failed140331-index size, full maximum representation, invalid index/alignment and empty cases. Native strict/optimized compilation and the affected real route remain required. Full native parity remains active; browser work is deferred.
+
 ## All affected native rail CPU recipes fit unchanged limits — 10 December
 
 R264 final CPU52_61/53_61/54_61 all PASS using actual R263b4/8 recipes, Source digests, complete static geometry and native owner order. Hard54_61 prepares2192Source faces/38931render triangles,8458926work/3633904B,74113stored corners; preparation plus exact compaction9905642work/880692B retained. Its expanded fingerprint1535472375797542313 and bounds match the complete pre-optimization mesh.53_61 total6067118work/1018172B;52_61 total5394432work/779748B. Every ordered expanded position/alpha/index/bounds survives compaction; missing52/53lineage still refuses. World library compile96.4107s, leaf compile9.3422s, three checks2.3764/1.2737/1.4129s. These are CPU passes; no R264 native candidate or new gameplay qualification yet.

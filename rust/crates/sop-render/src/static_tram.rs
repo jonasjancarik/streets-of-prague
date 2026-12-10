@@ -223,9 +223,11 @@ impl Ready {
             // Source trambed, street rails, then the actual declared deck layers.
             for kind in [Kind::Trambed, Kind::Rail] {
                 for o in self.overlays.iter().filter(|o| {
-                    o.ticket == *ticket && o.part.kind == kind && o.geometry.strong_count() > 0
+                    o.ticket == *ticket && o.kind == kind && o.geometry.strong_count() > 0
                 }) {
-                    self.draw_part(p, &o.part, &self.ground, view, stats);
+                    for part in &o.parts {
+                        self.draw_part(p, part, &self.ground, view, stats);
+                    }
                 }
             }
             for part in &page.trams {
