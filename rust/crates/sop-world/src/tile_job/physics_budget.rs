@@ -34,8 +34,10 @@ pub const GENERATED_MIN_BYTES:usize=INPUT_BYTES+crate::surveyed_stairs::SOURCE_P
     +64*1024*1024+crate::physics_source::TILE_CAPTURE_BYTES;
 const _:()=assert!(GENERATED_MIN_BYTES==176*1024*1024);
 /// Preflight decoding finishes before stairs, Collector growth and render
-/// publication. Only genuine plain, unrefined input can use the existing
+/// publication. Only genuine generated input can use the existing
 /// actual-phase early category; facade errors keep the historical guard.
+// Validated render spacing is applied later, after physical capture, under
+// the complete StageScope loan and unchanged subdivision/work ceilings.
 fn r1_preflight_bytes(budget:WorkerBudget,plain_input:bool)->Result<usize>{
     match budget {
         WorkerBudget::GeneratedWithin{bytes}=>{
@@ -271,7 +273,7 @@ impl TileBytes {
         ensure!(
             phase_sum([r1_preflight_bytes(self.worker_budget,
                 self.facades.as_ref().is_ok_and(Option::is_none)
-                    &&self.facade_index.is_none()&&self.ground_spacing.is_none())?,
+                    &&self.facade_index.is_none())?,
                 self.facade_staging_bytes])? <= self.worker_budget.bytes(),
             "R1 live facade staging exceeds capture phase budget"
         );

@@ -228,22 +228,33 @@ fn actual_native_51_61_surviving_worker_preserves_complete_packet(){
 #[cfg(not(target_arch="wasm32"))]
 #[ignore="actual R25052_59 through public R1 wrapper: full versus hardest legal early-phase budget; CPU only"]
 fn actual_native_52_59_bounded_wrapper_preserves_complete_packet(){
+    bounded_wrapper_packet(TileId(52,59),None);
+}
+#[test]
+#[cfg(not(target_arch="wasm32"))]
+#[ignore="actual R271 Refuse chosen53_59: complete full versus bounded4/8 render packet; CPU only"]
+fn actual_native_53_59_refined_bounded_wrapper_preserves_complete_packet(){
+    bounded_wrapper_packet(TileId(53,59),Some(crate::ground_quality::Spacing{fine:4.,flat:8.}));
+}
+fn bounded_wrapper_packet(id:TileId,spacing:Option<crate::ground_quality::Spacing>){
     let files=Disk(PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").expect("actual Prague input path")));
     let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
     let catalogue=Arc::new(crate::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
-    let id=TileId(52,59);
+
     let input=||{
         let mut input=bytes(&files,&index,id).with_source_ground().with_roof_clutter(true)
             .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
             .with_ground_relief_request(crate::ground_relief::Request::Requested);
         if sources.traffic_sign_source().is_some(){ready(input.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false)).unwrap();}
-        ready(input.fetch_ground_relief(&files,&index));input
+        ready(input.fetch_ground_relief(&files,&index));
+        if let Some(spacing)=spacing{input=input.with_ground_spacing(spacing).unwrap();}input
     };
     let build=|budget|input().with_worker_budget(budget).build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap();
     let full=build(WorkerBudget::Generated);
     let actual=WorkerBudget::generated_within(GENERATED_MIN_BYTES).unwrap();
     let bounded=build(actual);
+    if id==TileId(53,59){assert_eq!(full.source_digest,[1,128,208,255,64,64,34,18,101,173,56,155,20,31,206,135,178,83,74,95,183,200,91,169,200,206,171,14,30,16,162,178]);assert!(full.world.passages.required_ground_neighbors().is_empty());}
     assert!(full.physics.as_ref().unwrap().as_ref().unwrap().same_geometry(bounded.physics.as_ref().unwrap().as_ref().unwrap()));
     assert_eq!(fingerprint(&full),fingerprint(&bounded),"complete indexed Source render and f64 physical layers");
     assert_eq!(full.cpu_budget_bytes,bounded.cpu_budget_bytes);
@@ -254,7 +265,7 @@ fn actual_native_52_59_bounded_wrapper_preserves_complete_packet(){
         assert_eq!(bytemuck::cast_slice::<_,u8>(&a.geometry.attributes),bytemuck::cast_slice::<_,u8>(&b.geometry.attributes));
     }
     for p in [&full,&bounded]{
-        assert!(p.world.source_ground&&p.world.render_spacing.is_none()&&p.world.render_roof_clutter&&p.shell_requested);
+        assert!(p.world.source_ground&&p.world.render_spacing==spacing&&p.world.render_roof_clutter&&p.shell_requested);
         assert_eq!(p.world.standing_request,crate::standing_trees::Request::Requested);
         assert_eq!(p.world.land_use_request,crate::land_use::Request::Requested);
         assert_eq!(p.world.mapped_fences_request,crate::mapped_fences::Request::Requested);
@@ -264,12 +275,13 @@ fn actual_native_52_59_bounded_wrapper_preserves_complete_packet(){
         assert!(p.static_tram.as_ref().unwrap().is_some()&&p.land_use.as_ref().unwrap().is_some()&&p.mapped_fences.as_ref().unwrap().is_some());
         assert!(p.world.paved.as_ref().is_none_or(|v|v.error.is_none()&&v.road_laying.is_none_or(|r|r.error.is_none())&&v.square_laying.is_none_or(|r|r.error.is_none())));
         assert!(p.world.pavement.is_none_or(|v|v.error.is_none()));
-        eprintln!("R250_52_59_WRAPPER profile={:?} retained={} chunks={} facades={} source={:02x?} roof={} paved={:?}",if std::ptr::eq(p,&full){WorkerBudget::Generated}else{actual},p.cpu_budget_bytes,p.chunks.len(),p.facade_chunks.len(),p.source_digest,serde_json::to_string(&p.shell.as_ref().unwrap().as_ref().unwrap().stats.roof_clutter).unwrap(),p.world.paved);
+        eprintln!("ACTUAL_WRAPPER tile={id:?} spacing={spacing:?} profile={:?} retained={} chunks={} facades={} source={:02x?} roof={} paved={:?}",if std::ptr::eq(p,&full){WorkerBudget::Generated}else{actual},p.cpu_budget_bytes,p.chunks.len(),p.facade_chunks.len(),p.source_digest,serde_json::to_string(&p.shell.as_ref().unwrap().as_ref().unwrap().stats.roof_clutter).unwrap(),p.world.paved);
     }
     // Optional facade failure is explicit, never authenticated absence.
     let mut failed=input().with_worker_budget(actual);failed.facades=Err("actual optional fetch failed".into());
     assert!(failed.build_r1(index.clone(),None,None,||false).err().unwrap().to_string().contains("capture phase budget"));
-    let refined=input().with_worker_budget(actual).with_ground_spacing(crate::ground_quality::Spacing::default()).unwrap();
+    let mut refined=input().with_worker_budget(actual).with_ground_spacing(crate::ground_quality::Spacing::default()).unwrap();
+    refined.facades=Err("actual optional refined fetch failed".into());
     assert!(refined.build_r1(index.clone(),None,None,||false).err().unwrap().to_string().contains("capture phase budget"));
     for bytes in [GENERATED_MIN_BYTES-1,WorkerBudget::Generated.bytes()+1]{
         assert!(input().with_worker_budget(WorkerBudget::GeneratedWithin{bytes}).build_r1(index.clone(),None,None,||false).err().unwrap().to_string().contains("bounded Generated worker allowance"));

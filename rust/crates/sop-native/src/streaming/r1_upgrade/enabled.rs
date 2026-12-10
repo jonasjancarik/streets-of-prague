@@ -292,10 +292,12 @@ impl Work {
 }
 impl Streaming {
     /// Only complete ordinary generated captures with no coupled donor work
-    /// can use the existing actual-phase recipe. This borrowed census neither
+    /// can use the existing actual-phase recipe, including validated render
+    /// spacing whose physical/render phases quote the actual complete loan.
+    /// This borrowed census neither
     /// allocates donor copies nor changes the current Source demand/order.
     fn required_within_eligible(&self,physics:&Physics,renderer:&Renderer,completed:Option<TileId>)->Result<bool>{
-        if self.facades.is_some()||self.ground_spacing.is_some()||self.source.inner.dynamic_country().is_some(){return Ok(false);}
+        if self.facades.is_some()||self.source.inner.dynamic_country().is_some(){return Ok(false);}
         let landmarks=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
         for demand in physics.demands(){
             if completed==Some(demand.tile){continue;}
