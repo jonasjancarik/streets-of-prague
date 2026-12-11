@@ -53,6 +53,50 @@ fn baseline() -> persistence::SaveData {
     persistence::decode(c["raw"].as_str().unwrap()).unwrap()
 }
 #[test]
+fn game_writes_retain_unreadable_bytes_outside_the_slot_catalog() {
+    let sandbox = Sandbox::new();
+    let valid = persistence::encode(&baseline()).unwrap();
+    let mut future: serde_json::Value = serde_json::from_str(&valid).unwrap();
+    future["v"] = 99.into();
+    let future = future.to_string();
+    let limit = valid.len().max(future.len());
+    let mut store = FileStorage::open_with_limit(&sandbox.path, limit).unwrap();
+    let oversized = vec![b'x'; limit + 1];
+    let records = [future.as_bytes(), b"{", b"\xff\xfe", b"", &oversized];
+    for (index, raw) in records.iter().enumerate() {
+        let key = if index % 2 == 0 {
+            "save:auto"
+        } else {
+            "save:hand:1"
+        };
+        store.set_item(key, &valid).unwrap();
+        let target = store.root().join(if key == "save:auto" {
+            "kv-736176653a6175746f.json"
+        } else {
+            "kv-736176653a68616e643a31.json"
+        });
+        fs::write(&target, raw).unwrap();
+        store.set_item(key, &valid).unwrap();
+        assert_eq!(fs::read_to_string(target).unwrap(), valid);
+    }
+    assert_eq!(store.length().unwrap(), 2);
+    let recovered: Vec<_> = fs::read_dir(store.root())
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("recovered-save-")
+        })
+        .map(|entry| fs::read(entry.path()).unwrap())
+        .collect();
+    assert_eq!(recovered.len(), records.len());
+    for raw in records {
+        assert!(recovered.iter().any(|bytes| bytes == raw));
+    }
+}
+#[test]
 fn insert_publishes_once_without_overwrite_or_partial_slot_and_cleans_staging() {
     let sandbox = Sandbox::new();
     let mut store = FileStorage::open(&sandbox.path).unwrap();

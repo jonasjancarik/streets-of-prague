@@ -38,6 +38,55 @@ impl FileStorage {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    /// Keep the original file before a game write or New Game would retire an
+    /// unsupported slot. The worker serializes mutations for this profile.
+    /// Linking preserves even non-UTF8 and oversize records without reading
+    /// past the storage budget. Recovery files are outside the kv namespace.
+    fn preserve_unreadable_save(&self, key: &str) -> io::Result<Option<Staged>> {
+        match self.get_item(key) {
+            Ok(None) => return Ok(None),
+            Ok(Some(raw)) if super::decode(&raw).is_ok() => return Ok(None),
+            Ok(Some(_)) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::InvalidData | io::ErrorKind::FileTooLarge
+                ) => {}
+            Err(e) => return Err(e),
+        }
+        let source = self.path(key);
+        for _ in 0..16 {
+            let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
+            let recovery = self
+                .root
+                .join(format!("recovered-save-{}-{id}.json", std::process::id()));
+            match fs::hard_link(&source, &recovery) {
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+                Ok(()) => {
+                    return Ok(Some(Staged {
+                        path: recovery,
+                        file: None,
+                        committed: false,
+                    }));
+                }
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "cannot preserve unreadable save",
+        ))
+    }
+    /// Explicit slot deletion remains separate from starting a new game.
+    pub fn clear_auto_for_new_game(&mut self) -> io::Result<()> {
+        let key = super::key("auto");
+        let recovery = self.preserve_unreadable_save(&key)?;
+        self.remove_item(&key)?;
+        if let Some(mut link) = recovery {
+            link.committed = true;
+        }
+        Ok(())
+    }
     /// Publish a complete new value without replacing any existing key. This
     /// intentionally refuses filesystems without hard-link support; a racy
     /// read-then-set or partially visible create-new write is not a fallback.
@@ -238,8 +287,16 @@ impl Storage for FileStorage {
         // Close before rename on Windows. Never remove the destination first:
         // rename either replaces it, or reports failure and leaves it intact.
         drop(staged.file.take());
+        let recovery = if key.starts_with("save:") {
+            self.preserve_unreadable_save(key)?
+        } else {
+            None
+        };
         fs::rename(&staged.path, &target)?;
         staged.committed = true;
+        if let Some(mut link) = recovery {
+            link.committed = true;
+        }
         Ok(())
     }
     fn remove_item(&mut self, key: &str) -> io::Result<()> {

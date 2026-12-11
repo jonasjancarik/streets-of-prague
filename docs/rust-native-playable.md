@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/d68fccbe/sop-native.exe`,
-`d68fccbe9dcaa443fc558cd88075b05030723e9a06223ed42f101cbd9e77b863`.
+`.codex-attachments/qualified-binaries/58b0637a/sop-native.exe`,
+`58b0637a3175b435795e82cb4afc416699fa83c75fea308e035d7d9c7955a330`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -28,28 +28,20 @@ funicular and stop-bank caches in the preserved `rust-funicular-passenger` and
 `.codex-attachments/native-playable-build.json`. The executable alone is not a
 standalone distributable.
 
-On 9 December 2026, the optimized full-content check passed ordinary Start,
-Return/Continue, fresh-process Continue, map-picked New and live New. It exercised
-0.624 m of walking, timed Hatch entry, 3.374 m of Physical driving, steering,
-braking, exit and a Source-compatible manual save. Reload checks verified exact
-intended position and logical progress; all three owned processes exited cleanly.
-Top-down, third-person and pedestrian-eye views were reviewed. A separate ordinary
-unmuted launch passed Enter, F5 and normal window close, with 2,050 observed real
-ticks, a manual slot and a Source-compatible exit autosave.
+On 12 December 2026, R299 passed a [462-step Windows check](evidence/rust-rapier-r2-smoke/1797031447462-17068/result.json).
+The estate reversed 1.43 m with steering and braking. The player saved, exited,
+re-entered the same vehicle, exited again, walked 0.58 m and saved on foot.
+Return and fresh-process restoration passed. Both processes exited normally.
+A separate ordinary FIFO run restored a Foot save at a different location from
+the launch link, rendered the street in third person and completed 707 physics
+steps. F5 and normal close produced Source-valid manual and automatic saves.
+The receipt is in `.codex-attachments/r299-playable-batch/normal-oldlink-1/result.json`.
 
-The earlier map-New coverage failure is fixed. A separate full-content parked
-estate drive, GPU recovery and manual Source save passed; its save also restores
-in a fresh native process with the intended position, clock, variant and progress.
+An earlier attempt to reverse after re-entry ended with net forward motion.
+The successful check drove before re-entry. Long routes, all vehicle families,
+audio, performance, platform coverage and release readiness remain open.
+Use a separate profile for damaged or newer-format saves. This binary predates
+the recovery change in the [current ledger](rust-port-status.md).
 
-Qualification covers short routes. Wider traversal, every vehicle interaction,
-complete presentation/audio/services, other platforms, performance and release
-gates remain open. A special scripted diagnostic reset still stalls during scene
-retirement/readiness; its failed receipt is preserved. Full native parity remains
-unfinished; browser work is deferred. No content, geometry, runtime guard or
-resource limit was cut.
-
-Evidence: [current ledger](rust-port-status.md),
-[focused gameplay receipt](evidence/rust-rapier-praha-smoke/1796854146746-29376/result.json),
-[estate restoration](evidence/rust-rapier-r2-smoke/1796853197758-38508/result.json)
-and `.codex-attachments/r262-playable-batch/normal-launch-1/result.json`.
-The previous optimized binary and launcher manifest remain preserved.
+R262 remains available with its original manifest in
+`.codex-attachments/native-playable-build-r262.json`.

@@ -1,6 +1,6 @@
 //! Source settings saves.newGame: one authenticated auto-key removal.
 //! The caller retains the current scene until this worker succeeds.
-use sop_app::persistence::{self, FileStorage, Storage};
+use sop_app::persistence::FileStorage;
 use std::{io, path::Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,12 +27,13 @@ impl Intent {
 }
 pub(super) fn clear_auto(root: &Path) -> io::Result<()> {
     // This interface cannot select a manual slot or preference key.
-    FileStorage::open(root)?.remove_item(&persistence::key("auto"))
+    FileStorage::open(root)?.clear_auto_for_new_game()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sop_app::persistence::Storage;
     #[test]
     fn return_requires_its_exact_auto_launch_and_current_scene() {
         let stamp=Stamp{serial:7,scene:3};
@@ -68,6 +69,12 @@ mod tests {
         }
         clear_auto(&root).unwrap();
         clear_auto(&root).unwrap();
+        let recovered: Vec<_> = std::fs::read_dir(&root).unwrap().flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with("recovered-save-"))
+            .collect();
+        assert_eq!(recovered.len(), 1);
+        assert_eq!(std::fs::read(recovered[0].path()).unwrap(), b"opaque auto");
+        std::fs::remove_file(recovered[0].path()).unwrap();
         assert_eq!(store.get_item("save:auto").unwrap(), None);
         for (key, value) in [
             ("save:hand:9", "opaque manual"),
