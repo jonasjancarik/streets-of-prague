@@ -1,4 +1,53 @@
 use super::*;
+
+#[test]
+fn actual_prague_steps_support_covers_every_source_probe_without_unused_corner_tiles(){
+    use std::{cell::{Cell,RefCell},path::PathBuf};
+    let data=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+    let tile:serde_json::Value=serde_json::from_slice(&std::fs::read(data.join("tiles/57_53.json")).unwrap()).unwrap();
+    let raw=tile["walk"].as_array().unwrap().iter().find(|e|e["id"]=="3617116552>8561505014>0").unwrap().clone();
+    let mut graph=WalkGraph::default();let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([raw])).unwrap()).unwrap();
+    let edge=graph.edges()[0].clone();assert_eq!(edge.raw().width,2.);assert_eq!(edge.side(),0.);
+    assert_eq!(super::paths::side_measure_reach(&edge),7.);
+    let expected=[[-2837.71,320.46],[-2737.59,429.71]];
+    let legacy=[[-2844.71,313.46],[-2730.59,436.71]];
+    struct Trace { bounds:Option<[[f64;2];2]>,calls:RefCell<Vec<(u8,[u64;4])>> }
+    impl Trace {
+        fn record(&self,kind:u8,x:f64,y:f64,r:f64,up:f64){
+            if let Some(b)=self.bounds{assert!(x-r>=b[0][0]&&x+r<=b[1][0]&&y-r>=b[0][1]&&y+r<=b[1][1],"every real query and radius must remain ready: {kind} {x} {y} {r}");}
+            self.calls.borrow_mut().push((kind,[x,y,r,up].map(f64::to_bits)));
+        }
+    }
+    impl Environment for Trace {
+        fn cell(&self,x:f64,y:f64)->Result<u8,Error>{self.record(0,x,y,0.,0.);Ok(0)}
+        fn fence(&self,x:f64,y:f64,r:f64,up:f64)->Result<bool,Error>{self.record(1,x,y,r,up);Ok(false)}
+        fn road(&self,x:f64,y:f64)->Result<Option<bool>,Error>{self.record(2,x,y,0.,0.);Ok(None)}
+        fn obstacles(&self,x:f64,y:f64,r:f64,_:&mut dyn FnMut(Obstruction))->Result<(),Error>{self.record(3,x,y,r,0.);Ok(())}
+    }
+    let run=|held:bool|{
+        let env=Trace{bounds:held.then_some(expected),calls:RefCell::new(Vec::new())};
+        let mut crowd=Crowd::new(&graph,Limits{people:2,..Default::default()}).unwrap();
+        let mut cursor=crowd.begin_population_add(&graph,Spot{edge:edge.clone(),station:edge.path().length()*0.4}).unwrap();
+        let draws=Cell::new(0);let mut random=||{draws.set(draws.get()+1);0.37};
+        if held{
+            assert_eq!(crowd.advance_spawn_at_cursor(&mut cursor,&env,Wardrobe::default(),&mut random,&mut |_|false).unwrap(),SpawnProgress::Support(expected));
+            let before=draws.get();assert!(env.calls.borrow().is_empty());
+            for _ in 0..3{assert_eq!(crowd.advance_spawn_at_cursor(&mut cursor,&env,Wardrobe::default(),&mut||panic!("held Source choice cannot draw again"),&mut |_|false).unwrap(),SpawnProgress::Support(expected));}
+            assert_eq!(draws.get(),before);
+        }
+        assert_eq!(crowd.advance_spawn_at_cursor(&mut cursor,&env,Wardrobe::default(),&mut random,&mut |bounds|{assert_eq!(bounds,expected);true}).unwrap(),SpawnProgress::Ready);
+        let p=crowd.pending().unwrap();
+        let result=([p.x,p.y,p.heading,p.station].map(f64::to_bits),p.serial,p.appearance,draws.get(),cursor.work());
+        (result,env.calls.into_inner())
+    };
+    let reference=run(false);let streamed=run(true);assert_eq!(streamed,reference,"all Source cell/fence/road/obstacle calls, results and RNG remain in exact order");
+    assert!(reference.1.len()>1000,"actual full side scan exercised");
+    let index:serde_json::Value=serde_json::from_slice(&std::fs::read(data.join("index.json")).unwrap()).unwrap();
+    let origin=[index["origin"][0].as_f64().unwrap(),index["origin"][1].as_f64().unwrap()];let size=index["tile"].as_f64().unwrap();
+    let count=|b:[[f64;2];2]|{let lo=[((b[0][0]+origin[0])/size).floor()as i32,((b[0][1]+origin[1])/size).floor()as i32];let hi=[((b[1][0]+origin[0])/size).floor()as i32,((b[1][1]+origin[1])/size).floor()as i32];(hi[0]-lo[0]+1)*(hi[1]-lo[1]+1)};
+    assert_eq!(count(legacy),4);assert_eq!(count(expected),2);assert!(46+count(expected)<=49);
+    eprintln!("ACTUAL_STEPS_SOURCE queries={} full_vs_held_exact=true support_tiles={} legacy_tiles={}",reference.1.len(),count(expected),count(legacy));
+}
 struct Clear;
 impl Environment for Clear {
     fn cell(&self,_:f64,_:f64)->Result<u8,Error>{Ok(0)}

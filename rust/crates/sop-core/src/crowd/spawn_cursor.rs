@@ -458,7 +458,11 @@ fn side_support(
     edge: &Arc<WalkEdge>,
     ready: &mut dyn FnMut([[f64; 2]; 2]) -> bool,
 ) -> Option<[[f64; 2]; 2]> {
-    let margin = 14f64.max(edge.raw().width / 2.) + 2.;
+    // Cover every real side probe and lane fallback, plus the SAME existing
+    // two-metre ground/query margin. The old blanket14m reach demanded tiles
+    // that a narrow Source path never queries, blocking its retained choice.
+    let margin = super::paths::side_measure_reach(edge)
+        .max(edge.raw().width / 2.).max(edge.side().abs()) + 2.;
     let mut bounds = [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]];
     for p in edge.path().pts() {
         for a in 0..2 {

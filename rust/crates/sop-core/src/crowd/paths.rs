@@ -1,4 +1,7 @@
 use super::*;
+/// Authored maximum lateral side-measurement probe, shared with readiness.
+/// Keep the Source arithmetic here; narrow paths do not scan fourteen metres.
+pub(super) fn side_measure_reach(edge:&WalkEdge)->f64{14f64.min(edge.raw().width/2.+6.)}
 impl Crowd {
     /// Call only when graph residency changes, never per frame. An owned retired
     /// edge remains on its actor; only the nearest index/cache retires here.
@@ -222,7 +225,7 @@ impl Crowd {
             inside: 0.,
             _allocation: allocation,
         };
-        let far = 14f64.min(e.raw().width / 2. + 6.);
+        let far = side_measure_reach(e);
         let mut solid = 0;
         for i in 0..n {
             let point = e.path().at(e.path().length() * i as f64 / (n - 1) as f64);
