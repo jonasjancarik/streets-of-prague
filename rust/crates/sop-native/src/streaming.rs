@@ -758,7 +758,8 @@ impl Streaming {
         match self.rider_support {Some(SupportRegion::SourceCrowd(b)) if self.constructor_required=>Some(b),_=>None}
     }
     fn constructor_source_pending(&self)->bool {
-        (self.signs_requested||self.source.inner.dynamic_country().is_some())&&self.constructor_source_bounds().is_some_and(|b|self.coverage.source_support(b)
+        worker_pool::required_cpu_donor_pending(&self.cache)
+            ||(self.signs_requested||self.source.inner.dynamic_country().is_some())&&self.constructor_source_bounds().is_some_and(|b|self.coverage.source_support(b)
             .is_ok_and(|mut tiles|tiles.any(|t|self.cache.resident(t).is_none_or(|r|r.payload.is_none()))))
     }
     fn constructor_worker_budget(&self)->sop_world::tile_job::physics_budget::WorkerBudget {
