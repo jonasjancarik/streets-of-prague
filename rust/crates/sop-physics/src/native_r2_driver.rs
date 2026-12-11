@@ -69,13 +69,31 @@ pub fn contact_radius(car: &Car) -> f64 {
     });
     r + (2.5 * speed + spin * r) / 60. + 0.05
 }
+// Cheap outer bound only: every admitted pair still uses the original exact
+// radius and height test below. L1 norms enclose the corresponding Euclidean
+// norms. The deliberately loose factor2 also keeps rounding at this broad
+// rejection boundary far outside the exact contact boundary. Non-finite bounds
+// cannot reject and fall through to the original handling.
+fn contact_radius_outer(car: &Car) -> f64 {
+    let d = car.dimensions();
+    let r = d.length.abs() + d.width.abs() + d.height.abs();
+    let (speed, spin) = car.external_motion.map_or_else(
+        || (car.vx.abs() + car.vy.abs(), car.w.abs()),
+        |v| (v.linear_velocity.into_iter().map(f64::abs).sum(), v.angular_velocity.into_iter().map(f64::abs).sum()),
+    );
+    2. * (r + (2.5 * speed + spin * r) / 60. + 0.05)
+}
 pub fn contact_reachable(a: &Car, ah: Option<f64>, b: &Car, bh: Option<f64>) -> bool {
+    let dx = a.x - b.x;
+    let dy = a.y - b.y;
+    let outer = contact_radius_outer(a) + contact_radius_outer(b);
+    if outer.is_finite() && (dx.abs() > outer || dy.abs() > outer) {
+        return false;
+    }
     let radius = contact_radius(a) + contact_radius(b);
     if !radius.is_finite() {
         return false;
     }
-    let dx = a.x - b.x;
-    let dy = a.y - b.y;
     if dx.abs() > radius || dy.abs() > radius {
         return false;
     }
@@ -190,6 +208,46 @@ impl AdmissionSupport {
 mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+    #[test]
+    fn distant_pair_bound_preserves_exact_swept_contacts_and_unknown_heights(){
+        // The pre-change predicate is the oracle, including its non-finite and
+        // unknown-height behavior. Use real Source chassis, not proxy shapes.
+        fn previous(a:&Car,ah:Option<f64>,b:&Car,bh:Option<f64>)->bool{
+            let radius=contact_radius(a)+contact_radius(b);
+            if !radius.is_finite(){return false;}
+            let dx=a.x-b.x;let dy=a.y-b.y;
+            if dx.abs()>radius||dy.abs()>radius{return false;}
+            let az=a.external_motion.map(|_|a.origin[2]).or(ah);
+            let bz=b.external_motion.map(|_|b.origin[2]).or(bh);
+            let dz=az.zip(bz).map_or(0.,|(a,b)|a-b);
+            dx*dx+dy*dy+dz*dz<=radius*radius
+        }
+        let mut a=Car::from_profile(vehicle::profile(FourWheelClass::Estate,None).unwrap(),-4113.663271060548,1523.2585983293332,0.).unwrap();
+        let mut peers=[Car::from_profile(vehicle::profile(FourWheelClass::Hatch,None).unwrap(),0.,0.,0.).unwrap(),Car::from_two_wheel(sop_core::two_wheel::Kind::Bike,0.,0.,0.).unwrap()];
+        let mut checked=0;let mut rejected=0;
+        for external in [false,true]{
+            a.vx=24.;a.vy=-7.;a.w=0.8;
+            if external{a.origin[2]=12.8;a.external_motion=Some(sop_core::driving::ExternalMotion{owner:1,sequence:40,linear_velocity:[24.,-7.,3.],angular_velocity:[0.2,-0.4,0.8],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.;4],up:1.,sleeping:false,wheel_count:4});}
+            for b in &mut peers{
+                let radius=contact_radius(&a)+contact_radius(b);
+                let outer=contact_radius_outer(&a)+contact_radius_outer(b);
+                assert!(outer>radius);
+                for gap in [0.,radius.next_down(),radius,radius.next_up(),outer+1.,700.]{
+                    for direction in [[1.,0.],[0.,1.],[0.6,0.8]]{
+                        b.x=a.x+gap*direction[0];b.y=a.y+gap*direction[1];
+                        for height in [None,Some(12.8),Some(100.)]{
+                            assert_eq!(contact_reachable(&a,Some(12.8),b,height),previous(&a,Some(12.8),b,height));
+                            assert_eq!(contact_reachable(b,height,&a,Some(12.8)),previous(b,height,&a,Some(12.8)));
+                            checked+=2;
+                        }
+                        rejected+=usize::from((a.x-b.x).abs()>outer||(a.y-b.y).abs()>outer);
+                    }
+                }
+            }
+        }
+        for speed in [f64::NAN,f64::INFINITY,f64::MAX]{a.external_motion=None;a.vx=speed;let b=&peers[0];assert_eq!(contact_reachable(&a,None,b,None),previous(&a,None,b,None));}
+        assert!(rejected>0);eprintln!("exact Source swept contact comparisons={checked}, distant pairs rejected before Euclidean norms={rejected}");
+    }
     #[test]
     fn captured_consumer17_requests_actual_source51_59_without_gpu_or_new_identity(){
         use sop_world::streaming::{Budget,Cache,Coverage,Demand,TileId};
