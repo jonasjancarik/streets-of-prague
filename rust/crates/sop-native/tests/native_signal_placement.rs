@@ -89,6 +89,8 @@ fn actual_source_surveyed_heads_use_offset_raw_geometry_not_ai_lane_and_forget_r
     let (_, mut g, b, index, source) = setup(None);
     let mut s = State::new(source.clone(), &index, &g).unwrap();
     s.sync_graph(&g, 1).unwrap();
+    assert!(!s.gathering_ready());
+    assert!(s.against([-165.8,60.],0.,22.,43200.).is_err());
     let mut out = Vec::new();
     let ground = Reference {
         ready: true,
@@ -100,6 +102,8 @@ fn actual_source_surveyed_heads_use_offset_raw_geometry_not_ai_lane_and_forget_r
         .unwrap();
     assert_eq!(status.drawn, 3);
     assert_eq!(status.pending_road, 0);
+    assert!(s.gathering_ready());
+    assert!(s.against([-165.8,60.],0.,22.,43200.).is_ok());
     // Literal actual Signals.add + THREE.Object3D source probe on the existing
     // first-junction fixture, height provider7. Not a real-world height claim.
     let expected = [
@@ -155,10 +159,13 @@ fn actual_source_surveyed_heads_use_offset_raw_geometry_not_ai_lane_and_forget_r
         .add_batch(serde_json::from_value(fixture()["roads"].clone()).unwrap())
         .unwrap();
     s.sync_graph(&g, 3).unwrap();
+    assert!(!s.gathering_ready(),"new graph heads invalidate policy queries before presentation refresh");
+    assert!(s.against([-165.8,60.],0.,22.,43200.).is_err());
     let mut again = Vec::new();
     s.update(&g, &index, &ground, view(), &mut |p| again.push(*p))
         .unwrap();
     assert_eq!(again.len(), 3);
+    assert!(s.gathering_ready());
     assert!(
         again
             .iter()
@@ -195,6 +202,8 @@ fn missing_road_height_tunnel_and_ped_phase_are_explicit_and_resume_without_rero
         })
         .unwrap();
     assert_eq!(a.pending_road, 1);
+    assert!(!s.gathering_ready());
+    assert!(s.against([-165.8,60.],0.,22.,43200.).is_err());
     assert!(a.pending_height > 0);
     ground.ready = true;
     assert_eq!(
@@ -211,6 +220,7 @@ fn missing_road_height_tunnel_and_ped_phase_are_explicit_and_resume_without_rero
         .update(&g, &index, &ground, view(), &mut |p| out.push(*p))
         .unwrap();
     assert_eq!(b.pending_road, 1);
+    assert!(!s.gathering_ready(),"visible pedestrian heads do not certify unresolved car-head roads");
     assert!(out.iter().any(|p| p.walk));
     assert!(
         !out.iter()
@@ -232,6 +242,7 @@ fn missing_road_height_tunnel_and_ped_phase_are_explicit_and_resume_without_rero
         .update(&g, &index, &ground, view(), &mut |p| out.push(*p))
         .unwrap();
     assert_eq!(c.pending_road, 0);
+    assert!(s.gathering_ready());
     assert!(
         out.iter()
             .any(|p| !p.walk && p.key.edge == g.get(id).unwrap().serial().0)

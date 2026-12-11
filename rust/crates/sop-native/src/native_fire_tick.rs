@@ -178,6 +178,9 @@ impl State {
                         self.stage = Stage::Motion(i);
                         continue;
                     }
+                    if !f.environment.signals_ready(){
+                        return self.wait("fire_actual_signal_gathering");
+                    }
                     let own = self.own_targets()?;
                     let outside = self
                         .crew

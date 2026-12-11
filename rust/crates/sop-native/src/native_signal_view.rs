@@ -4,6 +4,17 @@ use anyhow::{Result, ensure};
 use sop_render::signal_heads::{Frame, Instance, MAX_HEADS};
 
 impl App {
+    /// Navigation can publish within a retained fixed frame, before the next
+    /// presentation refresh. Policy must see that same gathered Source bank.
+    pub(super) fn prepare_signal_queries(&mut self)->Result<()> {
+        if let (Some(placement),Some(stream))=(&mut self.signal_head_placement,&self.streaming){
+            placement.sync_graph(&stream.navigation.drive,stream.navigation.revision())?;
+        }
+        if self.signal_head_placement.as_ref().is_none_or(|p|!p.gathering_ready()){
+            self.update_signal_heads()?;
+        }
+        Ok(())
+    }
     pub(super) fn update_signal_heads(&mut self) -> Result<()> {
         let detail=self.render_detail();
         self.signal_head_instances.clear();

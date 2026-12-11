@@ -17,6 +17,7 @@ pub(crate) trait Environment {
     /// Complete actual map/Drive/Walk receipts, independent of fine draw LOD.
     /// This does not require full-tile Rapier shape construction.
     fn navigation_scope(&self, at: Point, radius: f64) -> Result<bool, NetworkError>;
+    fn signals_ready(&self) -> bool;
     fn red_against(&self, point: Point, heading: f64, far: f64) -> Result<bool, NetworkError>;
 }
 pub(super) struct Feet<'a, E> {

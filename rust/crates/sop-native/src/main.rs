@@ -3894,6 +3894,7 @@ impl App {
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
         let _cpu_phase = native_cpu_phase("city_traffic");
+        if !initial_only&&dt>0.{self.prepare_signal_queries()?;}
         let player_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PlayerAir);
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2{self.physics.plan_police_sources(u64::from(self.scene_epoch),self.police.owner.iter().filter(|p|p.full_source()).flat_map(|p|p.birth_regions()))?;}

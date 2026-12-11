@@ -12,6 +12,7 @@ pub(crate) trait Environment {
     fn pictures_ready(&self, assets: &Assets, people: usize) -> Result<bool, NetworkError>;
     fn scope(&self, from: Point, to: Point, pad: f64) -> Result<bool, NetworkError>;
     fn navigation_scope(&self, at: Point, radius: f64) -> Result<bool, NetworkError>;
+    fn signals_ready(&self) -> bool;
     fn red_against(&self, p: Point, h: f64, far: f64) -> Result<bool, NetworkError>;
 }
 pub(super) fn sample(random: &mut impl FnMut() -> f64) -> Result<f64, NetworkError> {

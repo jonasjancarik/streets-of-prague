@@ -324,6 +324,9 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
         }
         Ok(ready)
     }
+    fn signals_ready(&self)->bool{
+        self.signals.is_some_and(native_signal_placement::State::gathering_ready)
+    }
     fn red_against(&self, p: [f64; 2], h: f64, far: f64) -> Result<bool, NetworkError> {
         self.signals
             .ok_or(NetworkError::Invalid("fire actual signals preparing"))?

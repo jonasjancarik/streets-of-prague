@@ -489,6 +489,9 @@ impl State {
                     let r = &self.rigs[i];
                     let wrecked = r.policy.wrecked || r.vehicle.car.damage > ambulance::WRECK_DAMAGE
                         || r.vehicle.car.rollover().is_some() || r.vehicle.car.overturned();
+                    if !wrecked&&!f.environment.signals_ready(){
+                        return self.wait("medical_actual_signal_gathering");
+                    }
                     let may_leave = match r.policy.phase {
                         Phase::Go => !r.patient.hurt,
                         Phase::Work => !r.policy.crew_aboard

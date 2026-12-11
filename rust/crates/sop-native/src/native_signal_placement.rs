@@ -312,9 +312,12 @@ impl State {
             + self.outputs.capacity()*size_of::<Placed>()
     }
     /// Source Signals.against over the SAME retained gathered car heads.
+    pub(crate) fn gathering_ready(&self)->bool{
+        self.at.is_some()&&!self.dirty&&self.status.pending_road==0
+    }
     pub fn against(&self,point:[f64;2],heading:f64,far:f64,time:f64)->Result<bool>{
         ensure!(point.into_iter().chain([heading,far,time]).all(f64::is_finite)&&far>=0.,"signal against input");
-        ensure!(self.at.is_some()&&!self.dirty&&self.status.pending_road==0,"signal head gathering unavailable");
+        ensure!(self.gathering_ready(),"signal head gathering unavailable");
         let(fx,fy)=(heading.cos(),heading.sin());
         for n in &self.near {let q=self.heads[n.head];if q.key.walk{continue;}
             let(dx,dy)=(q.point[0]-point[0],q.point[1]-point[1]);let ahead=dx*fx+dy*fy;
