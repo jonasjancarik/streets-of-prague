@@ -95,6 +95,7 @@ pub(super) fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: boo
 pub use crate::native_physics::people_primitives::PeoplePrimitives;
 impl App {
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
+        let _cpu_phase = crate::native_cpu_phase("r2_prepare");
         if !self.retire_parking_tiles()?||!self.poll_live_parking()?{self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));return Ok(false);}
         if !self.prepare_parked_r2()?{return Ok(false);}
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
@@ -710,6 +711,7 @@ pub fn tick(
     epoch: u64,
     mut evict:impl FnMut(bool)->bool,
 ) -> Result<bool> {
+    let _cpu_phase = crate::native_cpu_phase("r2_game");
     let player_city=player.city_id();
     let original_present=player.original_present();
     let original_in_game = player_city.is_none();
@@ -772,6 +774,7 @@ pub fn tick(
 
 impl App {
     pub(super) fn prepare_parked_r2(&mut self)->Result<bool>{
+        let _cpu_phase = crate::native_cpu_phase("parked_r2_prepare");
         let external_walker=self.play_options().external_walker_motion;
         if self.parking.live.is_none(){return Ok(true);}
         let (Some(stream),Some(mvp),Some((motion,bridge)),Some(traffic))=(&self.streaming,&self.mvp,&mut self.city_motion,&mut self.city_traffic)else{anyhow::bail!("parking actual live scene owners absent");};

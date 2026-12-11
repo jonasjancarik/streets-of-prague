@@ -558,7 +558,7 @@ impl State {
         let mut out=Vec::new();out.try_reserve_exact(MAX_HOMES).map_err(|_|Error::Allocation)?;
         out.push(Demand{tile:home.tile,priority:0,required:true,cpu_required:true,gpu_requested:false});
         if self.receipt(cache,home).is_none(){for &tile in &row.needed{
-            if !out.iter().any(|d|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{tile,priority:0,required:true,cpu_required:true,gpu_requested:false});}
+            if !out.iter().any(|d|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false});}
         }}Ok(out)
     }
     pub fn neighbor_demands(&self, cache: &Cache<PreparedTile>) -> Vec<Demand> {

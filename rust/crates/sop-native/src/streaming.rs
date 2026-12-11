@@ -72,6 +72,9 @@ const CPU_ADMISSION_BYTES:usize=crate::native_foot_shade::PROOF_BYTES+std::mem::
     +51*(std::mem::size_of::<Vec<usize>>()+std::mem::size_of::<Option<usize>>()+std::mem::size_of::<Option<std::sync::Weak<World>>>());
 pub struct StreamView {
     pub eye: [f64; 2],
+    /// Actual accepted overhead camera's Source load radius. None preserves
+    /// the conservative stopped/transition/street image ownership contract.
+    pub overhead_load: Option<f64>,
     pub photo_target: Option<[f64; 2]>,
     pub load_target: Option<[f64; 2]>,
     /// Optional real mission support interest, separate from actor identities
@@ -918,6 +921,7 @@ impl Streaming {
         if !density_ready{self.last_demand=None;}
         let StreamView {
             eye,
+            overhead_load,
             photo_target,
             load_target,
             activity_target,
@@ -938,7 +942,8 @@ impl Streaming {
         self.restore_r1_worker();
         // Establish the mandatory claim before an optional R1 candidate can
         // reserve GPU bytes; refresh again after the actual demand publication.
-        self.sync_required_gpu(renderer,physics.as_deref())?;
+        let overhead=overhead_load.map(|radius|(eye,radius));
+        self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         let before_upgrade=self.joined;
         if let Some(p)=physics.as_deref_mut() {
             #[cfg(feature="rapier-physics")]
@@ -981,6 +986,7 @@ impl Streaming {
                 game,
                 StreamView {
                     eye,
+                    overhead_load,
                     photo_target,
                     load_target,
                     activity_target,
@@ -1090,10 +1096,10 @@ impl Streaming {
             let mut wanted: std::collections::BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
             #[cfg(feature="rapier-physics")]
             for neighbor in self.wires.pole_neighbor_demands(&self.cache,self.wire_poles.source_wait())?{
-                if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){old.required=true;old.priority=old.priority.min(neighbor.priority);}else{demand.push(neighbor);}
+                if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){merge_demand_role(old,neighbor);}else{demand.push(neighbor);}
             }
             if let Some(home)=self.parking_wire_priority(){for neighbor in self.wires.parking_demands(&self.cache,home)?{
-                if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){old.required=true;old.cpu_required=true;old.priority=old.priority.min(neighbor.priority);}else{demand.push(neighbor);}
+                if let Some(old)=demand.iter_mut().find(|d|d.tile==neighbor.tile){merge_demand_role(old,neighbor);}else{demand.push(neighbor);}
                 wanted.insert(neighbor.tile);
             }}
             // The complete private constructor cohort needs CPU identities,
@@ -1119,7 +1125,7 @@ impl Streaming {
             let _view_demand_cpu=self.add_view_distance_demands(&mut demand)?;
             // A refused complete view plan cannot evict the accepted cone.
             // Drop its grown Vec BEFORE releasing its same-cache CPU loan.
-            let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,&mut demand){Ok(union)=>Some(union),Err(_)=>{self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
+            let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,&mut demand,overhead){Ok(union)=>Some(union),Err(_)=>{self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
             let retired=if let Some((union,_ground,_credit))=&render_union{self.cache.reconcile_render_union(demand,union.slice())?}else{drop(demand);Vec::new()};
             for ticket in retired {
                 if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}
@@ -1315,7 +1321,7 @@ impl Streaming {
             let point=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
             if let Err(error)=self.country_places.start(self.index.clone(),self.source.clone(),self.navigation.drive.budget(),crate::native_country_places::Query{epoch:self.source_epoch,at:point},runtime,proxy){tracing::debug!(%error,"country place names await shared Graph credit");}
         }
-        self.sync_required_gpu(renderer,physics.as_deref())?;
+        self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         let mut ready: Vec<_> = self
             .cache
             .residents()
@@ -1413,7 +1419,7 @@ impl Streaming {
             }
         }
         self.retire_render_fallbacks(renderer)?;
-        self.sync_required_gpu(renderer,physics.as_deref())?;
+        self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         // The exact mandatory actor claim is retried at the start of this
         // update. Optional fine banks must not race it while still refused;
         // all current geometry/CPU/physics owners stay retained and drawable.
@@ -1748,6 +1754,11 @@ fn required_footprint(
     }
     Ok(())
 }
+fn merge_demand_role(old:&mut sop_world::streaming::Demand,needed:sop_world::streaming::Demand){
+    debug_assert_eq!(old.tile,needed.tile);
+    old.required|=needed.required;old.cpu_required|=needed.cpu_required;
+    old.gpu_requested|=needed.gpu_requested;old.priority=old.priority.min(needed.priority);
+}
 #[cfg(test)]
 fn actor_demands(
     coverage: &Coverage,
@@ -1770,6 +1781,7 @@ fn actor_demands_with_current_support(
 ) -> Result<Vec<sop_world::streaming::Demand>> {
     let StreamView {
         eye,
+        overhead_load: _,
         photo_target,
         load_target,
         activity_target,
@@ -2314,6 +2326,7 @@ mod tests {
     fn view() -> StreamView {
         StreamView {
             eye: [50., 50.],
+            overhead_load: None,
             photo_target: None,
             load_target: None,
             activity_target: None,
@@ -2386,9 +2399,9 @@ mod tests {
         assert_eq!(interest.eye,[camera.eye[0],-camera.eye[2]]);
         let eye=coverage.at(interest.eye).unwrap();let target=coverage.at(interest.terrain).unwrap();
         assert_ne!(eye,target);
-        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:None,load_target:None,activity_target:None,support_target:None},[],local()).unwrap();
+        let base=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:None,load_target:None,activity_target:None,support_target:None},[],local()).unwrap();
         assert!(!base.iter().any(|d|d.tile==target));
-        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,photo_target:Some(interest.terrain),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
+        let actual=actor_demands(&coverage,&game,StreamView{eye:interest.eye,overhead_load:None,photo_target:Some(interest.terrain),load_target:None,activity_target:Some([850.,50.]),support_target:None},[],local()).unwrap();
         assert!(actual.iter().any(|d|d.tile==eye&&!d.required));
         assert!(actual.iter().any(|d|d.tile==target&&!d.required&&d.priority==PHOTO_TARGET_PRIORITY));
         assert!(actual.iter().any(|d|d.tile==TileId(3,0)&&d.priority==1750),"mission interest must remain separate");

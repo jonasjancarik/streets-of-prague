@@ -12,6 +12,68 @@ pub(super) struct Tiles {
     pub rows: [TileId; 49],
     pub len: usize,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wire_height_donor_join_cannot_invent_a_required_image(){
+        let tile=TileId(52,58);
+        let donor=Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false};
+        for (required,gpu_requested) in [(false,false),(false,true),(true,true)] {
+            let mut old=Demand{tile,priority:12000,required,cpu_required:false,gpu_requested};
+            merge_demand_role(&mut old,donor);
+            assert!(old.cpu_required);assert_eq!(old.required,required);assert_eq!(old.gpu_requested,gpu_requested);assert_eq!(old.priority,0);
+        }
+        let mut home=donor;merge_demand_role(&mut home,Demand{required:true,..donor});
+        assert!(home.required&&home.cpu_required,"actual parking home retains its initial-image prerequisite");
+    }
+    #[test]
+    fn actual_overhead_keep_releases_image_intent_without_cutting_independent_owners()->Result<()> {
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let index=sop_world::MapIndex::decode(&std::fs::read(root.join("index.json"))?)?;
+        let coverage=sop_world::streaming::Coverage::new(&index);
+        let eye=[-4113.663271060548,1523.2575983293332];
+        let load=sop_app::overhead_zoom::State::default().offscreen_radius(55.,1.5)?+220.;
+        let overhead=Some((eye,load));
+        let mut images=Tiles::default();for i in 50..=54{for j in 56..=63{images.add(TileId(i,j))?;}}
+        let donors=[TileId(49,57),TileId(51,55),TileId(51,64),TileId(52,55),TileId(54,55),TileId(54,64),TileId(55,58),TileId(55,60),TileId(55,62)];
+        let mut old=images;for id in donors{old.add(id)?;}assert_eq!(old.len,49);
+        assert!(old.add(TileId(50,64)).is_err(),"captured forty-image/nine-donor union blocks the real chosen query");
+        let mut kept=Tiles::default();for &id in images.slice(){
+            assert!(keep_overhead_page(&coverage,None,id)?,"stopped/transition/street retains the old contract");
+            if keep_overhead_page(&coverage,overhead,id)?{kept.add(id)?;}
+        }
+        assert!(kept.len<images.len);assert!(!kept.contains(TileId(50,63)));
+        let mut visible=sop_world::streaming::NearbyTiles::new(49)?;
+        coverage.around(eye,load,&mut visible)?;
+        assert!(visible.entries().iter().all(|(_,id)|keep_overhead_page(&coverage,overhead,*id).unwrap()));
+        // These are independent owner contributions, AFTER the main image
+        // filter. A real far caster/probe/body cannot disappear with the image.
+        let mut complete=kept;for id in donors{complete.add(id)?;}
+        for id in [TileId(50,64),TileId(51,64),TileId(50,63)]{complete.add(id)?;}
+        assert!(complete.contains(TileId(50,63))&&complete.contains(TileId(50,64)));
+        let mut all_mandatory=old;assert!(all_mandatory.add(TileId(50,64)).is_err(),"a genuine full CPU/Scene union still refuses at49");
+        eprintln!("actual overhead image keep: old={} Source_keep={} complete_with_donors_query_independent={}",images.len,kept.len,complete.len);
+        Ok(())
+    }
+    #[test]
+    fn off_keep_render_retirement_keeps_cpu_and_charges_the_actual_gpu_handoff()->Result<()> {
+        use sop_world::streaming::{Budget,Cache,Demand};
+        let tile=TileId(50,63);let mut cache=Cache::<()>::new(Budget{tiles:49,jobs:2,cpu_bytes:128*1024,gpu_bytes:4096})?;
+        cache.reconcile([Demand{tile,priority:10000,required:false,cpu_required:true,gpu_requested:true}])?;
+        let ticket=cache.requests()[0];assert!(cache.finish(ticket,Ok(((),128))));assert!(cache.coarse_ready(ticket,64));
+        let cpu=cache.counts().cpu_bytes;let gpu=cache.counts().gpu_bytes+cache.counts().external_gpu_bytes;
+        assert!(cache.retire_render(ticket).is_err(),"current render demand needs an authenticated role transition first");
+        assert!(cache.defer_optional_render(ticket));let queued=cache.retire_render(ticket)?;
+        assert_eq!(queued.bytes(),64);assert_eq!(cache.resident(tile).unwrap().ticket,ticket);
+        assert!(cache.resident(tile).unwrap().payload.is_some());assert_eq!(cache.counts().cpu_bytes,cpu);
+        assert_eq!(cache.counts().gpu_bytes+cache.counts().external_gpu_bytes,gpu,"actual in-flight image credit stays charged");
+        drop(queued);assert_eq!(cache.counts().gpu_bytes+cache.counts().external_gpu_bytes,gpu-64);
+        assert_eq!(cache.counts().cpu_bytes,cpu);
+        Ok(())
+    }
+}
 impl Default for Tiles {
     fn default() -> Self {
         Self {
@@ -109,11 +171,15 @@ impl Drop for Retired {
     }
 }
 const RETIRE_CPU: usize = size_of::<Retired>() + 6 * size_of::<Box<dyn FnOnce() + Send>>();
+fn keep_overhead_page(coverage:&sop_world::streaming::Coverage,overhead:Option<([f64;2],f64)>,id:TileId)->Result<bool>{
+    match overhead {Some((eye,load))=>coverage.source_keeps_tile(id,eye,load),None=>Ok(true)}
+}
 impl Streaming {
     fn collect_render_union(
         &self,
         renderer: &Renderer,
         demand: Option<&[Demand]>,
+        overhead: Option<([f64;2],f64)>,
     ) -> Result<Tiles> {
         let mut out = Tiles::default();
         if let Some(demand) = demand {
@@ -124,6 +190,7 @@ impl Streaming {
         for r in self.cache.residents() {
             if demand.is_none() && r.required()
                 || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
+                    && keep_overhead_page(&self.coverage,overhead,r.ticket.tile)?
                 || self.upgrades.render_pin() == Some(r.ticket)
             {
                 out.add(r.ticket.tile)?;
@@ -178,8 +245,9 @@ impl Streaming {
         &mut self,
         renderer: &Renderer,
         demand: &mut Vec<Demand>,
+        overhead: Option<([f64;2],f64)>,
     ) -> Result<(Tiles, overlay_ground::Plan, Option<TemporaryCpu>)> {
-        let tiles = self.collect_render_union(renderer, Some(demand))?;
+        let tiles = self.collect_render_union(renderer, Some(demand),overhead)?;
         let ground=overlay_ground::Plan::prepare(&self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice())?;
         let mut complete = tiles;
         for &id in ground.cpu.slice(){complete.add(id)?;}
@@ -259,10 +327,10 @@ impl Streaming {
             physics.is_some_and(|p|p.capture_required(ticket.tile)),r.gpu_requested(),
             r.payload.as_ref().is_some_and(|p|matches!(&p.physics,Ok(None)))))
     }
-    pub(super) fn sync_required_gpu(&mut self, renderer: &mut Renderer,physics:Option<&crate::native_physics_main::State>) -> Result<()> {
+    pub(super) fn sync_required_gpu(&mut self, renderer: &mut Renderer,physics:Option<&crate::native_physics_main::State>,continuation:Option<(u64,u64)>,overhead:Option<([f64;2],f64)>) -> Result<()> {
         let scene_cpu_pending=physics.is_some_and(|p|p.needs_cpu_preparation(&self.cache));
         self.required_gpu.scene_cpu_pending=scene_cpu_pending;
-        let tiles = match self.collect_render_union(renderer, None) {
+        let tiles = match self.collect_render_union(renderer, None,overhead) {
             Ok(v) => v,
             Err(_) => {
                 self.required_gpu.wait = Some("complete independent render owner limit");
@@ -348,7 +416,16 @@ impl Streaming {
         };
         // The same whole-page retirement also funds genuine mandatory actor
         // overlap. A funded page claim must not strand that independent owner.
-        if (funded && !self.actor_gpu_waiting()) || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
+        #[cfg(feature="rapier-physics")]
+        let source_cpu_room=if let (Some((scope,p)),Some(SupportRegion::SourceCrowd(bounds)),Some(_))=(continuation.zip(physics),self.rider_support,overhead){
+            p.population_world_support_consumed(scope)?&&!self.source_crowd_region_ready(bounds)
+        }else{false};
+        #[cfg(not(feature="rapier-physics"))]
+        let source_cpu_room={let _=continuation;false};
+        // A post-ACK chosen Source query may need a residency slot, even when
+        // GPU quota is already funded. Retire only a real off-keep optional
+        // image; all CPU/Scene/constructor owners remain independently paid.
+        if (funded && !self.actor_gpu_waiting()&&!source_cpu_room) || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
             return Ok(());
         }
         // Only genuinely optional pages can yield. In particular required=false
@@ -397,7 +474,7 @@ impl Streaming {
         Ok(())
     }
     pub(crate) fn parking_semantic_keep(&self,renderer:&Renderer,circles:&[([f64;2],f64)]) -> Result<[Option<TileId>;49]> {
-        let protected=self.collect_render_union(renderer,None)?;
+        let protected=self.collect_render_union(renderer,None,None)?;
         let mut keep=[None;49];let mut len=0;
         for resident in self.cache.residents().filter(|r|r.payload.is_some()) {
             let id=resident.ticket.tile;

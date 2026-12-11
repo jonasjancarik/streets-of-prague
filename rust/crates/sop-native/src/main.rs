@@ -11202,6 +11202,7 @@ impl ApplicationHandler<Event> for App {
                     let ready=match self.retire_parking_tiles(){Ok(ready)=>ready,Err(error)=>{self.fail(event_loop,format!("Source parking semantic lifetime: {error:#}"));return;}};
                     if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(ready);}
                 }
+                let overhead_load=match self.source_overhead_load(){Ok(v)=>v,Err(e)=>{self.fail(event_loop,format!("Source overhead keep: {e:#}"));return;}};
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     let eye = photo_interest.map(|p|p.eye).or_else(||self
                         .camera
@@ -11243,6 +11244,7 @@ impl ApplicationHandler<Event> for App {
                         &mut self.game,
                         StreamView {
                             eye,
+                            overhead_load,
                             photo_target:photo_interest.map(|p|p.terrain),
                             support_target:self.player_air.demand().or(self.police.sight_target).or_else(||self.police.owner.as_ref().and_then(|p|p.response_demand())).or_else(||self.police.owner.as_ref().and_then(|p|p.air()).and_then(|a|a.demand())).or_else(||self.refuse.target()).or_else(||self.medical.source_target()).or_else(||self.fire.source_target()),
                             activity_target: self.missions.as_ref().and_then(|m|m.demand()),

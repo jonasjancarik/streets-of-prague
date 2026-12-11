@@ -26,6 +26,19 @@ impl State {
     }
 }
 impl App {
+    pub(super) fn source_overhead_load(&self)->Result<Option<f64>>{
+        if !self.options.rapier_r2||!self.options.source_atmosphere||self.game.view!=sop_core::play::View::Overhead
+            ||self.photo.active()||self.menu_loading||self.menu_candidate.is_some()||self.pending_restore.is_some()||self.cold_startup.is_some(){return Ok(None);}
+        let (Some(camera),Some(gpu),Some(stream))=(self.camera,&self.gpu,&self.streaming)else{return Ok(None);};
+        // This transaction qualifies the ordinary accepted overhead frame.
+        // Passenger/aircraft/blended cameras retain their existing images.
+        if camera.up!=[0.,0.,-1.]||(camera.eye[0]-camera.target[0]).abs()>1e-6
+            ||(camera.eye[2]-camera.target[2]-0.001).abs()>1e-6
+            ||(camera.eye[1]-camera.target[1]-self.overhead_zoom.height()).abs()>1e-6{return Ok(None);}
+        if self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),Some(stream.index()))?{return Ok(None);}
+        let aspect=f64::from(gpu.config.width.max(1))/f64::from(gpu.config.height.max(1));
+        Ok(Some(self.overhead_zoom.offscreen_radius(camera.fov,aspect)?+220.))
+    }
     pub(crate) fn street_view_descriptor(&self, distance: f64) -> Result<Option<StreetView>> {
         if !self.options.stream
             || !self.options.source_atmosphere

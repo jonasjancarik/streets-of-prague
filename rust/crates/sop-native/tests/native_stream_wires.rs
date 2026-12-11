@@ -182,7 +182,9 @@ fn real_optional_neighbor_fine_job_publishes_same_home_and_gpu_reset_keeps_cpu()
     let home=cache.resident(TileId(2,2)).unwrap().ticket;
     let parking=state.parking_demands(&cache,home).unwrap();
     assert_eq!(parking.iter().map(|d|d.tile).collect::<Vec<_>>(),[TileId(2,2),TileId(1,2)]);
-    assert!(parking.iter().all(|d|d.required&&d.cpu_required&&!d.gpu_requested));
+    assert!(parking.iter().all(|d|d.cpu_required&&!d.gpu_requested));
+    assert!(parking.iter().find(|d|d.tile==home.tile).unwrap().required,"real home retains its initial-image prerequisite");
+    assert!(parking.iter().filter(|d|d.tile!=home.tile).all(|d|!d.required),"actual neighboring height donors do not become images");
     assert!(state.parking_demands(&cache,sop_world::streaming::Ticket{generation:home.generation+1,..home}).unwrap().is_empty(),"a stale home cannot acquire donor priority");
     assert!(state.plan(&cache).unwrap().is_none());
     populate(
