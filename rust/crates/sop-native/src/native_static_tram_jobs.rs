@@ -364,8 +364,8 @@ impl State {
     ) -> Result<(), Error> {
         self.reconcile_receivers(cache,renderer,&[])
     }
-    /// Only explicitly admitted ground-only donor tickets are excluded. Other
-    /// ordinary CPU-only source homes preserve their existing lifecycle.
+    /// Explicit ground/query-only tickets keep their complete World/IR while
+    /// projection waits for an actual image demand. Retained images stay sources.
     pub fn reconcile_receivers(
         &mut self,cache:&mut Cache<PreparedTile>,mut renderer:Option<&mut Renderer>,receiver_only:&[Ticket],
     )->Result<(),Error>{

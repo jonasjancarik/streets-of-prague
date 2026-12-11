@@ -55,14 +55,15 @@ impl Plan {
         render: &[TileId],
     ) -> Result<Self> {
         let mut out = Self::default();
-        // Freeze genuine independent consumers BEFORE adding any receivers.
-        // Independent CPU-only requests remain sources; added donors do not.
-        // Include retained border images, not merely the immediate required set.
+        // Freeze actual draw consumers BEFORE adding any receivers. A World
+        // queried by Crowd/physics is not itself a rail image: promoting a
+        // ground-only donor for that query would recursively require floors
+        // for its unused image. Keep every requested/retained image source.
         for r in cache.residents() {
             let Some(p) = r.payload.as_ref() else {
                 continue;
             };
-            let wanted = demand.iter().any(|d| d.tile == r.ticket.tile)
+            let draw = demand.iter().any(|d| d.tile == r.ticket.tile && (d.required || d.gpu_requested))
                 || render.contains(&r.ticket.tile)
                 || r.gpu_bytes != 0;
             let source = p
@@ -81,8 +82,15 @@ impl Plan {
                             )
                     })
                 });
-            if wanted && source {
-                out.sources.add(r.ticket.tile)?;
+            if source {
+                if draw {
+                    out.sources.add(r.ticket.tile)?;
+                } else if demand.iter().any(|d|d.tile==r.ticket.tile) {
+                    // The complete immutable World/IR remains Cache-owned.
+                    // Only the optional projection coordinator stays dormant
+                    // until an actual image demand promotes this same ticket.
+                    out.donor_only.add(r.ticket.tile)?;
+                }
             }
         }
         out.expand(demand, render, |id, cpu| {
@@ -187,6 +195,70 @@ pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>() + 2 * std::mem:
 mod tests {
     use super::*;
     use sop_world::streaming::Budget;
+    #[test]
+    fn actual_crowd_query_keeps_rail_donor_ground_only_until_real_image_promotion() -> Result<()> {
+        use sop_world::{AssetSource,MapIndex,tile_job::TileBytes,tile_sources::TileSources};
+        use std::{future::Future,path::PathBuf,sync::Arc,task::{Context,Poll,Waker}};
+        struct Files(PathBuf);
+        impl AssetSource for Files {
+            async fn read(&self,key:&str)->Result<Vec<u8>>{Ok(std::fs::read(self.0.join(key))?)}
+            async fn read_optional(&self,key:&str)->Result<Option<Vec<u8>>>{match std::fs::read(self.0.join(key)){Ok(b)=>Ok(Some(b)),Err(e)if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())}}
+        }
+        fn ready<F:Future>(f:F)->F::Output{match std::pin::pin!(f).as_mut().poll(&mut Context::from_waker(Waker::noop())){Poll::Ready(v)=>v,Poll::Pending=>panic!("immediate real files")}}
+        let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources=Arc::new(ready(TileSources::fetch(&files))?);
+        let home=TileId(55,60);let chosen=TileId(55,61);
+        let packet=ready(TileBytes::fetch(&files,&index,home))?.with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .with_roof_clutter(false)
+            .build_with_sources_and_coverage_and_bins(index,Some(sources),&[],None,||false)?;
+        let source_digest=packet.source_digest;let world=Arc::downgrade(&packet.world);
+        let ir=packet.static_tram.as_ref().unwrap().as_ref().unwrap().identity();
+        let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:2*1024*1024*1024,gpu_bytes:1280*1024*1024})?;
+        cache.reconcile([demand(home)])?;let ticket=cache.requests()[0];let bytes=packet.cpu_budget_bytes;
+        assert!(cache.finish(ticket,Ok((packet,bytes))));
+        let mut rails=native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Rail).unwrap();
+        let bed=native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Trambed).unwrap();
+        let needed=rails.receiver_tiles(&cache,ticket).unwrap().into_owned();
+        // Exact R281 retained independent render union and its nine floor donors.
+        let mut render=Vec::new();for i in 50..=54{for j in 56..=63{if (i,j)!=(53,56){render.push(TileId(i,j));}}}
+        assert_eq!(render.len(),39);
+        let floors=[TileId(49,57),TileId(51,55),TileId(51,64),TileId(52,55),TileId(54,55),TileId(54,64),TileId(55,58),home,TileId(55,62)];
+        let mut rows:Vec<_>=render.iter().map(|&tile|Demand{tile,gpu_requested:true,..demand(tile)}).collect();
+        rows.extend(floors.map(demand));rows.push(demand(chosen));assert_eq!(rows.len(),49);
+        let mut legacy=Plan::default();legacy.sources.add(home)?;
+        assert!(legacy.expand(&rows,&render,|_,cpu|{for &id in &needed{cpu.add(id)?;}Ok(())}).is_err(),"actual query-only promotion exceeds unchanged49 slots");
+        let plan=Plan::prepare(&cache,&rails,&bed,&rows,&render)?;
+        assert!(!plan.sources.contains(home));assert!(plan.donor_only.contains(home));
+        assert!(!plan.cpu.contains(chosen),"Crowd choice owns its query tile independently");
+        let mut roles=State::default();assert!(roles.accept(&cache,&plan));
+        rails.reconcile_receivers(&mut cache,None,roles.tickets()).unwrap();
+        assert_eq!(rails.status()["source_tiles"],0);
+        assert_eq!(cache.resident(home).unwrap().ticket,ticket);
+        let p=cache.resident(home).unwrap().payload.as_ref().unwrap();
+        assert!(world.ptr_eq(&Arc::downgrade(&p.world)));assert_eq!(p.source_digest,source_digest);
+        assert_eq!(p.static_tram.as_ref().unwrap().as_ref().unwrap().identity(),ir);
+        assert_eq!(cache.counts().cpu_bytes,bytes,"no World or IR refund");
+        // A genuine requested image restores ALL exact receiver dependencies.
+        let mut image=demand(home);image.gpu_requested=true;
+        let image_plan=Plan::prepare(&cache,&rails,&bed,&[image],&[])?;
+        assert!(image_plan.sources.contains(home));assert!(!image_plan.donor_only.contains(home));
+        assert!(needed.iter().all(|id|image_plan.cpu.contains(*id)));
+        cache.reconcile([image])?;
+        roles.accept(&cache,&image_plan);assert!(roles.tickets().is_empty());
+        rails.reconcile_receivers(&mut cache,None,roles.tickets()).unwrap();
+        assert_eq!(rails.status()["source_tiles"],1);
+        // Even with no new image request, real retained GPU ownership prevents demotion.
+        assert!(cache.coarse_ready(ticket,1));
+        cache.reconcile([demand(home)])?;
+        let retained=Plan::prepare(&cache,&rails,&bed,&[demand(home)],&[])?;
+        assert!(retained.sources.contains(home));assert!(!retained.donor_only.contains(home));
+        assert!(needed.iter().all(|id|retained.cpu.contains(*id)));
+        eprintln!("ACTUAL_CROWD_RAIL_ROLE render=39 floors=9 chosen=1 legacy_refused=true exact_receivers={needed:?} World/IR_retained=true");
+        Ok(())
+    }
     fn demand(tile: TileId) -> Demand {
         Demand {
             tile,
