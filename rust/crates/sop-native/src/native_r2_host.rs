@@ -275,7 +275,23 @@ impl App {
                 if Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
                     if !ridden_plan.contains(v.id())&&!car_proxy_relevant(&v.car,v.support.height)?{continue;}
                     let held=traffic.actor_held(v.id());
-                    if let Some(reason)=crate::native_physics::actors::legacy_car_consumer_with_riders(&v.car,held,&world,self.cycle_consumers_requested()).map_err(|e|anyhow::anyhow!("R2 car consumer: {e:?}"))?{crate::native_ridden_host::consumer_support(v,reason,&mut admission_support)?;if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
+                    if let Some(reason) = crate::native_physics::actors::legacy_car_consumer_with_riders(
+                        &v.car, held, &world, self.cycle_consumers_requested(),
+                    ).map_err(|e| {
+                        // Keep the refused body before teardown. These pure checks do not
+                        // re-query Ground or advance the retained Source prefix.
+                        let car = &v.car;
+                        anyhow::anyhow!(
+                            "R2 car consumer: {e:?} id={:?} held={held} ridden={} body={:?} region={:?} speed={} car={car:?}",
+                            v.id(), ridden_plan.contains(v.id()),
+                            sop_core::driving::body_contact::validate(car),
+                            native_car::readiness_region(car, 0.05), car.speed(),
+                        )
+                    })? {
+                        crate::native_ridden_host::consumer_support(v,reason,&mut admission_support)?;
+                        if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}
+                        hold!(reason);
+                    }
                     if ridden_plan.contains(v.id()){continue;}
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
                         .or_else(||self.city_motion.as_ref().and_then(|(_,b)|b.traffic_cycle_poses().iter().find(|p|p.id==v.id())).map(|p|p.transform))
