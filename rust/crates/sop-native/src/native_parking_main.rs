@@ -300,8 +300,12 @@ impl App {
     /// Only unpublished work is cancelled here. Running work retains its real
     /// loan until cancellation/join, and accepted recipes/City owners stay put.
     pub(super) fn yield_parking_for_required_world(&mut self){
+        #[cfg(feature="rapier-physics")]
+        let held_fixed=self.r2_prefix.is_some_and(|p|p.epoch==self.scene_epoch)||self.city_continuation.is_some_and(|p|p.epoch==self.scene_epoch);
+        #[cfg(not(feature="rapier-physics"))]
+        let held_fixed=false;
         let (Some(stream),Some(cohort))=(&mut self.streaming,&mut self.parking.cold)else{return;};
-        if stream.parking_should_yield(){
+        if stream.parking_should_yield()||stream.parking_cpu_donor_should_yield(held_fixed,cohort.needed_cpu().is_some()){
             cohort.yield_required_world();
             stream.clear_parking_source_claims();
             self.parking.wait=Some("actual required World worker before parking");

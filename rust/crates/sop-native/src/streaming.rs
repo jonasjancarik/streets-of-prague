@@ -255,6 +255,7 @@ impl Streaming {
         self.landmark_assets=Some(Arc::new(TrackedAssets{inner:Assets::new(location)?,trace,kind:"landmark"}));Ok(())
     }
     pub(crate) fn parking_should_yield(&self)->bool{self.required_source_cpu_wait()||self.worker_pool.priority()}
+    pub(crate) fn parking_cpu_donor_should_yield(&self,held_fixed:bool,paused_parking:bool)->bool{worker_pool::yield_parking_for_cpu_donor(&self.cache,held_fixed,paused_parking)}
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn parking_credit(&mut self,bytes:usize)->Option<Arc<sop_world::streaming::TemporaryCpu>>{self.worker_pool.reserve_parking(&self.cache,bytes)}
@@ -757,9 +758,8 @@ impl Streaming {
     fn constructor_source_bounds(&self)->Option<[[f64;2];2]> {
         match self.rider_support {Some(SupportRegion::SourceCrowd(b)) if self.constructor_required=>Some(b),_=>None}
     }
-    fn constructor_source_pending(&self,bootstrap:bool)->bool {
-        worker_pool::required_cpu_donor_pending(&self.cache,bootstrap)
-            ||(self.signs_requested||self.source.inner.dynamic_country().is_some())&&self.constructor_source_bounds().is_some_and(|b|self.coverage.source_support(b)
+    fn constructor_source_pending(&self)->bool {
+        (self.signs_requested||self.source.inner.dynamic_country().is_some())&&self.constructor_source_bounds().is_some_and(|b|self.coverage.source_support(b)
             .is_ok_and(|mut tiles|tiles.any(|t|self.cache.resident(t).is_none_or(|r|r.payload.is_none()))))
     }
     fn constructor_worker_budget(&self)->sop_world::tile_job::physics_budget::WorkerBudget {
@@ -936,7 +936,7 @@ impl Streaming {
             || physics.as_deref().is_some_and(|p| p.pending_jobs() != 0);
         let bootstrap = !cpu_needed && (load_target.is_some()
             || physics.as_deref().is_some_and(|p| p.awaiting_configuration()));
-        let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending(bootstrap));
+        let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending());
         if self.worker_pool.set_phase(cpu_needed, bootstrap, busy)||constructor_changed {
             self.last_demand = None;
         }
@@ -969,7 +969,7 @@ impl Streaming {
         let cpu_needed=physics.as_deref().is_some_and(|p|p.needs_cpu_preparation(&self.cache));
         let busy=!self.physics_jobs.is_empty()||self.upgrades.worker_running()||physics.as_deref().is_some_and(|p|p.pending_jobs()!=0);
         let bootstrap=!cpu_needed&&(load_target.is_some()||physics.as_deref().is_some_and(|p|p.awaiting_configuration()));
-        let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending(bootstrap));
+        let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending());
         if self.worker_pool.set_phase(cpu_needed,bootstrap,busy)||constructor_changed{self.last_demand=None;}
         self.restore_r1_worker();
         if self

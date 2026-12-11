@@ -5,11 +5,11 @@ use sop_world::streaming::{Cache, Replacement, TemporaryCpu};
 use std::sync::{Arc, Weak};
 const PHYSICS_BYTES: usize = sop_world::tile_job::physics_budget::WORKER_BYTES;
 
-/// A retained actor/support demand remains mandatory after its transient
-/// query bounds clear. Rendered Worlds retain their existing physics/bootstrap
-/// policy; optional GPU detail never acquires this donor priority.
-pub(crate) fn required_cpu_donor_pending<T>(cache:&Cache<T>,bootstrap:bool)->bool{
-    !bootstrap&&cache.residents().any(|r|r.cpu_required()&&!r.gpu_requested()&&r.payload.is_none())
+/// Only a real retained fixed phase with paused unpublished parking work
+/// yields for an actual queued CPU-only prerequisite. This never changes the
+/// global constructor/bootstrap policy or selects a different worker recipe.
+pub(crate) fn yield_parking_for_cpu_donor<T>(cache:&Cache<T>,held_fixed:bool,paused_parking:bool)->bool{
+    held_fixed&&paused_parking&&cache.residents().any(|r|r.cpu_required()&&!r.gpu_requested()&&r.payload.is_none()&&r.readiness==sop_world::streaming::Readiness::Queued)
 }
 
 /// A required generated capture may reuse its actual remaining, still-paid
@@ -235,49 +235,37 @@ mod tests {
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
     #[test]
-    fn queued_cpu_only_world_precedes_paused_parking_without_refunding_live_owners(){
+    fn held_fixed_parking_yields_for_cpu_donor_without_refunding_live_owners(){
         use sop_world::tile_job::physics_budget::WorkerBudget;
-        let mut cache=Cache::<()>::new(Budget{tiles:2,jobs:1,cpu_bytes:2048*MIB,gpu_bytes:1}).unwrap();
-        let tile=TileId(49,57);
+        let mut cache=Cache::<()>::new(Budget{tiles:2,jobs:1,cpu_bytes:2048*MIB,gpu_bytes:1}).unwrap();let tile=TileId(49,57);
         cache.reconcile([Demand{tile,priority:0,required:false,cpu_required:false,gpu_requested:true}]).unwrap();
-        assert!(!required_cpu_donor_pending(&cache,false),"optional GPU detail is not a CPU prerequisite");
-        cache.reconcile([Demand{tile,priority:0,required:true,cpu_required:true,gpu_requested:true}]).unwrap();
-        assert!(!required_cpu_donor_pending(&cache,false),"rendered bootstrap keeps its original full-capture recipe selection");
-        cache.reconcile([Demand{tile,priority:0,required:false,cpu_required:false,gpu_requested:true}]).unwrap();
+        assert!(!yield_parking_for_cpu_donor(&cache,true,true));
         let scene=Arc::new(cache.reserve_temporary_cpu(221_249_536).unwrap());let live_scene=scene.clone();
-        let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);
+        let mut pool=SourceWorkerPool::default();pool.set_phase(false,false,false);
         let parking=pool.reserve_parking(&cache,67_271_204).unwrap();
-        let other=cache.reserve_temporary_cpu(1_570_712_729-cache.counts().cpu_bytes).unwrap();
-        let before=cache.counts().cpu_bytes;assert_eq!(cache.cpu_headroom(),576_770_919);
+        let other=cache.reserve_temporary_cpu(1_570_712_729-cache.counts().cpu_bytes).unwrap();let before=cache.counts().cpu_bytes;
+        assert_eq!(cache.cpu_headroom(),576_770_919);
         cache.reconcile([Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false}]).unwrap();
-        assert!(required_cpu_donor_pending(&cache,false),"actual retained CPU demand survives cleared query bounds");
-        assert!(!required_cpu_donor_pending(&cache,true),"unconfigured/rendered-load bootstrap keeps the existing worker recipe");
-        pool.set_constructor(required_cpu_donor_pending(&cache,false));assert!(pool.priority());
-        let recipe=WorkerBudget::SourceGround;
-        pool.restore_with_budget(&cache,false,recipe);assert_eq!(pool.idle_bytes(),0);assert_eq!(cache.counts().cpu_bytes,before);
-        assert!(pool.reserve_parking(&cache,1).is_none());assert!(pool.reserve_optional(&cache,1).is_none());
-        let escaped=parking.clone();drop(parking);
-        pool.restore_with_budget(&cache,false,recipe);assert_eq!(pool.idle_bytes(),0);assert_eq!(cache.counts().cpu_bytes,before,"cancel request cannot refund an escaped worker");
-        drop(escaped);pool.restore_with_budget(&cache,false,recipe);
-        let worker=pool.take().expect("actual parking owner retired before required donor worker");
-        assert_eq!(worker.bytes(),recipe.bytes());assert_eq!(live_scene.bytes(),221_249_536);assert_eq!(Arc::strong_count(&live_scene),2);
-        let ticket=cache.requests_admitted(0,|_,_|true)[0];assert!(cache.finish(ticket,Ok(((),16_728_261))));
-        assert!(!required_cpu_donor_pending(&cache,false));assert_eq!(worker.bytes(),recipe.bytes(),"full worker stays paid through actual retained publication");
-        drop(worker);pool.set_constructor(required_cpu_donor_pending(&cache,false));pool.restore_with_budget(&cache,false,recipe);assert_eq!(pool.idle_bytes(),0);
-        assert_eq!(live_scene.bytes(),221_249_536);cache.reconcile([]).unwrap();drop(other);drop(scene);drop(live_scene);assert_eq!(cache.counts().cpu_bytes,0);
+        assert!(yield_parking_for_cpu_donor(&cache,true,true));assert!(!yield_parking_for_cpu_donor(&cache,false,true));assert!(!yield_parking_for_cpu_donor(&cache,true,false));
+        assert!(!pool.priority(),"yield does not relabel the global worker recipe");
+        assert!(pool.reserve_optional(&cache,1).is_none());assert!(pool.reserve_parking(&cache,1).is_none());
+        let escaped=parking.clone();drop(parking);assert_eq!(cache.counts().cpu_bytes,before);assert_eq!(pool.optional_jobs(),1);
+        drop(escaped);assert_eq!(pool.optional_jobs(),0);
+        let mut idle=None;let(worker,recipe)=reserve_available_worker(&cache,WorkerBudget::Generated,&mut idle).expect("original dispatcher funds a real full worker after parking retires");
+        assert_eq!(recipe,WorkerBudget::Generated);assert_eq!(worker.bytes(),385_875_968);assert_eq!(live_scene.bytes(),221_249_536);assert_eq!(Arc::strong_count(&live_scene),2);
+        let ticket=cache.requests_admitted(0,|_,_|true)[0];assert!(!yield_parking_for_cpu_donor(&cache,true,true),"already running World needs no parking yield");
+        assert!(cache.finish(ticket,Ok(((),16_728_261))));assert_eq!(worker.bytes(),385_875_968,"full worker stays paid through complete retained publication");
+        assert!(!yield_parking_for_cpu_donor(&cache,true,true));drop(worker);assert_eq!(live_scene.bytes(),221_249_536);
+        cache.reconcile([]).unwrap();drop(other);drop(scene);drop(live_scene);assert_eq!(cache.counts().cpu_bytes,0);
     }
     #[test]
-    fn cpu_donor_interest_does_not_replace_rendered_bootstrap_capture_policy(){
-        let mut cache=cache();
-        cache.reconcile([
+    fn cpu_donor_interest_does_not_change_bootstrap_without_a_retained_parking_wait(){
+        let mut cache=cache();cache.reconcile([
             Demand{tile:TileId(53,57),priority:0,required:true,cpu_required:true,gpu_requested:true},
             Demand{tile:TileId(49,57),priority:1,required:false,cpu_required:true,gpu_requested:false},
         ]).unwrap();
-        assert!(!required_cpu_donor_pending(&cache,true));
-        assert!(required_cpu_donor_pending(&cache,false));
-        let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);
-        pool.set_constructor(required_cpu_donor_pending(&cache,true));
-        assert!(!pool.priority());assert!(!pool.constructor_only());assert_eq!(pool.idle_bytes(),0);
+        assert!(!yield_parking_for_cpu_donor(&cache,false,false));assert!(!yield_parking_for_cpu_donor(&cache,false,true));assert!(!yield_parking_for_cpu_donor(&cache,true,false));assert!(yield_parking_for_cpu_donor(&cache,true,true));
+        let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);assert!(!pool.priority());assert!(!pool.constructor_only());assert_eq!(pool.idle_bytes(),0);
     }
     #[test]
     fn captured_first_tick_reuses_exact_post_publication_worker_without_refunding_scene(){
