@@ -814,16 +814,16 @@ impl App {
         };
         let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State|->Result<bool>{
             let height=support.height;
-            if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_reachable(c,s.height,car,height))
-                ||traffic.agents().iter().any(|a|crate::native_physics::driver::contact_reachable(&a.vehicle().car,a.vehicle().support.height,car,height))
+            if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_query_reachable(c,s.height,car,height))
+                ||traffic.agents().iter().any(|a|crate::native_physics::driver::contact_query_reachable(&a.vehicle().car,a.vehicle().support.height,car,height))
                 ||motion.loose().iter().filter(|v|v.vehicle().id()!=id).filter(|v|{
                     // A connected set of sleeping tile cars has no mover. The
                     // first actual query/awake participant seeds its full closure.
                     let v=v.vehicle();!v.source_parked_origin()||v.car.external_motion.is_none_or(|m|!m.sleeping||m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])
-                }).any(|v|crate::native_physics::driver::contact_reachable(&v.vehicle().car,v.vehicle().support.height,car,height))
-                ||self.police.owner.iter().flat_map(|p|p.cars()).any(|c|crate::native_physics::driver::contact_reachable(&c.vehicle.car,c.vehicle.support.height,car,height))
-                ||self.medical.owner.iter().flat_map(|m|m.rigs()).any(|r|crate::native_physics::driver::contact_reachable(&r.vehicle.car,r.vehicle.support.height,car,height))
-                ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(true);}
+                }).any(|v|crate::native_physics::driver::contact_query_reachable(&v.vehicle().car,v.vehicle().support.height,car,height))
+                ||self.police.owner.iter().flat_map(|p|p.cars()).any(|c|crate::native_physics::driver::contact_query_reachable(&c.vehicle.car,c.vehicle.support.height,car,height))
+                ||self.medical.owner.iter().flat_map(|m|m.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height))
+                ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(true);}
             // Same actual interaction catchment used by finite nearby ownership;
             // no nearest-N filter, and no removal while a door/approach is active.
             if !self.game.driving&&!external_walker&&(car.x-me[0]).hypot(car.y-me[1])<=16.+car.dimensions().length{return Ok(true);}

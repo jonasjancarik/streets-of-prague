@@ -84,6 +84,18 @@ fn contact_radius_outer(car: &Car) -> f64 {
     2. * (r + (2.5 * speed + spin * r) / 60. + 0.05)
 }
 pub fn contact_reachable(a: &Car, ah: Option<f64>, b: &Car, bh: Option<f64>) -> bool {
+    contact_reachable_with_queries(a, ah, b, bh, false)
+}
+/// Parked admission must also cover the real Source circle/capsule queries.
+/// Those compare Support floors, whereas Rapier's swept contact uses the live
+/// six-DOF origin. An airborne/rolled owner can therefore query a dormant car
+/// without its current 3D sphere touching it. Keep the sole physical response;
+/// this only admits the queried canonical owner before that legacy callback.
+pub fn contact_query_reachable(a: &Car, ah: Option<f64>, b: &Car, bh: Option<f64>) -> bool {
+    contact_reachable_with_queries(a, ah, b, bh, true)
+}
+#[inline]
+fn contact_reachable_with_queries(a: &Car, ah: Option<f64>, b: &Car, bh: Option<f64>, legacy_query: bool) -> bool {
     let dx = a.x - b.x;
     let dy = a.y - b.y;
     let outer = contact_radius_outer(a) + contact_radius_outer(b);
@@ -100,7 +112,9 @@ pub fn contact_reachable(a: &Car, ah: Option<f64>, b: &Car, bh: Option<f64>) -> 
     let az = a.external_motion.map(|_| a.origin[2]).or(ah);
     let bz = b.external_motion.map(|_| b.origin[2]).or(bh);
     let dz = az.zip(bz).map_or(0., |(a, b)| a - b);
-    dx * dx + dy * dy + dz * dz <= radius * radius
+    let horizontal = dx * dx + dy * dy;
+    horizontal + dz * dz <= radius * radius
+        || legacy_query && !sop_core::driving::body_contact::apart(ah, bh) && horizontal <= radius * radius
 }
 /// Proxies are needed by actual finite contacts/queries, not by each retained
 /// peer's broad Source CPU neighbourhood. Unknown height stays conservative.
@@ -208,6 +222,31 @@ impl AdmissionSupport {
 mod tests {
     use super::*;
     use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits},support::Support,vehicle::{self,FourWheelClass}};
+    #[test]
+    fn source_circle_query_keeps_its_dormant_owner_across_vertical_rigid_motion(){
+        use sop_core::driving::{ExternalMotion,body_contact};
+        // Existing R1981076/1077 Source profiles/XY/headings. The vertical
+        // readback variants isolate the query contract; they are not the
+        // unidentified pair from the historical3032-tick failure.
+        let mut a=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,Some("Schade|Regia|2.0 T")).unwrap(),-4192.136836468716,2240.7588303204534,-0.062318787974713574).unwrap();
+        let mut b=Car::from_profile(vehicle::profile(FourWheelClass::Hatch,Some("Hanbit|Dalia|1.4")).unwrap(),-4189.955582437952,2238.828299085592,-0.05717939982919919).unwrap();
+        a.external_motion=Some(ExternalMotion{owner:2,sequence:853,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[false;4],suspension_length:[0.;4],up:1.,sleeping:false,wheel_count:4});
+        a.origin=[a.x,a.y,0.];
+        assert!(body_contact::touching(&a.collision_circles().unwrap(),&b.collision_circles().unwrap()));
+        assert!(contact_reachable(&a,Some(0.),&b,Some(0.)));
+        a.origin[2]=12.;
+        let before=(serde_json::to_value(&a).unwrap(),serde_json::to_value(&b).unwrap());
+        assert!(!contact_reachable(&a,Some(0.),&b,Some(0.)),"separate live 3D bodies do not invent a physical contact");
+        assert!(!body_contact::apart(Some(0.),Some(0.)));
+        assert!(body_contact::touching(&a.collision_circles().unwrap(),&b.collision_circles().unwrap()),"the actual legacy Source query still touches");
+        assert!(contact_query_reachable(&a,Some(0.),&b,Some(0.)),"admit the queried canonical owner before its strict dormant guard");
+        assert!(contact_query_reachable(&b,Some(0.),&a,Some(0.)));
+        assert!(contact_query_reachable(&a,None,&b,Some(0.)),"unknown query floor stays conservative");
+        assert!(!contact_query_reachable(&a,Some(0.),&b,Some(-12.)),"actual different floors and distant 3D bodies still separate");
+        assert!(contact_query_reachable(&a,Some(0.),&b,Some(12.)),"a real 3D contact survives different legacy floor hints");
+        assert_eq!((serde_json::to_value(&a).unwrap(),serde_json::to_value(&b).unwrap()),before);
+        b.x+=100.;assert!(!contact_query_reachable(&a,Some(0.),&b,Some(0.)),"far bodies retain the cheap broad rejection");
+    }
     #[test]
     fn distant_pair_bound_preserves_exact_swept_contacts_and_unknown_heights(){
         // The pre-change predicate is the oracle, including its non-finite and

@@ -328,7 +328,7 @@ impl Registry {
                         if !ready||self.homes[home].cars[row].selected{return Ok(());}
                         let connected=if let Some(other)=&self.homes[home].cars[row].owner{
                             let source=self.homes[h].cars[r].owner.as_ref().unwrap();
-                            crate::native_physics::driver::contact_reachable(source.car(),source.support().height,other.car(),other.support().height)
+                            crate::native_physics::driver::contact_query_reachable(source.car(),source.support().height,other.car(),other.support().height)
                         }else{false};
                         if connected{ready=self.stage(home,row,motion,world,budget)?;}Ok(())
                     })?;
