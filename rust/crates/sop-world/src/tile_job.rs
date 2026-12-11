@@ -393,6 +393,15 @@ impl TileBytes {
         coverage: &[crate::native_wires::Coverage],
         cancelled: impl Fn() -> bool,
     ) -> std::result::Result<Arc<crate::native_wires::Receipt>, crate::native_wires::Error> {
+        self.prepare_wires_for_existing_world_with_limit(index,sources,home,coverage,cancelled,usize::MAX)
+    }
+    /// Same complete recipe inside an actual host-owned worker loan. Every
+    /// decode, pinned owner and construction phase is checked before work.
+    pub fn prepare_wires_for_existing_world_with_limit(
+        &self,index:Arc<MapIndex>,sources:Option<Arc<crate::tile_sources::TileSources>>,
+        home:&crate::native_wires::Coverage,coverage:&[crate::native_wires::Coverage],
+        cancelled:impl Fn()->bool,limit:usize,
+    )->std::result::Result<Arc<crate::native_wires::Receipt>,crate::native_wires::Error>{
         use crate::native_wires::Error;
         if cancelled() {
             return Err(Error::Cancelled);
@@ -424,8 +433,8 @@ impl TileBytes {
         } else {
             self.metadata.len()
         };
-        checked_bytes([home.temporary_bytes(), encoded, decoded_bound])
-            .map_err(|_| Error::Limit)?;
+        let pins=coverage.iter().try_fold(home.temporary_bytes(),|sum,n|sum.checked_add(n.temporary_bytes())).ok_or(Error::Limit)?;
+        if checked_bytes([pins, encoded, decoded_bound]).map_err(|_| Error::Limit)?>limit{return Err(Error::Limit);}
         let digest = self.source_digest();
         if digest != home.provenance().source_digest {
             return Err(Error::Invalid("home source digest"));
@@ -444,7 +453,9 @@ impl TileBytes {
         }
         let staging = checked_bytes([home.temporary_bytes(), encoded, raw.capacity()])
             .map_err(|_| Error::Limit)?;
-        crate::native_wires::prepare(
+        let receipt=if limit==usize::MAX{crate::native_wires::prepare(
+            Arc::clone(world),&raw,sources.as_deref(),staging,coverage,digest,cancelled,
+        )}else{crate::native_wires::prepare_with_limit(
             Arc::clone(world),
             &raw,
             sources.as_deref(),
@@ -452,8 +463,8 @@ impl TileBytes {
             coverage,
             digest,
             cancelled,
-        )
-        .map(Arc::new)
+            limit,
+        )};receipt.map(Arc::new)
     }
     pub fn build(self, index: Arc<MapIndex>) -> Result<PreparedTile> {
         self.build_with_sources(index, None)

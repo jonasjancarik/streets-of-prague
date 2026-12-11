@@ -221,6 +221,23 @@ impl Plan {
     pub fn expected_encoded_limit(&self) -> usize {
         self.encoded
     }
+    /// Keep the existing separate country working phase on the SAME real loan;
+    /// the guarded preparation must see all bytes that Root actually paid.
+    pub fn with_country_working(mut self)->Result<Self,Error>{
+        self.temporary=self.temporary.checked_add(sop_world::countryside::memory::WORKING_BYTES).ok_or(Error::Limit)?;Ok(self)
+    }
+    /// Only a current required physical post can use the complete actual-phase
+    /// quote below the historical256MiB minimum. Root excludes country jobs.
+    #[cfg(feature="rapier-physics")]
+    pub fn fit_required_post(&mut self,cache:&Cache<PreparedTile>,homes:&[Option<Ticket>],available:usize)->Result<bool,Error>{
+        if !homes.contains(&Some(self.ticket()))||!self.signature.current(cache){return Ok(false);}
+        let Some(p)=cache.resident(self.ticket().tile).and_then(|r|r.payload.as_ref())else{return Ok(false);};
+        if !p.world.source_ground{return Ok(false);}
+        let pins=self.neighbors.iter().try_fold(self.home.temporary_bytes(),|sum,n|sum.checked_add(n.temporary_bytes())).ok_or(Error::Limit)?;
+        let quote=pins.checked_add(self.encoded.checked_mul(2).and_then(|n|n.checked_add(1024)).ok_or(Error::Limit)?).and_then(|n|n.checked_add(128*1024*1024)).ok_or(Error::Limit)?;
+        if quote>available{return Ok(false);}
+        self.temporary=quote;Ok(true)
+    }
 }
 pub struct Work<P> {
     token: Token,
@@ -263,12 +280,13 @@ impl<P> Work<P> {
     }
     /// Root fetched through its bounded five-read, NO-facades AssetSource.
     pub fn prepare(self, bytes: TileBytes) -> Finished<P> {
-        let result = bytes.prepare_wires_for_existing_world(
+        let result = bytes.prepare_wires_for_existing_world_with_limit(
             Arc::clone(&self.plan.index),
             self.plan.sources.clone(),
             &self.plan.home,
             &self.plan.neighbors,
             || self.cancelled(),
+            self.plan.temporary,
         );
         let result = match result {
             Ok(v) => Outcome::Ready(v),
@@ -530,7 +548,7 @@ impl State {
     pub fn pole_neighbor_demands(&self,cache:&Cache<PreparedTile>,homes:&[Option<Ticket>])->Result<Vec<Demand>,Error>{
         let mut out=Vec::with_capacity(MAX_HOMES);
         for row in &self.rows{if !homes.contains(&Some(row.home.value.ticket))||!row.home.current(cache)||self.receipt(cache,row.home.value.ticket).is_some(){continue;}
-            for &tile in &row.needed{if !out.iter().any(|d:&Demand|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{ cpu_required: false, gpu_requested: true,tile,priority:0,required:true});}}
+            for &tile in &row.needed{if !out.iter().any(|d:&Demand|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{ cpu_required: true, gpu_requested: false,tile,priority:0,required:false});}}
         }Ok(out)
     }
     /// Genuine placement dependency: current home and its actual missing height
@@ -562,6 +580,14 @@ impl State {
         out
     }
     pub fn plan(&self,cache:&Cache<PreparedTile>)->Result<Option<Plan>,Error>{self.plan_selected(cache,None)}
+    /// A physical post's missing authenticated recipe precedes optional art.
+    /// Completed real receipts release priority; stale identities cannot do so.
+    #[cfg(feature="rapier-physics")]
+    pub fn plan_for_posts(&self,cache:&Cache<PreparedTile>,homes:&[Option<Ticket>])->Result<Option<Plan>,Error>{
+        for &home in homes.iter().flatten(){
+            if self.receipt(cache,home).is_none(){return self.plan_selected(cache,Some(home));}
+        }self.plan(cache)
+    }
     pub fn plan_for_parking(&self,cache:&Cache<PreparedTile>,home:Ticket)->Result<Option<Plan>,Error>{
         // A genuine current receipt completes ONLY this worker prerequisite.
         // Parking retains its home/recipe/publication claim, but must not keep

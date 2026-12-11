@@ -1536,11 +1536,21 @@ impl Streaming {
         if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
             return Ok(());
         }
-        let selected=if let Some(home)=self.parking_wire_priority(){self.wires.plan_for_parking(&self.cache,home)?}else{self.wires.plan(&self.cache)?};
+        let selected=if let Some(home)=self.parking_wire_priority(){self.wires.plan_for_parking(&self.cache,home)?}else{
+            #[cfg(feature="rapier-physics")]{self.wires.plan_for_posts(&self.cache,self.wire_poles.source_wait())?}
+            #[cfg(not(feature="rapier-physics"))]{self.wires.plan(&self.cache)?}
+        };
         let Some(plan) = selected else {
             return Ok(());
         };
-        let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes().checked_add(if self.source.inner.dynamic_country().is_some(){sop_world::countryside::memory::WORKING_BYTES}else{0}).ok_or_else(||anyhow::anyhow!("fine-wire country phase invoice overflow"))?) else {
+        #[cfg(feature="rapier-physics")]
+        let plan={let mut plan=plan;
+            if self.source.inner.dynamic_country().is_none()&&self.cache.cpu_headroom()<plan.temporary_bytes(){
+                plan.fit_required_post(&self.cache,self.wire_poles.source_wait(),self.cache.cpu_headroom())?;
+            }plan
+        };
+        let plan=if self.source.inner.dynamic_country().is_some(){plan.with_country_working()?}else{plan};
+        let Some(permit) = self.cache.reserve_temporary_cpu(plan.temporary_bytes()) else {
             self.wires.budget_refused(plan.ticket());
             self.wire_backpressure = Some("shared CPU budget");
             return Ok(());

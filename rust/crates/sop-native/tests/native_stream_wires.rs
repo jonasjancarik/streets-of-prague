@@ -71,6 +71,71 @@ fn cache() -> Cache<PreparedTile> {
     .unwrap()
 }
 #[test]
+#[cfg(feature="rapier-physics")]
+fn actual_required_52_57_post_recipe_fits_its_paid_phase_and_keeps_all_source_words() {
+    let a=Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&immediate(a.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(immediate(TileSources::fetch(&a)).unwrap());
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&immediate(a.read("street-furniture.json")).unwrap(),&immediate(a.read("lamps.bin.gz")).unwrap()).unwrap());
+    let home=TileId(52,57);let neighbor=TileId(52,58);
+    let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:2*1024*1024*1024,gpu_bytes:1280*1024*1024}).unwrap();
+    cache.reconcile([home,neighbor].map(demand)).unwrap();
+    for ticket in cache.requests(){
+        let mut bytes=immediate(TileBytes::fetch(&a,&index,ticket.tile)).unwrap().with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49).with_roof_clutter(false)
+            .with_ground_spacing(sop_world::ground_quality::Spacing{fine:4.,flat:8.}).unwrap()
+            .with_standing_request(sop_world::standing_trees::Request::Requested).with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .with_land_use_request(sop_world::land_use::Request::Requested).with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+            .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        immediate(bytes.fetch_shell(&a,&index,sop_world::building_shell::Request::Requested));immediate(bytes.fetch_ground_relief(&a,&index));
+        immediate(bytes.fetch_traffic_signs(&a,&index,&sources,Default::default(),&||false)).unwrap();
+        let tile=bytes.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap();
+        let n=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,n))));
+    }
+    let ticket=cache.resident(home).unwrap().ticket;let next=cache.resident(neighbor).unwrap().ticket;
+    let world=Arc::downgrade(&cache.resident(home).unwrap().payload.as_ref().unwrap().world);
+    let mut state=State::new().unwrap();state.reconcile(&cache).unwrap();
+    let mut plan=state.plan_for_posts(&cache,&[Some(ticket)]).unwrap().unwrap();assert_eq!(plan.ticket(),ticket);
+    assert!(state.plan_for_posts(&cache,&[Some(sop_world::streaming::Ticket{generation:ticket.generation+100,..ticket})]).unwrap().is_none());
+    let donors=state.pole_neighbor_demands(&cache,&[Some(ticket)]).unwrap();
+    assert!(donors.iter().any(|d|d.tile==neighbor));assert!(donors.iter().all(|d|d.cpu_required&&!d.gpu_requested&&!d.required));
+    let original=plan.temporary_bytes();assert!(original>=256*1024*1024);
+    let full_loan=cache.reserve_temporary_cpu(original).unwrap();
+    let home_view=sop_world::native_wires::Coverage::from_prepared(ticket,cache.resident(home).unwrap().payload.as_ref().unwrap()).unwrap();
+    let neighbor_view=sop_world::native_wires::Coverage::from_prepared(next,cache.resident(neighbor).unwrap().payload.as_ref().unwrap()).unwrap();
+    let raw=immediate(TileBytes::fetch(&a,&index,home)).unwrap();
+    let reference=raw.prepare_wires_for_existing_world(index.clone(),Some(sources.clone()),&home_view,&[neighbor_view],||false).unwrap();
+    let reference_charge=cache.reserve_temporary_cpu(reference.retained_bytes()).unwrap();drop(raw);drop(full_loan);
+    let scene_owner=cache.reserve_temporary_cpu(221_249_536+17_998_788).unwrap();
+    let available=242_553_424usize;let pressure=cache.reserve_temporary_cpu(cache.cpu_headroom()-available).unwrap();
+    assert!(cache.reserve_temporary_cpu(original).is_none());
+    assert!(!plan.fit_required_post(&cache,&[],available).unwrap());
+    assert!(!plan.fit_required_post(&cache,&[Some(sop_world::streaming::Ticket{generation:ticket.generation+1,..ticket})],available).unwrap());
+    assert!(!plan.fit_required_post(&cache,&[Some(ticket)],0).unwrap());assert_eq!(plan.temporary_bytes(),original);
+    assert!(plan.fit_required_post(&cache,&[Some(ticket)],available).unwrap());let paid=plan.temporary_bytes();
+    assert!(paid<original&&paid<=available&&paid>=128*1024*1024);
+    let mut short=state.plan(&cache).unwrap().unwrap();assert!(!short.fit_required_post(&cache,&[Some(ticket)],paid-1).unwrap());
+    let permit=cache.reserve_temporary_cpu(paid).unwrap();let before=cache.counts().cpu_bytes;
+    let work=state.start(&cache,plan,permit).unwrap();let raw=immediate(TileBytes::fetch(&a,&index,home)).unwrap();
+    assert!(matches!(raw.prepare_wires_for_existing_world_with_limit(index.clone(),Some(sources.clone()),&home_view,&[],||false,home_view.temporary_bytes()-1),Err(sop_world::native_wires::Error::Limit)));
+    let mut candidate=state.complete(&cache,work.prepare(raw));let actual=candidate.receipt().expect("full actual required pole recipe");
+    assert_eq!(actual.source_digest,reference.source_digest);assert_eq!(actual.json_sha256,reference.json_sha256);assert_eq!(actual.work,reference.work);
+    assert_eq!(actual.neighbors(),reference.neighbors());assert_eq!(actual.geometry.counts,reference.geometry.counts);
+    assert!(!actual.geometry.standing.is_empty());
+    assert!(actual.geometry.wires.iter().flatten().map(|v|v.to_bits()).eq(reference.geometry.wires.iter().flatten().map(|v|v.to_bits())));
+    assert!(actual.geometry.poles.iter().flatten().map(|v|v.to_bits()).eq(reference.geometry.poles.iter().flatten().map(|v|v.to_bits())));
+    assert_eq!(actual.geometry.bounds.map(|b|b.map(|r|r.map(f32::to_bits))),reference.geometry.bounds.map(|b|b.map(|r|r.map(f32::to_bits))));
+    assert_eq!(actual.retained_bytes(),reference.retained_bytes());
+    assert_eq!(actual.geometry.standing,reference.geometry.standing);
+    for (a,b)in actual.geometry.standing.iter().zip(&reference.geometry.standing){assert_eq!([a.x,a.y,a.z].map(f64::to_bits),[b.x,b.y,b.z].map(f64::to_bits));}
+    assert_eq!(cache.counts().cpu_bytes,before);assert_eq!(scene_owner.bytes(),239_248_324);
+    let retained=candidate.bytes();candidate.release_reservation();assert!(cache.add_fine_cpu_bytes(ticket,retained));state.publish(&cache,candidate).unwrap();
+    let receipt=state.receipt(&cache,ticket).unwrap();assert!(receipt.owns_world(&world.upgrade().unwrap()));
+    assert_eq!(cache.resident(home).unwrap().ticket,ticket);assert_eq!(cache.resident(neighbor).unwrap().ticket,next);
+    eprintln!("ACTUAL_POST_WIRE full={original} paid={paid} available={available} work={} retained={} Source_words_exact=true",receipt.work,retained);
+    drop(pressure);drop(scene_owner);drop(reference);drop(reference_charge);
+}
+#[test]
 fn actual_completed_parking_home_allows_required_pole_neighbor_retry() {
     let a=Local(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index=Arc::new(MapIndex::decode(&immediate(a.read("index.json")).unwrap()).unwrap());
@@ -132,6 +197,10 @@ fn real_optional_neighbor_fine_job_publishes_same_home_and_gpu_reset_keeps_cpu()
     let ticket = plan.ticket();
     assert_eq!(ticket.tile, TileId(2, 2));
     assert!(plan.temporary_bytes() >= 256 * 1024 * 1024);
+    #[cfg(feature="rapier-physics")]{
+        let mut guarded=state.plan_for_parking(&cache,home).unwrap().unwrap();
+        assert!(!guarded.fit_required_post(&cache,&[Some(ticket)],plan.temporary_bytes()).unwrap(),"ordinary non-Source World keeps its original recipe");
+    }
     let permit = cache.reserve_temporary_cpu(plan.temporary_bytes()).unwrap();
     let work = state.start(&cache, plan, permit).unwrap();
     assert_eq!(state.pending_jobs(), 1);
