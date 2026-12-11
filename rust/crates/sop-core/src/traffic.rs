@@ -947,6 +947,17 @@ impl Traffic {
             Route::new(g, candidate.edge.clone(), candidate.station, &mut choice,
                 RouteOptions { main: false, lean: candidate.ordinary }, SearchLimits::default())?
         };
+        // A junction can trim more than the four metres left by the spawn
+        // sampler. The selected station then already lies on the connector.
+        // Publish its real route point before any snapshot or first velocity
+        // difference, without advancing the cursor or choosing another turn.
+        if route.station() > route.legs()[0].end() {
+            let point = route.lookahead(0.).p;
+            car.x = point.x;
+            car.y = point.y;
+            car.origin[0] = point.x;
+            car.origin[1] = point.y;
+        }
         controller::initialise_heavy_centre(&mut car, &route);
         let cruise = 0.95 + sample(r)? * 0.25;
         let speed = candidate.edge.speed() * 0.6;
