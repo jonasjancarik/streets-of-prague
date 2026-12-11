@@ -9,19 +9,25 @@ struct Node {
     left: u32,
     right: u32,
 }
+
 pub(crate) struct Index<'a> {
     ground: &'a Mesh,
     work_limit: u64,
+    linear: bool,
     ids: Vec<u32>,
     centres: Vec<[f32; 2]>,
     nodes: Vec<Node>,
 }
 impl<'a> Index<'a> {
-    pub(crate) fn prepare(
+    pub(crate) fn prepare(ground:&'a Mesh,work:&mut u64,work_limit:u64,cancel:&dyn Fn()->bool)->Result<Self>{
+        Self::prepare_for_queries(ground,work,work_limit,cancel,false)
+    }
+    pub(crate) fn prepare_for_queries(
         ground: &'a Mesh,
         work: &mut u64,
         work_limit: u64,
         cancel: &dyn Fn() -> bool,
+        linear: bool,
     ) -> Result<Self> {
         let n = ground.vertices.len() / 3;
         ensure!(n <= 262144 / 3, "paved ground count");
@@ -40,13 +46,16 @@ impl<'a> Index<'a> {
         let mut out = Self {
             ground,
             work_limit,
+            linear,
             ids: Vec::new(),
             centres: Vec::new(),
             nodes: Vec::new(),
         };
-        out.ids.try_reserve_exact(n)?;
-        out.centres.try_reserve_exact(n)?;
-        out.nodes.try_reserve_exact(node_cap)?;
+        if !linear{
+            out.ids.try_reserve_exact(n)?;
+            out.centres.try_reserve_exact(n)?;
+            out.nodes.try_reserve_exact(node_cap)?;
+        }
         for (i, t) in ground.vertices.as_chunks::<3>().0.iter().enumerate() {
             ensure!(!cancel(), "paved cancelled");
             *work += 24;
@@ -55,13 +64,14 @@ impl<'a> Index<'a> {
                 t.iter().flat_map(|v| v.position).all(f32::is_finite),
                 "paved finite ground"
             );
+            if linear{continue;}
             out.ids.push(i as u32);
             out.centres.push([
                 (t[0].position[0] + t[1].position[0] + t[2].position[0]) / 3.,
                 -(t[0].position[2] + t[1].position[2] + t[2].position[2]) / 3.,
             ]);
         }
-        if n > 0 {
+        if n > 0 && !linear {
             out.build(0, n, work, cancel)?;
         }
         Ok(out)
@@ -136,6 +146,23 @@ impl<'a> Index<'a> {
         cancel: &dyn Fn() -> bool,
     ) -> Result<()> {
         result.clear();
+        if self.linear{
+            // A single real polygon does not amortize a full ground BVH.
+            // The complete ground was validated above; retain original IDs,
+            // inclusive bounds, candidate/work limits and cancellation here.
+            for(i,t)in self.ground.vertices.as_chunks::<3>().0.iter().enumerate(){
+                ensure!(!cancel(),"paved cancelled");
+                *work=work.checked_add(12).context("paved linear query work overflow")?;
+                ensure!(*work<self.work_limit,"paved query work limit");
+                let mut a=[f32::INFINITY,f32::INFINITY,f32::NEG_INFINITY,f32::NEG_INFINITY];
+                for v in t{let p=[v.position[0],-v.position[2]];a=[a[0].min(p[0]),a[1].min(p[1]),a[2].max(p[0]),a[3].max(p[1])];}
+                if f64::from(a[2])+1e-7<b[0]||f64::from(a[3])+1e-7<b[1]||f64::from(a[0])-1e-7>b[2]||f64::from(a[1])-1e-7>b[3]{continue;}
+                ensure!(result.len()<16384,"paved candidate limit");result.try_reserve(1)?;result.push(i as u32);
+                *work=work.checked_add(1).context("paved linear candidate work overflow")?;
+                ensure!(*work<self.work_limit,"paved query work limit");
+            }
+            return Ok(());
+        }
         if self.nodes.is_empty() {
             return Ok(());
         }
@@ -180,5 +207,29 @@ impl<'a> Index<'a> {
             + self.centres.capacity() * size_of::<[f32; 2]>()
             + self.nodes.capacity() * size_of::<Node>()
             + size_of::<Self>()
+    }
+}
+
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn single_query_preserves_exact_source_intersection_and_guards()->Result<()>{
+        let mut ground=Mesh::default();for x in 0..64{let x=x as f32;ground.triangle([[x,0.,0.],[x+1.,0.,0.],[x,0.,-1.]],[1.;3]);}
+        let bounds=[5.2,0.,5.9,0.8];let mut words=Vec::new();
+        for linear in [false,true]{
+            let mut work=0;let index=Index::prepare_for_queries(&ground,&mut work,20_000_000,&||false,linear)?;let mut ids=Vec::new();index.query(bounds,&mut ids,&mut work,&||false)?;
+            let faces=ids.iter().map(|&id|ground.vertices[id as usize*3..id as usize*3+3].try_into().map(|t:&[crate::Vertex;3]|t.map(|v|[f64::from(v.position[0]),-f64::from(v.position[2]),f64::from(v.position[1])]))).collect::<std::result::Result<Vec<_>,_>>()?;
+            let cover=[[[5.2,0.,0.],[5.9,0.,0.],[5.2,0.8,0.]],[[5.9,0.,0.],[5.9,0.8,0.],[5.2,0.8,0.]]];
+            let mut mask=crate::stair_ground::Mask::source_triangles(cover,crate::stair_ground::Limits::default(),None)?;let mut output=Vec::new();
+            mask.intersect_source_cancellable(&faces,None,|t|{output.extend(t.into_iter().flatten().map(f64::to_bits));Ok(())})?;words.push(output);
+        }
+        assert!(!words[0].is_empty());assert_eq!(words[0],words[1]);
+        assert!(Index::prepare_for_queries(&ground,&mut 0,1,&||false,true).is_err());assert!(Index::prepare_for_queries(&ground,&mut 0,20_000_000,&||true,true).is_err());
+        let mut work=0;let index=Index::prepare_for_queries(&ground,&mut work,20_000_000,&||false,true)?;
+        assert!(index.query(bounds,&mut Vec::new(),&mut work,&||true).is_err());
+        let mut work=19_999_999;assert!(index.query(bounds,&mut Vec::new(),&mut work,&||false).is_err());
+        ground.vertices.last_mut().unwrap().position[0]=f32::NAN;assert!(Index::prepare_for_queries(&ground,&mut 0,20_000_000,&||false,true).is_err(),"distant ground still receives complete validation");Ok(())
     }
 }

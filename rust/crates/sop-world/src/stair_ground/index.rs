@@ -110,6 +110,35 @@ fn sort(
     }
     Ok(())
 }
+// A BVH needs the two median sets, not a fully sorted range at every level.
+// Comparisons/swaps retain the existing charges and cancellation checks. The
+// bounded fallback keeps adversarial inputs on the original heapsort path.
+fn partition_median(ids:&mut [usize],nth:usize,compare:impl Fn(usize,usize)->Ordering,b:&mut Budget)->Result<()>{
+    checked(b.check_cancel())?;
+    let(mut lo,mut hi)=(0,ids.len());
+    let rounds=2*(usize::BITS-ids.len().max(1).leading_zeros());
+    for _ in 0..rounds{
+        checked(b.check_cancel())?;
+        if hi-lo<=1{return Ok(());}
+        let(mut a,mut c,mut d)=((ids[lo],lo),(ids[lo+(hi-lo)/2],lo+(hi-lo)/2),(ids[hi-1],hi-1));
+        for pair in 0..3{
+            checked(b.take(4))?;
+            let(left,right)=if pair==0{(&mut a,&mut c)}else if pair==1{(&mut c,&mut d)}else{(&mut a,&mut c)};
+            if compare(left.0,right.0).is_gt(){checked(b.take(3))?;std::mem::swap(left,right);}
+        }
+        let pivot=c.0;checked(b.take(3))?;ids.swap(c.1,hi-1);
+        let mut at=lo;
+        for cursor in lo..hi-1{
+            checked(b.take(4))?;
+            if compare(ids[cursor],pivot).is_lt(){
+                if cursor!=at{checked(b.take(3))?;ids.swap(cursor,at);}at+=1;
+            }
+        }
+        checked(b.take(3))?;ids.swap(at,hi-1);
+        match nth.cmp(&at){Ordering::Equal=>return Ok(()),Ordering::Less=>hi=at,Ordering::Greater=>lo=at+1}
+    }
+    sort(&mut ids[lo..hi],compare,b)
+}
 impl Index {
     pub fn prepare(footprints: &[Footprint], max: usize, b: &mut Budget) -> Result<Self> {
         let mut out = Self::default();
@@ -156,8 +185,9 @@ impl Index {
         });
         if range.len() > LEAF {
             let axis = usize::from(bounds[3] - bounds[1] > bounds[2] - bounds[0]);
-            sort(
+            partition_median(
                 &mut self.ids[range.clone()],
+                range.len()/2,
                 |a, c| {
                     let a0 = footprints[a].bounds[axis] + footprints[a].bounds[axis + 2];
                     let c0 = footprints[c].bounds[axis] + footprints[c].bounds[axis + 2];
@@ -182,10 +212,37 @@ impl Index {
     ) -> Result<()> {
         self.query_ordered(footprints,bounds,out,max,b,None)
     }
+    #[allow(clippy::too_many_arguments,reason="Same immutable Source face and paid query scratch, without a second owner or allocation")]
     pub fn query_source(
-        &self,footprints:&[Footprint],bounds:[f64;4],out:&mut Vec<usize>,
+        &self,footprints:&[Footprint],bounds:[f64;4],triangle:[[f64;2];3],sign:f64,out:&mut Vec<usize>,
         max:usize,b:&mut Budget,order:&mut SourceOrder,
-    )->Result<()>{self.query_ordered(footprints,bounds,out,max,b,Some(order))}
+    )->Result<bool>{
+        out.clear();
+        if self.nodes.is_empty(){return Ok(false);}
+        let mut stack=[0usize;16];let mut len=1;
+        while len>0{
+            len-=1;let node=&self.nodes[stack[len]];checked(b.take(4))?;
+            if !overlaps(bounds,node.bounds){continue;}
+            if let Some([left,right])=node.children{
+                ensure!(len+2<=stack.len(),"stair ground index traversal depth");
+                stack[len]=left;stack[len+1]=right;len+=2;
+            }else{for &id in &self.ids[node.range.clone()]{
+                checked(b.take(4))?;let footprint=&footprints[id];
+                if !overlaps(bounds,footprint.bounds){continue;}
+                // These are the SAME exact Source predicates formerly applied
+                // after sorting every AABB hit. Disjoint footprints need no
+                // ordered storage. One containing triangle proves the union
+                // covers this whole face, independently of traversal order.
+                checked(b.take(19))?;
+                if !footprint.overlaps(triangle,sign){continue;}
+                checked(b.take(12))?;
+                if triangle.into_iter().all(|p|footprint.contains(p)){return Ok(true);}
+                reserve(out,out.len()+1,max,b)?;out.push(id);
+            }}
+        }
+        // Partial coverage still arranges planes in exact original order.
+        order.restore(out,footprints.len(),b)?;Ok(false)
+    }
     fn query_ordered(
         &self,footprints:&[Footprint],bounds:[f64;4],out:&mut Vec<usize>,
         max:usize,b:&mut Budget,source_order:Option<&mut SourceOrder>,
@@ -228,6 +285,51 @@ impl Index {
 mod source_order_tests{
     use super::*;
     fn budget(bytes:usize,work:u64)->Budget{Budget{cancel:None,limits:super::super::ArenaLimits{vertices:8192,indices:8192,bytes,work},bytes:0,peak:0,work:0}}
+    #[test]
+    fn median_partition_keeps_exact_sets_and_paid_refusals()->Result<()>{
+        for count in [1,2,9,17,128,3225,8192]{for mode in 0..3{
+            let mut ids=(0..count).collect::<Vec<_>>();if mode==1{ids.reverse();}else if mode==2{ids.sort_by_key(|i|(i*4051)%8192);}
+            let compare=|a:usize,c:usize|(a%7).cmp(&(c%7)).then(a.cmp(&c));
+            let mut expected=ids.clone();expected.sort_by(|a,c|compare(*a,*c));let mid=count/2;
+            let mut b=budget(8*1024*1024,10_000_000);partition_median(&mut ids,mid,compare,&mut b)?;
+            assert_eq!(ids[mid],expected[mid]);ids[..mid].sort_by(|a,c|compare(*a,*c));ids[mid+1..].sort_by(|a,c|compare(*a,*c));assert_eq!(ids,expected);
+            assert_eq!(b.bytes,0,"selection allocates no new owner");
+        }}
+        let mut ids=(0..32).rev().collect::<Vec<_>>();let mut b=budget(8*1024*1024,1);
+        assert!(partition_median(&mut ids,16,|a:usize,c:usize|a.cmp(&c),&mut b).is_err());
+        let mut b=budget(8*1024*1024,10_000);b.cancel=Some(std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)));
+        assert!(partition_median(&mut ids,16,|a:usize,c:usize|a.cmp(&c),&mut b).is_err());assert_eq!(b.bytes,0);Ok(())
+    }
+    #[test]
+    fn exact_source_query_matches_ordered_sat_and_containment()->Result<()>{
+        use super::super::{Mask,Limits};
+        let at=|x,y|[80.600000001+x,1700.+y,0.];
+        let mut cover=vec![[at(0.,100.),at(100.,0.),at(100.,100.)];48];
+        cover.push([at(2.,2.),at(4.,2.),at(2.,4.)]);
+        cover.push([at(20.,20.),at(24.,20.),at(20.,24.)]);
+        let mask=Mask::source_triangles(cover,Limits::default(),None)?;
+        for points in [
+            [at(1.,1.),at(9.,1.),at(1.,9.)],
+            [at(2.1,2.1),at(2.4,2.1),at(2.1,2.4)],
+            [at(-2.,-2.),at(-1.,-2.),at(-2.,-1.)],
+            [at(0.,0.),at(2.,0.),at(0.,2.)],
+            [at(19.,19.),at(25.,19.),at(19.,25.)],
+        ]{for reverse in [false,true]{
+            let mut p=points.map(|v|[v[0],v[1]]);if reverse{p.swap(1,2);}
+            let sign=crate::bounded::cross(p[0],p[1],p[2]).signum();
+            let bounds=[p.iter().map(|p|p[0]).fold(f64::INFINITY,f64::min),p.iter().map(|p|p[1]).fold(f64::INFINITY,f64::min),p.iter().map(|p|p[0]).fold(f64::NEG_INFINITY,f64::max),p.iter().map(|p|p[1]).fold(f64::NEG_INFINITY,f64::max)];
+            let mut old=budget(8*1024*1024,10_000_000);let mut old_order=SourceOrder::new(&mut old,true)?;
+            let mut hits=Vec::new();mask.index.query_ordered(&mask.footprints,bounds,&mut hits,8192,&mut old,Some(&mut old_order))?;
+            let mut expected=Vec::new();let mut contained=false;
+            for id in hits{checked(old.take(19))?;let m=&mask.footprints[id];if !m.overlaps(p,sign){continue;}checked(old.take(12))?;if p.into_iter().all(|q|m.contains(q)){contained=true;break;}expected.push(id);}
+            let mut paid=budget(8*1024*1024,10_000_000);let mut order=SourceOrder::new(&mut paid,true)?;let mut actual=Vec::new();
+            let covered=mask.index.query_source(&mask.footprints,bounds,p,sign,&mut actual,8192,&mut paid,&mut order)?;
+            assert_eq!(covered,contained);if !contained{assert_eq!(actual,expected,"partial planes retain exact Source order");}
+            if points==[at(1.,1.),at(9.,1.),at(1.,9.)]{assert!(paid.work<old.work,"disjoint AABB hits must avoid ordered storage work");}
+            old_order.retire(&mut old);order.retire(&mut paid);
+        }}
+        Ok(())
+    }
     #[test]
     fn source_order_matches_legacy_heap_across_sparse_ids_and_repeated_queries()->Result<()>{
         let mut b=budget(8*1024*1024,10_000_000);

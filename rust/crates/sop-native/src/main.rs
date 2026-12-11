@@ -11732,7 +11732,10 @@ impl ApplicationHandler<Event> for App {
                 let settled = native_scripted_batch::presentation_settled(
                     self.started.is_some(),
                     self.initializing || self.menu_loading || self.pending_restore.is_some()
-                        || self.cold_startup.is_some(),
+                        || self.cold_startup.is_some()
+                        // A retained real fixed credit still needs required
+                        // preparation even after the menu/Cache gates clear.
+                        || self.r2_prefix.is_some() || self.city_continuation.is_some(),
                     self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing),
                 );
                 if settled {

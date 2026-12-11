@@ -191,6 +191,8 @@ impl Mask {
                 let queried=self.index.query_source(
                     &self.footprints,
                     bounds,
+                    p,
+                    signed.signum(),
                     &mut nearby,
                     self.limits.footprints,
                     &mut self.budget,
@@ -203,23 +205,11 @@ impl Mask {
                     if measured.5==Some(key){measured.3+=1;measured.4+=cost;}
                     measured.5=Some(key);
                 }
-                queried?;
+                wholly_covered=queried?;
+                if !wholly_covered{
                 for &id in &nearby {
-                    checked(self.budget.take(19))?;
                     let m = &self.footprints[id];
-                    if !m.overlaps(p, signed.signum()) {
-                        continue;
-                    }
                     if measure_queries||cfg!(test){measured.2+=1;}
-                    // A convex coverage triangle containing all three input
-                    // corners contains their whole face. Its internal Earcut
-                    // edges cannot change the union's inside/outside result;
-                    // avoid arranging those artificial divisions.
-                    checked(self.budget.take(12))?;
-                    if p.into_iter().all(|q|m.contains(q)) {
-                        wholly_covered = true;
-                        break;
-                    }
                     let need = candidates.len() + 1;
                     reserve(
                         &mut candidates,
@@ -243,6 +233,7 @@ impl Mask {
                             planes.push(e);
                         }
                     }
+                }
                 }
             }
             let mut output = |t: [SourceVertex; 3], b: &mut Budget| -> Result<()> {

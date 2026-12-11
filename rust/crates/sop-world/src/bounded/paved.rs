@@ -85,15 +85,19 @@ pub struct Receipt {
     pub square_laying: Option<crate::pavement_laying::Receipt>,
 }
 fn remaining_work(parent_work:Option<u64>)->u64{WORK.min(100_000_000u64.saturating_sub(parent_work.unwrap_or(0)))}
-fn has_source<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<bool>{
-    let mut present=false;
+fn source_count<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<usize>{
+    let mut count=0usize;
     for tile in tiles{for &name in AREAS{
         *work=work.checked_add(8).context("paved roster work overflow")?;
         ensure!(*work<=WORK,"paved roster work limit");
-        if kind(name).is_some()&&!(captured&&name=="parking")&&tile.areas.get(name).is_some_and(|p|!p.is_empty()){present=true;}
+        if kind(name).is_some()&&!(captured&&name=="parking"){
+            count=count.checked_add(tile.areas.get(name).map_or(0,Vec::len)).context("paved source roster count overflow")?;
+        }
     }}
-    Ok(present)
+    Ok(count)
 }
+#[cfg(test)]
+fn has_source<'a>(tiles:impl IntoIterator<Item=&'a TileMetadata>,captured:bool,work:&mut u64)->Result<bool>{Ok(source_count(tiles,captured,work)?>0)}
 fn validate_absence(ground:&Mesh,parent_work:Option<u64>,profile:crate::ground_work::Profile,stats:&mut Stats,cancel:&dyn Fn()->bool)->Result<()>{
     ensure!(ground.vertices.len().is_multiple_of(3)&&ground.vertices.len()<=262144,"paved complete ground bound");
     for t in ground.vertices.as_chunks::<3>().0{
@@ -170,7 +174,8 @@ impl World {
                 "paved complete ground bound"
             );
             receipt.stats.source_triangles = ground.vertices.len() / 3;
-            if !has_source(self.tiles.iter().map(|t|&t.metadata),captured,&mut receipt.stats.work)?{
+            let queries=source_count(self.tiles.iter().map(|t|&t.metadata),captured,&mut receipt.stats.work)?;
+            if queries==0{
                 // There is no optional paving/index/clip work. Validate the
                 // actual ground under the existing Source and20M bounds, keep
                 // its full parent count, and explicitly publish only absence.
@@ -180,7 +185,7 @@ impl World {
                 receipt.stats.bytes=crate::pavement_laying::mesh_bytes(&output);
                 return Ok(output);
             }
-            let index = index::Index::prepare(ground, &mut receipt.stats.work, work_cap, cancel)?;
+            let index = index::Index::prepare_for_queries(ground, &mut receipt.stats.work, work_cap, cancel,queries==1)?;
             receipt.stats.index_bytes = index.bytes();
             let mut nearby = Vec::new();
             for tile in &self.tiles {
@@ -356,6 +361,40 @@ mod tests {
     use super::super::bridge_source_tests::{Files, ready};
     use super::*;
     use crate::{AssetSource, tile_job::TileBytes};
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn actual_fine_55_58_paved_preparation_keeps_original_limits()->Result<()>{
+        let files=Files(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+        let sources=Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+        let prepared=ready(TileBytes::fetch(&files,&index,crate::streaming::TileId(55,58)))?
+            .with_source_ground().with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_ground_spacing(crate::ground_quality::Spacing{fine:2.,flat:8.})?
+            .build_r1(index,Some(sources),None,||false)?;
+        let paved=prepared.world.paved.as_ref().context("actual fine paved receipt")?;
+        ensure!(paved.error.is_none(),"actual55_58 fine paving: {paved:?}");
+        ensure!(!paved.source_absent&&paved.stats.polygons>0&&paved.stats.triangles>0,"actual authored paved output missing");
+        ensure!(paved.stats.work<=WORK&&paved.stats.combined_clip_work.is_some_and(|w|w<=100_000_000),"original paved work guards");
+        // Captured from the accepted pre-change production World Rlib. Every
+        // existing physical f64 word/index and non-paving render word stays
+        // identical while the formerly refused authored paving becomes real.
+        let ir=prepared.physics.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual physical IR")?;
+        let mut physical=Vec::new();for l in ir.layers(){
+            physical.extend_from_slice(format!("{:?}{:?}{:?}{:?}",l.kind(),l.provenance(),l.role(),l.level()).as_bytes());
+            for x in l.origin(){physical.extend_from_slice(&x.to_bits().to_le_bytes());}
+            for p in l.positions(){for x in p{physical.extend_from_slice(&x.to_bits().to_le_bytes());}}
+            for t in l.triangles(){for i in t{physical.extend_from_slice(&i.to_le_bytes());}}
+        }
+        assert_eq!(crate::asset_hash::sha256(&physical),[217,181,137,48,71,89,221,209,119,71,137,150,154,253,106,187,42,255,58,75,76,229,48,144,150,61,213,52,5,105,191,198]);
+        let mut render=Vec::new();for c in prepared.chunks.iter().filter(|c|!matches!(c.material,crate::MaterialFamily::AreaAsphalt|crate::MaterialFamily::AreaSetts)){
+            render.extend_from_slice(format!("{:?}{:?}{:?}{}",c.role,c.material,c.visibility,c.double_sided).as_bytes());
+            for v in &c.vertices{for x in v.position.into_iter().chain(v.normal).chain(v.color).chain(v.uv){render.extend_from_slice(&x.to_bits().to_le_bytes());}}
+            for i in &c.indices{render.extend_from_slice(&i.to_le_bytes());}
+        }
+        assert_eq!(crate::asset_hash::sha256(&render),[92,152,190,210,37,98,138,2,209,184,35,203,211,160,174,57,19,155,95,216,42,249,8,176,171,160,24,154,160,122,59,152]);
+        Ok(())
+    }
     #[test]
     #[cfg(not(target_arch="wasm32"))]
     fn actual_empty_source_roster_keeps_validation_and_present_area_limits()->Result<()>{
