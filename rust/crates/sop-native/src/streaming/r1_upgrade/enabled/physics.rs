@@ -86,6 +86,17 @@ pub(super) fn shape_supplement(p:&Physics,next:Ticket,cooked:Option<&Cooked>,
     if let Some(cooked)=cooked{return p.staged_shape_supplement(next,cooked,backing,continuation);}
     let _=(p,next,cooked,backing,continuation);Ok(0)
 }
+pub(super) fn staging_spare(cooked:Option<&Cooked>,backing:&sop_world::streaming::ReplacementBacking<'_,PreparedTile>)->Result<usize>{
+    #[cfg(feature="rapier-physics")]
+    if let Some(cooked)=cooked{
+        // Same complete converted-input + cold construction floor checked by
+        // Scene installation. Candidate and OLD retained pages are already
+        // excluded by this authentic backing, before any private transfer.
+        let floor=cooked.stats().converted_input_bytes.checked_add(crate::native_physics::CookLimits::default().reservation_bytes).context("R1 staged construction invoice overflow")?;
+        return backing.remaining_bytes().checked_sub(floor).context("R1 staged construction invoice exceeds backing");
+    }
+    let _=(cooked,backing);Ok(0)
+}
 pub(super) fn check(
     p: &Physics,
     epoch: u64,

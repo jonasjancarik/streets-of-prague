@@ -71,6 +71,18 @@ struct Candidate {
     gpu_bytes: usize,
     _map_scope:Option<Arc<crate::native_physics_main::MapScope>>,
 }
+/// Move only a joined candidate's exclusive, still-paid spare. The caller has
+/// authenticated complete staged installation and its construction floor.
+/// No live Scene, escaped worker, old resident or future refund contributes.
+fn joined_credit<T>(cache:&Cache<T>,permit:&mut TemporaryCpu,bytes:usize,spare:&mut usize)->Result<Option<TemporaryCpu>>{
+    ensure!(cache.owns_temporary_cpu(permit),"R1 joined credit has foreign Cache owner");
+    if let Some(credit)=cache.reserve_temporary_cpu(bytes){return Ok(Some(credit));}
+    if bytes>*spare{return Ok(None);}
+    let mut credit=cache.reserve_temporary_cpu(0).context("R1 zero-byte same-Cache transfer token")?;
+    permit.move_bytes_to(&mut credit,bytes)?;
+    *spare-=bytes;
+    Ok(Some(credit))
+}
 struct Pending {
     key: Key,
     cancel: Arc<AtomicBool>,
@@ -492,25 +504,41 @@ impl Streaming {
                     .and_then(|q|q.bytes).is_some_and(|quote|self.required_gpu.claim.as_ref().is_some_and(|c|c.bytes()>=quote)));
             let within_eligible=atomic_ready&&pending.key.capture&&pending.key.scene&&self.required_within_eligible(physics,renderer,Some(old.tile))?;
             let candidate = pending.candidate.as_mut().unwrap();
-            let mut next_room = {
+            let (needed,mut spare) = {
                 let mut token = self.cache.prepare_reserved_replacement(
                     &pending.key.replacement,
                     candidate.tile.cpu_budget_bytes,
                     0,
                     &mut candidate._permit,
                 )?;
-                let (cache, backing) = token.staging();
+                let (_, backing) = token.staging();
                 let needed=physics::shape_supplement(physics,next,candidate.cooked.as_ref(),&backing,continuation)?;
+                let spare=if within_eligible{physics::staging_spare(candidate.cooked.as_ref(),&backing)?}else{0};
+                (needed,spare)
+            };
+            {
                 let paid=candidate.shape_credit.as_ref().map_or(0,|p|p.bytes());
                 if paid>needed{candidate.shape_credit.as_mut().unwrap().shrink_to(needed)?;}
                 if paid<needed{
                     // Only take() of the real unshared idle owner can release credit.
                     // A lent worker/ACK remains fully charged and is untouched.
-                    let extra=cache.reserve_temporary_cpu(needed-paid).or_else(||{drop(self.worker_pool.take());cache.reserve_temporary_cpu(needed-paid)});
+                    if self.cache.cpu_headroom()<needed-paid{drop(self.worker_pool.take());}
+                    let extra=joined_credit(&self.cache,&mut candidate._permit,needed-paid,&mut spare)?;
                     let Some(mut extra)=extra else{self.upgrades.wait=Some("required Source retained shape credit");return Ok(true);};
                     if let Some(current)=candidate.shape_credit.as_mut(){let bytes=extra.bytes();extra.move_bytes_to(current,bytes)?;}
                     else{candidate.shape_credit=Some(extra);}
                 }
+                // This real Queue owner is also paid BEFORE quoting the next
+                // worker remainder. A later fresh reservation at zero headroom
+                // would deadlock after the same candidate funded its shapes.
+                if render&&!pending.charged&&pending.retirement_cpu.is_none(){
+                    pending.retirement_cpu=joined_credit(&self.cache,&mut candidate._permit,RETIRE_CPU,&mut spare)?;
+                    if pending.retirement_cpu.is_none(){self.upgrades.wait=Some("replacement GPU retirement CPU credit");return Ok(true);}
+                }
+            }
+            let mut next_room = {
+                let mut token=self.cache.prepare_reserved_replacement(&pending.key.replacement,candidate.tile.cpu_budget_bytes,0,&mut candidate._permit)?;
+                let (cache,backing)=token.staging();
                 physics::preparation_after_upgrade(
                     physics,
                     cache,
@@ -1093,7 +1121,7 @@ impl Streaming {
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,"scene":p.key.scene,"capture":p.key.capture,
                 "old":p.key.replacement.old(),"next":p.key.replacement.next(),"render_spacing":p.key.spacing,"roof_clutter":p.key.roof_clutter,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
-                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"quoted_gpu_bytes":p.candidate.as_ref().and_then(|c|(c.gpu_bytes>0).then_some(c.gpu_bytes)),"worker_reservation_bytes":p.budget.bytes(),"worker_profile":format!("{:?}",p.budget)}))})
+                "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"quoted_gpu_bytes":p.candidate.as_ref().and_then(|c|(c.gpu_bytes>0).then_some(c.gpu_bytes)),"worker_reservation_bytes":p.candidate.as_ref().map_or(p.budget.bytes(),|c|c._permit.bytes()),"worker_profile":format!("{:?}",p.budget)}))})
     }
 }
 

@@ -11,6 +11,71 @@ use std::{
 };
 
 #[test]
+fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let catalogue=Arc::new(sop_world::native_bins::Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+    let id=TileId(54,58);let available=256_826_749usize;
+    let build=|capture|{
+        let mut bytes=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_worker_budget(if capture{WorkerBudget::generated_within(available).unwrap()}else{WorkerBudget::Generated}).with_roof_clutter(false)
+            .with_standing_request(sop_world::standing_trees::Request::Requested).with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .with_land_use_request(sop_world::land_use::Request::Requested).with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+            .with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+        if capture{bytes=bytes.with_ground_spacing(sop_world::ground_quality::Spacing{fine:4.,flat:8.}).unwrap();}
+        ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));ready(bytes.fetch_ground_relief(&files,&index));
+        ready(bytes.fetch_traffic_signs(&files,&index,&sources,Default::default(),&||false)).unwrap();
+        if capture{bytes.build_r1(index.clone(),Some(sources.clone()),Some(catalogue.clone()),||false).unwrap()}
+        else{bytes.build_with_sources_and_coverage_and_bins(index.clone(),Some(sources.clone()),&[],Some(catalogue.clone()),||false).unwrap()}
+    };
+    let old=build(false);let old_world=Arc::downgrade(&old.world);
+    let mut cache=Cache::new(Budget{tiles:49,jobs:2,cpu_bytes:2*1024*1024*1024,gpu_bytes:1280*1024*1024}).unwrap();
+    cache.reconcile([Demand{tile:id,priority:0,required:true,cpu_required:false,gpu_requested:true}]).unwrap();
+    let ticket=cache.requests()[0];let old_bytes=old.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((old,old_bytes))));
+    assert!(cache.coarse_ready(ticket,1));
+    let scene_owner=cache.reserve_temporary_cpu(221_249_536).unwrap();
+    let mut worker=cache.reserve_temporary_cpu(available).unwrap();
+    let candidate=build(true);assert_eq!(candidate.cpu_budget_bytes,21_412_026);
+    let candidate_world=Arc::downgrade(&candidate.world);
+    let source=candidate.physics.as_ref().unwrap().as_ref().unwrap();
+    let cooked=crate::native_physics::Cooked::prepare(source,crate::native_physics::CookLimits::for_source(source),||false).unwrap();
+    // Exact R282 failure-current baseline: selected54_58 was not installed.
+    let shape=(200_547_772usize+cooked.stats().shape_reservation_bytes).saturating_sub(201_326_592);
+    assert!(shape>0);
+    let pressure=cache.reserve_temporary_cpu(cache.cpu_headroom()).unwrap();assert_eq!(cache.cpu_headroom(),0);
+    let key=cache.begin_replacement(ticket,0).unwrap();
+    let mut spare={let mut token=cache.prepare_reserved_replacement(&key,candidate.cpu_budget_bytes,0,&mut worker).unwrap();let(_,backing)=token.staging();physics::staging_spare(Some(&cooked),&backing).unwrap()};
+    let before=cache.counts().cpu_bytes;let loan=worker.bytes();
+    assert!(cache.reserve_temporary_cpu(shape).is_none(),"old fresh-only path stalls at actual zero headroom");
+    let mut too_short=shape-1;
+    assert!(joined_credit(&cache,&mut worker,shape,&mut too_short).unwrap().is_none());
+    assert_eq!(worker.bytes(),loan);assert_eq!(cache.counts().cpu_bytes,before);
+    let foreign=Cache::<()>::new(Budget{cpu_bytes:available,..Default::default()}).unwrap();let mut foreign_worker=foreign.reserve_temporary_cpu(available).unwrap();
+    assert!(joined_credit(&cache,&mut foreign_worker,shape,&mut spare).is_err());
+    assert_eq!(foreign_worker.bytes(),available);assert_eq!(worker.bytes(),loan);
+    let credit=joined_credit(&cache,&mut worker,shape,&mut spare).unwrap().unwrap();
+    let queue=joined_credit(&cache,&mut worker,RETIRE_CPU,&mut spare).unwrap().unwrap();
+    assert_eq!(worker.bytes()+credit.bytes()+queue.bytes(),loan);
+    assert!(credit.same_cache_as(&worker)&&queue.same_cache_as(&worker));
+    assert_eq!(cache.counts().cpu_bytes,before);assert_eq!(cache.cpu_headroom(),0);
+    assert_eq!(scene_owner.bytes(),221_249_536);assert!(old_world.upgrade().is_some());
+    let mut token=cache.prepare_reserved_replacement(&key,candidate.cpu_budget_bytes,0,&mut worker).unwrap();let(_,backing)=token.staging();
+    assert_eq!(physics::staging_spare(Some(&cooked),&backing).unwrap(),spare,"full original construction floor remains paid");drop(token);
+    let remainder=worker.bytes()-candidate.cpu_budget_bytes;
+    let next=worker_pool::required_worker_budget(WorkerBudget::Generated,remainder).unwrap();assert_eq!(next.bytes(),remainder);
+    assert!(cache.replacement_leaves_temporary_room(&key,candidate.cpu_budget_bytes,&worker,next.bytes()));
+    // Cancel PRIVATE owners, retaining both real accepted Scene and OLD World.
+    drop(cooked);drop(candidate);assert!(candidate_world.upgrade().is_none());
+    drop(credit);drop(queue);drop(worker);cache.cancel_replacement(&key);
+    assert!(old_world.upgrade().is_some());assert_eq!(scene_owner.bytes(),221_249_536);
+    assert_eq!(cache.counts().cpu_bytes,before-loan);drop(pressure);drop(scene_owner);
+    assert_eq!(cache.counts().cpu_bytes,old_bytes);
+    eprintln!("ACTUAL_JOINED_CAPTURE loan={loan} shape={shape} queue={RETIRE_CPU} next={remainder} exact_staging_spare={spare} no_live_refund=true");
+}
+#[test]
 fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
