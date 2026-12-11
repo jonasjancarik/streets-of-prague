@@ -294,6 +294,19 @@ impl App {
         let target=self.live_parking_target();
         self.poll_parking_work(self.scene_epoch,target,self.progress.clock.night(),true)
     }
+    /// Service the existing required-World priority before waiting for R1 to
+    /// become ready. A paused parking Work still owns the shared worker slot;
+    /// its MoreCredit continuation cannot run behind that readiness barrier.
+    /// Only unpublished work is cancelled here. Running work retains its real
+    /// loan until cancellation/join, and accepted recipes/City owners stay put.
+    pub(super) fn yield_parking_for_required_world(&mut self){
+        let (Some(stream),Some(cohort))=(&mut self.streaming,&mut self.parking.cold)else{return;};
+        if stream.parking_should_yield(){
+            cohort.yield_required_world();
+            stream.clear_parking_source_claims();
+            self.parking.wait=Some("actual required World worker before parking");
+        }
+    }
     fn poll_parking_work(&mut self,epoch:u32,target:[f64;2],night:bool,live:bool)->Result<bool>{
         if !self.parking_requested() { return Ok(true); }
         if self.parking._memory.is_none(){let Some(stream)=&self.streaming else{return Ok(false);};self.parking._memory=Some(stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<State>()+std::mem::size_of::<Candidate>()+128)?); }

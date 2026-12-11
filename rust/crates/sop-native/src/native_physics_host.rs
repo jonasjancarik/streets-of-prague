@@ -157,6 +157,7 @@ impl App {
         if !self.physics.requested() || self.startup_pending() || self.menu_loading {
             return Ok(());
         }
+        self.yield_parking_for_required_world();
         let (Some(mvp), Some(stream), Some(assets)) =
             (&self.mvp, &self.streaming, &self.bin_source)
         else {
