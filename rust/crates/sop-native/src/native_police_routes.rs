@@ -47,7 +47,10 @@ impl Nearby for Queries<'_> {
         let near = self
             .nav
             .near(self.tiles)
-            .map_err(|_| NetworkError::Invalid("police street receipts unavailable"))?;
+            .map_err(|tile| {
+                eprintln!("emergency street receipt missing: tile={tile:?} at={at:?} radius={radius}");
+                NetworkError::Invalid("police street receipts unavailable")
+            })?;
         for edge in near.drive_shared() {
             visit(edge)
         }
@@ -213,6 +216,14 @@ impl State {
         radius: f64,
     ) -> Result<ReservedEdges, NetworkError> {
         self.prepare(nav, coverage)?;
+        self.candidate_edges(nav, coverage, at, radius)
+    }
+    fn candidate_edges(
+        &mut self, nav: &Navigation, coverage: &Coverage, at: [f64;2], radius: f64,
+    ) -> Result<ReservedEdges, NetworkError> {
+        if !nav.drive.owns_identity(&self.owner) {
+            return Err(NetworkError::Invalid("foreign emergency candidate owner"));
+        }
         coverage
             .around(at, radius, &mut self.nearby)
             .map_err(|_| NetworkError::Limit("emergency actual candidate receipts"))?;
@@ -233,6 +244,31 @@ impl State {
             edges,
             _memory: memory,
         })
+    }
+    /// Source wayOut samples the FULL authored edge, not its intersection with
+    /// the350m candidate neighborhood. Certify every possible endpoint before
+    /// policy mutation or random draws; a held prefix only repeats readiness.
+    pub fn way_out_ready(
+        &mut self,
+        nav: &Navigation,
+        coverage: &Coverage,
+        at: [f64; 2],
+        mut scope: impl FnMut([f64; 2], f64) -> Result<bool, NetworkError>,
+    ) -> Result<bool, NetworkError> {
+        if !scope(at, 350.)? { return Ok(false); }
+        let edges = self.candidate_edges(nav, coverage, at, 350.)?;
+        let mut ready = true;
+        for edge in edges.iter().filter(|e| !e.raw().bridge && !e.raw().tunnel) {
+            for pair in edge.path().pts().windows(2) {
+                let [a,b] = [pair[0],pair[1]];
+                // Every sampled point lies on one such segment. The extra80m
+                // retains the existing emergency endpoint allowance. This is
+                // metadata admission only, never a new candidate/distance cut.
+                let mid = [(a[0]+b[0])*0.5,(a[1]+b[1])*0.5];
+                ready &= scope(mid, (b[0]-a[0]).hypot(b[1]-a[1])*0.5+80.)?;
+            }
+        }
+        Ok(ready)
     }
     pub fn edges(
         &mut self,

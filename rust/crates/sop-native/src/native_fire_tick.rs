@@ -183,6 +183,18 @@ impl State {
                         .crew
                         .iter()
                         .any(|m| m.memo.car.id == self.rigs[i].vehicle.id());
+                    let r = &self.rigs[i];
+                    let may_leave = match r.policy.phase {
+                        Phase::Go => !r.target.on_fire && !r.target.smouldering,
+                        Phase::Work => !outside && !r.policy.crew_aboard,
+                        Phase::Leave => false,
+                    };
+                    if may_leave && !f.routes.way_out_ready(
+                        f.navigation, f.coverage, [r.vehicle.car.x,r.vehicle.car.y],
+                        |at,radius| f.environment.navigation_scope(at,radius),
+                    )? {
+                        return self.wait("fire_actual_departure_endpoint_support");
+                    }
                     let r = &mut self.rigs[i];
                     let mut roads = environment::Roads {
                         environment: f.environment,

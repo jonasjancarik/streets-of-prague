@@ -70,8 +70,8 @@ pub(super) fn policy_ready<E: Environment>(
     let c = &r.vehicle.car;
     let at = [c.x, c.y];
     // Both possible route endpoint sets are certified without consuming any
-    // random draw: patient replan and Source leave's <=350m candidates plus
-    // the real80m endpoint query. World sees() remains the actual line strip.
+    // random draw. Full authored wayOut candidate extents are additionally
+    // certified at the actual departure boundary. World sees() stays strict.
     Ok(f.environment.navigation_scope(at, 430.)?
         && f.environment.navigation_scope(r.patient.point, 100.)?
         && f.environment.scope(at, r.patient.point, 1.)?

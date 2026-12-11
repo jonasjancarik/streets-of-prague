@@ -486,10 +486,23 @@ impl State {
                         return self.wait("medical_policy_source");
                     }
                     let observation = self.observation(i)?;
+                    let r = &self.rigs[i];
+                    let wrecked = r.policy.wrecked || r.vehicle.car.damage > ambulance::WRECK_DAMAGE
+                        || r.vehicle.car.rollover().is_some() || r.vehicle.car.overturned();
+                    let may_leave = match r.policy.phase {
+                        Phase::Go => !r.patient.hurt,
+                        Phase::Work => !r.policy.crew_aboard
+                            && (!observation.outside || r.policy.done + f.dt > 20.),
+                        Phase::Leave => false,
+                    };
+                    if !wrecked && may_leave && !f.routes.way_out_ready(
+                        f.navigation, f.coverage, [r.vehicle.car.x,r.vehicle.car.y],
+                        |at,radius| f.environment.navigation_scope(at,radius),
+                    )? {
+                        return self.wait("medical_actual_departure_endpoint_support");
+                    }
                     let r = &mut self.rigs[i];
-                    r.policy.wrecked |= r.vehicle.car.damage > ambulance::WRECK_DAMAGE
-                        || r.vehicle.car.rollover().is_some()
-                        || r.vehicle.car.overturned();
+                    r.policy.wrecked = wrecked;
                     let step = if r.policy.wrecked {
                         None
                     } else {
