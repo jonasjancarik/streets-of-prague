@@ -3448,6 +3448,7 @@ impl App {
     }
     fn tick_game(&mut self,dt:f64)->Result<bool>{if (self.options.trams||self.options.buses||self.options.funiculars||self.options.ferries)&&!self.photo.active()&&!self.metro_trip.active()&&!self.navigation_map.active(){self.tick_tram_frame(dt)}else{self.tick_world_step(dt)}}
     fn tick_world_step(&mut self, dt: f64) -> Result<bool> {
+        let _cpu_phase = native_cpu_phase("world_step");
         if self.options.police&&self.options.rapier_r2&&self.police.owner.is_none(){
             #[cfg(feature="rapier-physics")]self.physics.r2_consumer_wait(Some("actual_full_source_police_cold_owner"));
             self.physics.discard_wall_debt();return Ok(false);
@@ -3757,6 +3758,7 @@ impl App {
         self.finish_world_city_tail(dt)
     }
     fn finish_world_city_tail(&mut self,dt:f64)->Result<bool>{
+        let _cpu_phase = native_cpu_phase("city_tail");
         if self.progress.health.dead()&&self.boats.active(){self.boats.reset_scene(self.scene_epoch); }
         let play_options=self.play_options();
         if !self.game.paused&&let Some(police)=&mut self.police.owner{police.tracers.update(dt)?;}
@@ -3891,6 +3893,7 @@ impl App {
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
+        let _cpu_phase = native_cpu_phase("city_traffic");
         let player_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PlayerAir);
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2{self.physics.plan_police_sources(u64::from(self.scene_epoch),self.police.owner.iter().filter(|p|p.full_source()).flat_map(|p|p.birth_regions()))?;}
@@ -11759,10 +11762,18 @@ impl ApplicationHandler<Event> for App {
 }
 // App construction contains large fixed owner records. Finish and unwind that
 // frame before entering callbacks on Windows' actual 1 MiB main-thread stack.
+fn native_cpu_spans_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("SOP_NATIVE_CPU_SPANS").is_some_and(|v|v=="1"))
+}
+fn native_cpu_phase(phase: &'static str) -> Option<tracing::span::EnteredSpan> {
+    native_cpu_spans_enabled().then(||tracing::info_span!("native_cpu_phase",phase).entered())
+}
 #[inline(never)]
 fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
     tracing_subscriber::fmt()
         .json()
+        .with_span_events(if native_cpu_spans_enabled(){tracing_subscriber::fmt::format::FmtSpan::CLOSE}else{tracing_subscriber::fmt::format::FmtSpan::NONE})
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
                 "sop_native=info,sop_app=info,sop_render=info,sop_physics::standing=warn,wgpu_core=warn,wgpu_hal=warn".into()

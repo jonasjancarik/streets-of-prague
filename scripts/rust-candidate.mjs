@@ -90,10 +90,14 @@ export function matchCase(lists, suffix) {
   return matches[0];
 }
 function envFor(root, target) {
-  return {...process.env, CARGO_INCREMENTAL: '0', CARGO_TARGET_DIR: target,
+  const env = {...process.env, CARGO_TARGET_DIR: target,
     SOP_NATIVE_PUBLIC: path.join(root, 'public'), SOP_NATIVE_PUBLIC_ROOT: path.join(root, 'public'),
     SOP_NATIVE_DATA: path.join(root, 'public/data/praha_now'),
     SOP_POLICE_ROUTE_DATA: path.join(root, 'public/data/ujezd_now'), SOP_TEST_UJEZD_DATA: path.join(root, 'public/data/ujezd_now')};
+  // The manifest enables only the native leaf. A global override would also
+  // rebuild the accepted dependency bank, or disable this persistent cache.
+  delete env.CARGO_INCREMENTAL;
+  return env;
 }
 // spawn() is the ownership witness: never enumerate/kill unrelated Cargo or game processes.
 export async function monitoredChild(command, args, options, {check = () => guardDisk(options.cwd), intervalMs = 10000, stop} = {}) {

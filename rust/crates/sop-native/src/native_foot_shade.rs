@@ -15,6 +15,29 @@ use std::sync::{
 };
 const MAX_HOMES: usize = 49;
 pub const MAX_OUTPUT_CPU_BYTES: usize = 3 * 1024 * 1024;
+// Added weak IR receipts:49 retained home/ground signatures, plus one
+// pending/work/completion transaction and one pre-overwrite stamp. Reserved
+// by Streaming's existing fixed CPU ledger BEFORE allocating these owners.
+pub(crate) const PROOF_BYTES: usize = (MAX_HOMES*(MAX_HOMES+1)+4*(MAX_HOMES+1))
+    * std::mem::size_of::<Option<Weak<sop_world::physics_source::Prepared>>>();
+/// Prefer the authenticated actual render producer. The default unrefined
+/// stream can instead use its matching Source IR, with that escaping pin paid
+/// BEFORE capture. Render-only/failed legacy packets keep their old behavior.
+pub(crate) fn ground_for_shade(ticket: Ticket, p: &PreparedTile) -> Result<Ground, facade_shade::Error> {
+    if p.world.render_ground_layers().is_some() || Ground::fallback_source(p).is_some() {
+        Ground::from_tile_with_source_proof(ticket, p)
+    } else {
+        Ground::from_tile(ticket, p)
+    }
+}
+pub(crate) fn ground_pin_bytes(p: &PreparedTile) -> Option<usize> {
+    let base=p.ground_world_pin_bytes().checked_add(p.ground_chunks_pin_bytes())?;
+    if p.world.render_ground_layers().is_some() { return Some(base); }
+    match Ground::fallback_source(p) {
+        Some(source)=>base.checked_add(source.retained_bytes())?.checked_add(2*std::mem::size_of::<usize>()),
+        None=>Some(base),
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Limit,
@@ -51,6 +74,7 @@ struct Seen {
     digest: [u8; 32],
     world: Weak<World>,
     chunks: Weak<Vec<Chunk>>,
+    proof: Option<Weak<sop_world::physics_source::Prepared>>,
     facade: Option<Weak<facade_route::PreparedTile>>,
     close: Option<Weak<Vec<Arc<sop_world::building_close::Complete>>>>,
 }
@@ -61,6 +85,7 @@ impl Seen {
             digest: p.source_digest,
             world: Arc::downgrade(&p.world),
             chunks: Arc::downgrade(&p.chunks),
+            proof: Ground::fallback_source(p).map(Arc::downgrade),
             close: source.then(|| Arc::downgrade(&p.close)),
             facade: if source {
                 p.facades.as_ref().map(Arc::downgrade)
@@ -71,6 +96,11 @@ impl Seen {
     }
     fn same_base(&self, b: &Self) -> bool {
         self.ticket == b.ticket && self.world.ptr_eq(&b.world) && self.chunks.ptr_eq(&b.chunks)
+            && match (&self.proof,&b.proof) {
+                (None,None)=>true,
+                (Some(a),Some(b))=>a.ptr_eq(b),
+                _=>false,
+            }
     }
     fn base_current(&self, c: &Cache<PreparedTile>) -> bool {
         c.resident(self.ticket.tile)
@@ -79,6 +109,11 @@ impl Seen {
             .is_some_and(|p| {
                 self.world.ptr_eq(&Arc::downgrade(&p.world))
                     && self.chunks.ptr_eq(&Arc::downgrade(&p.chunks))
+                    && match (&self.proof,Ground::fallback_source(p)) {
+                        (None,None)=>true,
+                        (Some(a),Some(b))=>a.ptr_eq(&Arc::downgrade(b)),
+                        _=>false,
+                    }
             })
     }
     fn current(&self, c: &Cache<PreparedTile>) -> bool {
@@ -103,6 +138,18 @@ impl Seen {
 /// Capture while the actual old base is still installed. Use before changing its
 /// CPU total or payload, not after a same-ticket replacement has occurred.
 pub struct OwnerStamp(Seen);
+#[cfg(test)]
+#[allow(dead_code, reason="Actual integration fixture invokes the private stamp guard")]
+pub(crate) fn check_actual_ir_stamp(ticket:Ticket,p:&mut PreparedTile) {
+    let before=Seen::new(ticket,p,false);
+    let original=std::mem::replace(&mut p.physics,Ok(None));
+    let changed=Seen::new(ticket,p,false);
+    assert!(before.world.ptr_eq(&changed.world)&&before.chunks.ptr_eq(&changed.chunks));
+    assert_eq!(before.digest,changed.digest);
+    assert!(!before.same_base(&changed),"same World/chunks cannot authenticate a different escaping IR owner");
+    p.physics=original;
+    assert!(before.same_base(&Seen::new(ticket,p,false)));
+}
 impl OwnerStamp {
     pub fn ticket(&self) -> Ticket {
         self.0.ticket
@@ -429,8 +476,7 @@ impl State {
                     break;
                 };
                 pin = pin
-                    .checked_add(p.ground_world_pin_bytes())
-                    .and_then(|b| b.checked_add(p.ground_chunks_pin_bytes()))
+                    .checked_add(ground_pin_bytes(p).ok_or(Error::Limit)?)
                     .ok_or(Error::Limit)?;
             }
             if !complete {
@@ -455,7 +501,7 @@ impl State {
             for id in &row.needed {
                 let r = cache.resident(*id).ok_or(Error::Stale)?;
                 let p = r.payload.as_ref().ok_or(Error::Stale)?;
-                grounds.push(Ground::from_tile(r.ticket, p).map_err(|_| Error::Stale)?);
+                grounds.push(ground_for_shade(r.ticket, p).map_err(|_| Error::Stale)?);
                 seen.push(Seen::new(r.ticket, p, false));
             }
             let plan = Plan {

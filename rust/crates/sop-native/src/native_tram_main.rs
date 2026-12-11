@@ -407,6 +407,7 @@ impl App {
     /// One actual real-frame credit; partial readiness retains its remaining
     /// world prefix and controls without replaying Wallet/PID/input edges.
     pub(super) fn tick_tram_frame(&mut self, real_dt: f64) -> Result<bool> {
+        let _cpu_phase = crate::native_cpu_phase("tram_frame");
         if self.tram_service.takeover.is_some()&&!self.finish_tram_takeover()?{self.tram_service.hold=Some("actual_tram_driver_preparing");return Ok(false);}
         #[cfg(feature="rapier-physics")]
         if self.options.rapier_r2&&self.game.paused{self.tram_service.fixed_clock.discard();}

@@ -32,6 +32,58 @@ fn immediate<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 #[test]
+fn actual_native_cold_shadow_uses_the_same_paid_precast_ground() -> Result<()> {
+    use sop_world::{building_close as close, building_shell, facade_shade as shade,
+        tile_job::PreparedTile, tile_sources::TileSources, streaming::Ticket};
+    let data=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index=Arc::new(MapIndex::decode(&std::fs::read(data.0.join("index.json"))?)?);
+    let sources=Arc::new(immediate(TileSources::fetch(&data))?);
+    let packet=|id| -> Result<PreparedTile> {
+        let mut bytes=immediate(TileBytes::fetch(&data,&index,id))?.with_source_ground()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49);
+        immediate(bytes.fetch_shell(&data,&index,building_shell::Request::Requested));
+        bytes.build_r1(index.clone(),Some(sources.clone()),None,||false)
+    };
+    let id=TileId(52,58);let ticket=Ticket{tile:id,generation:1};let mut p=packet(id)?;
+    let source=p.shell.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.as_ref().context("actual Source shell")?
+        .close.as_ref().map_err(|e|anyhow::anyhow!("{e}"))?.clone();
+    // All nine real completed clusters in the cold-failure receipt. The failed
+    // worker's earlier six-key selection was not captured; do not invent it.
+    let mut clusters=Vec::new();
+    for wall in [1035,619,2495,1031,2414,3428,3407,1659,626] {
+        let key=close::Key{ticket,wall,generation:1,digest:source.digest};
+        clusters.push(Arc::new(immediate(close::prepare_complete(source.clone(),key,&p.world,&data,&||false))?));
+    }
+    p.close=Arc::new(clusters);
+    let limits=shade::Limits::default();let needed=shade::needed_payload(&p,limits)?;
+    let mut packets=Vec::new();for &tile in needed.iter().filter(|&&tile|tile!=id){packets.push((tile,packet(tile)?));}
+    let mut old=Vec::new();let mut proven=Vec::new();
+    for &tile in &needed {
+        let page=if tile==id{&p}else{&packets.iter().find(|(t,_)|*t==tile).unwrap().1};
+        let t=Ticket{tile,generation:1};
+        let rounded=shade::Ground::from_tile(t,page)?;
+        let actual=native_foot_shade::ground_for_shade(t,page)?;
+        assert!(actual.matches(page));
+        let extra=if page.world.render_ground_layers().is_some(){0}else{
+            let ir=shade::Ground::fallback_source(page).context("actual default Source render/IR witness")?;
+            ir.retained_bytes()+2*std::mem::size_of::<usize>()
+        };
+        assert_eq!(rounded.pin_bytes()+extra,actual.pin_bytes(),"pre-cast World or exact additional Source IR pin");
+        assert_eq!(native_foot_shade::ground_pin_bytes(page),Some(actual.pin_bytes()),"complete payment before capture");
+        old.push(rounded);proven.push(actual);
+    }
+    let input=shade::Source::from_tile(ticket,&p,limits,&||false)?;
+    let baseline=shade::prepare(&input,&old,limits,&||false);
+    let result=shade::prepare(&input,&proven,limits,&||false)?;
+    assert!(result.source_triangles>0);assert!(result.covered_area>0.);
+    assert!((result.source_area-result.covered_area-result.quantized_area-result.collapsed_area).abs()<1e-8);
+    assert!(result.quantized_area<=result.source_area*1e-5);
+    assert!(matches!(shade::prepare(&input,&proven,limits,&||true),Err(shade::Error::Cancelled)));
+    native_foot_shade::check_actual_ir_stamp(ticket,&mut p);
+    eprintln!("actual cold shadow: clusters={} faces={} old={:?} covered={} quantized={} source_seams={}",p.close.len(),result.source_triangles,baseline.as_ref().map(|p|p.quantized_area),result.covered_area,result.quantized_area,result.source_seam_cells);
+    Ok(())
+}
+#[test]
 #[ignore = "actual retained Source/ground/worker lifetime; requires SOP_FACADE_CACHE"]
 fn actual_worker_publication_reset_and_pre_replace_release() -> Result<()> {
     let data =

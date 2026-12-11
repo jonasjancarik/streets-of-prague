@@ -33,5 +33,12 @@ debug = "line-tables-only"
 opt-level = 2
 debug = 0
 
+# Reuse the native leaf's compiler work between small integration repairs.
+# Keep the existing release optimization and16 codegen units; dependencies
+# retain their accepted non-incremental release artifacts.
+[profile.release.package.sop-native]
+incremental = true
+codegen-units = 16
+
 [patch.crates-io]
 naga = { path = "vendor/naga" }
