@@ -10042,7 +10042,10 @@ impl App {
         value
     }
     fn fail(&mut self, event_loop: &ActiveEventLoop, message: String) {
-        tracing::error!(%message);
+        // Ordinary OS-driven failures need the same actual pre-destruction
+        // ownership evidence as command failures. This is read-only: do not
+        // refresh, retry, advance or clean up before preserving it.
+        tracing::error!(%message, physics = %self.physics_status());
         self.failure = Some(message);
         event_loop.exit();
     }

@@ -132,13 +132,30 @@ impl App {
         status
     }
     pub(super) fn advance_r1_frame(&mut self, elapsed: f64) -> Result<()> {
-        let held = self.game.paused
+        let lifecycle_held = self.game.paused
             || self.suspended
             || self.occluded
             || self.startup_pending()
             || self.menu_loading
-            || self.mvp.is_none()
-            || !self.physics.ready()
+            || self.mvp.is_none();
+        // A retained Source phase owns an existing fixed credit. It may be
+        // waiting for new support/pictures that temporarily invalidate Scene
+        // readiness. Fresh-clock admission must not prevent that same phase
+        // from observing its real resources and releasing its own wait.
+        let retained = self.options.rapier_r2
+            && (self.city_continuation.is_some()
+                || self.contact_prefix.is_some()
+                || self.tram_service.frame_pending());
+        #[cfg(feature = "rapier-physics")]
+        let retained = retained || self.options.rapier_r2 && self.r2_prefix.is_some();
+        if retained {
+            self.physics.realtime_steps(elapsed, true)?;
+            if !lifecycle_held && self.tick_game(native_physics_main::DT)? {
+                self.input.jump = false;
+            }
+            return Ok(());
+        }
+        let held = lifecycle_held || !self.physics.ready()
             || self
                 .streaming
                 .as_ref()

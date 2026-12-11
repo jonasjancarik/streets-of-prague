@@ -424,7 +424,15 @@ impl State {
         if self.r2_hold.is_some(){self.discard_wall_debt();return Ok(false);}
         scene.prepare_r2_original(epoch,original,input).map_err(|e|anyhow::anyhow!("R2 actor admission: {e:?}"))?;
         if let Some((id,c,m))=owned{scene.prepare_r2_owned_original_with_previous(epoch,id,c,m,original,previous).map_err(|e|anyhow::anyhow!("R2 owned vehicle admission: {e:?}"))?;}
-        scene.prepare_r2_ridden(epoch,ridden,retired).map_err(|e|anyhow::anyhow!("R2 actual ridden admission: {e:?}"))?;
+        if let Err(error)=scene.prepare_r2_ridden(epoch,ridden,retired){
+            let sources=serde_json::Value::Array(ridden.iter().flatten().map(|p|serde_json::json!({
+                "id":p.vehicle.id(),"intent":format!("{:?}",p.intent),"matrix":p.matrix,
+                "physical":p.vehicle.car.physical.is_some(),"external":p.vehicle.car.external_motion,
+                "kind":format!("{:?}",p.vehicle.car.kind()),"point":[p.vehicle.car.x,p.vehicle.car.y],
+                "heading":p.vehicle.car.h,"parked":p.vehicle.source_parked_origin()
+            })).collect());
+            anyhow::bail!("R2 actual ridden admission: {error:?}; actual_sources={sources}");
+        }
         if !scene.prepare_r2_contact_budget(epoch).map_err(|e|anyhow::anyhow!("R2 sparse contact admission: {e:?}"))?{self.r2_consumer_wait(Some("actual_sparse_contact_capacity"));return Ok(false);}
         Ok(true)
     }
