@@ -306,7 +306,7 @@ impl View {
                 "fire retained wheel owner capacity"
             );
             let c = source.metadata.visual_wheels.street.centres;
-            let mounts = std::array::from_fn(|i| c[i / 3][i % 3]);
+            let mounts = std::array::from_fn(|i| if i % 4 < 3 { c[i / 4][i % 4] } else { 0. });
             self.wheels.push(Wheel {
                 id,
                 motion: HatchMotion::from_mounts(&mounts, [car.x, car.y])?,
@@ -384,6 +384,37 @@ impl View {
 
 fn car_beacon(car: &Car) -> bool {
     car.beacon != Some(sop_core::driving::Beacon::Off)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn actual_fire_cold_body_and_same_full_id_wheel_history_do_not_advance_the_car() {
+        let source=sop_world::models::fire_service::PreparedFire::prepare().unwrap();
+        let budget=GraphBudget::new(Default::default());
+        let ids=sop_core::city_identity::CityIds::new(&budget,4).unwrap();let lease=ids.allocate().unwrap();
+        let profile=sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Fire,None).unwrap();
+        let mut car=Car::from_profile(profile,1.,-179.,0.).unwrap();
+        let blow=sop_core::damage::Blow{x:1.,y:1.2,z:0.7,dx:-1.,dy:0.,dz:0.,r:0.8,depth:0.2,landed:false};
+        car.restore_dents(sop_core::damage::DentState::from_saved(Some(&[blow]),0,false).unwrap()).unwrap();
+        let dents=sop_render::city_cars::near::dents::Dents::from_car(&car);assert_ne!(dents,Default::default());
+        let mut view=View::new(&budget,4).unwrap();
+        let transform=|car:&Car|Transform{origin:[car.x,car.y,0.],axes:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]};
+        let before=(car.x,car.y,car.h,car.travel,car.external_motion);
+        view.body(&source,lease.id(),&car,transform(&car),[1.,0.],true,false,false,&mut|id,at,lamps|{assert_eq!(id,lease.id());assert_eq!(at,[car.x,car.y]);sop_render::car_environment::frame::pack_area(lamps,6)}).unwrap();
+        assert_eq!((car.x,car.y,car.h,car.travel,car.external_motion),before);
+        assert_eq!(view.input.len(),1);assert_eq!(view.wheels.len(),1);assert_eq!(view.input[0].id,lease.id());
+        assert_eq!(sop_render::car_environment::frame::unpack_area(view.input[0].pose.paint[3]as u32).1,6);
+        let roll=view.input[0].pose.roll;let plate=view.wheels[0].motion.registration();
+        assert!(view.body(&source,lease.id(),&car,transform(&car),[1.,0.],true,false,false,&mut|_,_,lamps|Ok(lamps)).is_err(),"duplicate current draw/full ID still refuses");
+        view.input.clear();car.x+=2.;
+        view.body(&source,lease.id(),&car,transform(&car),[0.,1.],true,false,false,&mut|_,_,lamps|Ok(lamps)).unwrap();
+        assert_eq!(view.wheels.len(),1);assert_eq!(view.wheels[0].motion.registration(),plate);
+        assert_ne!(view.input[0].pose.roll,roll);assert!(view.input[0].pose.roll.iter().all(|v|v.is_finite()));
+        assert_eq!(view.input[0].flash,[0.,1.]);assert_eq!(view.input[0].dents,dents);
+        assert_eq!(car.damage_state().unwrap().blows(),&[blow]);
+    }
 }
 fn flash(time: f64) -> [f32; 2] {
     let p = (time * 1.2) % 1.;
