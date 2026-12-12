@@ -62,3 +62,9 @@ and construct WorldPin::prepare from the real produced World. Its private byte
 value cannot be supplied as an arbitrary ready receipt. The two empty fixture
 chunk vectors use their genuine empty Arc owners. This fixes all-target callers,
 not only the production native binary.
+
+## Tile borders
+
+R324 4e751c6b0 and R325 936a96287 close small vertical gaps at road and terrain tile edges after bore cuts. The original ground, collision and support faces stay unchanged. R324 strict failed on constant-size slice iteration. R325 uses typed triangle groups. See .codex-attachments/r324a.log, r324b.log, r325a.log and r325b.log. Both original TINs disagree by 7.529 mm at x -4056 on the 53_57 and 53_58 boundary. All eight inspected refined edges remain at the same coordinates. The new faces descend 20 mm and retain material, UVs and visibility. At the identical estate camera, 115 of 600 pixels exceeded blue 75 in R323 and zero in R325 (r325-estate-border.json). The line was also absent on fresh reload. Paving specks within the square and along the starter curb remain open.
+
+[Estate captures and receipt](evidence/rust-rapier-r2-smoke/1797076148908-3856/result.json). For rows 520 through 639, sample the five columns centred on round(503 + 0.47 × (row − 520)) in r1-cold-third.png. Compare R323 1797074908957-9756 and R325 with the same camera. Peak blue fell from 193 to 54. This local comparison does not bound other tile height differences.
