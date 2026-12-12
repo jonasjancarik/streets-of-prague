@@ -539,6 +539,21 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         eprintln!("Municipal House worker output {} model {}", page.cpu_budget_bytes, marks.replacements[0].model.retained_bytes());
     }
     {
+        use crate::tile_job::physics_budget::WorkerBudget;
+        let home = TileId(52, 63);
+        let north = TileId(52, 64);
+        let ground = build(north, &[], false)?;
+        let pins = [Coverage::from_prepared_ground(Ticket { tile: north, generation: 1 }, &ground)?];
+        let budget = WorkerBudget::for_ground_donors(&pins)?;
+        assert_eq!(budget, WorkerBudget::SourceGround);
+        assert!(budget.bytes() <= 351_465_777);
+        let page = build(home, &pins, false)?;
+        assert_eq!(page.world.passages.required_ground_neighbors(), [north]);
+        assert!(page.world.passages.prepared.is_some());
+        assert!(page.world.landmarks.errors.is_empty(), "{:?}", page.world.landmarks.errors);
+        assert!(page.physics.as_ref().unwrap().is_none());
+    }
+    {
         let home = TileId(51, 64);
         let north = TileId(51, 65);
         let pending = build(home, &[], false)?;
