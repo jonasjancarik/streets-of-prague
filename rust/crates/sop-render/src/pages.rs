@@ -4,6 +4,7 @@ use anyhow::Context;
 use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
 mod view_history;
+pub use view_history::OverheadHistory;
 pub mod prefix;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) mod fallback_retirement;
@@ -133,7 +134,16 @@ impl Renderer {
     /// SAME page owners remain installed. World/source/support readiness is never
     /// changed by this camera-only draw policy, including all secondary consumers.
     pub fn source_page_view(&mut self, view: Option<sop_world::streaming::StreetView>) {
+        self.source_page_view_with_overhead(view, None);
+    }
+    pub fn source_page_view_with_overhead(&mut self, view: Option<sop_world::streaming::StreetView>, overhead: Option<OverheadHistory>) {
         for (ticket, page) in &mut self.pages {
+            if view.is_none() && overhead.is_some_and(|top| !top.keeps(ticket.tile, page.render_enabled)) {
+                // Still renderable in overhead. A secondary-only upload does
+                // not become a formerly shown tile on return to street view.
+                page.render_enabled = None;
+                continue;
+            }
             page.render_enabled = view_history::membership(
                 ticket.tile, page.ready, page.render_enabled, view,
             );

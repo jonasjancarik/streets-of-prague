@@ -265,7 +265,7 @@ impl App {
         if self.graphics_settings.manual.device_failed{
             self.graphics_settings.manual.device_failed=false;
             let retired=crate::native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
-            drop(retired);
+            if let Some((_, gpu)) = retired { self.retire_car_picture(gpu); }
             if let Some(stream)=&mut self.streaming{stream.device_reset();}
             self.initialize();
         }

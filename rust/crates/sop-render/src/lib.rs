@@ -167,7 +167,7 @@ pub mod native_shop_signs;
 pub mod native_stone;
 pub mod native_windows;
 mod pages;
-pub use pages::{PreparedTileReplacement,SOURCE_VIEW_PAGE_CPU_BYTES};
+pub use pages::{OverheadHistory,PreparedTileReplacement,SOURCE_VIEW_PAGE_CPU_BYTES};
 #[cfg(not(target_arch="wasm32"))]
 pub use pages::{PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
 pub mod tunnel_materials;

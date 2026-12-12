@@ -2,6 +2,33 @@
 use crate::*;
 use sop_render::city_cars::capacity::{NearCapacity, Ready, Selection};
 use sop_world::streaming::{TemporaryCpu, TemporaryGpu};
+pub(super) struct RetiredMotion {
+    rows: sop_render::near_city_cars::MotionHistory,
+    _credit: Option<TemporaryCpu>,
+}
+
+impl App {
+    pub(super) fn retire_car_picture(&mut self, mut gpu: Box<Gpu>) {
+        let Some(rows) = gpu.renderer.take_retiring_city_motion() else { return };
+        let mut credit = gpu.parking_picture_cpu.take();
+        // The entire old capacity loan remains live through renderer drop.
+        // Only the detached rows survive. Fixed cohorts already have a
+        // dedicated allowance within the ordinary body picture reservation.
+        drop(gpu);
+        if let Some(loan) = &mut credit {
+            loan.shrink_to(rows.bytes()).expect("retired subset of paid logical car vectors");
+        }
+        self.retired_motion = Some(RetiredMotion { rows, _credit: credit });
+    }
+
+    pub(super) fn adopt_car_picture(&mut self, gpu: &mut Gpu) -> Result<()> {
+        if let Some(saved) = &self.retired_motion {
+            gpu.renderer.recover_city_motion(&saved.rows)?;
+            self.retired_motion = None;
+        }
+        Ok(())
+    }
+}
 const RETIRE_CPU: usize = std::mem::size_of::<(Option<TemporaryGpu>, TemporaryCpu)>()
     + 6 * std::mem::size_of::<Box<dyn FnOnce() + Send>>();
 /// Rebuild the already-paid host census room before a replacement Gpu publishes.

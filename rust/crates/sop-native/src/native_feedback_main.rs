@@ -121,7 +121,7 @@ impl App {
                 .map_err(anyhow::Error::msg)?
             {
                 gpu.renderer.device.destroy();
-                drop(gpu);
+                self.retire_car_picture(gpu);
             }
             return Err(error.context("Native feedback clean capture"));
         }

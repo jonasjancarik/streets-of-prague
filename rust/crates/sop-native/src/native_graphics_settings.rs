@@ -537,7 +537,7 @@ impl App {
                     // the accepted Source request/CPU Scene and pause survive.
                     stream.shadow_failed_gpu=Some(candidate);
                     let retired=crate::native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
-                    if let Some((_,gpu))=retired{gpu.renderer.device.destroy();drop(gpu);}
+                    if let Some((_,gpu))=retired{gpu.renderer.device.destroy();self.retire_car_picture(gpu);}
                     self.streaming.as_mut().unwrap().shadow_failed_gpu=None;
                     self.initialize();
                 }

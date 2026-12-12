@@ -122,6 +122,19 @@ struct History {
     near: bool,
     motion: Option<HatchMotion>,
 }
+/// Only the published logical rows survive a device replacement. Pending
+/// poses, staging, model handles and frame sequence belong to the old device.
+pub struct MotionHistory(Vec<History>);
+impl MotionHistory {
+    pub fn bytes(&self) -> usize {
+        self.0.capacity() * size_of::<History>() + size_of::<Self>()
+    }
+}
+// The fixed cohort fits alongside the body picture and its upload overlap.
+// Expanded cohorts keep their own cache loan until the new owner adopts them.
+const _: () = assert!(BODY_PICTURE_PAYLOAD_BYTES + BODY_PICTURE_UPLOAD_BYTES
+    + 64 * 1024 + MAX_INSTANCES * size_of::<History>() + size_of::<MotionHistory>()
+    <= BODY_PICTURE_CPU_BYTES);
 #[derive(Clone, Copy)]
 struct Tagged {
     id: CityActorId,
@@ -939,6 +952,19 @@ fn pipelines(
     })
 }
 impl Renderer {
+    pub fn take_retiring_city_motion(&mut self) -> Option<MotionHistory> {
+        let frame = &mut self.near_city_cars.as_mut()?.frame;
+        (!frame.history.is_empty()).then(|| MotionHistory(std::mem::take(&mut frame.history)))
+    }
+    pub fn recover_city_motion(&mut self, saved: &MotionHistory) -> Result<()> {
+        let frame = &mut self.near_city_cars.as_mut().context("missing recovered near car bank")?.frame;
+        ensure!(frame.sequence == 0 && !frame.pending && frame.history.is_empty(),
+            "recovered city motion requires an unused frame");
+        ensure!(saved.0.len() <= frame.history.capacity() && saved.0.len() <= frame.next_history.capacity(),
+            "recovered city motion exceeds paid logical capacity");
+        frame.history.extend_from_slice(&saved.0);
+        Ok(())
+    }
     /// Discard actor-ID and picture history at a committed scene replacement.
     /// Model buffers and all prepaid vector capacities stay resident. Do not
     /// call during candidate preparation/cancellation or same-scene recovery.

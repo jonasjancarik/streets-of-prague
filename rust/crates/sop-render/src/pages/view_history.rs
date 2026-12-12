@@ -1,5 +1,26 @@
 use sop_world::streaming::{StreetView, TileId};
 
+/// Source main.ts world.update and tiles.ts picks/near. Only ordinary
+/// overhead has this descriptor. No change to overhead or secondary draws.
+#[derive(Clone, Copy)]
+pub struct OverheadHistory {
+    pub eye: [f64; 2],
+    pub origin: [f64; 2],
+    pub tile: f64,
+    pub view_radius: f64,
+}
+
+impl OverheadHistory {
+    pub(crate) fn keeps(self, id: TileId, previous: Option<bool>) -> bool {
+        let radius = self.view_radius + 100. + if previous == Some(true) { 40. } else { 0. };
+        let gap = |axis: usize, coord: i32| {
+            let edge = f64::from(coord) * self.tile - self.origin[axis];
+            (edge - self.eye[axis]).max(0.).max(self.eye[axis] - edge - self.tile)
+        };
+        gap(0, id.0).hypot(gap(1, id.1)) <= radius
+    }
+}
+
 /// A secondary pass can finish uploading a page between two primary views.
 /// Only a complete page selected by a primary view earns draw history.
 /// Unrestricted views (including overhead) select every complete page.
@@ -18,6 +39,22 @@ pub(crate) fn membership(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn overhead_uses_tile_edge_and_only_retains_drawn_tiles_in_extra_band() {
+        let mut top = OverheadHistory {
+            eye: [50., 50.], origin: [0., 0.], tile: 250., view_radius: 100.,
+        };
+        let edge = TileId(1, 0);
+        assert!(top.keeps(edge, None));
+        assert!(!top.keeps(TileId(1, 1), Some(true)));
+        top.eye[0] = 10.;
+        assert!(!top.keeps(edge, None));
+        assert!(!top.keeps(edge, Some(false)));
+        assert!(top.keeps(edge, Some(true)));
+        top.eye[0] -= 0.01;
+        assert!(!top.keeps(edge, Some(true)));
+    }
 
     fn street(direction: f64) -> Option<StreetView> {
         Some(StreetView::new(

@@ -1033,6 +1033,7 @@ struct App {
     mouse_down: bool,
     mouse_position: Option<(f64, f64)>,
     gpu: Option<Box<Gpu>>,
+    retired_motion: Option<native_parking_picture::RetiredMotion>,
     initializing: bool,
     generation: u64,
     last_device_fault: Option<serde_json::Value>,
@@ -2605,6 +2606,7 @@ impl App {
         if self.game.driving&&self.game.car.two_wheel().is_some()&&self.player_vehicle.city_id().is_some(){self.carried_bag.carry(self.game.car.courier);}
         self.shared_bikes_ui.reset();
         self.shared_bikes_budget_attempt=None;
+        self.retired_motion = None;
         if let Some(people) = &mut self.people_visuals {
             people.reset();
         }
@@ -5466,7 +5468,7 @@ impl App {
         self.profiler.marker("device_lost", fault.clone());
         self.last_device_fault = Some(fault);
         let retired=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted");
-        drop(retired);
+        if let Some((_, gpu)) = retired { self.retire_car_picture(gpu); }
         // The dead renderer's pages no longer own GPU resources. Release their
         // ledger charges before admitting the replacement's cold M013 uploads.
         if let Some(stream) = &mut self.streaming { stream.device_reset(); }
@@ -6597,7 +6599,8 @@ impl App {
         self.refresh_car_environment();
         self.refresh_street_vegetation()?;
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view)?;
-        if let Some(gpu)=&mut self.gpu{gpu.renderer.source_page_view(page_view);}
+        let overhead = self.source_overhead_history()?;
+        if let Some(gpu)=&mut self.gpu{gpu.renderer.source_page_view_with_overhead(page_view, overhead);}
         let gpu = self.gpu.as_ref().context("GPU not ready")?;
         let r = &gpu.renderer;
         anyhow::ensure!(!clean || r.source_scene().is_some(),"Photo clean framebuffer requires the actual source scene");
@@ -8523,10 +8526,11 @@ impl App {
         let pointer_panel=self.pointer_panel();
         let mut pointer_layout=None;
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
+        let overhead = self.source_overhead_history().ok().flatten();
         let Some(gpu) = &mut self.gpu else {
             return;
         };
-        gpu.renderer.source_page_view(page_view);
+        gpu.renderer.source_page_view_with_overhead(page_view, overhead);
         if self.streaming.is_some() {
             if self.options.source_atmosphere {
                 let sky = lighting::sky_with_policy_view(
@@ -9722,7 +9726,7 @@ impl App {
             self.last_device_fault=Some(serde_json::json!({"generation":generation,"source":"explicit_device_destroy","error":null,
                 "callback":loss.as_ref().map(|l|serde_json::json!({"reason":format!("{:?}",l.reason),"message":l.message}))}));
             if loss.is_none(){self.retired_device_loss=Some((generation,observer,gpu.renderer.queue.clone()));}
-            drop(gpu);
+            self.retire_car_picture(gpu);
             if let Some(stream) = &mut self.streaming { stream.device_reset(); }
             self.initialize();
             return serde_json::json!({"destroy_requested":true,"generation":generation});
@@ -10123,7 +10127,7 @@ impl ApplicationHandler<Event> for App {
         self.suspended = true;
         self.generation += 1;
         self.initializing = false;
-        self.gpu = None;
+        if let Some(gpu) = self.gpu.take() { self.retire_car_picture(gpu); }
         self.sync_audio_state();
         self.keys.clear();
         self.keyboard_keys.clear();
@@ -10512,7 +10516,7 @@ impl ApplicationHandler<Event> for App {
                         Ok(mut stream) => {
                             // Eight bounded1,024-row vectors grow256B each (2MiB);
                             // near/formed upload overlap adds512KiB. The remaining
-                            // 512KiB covers fixed packet copies. Charge before births,
+                            // 512KiB covers packet copies and fixed motion recovery. Charge before births,
                             // host staging or GPU Frame allocations, same Cache.
                             match stream.cache.reserve_temporary_cpu(sop_render::near_city_cars::BODY_PICTURE_CPU_BYTES){Some(credit)=>self.hatch_picture_credit=Some(credit),None=>{self.fail(event_loop,"Ordinary body picture CPU credit unavailable".into());return;}}
                             if let Err(e)=self.near_instances.try_reserve_exact(1024usize.saturating_sub(self.near_instances.len())){self.fail(event_loop,format!("Ordinary body host picture allocation: {e}"));return;}
@@ -10836,6 +10840,10 @@ impl ApplicationHandler<Event> for App {
                 if let Some(stream) = &self.streaming {
                     let funded = native_navigation_indicators::adopt(&stream.cache, &mut gpu);
                     self.navigation_indicators.adopted(funded);
+                }
+                if let Err(e) = self.adopt_car_picture(&mut gpu) {
+                    self.fail(event_loop, format!("Recovering city vehicle motion: {e:#}"));
+                    return;
                 }
                 self.gpu = Some(gpu);
                 self.prepare_metro_trip_gpu();
@@ -11667,7 +11675,7 @@ impl ApplicationHandler<Event> for App {
                         }
                         self.retire_auto_quality_device();
                         self.generation += 1;
-                        self.gpu = None;
+                        if let Some(gpu) = self.gpu.take() { self.retire_car_picture(gpu); }
                         self.initialize();
                         return;
                     }
@@ -12349,6 +12357,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         mouse_down: false,
         mouse_position: None,
         gpu: None,
+        retired_motion: None,
         initializing: false,
         generation: 0,
         last_device_fault: None,
