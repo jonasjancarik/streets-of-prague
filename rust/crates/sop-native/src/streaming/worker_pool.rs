@@ -79,6 +79,25 @@ pub(crate) fn reserve_available_worker<T>(cache:&Cache<T>,budget:sop_world::tile
     let bounded=within(budget,bytes)?;
     idle.take().or_else(||cache.reserve_temporary_cpu(bytes)).map(|p|(p,bounded))
 }
+/// A required ordinary replacement without donor aliases can run the
+/// phase-metered SourceGround recipe after retirement has been paid. Only
+/// current headroom is available here, never a loan from the old tile.
+pub(crate) fn reserve_plain_ground<T>(
+    cache: &Cache<T>,
+    ticket: sop_world::streaming::Ticket,
+    budget: sop_world::tile_job::physics_budget::WorkerBudget,
+    donors: usize,
+) -> Option<(TemporaryCpu, sop_world::tile_job::physics_budget::WorkerBudget)> {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    if donors != 0 || budget != WorkerBudget::SourceGround {
+        return None;
+    }
+    let resident = cache.resident(ticket.tile)?;
+    if resident.ticket != ticket || !resident.required() || resident.payload.is_none() {
+        return None;
+    }
+    reserve_available_worker(cache, budget, &mut None)
+}
 pub(crate) fn reserve_measured_retry<T>(cache:&Cache<T>,ticket:sop_world::streaming::Ticket,
     budget:sop_world::tile_job::physics_budget::WorkerBudget,idle:&mut Option<TemporaryCpu>)->Option<SourceRetry>{
     let needed=cache.resident(ticket.tile).filter(|r|r.ticket==ticket)?.cpu_rejection?.needed_bytes;
@@ -261,6 +280,41 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn plain_ground_replacement_uses_only_paid_current_headroom() {
+        use sop_world::tile_job::physics_budget::{GENERATED_MIN_BYTES, WorkerBudget};
+        let mut cache = Cache::new(Budget { tiles: 2, jobs: 1, cpu_bytes: 2048*MIB, gpu_bytes: 1 }).unwrap();
+        let tile = TileId(54, 60);
+        let mut demand = Demand { tile, priority: 0, required: true, cpu_required: true, gpu_requested: true };
+        cache.reconcile([demand]).unwrap();
+        let ticket = cache.requests()[0];
+        let base = WorkerBudget::SourceGround;
+        assert!(reserve_plain_ground(&cache, ticket, base, 0).is_none());
+        assert!(cache.finish(ticket, Ok(((), MIB))));
+        let held = cache.reserve_temporary_cpu(cache.cpu_headroom()-303_313_688).unwrap();
+        let mut stale = ticket;
+        stale.generation += 1;
+        assert!(reserve_plain_ground(&cache, stale, base, 0).is_none());
+        assert!(reserve_plain_ground(&cache, ticket, base, 1).is_none());
+        for other in [WorkerBudget::Generated, WorkerBudget::Maximum, WorkerBudget::SourceSupport] {
+            assert!(reserve_plain_ground(&cache, ticket, other, 0).is_none());
+        }
+        let (worker, actual) = reserve_plain_ground(&cache, ticket, base, 0).unwrap();
+        assert_eq!(actual, WorkerBudget::source_ground_within(303_313_688).unwrap());
+        assert_eq!(worker.bytes(), actual.bytes());
+        assert_eq!(cache.cpu_headroom(), 0);
+        assert!(cache.owns_temporary_cpu(&worker));
+        drop(worker);
+        let pressure = cache.reserve_temporary_cpu(cache.cpu_headroom()-GENERATED_MIN_BYTES+1).unwrap();
+        assert!(reserve_plain_ground(&cache, ticket, base, 0).is_none());
+        assert_eq!(cache.cpu_headroom(), GENERATED_MIN_BYTES-1);
+        drop(pressure);
+        demand.required = false;
+        demand.cpu_required = false;
+        cache.reconcile([demand]).unwrap();
+        assert!(reserve_plain_ground(&cache, ticket, base, 0).is_none());
+        drop(held);
+    }
     #[test]
     fn held_fixed_parking_yields_for_cpu_donor_without_refunding_live_owners(){
         use sop_world::tile_job::physics_budget::WorkerBudget;

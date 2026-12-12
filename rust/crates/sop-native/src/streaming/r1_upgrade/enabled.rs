@@ -990,6 +990,13 @@ impl Streaming {
         // holds the other CPU pins. After paying retirement, use the same
         // metered ground contract with only the free, reservable bytes.
         // Coupled aliases and predecoded donor models keep their full loans.
+        if permit.is_none() && !capture
+            && let Some((worker, actual)) =
+                worker_pool::reserve_plain_ground(&self.cache, old, budget, pins.len())
+        {
+            budget = actual;
+            permit = Some(worker);
+        }
         if permit.is_none() && !capture && pins.len()==1
             && matches!(budget, WorkerBudget::SourceGroundWithin{..})
             && !self.landmark_ground_required(pins[0].provenance().ticket.tile)
