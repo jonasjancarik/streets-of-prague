@@ -40,10 +40,15 @@ pub mod restore;
 )]
 pub mod transfer;
 
+type RetiredDocuments = (Arc<SaveData>, Option<Arc<SaveData>>);
+
 pub struct Session {
     root: Option<PathBuf>,
     base: Option<Arc<SaveData>>,
     base_car_key: Option<u64>,
+    // At most the last occupied document while the current save is Foot.
+    // Never serialized into Foot or reused across a scene installation.
+    last_occupied: Option<(u64, Arc<SaveData>)>,
     constructor_choice:Option<constructor::Choice>,
     busy: bool,
     pub interval: f64,
@@ -60,6 +65,7 @@ pub struct Snapshot {
     police_heat:Option<f64>,
 }
 struct NativeCar {
+    returning_source: Option<Arc<SaveData>>,
     source_owned_hatch:bool,
     key: u64,
     type_key: &'static str,
@@ -175,6 +181,7 @@ impl Session {
             root,
             base: None,
             base_car_key: None,
+            last_occupied: None,
             constructor_choice:None,
             busy: false,
             interval: 0.,
@@ -206,6 +213,7 @@ impl Session {
     pub fn clear_source_baseline(&mut self) -> Result<()> {
         ensure!(!self.busy,"save worker is busy");
         self.base=None;self.base_car_key=None;self.constructor_choice=None;
+        self.last_occupied = None;
         self.interval=0.;self.last_slot=None;self.message="F5 SAVE".into();
         Ok(())
     }
@@ -214,6 +222,7 @@ impl Session {
         ensure!(choice.as_ref().is_none_or(|c|car_key.is_some()&&c.owns(&data)),"constructor receipt belongs to another document or car lifetime");
         self.base = Some(data);
         self.base_car_key = car_key;
+        self.last_occupied = None;
         self.constructor_choice=choice;
         self.interval = 0.;
         self.message = "RESUMED   F5 SAVE".into();
@@ -254,6 +263,7 @@ impl Session {
                     heading: game.car.h,
                 },
                 Some(NativeCar {
+                    returning_source: None,
                     source_owned_hatch:false,
                     key,
                     type_key: "hatch",
@@ -293,7 +303,7 @@ impl Session {
     pub fn begin(
         &mut self,
         index: Arc<MapIndex>,
-        snapshot: Snapshot,
+        mut snapshot: Snapshot,
         slot: Option<String>,
     ) -> Result<WriteJob> {
         let root = self.root.clone().context("saving requires --save-dir")?;
@@ -306,6 +316,11 @@ impl Session {
                     && n.bytes().all(|b| b.is_ascii_digit())),
             "invalid source save slot"
         );
+        if let Some(car) = &mut snapshot.car {
+            car.returning_source = self.last_occupied.as_ref()
+                .filter(|(key, _)| *key == car.key)
+                .map(|(_, source)| source.clone());
+        }
         self.busy = true;
         self.message = "SAVING...".into();
         Ok(WriteJob {
@@ -319,18 +334,26 @@ impl Session {
         })
     }
     /// Return retired raw state to the host for worker-thread destruction.
-    pub fn finish(&mut self, written: Written) -> (bool, Option<Arc<SaveData>>) {
+    pub fn finish(&mut self, written: Written) -> (bool, Option<RetiredDocuments>) {
         self.busy = false;
         let full = written.storage_full();
         match written.result {
             Ok(data) => {
-                let retired = self.base.replace(data);
+                let mut retired = self.base.replace(data);
+                let older = if written.car_key.is_some() {
+                    self.constructor_choice = None;
+                    self.last_occupied.take().map(|(_, data)| data)
+                } else {
+                    if let Some(key) = self.base_car_key {
+                        self.last_occupied = retired.take().map(|data| (key, data));
+                    }
+                    None
+                };
                 self.base_car_key = written.car_key;
-                self.constructor_choice=None;
                 self.last_slot = Some(written.slot);
                 self.completed += 1;
                 self.message = "SAVED   F5 SAVE AGAIN".into();
-                (true, retired)
+                (true, retired.map(|document| (document, older)))
             }
             Err(error) => {
                 tracing::warn!(error = %format_args!("{error:#}"),"native save failed; previous slot retained");
@@ -431,11 +454,21 @@ impl WriteJob {
                     None => live::CarCapture::Exited,
                 },
             };
+            // Merge only the returning vehicle into the latest Foot document.
+            // The newer wallet, mission, weather and all other fields win.
+            let returning = s.car.as_ref().and_then(|car| car.returning_source.as_ref());
+            let rejoined = if let Some(previous) = returning {
+                let raw = previous.field_raw(&["car"])?.context("returning vehicle absent")?;
+                Some(base.patched([persistence::SavePatch::from_raw(&["car"], raw.get())])?)
+            } else {
+                None
+            };
+            let base = rejoined.as_ref().unwrap_or(base);
             let baseline_on_foot = base
                 .field_raw(&["car"])?
                 .is_some_and(|raw| raw.get().trim() == "null");
-            let same_car = self.base_car_key == s.car.as_ref().map(|c| c.key);
-            let constructor_choice=same_car&&self.constructor_choice.as_ref().zip(self.base.as_ref()).zip(s.car.as_ref()).is_some_and(|((choice,data),car)|choice.matches_descriptor(data,car.type_key,car.variant_name.as_deref(),&car.paint));
+            let same_car = returning.is_some() || self.base_car_key == s.car.as_ref().map(|c| c.key);
+            let constructor_choice=same_car&&self.constructor_choice.as_ref().zip(returning.or(self.base.as_ref())).zip(s.car.as_ref()).is_some_and(|((choice,data),car)|choice.matches_descriptor(data,car.type_key,car.variant_name.as_deref(),&car.paint));
             let taxi_baseline = descriptor
                 .filter(|d| d.type_key == "taxi" && same_car && !baseline_on_foot&&!constructor_choice)
                 .map(|d| four_wheel::taxi_capture_baseline(base, d))

@@ -65,6 +65,7 @@ impl Session {
             mission: None,
             police_heat:None,
             car: Some(NativeCar {
+                returning_source: None,
                 source_owned_hatch:false,
                 key: owner.key,
                 type_key: game.car.logical_key(),

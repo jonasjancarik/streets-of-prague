@@ -244,6 +244,35 @@ fn damaged_hatch_manual_file_resume_keeps_real_dents_lamps_and_opaque_source_fie
     assert!(!game.car.damage_state().unwrap().ram());
     assert!(saved.field_raw(&["car", "ram"]).unwrap().is_none());
     assert!(restore::Resume::read(&root, "hand:1", &index()).is_ok());
+
+    // Intervening Foot autosaves must stay car-free. Only the exact prior
+    // lifetime can reclaim its metadata, even if another car looks identical.
+    let foot = Game::default();
+    assert!(!foot.driving);
+    for key in [7, 8] {
+        for at in [3., 4.] {
+            let snapshot = Session::snapshot(at, &foot, &p, "#a03f3f", 0).unwrap();
+            let write = session.begin(index(), snapshot, Some("auto".into())).unwrap().run();
+            assert!(session.finish(write).0);
+            assert_eq!(session.source_data().unwrap().field_value(&["car"]).unwrap(), Some(json!(null)));
+        }
+        let snapshot = Session::snapshot_owned_four_wheel(5., &game, &p, four_wheel::Descriptor {
+            key, class: FourWheelClass::Hatch, paint: &vehicle.paint,
+        }).unwrap();
+        let write = session.begin(index(), snapshot, Some("hand:2".into())).unwrap().run();
+        assert!(session.finish(write).0);
+        let record = session.source_data().unwrap();
+        if key == 7 {
+            check_blows(record, f["normalized_raw"].as_str().unwrap());
+            assert!(record.field_raw(&["car", "note"]).unwrap().is_some());
+        } else {
+            assert!(record.field_raw(&["car", "note"]).unwrap().is_none());
+            assert!(array(record).iter().all(|raw| {
+                let blow = RawObject::parse(raw).unwrap();
+                blow.get("origin").is_none() && blow.get("opaque").is_none()
+            }));
+        }
+    }
 }
 #[test]
 fn actual_source_nearest_merge_at_eight_retains_correct_surviving_opaque_objects() {
