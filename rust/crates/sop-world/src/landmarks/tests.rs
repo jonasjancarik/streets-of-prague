@@ -512,18 +512,32 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         if sources.traffic_sign_source().is_some() {
             ready(input.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))?;
         }
-        if !donors.is_empty() {
+        if !donors.is_empty() || id == TileId(58, 64) {
             ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], donors))?;
         }
         if capture {
             input.build_r1_with_coverage(index.clone(), Some(sources.clone()), None, donors, || false)
         } else {
-            let budget = crate::tile_job::physics_budget::WorkerBudget::for_ground_donors(donors)?;
+            use crate::tile_job::physics_budget::WorkerBudget;
+            let budget = if donors.is_empty() {
+                WorkerBudget::SourceGround
+            } else {
+                WorkerBudget::for_ground_donors(donors)?
+            };
             input.with_worker_budget(budget).with_source_ground().build_with_sources_and_coverage_and_bins(
                 index.clone(), Some(sources.clone()), donors, None, || false,
             )
         }
     };
+    {
+        let page = build(TileId(58, 64), &[], false)?;
+        let marks = &page.world.landmarks;
+        assert!(marks.errors.is_empty(), "{:?}", marks.errors);
+        assert_eq!(marks.replacements[0].model.name.as_ref(), "obecni");
+        assert!(marks.replacements[0].model.atlases_ready());
+        assert!(page.physics.as_ref().unwrap().is_none());
+        eprintln!("Municipal House worker output {} model {}", page.cpu_budget_bytes, marks.replacements[0].model.retained_bytes());
+    }
     // The reverse direction needs the actual old home ground while building
     // the adjacent alias. Without it the donor loses unrelated openings.
     {

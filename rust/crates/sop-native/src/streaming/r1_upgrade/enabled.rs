@@ -838,6 +838,7 @@ impl Streaming {
         let required_coarse=self.required_coarse_cpu();
         let source_cpu_priority=physics.needs_cpu_preparation(&self.cache)||required_coarse||self.actor_gpu_waiting();
         let mut selected = None;
+        let mut selected_passage = false;
         let distance=|tile:TileId| {
             let x=(f64::from(tile.0)+0.5)*self.index.tile-self.index.origin[0]-eye[0];
             let y=(f64::from(tile.1)+0.5)*self.index.tile-self.index.origin[1]-eye[1];
@@ -880,7 +881,15 @@ impl Streaming {
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
             if !ground_neighbors_ready(&self.cache,p,landmark_coupled)? && (requires_landmark_donor||p.world.source_ground&&!needs_ir&&!landmark_needed){self.upgrades.wait=Some("actual_source_neighbor_ground");continue;}
-            if selected.as_ref().is_none_or(|(old,_,_,_,_,_):&(Ticket,_,_,_,_,_)|distance(r.ticket.tile)<distance(old.tile)) {
+            // Inside the secondary phase, finish ready passage dependencies
+            // before a nearer optional model can occupy their worker credit.
+            // Mandatory Scene and protected quality requests retain precedence.
+            let passage = !required_phase && pending;
+            if selected.as_ref().is_none_or(|(old,_,_,_,_,_):&(Ticket,_,_,_,_,_)| {
+                if passage != selected_passage { passage }
+                else { distance(r.ticket.tile) < distance(old.tile) }
+            }) {
+                selected_passage = passage;
                 selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),capture,scene));
             }
         }
@@ -897,9 +906,15 @@ impl Streaming {
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
         use sop_world::tile_job::physics_budget::WorkerBudget;
+        // Use the ordinary Source worker contract for an upgrade too. An
+        // absent Collector frees only its own reservation, never a render page.
+        let ordinary = worker_pool::source_budget(
+            true, capture, self.ground_spacing.is_some(), self.facades.is_some(),
+            self.source.inner.dynamic_country().is_some(),
+        );
         let mut budget = if pins.is_empty() {
-            self.r1_worker_budget()
-        } else if !capture && self.ground_spacing.is_none() && self.facades.is_none() {
+            ordinary
+        } else if ordinary == WorkerBudget::SourceGround {
             WorkerBudget::for_ground_donors(&pins)?
         } else {
             WorkerBudget::Maximum
