@@ -154,12 +154,36 @@ impl NativeMotion {
     /// Protect only an already-touching Source footprint, not its broad swept
     /// neighbourhood. The real Registry still prepays/promotes the target.
     pub fn sleeping_parked_contact_relevant(&self,epoch:u32,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds)->Result<bool,Error>{
+        self.sleeping_parked_contacts(epoch, ids)(parked)
+    }
+
+    /// One promotion pass borrows the same Motion, epoch and parked issuer.
+    /// Only a complete scan proves the source checks for a later distant pair.
+    /// A hit or an error may have left an unchecked suffix.
+    pub fn sleeping_parked_contacts<'a>(
+        &'a self,
+        epoch: u32,
+        ids: &'a sop_core::city_identity::CityIds,
+    ) -> impl FnMut(&sop_core::traffic::ParkedCar) -> Result<bool, Error> + 'a {
+        let mut checked = false;
+        move |parked| {
+            let hit = self.sleeping_parked_scan(epoch, parked, ids, checked)?;
+            checked |= !hit;
+            Ok(hit)
+        }
+    }
+
+    fn sleeping_parked_scan(&self,epoch:u32,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,checked:bool)->Result<bool,Error>{
         if let Some(error)=self.fatal{return Err(error);}
         if epoch==0||!ids.is_parked_pool()||!parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
         let target=parked.car();let height=parked.support().height.filter(|h|h.is_finite()).ok_or(Error::MissingBody)?;
         body_contact::validate(target).map_err(Error::Contact)?;
         for v in &self.loose{
             let source=&v.vehicle;let car=&source.car;
+            // Same strict Source footprint as below. Nearby pairs still use
+            // the original ordered lease, readback, floor and circle checks.
+            let distant = || (car.x - target.x).abs() >= 7. || (car.y - target.y).abs() >= 7.;
+            if checked && distant() { continue; }
             if !source.source_parked_origin()||car.requires_external_import(){continue;}
             let Some(state)=car.external_motion else{continue;};
             if !state.sleeping||state.linear_velocity!=[0.;3]||state.angular_velocity!=[0.;3]{continue;}
@@ -168,7 +192,7 @@ impl NativeMotion {
             let suspended=source.source_parked_readback(u64::from(epoch),state.sequence);
             if state.owner!=u64::from(epoch)||!current&&!suspended||!state.valid_wheels(){return Err(Error::Sequence);}
             let source_height=v.vehicle.support.height.filter(|h|h.is_finite()).ok_or(Error::MissingBody)?;
-            if (car.x-target.x).abs()>=7.||(car.y-target.y).abs()>=7.||body_contact::apart(Some(source_height),Some(height)){continue;}
+            if (!checked && distant()) || body_contact::apart(Some(source_height),Some(height)){continue;}
             let a=car.collision_circles().map_err(Error::Contact)?;let b=target.collision_circles().map_err(Error::Contact)?;
             if body_contact::touching(&a,&b){return Ok(true);}
         }

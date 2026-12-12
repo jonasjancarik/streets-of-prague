@@ -169,6 +169,27 @@ fn actual_sleeping_parked_readback_is_not_a_legacy_mover_but_contacts_still_run_
    // retained finite source is asleep. No allocation, wake or broad sweep.
    let used=graph.budget().usage().bytes;let counters=(motion.counters().queries,motion.counters().candidates,motion.counters().pairs,motion.counters().standing_work);
    assert!(motion.sleeping_parked_contact_relevant(2,&query.car,&pool).unwrap());
+   {
+    let mut scan = motion.sleeping_parked_contacts(2, &pool);
+    let x = query.car.car().x;
+    for offset in [0., 8., 7., -20., 0.] {
+     query.car.car_mut().x = x + offset;
+     assert_eq!(scan(&query.car), motion.sleeping_parked_contact_relevant(2, &query.car, &pool));
+    }
+    // Even after a complete miss, the target itself is never prevalidated.
+    query.car.car_mut().x = f64::NAN;
+    assert!(matches!(scan(&query.car), Err(Error::Contact(_))));
+    query.car.car_mut().x = x;
+    assert_eq!(scan(&query.car), Ok(true));
+   }
+   {
+    let x = query.car.car().x;
+    query.car.car_mut().x = x + 20.;
+    let mut stale = motion.sleeping_parked_contacts(3, &pool);
+    assert_eq!(stale(&query.car), Err(Error::Sequence));
+    assert_eq!(stale(&query.car), Err(Error::Sequence));
+    query.car.car_mut().x = x;
+   }
    assert_eq!(graph.budget().usage().bytes,used);assert_eq!((motion.counters().queries,motion.counters().candidates,motion.counters().pairs,motion.counters().standing_work),counters);
    let x=query.car.car().x;query.car.car_mut().x=x+7.;assert!(!motion.sleeping_parked_contact_relevant(2,&query.car,&pool).unwrap());query.car.car_mut().x=x;
    let height=motion.vehicle(id).unwrap().support.height;motion.vehicle_mut(id).unwrap().support.height=Some(4.);assert!(!motion.sleeping_parked_contact_relevant(2,&query.car,&pool).unwrap());motion.vehicle_mut(id).unwrap().support.height=height;
