@@ -531,6 +531,8 @@ impl TileBytes {
         capture_physics:bool,cancelled:impl Fn()->bool,allowance:usize,
     )->Result<PreparedTile>{
         ensure!(!cancelled(), "tile preparation cancelled");
+        let (loan, coverage_bytes) = self.donor_loan(coverage, capture_physics)?;
+        self.worker_budget = loan;
         let worker_bytes=self.worker_budget.bytes().min(allowance);
         self.check_worker_profile()?;
         if let physics_budget::WorkerBudget::GeneratedWithin{bytes}=self.worker_budget{physics_budget::WorkerBudget::generated_within(bytes)?;}
@@ -544,7 +546,6 @@ impl TileBytes {
             .len()
             .checked_mul(16)
             .context("metadata budget overflow")?;
-        let coverage_bytes=checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
         let sign_neighbor_bytes=self.signs.as_ref().map_or(0,|s|s.as_ref().map_or_else(|e|e.capacity(),|s|s.retained_bytes()));
         let shell_input_bytes=self.shell.as_ref().map_or_else(|e|e.capacity(),|s|s.as_ref().map_or(0,|s|s.bytes));
         let relief_input_bytes=self.relief_input_bytes();

@@ -499,7 +499,7 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
     let assets = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
-    let build = |id, donors: &[Coverage]| -> anyhow::Result<_> {
+    let build = |id, donors: &[Coverage], capture: bool| -> anyhow::Result<_> {
         let mut input = ready(TileBytes::fetch(&files, &index, id))?
             .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
             .with_standing_request(crate::standing_trees::Request::Requested)
@@ -515,17 +515,23 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         if !donors.is_empty() {
             ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], donors))?;
         }
-        input.build_r1_with_coverage(index.clone(), Some(sources.clone()), None, donors, || false)
+        if capture {
+            input.build_r1_with_coverage(index.clone(), Some(sources.clone()), None, donors, || false)
+        } else {
+            input.with_source_ground().build_with_sources_and_coverage_and_bins(
+                index.clone(), Some(sources.clone()), donors, None, || false,
+            )
+        }
     };
     let home = TileId(56, 64);
-    let pending = build(home, &[])?;
+    let pending = build(home, &[], true)?;
     let required = pending.world.passages.pending_ground_neighbors();
     assert_eq!(required, [TileId(55, 64), TileId(56, 63)]);
     let mut donors = Vec::new();
     for tile in required.iter().copied().chain([TileId(57, 64)]) {
-        donors.push(Coverage::from_prepared_ground(Ticket { tile, generation: 1 }, &build(tile, &[])?)?);
+        donors.push(Coverage::from_prepared_ground(Ticket { tile, generation: 1 }, &build(tile, &[], true)?)?);
     }
-    let page = build(home, &donors)?;
+    let page = build(home, &donors, true)?;
     let marks = &page.world.landmarks;
     assert!(marks.errors.is_empty(), "{:?}", marks.errors);
     assert_eq!(marks.replacements.iter().map(|r| r.model.name.as_ref()).collect::<Vec<_>>(),
@@ -536,6 +542,15 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
     assert_eq!(edits.len(), 389);
     assert!(edits.iter().all(|e| !marks.excludes(e.parent)));
     assert!(page.physics.as_ref().unwrap().as_ref().unwrap().stats().triangles > 0);
+    // The west passage also requires the square after all five models load.
+    let square = Coverage::from_prepared_ground(Ticket { tile: home, generation: 2 }, &page)?;
+    let ground = build(TileId(55, 64), std::slice::from_ref(&square), false)?;
+    assert!(ground.world.passages.prepared.is_some());
+    assert!(ground.physics.as_ref().unwrap().is_none());
+    let west = build(TileId(55, 64), &[square], true)?;
+    assert!(west.world.passages.prepared.is_some());
+    assert_eq!(west.world.passages.required_ground_neighbors(), [home]);
+    assert!(west.physics.as_ref().unwrap().as_ref().unwrap().stats().triangles > 0);
     Ok(())
 }
 

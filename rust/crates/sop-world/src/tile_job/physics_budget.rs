@@ -255,6 +255,39 @@ impl TileBytes {
     ) -> Result<PreparedTile> {
         self.build_r1_with_coverage(index,sources,catalogue,&[],cancelled)
     }
+    /// A ground pin can own several fully decoded landmark models. Reserve
+    /// those immutable buffers for the entire job outside the terrain
+    /// decoder, reducing the actual child loan by the same number of bytes.
+    /// All other donor allocations still enter the ordinary input category.
+    pub(super) fn donor_loan(
+        &self,
+        coverage: &[crate::native_wires::Coverage],
+        capture: bool,
+    ) -> Result<(WorkerBudget, usize)> {
+        let full = checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
+        if self.worker_budget != WorkerBudget::Maximum
+            || !self.facades.as_ref().is_ok_and(Option::is_none)
+            || self.facade_index.is_some()
+            || (!capture && (!self.source_ground_requested || self.ground_spacing.is_some()))
+        {
+            return Ok((self.worker_budget, full));
+        }
+        let models = checked_bytes(coverage.iter().flat_map(|pin| {
+            pin.world().landmarks.replacements.iter().map(|r| r.model.retained_bytes())
+        }))?;
+        if models == 0 {
+            return Ok((self.worker_budget, full));
+        }
+        let remaining = self.worker_budget.bytes().checked_sub(models)
+            .context("landmark donor model loan")?;
+        let child = if capture {
+            WorkerBudget::generated_within(remaining.min(WorkerBudget::Generated.bytes()))?
+        } else {
+            WorkerBudget::source_ground_within(remaining.min(WorkerBudget::SourceGround.bytes()))?
+        };
+        Ok((child, full.checked_sub(models).context("donor model pin accounting")?))
+    }
+
     pub fn build_r1_with_coverage(
         mut self,index:Arc<MapIndex>,sources:Option<Arc<crate::tile_sources::TileSources>>,
         catalogue:Option<Arc<crate::native_bins::Catalogue>>,coverage:&[crate::native_wires::Coverage],cancelled:impl Fn()->bool,
@@ -270,11 +303,12 @@ impl TileBytes {
             .and_then(Option::as_ref)
             .map_or(0, Vec::capacity)
             + self.facade_index.as_ref().map_or(0, Vec::capacity);
+        let (budget, _) = self.donor_loan(coverage, true)?;
         ensure!(
-            phase_sum([r1_preflight_bytes(self.worker_budget,
+            phase_sum([r1_preflight_bytes(budget,
                 self.facades.as_ref().is_ok_and(Option::is_none)
                     &&self.facade_index.is_none())?,
-                self.facade_staging_bytes])? <= self.worker_budget.bytes(),
+                self.facade_staging_bytes])? <= budget.bytes(),
             "R1 live facade staging exceeds capture phase budget"
         );
         ensure!(
