@@ -3,6 +3,7 @@
 use super::*;
 use crate::AssetSource;
 use glam::DVec3;
+mod plaque;
 mod street;
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -295,12 +296,17 @@ pub async fn prepare(
                 && s.caption.as_ref().is_some_and(|s| s.len() <= 160)),
         "complete street offer metadata envelope"
     );
-    ensure!(
-        geometry.plaque_mounts().is_empty(),
-        "required authored memorial plaque consumer unavailable"
-    );
     let n = DVec3::from_array(w.normal.map(f64::from));
     let right = DVec3::new(n.z, 0., -n.x);
+    if !geometry.plaque_mounts().is_empty() {
+        let [x, _, z] = w.bounds[0].map(f64::from);
+        let seed = (x * 7. + z * 13.).abs().round();
+        let outward = DVec3::new(n.x, 0., n.z);
+        for (k, mount) in geometry.plaque_mounts().iter().enumerate() {
+            let at = DVec3::from_array(mount.map(f64::from));
+            out.plaque(at, outward, right, (seed + k as f64) % 2. != 0.)?;
+        }
+    }
     for house in &labels.houses {
         let at = DVec3::from_array(geometry.door_plates()[house.mount].map(f64::from));
         let both = !house.cp.is_empty() && !house.co.is_empty();
