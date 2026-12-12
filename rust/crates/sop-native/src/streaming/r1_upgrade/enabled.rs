@@ -695,6 +695,21 @@ impl Streaming {
             while pending.uploaded < smoke_end+candidate.tile.world.landmarks.replacements.len() {
                 let at = pending.uploaded;
                 if at>=smoke_end {
+                    // Reuse populates the entire private page in one paid
+                    // handoff. It is not a partially uploaded first model.
+                    // Validate the new ticket, every ordinal, its World and
+                    // the still-owned external loan before advancing the bank.
+                    if at==smoke_end {
+                        let world=&candidate.tile.world;
+                        let external=renderer.external_landmark_gpu_bytes(&self.cache,world);
+                        if external!=0 {
+                            ensure!(external==world.landmarks.retained_gpu_bytes()
+                                &&renderer.acknowledged_landmark_gpu_bytes(next,world)?==external,
+                                "shared landmark bank owner or retained invoice changed");
+                            pending.uploaded+=world.landmarks.replacements.len();
+                            continue;
+                        }
+                    }
                     if !renderer.upload_landmark_model_bounded(next,&candidate.tile.world,at-smoke_end,bytes_left)?{self.upgrades.wait=Some("primary_landmark_upload");return Ok(true);}
                     pending.uploaded+=1;continue;
                 }
