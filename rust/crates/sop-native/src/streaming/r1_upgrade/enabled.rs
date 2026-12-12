@@ -194,7 +194,7 @@ impl State {
         let Some((bytes,blocked_lane))=need else{return false;};
         (blocked_lane||headroom<bytes)&&self.joined_optional_gpu_wait()
     }
-    pub(crate) fn yield_for_parking_recipe(&self, bytes: usize, headroom: usize) {
+    pub(crate) fn yield_for_parking_recipe(&mut self, bytes: usize, headroom: usize) {
         if bytes <= sop_world::tile_job::physics_budget::WORKER_BYTES
             && self.preempt_for_parking(Some((bytes, false)), headroom)
         {

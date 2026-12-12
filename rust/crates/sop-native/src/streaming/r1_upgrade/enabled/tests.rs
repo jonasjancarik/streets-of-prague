@@ -308,12 +308,12 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(!retained.preempt_for_required_cpu(true),"partial uploads keep their actual Queue ownership for physics too");
     retained.pending.as_mut().unwrap().uploaded=0;
     let paid = cache.counts().cpu_bytes;
-    let cancelled = || retained.pending.as_ref().unwrap().cancel.load(Ordering::Acquire);
+    let cancelled = |state: &State| state.pending.as_ref().unwrap().cancel.load(Ordering::Acquire);
     retained.yield_for_parking_recipe(64 * 1024 * 1024, 64 * 1024 * 1024);
     retained.yield_for_parking_recipe(sop_world::tile_job::physics_budget::WORKER_BYTES + 1, 0);
-    assert!(!cancelled());
+    assert!(!cancelled(&retained));
     retained.yield_for_parking_recipe(64 * 1024 * 1024, 54_473_341);
-    assert_eq!(cancelled(), !capture);
+    assert_eq!(cancelled(&retained), !capture);
     assert_eq!(cache.counts().cpu_bytes, paid, "a cancellation request refunds nothing");
     let before=cache.counts().cpu_bytes;
     let mut pool=crate::streaming::worker_pool::SourceWorkerPool::default();
