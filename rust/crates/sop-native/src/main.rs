@@ -11383,6 +11383,7 @@ impl ApplicationHandler<Event> for App {
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.graphics_settings.inputs().street,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 self.poll_manual_quality();
                 self.poll_ground_spacing();
+                self.poll_shadow_edit();
                 self.poll_view_distance();
                 self.poll_car_probe();
                 sample.stream_install_ms = elapsed(stream_clock);

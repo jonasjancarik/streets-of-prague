@@ -103,6 +103,7 @@ pub(crate) fn claim_parking_sources(cache:&Cache<PreparedTile>,index:&Arc<MapInd
 pub struct Streaming {
     gpu_profile:gpu_profile::Profile,
     pub(crate) shadow_gpu:sop_world::streaming::TemporaryGpu,
+    pub(crate) shadow_wait: Option<crate::native_graphics_settings::ShadowWait>,
     pub(crate) car_shade_gpu:Option<sop_world::streaming::TemporaryGpu>,
     /// A failed submission may still own Queue resources. Held until device retirement.
     pub(crate) shadow_failed_gpu:Option<sop_world::streaming::TemporaryGpu>,
@@ -765,7 +766,7 @@ impl Streaming {
             cpu_admission_attempts:0,
             cpu_admission_recent:[None;8],
             _cpu_admission_charge:cpu_admission_charge,
-            ironwork,street_vegetation,shadow_gpu,shadow_failed_gpu:None,car_shade_gpu,
+            ironwork,street_vegetation,shadow_gpu,shadow_failed_gpu:None,shadow_wait:None,car_shade_gpu,
             map_scope,
         })
     }
@@ -1373,7 +1374,7 @@ impl Streaming {
             // adds no demand: only the already-requested, fully reserved normal
             // upload below is eligible, with the same cursor/commit/ACK gates.
             if !source_priority::initial_upload(resident.readiness==Readiness::Collision,resident.gpu_requested(),
-                self.required_gpu.protected(ticket),self.required_gpu.complete,
+                self.required_gpu.protected(ticket),self.required_gpu.complete && self.shadow_wait.is_none(),
                 self.initial_source_upload_required(physics.as_deref(),ticket)){continue;}
             if resident.gpu_bytes == 0 && !self.required_gpu.protected(ticket)
                 && !self.initial_source_upload_required(physics.as_deref(), ticket)
@@ -1467,7 +1468,7 @@ impl Streaming {
         // The exact mandatory actor claim is retried at the start of this
         // update. Optional fine banks must not race it while still refused;
         // all current geometry/CPU/physics owners stay retained and drawable.
-        if self.required_gpu.complete && !self.actor_gpu_waiting() {
+        if self.required_gpu.complete && !self.actor_gpu_waiting() && self.shadow_wait.is_none() {
         self.upload_wires(renderer, &mut bytes_left)?;
         self.shades.upload(&mut self.cache,renderer,&mut bytes_left)?;
         self.water.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left)?;
@@ -1564,6 +1565,7 @@ impl Streaming {
         self.sign_gpu_overlap=0;
         self.last_demand=None;
         self.shadow_failed_gpu=None;
+        self.shadow_wait=None;
         self.uploads.clear();
         self.wires.gpu_reset();
         self.water.reset_render();self.shades.reset_render();self.tram_rails.reset_render();self.tram_bed.reset_render();self.close.reset_render();

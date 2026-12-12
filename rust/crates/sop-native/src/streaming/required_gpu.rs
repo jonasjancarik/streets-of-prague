@@ -151,6 +151,7 @@ impl State {
     }
 }
 pub(super) const CPU_BYTES: usize = size_of::<State>()
+    + size_of::<Option<crate::native_graphics_settings::ShadowWait>>()
     + size_of::<AtomicUsize>()
     + 2 * size_of::<usize>()
     + 3 * size_of::<Tiles>()
@@ -449,6 +450,31 @@ impl Streaming {
             self.required_gpu.wait = Some("required render retirement callback CPU credit");
             return Ok(());
         };
+        self.retire_optional_image(renderer, ticket, cpu)?;
+        self.required_gpu.wait = Some("optional GPU retirement acknowledgement");
+        Ok(())
+    }
+
+    pub(crate) fn retiring_images(&self) -> bool {
+        self.required_gpu.retiring.load(Ordering::Acquire) != 0
+    }
+
+    pub(crate) fn make_shadow_room(&mut self, renderer: &mut Renderer,
+        physics: &crate::native_physics_main::State, quote: usize) -> Result<bool> {
+        if !self.required_gpu.complete || self.actor_gpu_waiting() || self.retiring_images()
+            || self.close.gpu_wait.is_some() { return Ok(false); }
+        let current = self.collect_render_union(renderer, None, None)?;
+        let Some(ticket) = source_priority::shadow_victim(&self.cache, quote, |t| {
+            current.contains(t.tile) || self.required_gpu.protected(t)
+                || self.initial_source_upload_required(Some(physics), t)
+        }) else { return Ok(false) };
+        let Some(cpu) = self.cache.reserve_temporary_cpu(RETIRE_CPU) else { return Ok(false) };
+        self.retire_optional_image(renderer, ticket, cpu)?;
+        Ok(true)
+    }
+
+    fn retire_optional_image(&mut self, renderer: &mut Renderer, ticket: Ticket,
+        cpu: TemporaryCpu) -> Result<()> {
         anyhow::ensure!(
             self.cache.defer_optional_render(ticket),
             "optional GPU retirement lost classification/ticket"
@@ -474,7 +500,6 @@ impl Streaming {
         // Include pending upload writes even when no draw follows this retirement.
         renderer.queue.submit([]);
         renderer.queue.on_submitted_work_done(move || drop(retired));
-        self.required_gpu.wait = Some("optional GPU retirement acknowledgement");
         Ok(())
     }
     pub(crate) fn parking_semantic_keep(&self,renderer:&Renderer,circles:&[([f64;2],f64)]) -> Result<[Option<TileId>;49]> {

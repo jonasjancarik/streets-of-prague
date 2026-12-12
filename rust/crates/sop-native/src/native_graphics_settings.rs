@@ -24,6 +24,14 @@ mod automatic;
 mod auxiliary;
 pub(crate) use auxiliary::AuxiliaryCredit;
 
+#[derive(Clone, Copy)]
+pub(crate) struct ShadowWait {
+    epoch: u32,
+    generation: u64,
+    change: ShadowEdit,
+    row: Row,
+}
+
 /// What became of the page's last graphics changes (status and the row note).
 /// One retained request plus its admission-time candidate; no per-frame JSON.
 pub const INPUT_CPU_BYTES: usize = automatic::CPU_BYTES + manual::CPU_BYTES + 2*std::mem::size_of::<Option<AuxiliaryCredit>>() + std::mem::size_of::<Option<GroundEdit>>() +
@@ -227,6 +235,7 @@ impl App {
     /// A Graphics-page edit (Glow, AO, Wet streets). Some(receipt) once the
     /// owner accepted it and the Source key was written; None when refused.
     pub(super) fn graphics_edit(&mut self, edit: Edit) -> Option<Persistence> {
+        if self.streaming.as_ref().is_some_and(|s| s.shadow_wait.is_some()) { return None; }
         if let Edit::ManualQuality(choice)=edit{return if choice==sop_app::persistence::graphics::Choice::Auto{self.graphics_auto_quality()}else if self.auto_quality_pending(){None}else{self.graphics_manual_quality(choice)};}
         if self.auto_quality_pending(){return None;}
         if self.manual_quality_pending(){return None;}
@@ -502,7 +511,7 @@ impl App {
     fn graphics_shadows(&mut self,change:ShadowEdit)->Option<Persistence> {
         let row=match change {ShadowEdit::SunSize(_)=>Row::SunSize,ShadowEdit::Edges{..}=>Row::ShadowEdges,
             ShadowEdit::EveryFrame(_)=>Row::SunUpdates,ShadowEdit::LampSize(_)=>Row::LampSize,ShadowEdit::LampLevel(_)=>Row::LampLevel};
-        let request=(||->Result<Effective>{
+        let request=(||->Result<Option<Effective>>{
             anyhow::ensure!(!matches!(change,ShadowEdit::LampLevel(_))||self.options.lamp_shadows.is_none(),"lamp level is fixed for this run");
             let next=self.audio_preferences.graphics().with_shadow(change).effective().map_err(anyhow::Error::msg)?;
             // Source may retain an older Custom. A shadow edit must not implicitly
@@ -513,12 +522,32 @@ impl App {
             compared.cars=old.cars;compared.soft_shadows=old.soft_shadows;
             anyhow::ensure!(compared==old,"stored Custom also requires other graphics consumers; previous settings kept");
             let mut quality=shadow_request(next);quality.lamp_level=self.options.lamp_shadows.unwrap_or(quality.lamp_level);
-            self.replace_shadow_resources(quality)?;Ok(next)
+            let wait = ShadowWait { epoch: self.scene_epoch, generation: self.generation, change, row };
+            Ok(self.replace_shadow_resources(quality, wait)?.then_some(next))
         })();
-        match request {Ok(inputs)=>{let receipt=self.audio_preferences.set_shadow(change);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+        match request {Ok(Some(inputs))=>{let receipt=self.audio_preferences.set_shadow(change);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
+            Ok(None)=>{self.graphics_settings.preparing();None},
             Err(error)=>{self.graphics_settings.refuse(row,&error);None}}
     }
-    fn replace_shadow_resources(&mut self,q:sop_render::shadow_quality::Quality)->Result<()> {
+    pub(super) fn poll_shadow_edit(&mut self) {
+        let Some(stream) = &mut self.streaming else { return };
+        let Some(wait) = stream.shadow_wait else { return };
+        if wait.epoch != self.scene_epoch || wait.generation != self.generation
+            || !self.game.paused || !self.settings_panel.is_open()
+            || self.settings_panel.page() != sop_app::settings::Page::Shadows
+            || self.settings_panel.selected() != wait.row {
+            stream.shadow_wait = None;
+            return;
+        }
+        if stream.retiring_images() { return; }
+        stream.shadow_wait = None;
+        // Repeat all ownership, Custom compatibility and capacity checks.
+        // No setting or preference has changed while the Queue held the loan.
+        if let Some(receipt) = self.graphics_shadows(wait.change) {
+            self.settings_receipt = Some(receipt);
+        }
+    }
+    fn replace_shadow_resources(&mut self,q:sop_render::shadow_quality::Quality,wait:ShadowWait)->Result<bool> {
         anyhow::ensure!(self.shadow_edit_available(),"actual shadow owner is busy or unavailable");
         q.validate()?;
         let epoch=self.scene_epoch;let generation=self.generation;
@@ -527,7 +556,15 @@ impl App {
         let actual=usize::try_from(gpu.renderer.shadow_replacement_bytes(q)?)?;
         let cpu=stream.cache.reserve_temporary_cpu(gpu.renderer.shadow_replacement_cpu_bytes(q)?).context("same-cache complete shadow pipeline candidate CPU credit refused")?;
         let needed=actual.max(retained.saturating_sub(stream.shadow_gpu.bytes()));
-        let mut candidate=stream.cache.reserve_temporary_gpu(needed).ok_or_else(||anyhow::anyhow!("same-cache shadow current/candidate GPU credit refused"))?;
+        let Some(mut candidate) = stream.cache.reserve_temporary_gpu(needed) else {
+            if self.settings_panel.is_open() && self.settings_panel.page() == sop_app::settings::Page::Shadows
+                && self.settings_panel.selected() == wait.row
+                && stream.make_shadow_room(&mut gpu.renderer, &self.physics, needed)? {
+                stream.shadow_wait = Some(wait);
+                return Ok(false);
+            }
+            anyhow::bail!("same-cache shadow current/candidate GPU credit refused");
+        };
         let prepared=match self.runtime.block_on(gpu.renderer.prepare_shadow_maps(q,&stream.cache,&cpu)){
             Ok(ready)=>ready,
             Err(error)=>{
@@ -552,7 +589,7 @@ impl App {
         transfer.publish(); // no fallible operation or reserve gap after publication
         drop(candidate);
         self.street_lamps.input=None; // recompute real lamp snapping/width on the next picture
-        Ok(())
+        Ok(true)
     }
     /// Source setReflections through the mirror/river owner.
     fn graphics_reflections(&mut self, r: Reflections) -> Option<Persistence> {
@@ -638,6 +675,7 @@ impl App {
             "population":{"crowd_ready":self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),"traffic_ready":self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),"crowd_factor":self.population_quality.crowd.factor(),"traffic_factor":self.population_quality.traffic,"constructor_room":self.population_quality.crowd.room(),"logical_capacity":self.population_quality.crowd.capacity(),"simple_capacity":self.population_quality.crowd.capacity()+64+2,"crowd_fixed":self.population_quality.crowd_override,"random_draws":self.random.draws(),"simple_gpu_credit":self.gpu.as_ref().and_then(|g|g.simple_people_credit.as_ref()).map(|p|p.bytes()),"simple_queue_ready":self.gpu.as_ref().map(|g|g.renderer.source_simple_queue_ready()),"browser_supported":false},
             "people_shadows":{"requested_simple":s.inputs.people_simple,"ready":self.people_shadows_edit_available(),"street_forces_full":true,"gpu_allowance_bytes":sop_render::simple_people::SHADOW_GPU_ALLOWANCE_BYTES},
             "shadow_request":s.shadows(),
+            "shadow_edit_wait":self.streaming.as_ref().and_then(|stream|stream.shadow_wait.map(|w|w.row)),
             "posed_lamp_resource_extent":self.gpu.as_ref().and_then(|g|g.renderer.street_lamp_close_extent()),
             "shadow_resource_sizes":self.gpu.as_ref().and_then(|g|g.renderer.shadow_map_sizes()),
             "shadow_resource_ready":s.input_error.is_none()&&self.gpu.as_ref().is_some_and(|g|g.renderer.shadow_map_sizes().is_some()&&g.renderer.shadow_quality()==self.effective_shadow_quality()),

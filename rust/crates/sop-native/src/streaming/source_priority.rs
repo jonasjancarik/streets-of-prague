@@ -51,9 +51,62 @@ pub(crate) fn initial_upload(
     collision && requested && (protected || union_complete || scene_required)
 }
 
+/// One optional image per retirement. Require a real path to the full quote
+/// before touching any image. The caller must still wait for Queue release
+/// and acquire a fresh loan, since these are not available bytes.
+pub(crate) fn shadow_victim<T>(
+    cache: &sop_world::streaming::Cache<T>,
+    quote: usize,
+    protected: impl Fn(sop_world::streaming::Ticket) -> bool,
+) -> Option<sop_world::streaming::Ticket> {
+    use sop_world::streaming::Readiness;
+    let free = cache.gpu_limit().saturating_sub(cache.counts().gpu_bytes);
+    if quote <= free { return None; }
+    let gap = quote - free;
+    let mut total = 0usize;
+    let mut best = None;
+    for r in cache.residents() {
+        if r.required() || r.gpu_bytes == 0 || protected(r.ticket)
+            || !matches!(r.readiness, Readiness::Coarse | Readiness::Fine) { continue; }
+        total = total.checked_add(r.gpu_bytes)?;
+        let score = (r.gpu_bytes < gap, r.gpu_bytes.abs_diff(gap), r.ticket);
+        best = Some(best.map_or(score, |old| std::cmp::min(old, score)));
+    }
+    best.filter(|_| total >= gap).map(|(_, _, ticket)| ticket)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_edit_waits_for_actual_optional_queue_release() {
+        use sop_world::streaming::{Budget, Cache, Demand, TileId};
+        let mut cache = Cache::new(Budget { tiles: 4, jobs: 2, cpu_bytes: 131072, gpu_bytes: 419_906_724 }).unwrap();
+        cache.reconcile((0..4).map(|i| Demand {
+            tile: TileId(i,0), priority: 0, required: i == 0, cpu_required: true, gpu_requested: true,
+        })).unwrap();
+        for _ in 0..2 {
+            for t in cache.requests() {
+                assert!(cache.finish(t, Ok(((), 128))));
+                assert!(cache.coarse_ready(t, [260_000_000,24_083_904,32_001_692,74_048_020][t.tile.0 as usize]));
+            }
+        }
+        let claim = 6144 * 2048 * 4;
+        let protected = |t: sop_world::streaming::Ticket| t.tile.0 == 1;
+        assert!(cache.reserve_temporary_gpu(claim).is_none());
+        assert!(shadow_victim(&cache, claim, |_| true).is_none());
+        assert!(shadow_victim(&cache, 140_000_000, protected).is_none());
+        let ticket = shadow_victim(&cache, claim, protected).unwrap();
+        assert_eq!(ticket.tile, TileId(2,0));
+        assert!(cache.defer_optional_render(ticket));
+        let queued = cache.retire_render(ticket).unwrap();
+        assert!(cache.reserve_temporary_gpu(claim).is_none());
+        drop(queued);
+        assert!(cache.reserve_temporary_gpu(claim).is_some());
+        assert!(shadow_victim(&cache, claim, protected).is_none());
+        assert!(cache.resident(ticket.tile).unwrap().payload.is_some());
+    }
 
     #[test]
     fn close_overlap_keeps_old_page_and_waits_for_real_retirement() {
