@@ -3,6 +3,7 @@ use crate::Renderer;
 use anyhow::Context;
 use sop_world::{chunks::Chunk, streaming::Ticket};
 mod replacement;
+mod view_history;
 pub mod prefix;
 #[cfg(not(target_arch="wasm32"))]
 pub(crate) mod fallback_retirement;
@@ -131,7 +132,13 @@ impl Renderer {
     }
     /// SAME page owners remain installed. World/source/support readiness is never
     /// changed by this camera-only draw policy, including all secondary consumers.
-    pub fn source_page_view(&mut self,view:Option<sop_world::streaming::StreetView>){for (ticket,page) in &mut self.pages{page.render_enabled=view.map(|v|v.drawn(ticket.tile,page.render_enabled.unwrap_or(page.ready)));}}
+    pub fn source_page_view(&mut self, view: Option<sop_world::streaming::StreetView>) {
+        for (ticket, page) in &mut self.pages {
+            page.render_enabled = view_history::membership(
+                ticket.tile, page.ready, page.render_enabled, view,
+            );
+        }
+    }
     /// Portable foreground's actual retained buffers/textures and CPU HUD/cache
     /// capacities, before construction. Includes the existing hidden bitmap HUD;
     /// browser DOM input hints do not make that allocation disappear.
