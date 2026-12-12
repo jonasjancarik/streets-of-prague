@@ -1,5 +1,7 @@
 # Rust engine port: remaining-stage ledger
 
+R360 39685fee8 strict 8.180s and opt3 170.159s passed. Frozen 660d9ff0. [Lamp levels and reload](evidence/rust-rapier-r2-smoke/1797103747484-22372/result.json) failed. St Nicholas completed 3→2→1→0→1→2→3 at tick 138 with 14 civilian models. Fresh readiness failed at the required render union. Scene replacement 52_61g39 held the worker while required 50_59g37 was queued without a CPU packet. No new player promotion. The fresh catalogue had not started. Both processes exited 0. [Inspector checkpoint](evidence/rust-inspector-smoke/1797103937157-1932/result.json) also failed. R360 Metro 1797103937157-1932 failed before any trip. All 14 models loaded. With 397,513,616 B held and 108,968,704 B quoted, 56_64g58 exceeded the 477,725,908 B GPU limit by 28,756,412 B. Process exited 0. Both receipts remain classified cpu-logic. R339 remains the Windows preview.
+
 R359 0f3465dbb passed native strict in 8.093s. The feedback exporter checks the Source control-character, UTF-16 and RGBA header limits before creating a file. Two native module cases and one boundary producer passed. The local Source parser read 4000 UTF-16 units at 1280 px and the original R107 960×640 report. No live send, deployment or device run. R339 remains the Windows preview. The R355 St Nicholas and Metro failures remain open.
 
 **Current Source changes since aeab7ce9d** through 0f3465dbb, to repeat at cutover. The tracked public tree and package manifests have no changes. Generated local data and banks still require release identity checks.
