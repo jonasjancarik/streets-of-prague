@@ -70,6 +70,7 @@ pub fn text(lang: Lang, en: &str) -> &str {
         "NO MANUAL SAVE YET" => "Zatím není žádná ručně uložená hra",
         "COULD NOT READ THE SAVE" => "Uloženou hru se nepodařilo přečíst",
         "COULD NOT SAVE THE GAME" => "Hru se nepodařilo uložit",
+        "STORAGE FULL - FREE SPACE AND RETRY" => "Plné úložiště - uvolni místo a zkus to znovu",
         "THIS SAVE IS NOT SUPPORTED YET" => "Tato uložená hra zatím není podporována",
         "SAVING IS OFF FOR THIS RUN" => "Ukládání je pro tuto hru vypnuté",
         "GAME IS STILL GETTING READY" => "Hra se ještě připravuje",

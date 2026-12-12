@@ -10,6 +10,16 @@ use std::{
 pub const MAX_STORED_BYTES: usize = 16 * 1024 * 1024;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
+enum Publication {
+    Insert,
+    Replace,
+}
+
+fn write_and_sync(file: &mut File, bytes: &[u8]) -> io::Result<()> {
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
 pub struct FileStorage {
     root: PathBuf,
     max_bytes: usize,
@@ -91,6 +101,18 @@ impl FileStorage {
     /// intentionally refuses filesystems without hard-link support; a racy
     /// read-then-set or partially visible create-new write is not a fallback.
     pub fn insert_item(&mut self, key: &str, value: &str) -> io::Result<()> {
+        self.publish(key, value, Publication::Insert, write_and_sync)
+    }
+
+    // Both import and replacement must finish the same durable staging step
+    // before creating any visible name or preserving a previous record.
+    fn publish(
+        &mut self,
+        key: &str,
+        value: &str,
+        mode: Publication,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         if value.len() > self.max_bytes {
             return Err(io::Error::new(
                 io::ErrorKind::FileTooLarge,
@@ -98,14 +120,28 @@ impl FileStorage {
             ));
         }
         let target = self.path(key);
+        if matches!(mode, Publication::Replace) {
+            Self::regular(&target)?;
+        }
         let mut staged = Staged::new(&self.root)?;
-        let file = staged.file.as_mut().unwrap();
-        file.write_all(value.as_bytes())?;
-        file.sync_all()?;
+        write(staged.file.as_mut().unwrap(), value.as_bytes())?;
+        // Windows needs the staging handle closed before publication.
         drop(staged.file.take());
-        fs::hard_link(&staged.path, target)?;
-        // The target is now committed. Staged::drop removes only our temporary
-        // link, never the canonical value. Cleanup failure cannot undo success.
+        if matches!(mode, Publication::Insert) {
+            // Drop removes only our temporary link after successful insertion.
+            return fs::hard_link(&staged.path, target);
+        }
+        let recovery = if key.starts_with("save:") {
+            self.preserve_unreadable_save(key)?
+        } else {
+            None
+        };
+        // Never unlink the destination before atomic replacement.
+        fs::rename(&staged.path, &target)?;
+        staged.committed = true;
+        if let Some(mut link) = recovery {
+            link.committed = true;
+        }
         Ok(())
     }
     fn path(&self, key: &str) -> PathBuf {
@@ -272,32 +308,7 @@ impl Storage for FileStorage {
         Ok(Some(text))
     }
     fn set_item(&mut self, key: &str, value: &str) -> io::Result<()> {
-        if value.len() > self.max_bytes {
-            return Err(io::Error::new(
-                io::ErrorKind::FileTooLarge,
-                "save exceeds configured storage byte limit",
-            ));
-        }
-        let target = self.path(key);
-        Self::regular(&target)?;
-        let mut staged = Staged::new(&self.root)?;
-        let file = staged.file.as_mut().unwrap();
-        file.write_all(value.as_bytes())?;
-        file.sync_all()?;
-        // Close before rename on Windows. Never remove the destination first:
-        // rename either replaces it, or reports failure and leaves it intact.
-        drop(staged.file.take());
-        let recovery = if key.starts_with("save:") {
-            self.preserve_unreadable_save(key)?
-        } else {
-            None
-        };
-        fs::rename(&staged.path, &target)?;
-        staged.committed = true;
-        if let Some(mut link) = recovery {
-            link.committed = true;
-        }
-        Ok(())
+        self.publish(key, value, Publication::Replace, write_and_sync)
     }
     fn remove_item(&mut self, key: &str) -> io::Result<()> {
         let target = self.path(key);
@@ -305,5 +316,60 @@ impl Storage for FileStorage {
             return Ok(());
         }
         fs::remove_file(target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_staging_never_publishes_or_retires_a_slot() -> io::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&root)?;
+        let dir = root.join(format!(
+            "quota-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir)?;
+        let mut store = FileStorage::open(&dir)?;
+        let old = r#"{"v":99,"opaque":"\ud800"}"#;
+        store.set_item("save:auto", old)?;
+        store.set_item("radio", "off")?;
+        let next = "new record with multibyte text Žižkov";
+        for (prefix, kind) in [
+            (next.len() / 2, io::ErrorKind::StorageFull),
+            (next.len(), io::ErrorKind::QuotaExceeded),
+        ] {
+            for (key, mode) in [
+                ("save:auto", Publication::Replace),
+                ("radio", Publication::Replace),
+                ("save:hand:1", Publication::Insert),
+            ] {
+                let result = store.publish(key, next, mode, |file, bytes| {
+                    // Report failure during a partial write or at the sync
+                    // boundary without exhausting the host filesystem.
+                    file.write_all(&bytes[..prefix])?;
+                    assert_eq!(file.metadata()?.len(), prefix as u64);
+                    Err(kind.into())
+                });
+                assert_eq!(result.unwrap_err().kind(), kind);
+                let reopened = FileStorage::open(&dir)?;
+                assert_eq!(reopened.get_item("save:auto")?.as_deref(), Some(old));
+                assert_eq!(reopened.get_item("radio")?.as_deref(), Some("off"));
+                assert_eq!(reopened.get_item("save:hand:1")?, None);
+                assert_eq!(fs::read_dir(&dir)?.count(), 2);
+            }
+        }
+        store.insert_item("save:hand:1", next)?;
+        store.set_item("radio", "on")?;
+        assert_eq!(store.get_item("save:hand:1")?.as_deref(), Some(next));
+        assert_eq!(store.get_item("radio")?.as_deref(), Some("on"));
+        for key in ["save:auto", "save:hand:1", "radio"] {
+            store.remove_item(key)?;
+        }
+        fs::remove_dir(dir)
     }
 }

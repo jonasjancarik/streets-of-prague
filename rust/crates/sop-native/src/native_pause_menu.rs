@@ -36,6 +36,7 @@ pub enum Notice {
     NoSave,
     ReadFailed,
     WriteFailed,
+    StorageFull,
     UnsupportedSave,
     ConfirmNew,
     ConfirmReturn,
@@ -381,6 +382,7 @@ impl Menu {
                 Notice::NoSave => "NO MANUAL SAVE YET",
                 Notice::ReadFailed => "COULD NOT READ THE SAVE",
                 Notice::WriteFailed => "COULD NOT SAVE THE GAME",
+                Notice::StorageFull => "STORAGE FULL - FREE SPACE AND RETRY",
                 Notice::UnsupportedSave => "THIS SAVE IS NOT SUPPORTED YET",
                 Notice::Unavailable(g) => gate_message(g),
                 Notice::ConfirmNew => "NEW GAME - PRESS AGAIN WITHIN 3 S",
@@ -532,6 +534,7 @@ mod localized_tests {
             Notice::NoSave,
             Notice::ReadFailed,
             Notice::WriteFailed,
+            Notice::StorageFull,
             Notice::UnsupportedSave,
         ] {
             menu.report(notice);

@@ -141,6 +141,8 @@ fn source_save_receipts_localized_status_and_all_normal_hud_rows_fit_czech_glyph
         ("SAVING...", Save::Saving),
         ("SAVED   F5 SAVE AGAIN", Save::Saved),
         ("SAVE FAILED   F5 RETRY", Save::Failed),
+        ("EXIT NOT SAVED   F5 RETRY", Save::Failed),
+        ("STORAGE FULL   F5 RETRY", Save::StorageFull),
     ] {
         assert_eq!(Save::from_message(message), save);
         i.save = save;

@@ -152,8 +152,16 @@ pub struct WriteJob {
 }
 pub struct Written {
     pub slot: String,
-    pub result: Result<Arc<SaveData>, String>,
+    pub result: Result<Arc<SaveData>>,
     car_key: Option<u64>,
+}
+impl Written {
+    pub fn storage_full(&self) -> bool {
+        self.result.as_ref().err()
+            .and_then(|error| error.downcast_ref::<std::io::Error>())
+            .is_some_and(|error| matches!(error.kind(),
+                std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded))
+    }
 }
 impl Session {
     pub fn new(root: Option<PathBuf>) -> Self {
@@ -313,6 +321,7 @@ impl Session {
     /// Return retired raw state to the host for worker-thread destruction.
     pub fn finish(&mut self, written: Written) -> (bool, Option<Arc<SaveData>>) {
         self.busy = false;
+        let full = written.storage_full();
         match written.result {
             Ok(data) => {
                 let retired = self.base.replace(data);
@@ -324,8 +333,12 @@ impl Session {
                 (true, retired)
             }
             Err(error) => {
-                tracing::warn!(%error,"native save failed; previous slot retained");
-                self.message = "SAVE FAILED   F5 RETRY".into();
+                tracing::warn!(error = %format_args!("{error:#}"),"native save failed; previous slot retained");
+                self.message = if full {
+                    "STORAGE FULL   F5 RETRY"
+                } else {
+                    "SAVE FAILED   F5 RETRY"
+                }.into();
                 (false, None)
             }
         }
@@ -342,8 +355,7 @@ impl WriteJob {
             let mut storage = FileStorage::open(&self.root)?;
             storage.set_item(&persistence::key(&self.slot), &encoded)?;
             Ok(Arc::new(data))
-        })()
-        .map_err(|e| format!("{e:#}"));
+        })();
         Written {
             car_key: self.snapshot.car.as_ref().map(|c| c.key),
             slot: self.slot,

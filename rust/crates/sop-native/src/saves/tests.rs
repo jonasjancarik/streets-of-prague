@@ -2,6 +2,39 @@ use super::*;
 use serde_json::{Value, json, value::RawValue};
 use sop_app::persistence::{RawObject, SavePatch};
 use sop_core::{damage::DentState, play::Ground};
+
+#[test]
+fn storage_exhaustion_preserves_last_successful_write_and_allows_retry() {
+    use std::io::ErrorKind;
+    let mut session = Session::new(Some(PathBuf::from("unused")));
+    let prior = Arc::new(capture(&game()));
+    session.base = Some(prior.clone());
+    session.last_slot = Some("hand:7".into());
+    session.completed = 1;
+    for (kind, message) in [
+        (ErrorKind::StorageFull, "STORAGE FULL   F5 RETRY"),
+        (ErrorKind::QuotaExceeded, "STORAGE FULL   F5 RETRY"),
+        (ErrorKind::PermissionDenied, "SAVE FAILED   F5 RETRY"),
+    ] {
+        let job = session.begin(
+            index(),
+            Session::snapshot(5., &game(), &progress(), "#a03f3f", 7).unwrap(),
+            Some("hand:1".into()),
+        ).unwrap();
+        let failed = Written {
+            slot: job.slot,
+            car_key: None,
+            result: Err(anyhow::Error::new(std::io::Error::from(kind)).context("save staging")),
+        };
+        let (saved, retired) = session.finish(failed);
+        assert!(!saved && retired.is_none() && !session.busy());
+        assert_eq!(session.message, message);
+        assert_eq!(session.completed, 1);
+        assert_eq!(session.last_slot.as_deref(), Some("hand:7"));
+        assert!(Arc::ptr_eq(session.base.as_ref().unwrap(), &prior));
+    }
+}
+
 pub(super) fn index() -> Arc<MapIndex> {
     let mut index = MapIndex::decode(include_bytes!(
         "../../../../tests/fixtures/ujezd/index.json"

@@ -35,6 +35,7 @@ pub enum Save {
     Saving,
     Saved,
     Failed,
+    StorageFull,
     Unavailable,
 }
 impl Save {
@@ -45,7 +46,8 @@ impl Save {
             "RESUMED   F5 SAVE" => Self::Resumed,
             "SAVING..." => Self::Saving,
             "SAVED   F5 SAVE AGAIN" => Self::Saved,
-            "SAVE FAILED   F5 RETRY" => Self::Failed,
+            "SAVE FAILED   F5 RETRY" | "EXIT NOT SAVED   F5 RETRY" => Self::Failed,
+            "STORAGE FULL   F5 RETRY" => Self::StorageFull,
             _ => Self::Unavailable,
         }
     }
@@ -502,6 +504,7 @@ impl State {
                 "SAVE FAILED   F5 RETRY",
                 "ULOŽENÍ SELHALO   F5 ZKUSIT ZNOVU",
             ),
+            Save::StorageFull => t("STORAGE FULL   F5 RETRY", "PLNÉ ÚLOŽIŠTĚ   F5 ZKUSIT ZNOVU"),
             Save::Unavailable => t("SAVE STATUS UNAVAILABLE", "STAV ULOŽENÍ NEDOSTUPNÝ"),
         });
         if k.map_available {

@@ -10132,10 +10132,13 @@ impl ApplicationHandler<Event> for App {
             Event::Saved(written, menu) => {
                 let manual = written.slot.starts_with("hand:");
                 let returning = menu.is_some() && written.slot == "auto";
+                let full = written.storage_full();
                 let (saved, retired) = self.saves.finish(written);
                 if manual {
                     self.pause_menu.report(if saved {
                         native_pause_menu::Notice::Saved
+                    } else if full {
+                        native_pause_menu::Notice::StorageFull
                     } else {
                         native_pause_menu::Notice::WriteFailed
                     });

@@ -270,9 +270,12 @@ fn windows_failed_atomic_replace_preserves_old_slot_and_cleans_staging_file() {
         .path();
     let lock = OpenOptions::new()
         .read(true)
-        .share_mode(0)
+        // Permit the recovery read, but deny FILE_SHARE_DELETE so the
+        // replacement itself must fail after staging.
+        .share_mode(0x1 | 0x2)
         .open(&target)
         .unwrap();
+    assert_eq!(store.get_item("save:auto").unwrap().unwrap(), "old payload");
     assert!(store.set_item("save:auto", "new payload").is_err());
     drop(lock);
     assert_eq!(
