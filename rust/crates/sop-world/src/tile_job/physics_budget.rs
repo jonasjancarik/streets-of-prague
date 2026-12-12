@@ -51,6 +51,21 @@ fn r1_preflight_bytes(budget:WorkerBudget,plain_input:bool)->Result<usize>{
     }
 }
 impl WorkerBudget {
+    /// A refined passage may pin an already decoded landmark in a donor.
+    /// The parent pays for that model throughout the job. The terrain child
+    /// must independently fit the generated minimum after this subtraction.
+    pub fn generated_passage(
+        coverage: &[crate::native_wires::Coverage],
+        available: usize,
+    ) -> Result<Option<Self>> {
+        let parent = available.min(Self::Generated.bytes());
+        let models = donor_models(coverage)?;
+        if coverage.is_empty() || parent.saturating_sub(models) < GENERATED_MIN_BYTES {
+            return Ok(None);
+        }
+        Ok(Some(Self::generated_within(parent)?))
+    }
+
     pub fn for_ground_donors(coverage: &[crate::native_wires::Coverage]) -> Result<Self> {
         let models = donor_models(coverage)?;
         // The entire pin still counts against input bytes in donor_loan.
@@ -299,12 +314,18 @@ impl TileBytes {
                 && WorkerBudget::for_ground_donors(coverage)? == self.worker_budget,
                 "ground donor worker requires its original non-capture loan");
         }
-        if (!ground_donors && self.worker_budget != WorkerBudget::Maximum)
+        let refined_donors = !capture && !self.support_world_only && self.ground_spacing.is_some()
+            && !coverage.is_empty() && matches!(self.worker_budget, WorkerBudget::GeneratedWithin { .. });
+        if refined_donors {
+            ensure!(WorkerBudget::generated_passage(coverage, self.worker_budget.bytes())?
+                == Some(self.worker_budget), "refined passage donor model loan");
+        }
+        if (!ground_donors && !refined_donors && self.worker_budget != WorkerBudget::Maximum)
             || !self.facades.as_ref().is_ok_and(Option::is_none)
             || self.facade_index.is_some()
             || (!capture && !self.source_ground_requested)
         {
-            ensure!(!ground_donors, "plain Source ground required for donor loan");
+            ensure!(!ground_donors && !refined_donors, "plain Source ground required for donor loan");
             return Ok((self.worker_budget, full));
         }
         let models = donor_models(coverage)?;

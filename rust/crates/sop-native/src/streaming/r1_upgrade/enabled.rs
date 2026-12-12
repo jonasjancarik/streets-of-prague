@@ -288,6 +288,12 @@ impl Work {
             let tile=if self.key.capture {
                 bytes.build_r1_with_coverage(index,sources,catalogue,&self.neighbors,||self.cancel.load(Ordering::Acquire))?
             }else{bytes.with_source_ground().build_with_sources_and_coverage_and_bins(index,sources,&self.neighbors,catalogue,||self.cancel.load(Ordering::Acquire))?};
+            if !self.key.capture && !self.neighbors.is_empty()
+                && matches!(self.budget, sop_world::tile_job::physics_budget::WorkerBudget::GeneratedWithin { .. })
+            {
+                ensure!(tile.world.landmarks.errors.is_empty(),
+                    "refined passage landmark preparation refused: {:?}", tile.world.landmarks.errors);
+            }
             {let old=self.key.world.upgrade().context("landmark old Source World retired")?;
                 for admitted in &old.landmarks.replacements{ensure!(tile.world.landmarks.replacements.iter().any(|new|new.digest==admitted.digest&&Arc::ptr_eq(&new.model,&admitted.model)),"Source landmark candidate lost admitted model/ownership; retaining old World");}
             }
@@ -1028,26 +1034,20 @@ impl Streaming {
             budget = actual;
             permit = Some(worker);
         }
-        // A Custom-spacing passage still uses the generated builder. If
-        // every donor is ordinary ground, its full pin is already charged
-        // by donor_loan inside the worker. No separate model loan, alias,
-        // facade staging, country decoder or capture may use this fallback.
-        if permit.is_none() && !capture && !scene && !cold_landmark
+        // Unlike a stand-alone cold landmark, an actual passage predecodes
+        // encoded models before terrain and bills the surviving models to
+        // the worker. Keep the entire donor set, including reciprocal pins.
+        if permit.is_none() && !capture && !scene
             && self.ground_spacing.is_some() && ordinary == WorkerBudget::Generated
-            && self.source.inner.dynamic_country().is_none() && !pins.is_empty()
+            && self.source.inner.dynamic_country().is_none()
             && self.cache.resident(old.tile).is_some_and(|r| r.ticket == old && r.required()
                 && r.payload.as_ref().is_some_and(|p| {
                     let needed = p.world.passages.required_ground_neighbors();
                     !p.world.passages.pending_ground_neighbors().is_empty()
-                        && pins.len() == needed.len()
-                        && pins.iter().all(|pin| needed.contains(&pin.provenance().ticket.tile))
+                        && needed.iter().all(|id| pins.iter().any(|pin| pin.provenance().ticket.tile == *id))
                 }))
-            && self.sources.as_ref().is_some_and(|s| s.landmark_entries(old.tile)
-                .is_ok_and(|mut rows| rows.next().is_none()))
-            && pins.iter().all(|pin| !self.landmark_ground_required(pin.provenance().ticket.tile))
-            && matches!(WorkerBudget::for_ground_donors(&pins)?, WorkerBudget::SourceGroundWithin { .. })
-            && let Some((worker, actual)) =
-                worker_pool::reserve_available_worker(&self.cache, ordinary, &mut None)
+            && let Some(actual) = WorkerBudget::generated_passage(&pins, self.cache.cpu_headroom())?
+            && let Some(worker) = self.cache.reserve_temporary_cpu(actual.bytes())
         {
             budget = actual;
             permit = Some(worker);
