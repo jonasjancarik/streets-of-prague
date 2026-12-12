@@ -347,7 +347,19 @@ fn ascii_glyph(c: char) -> [u8; 7] {
         '-' => [0, 0, 0, 31, 0, 0, 0],
         '.' => [0, 0, 0, 0, 0, 6, 6],
         ':' => [0, 6, 6, 0, 6, 6, 0],
+        // Settings and dialog controls each occupy one physical HUD cell.
+        '[' => [14, 8, 8, 8, 8, 8, 14],
+        ']' => [14, 2, 2, 2, 2, 2, 14],
+        '<' => [1, 2, 4, 8, 4, 2, 1],
         '>' => [16, 8, 4, 2, 4, 8, 16],
+        '|' => [4; 7],
+        '?' => [14, 17, 1, 2, 4, 0, 4],
+        '!' => [4, 4, 4, 4, 4, 0, 4],
+        '+' => [0, 4, 4, 31, 4, 4, 0],
+        '×' => [0, 17, 10, 4, 10, 17, 0],
+        '·' => [0, 0, 0, 4, 0, 0, 0],
+        '…' => [0, 0, 0, 0, 0, 0, 21],
+        '°' => [14, 10, 14, 0, 0, 0, 0],
         // Source Settings labels: "Full mirror (demanding)", "Auto (high)".
         '(' => [2, 4, 8, 8, 8, 4, 2],
         ')' => [8, 4, 2, 2, 2, 4, 8],
@@ -364,7 +376,7 @@ mod tests {
     #[test]
     fn preexisting_glyphs_preserve_both_original_snapshots() {
         // Captured before accents, retention, percent, the menu cursor, the
-        // star and the Settings parentheses/comma. Keep their old blank cells
+        // star and the Settings/dialog punctuation. Keep their old blank cells
         // in this frozen compatibility fixture.
         assert_ne!(glyph('%').body, [0; 7]);
         let cases = [
@@ -372,7 +384,7 @@ mod tests {
                 vec![
                     (0u8..=127)
                         .map(|c| {
-                            if matches!(c, b'%' | b'>' | b'*' | b'(' | b')' | b',') {
+                            if b"%>*(),[]<|?!+".contains(&c) {
                                 ' '
                             } else {
                                 char::from(c)
@@ -408,7 +420,7 @@ mod tests {
 
     #[test]
     fn settings_punctuation_is_drawn_in_its_cell() {
-        for c in ['(', ')', ','] {
+        for c in "(),[]<>|?!+×·…°".chars() {
             let g = glyph(c);
             assert_ne!(g.body, [0; 7], "{c} is blank");
             assert_eq!(g.above, [0; 2]);
@@ -420,6 +432,28 @@ mod tests {
             "mirrored"
         );
         assert_ne!(glyph(',').body, glyph('.').body);
+    }
+    #[test]
+    fn both_adjustment_buttons_draw_inside_their_hit_columns() {
+        for (left, right) in [('[', ']'), ('<', '>')] {
+            assert_eq!(glyph(left).body.map(|b| b.reverse_bits() >> 3), glyph(right).body);
+        }
+        let mut state = State::new();
+        let line = " - CITLIVOST ROZHLÍŽENÍ 105 % [<] [>]";
+        state.update(&[line.to_owned()], 960, 640).unwrap();
+        let layout = state.layout().unwrap();
+        let n = line.chars().count();
+        assert_eq!(usize::from(layout.columns[0]), n);
+        for col in (n-7..n-4).chain(n-3..n) {
+            let x = 16. + 12. * col as f64;
+            assert_eq!(layout.cell_at(x + 6., 22.), Some((0, col)));
+            // Each six-vertex quad is a lit pixel. Its center must be in
+            // the same column the pointer uses, including both brackets.
+            assert!(state.vertices()[6..].chunks_exact(6).any(|quad| {
+                let center = quad.iter().map(|v| f64::from(v.position[0])).sum::<f64>() / 6.;
+                layout.cell_at((center + 1.) * 480., 22.) == Some((0, col))
+            }), "blank button column {col}");
+        }
     }
 
     #[test]

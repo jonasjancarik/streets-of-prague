@@ -1003,6 +1003,7 @@ export async function main(argv,scenario=null){
       if(controllerOnly && scenario?.controllerSettings){
         receipt.settings=await scenario.controllerSettings({
           tap, capture:featurePicture, status:async()=>unchanged(await call({op:'status'})),
+          pointerCall:async command=>unchanged(valid(await call(command))),
           language:async()=>unchanged(await call({op:'pause_menu',action:'language'})),
         });
         assert(receipt.settings.complete);
