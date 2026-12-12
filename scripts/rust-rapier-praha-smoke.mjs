@@ -1000,6 +1000,13 @@ export async function main(argv,scenario=null){
       await tap(1);await call({op:'pause_menu',action:'language'});await openSaved();await tap(15);
       assert.equal(s.saved_games.state.language,'cs');assert.equal(s.saved_games.state.controller_control,'Delete');await featurePicture('product-controller-cs-delete');
       await tap(0);await checkArmed('cs-delete');await tap(1);
+      if(controllerOnly && scenario?.controllerSettings){
+        receipt.settings=await scenario.controllerSettings({
+          tap, capture:featurePicture, status:async()=>unchanged(await call({op:'status'})),
+          language:async()=>unchanged(await call({op:'pause_menu',action:'language'})),
+        });
+        assert(receipt.settings.complete);
+      }
       s=await call({op:'status'});if(s.pause_menu.state.language!==originalLanguage)await call({op:'pause_menu',action:'language'});
       unchanged(await pad.step({buttons:0},1));s=unchanged(await call({op:'pause_menu',action:'close'}));assert(!s.pause_menu.state.open&&!s.game.paused);receipt.controller={complete:true,slot,manual_sha256:files,pad:pad.stats,destructive_actions:0};
       if(controllerOnly){

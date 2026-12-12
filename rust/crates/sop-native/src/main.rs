@@ -8665,7 +8665,7 @@ impl App {
             let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.photo_error.as_deref());
             pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.transfer.is_open() {
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(self.transfer.rows(),self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(self.transfer.rows(),self.pad.using_pad(),12), gpu.config.width, gpu.config.height);
         } else if self.first_person_settings.is_open() {
             let rows = self.first_person_settings.rows(native_first_person_settings::Snapshot {
                 prefs: self.audio_preferences.first_person(),
@@ -8673,7 +8673,7 @@ impl App {
                 last: self.first_person_receipt,
                 reduced_motion: self.reduced_motion,
             });
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),8), gpu.config.width, gpu.config.height);
         } else if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
@@ -8692,10 +8692,10 @@ impl App {
                 profile: self.audio_preferences.profile_mode(),
                 last: self.audio_preference_receipt,
             });
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),12), gpu.config.width, gpu.config.height);
         } else if let Some(snapshot) = settings_now {
             let rows = self.settings_panel.rows(snapshot);
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),0), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
             self.saved_games.sync_controller(self.pad.using_pad(), saved_snapshot);
             let rows = self
@@ -8704,10 +8704,10 @@ impl App {
             // This panel renders its own localized device hints. Leave save text intact.
             pointer_layout=gpu.renderer.hud_with_layout(rows, gpu.config.width, gpu.config.height);
         } else if self.weather.borrow().open {
-            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
+            let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),10),gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
             let rows = self.pause_menu.rows(pause_snapshot);
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), gpu.config.width, gpu.config.height);
         } else if self.metro_trip.active() {
             match self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet) {
                 Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
