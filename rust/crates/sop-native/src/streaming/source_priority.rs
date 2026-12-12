@@ -14,7 +14,9 @@ pub(crate) fn start_catalogue<T>(
     replacing: impl Fn(&T) -> bool,
 ) -> bool {
     union_ready && !cache.residents().any(|r| {
-        r.required() && protected(r.ticket)
+        // A retained view or caster can own an image independently of the
+        // gameplay flag. A CPU-only neighbor has no such picture obligation.
+        protected(r.ticket) && (r.gpu_requested() || r.gpu_bytes != 0)
             && r.payload.as_ref().is_none_or(&replacing)
     })
 }
@@ -139,7 +141,8 @@ mod tests {
         }
         assert!(!start_catalogue(&cache, false, |_| true, |_| false));
         assert!(!start_catalogue(&cache, true, |_| true, |id| *id == 2));
-        assert!(start_catalogue(&cache, true, |_| true, |id| *id == 1 || *id == 3));
+        assert!(!start_catalogue(&cache, true, |_| true, |id| *id == 1));
+        assert!(start_catalogue(&cache, true, |t| t.tile.0 != 1, |id| *id == 1 || *id == 3));
     }
 
     #[test]

@@ -172,7 +172,18 @@ impl CivilianView {
             return Ok(());
         }
         match &self.actor {
-            Some(a) => renderer.update_city_avatars(
+            Some(a) if self.donors.is_some() => {
+                let donors = self.donors.as_ref().context("complete civilian catalogue")?;
+                renderer.update_source_civilian_donors(
+                    &donors.sources,
+                    &[sop_render::city_avatars::DonorInstance {
+                        donor: 9,
+                        id: a.id,
+                        packet: &a.packet,
+                    }],
+                )
+            }
+            Some(a) => renderer.update_warming_city_avatars(
                 &self.prepared.source,
                 &[sop_render::city_avatars::Instance {
                     id: a.id,

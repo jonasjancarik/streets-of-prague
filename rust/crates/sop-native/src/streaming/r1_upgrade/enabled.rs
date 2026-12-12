@@ -111,13 +111,13 @@ impl Pending {
         protected && cache.resident(old.tile).is_some_and(|r| {
             r.ticket == old && r.payload.as_ref().is_some_and(|p| {
                 p.world.render_spacing != spacing || p.world.render_roof_clutter != roof_clutter
-                    || (r.required() && self.candidate.as_ref().is_some_and(|candidate| {
-                        self.metered_plain_ground()
-                            || (self.key.passage_admitted && !self.key.neighbors.is_empty()
-                                && !p.world.passages.pending_ground_neighbors().is_empty())
-                            || (self.budget == sop_world::tile_job::physics_budget::WorkerBudget::SourceGround
-                                && !candidate.tile.world.landmarks.replacements.is_empty())
-                    }))
+                    || self.candidate.as_ref().is_some_and(|candidate| {
+                        (self.key.passage_admitted && !self.key.neighbors.is_empty()
+                            && !p.world.passages.pending_ground_neighbors().is_empty())
+                            || (r.required() && (self.metered_plain_ground()
+                                || (self.budget == sop_world::tile_job::physics_budget::WorkerBudget::SourceGround
+                                    && !candidate.tile.world.landmarks.replacements.is_empty())))
+                    })
             })
         })
     }
@@ -1056,7 +1056,8 @@ impl Streaming {
         if permit.is_none() && !capture && !scene
             && self.ground_spacing.is_some() && ordinary == WorkerBudget::Generated
             && self.source.inner.dynamic_country().is_none()
-            && self.cache.resident(old.tile).is_some_and(|r| r.ticket == old && r.required()
+            && self.cache.resident(old.tile).is_some_and(|r| r.ticket == old
+                && (r.required() || self.required_gpu.protected(old))
                 && r.payload.as_ref().is_some_and(|p| {
                     let needed = p.world.passages.required_ground_neighbors();
                     !p.world.passages.pending_ground_neighbors().is_empty()

@@ -951,6 +951,40 @@ impl Renderer {
         ready.check(self)?;
         #[cfg(not(target_arch="wasm32"))]
         ensure!(ready.donors.is_empty(),"complete donor bank requires its complete actual donor picture");
+        self.publish_original_city_frame(source, instances)
+    }
+
+    /// During fresh catalogue construction, installed siblings have no draw
+    /// range yet. Only the accepted root may publish into the shared pose bank.
+    /// A complete or previously published multi-model bank must use its own path.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn update_warming_city_avatars(
+        &mut self,
+        source: &AvatarSource,
+        instances: &[Instance<'_>],
+    ) -> Result<()> {
+        let root = self.city_avatars.as_ref().context("city avatars not prepared")?;
+        root.check(self)?;
+        ensure!(
+            root.donors.len() < DONORS - 1 && root.first_instance == 0
+                && root.draw_instances.is_none() && root.draw_phones.is_none()
+                && root.donors.iter().all(|donor| {
+                    donor.borrowed_pose && Arc::ptr_eq(&root.pose, &donor.pose)
+                        && donor.first_instance == 0 && donor.draw_instances == Some(0)
+                        && donor.draw_phones.unwrap_or(0) == 0 && donor.frame.status.visible == 0
+                        && donor.frame.status.phones == 0 && donor.donors.is_empty()
+                }),
+            "warming civilian publication requires inactive shared-pose siblings"
+        );
+        self.publish_original_city_frame(source, instances)
+    }
+
+    fn publish_original_city_frame(
+        &mut self,
+        source: &AvatarSource,
+        instances: &[Instance<'_>],
+    ) -> Result<()> {
+        let ready = self.city_avatars.as_ref().context("city avatars not prepared")?;
         ensure!(
             ready.owns(source),
             "city avatar update model owner mismatch"
