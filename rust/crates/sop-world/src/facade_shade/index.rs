@@ -192,10 +192,22 @@ fn captured_points(owners: &[Ground], owner: usize, tag: u32) -> Result<[[f64; 3
         [o[0] + p[0], o[2] + p[2], -(o[1] + p[1])]
     }))
 }
+// A row owns both its chain link and one independent bucket head.
+// Reverse insertion keeps the producer's original visitation order.
+struct Wall {
+    source: u32,
+    feature: u32,
+    next: u32,
+    head: u32,
+}
+const END_WALL: u32 = u32::MAX;
+fn bucket(owner: usize, feature: u32, len: usize) -> usize {
+    (feature.wrapping_mul(0x9e3779b9) as usize ^ owner) % len
+}
 pub struct GroundIndex<'a> {
     owners: &'a [Ground],
     triangles: Vec<Tri>,
-    walls: Vec<Tri>,
+    walls: Vec<Wall>,
     bore_sources:Vec<(u32,u32,u32)>,
     nodes: Vec<Node>,
     work: u64,
@@ -372,6 +384,20 @@ impl<'a> GroundIndex<'a> {
             meter.reserve(&mut slots, capacity)?;
             meter.tick(capacity as u64)?;
             slots.resize(capacity, 0);
+            // An exact XYZ permutation must have the same XZ minima.
+            // Normalize signed zeros since min can retain either sign.
+            // A positive bit only buys a probe of the full owner/XYZ table.
+            let mut minima = Vec::<u64>::new();
+            let words = if count >= 1024 { capacity / 32 } else { 0 };
+            meter.reserve(&mut minima, words)?;
+            meter.tick(words as u64)?;
+            minima.resize(words, 0);
+            let minimum_bit = |b: [f32; 4]| {
+                let bits = |v: f32| if v == 0.0 { 0 } else { v.to_bits() };
+                let h = (u64::from(bits(b[0])) << 32 | u64::from(bits(b[1])))
+                    .wrapping_mul(0x9e3779b97f4a7c15);
+                ((h >> 32) as usize & (words - 1), 1u64 << (h >> 58))
+            };
             let points = |t: &Tri| -> Result<[[f32; 3]; 3]> {
                 let c = &owners[t.owner()].chunks[t.chunk()];
                 c.indices[t.first as usize * 3..t.first as usize * 3 + 3]
@@ -388,6 +414,11 @@ impl<'a> GroundIndex<'a> {
                     continue;
                 }
                 meter.tick(10)?;
+                if words != 0 {
+                    meter.tick(1)?;
+                    let (at, bit) = minimum_bit(t.bounds);
+                    minima[at] |= bit;
+                }
                 let mut at = slot(t.owner(), key(points(t)?));
                 while slots[at] != 0 {
                     meter.tick(1)?;
@@ -416,8 +447,16 @@ impl<'a> GroundIndex<'a> {
                             }
                             let source =
                                 captured_points(owners, oi, tag)?.map(|p| p.map(|v| v as f32));
-                            if source_bounds.is_some_and(|b| !overlaps(bounds(source), b)) {
+                            let rect = bounds(source);
+                            if source_bounds.is_some_and(|b| !overlaps(rect, b)) {
                                 continue;
+                            }
+                            if words != 0 {
+                                meter.tick(1)?;
+                                let (at, bit) = minimum_bit(rect);
+                                if minima[at] & bit == 0 {
+                                    continue;
+                                }
                             }
                             meter.tick(9)?;
                             let exact = key(source);
@@ -513,7 +552,9 @@ impl<'a> GroundIndex<'a> {
                     meter.bytes, meter.limits.bytes, meter.work
                 );
             }
-            let scratch_bytes = slots.capacity() * std::mem::size_of::<u32>();
+            let scratch_bytes = slots.capacity() * std::mem::size_of::<u32>()
+                + minima.capacity() * std::mem::size_of::<u64>();
+            drop(minima);
             peak_bytes = peak_bytes.max(meter.bytes);
             drop(slots);
             meter.bytes = meter
@@ -534,12 +575,29 @@ impl<'a> GroundIndex<'a> {
         meter.tick(triangles.len() as u64)?;
         triangles.retain(|t| {
             if t.chunk & WALL != 0 {
-                walls.push(*t);
+                walls.push(Wall{source:t.owner_source,feature:0,next:END_WALL,head:END_WALL});
                 false
             } else {
                 true
             }
         });
+        if walls.len()>=END_WALL as usize{return Err(Error::Limit);}
+        for i in (0..walls.len()).rev() {
+            meter.tick(1)?;
+            let code=walls[i].source;
+            let tag=code&SOURCE_MASK;
+            let owner=(code>>28) as usize;
+            if tag==0 {continue;}
+            meter.tick(6)?;
+            let Some(feature)=owners[owner].world.render_ground_feature(
+                (tag>>TRIANGLE_BITS) as usize,
+                (tag&TRIANGLE_MASK).checked_sub(1).ok_or(Error::Invalid)? as usize
+            ) else {continue};
+            let slot=bucket(owner,feature,walls.len());
+            walls[i].feature=feature;
+            walls[i].next=walls[slot].head;
+            walls[slot].head=i as u32;
+        }
         count = triangles.len();
         let node_cap = Self::node_capacity(count, &mut meter)?;
         let mut nodes = Vec::new();
@@ -707,6 +765,7 @@ impl<'a> GroundIndex<'a> {
     pub(super) fn bore_layers(&self, owner: usize) -> Option<&[crate::physics_source::Layer]> {
         self.owners.get(owner)?.world.render_ground_layers()
     }
+    pub(crate) fn has_bore_sources(&self) -> bool { !self.bore_sources.is_empty() }
     pub(crate) fn bore_source(&self,t:&GroundTriangle)->Result<Option<[[f64;3];3]>>{
         if self.bore_sources.is_empty(){return Ok(None);}
         let owner=(t.source_code>>28) as usize;
@@ -754,6 +813,18 @@ impl<'a> GroundIndex<'a> {
     /// Actual unrounded World road-drape owner/layer, never a physics fallback.
     pub(crate) fn road_drape(&self, t: &GroundTriangle) -> Option<(usize, usize)> {
         self.source_partition(t).filter(|p|p.2==crate::physics_source::Kind::Road).map(|(owner,layer,_)|(owner,layer))
+    }
+    pub(super) fn road_between(&self,a:&GroundTriangle,b:&GroundTriangle,face:[[f64;3];3],meter:&mut Meter<'_>)->Result<bool>{
+        let Some((owner,layer))=self.road_drape(a) else{return Ok(false)};
+        if self.road_drape(b)!=Some((owner,layer)){return Ok(false);}
+        let x=a.source_code & SOURCE_MASK;
+        let y=b.source_code & SOURCE_MASK;
+        for tag in x.min(y)+1..x.max(y) {
+            meter.tick(18)?;
+            let raw=captured_points(self.owners,owner,tag)?;
+            if face.iter().all(|v|raw.contains(v)){return Ok(true);}
+        }
+        Ok(false)
     }
     /// Only immediate neighbours in the same authenticated terrain or road producer.
     /// Adjacency in storage alone proves nothing about their shared edges.
@@ -810,31 +881,27 @@ impl<'a> GroundIndex<'a> {
         if !self.curb_road(owner, road) {
             return Ok(false);
         }
-        let o = &self.owners[owner];
-        let feature = |code: u32| {
-            let tag = code & SOURCE_MASK;
-            (tag != 0)
-                .then(|| {
-                    o.world.render_ground_feature(
-                        (tag >> TRIANGLE_BITS) as usize,
-                        ((tag & TRIANGLE_MASK) - 1) as usize,
-                    )
-                })
-                .flatten()
-        };
-        for (i, a) in self.walls.iter().enumerate() {
+        if self.walls.is_empty(){return Ok(false);}
+        meter.tick(2)?;
+        let mut i=self.walls[bucket(owner,id,self.walls.len())].head;
+        while i!=END_WALL {
             meter.tick(1)?;
-            if a.owner() != owner || feature(a.owner_source) != Some(id) {
+            let a=&self.walls[i as usize];
+            i=a.next;
+            if (a.source>>28) as usize != owner || a.feature != id {
                 continue;
             }
-            for b in &self.walls[i + 1..] {
+            let mut j=i;
+            while j!=END_WALL {
                 meter.tick(1)?;
-                if b.owner() != owner || feature(b.owner_source) != Some(id) {
+                let b=&self.walls[j as usize];
+                j=b.next;
+                if (b.source>>28) as usize != owner || b.feature != id {
                     continue;
                 }
                 meter.tick(18)?;
-                let a = captured_points(self.owners, owner, a.owner_source & SOURCE_MASK)?;
-                let b = captured_points(self.owners, owner, b.owner_source & SOURCE_MASK)?;
+                let a = captured_points(self.owners, owner, a.source & SOURCE_MASK)?;
+                let b = captured_points(self.owners, owner, b.source & SOURCE_MASK)?;
                 if visit(a, b, meter)? {
                     return Ok(true);
                 }
@@ -901,16 +968,32 @@ impl<'a> GroundIndex<'a> {
             (hi[0] as f32).next_up(),
             (hi[1] as f32).next_up(),
         ];
+        meter.tick(3)?;
         self.visit(
             0,
             b,
-            source.map(|p| [p[0], p[2]]),
+            &triangle_query::Query::new(source.map(|p| [p[0], p[2]])),
             out,
             source_neighbours,
             meter,
         )?;
-        meter.tick(out.len() as u64 * 8)?;
-        out.sort_unstable_by_key(|t| t.order);
+        // Most small leaves already arrive in receiver order. Only run
+        // the general sort for a genuinely unordered bank.
+        if out.len()>1 {
+            meter.tick((out.len()-1) as u64)?;
+            if !out.is_sorted_by_key(|t|t.order) {
+                // Insertion sort the small local bank, charging each actual
+                // comparison and swap. No heap scratch or unmetered sort.
+                for i in 1..out.len() {
+                    for j in (1..=i).rev() {
+                        meter.tick(1)?;
+                        if out[j-1].order<=out[j].order {break;}
+                        meter.tick(1)?;
+                        out.swap(j-1,j);
+                    }
+                }
+            }
+        }
         Ok(())
     }
     /// A complete ordered page, not a nearest/truncated candidate subset. The
@@ -1072,7 +1155,7 @@ impl<'a> GroundIndex<'a> {
         &self,
         id: u32,
         b: [f32; 4],
-        source: [[f64; 2]; 3],
+        source: &triangle_query::Query,
         out: &mut Vec<GroundTriangle>,
         source_neighbours: bool,
         meter: &mut Meter<'_>,
@@ -1096,7 +1179,8 @@ impl<'a> GroundIndex<'a> {
                 .try_into()
                 .map(|v: [u32; 3]| v.map(|i| c.vertices[i as usize].position.map(f64::from)))
                 .map_err(|_| Error::Invalid)?;
-            if !self.intersects_source(t, source, points, source_neighbours, meter)? {
+            if source.separated(points,&mut |n|meter.tick(n))? ||
+                !self.intersects_source(t, source.points, points, source_neighbours, meter)? {
                 continue;
             }
             if out.len() == self.limits.local_candidates {

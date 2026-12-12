@@ -86,7 +86,7 @@ impl RasterProjection {
 }
 
 pub(super) struct Builder {
-    sources: Vec<[[f32; 4]; 3]>,
+    pub(super) sources: Vec<[[f32; 4]; 3]>,
     pieces: Vec<Piece>,
     receivers: Vec<Receiver>,
     references: Vec<u32>,
@@ -148,6 +148,9 @@ impl Builder {
         Ok(())
     }
     pub(super) fn new(source: &Source, meter: &mut Meter<'_>, peak: &mut usize) -> Result<Self> {
+        Self::for_bank(source,usize::MAX,meter,peak)
+    }
+    pub(super) fn for_bank(source: &Source, bank: usize, meter: &mut Meter<'_>, peak: &mut usize) -> Result<Self> {
         let mut sources = Vec::new();
         meter.reserve(&mut sources, source.triangles.len())?;
         for &t in &source.triangles {
@@ -155,6 +158,7 @@ impl Builder {
             sources.push(t);
         }
         let capacity = (meter.limits.output_vertices / 3)
+            .min(bank)
             .checked_mul(2)
             .and_then(usize::checked_next_power_of_two)
             .ok_or(Error::Limit)?

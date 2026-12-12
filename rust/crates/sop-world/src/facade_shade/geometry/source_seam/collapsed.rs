@@ -6,6 +6,113 @@ use super::{
 };
 
 type Face = [[f64; 3]; 3];
+// A collapsed RoadDrape triangle may sit between two live fan faces in
+// the same producer. Require both exact XYZ spokes, the common apex and
+// the actual intervening triangle. A shared rounded endpoint alone proves
+// nothing. The collapsed triangle supplies stations, never a render plane.
+pub(super) fn road_join(
+    cells: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    use crate::physics_source::Kind;
+    for (i, t) in candidates.iter().enumerate() {
+        meter.tick(4)?;
+        let Some((owner, layer)) = index.road_drape(t) else {
+            continue;
+        };
+        for u in &candidates[i + 1..] {
+            meter.tick(4)?;
+            if index.road_drape(u) != Some((owner, layer)) {
+                continue;
+            }
+            for (ti, p) in t.points.iter().enumerate() {
+                for (ui, q) in u.points.iter().enumerate() {
+                    meter.tick(2)?;
+                    if super::flat(*p) != super::flat(*q) {
+                        continue;
+                    }
+                    meter.tick(18)?;
+                    let (Some(a), Some(b)) = (index.source(t)?, index.source(u)?) else {
+                        continue;
+                    };
+                    if super::flat(a[ti]) == super::flat(b[ui]) {
+                        continue;
+                    }
+                    meter.tick(9)?;
+                    let Some(&apex) = a
+                        .iter()
+                        .find(|v| b.contains(v) && **v != a[ti] && **v != b[ui])
+                    else {
+                        continue;
+                    };
+                    let raw = [a[ti], b[ui], apex];
+                    if !index.road_between(t, u, raw, meter)? {
+                        continue;
+                    }
+                    let flat = raw.map(super::flat);
+                    let projected = GroundTriangle {
+                        points: flat.map(|p| p.map(|v| f64::from(v as f32))),
+                        ..*t
+                    };
+                    for (ki, k) in candidates.iter().enumerate() {
+                        meter.tick(4)?;
+                        if !matches!(index.refined_curb_partition(k),Some((o,_,Kind::Kerb)) if o==owner)
+                        {
+                            continue;
+                        }
+                        meter.tick(9)?;
+                        let Some(top) = index.source(k)? else {
+                            continue;
+                        };
+                        let kerb = GroundTriangle {
+                            points: k.points.map(super::flat),
+                            ..*k
+                        };
+                        for e in 0..3 {
+                            meter.tick(112)?;
+                            let Some(wedges) = super::bands_overlapping(
+                                &kerb,
+                                e,
+                                top.map(super::flat),
+                                &projected,
+                                0,
+                                flat,
+                            ) else {
+                                continue;
+                            };
+                            for w in wedges.iter().filter(|w| w.len >= 3) {
+                                let start = cells.len();
+                                subtract::<true>(pending, cells, w, ki, meter)?;
+                                for at in start..cells.len() {
+                                    super::partition(cells, at, ki, i, top, e, meter)?;
+                                }
+                                if cells.len() + pending.len() - 1 > super::super::MAX_CELLS {
+                                    return Err(super::super::capacity_limit(
+                                        "seam step union partition",
+                                    ));
+                                }
+                                if pending.is_empty() {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// witness requires different original vertices q,r with bit-identical
+// final XZ. A noncollapsed neighbour cannot witness either orientation.
+fn collapsed_xz(face: Face) -> bool {
+    let [a, b, c] = face.map(|p| [0, 2].map(|i| (p[i] as f32).to_bits()));
+    a == b || b == c || c == a
+}
 
 fn witness([p, r, s]: Face, neighbour: Face) -> Option<Face> {
     // Both endpoints must agree in all XYZ within the same independent
@@ -86,7 +193,7 @@ pub(in super::super) fn repair(
     for at in (0..cells.len()).rev() {
         meter.tick(1)?;
         let c = cells[at];
-        if c.winner.is_some() {
+        if c.winner.is_some() || super::zero_extent(&c, meter)? {
             continue;
         }
         meter.tick(2 * c.len as u64)?;
@@ -114,6 +221,10 @@ pub(in super::super) fn repair(
                     let Some(raw) = index.partition_neighbour(fan, next)? else {
                         continue;
                     };
+                    meter.tick(9)?;
+                    if !collapsed_xz(raw) {
+                        continue;
+                    }
                     for (i, j) in [(fe, (fe + 1) % 3), ((fe + 1) % 3, fe)] {
                         meter.tick(96)?;
                         let Some(face) = witness([b[i], b[j], b[(fe + 2) % 3]], raw) else {

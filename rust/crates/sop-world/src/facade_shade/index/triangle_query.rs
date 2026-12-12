@@ -1,5 +1,40 @@
 //! The same positive-area clipping query, with endpoint distances computed once.
 //! Contained/rejected polygons need no temporary polygon or vertex rewrites.
+/// A separating line through a Source edge excludes both representations
+/// of a receiver. The authenticated pre-cast vertices round to these same
+/// XYZ words (up to permutation). Allow more than a full f32 spacing per
+/// coordinate plus arithmetic error. Uncertain orientations fall through.
+pub(super) struct Query {
+    pub(super) points: [[f64;2];3],
+    lines: [[f64;5];3],
+}
+impl Query {
+    pub(super) fn new(points:[[f64;2];3])->Self {
+        let lines=std::array::from_fn(|i|{
+            let [a,b,c]=[points[i],points[(i+1)%3],points[(i+2)%3]];
+            let x=b[0]-a[0];let y=b[1]-a[1];
+            let norm=x.abs()+y.abs();
+            let scale=1_f64.max(a[0].abs()).max(a[1].abs()).max(c[0].abs()).max(c[1].abs());
+            let side=x*(c[1]-a[1])-y*(c[0]-a[0]);
+            if !side.is_finite() || side.abs()<=128.*f64::EPSILON*norm*scale {return [0.;5];}
+            [a[0],a[1],x*side.signum(),y*side.signum(),8.*f64::from(f32::EPSILON)*norm]
+        });
+        Self{points,lines}
+    }
+    pub(super) fn separated<E>(&self,q:[[f64;3];3],tick:&mut impl FnMut(u64)->Result<(),E>)->Result<bool,E>{
+        for [a,b,x,y,r] in self.lines {
+            let mut outside=true;
+            for [u,_,v] in q {
+                tick(1)?;
+                let guard=r*1_f64.max(a.abs()).max(b.abs()).max(u.abs()).max(v.abs());
+                let d=x*(v-b)-y*(u-a);
+                if !d.is_finite() || d >= -guard {outside=false;break;}
+            }
+            if outside{return Ok(true);}
+        }
+        Ok(false)
+    }
+}
 struct Polygon {
     points: [std::mem::MaybeUninit<[f64; 2]>; 8],
     len: usize,
@@ -41,24 +76,41 @@ pub(crate) fn intersects<E>(p:[[f64;2];3],q:[[f64;2];3],tick:&mut impl FnMut(u64
         if !inside{first=Some(i);break;}
     }
     let Some(first)=first else{tick(1)?;return Ok(area(&p).abs()>1e-14);};
-    // Keep the original eight-slot stack banks and every ordered clipping
-    // operation, but initialize only the prefix actually written/read. Sixteen
-    // unused zero-point stores no longer happen; all three real input copies
-    // and every subsequent emitted vertex remain paid and cancellable.
-    tick(3)?;
-    let mut a=Polygon::new();let mut b=Polygon::new();for v in p {a.push(v);}
+    // A mixed first cut often lies wholly beyond another receiver edge.
+    // Exclude only strict separation of the entire original triangle.
+    // Keep near-line arithmetic and all boundary contacts on ordered clipping.
+    for i in first+1..3 {
+        let a=q[i];let b=q[(i+1)%3];
+        let x=(b[0]-a[0])*sign;let y=(b[1]-a[1])*sign;
+        let mut separated=true;
+        for point in p {
+            tick(1)?;
+            let d=x*(point[1]-a[1])-y*(point[0]-a[0]);
+            if d>=0. {separated=false;break;}
+        }
+        if separated {
+            tick(4)?;
+            let scale=p.iter().chain(&q).flatten().fold(1_f64,|m,v|m.max(v.abs()));
+            let guard=128.*f64::EPSILON*scale*(x.abs()+y.abs());
+            if p.iter().all(|v|x*(v[1]-a[1])-y*(v[0]-a[0]) < -guard){return Ok(false);}
+        }
+    }
+    // The first mixed edge can borrow the original triangle directly.
+    // Only the clipped suffix ever needs the two polygon scratch banks.
+    let mut a=Polygon::new();let mut b=Polygon::new();
     let mut current=&mut a;let mut scratch=&mut b;
     for i in first..3{
-        if current.len<3{return Ok(false);}
+        let input=if i==first{&p[..]}else{current.slice()};
+        if input.len()<3{return Ok(false);}
         if i!=first{
             tick(current.len as u64)?;
             let (inside,outside)=distances(current.slice(),q[i],q[(i+1)%3],sign,&mut ds);
             if outside{return Ok(false);}
             if inside{continue;}
         }
-        let old_n=current.len;scratch.len=0;
+        let old_n=input.len();scratch.len=0;
         for k in 0..old_n{
-            let p=current.slice()[k];let q=current.slice()[(k+1)%old_n];let dp=ds[k];let dq=ds[(k+1)%old_n];
+            let p=input[k];let q=input[(k+1)%old_n];let dp=ds[k];let dq=ds[(k+1)%old_n];
             if dp>=0.{tick(1)?;scratch.push(p);}
             if (dp<0.&&dq>0.)||(dp>0.&&dq<0.){
                 tick(1)?;let t=dp/(dp-dq);
@@ -74,6 +126,18 @@ pub(crate) fn intersects<E>(p:[[f64;2];3],q:[[f64;2];3],tick:&mut impl FnMut(u64
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn source_edge_rejection_keeps_contact_and_precast_neighbours() {
+        let p=[[4096.,0.],[4097.,0.],[4096.,1.]];
+        for points in [p,[p[1],p[0],p[2]]] {
+            let query=Query::new(points);
+            for gap in [0.,0.00048828125,0.25] {
+                let q=[[4097.+gap,0.,0.],[4098.,0.,0.],[4098.,0.,1.]];
+                assert_eq!(query.separated(q,&mut |_|Ok::<_,()>(())),Ok(gap==0.25));
+                assert_eq!(query.separated(q,&mut |_|Err(())),Err(()));
+            }
+        }
+    }
     // Independent original clipping implementation retained as the oracle.
     fn legacy(p:[[f64;2];3],q:[[f64;2];3])->bool{
         let mut a=[[0.;2];8];a[..3].copy_from_slice(&p);let mut n=3;let sign=area(&q).signum();

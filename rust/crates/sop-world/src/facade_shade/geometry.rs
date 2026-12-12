@@ -513,7 +513,17 @@ fn raster_numeric(root: [[f32;4];3], candidates: &[GroundTriangle], meter: &mut 
 /// CPU admission still proves the entire Source footprint against actual final
 /// geometry. An unsupported footprint requests the complete legacy seam path;
 /// cancellation, invalid input, partition and work failures never retry.
+#[cfg(test)]
 fn raster_coverage(
+    source: [[f64; 4]; 3], candidates: &[GroundTriangle], current: &mut Vec<Cell>, next: &mut Vec<Cell>,
+    input_ulp: f64, close_quantization: bool, meter: &mut Meter<'_>,
+) -> Result<Option<Slivers>> {
+    if !raster_numeric(source.map(|p|p.map(|v|v as f32)),candidates,meter)? {return Ok(None);}
+    raster_finite_coverage(source,candidates,current,next,input_ulp,close_quantization,meter)
+}
+// Only called after raster_numeric inspected all nine finite coordinates
+// of every candidate in this immutable slice. Do not scan them twice.
+fn raster_finite_coverage(
     source: [[f64; 4]; 3], candidates: &[GroundTriangle], current: &mut Vec<Cell>, next: &mut Vec<Cell>,
     input_ulp: f64, close_quantization: bool, meter: &mut Meter<'_>,
 ) -> Result<Option<Slivers>> {
@@ -522,8 +532,7 @@ fn raster_coverage(
     for p in source { first.push([p[0], p[2], p[3]])?; }
     push(current, first)?;
     for (ci, t) in candidates.iter().enumerate() {
-        meter.tick(9)?;
-        if t.points.iter().flatten().any(|v| !v.is_finite()) { return Err(Error::Invalid); }
+        meter.tick(1)?;
         let [a,b,c] = t.points;
         let area = cross([b[0]-a[0], b[2]-a[2]], [c[0]-a[0], c[2]-a[2]]);
         if !area.is_finite() || area.abs() <= AREA_EPS { return Err(Error::Invalid); }
@@ -606,7 +615,16 @@ fn cells_with_source(
     // Keep the accepted default path unchanged. Only a genuinely unsupported
     // final footprint asks for the additional authored curb certificate.
     let mut result = match (finished, step_index) {
-        (Err(Error::Uncovered { .. }), Some((index, last_cut))) => {
+        (Err(previous @ Error::Uncovered { .. }), Some((index, last_cut))) => {
+            // These repairs count every committed change. Failed attempts
+            // restore the exact partition. Reuse only an unchanged refusal,
+            // never a success, and keep polling even on a failed repair.
+            let recheck = |current: &mut Vec<Cell>, meter: &mut Meter<'_>, changed: bool, old: Error| {
+                meter.tick(0)?;
+                if !changed { return Err(old); }
+                charge_refinish(current, meter)?;
+                finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs())
+            };
             let edges = edges.as_mut().ok_or(Error::Invalid)?;
             let union =
                 source_seam::repair_union(current, next, candidates, source_proof, edges, meter)?;
@@ -615,15 +633,8 @@ fn cells_with_source(
             let steps = source_seam::repair_steps(current, candidates, index, edges, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
-            charge_refinish(current, meter)?;
-            let finished = finish_cells(
-                current,
-                input_ulp,
-                close_quantization,
-                crossings,
-                first.area().abs(),
-            );
-            if matches!(finished, Err(Error::Uncovered { .. })) {
+            let finished = recheck(current,meter,union.0 != 0 || steps.0 != 0,previous);
+            if let Err(previous @ Error::Uncovered { .. }) = finished {
                 let refined =
                     source_seam::repair_refined_steps(current, candidates, index, edges, meter)?;
                 seams.0 += refined.0;
@@ -639,25 +650,26 @@ fn cells_with_source(
                 )?;
                 seams.0 += union.0;
                 seams.1 += union.1;
-                charge_refinish(current, meter)?;
-                let finished=finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs());
-                if matches!(finished,Err(Error::Uncovered{..})){
+                let finished=recheck(current,meter,refined.0 != 0 || union.0 != 0,previous);
+                if let Err(previous @ Error::Uncovered{..})=finished {
                     // This is the cutter's own actual pre-final-cast namespace,
                     // never a guessed parent or a relaxed coverage tolerance.
-                    **edges=source_seam::Cache::for_bore(domain,meter)?;
-                    let proof=|t:&GroundTriangle|index.bore_source(t);
-                    let repaired=source_seam::repair(current,candidates,&proof,edges,meter)?;
-                    seams.0+=repaired.0;seams.1+=repaired.1;
-                    let union=source_seam::repair_union(current,next,candidates,&proof,edges,meter)?;
-                    seams.0+=union.0;seams.1+=union.1;
-                    charge_refinish(current,meter)?;
-                    match finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs()) {
-                        Err(Error::Uncovered { .. }) => {
+                    let mut changed=false;
+                    if index.has_bore_sources() {
+                        **edges=source_seam::Cache::for_bore(domain,meter)?;
+                        let proof=|t:&GroundTriangle|index.bore_source(t);
+                        let repaired=source_seam::repair(current,candidates,&proof,edges,meter)?;
+                        seams.0+=repaired.0;seams.1+=repaired.1;
+                        let union=source_seam::repair_union(current,next,candidates,&proof,edges,meter)?;
+                        seams.0+=union.0;seams.1+=union.1;
+                        changed = repaired.0 != 0 || union.0 != 0;
+                    }
+                    match recheck(current,meter,changed,previous) {
+                        Err(previous @ Error::Uncovered { .. }) => {
                             let (count, area) = source_seam::repair_cut_road(current, candidates, index, last_cut, meter)?;
                             seams.0 += count;
                             seams.1 += area;
-                            charge_refinish(current, meter)?;
-                            match finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs()) {
+                            match recheck(current,meter,count != 0,previous) {
                                 Err(Error::Uncovered { .. }) => {
                                     let (count, area) = source_seam::repair_collapsed(current, next, candidates, index, meter)?;
                                     seams.0 += count;
@@ -1007,7 +1019,10 @@ struct Stats {
     output_peak: usize,
     raster: Option<super::raster::Builder>,
     source_face: u32,
-    root_source: [[f32;4];3],
+    // Per projection, keyed by the unique order in this immutable GroundIndex.
+    // A nonzero entry certifies shader arithmetic for the entire source box.
+    numeric_ulp: Vec<f64>,
+    envelope: [[f32;4];3],
     output_index: Option<OutputIndex>,
     attempts: usize,
     subfaces: usize,
@@ -1020,29 +1035,25 @@ struct Stats {
 }
 struct OutputIndex {
     slots: Vec<u32>,
+    heads: usize,
     #[cfg(test)]
     lookups: usize,
 }
 impl OutputIndex {
     fn new(meter: &mut Meter<'_>, peak: &mut usize) -> Result<Self> {
-        // The stored-vertex cap bounds this complete table at <=50% load.
-        // Pay and initialize it once: incremental emission must not repeatedly
-        // scan and rehash the already-built bank. It remains temporary scratch
-        // under the same preparation byte/work budgets.
-        let capacity = meter
-            .limits
-            .output_vertices
-            .checked_mul(2)
-            .and_then(usize::checked_next_power_of_two)
-            .ok_or(Error::Limit)?
-            .max(1);
+        // Prepay one chain link per possible vertex. Initialize only the
+        // bucket heads up front and append each link with its actual vertex.
+        // Tail insertion preserves first-emission order even under collisions.
+        let heads=meter.limits.output_vertices.next_power_of_two().min(32768);
+        let capacity=heads+meter.limits.output_vertices;
         let mut slots = Vec::new();
         meter.reserve(&mut slots, capacity)?;
         *peak = (*peak).max(meter.bytes);
-        meter.tick(capacity as u64)?;
-        slots.resize(capacity, 0);
+        meter.tick(heads as u64)?;
+        slots.resize(heads, 0);
         Ok(Self {
             slots,
+            heads,
             #[cfg(test)]
             lookups: 0,
         })
@@ -1060,7 +1071,7 @@ impl OutputIndex {
         }
         let key = vertex_key(&vertex);
         let hash = projection_hash(key);
-        let mut at = hash as usize & (self.slots.len() - 1);
+        let mut at = hash as usize & (self.heads - 1);
         loop {
             meter.tick(1)?;
             let old = self.slots[at];
@@ -1069,6 +1080,9 @@ impl OutputIndex {
                     return Err(capacity_limit("output vertices"));
                 }
                 let id = u32::try_from(vertices.len()).map_err(|_| Error::Limit)?;
+                if self.slots.len()!=self.heads+vertices.len(){return Err(Error::Foreign);}
+                meter.tick(1)?;
+                self.slots.push(0);
                 vertices.push(vertex);
                 self.slots[at] = id.checked_add(1).ok_or(Error::Limit)?;
                 return Ok(id);
@@ -1093,7 +1107,7 @@ impl OutputIndex {
             if equal {
                 return Ok(id);
             }
-            at = (at + 1) & (self.slots.len() - 1);
+            at = self.heads + id as usize;
         }
     }
 }
@@ -1354,14 +1368,35 @@ fn project_piece(
     }
     stats.max_candidates = stats.max_candidates.max(candidates.len());
     let mut input_ulp = source_ulp;
+    let mut numeric=stats.raster.is_some();
     for t in candidates.iter() {
+        if !stats.numeric_ulp.is_empty() {
+            meter.tick(1)?;
+            let saved = stats.numeric_ulp[t.order as usize];
+            if saved > 0. {
+                input_ulp=input_ulp.max(saved);
+                continue;
+            }
+        }
+        let mut spacing=0_f64;
         for p in t.points {
             meter.tick(2)?;
-            input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
+            spacing = spacing.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
+        }
+        input_ulp=input_ulp.max(spacing);
+        if numeric {
+            let one=std::slice::from_ref(t);
+            if !stats.numeric_ulp.is_empty() && raster_numeric(stats.envelope,one,meter)? {
+                meter.tick(1)?;
+                stats.numeric_ulp[t.order as usize]=spacing;
+            } else {
+                let raster=stats.raster.as_ref().ok_or(Error::Invalid)?;
+                numeric=raster_numeric(raster.sources[stats.source_face as usize],one,meter)?;
+            }
         }
     }
-    let raster_proof = if stats.raster.is_some() && raster_numeric(stats.root_source,candidates,meter)? {
-        raster_coverage(t,candidates,current,next,input_ulp,combined_quantization,meter)?
+    let raster_proof = if numeric {
+        raster_finite_coverage(t,candidates,current,next,input_ulp,combined_quantization,meter)?
     } else { None };
     let raster_direct = raster_proof.is_some();
     let projected = if let Some(proof) = raster_proof { Ok(proof) } else { cells_with_source(
@@ -1852,13 +1887,20 @@ fn prepare_internal(
         }
     }
     if raster_requested {
-        stats.raster = Some(super::raster::Builder::new(source, &mut meter, &mut stats.output_peak)?);
+        stats.raster = Some(super::raster::Builder::for_bank(source,index.triangles(), &mut meter, &mut stats.output_peak)?);
+        if let Some([x,z,r,s])=source_bounds && source.tram.is_some() && source.triangles.len()>=1024
+            && index.triangles()*size_of::<f64>() <= meter.limits.bytes.saturating_sub(meter.bytes)/8 {
+            stats.envelope=[[x,0.,z,0.],[r,0.,s,0.],[x,0.,s,0.]];
+            meter.reserve(&mut stats.numeric_ulp,index.triangles())?;
+            meter.tick(index.triangles() as u64)?;
+            stats.numeric_ulp.resize(index.triangles(),0.);
+            stats.output_peak=stats.output_peak.max(meter.bytes);
+        }
     }
     let mut source_area = 0.;
     for &t in &source.triangles {
         meter.tick(1)?;
         stats.source_face = count as u32;
-        if raster_requested { meter.tick(12)?; stats.root_source = t; }
         count += 1;
         if count > limits.source_triangles {
             return Err(Error::Limit);

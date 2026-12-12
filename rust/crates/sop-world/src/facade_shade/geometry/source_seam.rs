@@ -119,6 +119,7 @@ type Partition = (usize,usize,crate::physics_source::Kind);
 struct PartitionRow {key:Option<u32>,proof:Option<Partition>}
 impl PartitionRow {const EMPTY:Self=Self{key:None,proof:None};}
 struct Partitions {index:usize,rows:[PartitionRow;32]}
+type NearbyMasks = [Option<([f64;2],u128)>;32];
 /// Scoped to ONE immutable local candidate bank. Every row authenticates its
 /// original ground order and Source code. Larger streamed banks use the full
 /// uncached calculation after these slots; no candidate is omitted.
@@ -128,6 +129,7 @@ pub(super) struct Cache {
     domain:usize,
     no_bands:Option<Absences>,
     partitions:Option<Partitions>,
+    nearby:Option<NearbyMasks>,
 }
 impl Cache {
     pub(super) fn for_uncovered<'a>(current:&[Cell],cache:&'a mut Option<Self>,domain:usize,meter:&mut Meter<'_>)->Result<Option<&'a mut Self>>{
@@ -138,7 +140,7 @@ impl Cache {
         // Only keys are initially meaningful. Each row's other five fields
         // are initialized and paid on first use, inside the same stack bank.
         meter.tick(35)?;
-        Ok(Self{lookup_work:9,rows:[Row::EMPTY;32],domain,no_bands:None,partitions:None})
+        Ok(Self{lookup_work:9,rows:[Row::EMPTY;32],domain,no_bands:None,partitions:None,nearby:None})
     }
     pub(super) fn for_bore(domain:usize,meter:&mut Meter<'_>)->Result<Self>{let mut out=Self::new(domain,meter)?;meter.tick(1)?;out.lookup_work=64;Ok(out)}
     fn partition(&mut self,index:&super::GroundIndex<'_>,t:&GroundTriangle,meter:&mut Meter<'_>)->Result<Option<Partition>>{
@@ -339,13 +341,49 @@ fn near_mask(cells: &[Cell], candidates: &[GroundTriangle], edges: &mut Cache, m
     for c in cells {
         meter.tick(2*c.len as u64)?;
         let centre=[0,1].map(|k| c.points[..c.len].iter().map(|p|p[k]).sum::<f64>()/c.len as f64);
+        // A mask belongs only to the same immutable receiver bank and the
+        // exact same XY test point. Hash collisions simply replace the row.
+        meter.tick(5)?;
+        let hash=centre[0].to_bits()^centre[1].to_bits().rotate_left(23);
+        let slot=(hash.wrapping_mul(0x9e3779b97f4a7c15)>>59) as usize;
+        if let Some((key,bits))=edges.nearby.as_ref().and_then(|rows|rows[slot])
+            && key==centre && candidates.len()==edges.domain {
+            meter.tick(candidates.len() as u64)?;
+            if candidates.iter().enumerate().any(|(i,t)| (t.has_source() || bits & (7 << (3*i)) != 0) && edges.rows[i].key!=Some([t.order,t.source_code])) {
+                return Err(super::Error::Foreign);
+            }
+            mask|=bits;
+            continue;
+        }
+        let mut bits=0_u128;
         for (i,t) in candidates.iter().enumerate() {
             meter.tick(1)?;
             if !t.has_source(){continue;}
+            let row=edges.row(t,i,meter)?.ok_or(super::Error::Foreign)?;
+            // Endpoints on the same exterior side exclude the whole edge.
+            // The common radius dominates every per-edge cast radius.
+            meter.tick(6)?;
+            let radius=t.points.iter().flat_map(|p|[p[0],p[2]])
+                .map(|x|super::ulp(x as f32)).fold(0.,f64::max)*2.;
+            meter.tick(3)?;
+            let sides=t.points.map(|[x,_,z]|{
+                u8::from(centre[0]<x-radius) | u8::from(centre[0]>x+radius)<<1
+                | u8::from(centre[1]<z-radius)<<2 | u8::from(centre[1]>z+radius)<<3
+            });
             for e in 0..3 {
-                if edges.near(centre,t,i,e,meter)? {mask|=1<<(3*i+e);}
+                meter.tick(1)?;
+                if sides[e]&sides[(e+1)%3]!=0 {continue;}
+                let value=if let Some(value)=row.edges[e] {meter.tick(4)?;value}
+                    else {meter.tick(12)?;let value=edge(t,e);row.edges[e]=Some(value);value};
+                if value.near(centre) {bits|=1<<(3*i+e);}
             }
         }
+        if candidates.len()==edges.domain {
+            if edges.nearby.is_none(){meter.tick(32)?;edges.nearby=Some([None;32]);}
+            meter.tick(3)?;
+            edges.nearby.as_mut().ok_or(super::Error::Invalid)?[slot]=Some((centre,bits));
+        }
+        mask|=bits;
     }
     Ok(Some(mask))
 }
@@ -363,6 +401,13 @@ fn near_pending(cells:&[Cell], candidates:&[GroundTriangle], slot:usize, e:usize
     }
     Ok(false)
 }
+// If an entire convex cell lies inside one final f32 bin along either
+// horizontal axis, no subdivision can form a raster triangle. Leave the
+// complete original cell pending for finish_cells' area and collapse checks.
+fn zero_extent(c:&Cell,meter:&mut Meter<'_>)->Result<bool>{
+    meter.tick(2*c.len as u64)?;
+    Ok((0..2).any(|k|c.points[..c.len].iter().all(|p|p[k] as f32==c.points[0][k] as f32)))
+}
 fn repair_steps_mode<const REFINED_CURB:bool>(
     current: &mut Vec<Cell>,
     candidates: &[GroundTriangle],
@@ -376,7 +421,7 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
     let end = current.len();
     for ci in 0..end {
         let c = current[ci];
-        if c.winner.is_some() {
+        if c.winner.is_some() || zero_extent(&c,meter)? {
             continue;
         }
         let centre = [
@@ -384,6 +429,7 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
             c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
         ];
         let mask=near_mask(std::slice::from_ref(&c),candidates,edges,meter)?;
+        if mask.is_some_and(|bits|bits.count_ones()<2){continue;}
         'owned: for (ti, top) in candidates
             .iter()
             .enumerate()
@@ -391,9 +437,12 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
         {
             meter.tick(1)?;
             if mask.is_some_and(|bits| bits & (7 << (ti*3)) == 0) {continue;}
-            if !REFINED_CURB {meter.tick(24)?;}
-            let kerb_owner = if REFINED_CURB{None}else{index.curb_feature(top).map(|p|p.0)};
-            let partition_owner = if REFINED_CURB{edges.partition(index,top,meter)?}else{index.source_partition(top)};
+            let typed=edges.partition(index,top,meter)?;
+            let kerb_owner = if !REFINED_CURB && typed.is_some_and(|p|p.2==crate::physics_source::Kind::Kerb) {
+                meter.tick(24)?;
+                index.curb_feature(top).map(|p|p.0)
+            }else{None};
+            let partition_owner = typed.filter(|p|REFINED_CURB || p.2!=crate::physics_source::Kind::Kerb);
             if REFINED_CURB&&partition_owner.is_none_or(|p|!matches!(p.2,crate::physics_source::Kind::Road|crate::physics_source::Kind::Kerb)){continue;}
             if kerb_owner.is_none() && partition_owner.is_none() {
                 continue;
@@ -402,8 +451,7 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
                 if if let Some(bits)=mask { meter.tick(1)?; bits & (1<<(ti*3+te)) == 0 } else { !edges.near(centre, top, ti, te, meter)? } {
                     continue;
                 }
-                meter.tick(9)?;
-                let Some(a) = index.source(top)? else {
+                let Some(a) = edges.source(top,ti,&|t|index.source(t),meter)? else {
                     continue;
                 };
                 for (ri, road) in candidates
@@ -412,7 +460,9 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
                     .filter(|(_, t)| t.has_source() && t.order != top.order)
                 {
                     if let Some(bits)=mask {meter.tick(1)?; if bits & (7 << (ri*3)) == 0 {continue;}}
-                    let partition_peer=if REFINED_CURB{edges.partition(index,road,meter)?}else{meter.tick(24)?;partition_owner.and_then(|_|index.source_partition(road))};
+                    let partition_peer=if REFINED_CURB{edges.partition(index,road,meter)?}else if partition_owner.is_some(){
+                        edges.partition(index,road,meter)?.filter(|p|p.2!=crate::physics_source::Kind::Kerb)
+                    }else{None};
                     // Refined kerbs have no invented discrete feature ID. Their
                     // actual same-World RoadDrape/Kerb lineage can independently
                     // certify an exact shared XY boundary, just as TIN/Road does.
@@ -434,10 +484,10 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
                         if if let Some(bits)=mask { meter.tick(1)?; bits & (1<<(ri*3+re)) == 0 } else { !edges.near(centre, road, ri, re, meter)? } {
                             continue;
                         }
-                        meter.tick(9)?;
-                        let Some(b) = index.source(road)? else {
+                        let Some(b) = edges.source(road,ri,&|t|index.source(t),meter)? else {
                             continue;
                         };
+                        if !possible_band(a,te,b,re,meter)? {continue;}
                         meter.tick(112)?;
                         // Bound before any wall lookup: this cell must be in the
                         // actual XY cast wedge between exactly adjacent sources.
@@ -522,6 +572,38 @@ fn cast_matches(t: &GroundTriangle, s: [[f64; 3]; 3]) -> bool {
 }
 fn side(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     cross([b[0] - a[0], b[2] - a[2]], [c[0] - a[0], c[2] - a[2]])
+}
+// Every full certificate (including a stepped one) requires opposite
+// interiors and two collinear XZ endpoints. Test the endpoint farther
+// from a shared corner first, before preparing copies or checking heights.
+fn possible_band(a:[[f64;3];3],i:usize,b:[[f64;3];3],j:usize,meter:&mut Meter<'_>)->Result<bool>{
+    let (u,v)=(a[i],a[(i+1)%3]);
+    meter.tick(4)?;
+    if side(u,v,a[(i+2)%3])*side(u,v,b[(j+2)%3])>=0. {return Ok(false);}
+    let p=flat(b[j]);
+    let q=flat(b[(j+1)%3]);
+    let (u,v)=(flat(u),flat(v));
+    // Both stations are endpoints. cast_band refuses this full interval
+    // before constructing any wedge, independent of edge orientation.
+    if (p==u && q==v)||(p==v && q==u){return Ok(false);}
+    let axis=if (v[0]-u[0]).abs()>(v[2]-u[2]).abs(){0}else{2};
+    meter.tick(3)?;
+    let lo=u[axis].min(v[axis]);let hi=u[axis].max(v[axis]);
+    // At most an endpoint is shared across disjoint station intervals.
+    // Leave arithmetic-near endpoints for the original station test.
+    let guard=round_bound(lo,hi,p[axis].abs().max(q[axis].abs()));
+    if p[axis].max(q[axis])<lo-guard || p[axis].min(q[axis])>hi+guard{return Ok(false);}
+    let (first,last)=if p==u||p==v {(q,p)}else{(p,q)};
+    for x in [first,last]{
+        meter.tick(4)?;
+        if x==u||x==v {continue;}
+        // A successful line_station must reconstruct the minor coordinate
+        // to round_bound. Test its determinant with extra arithmetic
+        // headroom; all survivors still run the full station certificate.
+        let bound=round_bound(u[0],v[0],x[0])+round_bound(u[2],v[2],x[2]);
+        if side(u,v,x).abs()>4.*bound*(hi-lo){return Ok(false);}
+    }
+    Ok(true)
 }
 fn bands(
     coarse: &GroundTriangle,
@@ -686,13 +768,24 @@ fn cast_band<const PARTIAL: bool,const CAST_PROVEN:bool>(
         return None;
     }
     let sign = out.area().signum();
+    let mut reflex = None;
     for i in 0..out.len {
         let a = out.points[i];
         let b = out.points[(i + 1) % out.len];
         let c = out.points[(i + 2) % out.len];
         if cross([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]) * sign < 0. {
-            return None;
+            // A rounded endpoint may turn inward without either finite edge
+            // crossing. Only a simple quad has exactly one such corner.
+            if out.len != 4 || reflex.replace((i+1)%4).is_some(){return None;}
         }
+    }
+    if let Some(i)=reflex {
+        let mut parts=[Cell::empty(None),Cell::empty(None)];
+        for (part,offsets) in parts.iter_mut().zip([[0,1,2],[0,2,3]]) {
+            for k in offsets {part.push(out.points[(i+k)%4]).ok()?;}
+            if part.len!=3 || part.area()*sign<=0. {return None;}
+        }
+        return Some(parts);
     }
     Some([out, Cell::empty(None)])
 }
@@ -728,6 +821,7 @@ fn owns_pair<const PARTIAL:bool>(c:&Cell,coarse:&GroundTriangle,ce:usize,a:[[f64
 }
 #[allow(clippy::too_many_arguments)]
 fn owns_proven_pair(c:&Cell,ce:usize,a:CastSource<'_>,fe:usize,b:CastSource<'_>,meter:&mut Meter<'_>)->Result<Option<bool>>{
+    if !possible_band(a.points,ce,b.points,fe,meter)? {return Ok(None);}
     // Both nine-coordinate cast checks were paid and executed by cast_source.
     // The checked token carries its own immutable receiver. The API cannot
     // supply another receiver independently of that coupled proof.
@@ -745,26 +839,29 @@ fn repair_bounded(current:&mut[Cell],candidates:&[GroundTriangle],source:&super:
     let mut count=0;let mut area=0.;
     if !candidates.iter().any(GroundTriangle::has_source){return Ok((0,0.));}
     for c in current.iter_mut().filter(|c|c.winner.is_none()){
-        let centre=[c.points[..c.len].iter().map(|p|p[0]).sum::<f64>()/c.len as f64,c.points[..c.len].iter().map(|p|p[1]).sum::<f64>()/c.len as f64];
-        // Preserve candidate/edge order, but evaluate each immutable edge
-        // against this centre once instead of rescanning all false edges for
-        // every nearby coarse edge. This list establishes no coverage.
-        meter.tick(96)?;let mut nearby=[(0_u8,0_u8);96];let mut len=0;
-        for (ci,t) in candidates.iter().enumerate().filter(|(_,t)|t.has_source()){
-            for e in 0..3{if edges.near(centre,t,ci,e,meter)?{nearby[len]=(ci as u8,e as u8);len+=1;}}
-        }
-        'owned:for &(ci,ce) in &nearby[..len]{
-            meter.tick(1)?;let ci=usize::from(ci);let coarse=&candidates[ci];
+        if zero_extent(c,meter)? {continue;}
+        let mask=near_mask(std::slice::from_ref(c),candidates,edges,meter)?.ok_or(super::Error::Invalid)?;
+        let nearby=||{
+            let mut bits=mask;
+            std::iter::from_fn(move ||{
+                if bits==0{return None;}
+                let bit=bits.trailing_zeros() as usize;
+                bits&=bits-1;
+                Some((bit/3,bit%3))
+            })
+        };
+        'owned:for (ci,ce) in nearby(){
+            meter.tick(3)?;let coarse=&candidates[ci];
             let Some(a)=edges.cast_source(coarse,ci,source,meter)? else{continue;};
-            for &(fi,fe) in &nearby[..len]{
-                meter.tick(1)?;let fi=usize::from(fi);let fine=&candidates[fi];
+            for (fi,fe) in nearby(){
+                meter.tick(3)?;let fine=&candidates[fi];
                 if fine.order==coarse.order{continue;}
                 let Some(b)=edges.cast_source(fine,fi,source,meter)? else{continue;};
                 // Only absence of an immutable pair certificate is cached.
                 // A positive band is still tested against every real cell.
-                let key=(ci*3+usize::from(ce))*96+fi*3+usize::from(fe);
+                let key=(ci*3+ce)*96+fi*3+fe;
                 if edges.absent(key,meter)?{continue;}
-                let owned=owns_proven_pair(c,usize::from(ce),a,usize::from(fe),b,meter)?;
+                let owned=owns_proven_pair(c,ce,a,fe,b,meter)?;
                 if owned.is_none(){edges.remember_absent(key,meter)?;}
                 if owned==Some(true){
                     c.winner=Some(ci);count+=1;area+=c.area().abs();break 'owned;
@@ -1028,7 +1125,7 @@ fn repair_union_mode<const REFINED:bool>(
     let end = current.len();
     for at in (0..end).rev() {
         let original = current[at];
-        if original.winner.is_some() {
+        if original.winner.is_some() || zero_extent(&original,meter)? {
             continue;
         }
         let checkpoint = current.len();
@@ -1042,10 +1139,11 @@ fn repair_union_mode<const REFINED:bool>(
         if once { meter.tick(1)?; edges.no_bands=None; }
         loop {
             let mut progress = false;
-            let mut mask=None;
+        let mut mask=near_mask(pending,candidates,edges,meter)?;
+            if mask.is_some_and(|bits|bits.count_ones()<2){break;}
             'pairs: for (ci, coarse) in candidates.iter().enumerate() {
                 meter.tick(1)?;
-                if !coarse.has_source() {
+                if !coarse.has_source() || mask.is_some_and(|bits|bits & (7<<(3*ci))==0) {
                     continue;
                 }
                 for ce in 0..3 {
@@ -1053,16 +1151,13 @@ fn repair_union_mode<const REFINED:bool>(
                     if !near_pending(pending,candidates,ci,ce,&mut mask,edges,meter)? {
                         continue;
                     }
-                    let original=if REFINED {
-                        meter.tick(9)?;
-                        index.ok_or(super::Error::Foreign)?.source(coarse)?
-                    }else{edges.source(coarse,ci,source,meter)?};
+                    let original=edges.source(coarse,ci,source,meter)?;
                     let Some(a) = original else {
                         continue;
                     };
                     for (fi,fine) in candidates.iter().enumerate() {
                         meter.tick(1)?;
-                        if !fine.has_source() || fine.order == coarse.order {
+                        if !fine.has_source() || fine.order == coarse.order || mask.is_some_and(|bits|bits & (7<<(3*fi))==0) {
                             continue;
                         }
                         for fe in 0..3 {
@@ -1075,13 +1170,11 @@ fn repair_union_mode<const REFINED:bool>(
                                 if edges.absent(key,meter)? {continue;}
                                 edges.remember_absent(key,meter)?;
                             }
-                            let original=if REFINED {
-                                meter.tick(9)?;
-                                index.ok_or(super::Error::Foreign)?.source(fine)?
-                            }else{edges.source(fine,fi,source,meter)?};
+                            let original=edges.source(fine,fi,source,meter)?;
                             let Some(b) = original else {
                                 continue;
                             };
+                            if !possible_band(a,ce,b,fe,meter)? {continue;}
                             let mut stepped=false;
                             let wedges=if REFINED {
                                 let index=index.ok_or(super::Error::Foreign)?;
@@ -1141,6 +1234,9 @@ fn repair_union_mode<const REFINED:bool>(
                 }
             }
         }
+        if REFINED && !pending.is_empty() && current.len()>checkpoint && !collapsed_end(pending,meter)? {
+            collapsed::road_join(current,pending,candidates,index.ok_or(super::Error::Foreign)?,meter)?;
+        }
         if REFINED && !pending.is_empty() && current.len()>checkpoint && collapsed_end(pending,meter)? {
             // Keep the unresolved end for finish_cells, including area and
             // final raster validation. Only the certified pieces earn credit.
@@ -1188,6 +1284,45 @@ mod native_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_tram_51_67_concave_cast_retains_two_interior_triangles() {
+        let a = [
+            [-4420.820113949507,0.,-3836.642257468882],
+            [-4420.996684974817,0.,-3837.292927620307],
+            [-4420.868363959816,0.,-3836.6320743930514],
+        ];
+        let mut b = [
+            [-4422.631990961933,0.,-3836.471216689377],
+            [-4420.906615969582,0.,-3836.829072243346],
+            [-4420.90692375194,0.,-3836.830657322492],
+        ];
+        let coarse=receiver(a,1963).tri;
+        let fine=receiver(b,5929).tri;
+        let [left,right]=bands_overlapping(&coarse,1,a,&fine,1,b).unwrap();
+        assert_eq!((left.len,right.len),(3,3));
+        assert!(left.area()*right.area()>0.);
+        assert_eq!(left.points[0],right.points[0]);
+        assert_eq!(left.points[2],right.points[1]);
+        b[1][0]+=1e-6;
+        assert!(bands_overlapping(&coarse,1,a,&fine,1,b).is_none());
+    }
+    #[test]
+    fn cached_mask_rejects_replaced_source_and_polls_cancellation() {
+        let mut meter=Meter{limits:super::super::Limits::default(),work:0,bytes:0,cancelled:&||false};
+        let mut cache=Cache::new(1,&mut meter).unwrap();
+        let mut c=Cell::empty(None);
+        for p in [[0.,0.,0.],[1.,0.,0.],[0.,1e-10,0.]] { c.push(p).unwrap(); }
+        let t=receiver([[0.,0.,0.],[1.,0.,0.],[0.,0.,1.]],1).tri;
+        let first=near_mask(&[c],&[t],&mut cache,&mut meter).unwrap().unwrap();
+        assert_ne!(first,0);
+        assert_eq!(near_mask(&[c],&[t],&mut cache,&mut meter),Ok(Some(first)));
+        for source_code in [0,5] {
+            let other=GroundTriangle{source_code,..t};
+            assert_eq!(near_mask(&[c],&[other],&mut cache,&mut meter),Err(super::super::Error::Foreign));
+        }
+        meter.cancelled=&||true;
+        assert_eq!(near_mask(&[c],&[t],&mut cache,&mut meter),Err(super::super::Error::Cancelled));
+    }
     #[test]
     fn lazy_scratch_pays_each_initialization_and_cancellation_keeps_it_unreadable(){
         let mut meter=Meter{limits:super::super::Limits::default(),work:0,bytes:0,cancelled:&||false};
