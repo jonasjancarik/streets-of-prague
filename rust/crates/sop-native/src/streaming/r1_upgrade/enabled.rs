@@ -1028,6 +1028,30 @@ impl Streaming {
             budget = actual;
             permit = Some(worker);
         }
+        // A Custom-spacing passage still uses the generated builder. If
+        // every donor is ordinary ground, its full pin is already charged
+        // by donor_loan inside the worker. No separate model loan, alias,
+        // facade staging, country decoder or capture may use this fallback.
+        if permit.is_none() && !capture && !scene && !cold_landmark
+            && self.ground_spacing.is_some() && ordinary == WorkerBudget::Generated
+            && self.source.inner.dynamic_country().is_none() && !pins.is_empty()
+            && self.cache.resident(old.tile).is_some_and(|r| r.ticket == old && r.required()
+                && r.payload.as_ref().is_some_and(|p| {
+                    let needed = p.world.passages.required_ground_neighbors();
+                    !p.world.passages.pending_ground_neighbors().is_empty()
+                        && pins.len() == needed.len()
+                        && pins.iter().all(|pin| needed.contains(&pin.provenance().ticket.tile))
+                }))
+            && self.sources.as_ref().is_some_and(|s| s.landmark_entries(old.tile)
+                .is_ok_and(|mut rows| rows.next().is_none()))
+            && pins.iter().all(|pin| !self.landmark_ground_required(pin.provenance().ticket.tile))
+            && matches!(WorkerBudget::for_ground_donors(&pins)?, WorkerBudget::SourceGroundWithin { .. })
+            && let Some((worker, actual)) =
+                worker_pool::reserve_available_worker(&self.cache, ordinary, &mut None)
+        {
+            budget = actual;
+            permit = Some(worker);
+        }
         if permit.is_none() && !capture && pins.len()==1
             && matches!(budget, WorkerBudget::SourceGroundWithin{..})
             && !self.landmark_ground_required(pins[0].provenance().ticket.tile)
