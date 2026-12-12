@@ -1419,11 +1419,20 @@ const _: () = assert!(
         < STACK_ALLOWANCE / 2
 );
 fn winner_slot(
+    source_neighbours: bool,
     current: &[Cell],
     stamps: &mut [usize; MAX_CELLS + 1],
     serial: usize,
     meter: &mut Meter<'_>,
 ) -> Result<usize> {
+    // A clipped triangle can lose its final-f32 overlay and still own the
+    // exact pre-cast boundary needed by a neighbour (52_61 Custom rail).
+    // Keep retry candidates in query order in the existing paid slots.
+    // Once full, recycle only unreferenced slots and still visit every face.
+    if source_neighbours && (1..=stamps.len()).contains(&serial) {
+        meter.tick(1)?;
+        return Ok(serial - 1);
+    }
     for cell in current {
         meter.tick(1)?;
         if let Some(winner) = cell.winner {
@@ -1467,6 +1476,7 @@ fn project_streamed(
     // be reused once no current cell references it. No unset slot is queried.
     let mut stamps = [0_usize; WINNERS];
     let mut serial = 0_usize;
+    let mut filled = 0;
     let mut after = None;
     let mut count = 0_usize;
     let mut crossings = 0;
@@ -1494,12 +1504,13 @@ fn project_streamed(
             count += 1;
             #[cfg(test)]
             let slot_start = meter.work;
-            let slot = winner_slot(current, &mut stamps, serial, meter);
+            let slot = winner_slot(source_neighbours, current, &mut stamps, serial, meter);
             #[cfg(test)]
             work_probe::add(5, slot_start, meter.work);
             let slot = slot?;
             meter.tick(10)?;
             winners[slot] = *candidate;
+            filled = filled.max(slot + 1);
             for p in candidate.points {
                 meter.tick(2)?;
                 input_ulp = input_ulp.max(ulp(p[0] as f32)).max(ulp(p[2] as f32));
@@ -1524,11 +1535,14 @@ fn project_streamed(
     if stats.subfaces > 32768 {
         return Err(capacity_limit("projected subfaces"));
     }
+    // First-free allocation and sequential retry both fill a contiguous
+    // prefix. The tail may contain unrelated faces from a previous piece.
+    let receivers = &winners[..filled];
     let mut seam_cache = None;
     let mut edges =
-        source_seam::Cache::for_uncovered(current, &mut seam_cache, winners.len(), meter)?;
+        source_seam::Cache::for_uncovered(current, &mut seam_cache, receivers.len(), meter)?;
     let mut seams = match edges.as_mut() {
-        Some(edges) => source_seam::repair(current, winners, &|t| index.source(t), edges, meter)?,
+        Some(edges) => source_seam::repair(current, receivers, &|t| index.source(t), edges, meter)?,
         None => (0, 0.),
     };
     let finished = finish_cells(
@@ -1544,14 +1558,14 @@ fn project_streamed(
             let union = source_seam::repair_union(
                 current,
                 next,
-                winners,
+                receivers,
                 &|t| index.source(t),
                 edges,
                 meter,
             )?;
             seams.0 += union.0;
             seams.1 += union.1;
-            let steps = source_seam::repair_steps(current, winners, index, edges, meter)?;
+            let steps = source_seam::repair_steps(current, receivers, index, edges, meter)?;
             seams.0 += steps.0;
             seams.1 += steps.1;
             charge_refinish(current, meter)?;
@@ -1564,13 +1578,13 @@ fn project_streamed(
             );
             if matches!(finished, Err(Error::Uncovered { .. })) {
                 let refined =
-                    source_seam::repair_refined_steps(current, winners, index, edges, meter)?;
+                    source_seam::repair_refined_steps(current, receivers, index, edges, meter)?;
                 seams.0 += refined.0;
                 seams.1 += refined.1;
                 let union = source_seam::repair_refined_union(
                     current,
                     next,
-                    winners,
+                    receivers,
                     &|t| index.source(t),
                     index,
                     edges,
@@ -2901,7 +2915,7 @@ mod tests {
         for page in many.chunks(limits.local_candidates) {
             for candidate in page {
                 serial += 1;
-                let slot = winner_slot(&a, &mut stamps, serial, &mut meter).unwrap();
+                let slot = winner_slot(false, &a, &mut stamps, serial, &mut meter).unwrap();
                 winners[slot] = *candidate;
                 crossings += overlay_candidate(
                     slot, &winners, &mut a, &mut b, true, false, false, &mut meter,
@@ -3013,9 +3027,16 @@ mod tests {
                 Err(Error::Uncovered { .. })
             ));
         }
+        // Preserve even a non-winning pre-cast edge on the neighbour retry.
+        let mut stamps = [0; MAX_CELLS + 1];
+        for serial in 1..=stamps.len() {
+            assert_eq!(winner_slot(true, &[], &mut stamps, serial, &mut meter), Ok(serial - 1));
+        }
+        let live = Cell::empty(Some(0));
+        assert_eq!(winner_slot(true, &[live], &mut stamps, MAX_CELLS + 2, &mut meter), Ok(1));
         let mut stamps = [1; MAX_CELLS + 1];
         assert_eq!(
-            winner_slot(&a, &mut stamps, 1, &mut meter),
+            winner_slot(false, &a, &mut stamps, 1, &mut meter),
             Err(Error::Invalid)
         );
         meter.limits.work = meter.work;
