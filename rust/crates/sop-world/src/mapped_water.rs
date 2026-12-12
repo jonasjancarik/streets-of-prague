@@ -268,25 +268,24 @@ fn finish(
             .context("water output overlap")?,
         work: m.work_limit - m.stats.work,
     };
-    let p = kernel(g::prepare_refined(
-        mesh,
-        g::RefinementSettings {
-            bend: g::BendSettings {
-                fine: if worker_recipe {
-                    world.water_refinement()
-                } else {
-                    2.
-                },
-                flat: 8.,
-                road_boxes: None,
-                has_sides: source.sides.is_some(),
-            },
-            afloat,
-            raster: None,
+    let settings = g::RefinementSettings {
+        bend: g::BendSettings {
+            fine: if worker_recipe { world.water_refinement() } else { 2. },
+            flat: 8.,
+            road_boxes: None,
+            has_sides: source.sides.is_some(),
         },
-        &mut source,
-        limits,
-    ))?;
+        afloat,
+        raster: None,
+    };
+    // The paired water worker reads one immutable World and side table.
+    // Reuse settled faces only inside this refinement. Subsequent
+    // cuts, conformity and draping still consume every original face.
+    let p = kernel(if worker_recipe {
+        g::prepare_refined_render(mesh, settings, &mut source, limits)
+    } else {
+        g::prepare_refined(mesh, settings, &mut source, limits)
+    })?;
     let (p, sides) = if !afloat {
         if let Some(s) = &source.sides {
             let outlines = s.outlines().map(|(_, p)| p.clone()).collect();

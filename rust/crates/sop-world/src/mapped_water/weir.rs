@@ -415,33 +415,43 @@ fn slice(
     ensure!(out.bytes()<=OUTPUT_BYTES,"water emitted boundary capacity");
     drop(classes);drop(raw_counts);
     let fixed=fixed.checked_sub(scratch).context("water classification release")?;
-    for ((ci, tri), keep) in origins.into_iter().zip(old_kept) {
-        if keep {
-            m.work(3)?;
-            let indices = &mut out.kept.iter_mut().find(|p| p.chunk == ci).unwrap().indices.words;
-            indices.try_reserve(3)?;
-            indices.extend(tri);
+    // The census visits every original triangle once in chunk/index order.
+    // All-true means the original index stream itself, including duplicates.
+    // Allocate and copy only mixed rows, in the same order as the census.
+    let mut at = 0;
+    let mut live = external + fixed + geometry.retained_bytes() + a.sides.capacity() * 2 + out.bytes();
+    for p in &mut out.kept {
+        let words = &chunks[p.chunk].indices;
+        ensure!(words.len().is_multiple_of(3), "water original triangle words");
+        let end = at + words.len() / 3;
+        let keep = old_kept.get(at..end).context("water original face range")?;
+        at = end;
+        m.work(keep.len() as u64 + 1)?;
+        let count = keep.iter().filter(|&&k| k).count();
+        if count == keep.len() {
+            p.original_count = Some(words.len().try_into()?);
+        } else if count != 0 {
+            m.phase(live + count * 3 * size_of::<u32>())?;
+            p.indices.words.try_reserve_exact(count * 3)?;
+            live += p.indices.retained_bytes();
+            m.phase(live)?;
+            for (&kept, tri) in keep.iter().zip(words.as_chunks::<3>().0) {
+                m.work(1)?;
+                if kept {
+                    m.work(3)?;
+                    p.indices.words.extend_from_slice(tri);
+                }
+            }
         }
     }
-    // Exact capacities; overlap with the old allocation is included before shrink.
-    for p in &mut out.kept {
-        m.phase(
-            external + fixed + geometry.retained_bytes() + p.indices.retained_bytes() * 2 + OUTPUT_BYTES,
-        )?;
-        p.indices.words = std::mem::take(&mut p.indices.words).into_boxed_slice().into_vec();
-    }
+    ensure!(at == old_kept.len(), "water complete original face census");
+    drop(origins);
+    drop(old_kept);
     for i in 0..out.boundary.len() {
         // The entire raw slice stays owned until the new indexed row is ready.
         let live =
             external + fixed + geometry.retained_bytes() + a.sides.capacity() * 2 + out.bytes();
         index_boundary(&mut out.boundary[i], live, m)?;
-    }
-    for p in &mut out.kept {
-        m.work(p.indices.len() as u64)?;
-        if p.indices.words == chunks[p.chunk].indices {
-            p.original_count=Some(p.indices.len().try_into()?);
-            p.indices=Indices::new(Vec::new());
-        }
     }
     for i in 0..out.kept.len(){let live=external+fixed+geometry.retained_bytes()+a.sides.capacity()*2+out.bytes();out.kept[i].indices.seal(live,m)?;}
     for i in 0..out.boundary.len(){let live=external+fixed+geometry.retained_bytes()+a.sides.capacity()*2+out.bytes();out.boundary[i].indices.seal(live,m)?;}
@@ -484,31 +494,20 @@ fn index_boundary(p: &mut Boundary, live: usize, m: &mut Meter<'_>) -> Result<()
     for (old, v) in p.vertices.iter().enumerate() {
         entries.push((crate::chunks::vertex_key(v, false), old));
     }
-    // Group exact position words first. Only coincident positions need the
-    // remaining eight attribute words sorted; every seam still participates.
-    // The resulting order is the same full eleven-word lexicographic order.
-    let comparisons = std::cell::Cell::new(0_u64);
+    // Compare the full eleven-word key in one pass. Stop fetching words
+    // at the first difference and charge every word actually compared.
+    let mut compared = 0_u64;
     entries.sort_unstable_by(|a, b| {
-        comparisons.set(comparisons.get() + 1);
-        a.0[..3].cmp(&b.0[..3])
-    });
-    m.work(comparisons.get() * 3 + n as u64 * 3)?;
-    let mut first=0;
-    while first<n {
-        let mut end=first+1;
-        while end<n {
-            m.work(3)?;
-            if entries[first].0[..3]!=entries[end].0[..3] {break;}
-            end+=1;
+        for k in 0..11 {
+            compared += 1;
+            let order = a.0[k].cmp(&b.0[k]);
+            if !order.is_eq() {
+                return order;
+            }
         }
-        comparisons.set(0);
-        entries[first..end].sort_unstable_by(|a,b| {
-            comparisons.set(comparisons.get()+1);
-            a.0[3..].cmp(&b.0[3..])
-        });
-        m.work(comparisons.get()*8)?;
-        first=end;
-    }
+        std::cmp::Ordering::Equal
+    });
+    m.work(compared + n as u64 * 3)?;
     let count =
         entries.windows(2).filter(|p| p[0].0 != p[1].0).count() + usize::from(!entries.is_empty());
     // Both representations own the same Boundary/Vec headers. Index only when
