@@ -1,6 +1,7 @@
 //! Cold Source clipDecks/finishBridgeStone lamp query. The canonical boundary
 //! sidecar changes no native render, support or collision producer.
 use super::bridge::Bridge;
+mod survey;
 use crate::{
     asset_hash::sha256,
     bounded::{Polygon, World},
@@ -134,8 +135,15 @@ pub fn prepare(
     let Some(input) = c.tiles.iter().find(|t| t.id == [tile.i, tile.j]) else {
         return Ok(None);
     };
+    // Both map editions have identical clipped boundaries. Each authenticates
+    // the entire original metadata byte stream, including any utility rows.
+    let expected = if tile.utility.is_empty() {
+        input.input_hash
+    } else {
+        survey::input_hash(input.id).context("Charles surveyed tile identity")?
+    };
     ensure!(
-        input.input_hash == sha256(metadata) && input.bounds == tile.r#box,
+        expected == sha256(metadata) && input.bounds == tile.r#box,
         "Charles exact tile input digest"
     );
     let source = c

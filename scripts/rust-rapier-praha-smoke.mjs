@@ -337,7 +337,7 @@ export function sourceFootOrigin(seed,index,reference,allowSavedGeography=false)
 
 // The existing full-city product contract supplies its own18flags and model
 // inputs. This is path binding for the owned correctness child, not a preset.
-export function fullProductLaunch({project,index,point,profile,option}){
+export function fullProductLaunch({project,index,point,profile,option,data=join(project,'public/data/praha_now')}){
   const spec=validateSpec(JSON.parse(read(join(project,'scripts/rust-windows-full-runtime-assets.json'),256*1024))),launcher=spec.launchers.find(l=>l.file==='play.cmd');
   assert(launcher&&launcher.args.length===18);const included=new Set(spec.requiredPreparations),prepared=launcherPrepared(spec,launcher,included),paths=new Map(),inputs=[];
   for(const p of prepared)assert(option(p.flag.slice(2)),'full product requires '+p.flag);const stop=option('stop-bank-cache');assert(stop,'full Praha product requires --stop-bank-cache');
@@ -347,8 +347,8 @@ export function fullProductLaunch({project,index,point,profile,option}){
   for(const name of ['formedSedan','formedCoupe']){const p=spec.preparations[name],file=p.target.split('/').at(-1);paths.set(p.target,note(join(near,'..',file)));}
   for(const [rel,identity]of Object.entries(spec.assetIdentity))note(join(project,'public',rel),identity);
   const stopPath=resolve(project,stop);for(const file of ['stop-bank-v2.json','stop-images-v2.bin'])note(join(stopPath,file));
-  for(const file of spec.dataRequired.files)note(join(project,'public/data/praha_now',file));
-  paths.set('assets/native/stop-bank-v2',stopPath);paths.set('public',join(project,'public'));paths.set('public/data/'+index.area,join(project,'public/data/praha_now'));paths.set('profile',profile);
+  for(const file of spec.dataRequired.files)note(join(data,file));
+  paths.set('assets/native/stop-bank-v2',stopPath);paths.set('public',join(project,'public'));paths.set('public/data/'+index.area,data);paths.set('profile',profile);
   const start=launchStart(index,point),canonical=launcherArguments(launcher,index.area,prepared,start.at,{departures:'public/data/'+index.area,stopBank:'assets/native/stop-bank-v2'});
   const args=canonical.map(a=>{const key=a.replace(/^"|"$/g,'').replaceAll('\\','/');return paths.get(key)??key;});
   assert.deepEqual(args.slice(0,18),launcher.args);assert(!args.includes('--resume')&&!args.includes('--mute'));
@@ -616,7 +616,13 @@ export async function main(argv,scenario=null){
   const continueCharacter=option('product-continue-character')??null;assert(continueCharacter===null||(productFeatureCheck||productPlayCheck)&&continueCharacter==='female-adult-08','optional product Continue character uses the existing female-adult-08 UI picker');
   const initialTime=option('product-throughput-start-ms');assert(!initialTime||throughputMode&&/^\d+$/.test(initialTime)&&Number.isSafeInteger(Number(initialTime)),'recorded initial instant requires short throughput mode');
   if(!fullProductProfile)assert(!argv.some(a=>/^--(?:near-traffic-cache|tram-model-cache|bus-model-cache|boat-model-cache|funicular-model-cache|ferry-model-cache|stop-bank-cache)=/.test(a)),'complete product bank options require the full product profile');
-  const data=join(root,'public/data/praha_now'),indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+  const original=join(root,'public/data/praha_now');
+  const data=scenario?.surveyData?resolve(root,scenario.surveyData):original;
+  const indexRaw=read(join(data,'index.json'),2*1024*1024),index=JSON.parse(indexRaw),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+  if(data!==original){
+    assert(fullProductProfile,'survey requires the full native profile');
+    assert(indexRaw.equals(read(join(original,'index.json'),2*1024*1024)),'survey changed map identity');
+  }
   const district=scenario?.districtPlan?.(data,index)??null,scenarioAllowance=600000+(district?.wall_allowance_ms??0);
   const mapped=JSON.parse(read(join(data,'street-furniture.json'),2*1024*1024));
   const source=sourcePlan(index,reference,mapped,JSON.parse(read(join(data,'tiles/52_61.json'),2*1024*1024)));
@@ -641,7 +647,7 @@ export async function main(argv,scenario=null){
   const graphicsInputProof=writeGraphicsInput(profile,fixedGraphics);
   let characterInputProof=null;
   if(throughputCharacter){const file=join(profile,'kv-'+Buffer.from('character').toString('hex')+'.json');writeFileSync(file,throughputCharacter,{flag:'wx'});characterInputProof={choice:throughputCharacter,bytes:Buffer.byteLength(throughputCharacter),sha256:hash(throughputCharacter),encoding:'raw Source Character preference in isolated test profile'};}
-  const productRuntime=fullProductProfile?fullProductLaunch({project:root,index,point:initial,profile,option}):null;
+  const productRuntime=fullProductProfile?fullProductLaunch({project:root,index,point:initial,profile,option,data}):null;
   if(productRuntime)for(const p of ['scripts/rust-start-screen-check.mjs','scripts/rust-package-windows.mjs','scripts/rust-windows-full-runtime-assets.json'])sourceHashes[p]=hash(read(join(root,p),evidenceInputLimit(p)));
   if(canopyCheck)for(const p of ['src/graphics.ts','src/settings.ts','src/trees.ts','src/webgpu/trees.ts','rust/crates/sop-world/src/models/standing_trees.rs','rust/crates/sop-render/src/standing_trees.rs','rust/crates/sop-render/src/standing_trees/frame.rs','rust/crates/sop-render/src/standing_trees/fine_leaves.rs','rust/shaders/standing_trees.wgsl','rust/crates/sop-native/src/native_standing_trees.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/crates/sop-app/src/settings.rs','scripts/rust-first-person-check.mjs','scripts/rust-ui-pointer-check.mjs'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
   if(roofCheck)for(const p of ['src/shading.ts','src/map/roofClutter.ts','rust/crates/sop-world/src/building_shell/roof_surface.rs','rust/crates/sop-native/src/native_graphics_settings.rs','rust/shaders/native_roof_clutter.wgsl','rust/shaders/native_landmarks.wgsl'])sourceHashes[p]=hash(read(join(root,p),4*1024*1024));
