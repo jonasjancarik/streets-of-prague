@@ -658,6 +658,8 @@ impl App {
                 crowd,
                 traffic,
                 &mut || self.random.draw(),
+                &mut |traffic,police|crate::native_loose_life::release_arrival(traffic,&mut self.fire,Some(police),
+                    self.medical.owner.as_deref(),self.refuse.owner.as_deref(),self.missions.as_ref()),
             )?;
         }
         self.input = Default::default();

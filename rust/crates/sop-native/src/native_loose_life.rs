@@ -9,6 +9,39 @@ pub fn service_references(police:Option<&crate::native_police::State>,medical:Op
 }
 fn referenced(mission:Option<&NativeMissionRuntime>,key:Key)->bool{mission.is_some_and(|m|m.references_source_car(key))}
 fn key(id:sop_core::city_identity::CityActorId)->sop_core::fire::Key{sop_core::fire::Key::City(id)}
+/// Source teleportTo releases Traffic membership, not references owned by
+/// a fire, service or mission. Preflight the complete retirement cohort
+/// before detaching its first actual vehicle. No new car, ID or RNG draw.
+pub(crate) fn release_arrival(
+    traffic:&mut NativeTraffic,
+    fire:&mut crate::native_fire_main::State,
+    police:Option<&crate::native_police::State>,
+    medical:Option<&crate::native_medical::State>,
+    refuse:Option<&crate::native_refuse::State>,
+    mission:Option<&NativeMissionRuntime>,
+)->Result<usize>{
+    let references=|id|service_references(police,medical,fire.owner.as_deref(),refuse,key(id))
+        ||referenced(mission,Key::City(id));
+    let mut count=0;
+    for a in traffic.agents(){
+        let v=a.vehicle();
+        ensure!(v.has_road_peer_owner(traffic.police_ids()),"arrival foreign road owner");
+        if references(v.id())||fire.fires.as_deref().is_some_and(|f|f.contains(key(v.id()))){
+            fire.sources.as_deref().context("arrival retained Source storage absent")?.preflight_retire_actual(v.id())?;
+            count+=1;
+        }
+    }
+    if let Some(s)=fire.sources.as_deref(){s.preflight_retire_count(count)?;}
+    Ok(traffic.release_agents_with(|v|{
+        let id=v.id();
+        if let Some(s)=fire.sources.as_deref_mut(){
+            let driven=s.driven(key(id));
+            s.retire_source(v,fire.fires.as_deref_mut(),references(id),driven)?;
+        }else if let Some(f)=fire.fires.as_deref_mut(){f.forget_retired(key(id))?;}
+        Ok(())
+    })?)
+}
+
 fn decision(motion:&NativeMotion,registry:Option<&Registry>,i:usize,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool)->Result<(Standing,Option<native_motion::loose_life::Removal>,bool)>{
     let v=motion.loose()[i].vehicle();let linked=registry.is_some_and(|r|r.source_linked(v));
     let mut standing=if linked{registry.unwrap().source_standing(v.id())?}else{motion.source_loose_standing(v.id()).map_err(|e|anyhow::anyhow!("Source standing owner: {e:?}"))?};

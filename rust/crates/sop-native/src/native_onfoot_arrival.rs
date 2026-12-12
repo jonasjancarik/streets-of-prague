@@ -147,11 +147,11 @@ pub fn step_with_reset(
     random: &mut dyn FnMut() -> f64,
     before_scatter: &mut dyn FnMut() -> Result<()>,
 ) -> Result<bool> {
-    step_with_density(at,hold,footfall,index,game,nav,coverage,ground,crowd,traffic,random,before_scatter)
+    step_with_density(at,hold,footfall,index,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic|{let n=traffic.release_agents_for_arrival()?;before_scatter()?;Ok(n)})
 }
 #[allow(clippy::too_many_arguments,reason="Same Source arrival owners; only the borrowed authenticated density provider varies")]
 pub fn step_with_density<F:Density+?Sized>(
-    at:&mut Arrival,hold:&mut Option<&'static str>,footfall:&F,index:&Arc<MapIndex>,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,before_scatter:&mut dyn FnMut()->Result<()>,
+    at:&mut Arrival,hold:&mut Option<&'static str>,footfall:&F,index:&Arc<MapIndex>,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic) -> Result<usize>,
 )->Result<bool>{
     ensure!(
         footfall.owns(index, &nav.walk),
@@ -180,7 +180,7 @@ pub fn step_with_density<F:Density+?Sized>(
             let n=near.walk_shared().count();let _stage=nav.walk.budget().reserve_memory(n*size_of::<Arc<WalkEdge>>()+64)?;
             let mut edges=Vec::new();edges.try_reserve_exact(n)?;edges.extend(near.walk_shared().cloned());
             let sampler=sop_core::crowd::population::Sampler::new(&nav.walk,&edges,|edge|Ok(edge.path().length()*footfall.pull(index,&nav.walk,edge)?))?;
-            at.traffic_released=traffic.release_agents_for_arrival()?;before_scatter()?;
+            at.traffic_released=release_and_reset(traffic)?;
             crowd.make_source_pass(&nav.walk,sampler,want,false,centre)?;at.source_scatter=true;
         }
         if !crowd.advance_source_scatter(&nav.walk,ground,crowd.source_wardrobe(),random,&mut |_|false,
@@ -237,8 +237,7 @@ pub fn step_with_density<F:Density+?Sized>(
         let sampler = sop_core::footfall::PeopleSampler::prepare_with_pull(&nav.walk,&edges,&mut|edge|footfall.pull(index,&nav.walk,edge))?;
         // Geometry/graph/budget preflight is complete before Source releases agents
         // or consumes placement RNG. The actual kept person remains on its own route.
-        at.traffic_released = traffic.release_agents_for_arrival()?;
-        before_scatter()?;
+        at.traffic_released = release_and_reset(traffic)?;
         at.crowd = Some(crowd.relocate_for_arrival(&sampler, ground, random)?);
     }
     if !crowd.arrival_support_ready(at.crowd.as_ref().unwrap(), ground)? {

@@ -21,6 +21,9 @@ impl NativeTraffic {
         Ok(self.initialized && self.pending_population.is_none())
     }
     pub(crate) fn release_agents_for_arrival(&mut self) -> Result<usize, NetworkError> {
+        self.release_agents_with(|_|Ok(()))
+    }
+    pub(crate) fn release_agents_with(&mut self,mut retire:impl FnMut(sop_core::traffic::CityVehicle)->Result<(),NetworkError>)->Result<usize, NetworkError> {
         if !self.preflight_arrival_release()? {
             return Err(NetworkError::Invalid("unfinished population at arrival"));
         }
@@ -54,11 +57,11 @@ impl NativeTraffic {
         self.retired_mask.clear();
         let n = self.agents().len();
         while let Some(id) = self.traffic.agents().first().map(|a| a.vehicle().id()) {
-            drop(
+            retire(
                 self.traffic
                     .detach(id)
                     .expect("preflighted private arrival agent identity"),
-            );
+            )?;
             self.retired_mask.insert(id);
             self.events.push(Event::ArrivalReleased { actor: id });
             if let Some(slot)=self.paint_slots.remove(&id){self.paint_cache[slot]=None;}

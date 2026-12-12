@@ -21,10 +21,10 @@ pub fn step(
     traffic: &mut NativeTraffic,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<bool> {
-    step_with_reset(state,game,nav,coverage,ground,crowd,traffic,random,&mut||Ok(()))
+    step_with_reset(state,game,nav,coverage,ground,crowd,traffic,random,&mut|traffic|Ok(traffic.release_agents_for_arrival()?))
 }
 #[allow(clippy::too_many_arguments)]
-pub fn step_with_reset(state:&mut State,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,before_scatter:&mut dyn FnMut()->Result<()>)->Result<bool>{
+pub fn step_with_reset(state:&mut State,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic) -> Result<usize>)->Result<bool>{
     if state.phase() != Some(Phase::Arriving) {
         return Ok(false);
     }
@@ -48,7 +48,7 @@ pub fn step_with_reset(state:&mut State,game:&mut Game,nav:&Navigation,coverage:
         crowd,
         traffic,
         random,
-        before_scatter,
+        release_and_reset,
     )?;
     if ready {
         state.complete_arrival();

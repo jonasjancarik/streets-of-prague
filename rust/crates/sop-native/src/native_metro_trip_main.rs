@@ -293,7 +293,12 @@ impl App {
                     .as_mut()
                     .context("Metro traffic owner absent")?,
                 &mut || self.random.draw(),
-                &mut ||{if let Some(police)=&mut self.police.owner{police.reset_for_arrival()?;}Ok(())},
+                &mut |traffic|{
+                    let n=crate::native_loose_life::release_arrival(traffic,&mut self.fire,self.police.owner.as_ref(),
+                        self.medical.owner.as_deref(),self.refuse.owner.as_deref(),self.missions.as_ref())?;
+                    if let Some(police)=&mut self.police.owner{police.reset_for_arrival()?;}
+                    Ok(n)
+                },
             )
         })();
         match result {

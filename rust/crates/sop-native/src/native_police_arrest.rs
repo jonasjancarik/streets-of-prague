@@ -232,6 +232,7 @@ impl<F:Density> Scene<F> {
         crowd: &mut NativeCrowd,
         traffic: &mut NativeTraffic,
         random: &mut dyn FnMut() -> f64,
+        release:&mut dyn FnMut(&mut NativeTraffic,&State)->anyhow::Result<usize>,
     ) -> anyhow::Result<bool> {
         let Some(at) = &mut self.arrival else {
             return Ok(false);
@@ -248,7 +249,7 @@ impl<F:Density> Scene<F> {
             crowd,
             traffic,
             random,
-            &mut || police.reset_for_arrival().map_err(Into::into),
+            &mut |traffic|{let n=release(traffic,police)?;police.reset_for_arrival()?;Ok(n)},
         )?;
         if ready {
             self.arrival = None;
