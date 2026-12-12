@@ -886,8 +886,13 @@ impl Streaming {
                 ||r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0;
             if !usable||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
             let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
-            let requires_landmark_donor=landmark_coupled&&self.sources.as_ref().is_some_and(|s|s.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(r.ticket.tile))));
-            if !ground_neighbors_ready(&self.cache,p,landmark_coupled)? && (requires_landmark_donor||p.world.source_ground&&!needs_ir&&!landmark_needed){self.upgrades.wait=Some("actual_source_neighbor_ground");continue;}
+            // Even a single-tile landmark must retain the old page's
+            // passage support. A donor-only page can still supply its
+            // current ground while its own opening waits for a new demand.
+            if !ground_neighbors_ready(&self.cache, p, landmark_coupled)? {
+                self.upgrades.wait = Some("actual_source_neighbor_ground");
+                continue;
+            }
             // Inside the secondary phase, finish ready passage dependencies
             // before a nearer optional model can occupy their worker credit.
             // Mandatory Scene and protected quality requests retain precedence.
@@ -911,7 +916,13 @@ impl Streaming {
         };
         let selected_tile=self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).context("selected actual Source owner absent")?;
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
-        let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
+        let Some((pins, neighbors)) = ground_neighbors(
+            &self.cache, selected_tile,
+            renderer.native_landmarks_ready() && self.landmark_assets.is_some(),
+        )? else {
+            self.upgrades.wait = Some("actual_source_neighbor_ground");
+            return Ok(());
+        };
         use sop_world::tile_job::physics_budget::WorkerBudget;
         // Use the ordinary Source worker contract for an upgrade too. An
         // absent Collector frees only its own reservation, never a render page.

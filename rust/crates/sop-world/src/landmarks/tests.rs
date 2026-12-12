@@ -538,6 +538,20 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         assert!(page.physics.as_ref().unwrap().is_none());
         eprintln!("Municipal House worker output {} model {}", page.cpu_budget_bytes, marks.replacements[0].model.retained_bytes());
     }
+    {
+        let home = TileId(51, 64);
+        let north = TileId(51, 65);
+        let pending = build(home, &[], false)?;
+        assert_eq!(pending.world.passages.pending_ground_neighbors(), [north]);
+        assert!(pending.world.source_ground);
+        let ground = build(north, &[], false)?;
+        let pin = Coverage::from_prepared_ground(Ticket { tile: north, generation: 1 }, &ground)?;
+        let ready = build(home, &[pin], false)?;
+        assert!(ready.world.passages.prepared.is_some());
+        assert_eq!(ready.world.passages.required_ground_neighbors(), [north]);
+        assert!(ready.world.landmarks.errors.is_empty(), "{:?}", ready.world.landmarks.errors);
+        assert_eq!(ready.world.landmarks.replacements[0].model.name.as_ref(), "mikulas-ms");
+    }
     // The reverse direction needs the actual old home ground while building
     // the adjacent alias. Without it the donor loses unrelated openings.
     {
