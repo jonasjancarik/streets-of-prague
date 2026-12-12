@@ -9,6 +9,13 @@ pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bo
     !cpu_needed || !optional_source(scene, capture)
 }
 
+/// A cold visual model can wait for constructor pins. Never defer a
+/// simultaneous physical, passage, quality or ground obligation this way.
+pub(crate) fn landmark_only(cold: bool, scene: bool, capture: bool, quality: bool,
+    passage: bool, missing_ground: bool) -> bool {
+    cold && optional_source(scene, capture) && !quality && !passage && !missing_ground
+}
+
 pub(crate) fn initial_capture_prerequisite(
     scene_required: bool,
     requested: bool,
@@ -30,6 +37,15 @@ pub(crate) fn initial_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_cold_visual_model_yields_to_parking() {
+        assert!(landmark_only(true, false, false, false, false, false));
+        assert!(!landmark_only(false, false, false, false, false, false));
+        for i in 0..5 {
+            assert!(!landmark_only(true, i==0, i==1, i==2, i==3, i==4));
+        }
+    }
 
     #[test]
     fn actual_swan_cold_sources_finish_before_restarting_visual_work() {

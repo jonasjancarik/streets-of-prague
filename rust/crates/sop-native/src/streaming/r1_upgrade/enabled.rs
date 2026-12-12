@@ -111,7 +111,11 @@ impl Pending {
         protected && cache.resident(old.tile).is_some_and(|r| {
             r.ticket == old && r.payload.as_ref().is_some_and(|p| {
                 p.world.render_spacing != spacing || p.world.render_roof_clutter != roof_clutter
-                    || (r.required() && self.candidate.is_some() && self.metered_plain_ground())
+                    || (r.required() && self.candidate.as_ref().is_some_and(|candidate| {
+                        self.metered_plain_ground()
+                            || (self.budget == sop_world::tile_job::physics_budget::WorkerBudget::SourceGround
+                                && !candidate.tile.world.landmarks.replacements.is_empty())
+                    }))
             })
         })
     }
@@ -872,6 +876,8 @@ impl Streaming {
         let source_cpu_priority=physics.needs_cpu_preparation(&self.cache)||required_coarse||self.actor_gpu_waiting();
         let mut selected = None;
         let mut selected_passage = false;
+        let mut cold_landmark = false;
+        let mut landmark_only = false;
         let distance=|tile:TileId| {
             let x=(f64::from(tile.0)+0.5)*self.index.tile-self.index.origin[0]-eye[0];
             let y=(f64::from(tile.1)+0.5)*self.index.tile-self.index.origin[1]-eye[1];
@@ -928,6 +934,9 @@ impl Streaming {
                 else { distance(r.ticket.tile) < distance(old.tile) }
             }) {
                 selected_passage = passage;
+                cold_landmark = landmark_needed && !p.world.landmarks.attempted;
+                landmark_only = source_priority::landmark_only(cold_landmark, scene, capture,
+                    quality_needed, pending, ground_needed && !p.world.source_ground);
                 selected=Some((r.ticket,p.source_digest,Arc::downgrade(&p.world),Arc::downgrade(&p.chunks),capture,scene));
             }
         }
@@ -1009,7 +1018,10 @@ impl Streaming {
         // holds the other CPU pins. After paying retirement, use the same
         // metered ground contract with only the free, reservable bytes.
         // Coupled aliases and predecoded donor models keep their full loans.
-        if permit.is_none() && !capture
+        // A cold GLB can need the entire atlas child envelope in addition to
+        // its live terrain and metadata. Keep the original full worker until
+        // there is a reusable model. An undersized decode loses the landmark.
+        if permit.is_none() && !capture && !cold_landmark
             && let Some((worker, actual)) =
                 worker_pool::reserve_plain_ground(&self.cache, old, budget, pins.len())
         {
@@ -1032,7 +1044,11 @@ impl Streaming {
             if continuation.is_some()||!self.make_r1_replacement_room(physics,renderer,eye,old,budget.bytes())? {
                 // The next ordinary reconcile may retire optional camera
                 // detail, retaining every real required support/source owner.
+                // A visual-only request cannot hold the parking constructor
+                // whose completion releases its pins. Keep the accepted page
+                // and retry the same unattempted model on normal admission.
                 self.upgrades.required_credit_wait=self.cache.resident(old.tile)
+                    .filter(|_| !landmark_only)
                     .filter(|r|r.ticket==old&&r.required()).map(|r|r.ticket);
                 if self.upgrades.wait!=Some("required_gameplay_or_camera_cpu_pins"){
                     tracing::warn!(target:"sop_native::r1",?old,capture,scene,donors=pins.len(),within_eligible,?budget,headroom=self.cache.cpu_headroom(),"required Source worker admission held");
