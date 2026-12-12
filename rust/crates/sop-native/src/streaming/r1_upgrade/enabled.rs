@@ -911,7 +911,7 @@ impl Streaming {
             if (scene||quality_needed&&self.required_gpu.protected(r.ticket))!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
             let pending=!p.world.passages.pending_ground_neighbors().is_empty();
-            let landmark_needed=renderer.native_landmarks_ready()&&self.landmark_assets.is_some()&&(!p.world.landmarks.attempted||!self.landmark_neighbors_current(p))&&self.sources.as_ref().is_some_and(|sources|sources.landmark_entries(r.ticket.tile).is_ok_and(|mut rows|rows.any(|e|e.home==Some(r.ticket.tile))));
+            let landmark_needed=self.needs_landmark_upgrade(renderer, r.ticket.tile, p);
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
                 ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
             let usable=matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
@@ -1218,6 +1218,12 @@ impl Streaming {
             }
         }
         Ok(())
+    }
+    fn needs_landmark_upgrade(&self, renderer: &Renderer, id: TileId, p: &PreparedTile) -> bool {
+        renderer.native_landmarks_ready() && self.landmark_assets.is_some()
+            && (!p.world.landmarks.attempted || !self.landmark_neighbors_current(p))
+            && self.sources.as_ref().is_some_and(|sources| sources.landmark_entries(id)
+                .is_ok_and(|mut entries| entries.any(|e| e.home == Some(id))))
     }
     pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
         serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,

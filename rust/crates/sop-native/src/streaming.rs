@@ -1079,7 +1079,7 @@ impl Streaming {
             }
             }
             self.add_landmark_source_demands(&mut demand,physics.as_deref(),landmark_walker)?;
-            self.add_passage_ground_demands(&mut demand)?;
+            self.add_passage_ground_demands(&mut demand, physics.as_deref(), renderer)?;
 
             self.add_local_mist_demands(&mut demand);
             // These are normal retirement tickets, not discarded actors. All

@@ -8,6 +8,7 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     demand: &mut Vec<Demand>,
     residents: impl Fn() -> I,
     coupled: impl Fn(TileId) -> bool,
+    rebuilding: impl Fn(TileId) -> bool,
 ) -> anyhow::Result<bool> {
     let base: BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
     let mut wanted = base.clone();
@@ -36,15 +37,20 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
             }
             let priority = demand.iter().find(|d| d.tile == home)
                 .map_or(u64::MAX, |d| d.priority.saturating_add(1));
+            // Opening preparation and replacement validate Coarse/Fine donors.
+            // A completed lining only retains their World. Never clear a
+            // separate view, probe, Scene or second opening's image request.
+            let image = pending || rebuilding(home);
             for &tile in neighbors {
                 if let Some(old) = demand.iter_mut().find(|d| d.tile == tile) {
-                    old.required = true;
+                    old.required |= image;
+                    old.cpu_required |= !image;
                     old.priority = old.priority.min(priority);
                 } else if wanted.len() < 49 {
                     demand.try_reserve(1)?;
                     wanted.insert(tile);
                     demand.push(Demand {
-                        tile, priority, required: true, cpu_required: false, gpu_requested: true,
+                        tile, priority, required: image, cpu_required: !image, gpu_requested: image,
                     });
                 } else {
                     refused = true;
@@ -76,7 +82,7 @@ mod tests {
             (TileId(55, 65), &[TileId(56, 65)][..], false),
         ];
         let paid = [(TileId(51, 65), &[][..], false)];
-        assert!(!extend(&mut rows, || requests.into_iter().chain(paid), |_| false).unwrap());
+        assert!(!extend(&mut rows, || requests.into_iter().chain(paid), |_| false, |_| false).unwrap());
         assert_eq!(rows.len(), 5);
         assert!(rows[1].cpu_required && rows[1].required);
         assert_eq!(rows[2].tile, west);
@@ -93,7 +99,7 @@ mod tests {
             (TileId(51, 64), &[TileId(51, 65)][..], true),
             (TileId(47, 61), &[TileId(48, 61)][..], false),
         ];
-        assert!(extend(&mut rows, || requests.into_iter(), |_| false).unwrap());
+        assert!(extend(&mut rows, || requests.into_iter(), |_| false, |_| false).unwrap());
         assert_eq!(rows.len(), 49);
         assert_eq!(rows[48].tile, TileId(48, 61));
     }
@@ -105,14 +111,32 @@ mod tests {
         let cold = [(TileId(51, 64), &[west][..], true), (TileId(54, 65), &[east][..], true)];
         let mut rows = vec![row(TileId(52, 63))];
         let active = [(TileId(52, 64), &[TileId(52, 63)][..], true)];
-        extend(&mut rows, || cold.into_iter().chain(active), |id| id == east).unwrap();
+        extend(&mut rows, || cold.into_iter().chain(active), |id| id == east, |_| false).unwrap();
         assert_eq!(rows.len(), 1);
         assert!(rows[0].required);
-        extend(&mut rows, || cold.into_iter(), |id| id == east).unwrap();
+        extend(&mut rows, || cold.into_iter(), |id| id == east, |_| false).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[1].tile, east);
         rows.truncate(1);
-        extend(&mut rows, || cold[..1].iter().copied(), |id| id == east).unwrap();
+        extend(&mut rows, || cold[..1].iter().copied(), |id| id == east, |_| false).unwrap();
         assert_eq!(rows[1].tile, west);
+    }
+
+    #[test]
+    fn finished_lining_keeps_ground_and_independent_image_roles() {
+        let home = TileId(52, 64);
+        let ground = TileId(51, 64);
+        let camera = TileId(52, 63);
+        let donors = [ground, camera];
+        for rebuilding in [false, true] {
+            let mut rows = vec![row(home), Demand { required: true, gpu_requested: true, ..row(camera) }];
+            extend(&mut rows, || [(home, donors.as_slice(), false)].into_iter(),
+                |_| false, |id| rebuilding && id == home).unwrap();
+            assert!(rows[1].required && rows[1].gpu_requested);
+            assert_eq!(rows[2].tile, ground);
+            assert_eq!(rows[2].required, rebuilding);
+            assert_eq!(rows[2].gpu_requested, rebuilding);
+            assert_eq!(rows[2].cpu_required, !rebuilding);
+        }
     }
 }
