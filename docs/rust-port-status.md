@@ -1,5 +1,16 @@
 # Rust engine port: remaining-stage ledger
 
+R359 0f3465dbb passed native strict in 8.093s. The feedback exporter checks the Source control-character, UTF-16 and RGBA header limits before creating a file. Two native module cases and one boundary producer passed. The local Source parser read 4000 UTF-16 units at 1280 px and the original R107 960×640 report. No live send, deployment or device run. R339 remains the Windows preview. The R355 St Nicholas and Metro failures remain open.
+
+**Current Source changes since aeab7ce9d** through 0f3465dbb, to repeat at cutover. The tracked public tree and package manifests have no changes. Generated local data and banks still require release identity checks.
+
+| Source change | Native behavior and evidence | Remaining coverage |
+| --- | --- | --- |
+| 34fc50e34, src/network.ts | [Route geometry](rust-route-world-segments.md) skips exact coincident endpoints before charging a piece. The current Rust bounded path retains that check. Both adjacent horizons produced nine pieces. Four small-distance cases produced 1, 1, 0 and 1. All six TypeScript outputs matched the existing fixture exactly. | Reuse existing Rust oracle. No new driving or performance run. |
+| 29057f379, src/nativeFeedback.ts, src/feedback.ts, src/cs.ts, src/startscreen.ts and index.html | [Native export](rust-native-feedback.md) supplies the JSON and clean PNG for explicit review. Source owns the localized import form, link and preview styling. Local parsing passed as above. | Hosted review and platform acceptance remain open. No automatic transfer. |
+
+The R355 production receipt contains 320 artifacts from 282 unique packages. All are covered by the Windows dependency inventory. Its 22 additional packages remain in the notice set. The compiler receipt includes build tools and cannot establish final linkage. The R355 frozen hash was verified and the Rust lock, workspace manifests and Naga were unchanged. Local receipts in .codex-attachments include r359-delta-1.log, r359a.log, r359-import.log and r359-artifacts-2.log. The first artifact log was truncated during display and is retained.
+
 R358 9b3c2cce8 limits button substitutions to the dialogue footer and job control rows. Three focused tests passed, including Czech and English, keyboard fallback and retained rows. Native strict passed in 20.307s. Physical controller and live picture verification remain open. dc0e416a6 adds an opt-in 14-model retained catalogue check before initial play and on restoration. Both R355 recorded catalogues passed the predicate alone. Incomplete, warming and missing-credit variations were refused. St Nicholas and Metro still need the optimized replay. R339 remains the Windows preview.
 
 R357 f0781432d native strict passed in 9.977s after R356 668c85f00 strict. The initial FullCity catalogue waits for the required union and current required passage and quality pages. Accepted recovery and active uploads bypass that ordering. Joined required passage candidates can claim old plus new GPU credit. R357a exposed a fixture error because required implies GPU intent. R357b passed six focused cache and priority tests. Both R355 failures remain open pending opt3 runs with full roster convergence, St Nicholas and Metro. R339 remains the player.
