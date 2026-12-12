@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+R339 3ef0478d8 is the [Windows preview](rust-native-playable.md). Strict passed in 21.48 s and production opt3 9d533dcc in 174.84 s. Eight focused HUD tests and shared Wasm compilation only passed. The earlier-version warning now draws the apostrophe. The ordinary window showed the warning, overhead and eye-level HUD.
+
+Ordinary R2 exit keeps the current Source credit and resources until release before asking for the normal guarded final write. It blocks fresh simulation credit and gameplay input in that interval. Escape cancels the wait. See .codex-attachments/r339-playable-batch/ for the following checks.
+
+- future-save-1 and continue-save-1 passed Start and fresh Continue, OS F5 and one Alt+F4 each, 809 and 564 completed ticks, exit 0. Both final Source clocks matched the completed ticks within 0.000001 s. The future document and damaged manual retained their original bytes.
+- parkexit-save-1 passed an ordinary shutdown command at parking wait 408. The log shows epoch 2 at elapsed 6.8 and release at 6.816667. Exit 0 at 409 with matching validated auto. Aircraft was inactive at request. The precise earlier aircraft refusal and Escape cancellation remain unverified.
+- Two observer failures are preserved. resume-save-1 exited 0 at 693 but a local variable shadowed the expected save. drain-save-1 exited 0 at 346 with a matching clock but missed the retained phase after observing aircraft preparation at 345. Neither is counted as a pass.
+
+The [estate check](evidence/rust-rapier-r2-smoke/1797088014338-27348/result.json) passed 462 ticks with 1.347 m reverse, braking, re-entry, 0.576 m on foot, owned and Foot saves, opaque dent fields, Return and fresh restoration. Both processes exited 0. R338 is backed up. Wider persistence, OS drop, platform and performance gates remain open.
+
 R338 615a6f36b strict and opt3 0cd0028f passed. Shared HUD Wasm compilation only passed in 18.68 s. The [Windows preview](rust-native-playable.md) now uses R338. The previous R334 manifest and qualified executable remain available.
 
 The [Home input check](evidence/rust-rapier-r2-smoke/1797086130483-31324/saved-controller.json) passed with 121 paused software pad steps in 126 requests, no game time or manual slot changes during menu checks, 96 ordinary scripted steps, Return and fresh restoration. Both processes exited 0. Eye-height images show both bracketed adjustment buttons and the Czech confirmation question mark. Pointer clicks on the published rectangles took engine volume and camera sensitivity from 100% to 95% and back in both languages. The pad took sensitivity to 105% and back. No hardware or audible output qualification.
