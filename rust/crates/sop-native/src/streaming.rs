@@ -1375,6 +1375,11 @@ impl Streaming {
             if !source_priority::initial_upload(resident.readiness==Readiness::Collision,resident.gpu_requested(),
                 self.required_gpu.protected(ticket),self.required_gpu.complete,
                 self.initial_source_upload_required(physics.as_deref(),ticket)){continue;}
+            if resident.gpu_bytes == 0 && !self.required_gpu.protected(ticket)
+                && !self.initial_source_upload_required(physics.as_deref(), ticket)
+                && self.water.defer_new_page(&self.cache, ticket) {
+                continue;
+            }
             let tile = self
                 .cache
                 .resident(ticket.tile)

@@ -14,6 +14,10 @@ use std::sync::{
 };
 pub const COORDINATOR_BYTES: usize = 128 * 1024;
 const ROWS: usize = 49;
+fn restoring_page<T>(cache: &Cache<T>, ticket: Ticket, restoring: bool) -> bool {
+    restoring && cache.resident(ticket.tile).is_some_and(|p|
+        p.ticket == ticket && p.gpu_requested() && p.payload.is_some())
+}
 #[derive(Clone)]
 struct Seen {
     ticket: Ticket,
@@ -75,6 +79,7 @@ struct Row {
     cpu: usize,
     cpu_meta: usize,
     gpu: Option<Upload>,
+    restoring: bool,
     error: Option<String>,
     gpu_error: Option<String>,
 }
@@ -184,15 +189,27 @@ impl State {
         for r in &mut self.rows {
             if r.seen.ticket == ticket {
                 if let Some(upload) = r.gpu.take() { renderer.forget_mapped_water(&upload); }
+                r.restoring = false;
                 r.gpu_error = None;
             }
         }
     }
     pub fn reset_render(&mut self) {
         for r in &mut self.rows {
+            // Renderer teardown and publication can both reset the same
+            // coordinator. Only a real prior upload establishes priority.
+            r.restoring |= r.gpu.is_some();
             r.gpu = None;
             r.gpu_error = None;
         }
+    }
+    /// Keep a new optional water page from spending the overlap needed
+    /// for the previous view. No stale ticket or CPU-only donor can hold it.
+    pub fn defer_new_page(&self, cache: &Cache<PreparedTile>, ticket: Ticket) -> bool {
+        self.rows.iter().any(|r| r.seen.ticket == ticket && !r.restoring
+            && r.gpu.is_none() && r.ready.is_some() && r.seen.current(cache))
+            && self.rows.iter().any(|r| restoring_page(cache, r.seen.ticket, r.restoring)
+                && r.gpu_error.is_none() && r.seen.current(cache))
     }
     fn release(
         r: &mut Row,
@@ -264,6 +281,8 @@ impl State {
                 Self::release(&mut self.rows[i], cache, renderer.as_deref_mut())?;
                 self.rows.remove(i);
             } else {
+                let row = &mut self.rows[i];
+                row.restoring = restoring_page(cache, row.seen.ticket, row.restoring);
                 i += 1;
             }
         }
@@ -292,6 +311,7 @@ impl State {
                 cpu: 0,
                 cpu_meta: 0,
                 gpu: None,
+                restoring: false,
                 error,
                 gpu_error: None,
             });
@@ -454,6 +474,7 @@ impl State {
             match renderer.install_mapped_water(r.seen.ticket, bank) {
                 Ok(u) => {
                     r.gpu = Some(u);
+                    r.restoring = false;
                     *left -= bytes;
                 }
                 Err(e) => {
@@ -474,5 +495,40 @@ impl State {
 impl Drop for State {
     fn drop(&mut self) {
         self.cancel_all();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::streaming::{Budget, Demand, TileId};
+
+    #[test]
+    fn water_recovery_only_prioritizes_current_requested_images() -> Result<()> {
+        let _coordinator = State::new()?;
+        let mut cache = Cache::new(Budget { tiles: 2, jobs: 1, cpu_bytes: 131072, gpu_bytes: 4096 })?;
+        let mut demand = Demand { tile: TileId(53, 60), priority: 0, required: false,
+            cpu_required: true, gpu_requested: true };
+        cache.reconcile([demand])?;
+        let ticket = cache.requests()[0];
+        assert!(cache.finish(ticket, Ok(((), 128))));
+        assert!(cache.coarse_ready(ticket, 256));
+        assert!(cache.fine_ready(ticket, 128));
+        cache.reset_render();
+        cache.reset_render();
+        assert!(restoring_page(&cache, ticket, true));
+        assert!(!restoring_page(&cache, ticket, false));
+        assert_eq!(cache.counts().gpu_bytes, 0);
+        demand.gpu_requested = false;
+        cache.reconcile([demand])?;
+        assert!(!restoring_page(&cache, ticket, true));
+        cache.reconcile([])?;
+        demand.gpu_requested = true;
+        cache.reconcile([demand])?;
+        let fresh = cache.requests()[0];
+        assert!(cache.finish(fresh, Ok(((), 128))));
+        assert_ne!(ticket, fresh);
+        assert!(!restoring_page(&cache, ticket, true));
+        Ok(())
     }
 }
