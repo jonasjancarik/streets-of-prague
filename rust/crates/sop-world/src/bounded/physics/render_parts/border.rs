@@ -16,7 +16,7 @@ fn visit(
     mut edge: impl FnMut(usize, Vertex, Vertex),
 ) -> Result<()> {
     let [x0, y0, x1, y1] = bounds;
-    for (i, tri) in mesh.vertices.chunks_exact(3).enumerate() {
+    for (i, tri) in mesh.vertices.as_chunks::<3>().0.iter().enumerate() {
         if i % 256 == 0 {
             ensure!(!cancel.is_some_and(|f| f()), "ground border cancelled");
         }
@@ -174,7 +174,7 @@ mod tests {
         render_roles::validate(&mesh.render_roles, 33)?;
         assert_eq!(mesh.visibility.len(), 5);
         assert!(mesh.visibility.iter().all(|r| r.policy == policy));
-        for q in mesh.vertices[9..].chunks_exact(6) {
+        for q in mesh.vertices[9..].as_chunks::<6>().0 {
             let [x, h, z] = q[0].position;
             let [u, _, v] = q[1].position;
             assert!((v - z) * (x - 0.5) + (x - u) * (z + 0.5) > 0.);
