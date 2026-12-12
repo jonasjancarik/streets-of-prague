@@ -2,6 +2,7 @@
 //! with the existing full-attribute Chunk partition before later raw components.
 //! This output MUST accompany the scratch World until the final ChunkArc commit.
 use super::*;
+mod border;
 /// Snapshot of the real cold Source caller, after clipping/kerb scratch drops.
 /// Metadata/container estimates stay conservative; shared model data is billed once.
 #[derive(Clone,Copy,Debug)]
@@ -38,6 +39,28 @@ impl RenderParts {
         profile:crate::ground_work::Profile,
         cancel:Option<&dyn Fn()->bool>,
     ) -> Result<()> {
+        self.stage_clipped(mesh, bores, scope, profile, cancel, None)
+    }
+    pub(crate) fn stage_ground(
+        &mut self,
+        mesh: Mesh,
+        bores: Option<&crate::tunnel_earth::Index>,
+        scope: StageScope,
+        profile: crate::ground_work::Profile,
+        cancel: Option<&dyn Fn() -> bool>,
+        bounds: [f64; 4],
+    ) -> Result<()> {
+        self.stage_clipped(mesh, bores, scope, profile, cancel, Some(bounds))
+    }
+    fn stage_clipped(
+        &mut self,
+        mesh: Mesh,
+        bores: Option<&crate::tunnel_earth::Index>,
+        scope: StageScope,
+        profile: crate::ground_work::Profile,
+        cancel: Option<&dyn Fn() -> bool>,
+        ground: Option<[f64; 4]>,
+    ) -> Result<()> {
         ensure!(!cancel.is_some_and(|f|f()),"R1 component staging cancelled");
         let mesh = if let Some(index) = bores {
             let available = scope.child()?.min(128*1024*1024)
@@ -49,6 +72,15 @@ impl RenderParts {
         } else {
             mesh
         };
+        // No new support, collision, bore or witness faces. The derived strips
+        // enter the same raw corner, partition and retained limits as their tops.
+        let mut mesh = mesh;
+        if let Some(bounds) = ground.filter(|_| !self.support_only) {
+            let available = scope.child()?.checked_sub(self.retained_bytes())
+                .and_then(|n| n.checked_sub(crate::pavement_laying::mesh_bytes(&mesh)))
+                .context("ground border worker overlap")?;
+            border::append(&mut mesh, bounds, available, cancel)?;
+        }
         self.stage(mesh,scope,profile,cancel)
     }
     pub(crate) fn retained_bytes(&self) -> usize {

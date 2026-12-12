@@ -660,7 +660,7 @@ impl World {
             crate::render_roles::mark(&mut terrain, crate::render_roles::Role::GroundBase)?;
             world.terrain_triangles = terrain.vertices.len() / 3;
             if let Some(parts) = render_parts.as_deref_mut() {
-                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())]);parts.stage_visible(terrain,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
+                let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())]);parts.stage_ground(terrain,captured_bores.as_ref(),scope,render_profile,source_cancel,world.tiles[0].metadata.r#box)?;
             } else {
                 physics::append(&mut world.mesh, terrain, captured,render_profile)?;
             }
@@ -966,12 +966,12 @@ impl World {
             crate::render_roles::mark(&mut family,crate::render_roles::Role::GroundOverlay)?;
             staged_road_triangles=staged_road_triangles.checked_add(family.vertices.len()/3).context("Source staged road count")?;
             let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&mesh),crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes())]);
-            render_parts.as_deref_mut().context("Source road family render output missing")?.stage_visible(family,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
+            render_parts.as_deref_mut().context("Source road family render output missing")?.stage_ground(family,captured_bores.as_ref(),scope,render_profile,source_cancel,world.tiles[0].metadata.r#box)?;
         }
         crate::render_roles::mark(&mut mesh, crate::render_roles::Role::GroundOverlay)?;
         world.surface_triangles = staged_road_triangles + mesh.vertices.len() / 3 + world.paved.filter(|r|r.error.is_none()).map_or(0,|r|r.stats.triangles);
         if captured {
-            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes())]);render_parts.as_deref_mut().context("captured render output missing")?.stage_visible(mesh,captured_bores.as_ref(),scope,render_profile,source_cancel)?;
+            let scope=stage_scope!([crate::pavement_laying::mesh_bytes(&paved_areas),captured_ground.as_ref().map_or(0,|g|g.kerb_and_parts_bytes())]);render_parts.as_deref_mut().context("captured render output missing")?.stage_ground(mesh,captured_bores.as_ref(),scope,render_profile,source_cancel,world.tiles[0].metadata.r#box)?;
         } else {
             world.mesh.append(mesh);
         }
