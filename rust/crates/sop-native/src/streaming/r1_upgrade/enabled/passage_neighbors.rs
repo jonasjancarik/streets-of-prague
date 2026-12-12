@@ -86,7 +86,7 @@ impl Streaming {
             let passages = &row.payload.as_ref()?.world.passages;
             Some((row.ticket.tile, passages.required_ground_neighbors(),
                 !passages.pending_ground_neighbors().is_empty()))
-        }))?;
+        }), |id| self.landmark_ground_required(id))?;
         if refused {
             self.upgrades.ground_demand_refusals=self.upgrades.ground_demand_refusals.saturating_add(1);
             self.upgrades.wait=Some("actual_passage_neighbor_cache_demand_limit");

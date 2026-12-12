@@ -93,7 +93,7 @@ impl Plan {
                 }
             }
         }
-        out.expand(demand, render, |id, cpu| {
+        let mut plan = out.expand(demand, render, |id, cpu| {
             let ticket = cache.resident(id).expect("frozen current source").ticket;
             for state in [rails, bed] {
                 for &receiver in state.receiver_tiles(cache, ticket)?.iter() {
@@ -101,7 +101,31 @@ impl Plan {
                 }
             }
             Ok(())
-        })
+        })?;
+        // A rail receiver can itself own a completed passage. Keep its paid
+        // ground donors while this receiver is in use, without turning them
+        // into new rail images. Only walk the original one-hop receiver set.
+        let receivers = plan.cpu;
+        for &id in receivers.slice() {
+            let Some(home) = cache.resident(id).and_then(|r| r.payload.as_ref()) else {
+                continue;
+            };
+            if home.world.passages.prepared.is_none() {
+                continue;
+            }
+            for &tile in home.world.passages.required_ground_neighbors() {
+                if cache.resident(tile).and_then(|r| r.payload.as_ref())
+                    .is_some_and(|p| p.world.source_ground)
+                {
+                    plan.cpu.add(tile)?;
+                    plan.additions.add(tile)?;
+                    if !render.contains(&tile) && !demand.iter().any(|d| d.tile == tile) {
+                        plan.donor_only.add(tile)?;
+                    }
+                }
+            }
+        }
+        Ok(plan)
     }
     fn expand(
         mut self,

@@ -7,13 +7,31 @@ use std::collections::BTreeSet;
 pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     demand: &mut Vec<Demand>,
     residents: impl Fn() -> I,
+    coupled: impl Fn(TileId) -> bool,
 ) -> anyhow::Result<bool> {
     let base: BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
     let mut wanted = base.clone();
     let mut refused = false;
     for primary in [true, false] {
+        // A newly rendered donor can also require additional rail receivers.
+        // Finish resident pairs first. Then admit one new opening at a time,
+        // giving coupled aliases first use of the larger worker reservation.
+        let resident = |id| residents().any(|(tile, _, _)| tile == id);
+        let warm = |ids: &[TileId]| ids.iter().all(|&id| wanted.contains(&id) || resident(id));
+        let next = if primary || residents().any(|(_, ids, pending)| pending && warm(ids)) {
+            None
+        } else {
+            residents().filter(|(_, _, pending)| *pending)
+                .min_by_key(|(home, ids, _)| (!ids.iter().copied().any(&coupled), *home))
+                .map(|(home, _, _)| home)
+        };
         for (home, neighbors, pending) in residents() {
             if neighbors.is_empty() || base.contains(&home) != primary || (!primary && !pending) {
+                continue;
+            }
+            if !primary && next != Some(home)
+                && !neighbors.iter().all(|&id| wanted.contains(&id) || resident(id))
+            {
                 continue;
             }
             let priority = demand.iter().find(|d| d.tile == home)
@@ -57,7 +75,8 @@ mod tests {
             (TileId(54, 65), &[TileId(55, 65)][..], true),
             (TileId(55, 65), &[TileId(56, 65)][..], false),
         ];
-        assert!(!extend(&mut rows, || requests.into_iter()).unwrap());
+        let paid = [(TileId(51, 65), &[][..], false)];
+        assert!(!extend(&mut rows, || requests.into_iter().chain(paid), |_| false).unwrap());
         assert_eq!(rows.len(), 5);
         assert!(rows[1].cpu_required && rows[1].required);
         assert_eq!(rows[2].tile, west);
@@ -74,8 +93,26 @@ mod tests {
             (TileId(51, 64), &[TileId(51, 65)][..], true),
             (TileId(47, 61), &[TileId(48, 61)][..], false),
         ];
-        assert!(extend(&mut rows, || requests.into_iter()).unwrap());
+        assert!(extend(&mut rows, || requests.into_iter(), |_| false).unwrap());
         assert_eq!(rows.len(), 49);
         assert_eq!(rows[48].tile, TileId(48, 61));
+    }
+
+    #[test]
+    fn finish_resident_opening_then_load_one_cold_pair() {
+        let west = TileId(51, 65);
+        let east = TileId(55, 65);
+        let cold = [(TileId(51, 64), &[west][..], true), (TileId(54, 65), &[east][..], true)];
+        let mut rows = vec![row(TileId(52, 63))];
+        let active = [(TileId(52, 64), &[TileId(52, 63)][..], true)];
+        extend(&mut rows, || cold.into_iter().chain(active), |id| id == east).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].required);
+        extend(&mut rows, || cold.into_iter(), |id| id == east).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].tile, east);
+        rows.truncate(1);
+        extend(&mut rows, || cold[..1].iter().copied(), |id| id == east).unwrap();
+        assert_eq!(rows[1].tile, west);
     }
 }
