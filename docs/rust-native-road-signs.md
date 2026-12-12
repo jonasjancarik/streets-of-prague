@@ -69,12 +69,23 @@ batched harness; this lane does not claim execution or device qualification.
 extends the ordinary route with an authenticated public footway facing the real
 crossing plate, eye/third/overhead views and existing GPU recovery. Route bytes,
 source identities and draw witnesses are retained by the existing evidence path.
-Root owns real three-view readability, collision/recovery and device acceptance.
 
-One shared dependency remains required: general OSM/no-IPR building walls and
-roofs are not yet produced by Native Shell. Wall mounts accept authentic original
-IPR contributions with passage and accepted-landmark exclusions. Missing fallback
-roof geometry is not treated as empty: a mount that actually needs it refuses.
-Home 2_1 has zero offered fallback extrusions and is the first ordinary sign
-route. Ujezd 3_0 has three non-IPR buildings and is the next shared building-family
-task, including render, roof rays, ground/physics and ordinary page readiness.
+## Full Prague sign inputs and recovery
+
+The native shell now supplies OSM walls and roofs. The mount input checks the
+current tile and OSM owner. Missing required roof geometry still refuses a mount.
+The [R333 Home run](evidence/rust-rapier-r2-smoke/1797082152211-17836/result.json)
+covered Rain and Snow on High. The local check `.codex-attachments/r334-owners.cjs` compared both pairs of eye captures.
+
+| Tile | Generation | OSM buildings | OSM chunks | Mounted traffic parts |
+| --- | ---: | ---: | ---: | ---: |
+| 51_64 | 173 | 2 | 3 | 1 |
+| 52_64 | 157 | 6 | 5 | 2 |
+
+The sign and building tickets matched on each tile before and after GPU
+recreation. Each pair kept 94 shell draws and five roof clutter draws.
+Rain kept 27 road sign draws and Snow kept 26. The images matched within each
+pair. All 13 visible close façade records also matched on 52_61, which had
+zero OSM extrusions. These observations establish availability of the OSM
+inputs. Identifying which wall supported each sign, checking readability
+and verifying an actual post impact and recovery remain open.

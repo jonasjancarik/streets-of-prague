@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Use **1** for third person, **2** for overhead and **3** for eye height. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/b7955b1a/sop-native.exe`,
-`b7955b1a8cf87a327be6258d598b387ff6970c7242765f9a54a43d6cf91e7745`.
+`.codex-attachments/qualified-binaries/950368f1/sop-native.exe`,
+`950368f10bec628232f541f26af7d0705abca7231af8272737adad6ae0103998`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -28,7 +28,7 @@ funicular and stop-bank caches in the preserved `rust-funicular-passenger` and
 `.codex-attachments/native-playable-build.json`. The executable alone is not a
 standalone distributable.
 
-The R325 preview also requires the staged map at
+The R334 preview also requires the staged map at
 `.codex-attachments/r312-native/praha_now`. It includes surveyed utility covers
 and 17 prepared passage banks. Wider city traversal remains unqualified.
 Loading can recur while stationary. Some bright spots on paving
@@ -46,15 +46,21 @@ Explicitly deleting a slot does not create a recovery file.
 
 ## Windows checks on 12 December 2026
 
-R325 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797076148908-3856/result.json).
+R334 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797083746581-16256/result.json).
 The estate reversed 1.35 m with steering and braking. The player saved, exited,
 re-entered the same vehicle, exited again, walked 0.58 m and saved on foot.
 Return and fresh-process restoration passed. The version 1 test record
 upgraded to version 2 and preserved unknown dent fields through re-entry.
 
-The [Old Town Square check](evidence/rust-rapier-r2-smoke/1797076323650-11820/result.json)
+The [Old Town Square check](evidence/rust-rapier-r2-smoke/1797083905262-21204/result.json)
 covered five landmark owners, GPU recovery and fresh restoration on foot.
-The paused eye-height captures matched exactly across device replacement in clear weather and snow.
+The paused eye-height captures matched exactly across device replacement in clear weather.
+
+In the earlier R333 [night weather check](evidence/rust-rapier-r2-smoke/1797082152211-17836/result.json),
+paused eye-level images matched after uploads finished in Rain and Snow. The
+[storm run](evidence/rust-rapier-r2-smoke/1797082327161-32228/result.json)
+preserved a lightning flash through recovery. Both runs used a copy of a saved
+game with the clock set to 22:00 and were muted. Thunder remains unverified.
 
 An earlier R309 [starter bicycle check](evidence/rust-rapier-r2-smoke/1797063313824-15896/result.json)
 covered the walk to the bike, mounting, a short ride, braking and dismount.
@@ -64,8 +70,8 @@ used the chase camera while mounted.
 
 Two ordinary FIFO runs passed Start Game, F5, normal close and fresh Continue.
 They preserved a newer autosave byte for byte and left a damaged manual slot
-untouched. See `.codex-attachments/r325-playable-batch/` under `future-save-1`
+untouched. See `.codex-attachments/r334-playable-batch/` under `future-save-1`
 and `resume-save-1`. The [ledger](rust-port-status.md) records remaining work,
 including wider traversal, vehicle coverage, audio, performance and release checks.
 
-The previous manifest is `.codex-attachments/native-playable-build-r323.json`.
+The previous manifest is `.codex-attachments/native-playable-build-r325.json`.
