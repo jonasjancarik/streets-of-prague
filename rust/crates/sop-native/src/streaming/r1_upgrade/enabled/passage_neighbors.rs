@@ -76,26 +76,17 @@ pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,lan
     Ok(Some((pins,stamps)))
 }
 
+mod demand;
+
 impl Streaming {
-    /// Real Source ground donors of the current actor/camera/retained-support
-    /// selection. Do not recurse from added donor-only pages: their own passage
-    /// opening is independent of supplying a genuine height field.
     pub(crate) fn add_passage_ground_demands(&mut self,demand:&mut Vec<Demand>)->Result<()> {
-        let base:std::collections::BTreeSet<_>=demand.iter().map(|d|d.tile).collect();
-        let mut wanted=base.clone();
-        let mut refused=false;
-        for row in self.cache.residents().filter(|r|base.contains(&r.ticket.tile)) {
-            let Some(tile)=row.payload.as_ref()else{continue;};
-            let priority=demand.iter().find(|d|d.tile==row.ticket.tile).unwrap().priority;
-            for &id in tile.world.passages.required_ground_neighbors() {
-                if let Some(old)=demand.iter_mut().find(|d|d.tile==id) {
-                    old.required=true;old.priority=old.priority.min(priority.saturating_add(1));
-                }else if wanted.len()<49 {
-                    demand.try_reserve(1)?;wanted.insert(id);
-                    demand.push(Demand{ cpu_required: false, gpu_requested: true,tile:id,priority:priority.saturating_add(1),required:true});
-                }else{refused=true;}
-            }
-        }
+        // Wire, overlay and render dependencies can enter after the base pass.
+        // On the next frame their actual pending openings also need donors.
+        let refused = demand::extend(demand, || self.cache.residents().filter_map(|row| {
+            let passages = &row.payload.as_ref()?.world.passages;
+            Some((row.ticket.tile, passages.required_ground_neighbors(),
+                !passages.pending_ground_neighbors().is_empty()))
+        }))?;
         if refused {
             self.upgrades.ground_demand_refusals=self.upgrades.ground_demand_refusals.saturating_add(1);
             self.upgrades.wait=Some("actual_passage_neighbor_cache_demand_limit");
