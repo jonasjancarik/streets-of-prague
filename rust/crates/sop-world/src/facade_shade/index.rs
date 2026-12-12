@@ -1213,6 +1213,22 @@ impl<'a> GroundIndex<'a> {
         if !source_neighbours || tag == 0 {
             return Ok(false);
         }
+        // The next link in a clipped T junction may touch only the boundary.
+        // On retry include an authenticated vertex unless a Source half-plane
+        // separates it even after casting. This only finds candidates. Exact
+        // adjacency and finite cast wedges still have to cover every piece.
+        meter.tick(30)?;
+        let query=triangle_query::Query::new(source);
+        for p in points {
+            if !query.separated([p;3],&mut |n|meter.tick(n))? {return Ok(true);}
+        }
+        // Subdivision can leave both ends of a long receiver outside this
+        // piece. Test the converse as well, using the same cast guard.
+        meter.tick(30)?;
+        let receiver=triangle_query::Query::new(points.map(|p|[p[0],p[2]]));
+        for [x,y] in source {
+            if !receiver.separated([[x,0.,y];3],&mut |n|meter.tick(n))? {return Ok(true);}
+        }
         meter.tick(if tag==BORE_SOURCE{64}else{9})?;
         let original = if tag==BORE_SOURCE {
             self.bore_source(&GroundTriangle{points,order:t.order,source_code:t.owner_source})?.ok_or(Error::Invalid)?
