@@ -1,8 +1,12 @@
 use sop_world::streaming::{Demand, TileId};
 use std::collections::BTreeSet;
 
+pub(super) fn needs_ground(pending:bool,protected:bool,quality_change:bool)->bool {
+    pending || protected && quality_change
+}
+
 /// A donor contributes its actual ground independently of its own opening.
-/// Only expand an additional resident when it has a concrete pending opening.
+/// Only expand a late resident for a pending opening or protected quality rebuild.
 /// Never walk the map recursively or displace primary requests at the cap.
 pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     demand: &mut Vec<Demand>,
@@ -72,6 +76,19 @@ mod tests {
 
     fn row(tile: TileId) -> Demand {
         Demand { tile, priority: 2, required: false, cpu_required: true, gpu_requested: false }
+    }
+
+    #[test]
+    fn protected_square_refresh_reacquires_missing_south_until_publication() {
+        let home=TileId(56,64);
+        let west=TileId(55,64);
+        let south=TileId(56,63);
+        for (protected,change) in [(true,true),(true,false),(false,true)] {
+            let mut rows=vec![row(west)];
+            let request=[(home,&[west,south][..],needs_ground(false,protected,change))];
+            assert!(!extend(&mut rows,||request.into_iter(),|_|false,|_|change).unwrap());
+            assert_eq!(rows.iter().any(|r|r.tile==south&&r.required&&r.gpu_requested),protected&&change);
+        }
     }
 
     #[test]
