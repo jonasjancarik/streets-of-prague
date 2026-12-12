@@ -22,6 +22,24 @@ fn overhead_eye_uses_real_prepared_vertical_clearance_and_refuses_unknown() {
     assert!(native_follow::overhead_eye_blocked(c, Some(119.)));
 }
 
+#[test]
+fn metro_watch_uses_actual_overhead_eye_while_street_view_remains_selected() {
+    let mut c = Camera {
+        eye: [-4022.7863486390734,113.08800427077605,-3473.335095242316],
+        target: [-4022.7863486390734,11.168004270776049,-3473.3360952423163],
+        up:[0.,0.,-1.],fov:55.,near:0.2,
+    };
+    for view in [View::Eye,View::Third] {
+        assert!(native_follow::overhead_clearance(view,true,c));
+        assert!(!native_follow::overhead_clearance(view,false,c));
+    }
+    assert!(native_follow::overhead_eye_blocked(c,None));
+    assert!(native_follow::overhead_eye_blocked(c,Some(114.)));
+    assert!(!native_follow::overhead_eye_blocked(c,Some(22.)));
+    c.eye[0]+=0.5;
+    assert!(!native_follow::overhead_clearance(View::Eye,true,c));
+}
+
 struct Scene {
     wall: f64,
     edge: f64,

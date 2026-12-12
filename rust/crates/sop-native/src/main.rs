@@ -10078,7 +10078,8 @@ impl App {
             if let Some(view)=self.boats.camera_ground(&world,self.scene_epoch,&self.game)&&(self.game.view!=View::Overhead||world.water_at(c.eye[0],-c.eye[2])==Some(true)){return view.blocked(c.eye);}
             if let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch)&&(self.game.view!=View::Overhead||world.water_at(c.eye[0],-c.eye[2])==Some(true)){return view.blocked(c.eye);}
             let footprint=support.solid(c.eye[0],-c.eye[2]);
-            if self.game.view!=View::Overhead||!footprint{return footprint}
+            let metro_watch = !self.photo.active() && self.metro_trip.trip.is_some();
+            if !native_follow::overhead_clearance(self.game.view,metro_watch,c)||!footprint{return footprint}
             let top=if let Some(stream)=&self.streaming{stream.precipitation_top(c.eye[0],-c.eye[2])}else{
                 let terrain=world.terrain_height(c.eye[0],-c.eye[2]);let roof=world.rooftop_at(c.eye[0],-c.eye[2]);let mut valid=terrain.is_finite()&&!roof.is_nan();let mut top=terrain.max(roof);
                 world.each_level(c.eye[0],-c.eye[2],&mut |level,h|{if level>0{valid &= h.is_finite();top=top.max(h);}});

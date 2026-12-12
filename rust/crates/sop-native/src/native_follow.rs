@@ -11,6 +11,17 @@ use sop_core::{
 const MAX_PROBES: usize = 256;
 const MAX_RADIUS: f64 = 20.;
 
+/// Metro keeps the player's street view preference while its own camera
+/// watches the train from above. Require the actual map camera transform
+/// so a retained street frame cannot inherit overhead clearance.
+pub fn overhead_clearance(view: View, metro_watch: bool, camera: Camera) -> bool {
+    view == View::Overhead || (metro_watch
+        && camera.up == [0., 0., -1.]
+        && camera.eye[0] == camera.target[0]
+        && camera.eye[1] > camera.target[1]
+        && camera.eye[2] == camera.target[2] + 0.001)
+}
+
 /// A horizontal actor footprint is not an overhead eye collision. The host
 /// supplies a complete prepared terrain/deck/roof top; absent proof stays solid.
 /// This does not change the ordinary Foot/TPV collision sampler or move a camera.
