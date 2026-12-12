@@ -650,7 +650,16 @@ fn cells_with_source(
                             seams.0 += count;
                             seams.1 += area;
                             charge_refinish(current, meter)?;
-                            finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs())?
+                            match finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs()) {
+                                Err(Error::Uncovered { .. }) => {
+                                    let (count, area) = source_seam::repair_collapsed(current, next, candidates, index, meter)?;
+                                    seams.0 += count;
+                                    seams.1 += area;
+                                    charge_refinish(current, meter)?;
+                                    finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs())?
+                                }
+                                other => other?,
+                            }
                         }
                         other => other?,
                     }

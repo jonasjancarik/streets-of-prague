@@ -2,6 +2,8 @@
 //! original receiver plane and every Source XY/alpha fragment remain present.
 use super::{Cell, GroundTriangle, Meter, Result, cross};
 mod cut_road;
+mod collapsed;
+pub(super) use collapsed::repair as repair_collapsed;
 pub(super) use cut_road::repair as repair_cut_road;
 
 /// A pair of authenticated actual Kerb faces must form the authored quad,

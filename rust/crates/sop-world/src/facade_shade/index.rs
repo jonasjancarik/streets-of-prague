@@ -755,6 +755,19 @@ impl<'a> GroundIndex<'a> {
     pub(crate) fn road_drape(&self, t: &GroundTriangle) -> Option<(usize, usize)> {
         self.source_partition(t).filter(|p|p.2==crate::physics_source::Kind::Road).map(|(owner,layer,_)|(owner,layer))
     }
+    /// Only immediate neighbours in the same authenticated road producer.
+    /// Adjacency in storage alone proves nothing about their shared edges.
+    pub(super) fn road_neighbour(&self, t: &GroundTriangle, next: bool) -> Result<Option<[[f64; 3]; 3]>> {
+        let Some((owner, layer)) = self.road_drape(t) else { return Ok(None) };
+        let tag = t.source_code & SOURCE_MASK;
+        if tag == BORE_SOURCE { return Ok(None); }
+        let n = tag & TRIANGLE_MASK;
+        let count = self.owners[owner].source_layers().ok_or(Error::Invalid)?[layer].triangles().len();
+        if n == 0 || (next && (n as usize >= count || n == TRIANGLE_MASK)) || (!next && n == 1) {
+            return Ok(None);
+        }
+        captured_points(self.owners, owner, if next { tag + 1 } else { tag - 1 }).map(Some)
+    }
     /// Typed unrounded level-zero producers from one actual render packet.
     /// This is eligibility only: independent exact edge/opposite-interior and
     /// endpoint-cast proofs must establish every repaired footprint fragment.
