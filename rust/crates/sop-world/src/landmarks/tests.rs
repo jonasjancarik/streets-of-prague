@@ -524,6 +524,30 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
             )
         }
     };
+    // The reverse direction needs the actual old home ground while building
+    // the adjacent alias. Without it the donor loses unrelated openings.
+    {
+        let home = TileId(54, 65);
+        let east = TileId(55, 65);
+        let seed = build(home, &[], true)?;
+        let base = Coverage::from_prepared_ground(Ticket { tile: home, generation: 1 }, &seed)?;
+        let donor = build(east, std::slice::from_ref(&base), false)?;
+        assert!(donor.world.passages.prepared.is_some());
+        assert_eq!(donor.world.passages.required_ground_neighbors(), [home]);
+        let pin = Coverage::from_prepared_ground(Ticket { tile: east, generation: 2 }, &donor)?;
+        let missing = build(home, std::slice::from_ref(&pin), false)?;
+        assert!(missing.world.landmarks.errors.iter().any(|(name, error)|
+            name == "rudolfinum" && error.contains("multi-tile landmark changed unrelated Source cell")
+        ));
+        drop(missing);
+        let model = build(home, &[pin, base], false)?;
+        let marks = &model.world.landmarks;
+        assert!(marks.errors.is_empty(), "{:?}",marks.errors);
+        assert!(model.world.passages.prepared.is_some());
+        let alias = &marks.replacements[0].neighbors[0];
+        assert!(alias.prepared_owner(&donor.world));
+        assert_eq!(alias.changed_cells(), 1629);
+    }
     let home = TileId(56, 64);
     let pending = build(home, &[], true)?;
     let required = pending.world.passages.pending_ground_neighbors();

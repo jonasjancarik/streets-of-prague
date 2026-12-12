@@ -32,7 +32,15 @@ pub(super) fn ground_neighbors_ready(cache:&Cache<PreparedTile>,home:&PreparedTi
     if landmarks&&let Some(source)=home.source_context.as_ref(){
         let id=TileId(home.world.tiles[0].metadata.i,home.world.tiles[0].metadata.j);
         for entry in source.landmark_entries(id)?.filter(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(id)){
-            if !entry.tiles.iter().copied().filter(|&tile|tile!=id).all(current){return Ok(false);}
+            for &tile in entry.tiles.iter().filter(|&&tile| tile != id) {
+                if !current(tile) { return Ok(false); }
+                let donor = cache.resident(tile).and_then(|r| r.payload.as_ref())
+                    .context("landmark passage ground owner retired")?;
+                if donor.world.passages.required_ground_neighbors().contains(&id)
+                    && (donor.world.passages.prepared.is_none() || !current(id)) {
+                    return Ok(false);
+                }
+            }
         }
     }
     Ok(true)
@@ -42,7 +50,18 @@ pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,lan
     if landmarks && let Some(source)=home.source_context.as_ref(){
         let id=TileId(home.world.tiles[0].metadata.i,home.world.tiles[0].metadata.j);
         for entry in source.landmark_entries(id)?.filter(|e|sop_world::landmarks::coupled_neighbor(e).is_some()&&e.home==Some(id)){
-            for &neighbor in entry.tiles.iter().filter(|&&tile|tile!=id){if !needed.contains(&neighbor){needed.push(neighbor);}}
+            for &neighbor in entry.tiles.iter().filter(|&&tile| tile != id) {
+                if !needed.contains(&neighbor) { needed.push(neighbor); }
+                // The alias is rebuilt on the neighboring tile. A passage there
+                // can sample the current home in return. Pin the old ticket and
+                // charge it like every other donor until replacement commits.
+                let Some(donor) = cache.resident(neighbor).and_then(|r| r.payload.as_ref())
+                    else { return Ok(None); };
+                if donor.world.passages.required_ground_neighbors().contains(&id) {
+                    if donor.world.passages.prepared.is_none() { return Ok(None); }
+                    if !needed.contains(&id) { needed.push(id); }
+                }
+            }
         }
     }
     ensure!(needed.len()<=8,"actual Source neighbor bound");
