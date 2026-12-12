@@ -102,3 +102,5 @@ editions passed the same collision comparison on all seven affected tiles.
 The [R310 device check](evidence/rust-rapier-r2-smoke/1797065733935-21496/result.json)
 reproduced the R309 eye capture byte for byte with the previously excluded tiles
 present. Other authored passages still need preparation and qualification.
+
+R310 was withdrawn after the wider neighborhood check exposed a Jan Hus tile mismatch. The R323 local preview uses the R312 surveyed map. See [the square check](evidence/rust-rapier-r2-smoke/1797074773490-31896/result.json) and [launcher requirements](rust-native-playable.md).

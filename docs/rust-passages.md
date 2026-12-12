@@ -138,3 +138,27 @@ transaction, OSM-only building openings and map-wide preparation/ordinary covera
 The regular noncapture ground profile must not become a permanent feature cut.
 No Stage 4/7, global population, audible/device/performance or full-port gate closes
 from this bounded slice alone.
+
+## Surveyed landmark neighbors
+
+Run the producer against the final data directory after installing surveyed
+utility rows and landmark inputs. For example, use a separate output directory
+to compare a new bank against the staged square.
+
+```powershell
+node scripts/rust-prepare-passages.mjs --data .codex-attachments/r312-native/praha_now --tile 56_64 --tile 55_64 --out .codex-attachments/cache/square-review
+```
+
+Version 2 authenticates landmarks.json. The Source hide polygons filter IPR
+faces before opening cuts and clip the lining. Edits retain their original
+parent triangle indices. Existing version 1 inputs still require their own
+producer and tile hashes. Keep each donor's ground and model owners together
+through replacement. The 56_64 square needs west and south passage donors and
+the east Týn ground grid. The west tile in turn needs the square.
+
+The isolated R312 map manifest pins 54,938 files including 17 passage banks.
+Ten use version 2 (49_62, 51_62, 51_64, 54_64, 54_65, 55_64, 55_65, 56_64,
+64_51 and 64_52). The other seven retain version 1. The four original banks
+reproduced their geometry in version 2. The city has 2,644 passage paths
+across 684 tiles. The remaining 667 tiles still need banks, including
+OSM-only coverage. This map is a local qualification input.
