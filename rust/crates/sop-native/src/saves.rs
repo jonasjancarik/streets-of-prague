@@ -447,7 +447,22 @@ impl WriteJob {
             let base=ambulance_baseline.as_ref().unwrap_or(base);
             let fire_baseline=descriptor.filter(|d|d.type_key=="fire"&&same_car&&!baseline_on_foot).map(|d|four_wheel::fire_capture_baseline(base,d)).transpose()?;
             let base=fire_baseline.as_ref().unwrap_or(base);
-            let chosen_raw=if constructor_choice{Some(constructor::replacement(base,car.as_deref().context("chosen actual car absent")?)?)}else{None};
+            let chosen_raw = if constructor_choice {
+                let actual = car.as_deref().context("chosen actual car absent")?;
+                // This is the same leased car with a resolved descriptor.
+                // Keep its original blow objects until damage::patch applies
+                // the live fields by Source index, including merges at cap.
+                let merged = constructor::replacement(base, actual)?;
+                Some(if let Some(blows) = base.field_raw(&["car", "blows"])? {
+                    persistence::RawObject::parse(&merged)?.patched([
+                        persistence::SavePatch::from_raw(&["blows"], blows.get()),
+                    ])?
+                } else {
+                    merged
+                })
+            } else {
+                None
+            };
             let chosen_input=descriptor.zip(chosen_raw.as_deref()).map(|(descriptor,raw)|live::QualifiedCarInput{descriptor,raw});
             let new_vehicle = car_input.filter(|_| baseline_on_foot || !same_car).or(chosen_input);
             let data = if let Some(car) = new_vehicle {

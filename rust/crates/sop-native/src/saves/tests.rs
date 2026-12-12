@@ -171,13 +171,34 @@ fn damaged_hatch_manual_file_resume_keeps_real_dents_lamps_and_opaque_source_fie
             &persistence::encode(&data).unwrap(),
         )
         .unwrap();
-    let resume = restore::Resume::read(&root, "hand:1", &index()).unwrap();
+    let mut resume = restore::Resume::read(&root, "hand:1", &index()).unwrap();
     resume.qualify("#a03f3f").unwrap();
     let target = resume.target;
     let saved_clock = resume.plan.clock_t;
     let elapsed = game.elapsed;
-    let mut p = progress();
-    let restored = resume.apply(&mut game, &mut p, target, &Flat).unwrap();
+    let graph = sop_core::network::DriveGraph::default();
+    resume.resolve_constructor(&mut sop_core::random::SessionRandom::default(), graph.budget()).unwrap();
+    let ids = sop_core::city_identity::CityIds::new(graph.budget(), 16).unwrap();
+    let motion = sop_app::road_motion::NativeMotion::with_graph(
+        Default::default(),
+        &sop_core::network::GraphBudget::new(Default::default()),
+    ).unwrap();
+    let mut player = sop_app::road_player::NativePlayerVehicle::default();
+    player.prepare_original(&mut game, &Flat).unwrap();
+    let load::OwnedFourWheelPrepared { prepared, vehicle } =
+        load::prepare_owned_four_wheel(resume, game, progress(), target, &Flat).unwrap();
+    let mut game = prepared.game;
+    let p = prepared.progress;
+    assert!(!game.driving);
+    let city = sop_core::traffic::CityVehicle::from_restored_four_wheel(
+        graph.budget(), &ids, vehicle.car, vehicle.support, &vehicle.paint,
+    ).unwrap();
+    let id = city.id();
+    let transfer = motion.reserve_control_return(city).map_err(|e| e.error).unwrap();
+    player.adopt_restored_four_wheel(
+        &mut game, transfer, &motion, &Flat, sop_core::crowd::Look::SOURCE_SELF,
+    ).map_err(|e| e.error).unwrap();
+    assert_eq!(player.city_id(), Some(id));
     assert!(game.driving, "source cold resume quick-seats immediately");
     assert!(!game.boarding.active());
     assert_eq!(game.elapsed, elapsed);
@@ -187,11 +208,13 @@ fn damaged_hatch_manual_file_resume_keeps_real_dents_lamps_and_opaque_source_fie
     assert_eq!(game.car.damage_state().unwrap().blows().len(), 8);
     assert_eq!(game.car.damage_state().unwrap().blows()[0].depth, 0.);
     let mut session = Session::new(Some(root.clone()));
-    session.install_restored(restored, Some(7)).unwrap();
+    session.install_restored_choice(prepared.data, Some(7), prepared.constructor_choice).unwrap();
     let write = session
         .begin(
             index(),
-            Session::snapshot(2., &game, &p, "#a03f3f", 7).unwrap(),
+            Session::snapshot_owned_four_wheel(2., &game, &p, four_wheel::Descriptor {
+                key: 7, class: FourWheelClass::Hatch, paint: &vehicle.paint,
+            }).unwrap(),
             Some("hand:1".into()),
         )
         .unwrap()
@@ -216,10 +239,10 @@ fn damaged_hatch_manual_file_resume_keeps_real_dents_lamps_and_opaque_source_fie
         saved.field_value(&["car", "broken"]).unwrap(),
         Some(json!(7))
     );
-    assert_eq!(
-        saved.field_value(&["car", "ram"]).unwrap(),
-        Some(json!(false))
-    );
+    // Source Car.ram is undefined until the accessory is installed. The
+    // ordinary owned Hatch must omit it when serialized by JSON.stringify.
+    assert!(!game.car.damage_state().unwrap().ram());
+    assert!(saved.field_raw(&["car", "ram"]).unwrap().is_none());
     assert!(restore::Resume::read(&root, "hand:1", &index()).is_ok());
 }
 #[test]

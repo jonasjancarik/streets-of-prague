@@ -109,16 +109,6 @@ fn v1_migrates_with_opaque_fields_and_static_or_invalid_refusals_do_not_write() 
             Error::OtherArea,
         ),
         (
-            "weather",
-            persistence::encode(
-                &on_foot()
-                    .patched([SavePatch::set(&["weather", "fixed"], json!(false))])
-                    .unwrap(),
-            )
-            .unwrap(),
-            Error::Unsupported,
-        ),
-        (
             "far",
             persistence::encode(
                 &on_foot()
@@ -155,4 +145,17 @@ fn v1_migrates_with_opaque_fields_and_static_or_invalid_refusals_do_not_write() 
     let mut quota = FileStorage::open_with_limit(&profile, 1).unwrap();
     assert_eq!(pending.insert(&mut quota, 2), Err(Error::Limit));
     assert_eq!(store.length().unwrap(), 1);
+    let changing = on_foot()
+        .patched([SavePatch::set(&["weather", "fixed"], json!(false))])
+        .unwrap();
+    let raw = persistence::encode(&changing).unwrap();
+    let weather = input(&root, "weather.json", &raw);
+    let slot = Import::read(&weather, &index(), "#a03f3f", Lang::En)
+        .unwrap()
+        .commit(&profile, 2)
+        .unwrap();
+    assert_eq!(slot, "hand:2");
+    assert_eq!(store.get_item("save:hand:2").unwrap().unwrap(), raw);
+    assert_eq!(fs::read_to_string(weather).unwrap(), raw);
+    assert!(store.get_item("save:auto").unwrap().is_none());
 }
