@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import {NAGA,NAGA_LICENSES,NAGA_EVIDENCE} from './rust-vendored-naga.mjs';
 import { closure, LIMITS, lockChecksums, planNotices, writeNotices,renderNoticeIndex } from './rust-windows-notices.mjs';
-import {supplementProof,archiveVcs,extractEglHeader,ashSourceHeaders,SUPPLEMENT_DIAGNOSTIC,SUPPLEMENT_GAP} from './rust-upstream-notices.mjs';
+import {supplementProof,archiveVcs,extractEglHeader,extractRegistryHeader,ashSourceHeaders,SUPPLEMENT_DIAGNOSTIC,SUPPLEMENT_GAP} from './rust-upstream-notices.mjs';
 import {gzipSync} from 'node:zlib';
 import { parseFeatureSelection } from './cargo-feature-selection.mjs';
 import { dependencyNoticesIdentity } from './rust-package-windows.mjs';
@@ -266,6 +266,30 @@ test('published archive proof checks compressed checksum and exact regular VCS m
 
 // Optional actual published source/cache proof: no XML corpus is copied into
 // fixtures or output. The release collector requires this exact public input.
+test('reviewed vendor texts bind to the installed parent archives', {skip:!process.env.SOP_KHRONOS_SOURCE}, t=>{
+  const rust=resolve(import.meta.dirname,'../rust');
+  for(const id of ['khronos-api','meshopt-rs','rspirv']){
+    const dir=join(rust,'third_party',id);
+    const [pkg]=JSON.parse(readFileSync(join(dir,'PROVENANCE.json'))).packages;
+    const f=fixture(t),{name,version,lockedArchiveSha256}=pkg;
+    Object.assign(f.shared,{name,version,manifest_path:resolve(process.env.SOP_KHRONOS_SOURCE,'../../../../',name+'-'+version,'Cargo.toml')});
+    f.lock=Buffer.concat([f.lock,Buffer.from(`\n[[package]]\nname = "${name}"\nversion = "${version}"\nsource = "${registry}"\nchecksum = "${lockedArchiveSha256}"\n`)]);
+    const plan=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,null,rust);
+    const identity=()=>dependencyNoticesIdentity(packagedFiles(plan,f.lock));
+    const record='VENDORED-PROVENANCE.json',vendor=JSON.parse(readFileSync(join(dir,record)));
+    const rows=plan.manifest.upstream_supplements.find(s=>s.id===id).files;
+    for(const file of [record,...vendor.files.map(f=>f.localFile)]){
+      const path='upstream/'+id+'/'+file,entry=plan.files.find(f=>f.path===path),row=rows.find(f=>f.path===path);
+      assert.deepEqual(entry.data,readFileSync(join(dir,file)));
+      const hash=row.sha256;
+      entry.data[1]^=1;row.sha256=createHash('sha256').update(entry.data).digest('hex');
+      assert.throws(identity,/Pinned vendor (text|provenance) differs/);
+      entry.data[1]^=1;row.sha256=hash;
+    }
+    assert(identity().upstreamSupplements.length>0);
+  }
+});
+
 test('reviewed EGL header reaches real notice output and reimports with exact provenance', {skip:!process.env.SOP_KHRONOS_SOURCE}, t=>{
   const sourcePath=process.env.SOP_KHRONOS_SOURCE,source=readFileSync(sourcePath),header=extractEglHeader(source);
   assert.equal(header[0].data.length,1219);assert(header[0].data.toString().includes('Copyright (c) 2013-2017 The Khronos Group Inc.'));
@@ -279,7 +303,7 @@ test('reviewed EGL header reaches real notice output and reimports with exact pr
   const checksum='e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc';
   f.lock=Buffer.concat([f.lock,Buffer.from('\n[[package]]\nname = "khronos_api"\nversion = "3.1.0"\nsource = "'+registry+'"\nchecksum = "'+checksum+'"\n')]);
   const plan=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,null,resolve(import.meta.dirname,'../rust'));
-  const prefix='upstream/khronos-api/source-headers/',paths=plan.files.filter(p=>p.path.startsWith(prefix));assert.equal(paths.length,2);
+  const prefix='upstream/khronos-api/source-headers/',paths=plan.files.filter(p=>p.path.startsWith(prefix));assert.equal(paths.length,12);
   assert.deepEqual(paths.find(p=>p.path.endsWith('header.txt')).data,header[0].data);
   const output=join(f.root,'actual-egl-notices');writeNotices(plan,output);
   assert.deepEqual(readFileSync(join(output,prefix+'egl.xml.header.txt')),header[0].data);
@@ -294,13 +318,41 @@ test('reviewed EGL header reaches real notice output and reimports with exact pr
   assert.throws(identity,/EGL source-header provenance differs/);provenance.data=savedProof;proofRow.sha256=savedProofHash;
   const completeFiles=plan.files;
   plan.files=completeFiles.filter(f=>f!==row);assert.throws(identity,/absent|size\/hash differs/);plan.files=completeFiles;
+  const supplement=plan.manifest.upstream_supplements[0],allRows=supplement.files;
+  for(const name of ['gl','glx','wgl','egl_angle_ext','gl_angle_ext']){
+    const path=(name.endsWith('_ext')?'api_angle/scripts/':'api/xml/')+name+'.xml';
+    const bytes=readFileSync(resolve(sourcePath,'../../../'+path));
+    const pair=extractRegistryHeader(path,bytes);
+    bytes[bytes.length-1]^=1;
+    assert.throws(()=>extractRegistryHeader(path,bytes),/registry source differs/);
+    for(const {relative,data} of pair){
+      const file=completeFiles.find(f=>f.path==='upstream/khronos-api/'+relative);
+      assert.deepEqual(readFileSync(join(output,file.path)),data);
+      const rec=allRows.find(r=>r.path===file.path),hash=rec.sha256;
+      file.data[20]^=1;
+      rec.sha256=createHash('sha256').update(file.data).digest('hex');
+      assert.throws(identity,/Registry (source header|provenance) differs/);
+      file.data[20]^=1;rec.sha256=hash;
+      plan.files=completeFiles.filter(f=>f!==file);supplement.files=allRows.filter(f=>f!==rec);
+      assert.throws(identity,/supplement file count differs/);
+      plan.files=completeFiles;supplement.files=allRows;
+    }
+  }
   for(const target of ['x86_64-unknown-linux-gnu','aarch64-apple-darwin']){const host=planNotices(Buffer.from(JSON.stringify(f.metadata)),f.lock,f.workspace,null,resolve(import.meta.dirname,'../rust'),target);assert.equal(dependencyNoticesIdentity(packagedFiles(host,f.lock),target).target,target);}
 
   assert(plan.manifest.release_gaps.includes(SUPPLEMENT_GAP));
   // Frozen old outputs retain their explicit source-file gap and remain verifiable.
-  const legacy={...plan,manifest:structuredClone(plan.manifest)};legacy.files=plan.files.filter(f=>!f.path.startsWith(prefix));legacy.manifest.upstream_supplements[0].files=legacy.manifest.upstream_supplements[0].files.filter(f=>!f.path.startsWith(prefix));
-  legacy.manifest.totals.copied_files-=paths.length;legacy.manifest.totals.copied_bytes-=paths.reduce((n,f)=>n+f.bytes,0);legacy.index=renderNoticeIndex(legacy.manifest);
-  assert(dependencyNoticesIdentity(packagedFiles(legacy,f.lock)).upstreamSupplements.length>0);
+  for(const keepEgl of [true,false]){
+    const keep=f=>!['upstream/khronos-api/angle-LICENSE','upstream/khronos-api/VENDORED-PROVENANCE.json'].includes(f.path)
+      &&(!f.path.startsWith(prefix)||keepEgl&&f.path.startsWith(prefix+'egl.xml.'));
+    const removed=completeFiles.filter(f=>!keep(f));
+    const legacy={...plan,manifest:structuredClone(plan.manifest),files:plan.files.filter(keep)};
+    legacy.manifest.upstream_supplements[0].files=allRows.filter(keep);
+    legacy.manifest.totals.copied_files-=removed.length;
+    legacy.manifest.totals.copied_bytes-=removed.reduce((n,f)=>n+f.bytes,0);
+    legacy.index=renderNoticeIndex(legacy.manifest);
+    assert(dependencyNoticesIdentity(packagedFiles(legacy,f.lock)).upstreamSupplements.length>0);
+  }
 });
 
 test('pinned Ash/Vulkan short notices refuse changed text, provenance and linked directories',t=>{

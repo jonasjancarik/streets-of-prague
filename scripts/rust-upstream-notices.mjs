@@ -97,10 +97,47 @@ function verifyEglHeader(map,prefix){
   check(Buffer.isBuffer(header)&&header.length===EGL_HEADER.byteEnd-EGL_HEADER.byteStart&&sha(header)===EGL_HEADER.headerSha256,'Copied EGL header size/hash differs');
   check(Buffer.isBuffer(proof)&&proof.equals(eglProvenance()),'Copied EGL source-header provenance differs');
 }
-function eglFiles(pkg){
+// The five other native registry inputs named by khronos_api's include_bytes!.
+// Source digests cover the complete XML, including bytes after the notice.
+const REGISTRIES=[
+  ['api/xml/gl.xml',2745540,'7dae830ddacefd2af92aef2b438ff89f90fb5496f596dec8282b212eb4fc51e3',1050,'1ee6115b416820b8633d67bdc2c430426e59042c4a98cc4bc16f65a3414da3fa'],
+  ['api/xml/glx.xml',113895,'338cee03c97e78aa167dd667407ab973f4bc656c58cf9002aa54fa78b2f9ff32',1020,'07bbf34b34d181b6f905e700b1f337088ab132c258b363f941858bda22d3bfa8'],
+  ['api/xml/wgl.xml',104058,'41e0a2182217b099b1628757956cb103cea9660e830f4d2f9fa07bf3a3679feb',1135,'4fced5ca2c7ce33f25aae97cbf410417a5a9d22b3f47154e05e68cc910665fc9'],
+  ['api_angle/scripts/egl_angle_ext.xml',5004,'98c60fa9fe46f50dd4e101c2262b4293adeeae48a18c39ad63dc085e639b6096',334,'196d143f5e0c8bbe21963a489e9bc0fa936367469e3a75bb4334f20b4c0069b6'],
+  ['api_angle/scripts/gl_angle_ext.xml',66409,'dcf1ca2ce9536bd2ea6cab6e93ce0a37821793a9ed12f280f005a3459e2905e8',333,'861be38249f0b0c76fb6b482ef5a07f4eb378390fbc5b987a2cd380e3c0abe09'],
+].map(([sourcePath,sourceBytes,sourceSha256,byteEnd,headerSha256])=>{
+  const stem='source-headers/'+sourcePath.split('/').at(-1);
+  const proof={...EGL_HEADER,sourcePath,sourceBytes,sourceSha256,byteEnd,headerSha256,
+    sourceUrl:'https://docs.rs/crate/khronos_api/3.1.0/source/'+sourcePath};
+  return {proof,header:stem+'.header.txt',record:stem+'.PROVENANCE.json'};
+});
+const registryProof=spec=>Buffer.from(JSON.stringify(spec.proof,null,2)+'\n');
+function verifyRegistryHeader(spec,data){
+  check(Buffer.isBuffer(data)&&data.length===spec.proof.byteEnd&&sha(data)===spec.proof.headerSha256,
+    'Registry source header differs: '+spec.proof.sourcePath);
+}
+export function extractRegistryHeader(sourcePath,source){
+  const spec=REGISTRIES.find(s=>s.proof.sourcePath===sourcePath);
+  check(spec&&Buffer.isBuffer(source)&&source.length===spec.proof.sourceBytes&&sha(source)===spec.proof.sourceSha256,
+    'Published registry source differs: '+sourcePath);
+  const data=Buffer.from(source.subarray(0,spec.proof.byteEnd));
+  verifyRegistryHeader(spec,data);
+  return [{relative:spec.header,data},{relative:spec.record,data:registryProof(spec)}];
+}
+function registryFiles(pkg){
   const root=dirname(pkg.manifest_path);cachedArchive(pkg); // authentic ordinary registry layout
   for(const path of [join(root,'api_egl'),join(root,'api_egl','api')])check(!lstatSync(path).isSymbolicLink()&&lstatSync(path).isDirectory(),'Linked EGL source directory refused');
-  return extractEglHeader(readNoticeFile(join(root,EGL_HEADER.sourcePath),EGL_HEADER.sourceBytes));
+  const files=extractEglHeader(readNoticeFile(join(root,EGL_HEADER.sourcePath),EGL_HEADER.sourceBytes));
+  for(const {proof} of REGISTRIES){
+    let dir=root;
+    for(const segment of proof.sourcePath.split('/').slice(0,-1)){
+      dir=join(dir,segment);
+      const stat=lstatSync(dir);
+      check(!stat.isSymbolicLink()&&stat.isDirectory(),'Linked registry source directory refused');
+    }
+    files.push(...extractRegistryHeader(proof.sourcePath,readNoticeFile(join(root,proof.sourcePath),proof.sourceBytes)));
+  }
+  return files;
 }
 // Reviewed Vulkan-Headers fragments from Ash's exact published Git submodule.
 // These tiny pinned assets keep collection offline; no full registry is shipped.
@@ -133,6 +170,24 @@ export function ashSourceHeaders(dir){
 }
 function verifyAshHeaders(map,prefix){
   for(const f of ASH_VULKAN_FILES){const b=map.get(prefix+f.path);check(Buffer.isBuffer(b)&&b.length===f.bytes&&sha(b)===f.sha256,'Pinned Ash/Vulkan source-header text/provenance differs');}
+}
+const VENDOR_RECORD='VENDORED-PROVENANCE.json';
+const VENDOR_PINS=new Map([
+  ['khronos-api','82b5fb7a49e19cbb2c3b46702603ac2b025aae993498be5030260d7f01ed21b4'],
+  ['meshopt-rs','6d268d3b20ff38d11b77b2ba9c4f75a9e224b96211c6a4ea8d81ad8927298a0b'],
+  ['rspirv','01b45eaac56feaf4b60963f7023308312f142205411afe4ff65207cd92b9d68d'],
+]);
+function vendorFiles(id,parent,read){
+  if(!VENDOR_PINS.has(id))return [];
+  const data=read(VENDOR_RECORD);
+  check(Buffer.isBuffer(data)&&sha(data)===VENDOR_PINS.get(id),'Pinned vendor provenance differs');
+  const v=JSON.parse(data);
+  check(v.sourceParent.commit===parent.commit&&v.sourceParent.repository===parent.repository&&v.sourceParent.mode==='160000','Vendor parent differs');
+  return [{relative:VENDOR_RECORD,data},...v.files.map(f=>{
+    const relative=safePath(f.localFile),data=read(relative);
+    check(Buffer.isBuffer(data)&&data.length===f.bytes&&sha(data)===f.sha256,'Pinned vendor text differs: '+relative);
+    return {relative,data};
+  })];
 }
 function cachedArchive(pkg){
   const root=dirname(pkg.manifest_path);check(!lstatSync(root).isSymbolicLink(),'Linked registry crate root refused');
@@ -168,7 +223,8 @@ export function collectSupplements(packages,locked,workspaceRoot,supplementRoot=
     const proof=supplementProof(id,record,texts,vcs,locked);
     const files=[{relative:'PROVENANCE.json',data:record},...r.files.map(f=>({relative:f.path,data:texts.get(f.path)})),
       ...r.packages.map(p=>({relative:`archives/${p.name}-${p.version}.cargo-vcs.json`,data:vcs.get(identity(p))})),
-      ...(id==='khronos-api'?eglFiles(selected.get(EGL_HEADER.package)):[]),
+      ...(id==='khronos-api'?registryFiles(selected.get(EGL_HEADER.package)):[]),
+      ...vendorFiles(id,r,path=>readNoticeFile(join(dir,path))),
       ...(id==='ash-vulkan'?ashSourceHeaders(dir):[])];
     for(const p of r.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package supplement');byPackage.set(identity(p),id);}
     rows.push({id,proof,files});
@@ -186,7 +242,15 @@ export function importSupplements(rows,map,locked){
     // Frozen legacy packages remain verifiable under their explicit source-file
     // gap. Newly collected packages always carry the exact authenticated pair.
     const egl=s.id==='khronos-api'&&(Array.isArray(s.files)&&s.files.some(f=>f.path===prefix+EGL_PATH||f.path===prefix+EGL_PROOF)||map.has(prefix+EGL_PATH)||map.has(prefix+EGL_PROOF));
-    const paths=['PROVENANCE.json',...r.files.map(f=>f.path),...r.packages.map(p=>`archives/${p.name}-${p.version}.cargo-vcs.json`),...(egl?[EGL_PATH,EGL_PROOF]:[]),...(s.id==='ash-vulkan'?ASH_VULKAN_FILES.map(f=>f.path):[])];
+    const registryPaths=REGISTRIES.flatMap(spec=>[spec.header,spec.record]);
+    const extended=s.id==='khronos-api'&&registryPaths.some(path=>map.has(prefix+path)||Array.isArray(s.files)&&s.files.some(f=>f.path===prefix+path));
+    check(!extended||egl,'Registry notices require the EGL pair');
+    const hasVendor=map.has(prefix+VENDOR_RECORD)||Array.isArray(s.files)&&s.files.some(f=>f.path===prefix+VENDOR_RECORD);
+    if(s.id==='khronos-api')check(hasVendor===extended,'Registry and ANGLE notices must travel together');
+    const vendor=hasVendor?vendorFiles(s.id,r,path=>map.get(prefix+path)):[];
+    const paths=['PROVENANCE.json',...r.files.map(f=>f.path),...r.packages.map(p=>`archives/${p.name}-${p.version}.cargo-vcs.json`),
+      ...(egl?[EGL_PATH,EGL_PROOF]:[]),...(extended?registryPaths:[]),...vendor.map(f=>f.relative),
+      ...(s.id==='ash-vulkan'?ASH_VULKAN_FILES.map(f=>f.path):[])];
     check(Array.isArray(s.files)&&s.files.length===paths.length,'Upstream supplement file count differs');
     for(let i=0;i<paths.length;i++){
       const f=s.files[i],path=prefix+paths[i];
@@ -197,6 +261,10 @@ export function importSupplements(rows,map,locked){
     const vcs=new Map(r.packages.map(p=>[identity(p),map.get(prefix+`archives/${p.name}-${p.version}.cargo-vcs.json`)]));
     const proof=supplementProof(s.id,recordBytes,texts,vcs,locked);
     if(egl)verifyEglHeader(map,prefix);
+    if(extended)for(const spec of REGISTRIES){
+      verifyRegistryHeader(spec,map.get(prefix+spec.header));
+      check(map.get(prefix+spec.record).equals(registryProof(spec)),'Registry provenance differs: '+spec.proof.sourcePath);
+    }
     if(s.id==='ash-vulkan')verifyAshHeaders(map,prefix);
     check(s.repository===proof.repository&&s.commit===proof.commit,'Upstream supplement identity differs');
     for(const p of proof.packages){check(!byPackage.has(identity(p)),'Duplicate upstream package proof');byPackage.set(identity(p),s.id);}

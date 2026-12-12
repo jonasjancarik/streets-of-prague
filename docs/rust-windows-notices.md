@@ -312,10 +312,9 @@ VCS fields, package references, both gap lists, totals and INDEX. Old schema1–
 preview inputs retain their original format and validation.
 
 The existing runtime asset specifications remain usable for old previews.
-With schema4, the packager omits a duplicated `licenceFiles` input only after
-its actual bytes equal the already authenticated bundle copy. Original
-Khronos/meshoptimizer/SPIRV-Headers vendored-source supplements and all other
-project/audio/asset notices stay separate. No expression is treated as notice
+The current packager retains the runtime specification's `licenceFiles`
+under `licences/` alongside the authenticated bundle under `third-party/rust/`.
+Project, audio and asset notices stay separate. No expression is treated as notice
 text, no source URL replaces bytes, and no prior bundle is rewritten.
 
 Actual current R121 Windows/Rapier metadata and lock
@@ -369,7 +368,7 @@ disclaimer separately from the Apache root; no complete XML registry is copied.
 Package import verifies both pinned header bytes and provenance. Frozen older
 notice outputs remain verifiable with their existing explicit source-file gap;
 they are not relabelled as containing the supplement. Other generated-source
-notices (including unresolved Ash inputs), exact linkage and legal release review
+notices, exact linkage and release review
 remain open.
 
 The existing focused test can use an installed public source/cache without a
@@ -404,3 +403,28 @@ To exercise the existing actual archive/output/import case, set
 `SOP_ASH_MANIFEST` to the canonical installed public crate
 `ash-0.38.0+1.3.281/Cargo.toml` and run the existing notices test suite. No Rust
 code generation or game launch is needed.
+
+## Native registry and vendor notices, 12 December
+
+The collector verifies the complete GL, GLX, WGL and two ANGLE extension
+XML inputs named in `khronos_api@3.1.0/src/lib.rs`. Each source hash and
+byte range was checked against the Cargo.lock-pinned archive. It copies
+the opening comment through its closing line break with per-file provenance.
+The five headers total 3,872 bytes. Package import checks these bytes against
+independent pins even if someone changes the manifest alongside the file.
+Earlier EGL-only and pre-EGL layouts remain readable with their original gaps.
+
+The dependency bundle also carries the existing ANGLE, meshoptimizer and
+SPIRV-Headers vendor records and five original texts. Import checks the
+record hash, parent repository and commit, Gitlink mode and each text digest.
+With the same installed source path as the EGL check, run
+`node --test --test-name-pattern "reviewed EGL header|reviewed vendor" scripts/rust-windows-notices.test.mjs`.
+The vendor test also needs the locked meshopt and spirv registry sources.
+
+Windows offline metadata for sop-native with rapier-physics and the same
+lock as R121 produced 611 copied files totaling 2,841,041 bytes across the
+297 registry crates, vendored Naga and six workspace packages. Portable
+import verified 14 supplement groups. All 22 installed-text gaps remain
+visible and covered by supplements. The inventory does not establish exact
+release linkage, all generated-output obligations or corresponding-source
+delivery. Other hosts still require their own metadata and package checks.
