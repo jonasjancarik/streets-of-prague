@@ -561,6 +561,7 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         let alias = &marks.replacements[0].neighbors[0];
         assert!(alias.prepared_owner(&donor.world));
         assert_eq!(alias.changed_cells(), 1629);
+        assert!(model.wires.is_ok(), "{:?}", model.wires.as_ref().err());
     }
     let home = TileId(56, 64);
     let pending = build(home, &[], true)?;

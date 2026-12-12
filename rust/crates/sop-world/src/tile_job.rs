@@ -827,6 +827,26 @@ impl TileBytes {
             facade_error = Some("facade cache supplied for a tile without IPR".into());
         }
         if let Some(input)=self.landmarks.take(){landmarks=input.without_ipr();}
+        // Only the nested alias needed the prior home as a height provider.
+        // Validate that precise reciprocal pair before returning to the
+        // adjacent-only inputs of the new home. Keep the full donor loan.
+        let (coverage, reverse_pin_bytes) = match coverage.split_last() {
+            Some((prior, adjacent)) if prior.provenance().ticket.tile == self.id => {
+                let reverse = landmarks.replacements.iter().flat_map(|r| &r.neighbors).any(|grid| {
+                    adjacent.iter().any(|pin| {
+                        grid.ticket == pin.provenance().ticket
+                            && grid.prepared_owner(pin.world())
+                            && pin.world().passages.prepared.is_some()
+                            && pin.world().passages.required_ground_neighbors().contains(&self.id)
+                    })
+                });
+                ensure!(reverse && prior.provenance().source_digest == source_digest
+                    && Arc::ptr_eq(&prior.world().index, &index) && prior.world().source_ground,
+                    "unauthenticated reciprocal landmark home");
+                (adjacent, prior.temporary_bytes())
+            }
+            _ => (coverage, 0),
+        };
         let tile = Tile {
             metadata: tile,
             grid,
@@ -1212,7 +1232,7 @@ impl TileBytes {
             Arc::clone(&world),
             &decoded_metadata,
             sources.as_deref(),
-            cpu_budget_bytes,
+            checked_bytes([cpu_budget_bytes, reverse_pin_bytes])?,
             coverage,
             source_digest,
             &cancelled,
