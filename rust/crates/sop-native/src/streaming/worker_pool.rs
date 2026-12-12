@@ -22,6 +22,33 @@ pub(crate) fn required_worker_budget(
     match base {WorkerBudget::Generated=>WorkerBudget::generated_within(bytes).ok(),_=>None}
 }
 
+/// A joined generated worker may be too small to retain both its output and
+/// the next minimum worker. Pay the difference from current free bytes only.
+/// The caller still checks all staged cooks and the actual replacement.
+pub(crate) fn fund_generated_handoff<T>(
+    cache: &Cache<T>,
+    permit: &mut TemporaryCpu,
+    output: usize,
+    base: sop_world::tile_job::physics_budget::WorkerBudget,
+) -> anyhow::Result<()> {
+    use sop_world::tile_job::physics_budget::{GENERATED_MIN_BYTES, WorkerBudget};
+    if base != WorkerBudget::Generated {
+        return Ok(());
+    }
+    anyhow::ensure!(cache.owns_temporary_cpu(permit), "foreign joined worker");
+    let remaining = permit
+        .bytes()
+        .checked_sub(output)
+        .ok_or_else(|| anyhow::anyhow!("joined worker does not cover retained tile"))?;
+    let gap = GENERATED_MIN_BYTES.saturating_sub(remaining);
+    if gap != 0
+        && let Some(mut extra) = cache.reserve_temporary_cpu(gap)
+    {
+        extra.move_bytes_to(permit, gap)?;
+    }
+    Ok(())
+}
+
 /// A measured current-ticket retry owns its output AND its worker at once.
 /// Only an exclusive idle loan can shrink; active/lent owners never enter here.
 pub(crate) struct SourceRetry {
@@ -266,6 +293,69 @@ mod tests {
         ]).unwrap();
         assert!(!yield_parking_for_cpu_donor(&cache,false,false));assert!(!yield_parking_for_cpu_donor(&cache,false,true));assert!(!yield_parking_for_cpu_donor(&cache,true,false));assert!(yield_parking_for_cpu_donor(&cache,true,true));
         let mut pool=SourceWorkerPool::default();pool.set_phase(false,true,false);assert!(!pool.priority());assert!(!pool.constructor_only());assert_eq!(pool.idle_bytes(),0);
+    }
+    #[test]
+    fn fresh_home_replacement_charges_the_generated_floor_before_publication() {
+        use sop_world::tile_job::physics_budget::{GENERATED_MIN_BYTES, WorkerBudget};
+        let mut cache = Cache::new(Budget {
+            tiles: 2,
+            jobs: 1,
+            cpu_bytes: 2048 * MIB,
+            gpu_bytes: 1,
+        })
+        .unwrap();
+        let tile = TileId(51, 62);
+        cache
+            .reconcile([Demand {
+                tile,
+                priority: 0,
+                required: true,
+                cpu_required: true,
+                gpu_requested: true,
+            }])
+            .unwrap();
+        let old = cache.requests()[0];
+        // The size of OLD is deliberately unrelated to the top-up.
+        assert!(cache.finish(old, Ok(((), 1))));
+        assert!(cache.coarse_ready(old, 0));
+        let key = cache.begin_replacement(old, 0).unwrap();
+        let mut worker = cache.reserve_temporary_cpu(194_413_090).unwrap();
+        let output = 37_798_598;
+        let free = 157_339_677;
+        let held = cache
+            .reserve_temporary_cpu(cache.cpu_headroom() - free)
+            .unwrap();
+        let gap = GENERATED_MIN_BYTES - (worker.bytes() - output);
+        let base = WorkerBudget::Generated;
+        assert!(!cache.replacement_leaves_temporary_room(&key, output, &worker, base.bytes()));
+        let busy = cache.reserve_temporary_cpu(free - gap + 1).unwrap();
+        fund_generated_handoff(&cache, &mut worker, output, base).unwrap();
+        assert_eq!(worker.bytes(), 194_413_090);
+        assert_eq!(cache.cpu_headroom(), gap - 1);
+        drop(busy);
+        fund_generated_handoff(&cache, &mut worker, output, WorkerBudget::Maximum).unwrap();
+        assert_eq!(cache.cpu_headroom(), free);
+        for _ in 0..2 {
+            fund_generated_handoff(&cache, &mut worker, output, base).unwrap();
+            assert_eq!(cache.cpu_headroom(), free - gap);
+            assert_eq!(worker.bytes(), output + GENERATED_MIN_BYTES);
+        }
+        assert!(cache.replacement_leaves_temporary_room(&key, output, &worker, GENERATED_MIN_BYTES));
+        cache
+            .prepare_reserved_replacement(&key, output, 0, &mut worker)
+            .unwrap()
+            .publish(());
+        assert_eq!(worker.bytes(), GENERATED_MIN_BYTES);
+        assert_eq!(cache.cpu_headroom(), free - gap + 1);
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(true, false, false);
+        pool.give_back(worker);
+        pool.restore_with_budget(&cache, false, base);
+        let next = pool.take().unwrap();
+        assert_eq!(next.bytes(), GENERATED_MIN_BYTES);
+        assert!(cache.owns_temporary_cpu(&next));
+        drop((next, held));
+        assert_eq!(cache.counts().cpu_bytes, output);
     }
     #[test]
     fn captured_first_tick_reuses_exact_post_publication_worker_without_refunding_scene(){

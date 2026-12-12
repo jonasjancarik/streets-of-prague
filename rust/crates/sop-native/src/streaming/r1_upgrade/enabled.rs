@@ -565,8 +565,12 @@ impl Streaming {
             if !room_ready&&within_eligible {
                 // Cache publication removes the FULL candidate retained bytes
                 // from this permit, then destroys OLD before returning it.
-                // Reuse only that actual remainder, never the separately freed
-                // old resident or a hypothetical future refund/top-up.
+                // Fund a short generated loan from real headroom while OLD,
+                // the worker and all staged cooks are still fully charged.
+                let before=candidate._permit.bytes();
+                if matches!(pending.budget,sop_world::tile_job::physics_budget::WorkerBudget::GeneratedWithin{..}) {
+                    worker_pool::fund_generated_handoff(&self.cache,&mut candidate._permit,candidate.tile.cpu_budget_bytes,budget)?;
+                }
                 if let Some(remainder)=candidate._permit.bytes().checked_sub(candidate.tile.cpu_budget_bytes)
                     &&let Some(actual)=worker_pool::required_worker_budget(budget,remainder){
                     let needed={
@@ -577,6 +581,9 @@ impl Streaming {
                     if needed<=actual.bytes()&&self.cache.replacement_leaves_temporary_room(&pending.key.replacement,candidate.tile.cpu_budget_bytes,&candidate._permit,needed){
                         next_room=needed;handoff=Some(actual);room_ready=true;
                     }
+                }
+                if !room_ready && candidate._permit.bytes()>before {
+                    candidate._permit.shrink_to(before)?;
                 }
             }
             if !room_ready {
