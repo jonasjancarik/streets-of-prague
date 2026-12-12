@@ -5,7 +5,10 @@ use sop_world::{
 };
 
 /// Keep already paid, still wanted CPU worlds when the largest worker fits
-/// alongside every current charge. Do not start new optional tile loads here.
+/// alongside every current charge. While parking alone holds the worker lane,
+/// a second cook cannot start. A missing required payload still takes priority,
+/// as does a refused reservation for the in-flight job's measured remainder.
+/// Do not start new optional tile loads here.
 /// These rows stay optional in the final 49-slot union, and the normal queue
 /// fence still owns any render retirement.
 pub(super) fn retain<T>(
@@ -13,9 +16,15 @@ pub(super) fn retain<T>(
     demand: &mut Vec<Demand>,
     pinned: Option<TileId>,
     needs_room: bool,
+    parking_only: bool,
 ) {
+    let occupied = parking_only
+        && demand
+            .iter()
+            .filter(|d| d.required || d.cpu_required)
+            .all(|d| cache.resident(d.tile).is_some_and(|r| r.payload.is_some()));
     let spare = !needs_room
-        && cache.cpu_headroom() >= WORKER_BYTES
+        && (occupied || cache.cpu_headroom() >= WORKER_BYTES)
         && !cache.residents().any(|r| r.cpu_rejection.is_some());
     demand.retain_mut(|row| {
         if row.required || row.cpu_required || Some(row.tile) == pinned {
@@ -66,7 +75,7 @@ mod tests {
         assert!(cache.coarse_ready(ready, 10));
         let plan = |cache: &Cache<()>, pressure| {
             let mut rows = (0..6).map(row).collect();
-            retain(cache, &mut rows, Some(TileId(2, 0)), pressure);
+            retain(cache, &mut rows, Some(TileId(2, 0)), pressure, false);
             rows
         };
         let kept = plan(&cache, false);
@@ -78,6 +87,15 @@ mod tests {
         assert_eq!(plan(&cache, true).len(), 3);
         let loan = cache.reserve_temporary_cpu(1).unwrap();
         assert_eq!(plan(&cache, false).len(), 3);
+        let mut waiting = kept.clone();
+        retain(&cache, &mut waiting, None, false, true);
+        assert_eq!(waiting.len(), 2);
+        let mut paid = vec![row(3), row(4)];
+        paid[0].cpu_required = true;
+        retain(&cache, &mut paid, None, false, true);
+        assert_eq!(paid.len(), 2);
+        retain(&cache, &mut paid, None, true, true);
+        assert_eq!(paid.len(), 1);
         drop(loan);
         assert!(cache.reconcile(kept).unwrap().is_empty());
         assert_eq!(cache.resident(ready.tile).unwrap().ticket, ready);

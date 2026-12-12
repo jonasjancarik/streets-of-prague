@@ -185,6 +185,7 @@ pub struct Streaming {
     shade_revision:u64,
     wire_backpressure: Option<&'static str>,
     parking_wire_home:Option<Ticket>,
+    parking_recipe_blocked:bool,
     parking_source_homes:[Option<Ticket>;49],
     physics_jobs: BTreeMap<Ticket, crate::native_physics_io::Cancel>,
     upgrades: r1_upgrade::State,
@@ -268,17 +269,23 @@ impl Streaming {
         // retirement. The caller retries after its buffers really drop.
         if permit.is_none() {
             self.parking_credit_refused(ticket, bytes);
+        } else {
+            self.parking_recipe_blocked = false;
         }
         permit
     }
     pub(crate) fn parking_credit_refused(&mut self, ticket: Ticket, bytes: usize) {
         if self.parking_wire_priority() == Some(ticket) && self.parking_wire_receipt(ticket).is_some() {
+            if bytes > self.cache.cpu_headroom() && !self.parking_recipe_blocked {
+                self.parking_recipe_blocked = true;
+                self.last_demand = None;
+            }
             self.upgrades.yield_for_parking_recipe(bytes, self.cache.cpu_headroom());
         }
     }
     pub(crate) fn set_parking_wire_home(&mut self,home:Option<Ticket>)->Result<()>{
         anyhow::ensure!(home.is_none_or(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==t&&r.payload.is_some())),"parking wire actual accepted home");
-        if self.parking_wire_home!=home{self.parking_wire_home=home;self.last_demand=None;}Ok(())
+        if self.parking_wire_home!=home{self.parking_wire_home=home;self.parking_recipe_blocked=false;self.last_demand=None;}Ok(())
     }
     pub(crate) fn set_parking_source_homes(&mut self,tickets:&[Ticket])->Result<()>{
         if claim_parking_sources(&self.cache,&self.index,&mut self.parking_source_homes,tickets)?{self.last_demand=None;}Ok(())
@@ -288,6 +295,7 @@ impl Streaming {
     }
     pub(crate) fn clear_parking_source_claims(&mut self){
         let changed=self.parking_wire_home.take().is_some()||self.parking_source_homes.iter().any(Option::is_some);
+        self.parking_recipe_blocked=false;
         self.parking_source_homes.fill(None);if changed{self.last_demand=None;}
     }
     fn parking_wire_priority(&self)->Option<Ticket>{self.parking_wire_home.filter(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==*t&&r.payload.is_some()))}
@@ -749,7 +757,7 @@ impl Streaming {
             tram_bed:crate::native_static_tram_jobs::State::new(sop_world::static_tram::Kind::Trambed)?,
             shade_revision:u64::MAX,
             wire_backpressure: None,
-            parking_wire_home:None,parking_source_homes:[None;49],
+            parking_wire_home:None,parking_recipe_blocked:false,parking_source_homes:[None;49],
             physics_jobs: BTreeMap::new(),
             upgrades: Default::default(),
             source_epoch:0,
@@ -1091,11 +1099,20 @@ impl Streaming {
                     }
                 }
             }
-            let needs_room=self.actor_gpu_waiting()||self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait();
-            let mandatory_residency=needs_room||self.worker_pool.priority()||self.rider_support.is_some();
+            // A live parking home stays pinned through the complete recipe.
+            // Once its wires exist, the home alone is not a request for more
+            // memory. Evicting its neighbors here destroys their identities
+            // and sends the next parking pass back through the same tiles.
+            let parking = self.parking_wire_priority();
+            let parking_pressure = parking.is_some_and(|ticket|
+                self.parking_recipe_blocked || self.parking_wire_receipt(ticket).is_none());
+            let needs_room=self.actor_gpu_waiting()||parking_pressure||!density_ready||self.required_source_cpu_wait()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait();
+            let mandatory_residency=needs_room||parking.is_some()||self.worker_pool.priority()||self.rider_support.is_some();
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
-                support_residency::retain(&self.cache, &mut demand, pinned, needs_room);
+                let parking_only = parking.is_some() && !self.worker_pool.priority()
+                    && self.rider_support.is_none() && self.worker_pool.optional_jobs() != 0;
+                support_residency::retain(&self.cache, &mut demand, pinned, needs_room, parking_only);
                 if self.worker_pool.priority()||self.actor_gpu_waiting(){
                     // A CPU support pin may also occur in the ordinary optional
                     // camera ring. The same applies to a refused actual actor
