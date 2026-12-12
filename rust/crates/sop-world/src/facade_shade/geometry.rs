@@ -140,11 +140,14 @@ impl Prepared {
     /// Triangle order and all position/coordinate bit patterns are preserved.
     /// Existing contact-shade callers retain their original allocation policy.
     pub fn compact(
-        mut self,
+        self,
         limits: Limits,
         external_bytes: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Self> {
+        self.compact_controlled(limits,external_bytes,&cancelled)
+    }
+    pub(super) fn compact_controlled(mut self,limits:Limits,external_bytes:usize,cancelled:&dyn super::slices::Control)->Result<Self>{
         limits.validate()?;
         let n = self.vertices.len();
         let base = STACK_ALLOWANCE
@@ -1721,13 +1724,32 @@ fn project_streamed(
 pub fn prepare(
     source: &Source, owners: &[Ground], limits: Limits, cancelled: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
-    prepare_internal(source, owners, limits, cancelled, false).map(|p| p.0)
+    prepare_internal(source, owners, limits, &cancelled, false).map(|p| p.0)
 }
 /// Complete CPU coverage/seam proof with separate native visibility inputs. Renderer integration
 /// and actual picture qualification are required before a native caller uses it.
 pub fn prepare_raster(
     source: &Source, owners: &[Ground], limits: Limits, retained_limit: usize, cancelled: &dyn Fn() -> bool,
 ) -> Result<super::raster::RasterProjection> {
+    raster_with_control(source,owners,limits,retained_limit,&cancelled)
+}
+/// Native blocking worker. Each cooperative yield preserves its exact
+/// continuation and all real owner loans. Ordinary callers keep fixed limits.
+pub fn prepare_tram_sliced(
+    source:&Source,owners:&[Ground],retained_limit:usize,
+    cancelled:&dyn Fn()->bool,suspend:&dyn Fn(u64),
+)->Result<super::raster::RasterProjection>{
+    use super::slices::{Control,Slices};
+    let slices=Slices::new(cancelled,suspend);
+    let limits=Limits::default();
+    slices.charge(source.work,source.work,limits.work)?;
+    let result=raster_with_control(source,owners,limits,retained_limit,&slices)?;
+    if result.metrics().work!=slices.paid(){return Err(Error::Invalid);}
+    Ok(result)
+}
+fn raster_with_control(
+    source:&Source,owners:&[Ground],limits:Limits,retained_limit:usize,cancelled:&dyn super::slices::Control,
+)->Result<super::raster::RasterProjection>{
     if source.tram.is_none() || retained_limit > limits.bytes { return Err(Error::Invalid); }
     if owners.iter().any(|o| !o.has_source_producer()) { return Err(Error::Foreign); }
     let (patches, builder) = prepare_internal(source, owners, limits, cancelled, true)?;
@@ -1737,7 +1759,7 @@ fn prepare_internal(
     source: &Source,
     owners: &[Ground],
     limits: Limits,
-    cancelled: &dyn Fn() -> bool,
+    cancelled: &dyn super::slices::Control,
     raster_requested: bool,
 ) -> Result<(Prepared, Option<super::raster::Builder>)> {
     #[cfg(test)]
@@ -1860,7 +1882,7 @@ fn prepare_internal(
     })?;
     let preparation_peak = meter.bytes + index.preparation_bytes();
     meter.bytes += index.retained_bytes();
-    meter.tick(index.work())?;
+    meter.merge(index.work())?;
     let mut bounds = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
     let mut count = 0;
     let mut stats = Stats::default();

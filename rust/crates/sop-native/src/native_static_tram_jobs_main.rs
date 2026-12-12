@@ -90,6 +90,6 @@ impl Streaming {
         }
     }
     pub fn static_tram_projection_status(&self) -> serde_json::Value {
-        serde_json::json!({"rails":self.tram_rails.status(),"trambed":self.tram_bed.status(),"ground_support_ir_changed":false,"source_aux_separate_from_R1_packet":true,"cache_limit_unchanged":true,"coordinators_reserved_bytes":crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES})
+        serde_json::json!({"tile_budgets":self.tram_rails.tile_budgets(&self.tram_bed),"rails":self.tram_rails.status(),"trambed":self.tram_bed.status(),"ground_support_ir_changed":false,"source_aux_separate_from_R1_packet":true,"cache_limit_unchanged":true,"coordinators_reserved_bytes":crate::native_static_tram_jobs::COORDINATORS_CPU_BYTES})
     }
 }

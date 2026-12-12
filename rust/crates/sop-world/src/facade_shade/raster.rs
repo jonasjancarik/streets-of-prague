@@ -300,7 +300,7 @@ impl Builder {
         limits: Limits,
         external_bytes: usize,
         retained_limit: usize,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &dyn super::slices::Control,
     ) -> Result<RasterProjection> {
         let builder_bytes = size_of::<Self>()
             + self.sources.capacity() * size_of::<[[f32; 4]; 3]>()
@@ -308,7 +308,7 @@ impl Builder {
             + self.receivers.capacity() * size_of::<Receiver>()
             + self.references.capacity() * size_of::<u16>()
             + self.slots.capacity() * 4;
-        let patches = patches.compact(
+        let patches = patches.compact_controlled(
             limits,
             external_bytes
                 .checked_add(builder_bytes)

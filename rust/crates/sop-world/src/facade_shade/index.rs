@@ -248,12 +248,12 @@ impl<'a> GroundIndex<'a> {
         source_bounds: Option<[f32; 4]>,
         source_faces: Option<&[[[f32; 4]; 3]]>,
     ) -> Result<Self> {
-        Self::prepare_in_bounds_mode(owners,limits,cancelled,source_bounds,source_faces,false)
+        Self::prepare_in_bounds_mode(owners,limits,&cancelled,source_bounds,source_faces,false)
     }
     /// Only the native Source/receiver representation consumes final bore-cut
     /// proof. The conservative legacy API keeps its original index and invoice.
     pub(crate) fn prepare_in_bounds_mode(
-        owners:&'a [Ground],limits:Limits,cancelled:&dyn Fn()->bool,
+        owners:&'a [Ground],limits:Limits,cancelled:&dyn super::slices::Control,
         source_bounds:Option<[f32;4]>,source_faces:Option<&[[[f32;4];3]]>,bore:bool,
     )->Result<Self>{
         limits.validate()?;
@@ -921,7 +921,7 @@ impl<'a> GroundIndex<'a> {
             limits: self.limits,
             work: 0,
             bytes: 0,
-            cancelled,
+            cancelled:&cancelled,
         };
         self.query_meter(source, out, &mut meter)?;
         Ok(meter.work)
@@ -1009,7 +1009,7 @@ impl<'a> GroundIndex<'a> {
             limits: self.limits,
             work: 0,
             bytes: 0,
-            cancelled,
+            cancelled:&cancelled,
         };
         let more = self.query_page_meter(source, after, out, &mut meter)?;
         Ok((meter.work, more))

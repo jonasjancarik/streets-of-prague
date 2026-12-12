@@ -11,11 +11,13 @@ use sop_world::{
 };
 use std::sync::{
     Arc, Weak,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::borrow::Cow;
 const MAX_HOMES: usize = 49;
-pub const MAX_OUTPUT_CPU_BYTES: usize = 1024 * 1024;
+#[path="tram_budget.rs"]
+mod budget;
+pub const MAX_OUTPUT_CPU_BYTES: usize = budget::HARD;
 /// Fixed two-coordinator allowance covers bounded row/signature/error capacities
 /// and retained renderer overlay descriptors, charged once in the actual Cache.
 pub const COORDINATORS_CPU_BYTES: usize = 512 * 1024;
@@ -159,6 +161,7 @@ impl Key {
     }
 }
 struct Pending {
+    progress: Arc<AtomicU64>,
     key: Key,
     signature: Signature,
     cancel: Arc<AtomicBool>,
@@ -181,6 +184,7 @@ struct Plan {
 }
 
 pub struct Work<R> {
+    progress: Arc<AtomicU64>,
     key: Key,
     signature: Signature,
     source: Source,
@@ -194,6 +198,7 @@ impl<R> Work<R> {
     }
     pub fn run(self) -> Finished<R> {
         let Self {
+            progress,
             key,
             signature,
             source,
@@ -202,7 +207,10 @@ impl<R> Work<R> {
             cancel,
         } = self;
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            facade_shade::prepare_raster(&source,&grounds,Limits::default(),MAX_OUTPUT_CPU_BYTES-2*std::mem::size_of::<usize>(),&||cancel.load(Ordering::Acquire))
+            facade_shade::prepare_tram_sliced(&source,&grounds,MAX_OUTPUT_CPU_BYTES-2*std::mem::size_of::<usize>(),&||cancel.load(Ordering::Acquire),&|work|{
+                progress.store(work,Ordering::Release);
+                std::thread::yield_now();
+            })
                 .map_err(|e|format!("tram actual coverage/visibility inputs: {e}"))
         }))
         .map_err(|_| "static tram projection worker panicked".to_owned())
@@ -550,7 +558,9 @@ impl State {
             kind: self.kind,
         };
         self.serial = serial;
+        let progress=Arc::new(AtomicU64::new(0));
         self.pending = Some(Pending {
+            progress:progress.clone(),
             key: key.clone(),
             signature: plan.signature.clone(),
             cancel: cancel.clone(),
@@ -560,6 +570,7 @@ impl State {
             row.error = None;
         }
         Ok(Work {
+            progress,
             key,
             signature: plan.signature,
             source,
@@ -600,21 +611,12 @@ impl State {
         match finished.result {
             Ok(geometry) => {
                 let bytes = geometry.retained_bytes() + 2 * std::mem::size_of::<usize>();
-                if bytes
-                    .checked_add(other_projection_bytes)
-                    .is_none_or(|b| b > MAX_OUTPUT_CPU_BYTES)
-                {
-                    row.error = Some(format!(
-                        "per-tile auxiliary CPU cap: {bytes}+{other_projection_bytes}>{MAX_OUTPUT_CPU_BYTES}"
-                    ));
-                    return Ok(false);
-                }
                 // The actual worker loan covers the unpublished mesh through
                 // every owner/cap refusal. Transfer only this output's bytes
                 // into its resident owner before releasing the unused loan.
                 let permit = finished.permit.as_mut().ok_or(Error::Accounting)?;
-                if !cache.add_fine_cpu_from_permit(row.home.ticket, bytes, permit) {
-                    row.error = Some("shared CPU budget".into());
+                if let Err(reason)=budget::publish(cache,row.home.ticket,bytes,other_projection_bytes,permit) {
+                    row.error = Some(format!("{reason}: output={bytes} peer={other_projection_bytes} hard={MAX_OUTPUT_CPU_BYTES}"));
                     return Ok(false);
                 }
                 row.cpu_bytes = bytes;
@@ -717,9 +719,32 @@ impl State {
         }
         Ok(())
     }
+    // Derive excess from live ticket owners. The shared Cache already
+    // charges every byte. This view cannot outlive or double-charge a loan.
+    pub fn tile_budgets(&self,peer:&Self)->serde_json::Value {
+        let tiles=self.rows.iter().map(|r|r.home.ticket).chain(peer.rows.iter().map(|r|r.home.ticket)
+            .filter(|t|!self.rows.iter().any(|r|r.home.ticket==*t)));
+        let mut cpu=0;
+        let mut gpu=0;
+        let mut loans=Vec::new();
+        for ticket in tiles {
+            let owned=|s:&Self|s.rows.iter().find(|r|r.home.ticket==ticket)
+                .map_or((0,0),|r|(r.cpu_bytes,r.gpu.as_ref().map_or(0,Upload::bytes)));
+            let (a,b)=owned(self);
+            let (c,d)=owned(peer);
+            let ram=(a+c).saturating_sub(budget::TARGET);
+            let vram=(b+d).saturating_sub(budget::TARGET);
+            cpu+=ram;
+            gpu+=vram;
+            if ram!=0||vram!=0{
+                loans.push(serde_json::json!({"ticket":ticket,"cpu_bytes":a+c,"gpu_bytes":b+d,"borrowed_cpu":ram,"borrowed_gpu":vram}));
+            }
+        }
+        serde_json::json!({"target_per_domain":budget::TARGET,"cpu_hard":budget::HARD,"borrowed_cpu":cpu,"borrowed_gpu":gpu,"loans":loans})
+    }
     pub fn status(&self) -> serde_json::Value {
         let ready = self.rows.iter().filter_map(|r| r.ready.as_ref());
-        serde_json::json!({"projection_representation":"Source/actual receivers + exact seam meshes","gpu_visibility_pieces":ready.clone().map(|r|r.pieces().len()).sum::<usize>(),"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.metrics().source_triangles).sum::<usize>(),"plane_crossings":ready.clone().map(|r|r.metrics().plane_crossings).sum::<usize>(),"subfaces":ready.clone().map(|r|r.metrics().subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.stored_vertices()).sum::<usize>(),"indices":ready.clone().map(|r|r.draw_indices()).sum::<usize>(),"preparation_peak":ready.clone().map(|r|r.metrics().preparation_bytes).max().unwrap_or(0),"work":ready.clone().map(|r|r.metrics().work).sum::<u64>(),"source_seam_cells":ready.clone().map(|r|r.metrics().source_seam_cells).sum::<usize>(),"source_seam_area":ready.clone().map(|r|r.metrics().source_seam_area).sum::<f64>(),"quantized_area":ready.clone().map(|r|r.metrics().quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.metrics().collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.metrics().max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.metrics().max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
+        serde_json::json!({"projection_representation":"Source/actual receivers + exact seam meshes","gpu_visibility_pieces":ready.clone().map(|r|r.pieces().len()).sum::<usize>(),"per_tile_aux_cpu_target":budget::TARGET,"per_tile_aux_cpu_cap":MAX_OUTPUT_CPU_BYTES,"slice_work":facade_shade::SLICE_WORK,"max_slices":facade_shade::MAX_SLICES,"pending_progress":self.pending.as_ref().map(|p|p.progress.load(Ordering::Acquire)),"completed_yields":ready.clone().map(|r|r.metrics().work/facade_shade::SLICE_WORK).sum::<u64>(),"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"cpu_bytes":self.rows.iter().map(|r|r.cpu_bytes).sum::<usize>(),"source_faces":ready.clone().map(|r|r.metrics().source_triangles).sum::<usize>(),"plane_crossings":ready.clone().map(|r|r.metrics().plane_crossings).sum::<usize>(),"subfaces":ready.clone().map(|r|r.metrics().subfaces).sum::<usize>(),"vertices":ready.clone().map(|r|r.stored_vertices()).sum::<usize>(),"indices":ready.clone().map(|r|r.draw_indices()).sum::<usize>(),"preparation_peak":ready.clone().map(|r|r.metrics().preparation_bytes).max().unwrap_or(0),"work":ready.clone().map(|r|r.metrics().work).sum::<u64>(),"source_seam_cells":ready.clone().map(|r|r.metrics().source_seam_cells).sum::<usize>(),"source_seam_area":ready.clone().map(|r|r.metrics().source_seam_area).sum::<f64>(),"quantized_area":ready.clone().map(|r|r.metrics().quantized_area).sum::<f64>(),"collapsed_area":ready.clone().map(|r|r.metrics().collapsed_area).sum::<f64>(),"max_quantized_width":ready.clone().map(|r|r.metrics().max_quantized_width).fold(0.,f64::max),"max_quantized_ulp":ready.clone().map(|r|r.metrics().max_quantized_ulp).fold(0.,f64::max),"bookkeeping_bytes":std::mem::size_of::<Self>()+self.rows.capacity()*std::mem::size_of::<Row>()+self.rows.iter().map(|r|r.needed.capacity()*std::mem::size_of::<TileId>()+r.signature.as_ref().map_or(0,|s|s.grounds.capacity()*std::mem::size_of::<Seen>())).sum::<usize>(),"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.home.ticket,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"needed":r.needed,"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>(),"backpressure":self.backpressure,"errors":self.rows.iter().filter_map(|r|r.error.as_ref().or(r.gpu_error.as_ref()).map(|e|serde_json::json!({"ticket":r.home.ticket,"error":e}))).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

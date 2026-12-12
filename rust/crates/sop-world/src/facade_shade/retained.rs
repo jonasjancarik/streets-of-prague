@@ -99,7 +99,7 @@ impl Retained {
             limits,
             work: prepared.work,
             bytes: base,
-            cancelled,
+            cancelled: &cancelled,
         };
         meter.tick(0)?;
         if base > limits.bytes {

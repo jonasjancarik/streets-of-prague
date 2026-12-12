@@ -9,6 +9,9 @@ mod geometry;
 mod index;
 mod retained;
 mod raster;
+mod slices;
+pub use slices::{SLICE_WORK, MAX_SLICES};
+pub use geometry::prepare_tram_sliced;
 pub use geometry::{Prepared, Vertex, prepare, prepare_raster};
 pub use raster::{Piece as RasterPiece, RasterProjection, Receiver as RasterReceiver};
 pub use index::{Ground, GroundIndex, GroundTriangle};
@@ -88,18 +91,19 @@ pub(crate) struct Meter<'a> {
     pub limits: Limits,
     pub work: u64,
     pub bytes: usize,
-    pub cancelled: &'a dyn Fn() -> bool,
+    pub cancelled: &'a dyn slices::Control,
 }
 impl Meter<'_> {
     pub fn tick(&mut self, n: u64) -> Result<()> {
-        if (self.cancelled)() {
-            return Err(Error::Cancelled);
-        }
-        self.work = self.work.checked_add(n).ok_or(Error::Limit)?;
-        if self.work > self.limits.work {
-            return Err(Error::Limit);
-        }
-        Ok(())
+        self.debit(n,n)
+    }
+    // Merge work already charged to the same worker by the ground index.
+    pub fn merge(&mut self, n:u64)->Result<()> { self.debit(n,0) }
+    fn debit(&mut self,n:u64,fresh:u64)->Result<()> {
+        let next=self.work.checked_add(n).ok_or(Error::Limit)?;
+        let result=self.cancelled.charge(fresh,next,self.limits.work);
+        if result!=Err(Error::Cancelled){self.work=next;}
+        result
     }
     pub fn reserve<T>(&mut self, v: &mut Vec<T>, n: usize) -> Result<()> {
         let b = n.checked_mul(size_of::<T>()).ok_or(Error::Limit)?;
@@ -200,7 +204,7 @@ impl Source {
             limits,
             work: 0,
             bytes: size_of::<Self>(),
-            cancelled,
+            cancelled:&cancelled,
         };
         if meter.bytes > limits.bytes {
             return Err(Error::Limit);
@@ -276,7 +280,7 @@ impl Source {
             limits,
             work,
             bytes: std::mem::size_of::<Self>() + needed.capacity() * std::mem::size_of::<TileId>(),
-            cancelled,
+            cancelled:&cancelled,
         };
         let mut triangles = Vec::new();
         meter.reserve(&mut triangles, n)?;
