@@ -697,8 +697,28 @@ export async function main(argv,scenario=null){
   const ownedDriveStep=briefOwnedDrive?(input,count=1)=>fixed.step(input,count,{briefOwnedDrive:true}):step;
   function mark(label,s=last){assert(trace.length<64);trace.push({label,game:s.game,progress:s.progress,crowd:s.crowd?{source:s.crowd.state?.source,active:s.crowd.state?.active,held:s.crowd.state?.held,contact_mutations:s.crowd.contact_mutations}:null,medical:s.medical,refuse:s.refuse,player_air:s.player_air,traffic_take:s.traffic_take,physics_record:storeTracePhysics(out,trace.length,s.physics,(s.brief_product_step||s.brief_owned_drive||s.brief_wait)?s.validation_scope:null),bins:s.bins,graphics:s.graphics,courier_walk:s.courier_walk,review_walk:s.review_walk,police_approach:s.police_approach,police_pit:s.police_pit,metro_approach:s.metro_approach,parked_egress:s.parked_egress,parked_drive:s.parked_drive,parked_approach:s.parked_approach,parked_setup:s.parked_setup});}
   let latestReadyUntil=0;
-  async function ready(label){const until=latestReadyUntil=Date.now()+120000;while(Date.now()<until){active.commands.signal.throwIfAborted();assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
-    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&(fullProductProfile?productSourceReady(s):!newStart||s.physics.r2_ready)&&!s.save.busy&&(!(fullProductProfile||newStart)||s.streaming?.required_missing===0&&s.physics.io?.cpu_admission?.required_render_gpu?.ready===true&&s.physics.io.cpu_admission.required_render_gpu.current_packets_ready===true&&!s.physics.io.cpu_admission.required_render_gpu.scene_cpu_pending&&!s.physics.io.cpu_admission.required_render_gpu.unknown_packets)){if(fullProductProfile)validateProductPackets(s);checkPhysics(s);
+  async function ready(label){const pendingPassages=new Set();const until=latestReadyUntil=Date.now()+120000;while(Date.now()<until){active.commands.signal.throwIfAborted();assert(!active.exited,active.log);const raw=await call({op:'status'});if(initializingStatus(raw)){await sleep(30);continue;}const s=valid(raw);
+    if(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.graphics.retired_callback_pending&&!s.restoring&&s.ground_ready&&s.physics?.ready&&(fullProductProfile?productSourceReady(s):!newStart||s.physics.r2_ready)&&!s.save.busy&&(!(fullProductProfile||newStart)||s.streaming?.required_missing===0&&s.physics.io?.cpu_admission?.required_render_gpu?.ready===true&&s.physics.io.cpu_admission.required_render_gpu.current_packets_ready===true&&!s.physics.io.cpu_admission.required_render_gpu.scene_cpu_pending&&!s.physics.io.cpu_admission.required_render_gpu.unknown_packets)){
+      if(fullProductProfile){
+        // A ground page can be current before its neighbor-backed opening
+        // replacement. Require every observed dependency to finish within
+        // the original deadline, even if its old ticket has since retired.
+        const tiles=s.passages?.tiles??[];
+        for(const row of tiles){
+          const q=row.source;
+          if(q?.scope==='coarse_blocked'&&q.ready===false&&q.needed_ground_tiles?.length
+            &&q.error==='actual compatible neighboring ground coverage pending'){
+            pendingPassages.add(row.ticket.tile.join('_'));
+          }
+        }
+        if(pendingPassages.size&&!s.physics.io?.upgrade?.error){
+          const waiting=[...pendingPassages].some(id=>!tiles.some(row=>row.ticket.tile.join('_')===id
+            &&row.source_ground&&row.source?.ready&&!row.source.error&&row.source.needed_ground_tiles.length===0));
+          if(waiting){await sleep(100);continue;}
+        }
+        validateProductPackets(s);
+      }
+      checkPhysics(s);
       let expected=sceneHomes.get(s.physics.epoch);
       if(!expected){
         assert.equal(s.physics.scene.steps,0,'new Scene home must be checked before its first step');
@@ -713,6 +733,7 @@ export async function main(argv,scenario=null){
       }
       assert.deepEqual(s.physics.home,expected.home);assert.deepEqual(s.physics.home_rows,expected.rows);mark(label,s);return s;}await sleep(30);
   }throw Error('real source readiness timeout: '+label+' '+JSON.stringify({
+    observedPassageDependencies:[...pendingPassages],
     ready:last?.ready,restoring:last?.restoring,ground:last?.ground_ready,
     graphics:last?.graphics?.ready,save_busy:last?.save?.busy,
     physics:last?.physics?.ready,lamp_posts_wait:last?.physics?.lamp_posts_wait,

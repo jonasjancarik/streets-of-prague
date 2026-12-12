@@ -1,6 +1,8 @@
 //! Close only a final-cast crack between proven adjacent Source edges. The
 //! original receiver plane and every Source XY/alpha fragment remain present.
 use super::{Cell, GroundTriangle, Meter, Result, cross};
+mod cut_road;
+pub(super) use cut_road::repair as repair_cut_road;
 
 /// A pair of authenticated actual Kerb faces must form the authored quad,
 /// including both complete vertical endpoint columns and the real diagonal.

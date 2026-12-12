@@ -704,6 +704,9 @@ impl<'a> GroundIndex<'a> {
     }
     /// A separate proof namespace for the real final bore cast. Reset seam
     /// caches before using it: the ordinary pre-ground witness stays unchanged.
+    pub(super) fn bore_layers(&self, owner: usize) -> Option<&[crate::physics_source::Layer]> {
+        self.owners.get(owner)?.world.render_ground_layers()
+    }
     pub(crate) fn bore_source(&self,t:&GroundTriangle)->Result<Option<[[f64;3];3]>>{
         if self.bore_sources.is_empty(){return Ok(None);}
         let owner=(t.source_code>>28) as usize;

@@ -19,6 +19,9 @@ pub enum WorkerBudget {
     GeneratedWithin { bytes: usize },
     /// Same complete Source producer, only for non-capturing support donors.
     SourceGround,
+    /// Full non-capturing ground worker plus exact immutable donor models.
+    /// Resolved and revalidated before the first terrain phase.
+    SourceGroundDonors { bytes: usize },
     /// Complete ordinary SourceGround output, no IR, under actual live phases.
     SourceGroundWithin { bytes: usize },
     /// Same CPU support World, without the unused128MiB render publication.
@@ -48,6 +51,16 @@ fn r1_preflight_bytes(budget:WorkerBudget,plain_input:bool)->Result<usize>{
     }
 }
 impl WorkerBudget {
+    pub fn for_ground_donors(coverage: &[crate::native_wires::Coverage]) -> Result<Self> {
+        let models = donor_models(coverage)?;
+        let bytes = Self::SourceGround.bytes().checked_add(models)
+            .context("ground donor reservation overflow")?;
+        Ok(if models > 0 && bytes < WORKER_BYTES {
+            Self::SourceGroundDonors { bytes }
+        } else {
+            Self::Maximum
+        })
+    }
     pub fn generated_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::Generated.bytes()).contains(&bytes),"bounded Generated worker allowance");Ok(Self::GeneratedWithin{bytes})}
     pub fn source_ground_within(bytes:usize)->Result<Self>{ensure!((GENERATED_MIN_BYTES..=Self::SourceGround.bytes()).contains(&bytes),"bounded SourceGround worker allowance");Ok(Self::SourceGroundWithin{bytes})}
     pub(crate) const fn actual_phases(self)->bool{matches!(self,Self::GeneratedWithin{..}|Self::SourceGroundWithin{..})}
@@ -62,7 +75,7 @@ impl WorkerBudget {
         match self {
             Self::Maximum => WORKER_BYTES,
             Self::Generated => CAPTURE_BYTES + crate::pavement_laying::SCRATCH_BYTES,
-            Self::GeneratedWithin{bytes}|Self::SourceGroundWithin{bytes} => bytes,
+            Self::GeneratedWithin{bytes}|Self::SourceGroundWithin{bytes}|Self::SourceGroundDonors{bytes} => bytes,
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES + crate::pavement_laying::SCRATCH_BYTES,
             Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024 + crate::pavement_laying::SCRATCH_BYTES,
         }
@@ -72,7 +85,7 @@ impl WorkerBudget {
             Self::SourceGround => CAPTURE_BYTES - IR_GROWTH_BYTES,
             Self::SourceSupport => CAPTURE_BYTES - IR_GROWTH_BYTES - 128 * 1024 * 1024,
             Self::Maximum | Self::Generated => CAPTURE_BYTES,
-            Self::GeneratedWithin{..}|Self::SourceGroundWithin{..} => 0,
+            Self::GeneratedWithin{..}|Self::SourceGroundWithin{..}|Self::SourceGroundDonors{..} => 0,
         }
     }
 }
@@ -243,6 +256,12 @@ pub(super) fn levels(
         })
         .transpose()
 }
+fn donor_models(coverage: &[crate::native_wires::Coverage]) -> Result<usize> {
+    checked_bytes(coverage.iter().flat_map(|pin| {
+        pin.world().landmarks.replacements.iter().map(|r| r.model.retained_bytes())
+    }))
+}
+
 impl TileBytes {
     /// Dedicated native qualification path. Facade phases run only after
     /// genuine source capture, under the SAME384MiB worker permit.
@@ -265,16 +284,21 @@ impl TileBytes {
         capture: bool,
     ) -> Result<(WorkerBudget, usize)> {
         let full = checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
-        if self.worker_budget != WorkerBudget::Maximum
+        let ground_donors = matches!(self.worker_budget, WorkerBudget::SourceGroundDonors { .. });
+        if ground_donors {
+            ensure!(!capture && !self.support_world_only
+                && WorkerBudget::for_ground_donors(coverage)? == self.worker_budget,
+                "ground donor worker requires its original non-capture loan");
+        }
+        if (!ground_donors && self.worker_budget != WorkerBudget::Maximum)
             || !self.facades.as_ref().is_ok_and(Option::is_none)
             || self.facade_index.is_some()
             || (!capture && (!self.source_ground_requested || self.ground_spacing.is_some()))
         {
+            ensure!(!ground_donors, "plain Source ground required for donor loan");
             return Ok((self.worker_budget, full));
         }
-        let models = checked_bytes(coverage.iter().flat_map(|pin| {
-            pin.world().landmarks.replacements.iter().map(|r| r.model.retained_bytes())
-        }))?;
+        let models = donor_models(coverage)?;
         if models == 0 {
             return Ok((self.worker_budget, full));
         }

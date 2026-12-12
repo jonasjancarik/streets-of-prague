@@ -518,7 +518,8 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         if capture {
             input.build_r1_with_coverage(index.clone(), Some(sources.clone()), None, donors, || false)
         } else {
-            input.with_source_ground().build_with_sources_and_coverage_and_bins(
+            let budget = crate::tile_job::physics_budget::WorkerBudget::for_ground_donors(donors)?;
+            input.with_worker_budget(budget).with_source_ground().build_with_sources_and_coverage_and_bins(
                 index.clone(), Some(sources.clone()), donors, None, || false,
             )
         }
@@ -557,6 +558,20 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
     assert!(west.world.passages.prepared.is_some());
     assert_eq!(west.world.passages.required_ground_neighbors(), [home]);
     assert!(west.physics.as_ref().unwrap().as_ref().unwrap().stats().triangles > 0);
+
+    // The Mostecká donor has its own reverse passage. Keep its actual decoded
+    // model charged alongside the entire ordinary ground publication.
+    let south = TileId(54, 63);
+    let north = TileId(54, 64);
+    let seed = Coverage::from_prepared_ground(Ticket { tile: south, generation: 1 }, &build(south, &[], true)?)?;
+    let model = build(north, &[seed], false)?;
+    let pins = [Coverage::from_prepared_ground(Ticket { tile: north, generation: 2 }, &model)?];
+    let budget = crate::tile_job::physics_budget::WorkerBudget::for_ground_donors(&pins)?;
+    assert!(budget.bytes() > crate::tile_job::physics_budget::WorkerBudget::SourceGround.bytes());
+    assert!(budget.bytes() <= 382_304_202);
+    let replacement = build(south, &pins, false)?;
+    assert!(replacement.world.passages.prepared.is_some());
+    assert!(replacement.physics.as_ref().unwrap().is_none());
     Ok(())
 }
 

@@ -896,7 +896,14 @@ impl Streaming {
         let selected_tile=self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).context("selected actual Source owner absent")?;
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
         let (pins,neighbors)=ground_neighbors(&self.cache,selected_tile,renderer.native_landmarks_ready()&&self.landmark_assets.is_some())?.unwrap_or_default();
-        let mut budget=if pins.is_empty(){self.r1_worker_budget()}else{sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let mut budget = if pins.is_empty() {
+            self.r1_worker_budget()
+        } else if !capture && self.ground_spacing.is_none() && self.facades.is_none() {
+            WorkerBudget::for_ground_donors(&pins)?
+        } else {
+            WorkerBudget::Maximum
+        };
         let base_budget=budget;
         let within_eligible=capture&&scene&&pins.is_empty()&&self.required_within_eligible(physics,renderer,Some(old.tile))?;
         let mut permit=self.take_r1_worker();

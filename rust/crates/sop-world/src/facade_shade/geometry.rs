@@ -558,7 +558,7 @@ fn cells_with_source(
     resolve_crossings: bool,
     close_quantization: bool,
     source_proof: &SourceProof<'_>,
-    step_index: Option<&GroundIndex<'_>>,
+    step_index: Option<(&GroundIndex<'_>, &mut Option<[u32; 6]>)>,
     meter: &mut Meter<'_>,
 ) -> Result<Slivers> {
     current.clear();
@@ -599,7 +599,7 @@ fn cells_with_source(
     // Keep the accepted default path unchanged. Only a genuinely unsupported
     // final footprint asks for the additional authored curb certificate.
     let mut result = match (finished, step_index) {
-        (Err(Error::Uncovered { .. }), Some(index)) => {
+        (Err(Error::Uncovered { .. }), Some((index, last_cut))) => {
             let edges = edges.as_mut().ok_or(Error::Invalid)?;
             let union =
                 source_seam::repair_union(current, next, candidates, source_proof, edges, meter)?;
@@ -644,7 +644,16 @@ fn cells_with_source(
                     let union=source_seam::repair_union(current,next,candidates,&proof,edges,meter)?;
                     seams.0+=union.0;seams.1+=union.1;
                     charge_refinish(current,meter)?;
-                    finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs())?
+                    match finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs()) {
+                        Err(Error::Uncovered { .. }) => {
+                            let (count, area) = source_seam::repair_cut_road(current, candidates, index, last_cut, meter)?;
+                            seams.0 += count;
+                            seams.1 += area;
+                            charge_refinish(current, meter)?;
+                            finish_cells(current,input_ulp,close_quantization,crossings,first.area().abs())?
+                        }
+                        other => other?,
+                    }
                 }else{finished?}
             } else {
                 finished?
@@ -969,6 +978,8 @@ struct Slivers {
 }
 #[derive(Default)]
 struct Stats {
+    // Scoped to one immutable GroundIndex and its ordered receiver bank.
+    last_cut: Option<[u32; 6]>,
     output_peak: usize,
     raster: Option<super::raster::Builder>,
     source_face: u32,
@@ -1331,7 +1342,7 @@ fn project_piece(
     let raster_direct = raster_proof.is_some();
     let projected = if let Some(proof) = raster_proof { Ok(proof) } else { cells_with_source(
         t, candidates, current, next, input_ulp, resolve_crossings, combined_quantization,
-        &|t| index.source(t), Some(index), meter,
+        &|t| index.source(t), Some((index, &mut stats.last_cut)), meter,
     ) };
     if !source_neighbours && matches!(projected, Err(Error::Uncovered { .. })) {
         // Most faces need only final-render intersections. An unsupported
