@@ -355,6 +355,7 @@ fn ascii_glyph(c: char) -> [u8; 7] {
         '|' => [4; 7],
         '?' => [14, 17, 1, 2, 4, 0, 4],
         '!' => [4, 4, 4, 4, 4, 0, 4],
+        '\'' | '’' => [6, 6, 4, 0, 0, 0, 0],
         '+' => [0, 4, 4, 31, 4, 4, 0],
         '×' => [0, 17, 10, 4, 10, 17, 0],
         '·' => [0, 0, 0, 4, 0, 0, 0],
@@ -384,7 +385,7 @@ mod tests {
                 vec![
                     (0u8..=127)
                         .map(|c| {
-                            if b"%>*(),[]<|?!+".contains(&c) {
+                            if b"%>*(),[]<|?!+'".contains(&c) {
                                 ' '
                             } else {
                                 char::from(c)
@@ -420,7 +421,7 @@ mod tests {
 
     #[test]
     fn settings_punctuation_is_drawn_in_its_cell() {
-        for c in "(),[]<>|?!+×·…°".chars() {
+        for c in "(),[]<>|?!+×·…°'’".chars() {
             let g = glyph(c);
             assert_ne!(g.body, [0; 7], "{c} is blank");
             assert_eq!(g.above, [0; 2]);
@@ -432,6 +433,7 @@ mod tests {
             "mirrored"
         );
         assert_ne!(glyph(',').body, glyph('.').body);
+        assert_eq!(glyph('’').body, glyph('\'').body);
     }
     #[test]
     fn both_adjustment_buttons_draw_inside_their_hit_columns() {

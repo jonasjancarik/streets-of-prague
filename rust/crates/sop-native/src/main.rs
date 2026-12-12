@@ -952,6 +952,7 @@ struct App {
     civil_clock: civil_time::PragueClock,
     saves: saves::Session,
     exit_requested: bool,
+    exit_after_source: Option<u32>,
     exit_write_started: bool,
     exit_previous_pause: bool,
     pending_restore: Option<saves::restore::Resume>,
@@ -5161,6 +5162,7 @@ impl App {
             && !self.saves.busy()
             && self.saves.interval > 5.
             && !self.exit_requested
+            && self.exit_after_source.is_none()
         {
             self.saves.interval = 0.;
             if !self.save_settled() {
@@ -5189,7 +5191,34 @@ impl App {
         self.input = Controls::default();
         self.sync_audio_state();
     }
+    fn cancel_source_exit(&mut self) {
+        if let Some(epoch) = self.exit_after_source.take() {
+            tracing::info!(epoch, "cancelled pending Source exit");
+            self.saves.message = "EXIT CANCELLED".into();
+            self.clear_play_input();
+        }
+    }
     fn request_exit(&mut self, event_loop: &ActiveEventLoop) {
+        if self.exit_after_source.is_some() {
+            return;
+        }
+        // Pausing or retiring navigation here would strand the current credit.
+        // Keep its inputs and resource owners until the ordinary scheduler
+        // releases it. Scripted clocks cannot advance from redraw.
+        if !self.exit_requested && !self.options.scripted && self.options.rapier_r1
+            && self.retained_r2_frame() && !self.fixed_frame_held()
+            && self.started.is_some() && self.saves.enabled() && !self.start.holds()
+            && !self.options.foundation && !self.transfer.busy() && !self.transfer.is_open()
+            && self.saved_io.is_none() && !self.player_air.active()
+            && !self.photo.active() && !self.metro_trip.active() && !self.navigation_map.active()
+            && self.player_settled()
+        {
+            tracing::info!(epoch=self.scene_epoch, elapsed=self.game.elapsed,
+                aircraft=self.player_air.pending(), "exit waiting for retained Source frame");
+            self.exit_after_source = Some(self.scene_epoch);
+            self.saves.message = "FINISHING SAVE   ESC CANCEL".into();
+            return;
+        }
         self.cancel_auto_quality_for_exit();
         self.shared_bikes_cancel.store(true,std::sync::atomic::Ordering::Release);
         if self.transfer.busy() {
@@ -5233,7 +5262,10 @@ impl App {
         }
     }
     fn save_settled(&self) -> bool {
-        !self.cycle_take.active()&&self.city_continuation.is_none()&&self.tram_service.takeover.is_none()&&!self.police.active() && self.recovery.state.wasted_t <= 0.
+        self.city_continuation.is_none() && self.player_settled()
+    }
+    fn player_settled(&self) -> bool {
+        !self.cycle_take.active()&&self.tram_service.takeover.is_none()&&!self.police.active() && self.recovery.state.wasted_t <= 0.
             && !self.progress.health.dead()
             && self.recovery.pending.is_none()
     }
@@ -7751,6 +7783,7 @@ impl App {
         focused: bool,
         dt: f64,
     ) {
+        if self.exit_after_source.is_some() { return; }
         let start = self.start.screen.is_open();
         let photo = self.photo.active();
         let panel = start || photo || self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
@@ -9521,7 +9554,7 @@ impl App {
             self.request_exit(event_loop);
             return serde_json::json!({"ok":true});
         }
-        if self.exit_requested
+        if (self.exit_requested || self.exit_after_source.is_some())
             && !matches!(
                 command,
                 Command::Status
@@ -10084,6 +10117,7 @@ impl ApplicationHandler<Event> for App {
         self.initialize();
     }
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.cancel_source_exit();
         self.retire_auto_quality_device();
         self.pad.focus_lost();
         self.suspended = true;
@@ -10827,6 +10861,22 @@ impl ApplicationHandler<Event> for App {
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         self.latch_scripted_product_error();
+        if self.exit_after_source.is_some() {
+            match &event {
+                WindowEvent::KeyboardInput { event, .. } => {
+                    if event.physical_key == PhysicalKey::Code(KeyCode::Escape)
+                        && event.state == ElementState::Pressed && !event.repeat {
+                        self.cancel_source_exit();
+                    }
+                    return;
+                }
+                WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. } | WindowEvent::Touch(_)
+                | WindowEvent::DroppedFile(_) => return,
+                WindowEvent::Occluded(true) => self.cancel_source_exit(),
+                _ => {}
+            }
+        }
         if self.pointer_window(&event,event_loop){return;}
         if self.map_search_window(&event){return;}
         if self.controls_help.is_open()&&matches!(event,WindowEvent::MouseInput{..}|WindowEvent::CursorMoved{..}|WindowEvent::MouseWheel{..}|WindowEvent::Touch(_)|WindowEvent::DroppedFile(_)) {return;}
@@ -11334,7 +11384,20 @@ impl ApplicationHandler<Event> for App {
                 let sim_at = Instant::now();
                 let sim_clock = self.profiler.clock();
                 if !self.options.scripted && self.options.rapier_r1 {
+                    if let Some(epoch) = self.exit_after_source
+                        && (epoch != self.scene_epoch || self.fixed_frame_held()) {
+                        self.cancel_source_exit();
+                    }
                     if let Err(e)=self.advance_r1_frame(dt){self.fail(event_loop,format!("R1 fixed step: {e:#}"));return;}
+                    if let Some(epoch) = self.exit_after_source && !self.retained_r2_frame() {
+                        if epoch != self.scene_epoch {
+                            self.cancel_source_exit();
+                        } else {
+                            tracing::info!(epoch, elapsed=self.game.elapsed, "exit released retained Source frame");
+                            self.exit_after_source = None;
+                            self.request_exit(event_loop);
+                        }
+                    }
                 } else if !self.options.scripted
                     && !self.suspended
                     && !self.occluded
@@ -12217,6 +12280,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         civil_clock,
         saves,
         exit_requested: false,
+        exit_after_source: None,
         exit_write_started: false,
         exit_previous_pause: false,
         pending_restore: None,
