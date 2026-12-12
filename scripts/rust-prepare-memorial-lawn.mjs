@@ -5,6 +5,7 @@ import {resolve,dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import assert from 'node:assert/strict';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const args=process.argv.slice(2),option=(key,fallback)=>args.find(s=>s.startsWith(key+'='))?.slice(key.length+1)??fallback;
 const require=createRequire(resolve(process.env.SOP_NODE_TOOLS??root,'package.json'));
@@ -46,6 +47,26 @@ for(const record of records){
   }else unique.push(record);
 }
 const output=Buffer.from(JSON.stringify({version:1,sources,records:unique})+'\n');
+const survey=option('--survey');
+if(survey){
+  assert(args.includes('--check'),'use --survey only with --check');
+  const map=resolve(survey),base=resolve(data,'praha_now'),tile='tiles/56_64.json';
+  const pins=readFileSync(resolve(root,'rust/crates/sop-world/src/tile_sources/memorial.rs'),'utf8');
+  for(const name of ['index.json','landmarks.json']){
+    assert(readFileSync(resolve(map,name)).equals(readFileSync(resolve(base,name))),name);
+  }
+  const before=readFileSync(resolve(base,tile)),after=readFileSync(resolve(map,tile));
+  assert(pins.includes('const PRAHA_ORIGINAL: &str = "'+sha(before)+'";'));
+  assert(pins.includes('const PRAHA_SURVEY: &str = "'+sha(after)+'";'));
+  const original=JSON.parse(before),current=JSON.parse(after);
+  assert(current.utility.length>0 && !Object.hasOwn(original,'utility'));
+  assert.deepEqual(current,{...original,utility:current.utility});
+  const hus=JSON.parse(readFileSync(resolve(map,'landmarks.json'))).filter(m=>m.name==='hus'&&m.tiles.includes('56_64'));
+  assert.equal(hus.length,1);
+  const effective=memorial(current,hus[0]);
+  assert.notEqual(effective,current);
+  assert.deepEqual(effective,{...memorial(original,hus[0]),utility:current.utility});
+}
 if(output.length>2*1024*1024)throw Error('Memorial production bank exceeds bounded input');
 const target=resolve(option('--out',resolve(root,'rust/assets/memorial-lawn-v1.json')));
 if(args.includes('--check')){if(!readFileSync(target).equals(output))throw Error('Source/input memorial bank is stale');}

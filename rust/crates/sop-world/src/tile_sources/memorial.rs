@@ -6,6 +6,10 @@ use serde::Deserialize;
 use std::{collections::BTreeMap,mem::size_of};
 
 const BANK: &[u8] = include_bytes!("../../../../assets/memorial-lawn-v1.json");
+// rust-prepare-memorial-lawn.mjs --check --survey=... verifies that both
+// exact inputs produce the same ordered polygons, including every hole.
+const PRAHA_ORIGINAL: &str = "8092a97a5b87d8303014a4b56ff764db844dd10e4fd51e1c54bfe4548b05947e";
+const PRAHA_SURVEY: &str = "da87667e514b6757bb09d9a7a26cae92c8face2bd4010013f59cc34192c40f02";
 const DECODE_BYTES: usize = BANK.len() * 16;
 const AREA_KEYS: [&str; 4] = ["park", "no_trees", "ipr_lawn", "ipr_bed"];
 pub(super) fn source_bytes(required:bool)->usize{if required{BANK.len()}else{0}}
@@ -71,8 +75,10 @@ pub(crate) fn apply(center:Option<[f64;2]>, manifest_digest:[u8;32], sound: &mut
     let key = format!("{}_{}", tile.i, tile.j);
     let raw_hash = hex(crate::asset_hash::sha256(raw));
     let manifest_hash = hex(manifest_digest);
+    let surveyed = key == "56_64" && !tile.utility.is_empty() && raw_hash == PRAHA_SURVEY;
     let mut matching = bank.records.into_iter().filter(|r| r.tile == key
-        && r.index.matches(index) && r.raw_sha256 == raw_hash
+        && r.index.matches(index)
+        && (r.raw_sha256 == raw_hash || (surveyed && r.raw_sha256 == PRAHA_ORIGINAL))
         && r.landmarks_sha256 == manifest_hash && r.r#box == tile.r#box);
     let record = matching.next().ok_or_else(|| anyhow::anyhow!(
         "required actual Source memorial bank absent or stale for {key}"))?;

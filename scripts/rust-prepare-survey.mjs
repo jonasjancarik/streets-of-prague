@@ -62,4 +62,5 @@ for(const name of pending){
   hashes[name]=sha(bytes);files++;
 }
 execFileSync(process.execPath,[join(root,'scripts/rust-source-charles-lamps.mjs'),'--check',out],{cwd:root});
+execFileSync(process.execPath,[join(root,'scripts/rust-prepare-memorial-lawn.mjs'),'--check','--survey='+out],{cwd:root});
 console.log(JSON.stringify({files,rows,tiles:seen.size,layer:sha(raw),nonPassageFiles:digest.digest('hex'),passages:hashes}));
