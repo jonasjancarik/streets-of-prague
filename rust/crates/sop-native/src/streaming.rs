@@ -32,6 +32,7 @@ mod local_mist;
 mod lamp_shadows;
 mod landmarks;
 mod worker_pool;
+mod support_residency;
 pub(crate) use r1_upgrade::Finished as UpgradeFinished;
 
 /// Source Photo terrain is optional support interest, never a gameplay gate.
@@ -1090,10 +1091,11 @@ impl Streaming {
                     }
                 }
             }
-            let mandatory_residency=self.actor_gpu_waiting()||self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.worker_pool.priority()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait()||self.rider_support.is_some();
+            let needs_room=self.actor_gpu_waiting()||self.parking_wire_priority().is_some()||!density_ready||self.required_source_cpu_wait()||self.benches.preparation_cpu_bytes().is_some()||self.poles_cpu_wait();
+            let mandatory_residency=needs_room||self.worker_pool.priority()||self.rider_support.is_some();
             if mandatory_residency {
                 let pinned=self.upgrades.render_pin().map(|t|t.tile);
-                demand.retain(|d| d.required || d.cpu_required || pinned==Some(d.tile));
+                support_residency::retain(&self.cache, &mut demand, pinned, needs_room);
                 if self.worker_pool.priority()||self.actor_gpu_waiting(){
                     // A CPU support pin may also occur in the ordinary optional
                     // camera ring. The same applies to a refused actual actor
