@@ -211,7 +211,7 @@ pub(super) fn upload(r: &crate::Renderer, geometry: &Geometry, plan: &Plan) -> R
                 for &receiver in &geometry.references()
                     [piece.first as usize..(piece.first + piece.count) as usize]
                 {
-                    put(receiver);
+                    put(u32::from(receiver));
                     put(id as u32);
                 }
             }

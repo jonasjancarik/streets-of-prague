@@ -22,7 +22,10 @@ pub struct RasterProjection {
     pub(super) sources: Vec<[[f32; 4]; 3]>,
     pub(super) pieces: Vec<Piece>,
     pub(super) receivers: Vec<Receiver>,
-    pub(super) references: Vec<u32>,
+    // Dense receiver IDs only. Each receiver consumes three stored vertices,
+    // so the 131072-vertex limit permits at most 43690 such IDs. Source
+    // order, piece offsets and GPU words retain their full widths.
+    pub(super) references: Vec<u16>,
     pub patches: Prepared,
 }
 impl RasterProjection {
@@ -35,7 +38,7 @@ impl RasterProjection {
     pub fn receivers(&self) -> &[Receiver] {
         &self.receivers
     }
-    pub fn references(&self) -> &[u32] {
+    pub fn references(&self) -> &[u16] {
         &self.references
     }
     pub fn metrics(&self) -> ProjectionMetrics {
@@ -46,7 +49,7 @@ impl RasterProjection {
             + self.sources.capacity() * size_of::<[[f32; 4]; 3]>()
             + self.pieces.capacity() * size_of::<Piece>()
             + self.receivers.capacity() * size_of::<Receiver>()
-            + self.references.capacity() * size_of::<u32>()
+            + self.references.capacity() * size_of::<u16>()
             + self.patches.retained_bytes()
             - size_of::<Prepared>()
     }
@@ -89,7 +92,7 @@ pub(super) struct Builder {
     pub(super) sources: Vec<[[f32; 4]; 3]>,
     pieces: Vec<Piece>,
     receivers: Vec<Receiver>,
-    references: Vec<u32>,
+    references: Vec<u16>,
     slots: Vec<u32>,
 }
 fn room<T: Copy>(
@@ -283,7 +286,7 @@ impl Builder {
                 }
                 slot = (slot + 1) & (self.slots.len() - 1);
             };
-            self.references.push(id);
+            self.references.push(u16::try_from(id).map_err(|_| Error::Limit)?);
         }
         let needed = self.pieces.len() + 1;
         room(&mut self.pieces, needed, 32768, meter, peak)?;
@@ -303,7 +306,7 @@ impl Builder {
             + self.sources.capacity() * size_of::<[[f32; 4]; 3]>()
             + self.pieces.capacity() * size_of::<Piece>()
             + self.receivers.capacity() * size_of::<Receiver>()
-            + self.references.capacity() * 4
+            + self.references.capacity() * size_of::<u16>()
             + self.slots.capacity() * 4;
         let patches = patches.compact(
             limits,
@@ -323,7 +326,7 @@ impl Builder {
                 + self.sources.capacity() * size_of::<[[f32; 4]; 3]>()
                 + self.pieces.capacity() * size_of::<Piece>()
                 + self.receivers.capacity() * size_of::<Receiver>()
-                + self.references.capacity() * 4
+                + self.references.capacity() * size_of::<u16>()
                 + self.slots.capacity() * 4
                 + patches.retained_bytes(),
             cancelled,
@@ -458,6 +461,9 @@ mod tests {
         assert_eq!(result.sources, source.triangles);
         assert_eq!(result.stored_vertices(), 9);
         assert_eq!(result.draw_indices(), 9);
+        assert!(u16::try_from(Limits::default().output_vertices / 3).is_ok());
+        assert_eq!(size_of_val(result.references()), 6);
+        assert_eq!(result.references().iter().copied().map(u32::from).collect::<Vec<_>>(), [0,0,1]);
         assert_eq!(
             result
                 .pieces
