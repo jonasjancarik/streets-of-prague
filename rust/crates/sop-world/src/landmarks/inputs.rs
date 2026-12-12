@@ -311,6 +311,7 @@ impl Inputs {
             alias: false,
         })
     }
+    pub(crate) fn is_alias(&self) -> bool { self.alias }
     pub(crate) fn alias(model: Arc<Prepared>) -> Self {
         Self {
             files: vec![Named {

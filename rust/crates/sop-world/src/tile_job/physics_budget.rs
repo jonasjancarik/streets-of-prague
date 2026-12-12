@@ -320,7 +320,14 @@ impl TileBytes {
             ensure!(WorkerBudget::generated_passage(coverage, self.worker_budget.bytes())?
                 == Some(self.worker_budget), "refined passage donor model loan");
         }
-        if (!ground_donors && !refined_donors && self.worker_budget != WorkerBudget::Maximum)
+        // A reciprocal alias samples the old home, which may now pin a
+        // decoded model too. Keep those model bytes outside the terrain
+        // input category and subtract them from this nested loan exactly
+        // as for the outer worker. All original pins remain live.
+        let alias_donors = !capture && !self.support_world_only && self.ground_spacing.is_none()
+            && matches!(self.worker_budget, WorkerBudget::SourceGroundWithin { .. })
+            && self.landmarks.as_ref().is_some_and(crate::landmarks::Inputs::is_alias);
+        if (!ground_donors && !refined_donors && !alias_donors && self.worker_budget != WorkerBudget::Maximum)
             || !self.facades.as_ref().is_ok_and(Option::is_none)
             || self.facade_index.is_some()
             || (!capture && !self.source_ground_requested)

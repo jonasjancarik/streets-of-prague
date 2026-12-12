@@ -499,7 +499,8 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
     let assets = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
-    let build_profile = |id, donors: &[Coverage], capture: bool, refined: bool| -> anyhow::Result<_> {
+    let build_profile = |id, donors: &[Coverage], capture: bool, refined: bool,
+                         previous: &[Arc<crate::landmarks::Replacement>]| -> anyhow::Result<_> {
         let mut input = ready(TileBytes::fetch(&files, &index, id))?
             .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
             .with_standing_request(crate::standing_trees::Request::Requested)
@@ -513,7 +514,7 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
             ready(input.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))?;
         }
         if !donors.is_empty() || id == TileId(58, 64) {
-            ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], donors))?;
+            ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, previous, donors))?;
         }
         if refined {
             use crate::tile_job::physics_budget::WorkerBudget;
@@ -537,11 +538,11 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
             )
         }
     };
-    let build = |id, donors: &[Coverage], capture| build_profile(id, donors, capture, false);
+    let build = |id, donors: &[Coverage], capture| build_profile(id, donors, capture, false, &[]);
     {
         let home = TileId(51, 64);
         let north = TileId(51, 65);
-        let refined = |tile, donors: &[Coverage]| build_profile(tile, donors, false, true);
+        let refined = |tile, donors: &[Coverage]| build_profile(tile, donors, false, true, &[]);
         let pin = |tile, generation, page: &crate::tile_job::PreparedTile|
             Coverage::from_prepared_ground(Ticket { tile, generation }, page);
         let cold = refined(home, &[])?;
@@ -635,6 +636,16 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         assert!(alias.prepared_owner(&donor.world));
         assert_eq!(alias.changed_cells(), 1629);
         assert!(model.wires.is_ok(), "{:?}", model.wires.as_ref().err());
+        // A later Scene capture replaces the already-authored home. Its
+        // reverse passage pin now retains the decoded Rudolfinum model.
+        let owner = Coverage::from_prepared_ground(Ticket { tile: home, generation: 3 }, &model)?;
+        let [east_pin, _] = pins;
+        let captured = build_profile(home, &[east_pin, owner], true, false, &marks.replacements)?;
+        let rebuilt = &captured.world.landmarks;
+        assert!(rebuilt.errors.is_empty(), "{:?}", rebuilt.errors);
+        let grid = &rebuilt.replacements[0].neighbors[0];
+        assert!(grid.prepared_owner(&donor.world));
+        assert_eq!(grid.changed_cells(), 1629);
     }
     fn check_paving(page: &crate::tile_job::PreparedTile, family: crate::MaterialFamily, polygons: usize) {
         let paved = page.world.paved.as_ref().unwrap();

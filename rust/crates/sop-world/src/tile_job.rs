@@ -842,7 +842,9 @@ impl TileBytes {
                 });
                 ensure!(reverse && prior.provenance().source_digest == source_digest
                     && Arc::ptr_eq(&prior.world().index, &index) && prior.world().source_ground,
-                    "unauthenticated reciprocal landmark home");
+                    "unauthenticated reciprocal landmark home {:?} reverse={reverse} digest={} index={} source={} refusal={:?}",
+                    self.id,prior.provenance().source_digest==source_digest,
+                    Arc::ptr_eq(&prior.world().index,&index),prior.world().source_ground,landmarks.errors.first());
                 (adjacent, prior.temporary_bytes())
             }
             _ => (coverage, 0),
