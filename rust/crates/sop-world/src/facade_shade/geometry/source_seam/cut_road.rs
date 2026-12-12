@@ -67,7 +67,7 @@ fn prove(
 }
 
 pub(in crate::facade_shade::geometry) fn repair(
-    current: &mut [Cell],
+    current: &mut Vec<Cell>,
     candidates: &[GroundTriangle],
     index: &GroundIndex<'_>,
     last_cut: &mut Option<[u32; 6]>,
@@ -129,7 +129,189 @@ pub(in crate::facade_shade::geometry) fn repair(
             }
         }
     }
-    Ok((count, area))
+    let (n, covered) = terrain_repair(current, candidates, index, meter)?;
+    Ok((count + n, area + covered))
+}
+
+// A tunnel can cut a terrain T junction on two different spokes. Each
+// surviving edge has its own uncut anchor. Prove the complete parent
+// triangles before using the common XZ boundary to split the footprint.
+fn terrain_parent(parent: Face, cut: Face) -> bool {
+    let [a, b, c] = parent.map(cast);
+    side(a, b, c) * side(parent[0], parent[1], parent[2]) > 0.
+        && side(a, b, c) * side(cut[0], cast(cut[1]), cast(cut[2])) > 0.
+        && cut[0] == a
+        && station(a, b, cut[1]).is_some_and(|t| t > 0.)
+        && (station(a, c, cut[2]).is_some_and(|t| t > 0.)
+            || station(b, c, cut[2]).is_some_and(|t| t > 0.))
+}
+
+fn terrain_pair(
+    index: &GroundIndex<'_>,
+    owner: usize,
+    cuts: [Face; 2],
+    meter: &mut Meter<'_>,
+) -> Result<Option<Face>> {
+    let Some(layers) = index.bore_layers(owner) else {
+        return Ok(None);
+    };
+    let mut parents = [None; 2];
+    for (li, layer) in layers.iter().enumerate() {
+        meter.tick(3)?;
+        if layer.level() != 0 || layer.kind() != crate::physics_source::Kind::Terrain {
+            continue;
+        }
+        let o = layer.origin();
+        for ids in layer.triangles() {
+            meter.tick(24)?;
+            let point = |i: usize| {
+                let p = layer.positions()[ids[i] as usize];
+                [o[0] + p[0], o[2] + p[2], -(o[1] + p[1])]
+            };
+            for i in 0..3 {
+                let p = point(i);
+                for (slot, cut) in parents.iter_mut().zip(cuts) {
+                    if cast(p) != cut[0] {
+                        continue;
+                    }
+                    for j in [1, 2] {
+                        meter.tick(192)?;
+                        let tri = [p, point((i + j) % 3), point((i + 3 - j) % 3)];
+                        if terrain_parent(tri, cut) && slot.replace((li, tri)).is_some() {
+                            return Ok(None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let [Some((li, a)), Some((lj, b))] = parents else {
+        return Ok(None);
+    };
+    meter.tick(128)?;
+    Ok((li == lj && terrain_boundary(a, b)).then_some(a))
+}
+
+fn terrain_boundary(a: Face, b: Face) -> bool {
+    let [p, q, r] = a.map(super::flat);
+    let [u, v, w] = b.map(super::flat);
+    let (Some(t), Some(s)) = (super::line_station(p, q, u), super::line_station(p, q, v)) else {
+        return false;
+    };
+    side(p, q, r) * side(p, q, w) < 0. && t.min(s).max(0.) < t.max(s).min(1.)
+}
+
+#[test]
+fn cut_terrain_requires_unique_finite_opposite_support() {
+    let a = [[0., 1., 0.], [8., 3., 8.], [0., 2., 8.]];
+    let cut = [[0., 1., 0.], [4., 2., 4.], [4., 2.5, 8.]];
+    assert!(terrain_parent(a, cut));
+    let mut changed = cut;
+    changed[1][1] += 0.01;
+    assert!(!terrain_parent(a, changed));
+    let mut b = [[6., 5., 6.], [2., 4., 2.], [8., 1., 0.]];
+    assert!(terrain_boundary(a, b));
+    b[0][2] += 0.00001;
+    assert!(!terrain_boundary(a, b));
+    assert!(!terrain_boundary(a, a));
+    assert!(!terrain_boundary(
+        a,
+        [[8., 3., 8.], [9., 3., 9.], [8., 1., 0.]]
+    ));
+    let mut cell = Cell::empty(None);
+    for p in [[2., 1., 0.], [3., 1., 0.], [3., 2., 0.]] {
+        cell.push(p).unwrap();
+    }
+    assert!(outside_edge(&cell, a));
+    // Beyond both finite endpoints, still on the outside of the line.
+    cell.points[1] = [10., 9., 0.];
+    assert!(!outside_edge(&cell, a));
+}
+
+fn outside_edge(c: &Cell, [a, b, d]: Face) -> bool {
+    let k = if (a[0] - b[0]).abs() > (a[2] - b[2]).abs() {
+        0
+    } else {
+        2
+    };
+    let sign = side(a, b, d);
+    sign != 0.
+        && c.points[..c.len].iter().all(|p| {
+            let v = p[k / 2];
+            v >= a[k].min(b[k]) && v <= a[k].max(b[k]) && side(a, b, [p[0], 0., p[1]]) * sign <= 0.
+        })
+}
+
+fn terrain_repair(
+    cells: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<(usize, f64)> {
+    let mut result = (0, 0.);
+    'cell: for ci in 0..cells.len() {
+        meter.tick(1)?;
+        let c = cells[ci];
+        if c.winner.is_some() || c.len < 3 || c.area().abs() <= AREA_EPS {
+            continue;
+        }
+        let centre =
+            [0, 1].map(|i| c.points[..c.len].iter().map(|p| p[i]).sum::<f64>() / c.len as f64);
+        for (i, t) in candidates.iter().enumerate() {
+            meter.tick(1)?;
+            if !t.has_bore_source() {
+                continue;
+            }
+            for e in 0..3 {
+                meter.tick(32 + c.len as u64 * 8)?;
+                let edge = |f: Face, n: usize| [f[n], f[(n + 1) % 3], f[(n + 2) % 3]];
+                let a = edge(t.points, e);
+                if !super::edge(t, e).near(centre) || !outside_edge(&c, a) {
+                    continue;
+                }
+                for (j, u) in candidates.iter().enumerate().skip(i + 1) {
+                    meter.tick(2)?;
+                    if t.source_code != u.source_code {
+                        continue;
+                    }
+                    for f in 0..3 {
+                        meter.tick(32 + c.len as u64 * 8)?;
+                        let b = edge(u.points, f);
+                        if !super::edge(u, f).near(centre) || !outside_edge(&c, b) {
+                            continue;
+                        }
+                        meter.tick(160)?;
+                        let (Some(x), Some(y)) = (index.bore_source(t)?, index.bore_source(u)?)
+                        else {
+                            continue;
+                        };
+                        let orient = |face: Face, n, draw: Face| {
+                            let [a, b, d] = edge(face, n);
+                            if a == draw[0] {
+                                Some([a, b, d])
+                            } else if b == draw[1] {
+                                Some([b, a, d])
+                            } else {
+                                None
+                            }
+                        };
+                        let (Some(l), Some(r)) = (orient(x, e, a), orient(y, f, b)) else {
+                            continue;
+                        };
+                        if let Some(parent) =
+                            terrain_pair(index, (t.source_code >> 28) as usize, [l, r], meter)?
+                        {
+                            super::partition(cells, ci, i, j, parent, 0, meter)?;
+                            result.0 += 1;
+                            result.1 += c.area().abs();
+                            continue 'cell;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(result)
 }
 
 #[allow(clippy::too_many_arguments)]
