@@ -1032,6 +1032,11 @@ impl Renderer {
             .as_ref()
             .is_some_and(|r| r.check(self).is_ok())
     }
+    /// All current detailed civilian identities in packed draw order.
+    /// Status.ids is only a prefix for larger donor cohorts.
+    pub fn city_avatar_ids(&self) -> &[u64] {
+        self.city_avatars.as_ref().map_or(&[], |bank| bank.frame.ids.as_slice())
+    }
     pub fn city_avatar_status(&self) -> Status {
         self.city_avatars
             .as_ref()

@@ -7018,6 +7018,7 @@ impl App {
             "visual":self.crowd_visuals.as_ref().map(|v|v.status()),
             "avatar_donor_warm":self.avatar_donor_warm.as_ref().map(|v|v.status()),
             "render":self.gpu.as_ref().map(|g|g.renderer.city_avatar_status()),
+            "packed_ids":self.gpu.as_ref().map(|g|g.renderer.city_avatar_ids()),
             "gpu_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_buffer_bytes()),
             "gpu_texture_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_city_avatar_texture_bytes())})
     }
@@ -9147,7 +9148,7 @@ impl App {
             {let roles=civilian.instance().into_iter().chain(view.instances_with_inspector(detailed));
             let mut roles=roles.peekable();
             if let Some(first)=roles.peek().copied(){let mut cohort=[first;50];let mut count=0;for role in roles{anyhow::ensure!(count<cohort.len(),"actual shared avatar packet capacity");cohort[count]=role;count+=1;}anyhow::ensure!(count<=48,"Source tier shared M013 reservation bound");if let Some(donors)=&civilian.donors{let first=cohort[0];let donor=|packet:&sop_world::models::avatar::AvatarDrawPacket|donors.sources.iter().position(|source|packet.owns(&source.source)).context("actual full packet donor absent");let initial=sop_render::city_avatars::DonorInstance{donor:donor(first.packet)? as u8,id:first.id,packet:first.packet};let mut rows=[initial;48];for (dst,input)in rows.iter_mut().zip(&cohort[..count]){*dst=sop_render::city_avatars::DonorInstance{donor:donor(input.packet)? as u8,id:input.id,packet:input.packet};}gpu.renderer.update_source_civilian_donors(&donors.sources,&rows[..count])?;}else{gpu.renderer.update_warming_city_avatars(&civilian.prepared.source,&cohort[..count])?;}}else{gpu.renderer.clear_city_avatars();}}
-            let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|detailed.is_none_or(|d|d.id!=p.id));
+            let inspector=inspector.map(|i|i.picture(&mvp.avatar,life_size)).transpose()?.flatten().filter(|p|!gpu.renderer.city_avatar_ids().contains(&p.id.encoded()));
             view.render_with_player_and_inspector(&mut gpu.renderer,&mvp.avatar,cycle_packet,simple_packet,inspector)
         } else {
             if let Some(people) = people {
