@@ -265,10 +265,15 @@ impl Streaming {
         // longer describes the actual home, post snapshot and recipe worker.
         // Mark only a joined, uncharged optional upload for ordinary stale
         // retirement. The caller retries after its buffers really drop.
-        if permit.is_none() && self.parking_wire_receipt(ticket).is_some() {
-            self.upgrades.yield_for_parking_recipe(bytes, self.cache.cpu_headroom());
+        if permit.is_none() {
+            self.parking_credit_refused(ticket, bytes);
         }
         permit
+    }
+    pub(crate) fn parking_credit_refused(&mut self, ticket: Ticket, bytes: usize) {
+        if self.parking_wire_priority() == Some(ticket) && self.parking_wire_receipt(ticket).is_some() {
+            self.upgrades.yield_for_parking_recipe(bytes, self.cache.cpu_headroom());
+        }
     }
     pub(crate) fn set_parking_wire_home(&mut self,home:Option<Ticket>)->Result<()>{
         anyhow::ensure!(home.is_none_or(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==t&&r.payload.is_some())),"parking wire actual accepted home");

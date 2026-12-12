@@ -385,9 +385,17 @@ impl App {
             self.parking.wait = None;
             return self.prepare_parking_picture_capacity();
         }
-        if let Some(bytes) = cohort.needed_cpu() {
-            if let Some(permit) = stream.cache.reserve_temporary_cpu(bytes)
-                && let Some(work) = cohort.retry_cpu(permit)? { cohort.resume(&work, stream.index())?; self.launch_parking_work(work, false); }
+        if let Some((ticket, bytes)) = cohort.pending_cpu_request() {
+            // The paused job still owns its initial reservation and Source
+            // lane. Reserve only the measured remainder for this exact work.
+            let Some(permit) = stream.cache.reserve_temporary_cpu(bytes) else {
+                stream.parking_credit_refused(ticket, bytes);
+                return Ok(false);
+            };
+            if let Some(work) = cohort.retry_cpu(permit)? {
+                cohort.resume(&work, stream.index())?;
+                self.launch_parking_work(work, false);
+            }
             return Ok(false);
         }
         if let Some(work) = cohort.retry_graph(stream.navigation.drive.budget()) {

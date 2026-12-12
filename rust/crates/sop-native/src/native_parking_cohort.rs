@@ -295,11 +295,16 @@ impl Cohort {
         }
         Ok(())
     }
-    pub fn needed_cpu(&self) -> Option<usize> {
+    pub fn pending_cpu_request(&self) -> Option<(Ticket, usize)> {
         match &self.waiting {
-            Some(Wait::Cpu { work, bytes }) => Some(bytes.saturating_sub(work.bytes())),
+            Some(Wait::Cpu { work, bytes }) => {
+                Some((work.home.page().ticket(), bytes.saturating_sub(work.bytes())))
+            }
             _ => None,
         }
+    }
+    pub fn needed_cpu(&self) -> Option<usize> {
+        self.pending_cpu_request().map(|(_, bytes)| bytes)
     }
     pub fn retry_cpu(
         &mut self,
