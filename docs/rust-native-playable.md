@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Use **1** for third person, **2** for overhead and **3** for eye height. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/950368f1/sop-native.exe`,
-`950368f10bec628232f541f26af7d0705abca7231af8272737adad6ae0103998`.
+`.codex-attachments/qualified-binaries/0cd0028f/sop-native.exe`,
+`0cd0028fa3a031f9b2fa235c715772ea77710369960192a32e84a692f6b2690e`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -28,16 +28,29 @@ funicular and stop-bank caches in the preserved `rust-funicular-passenger` and
 `.codex-attachments/native-playable-build.json`. The executable alone is not a
 standalone distributable.
 
-The R334 preview also requires the staged map at
+The R338 preview also requires the staged map at
 `.codex-attachments/r312-native/praha_now`. It includes surveyed utility covers
 and 17 prepared passage banks. Wider city traversal remains unqualified.
 Loading can recur while stationary. Some bright spots on paving
 and blurry textures on St Nicholas Church remain visible.
 
+## Controls and closing
+
+In Saved Games, use the D-pad or left stick to select a row and change
+actions. A selects the highlighted action. Load and Delete need a second A
+within three seconds. B backs out. The [controller and pointer run](evidence/rust-rapier-r2-smoke/1797086130483-31324/saved-controller.json)
+checked software input and English and Czech prompts. Physical controllers
+and vibration remain unverified.
+
+If the window stays open and shows EXIT NOT SAVED, let the game finish
+loading, press F5 and wait for SAVED before closing again. The first Start
+test required a second close request while aircraft preparation was pending.
+Continue closed on the first attempt.
+
 ## Save recovery
 
 If a save cannot be read, the start menu may describe it as an earlier version
-even when it comes from a newer build. Before replacing an unreadable slot or
+even when it comes from a newer build. The English warning also drops an apostrophe. Before replacing an unreadable slot or
 clearing an unreadable autosave for New Game, the game keeps the original bytes in
 a `recovered-save-*.json` file in the profile. These files stay outside the
 Saved Games list. Keep them for a compatible version. Recovery requires hard
@@ -46,13 +59,13 @@ Explicitly deleting a slot does not create a recovery file.
 
 ## Windows checks on 12 December 2026
 
-R334 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797083746581-16256/result.json).
+R338 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797086566710-33684/result.json).
 The estate reversed 1.35 m with steering and braking. The player saved, exited,
 re-entered the same vehicle, exited again, walked 0.58 m and saved on foot.
 Return and fresh-process restoration passed. The version 1 test record
 upgraded to version 2 and preserved unknown dent fields through re-entry.
 
-The [Old Town Square check](evidence/rust-rapier-r2-smoke/1797083905262-21204/result.json)
+The [Old Town Square check](evidence/rust-rapier-r2-smoke/1797086732327-10560/result.json)
 covered five landmark owners, GPU recovery and fresh restoration on foot.
 The paused eye-height captures matched exactly across device replacement in clear weather.
 
@@ -68,10 +81,11 @@ The same bike returned to the street. The game saved while mounted and on
 foot, then restored the on-foot save in a fresh process. Both street views
 used the chase camera while mounted.
 
-Two ordinary FIFO runs passed Start Game, F5, normal close and fresh Continue.
+Two ordinary FIFO runs covered Start Game, F5 and fresh Continue. Both exited cleanly.
+Start needed a second Alt+F4 because aircraft preparation blocked the first exit save.
 They preserved a newer autosave byte for byte and left a damaged manual slot
-untouched. See `.codex-attachments/r334-playable-batch/` under `future-save-1`
+untouched. See `.codex-attachments/r338-playable-batch/` under `future-save-1`
 and `resume-save-1`. The [ledger](rust-port-status.md) records remaining work,
 including wider traversal, vehicle coverage, audio, performance and release checks.
 
-The previous manifest is `.codex-attachments/native-playable-build-r325.json`.
+The previous manifest is `.codex-attachments/native-playable-build-r334.json`.
