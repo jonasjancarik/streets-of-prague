@@ -474,7 +474,19 @@ impl Streaming {
         // parking excludes live workers, real Scene/capture and every upload.
         // Cancel only its private candidate; the existing stale path drops its
         // heavy buffers before refunding the permit and keeps the accepted page.
-        if self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache)||self.required_coarse_cpu()||self.actor_gpu_waiting())
+        // Demand can change while a worker is running. Yield only a joined,
+        // uncharged quality candidate that has not touched the live Scene.
+        let quality_wait = self.upgrades.pending.as_ref().is_some_and(|p| {
+            let old = p.key.replacement.old();
+            p.key.scene && !p.scene_expected && !p.charged && p.uploaded == 0
+                && p.gpu_owner.is_none() && p.candidate.is_some()
+                && self.cache.resident(old.tile).filter(|r|r.ticket == old)
+                    .and_then(|r|r.payload.as_ref()).is_some_and(|prior|
+                        source_priority::quality_waits_for_union(&self.cache,
+                            prior.world.render_spacing != p.key.spacing || prior.world.render_roof_clutter != p.key.roof_clutter,
+                            |t|self.required_gpu.protected(t)))
+        });
+        if quality_wait || self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache)||self.required_coarse_cpu()||self.actor_gpu_waiting())
             ||self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
             self.upgrades.cancel_worker();
         }
@@ -915,6 +927,8 @@ impl Streaming {
             // credit or evict its neighbors during a held scene replacement.
             // Actual body support and required chosen/donor pages still qualify.
             let quality_needed=p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter;
+            if required_coarse && source_priority::quality_waits_for_union(&self.cache,
+                scene && quality_needed, |t| self.required_gpu.protected(t)) {continue;}
             if !self.constructor_required && !scene && !r.required()&&!quality_needed{continue;}
             if (scene||quality_needed&&self.required_gpu.protected(r.ticket))!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));

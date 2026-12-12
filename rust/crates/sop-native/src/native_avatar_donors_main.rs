@@ -11,6 +11,7 @@ impl App {
         if self.population_picture_held()? || self.city_continuation.is_some() {
             return Ok(true);
         }
+        let play_options = self.play_options();
         let (Some(view), Some(stream), Some(gpu)) =
             (&mut self.crowd_visuals, &mut self.streaming, &mut self.gpu)
         else {
@@ -32,7 +33,10 @@ impl App {
             return Ok(true);
         }
         let recovery = view.donors.is_some();
-        let start = recovery || self.avatar_donor_warm.is_some() || stream.fresh_catalogue_ready();
+        let start = recovery || self.avatar_donor_warm.is_some() || stream.fresh_catalogue_ready(|| {
+            self.pending_restore.is_none() && self.cold_startup.is_none()
+                && self.physics.ready() && stream.can_tick_with_options(&self.game, play_options)
+        });
         let mut funding = stream.actor_funding();
         if !funding.background_ready(
             self.avatar_donor_warm

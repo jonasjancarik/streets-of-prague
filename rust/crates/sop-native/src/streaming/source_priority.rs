@@ -23,6 +23,20 @@ pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bo
     !cpu_needed || !optional_source(scene, capture)
 }
 
+/// A quality change must publish image and Scene together. The old image
+/// cannot serve as a fallback, so first let missing union pages use the lane.
+pub(crate) fn quality_waits_for_union<T>(
+    cache: &sop_world::streaming::Cache<T>,
+    changing: bool,
+    protected: impl Fn(sop_world::streaming::Ticket) -> bool,
+) -> bool {
+    use sop_world::streaming::Readiness;
+    changing && cache.residents().any(|r| {
+        r.payload.is_none() && matches!(r.readiness, Readiness::Queued | Readiness::Loading)
+            && protected(r.ticket)
+    })
+}
+
 /// A cold visual model can wait for constructor pins. Never defer a
 /// simultaneous physical, passage, quality or ground obligation this way.
 pub(crate) fn landmark_only(cold: bool, scene: bool, capture: bool, quality: bool,
@@ -92,6 +106,24 @@ pub(crate) fn shadow_victim<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atomic_quality_yields_until_protected_cpu_page_arrives() {
+        use sop_world::streaming::{Budget, Cache, Demand, TileId};
+        let mut cache = Cache::new(Budget { tiles: 2, jobs: 1, cpu_bytes: 131072, gpu_bytes: 8192 }).unwrap();
+        let required = TileId(50, 59);
+        cache.reconcile([required, TileId(50, 63)].map(|tile| Demand {
+            tile, priority: 0, required: tile == required, cpu_required: false, gpu_requested: true,
+        })).unwrap();
+        let waits = |cache: &Cache<()>, changing| quality_waits_for_union(cache, changing, |t| t.tile == required);
+        assert!(waits(&cache, true));
+        assert!(!waits(&cache, false));
+        let ticket = cache.requests()[0];
+        assert_eq!(ticket.tile, required);
+        assert!(waits(&cache, true));
+        assert!(cache.finish(ticket, Ok(((), 128))));
+        assert!(!waits(&cache, true));
+    }
 
     #[test]
     fn fresh_catalogue_follows_required_images_but_not_optional_or_cpu_donors() {

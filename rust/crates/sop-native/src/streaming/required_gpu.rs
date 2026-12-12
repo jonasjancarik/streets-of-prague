@@ -176,14 +176,14 @@ fn keep_overhead_page(coverage:&sop_world::streaming::Coverage,overhead:Option<(
     match overhead {Some((eye,load))=>coverage.source_keeps_tile(id,eye,load),None=>Ok(true)}
 }
 impl Streaming {
-    pub(crate) fn fresh_catalogue_ready(&self) -> bool {
+    pub(crate) fn fresh_catalogue_ready(&self, playable: impl FnOnce() -> bool) -> bool {
         if !matches!(self.gpu_profile, gpu_profile::Profile::FullCity) {
             return true;
         }
         let union = &self.required_gpu;
         source_priority::start_catalogue(
             &self.cache,
-            union.complete && union.wait.is_none() && !union.tiles.slice().is_empty(),
+            union.complete && union.wait.is_none() && !union.tiles.slice().is_empty() && playable(),
             |ticket| union.protected(ticket),
             |p| !p.world.passages.pending_ground_neighbors().is_empty()
                 || p.world.render_spacing != self.ground_spacing
