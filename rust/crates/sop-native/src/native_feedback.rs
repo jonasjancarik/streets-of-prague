@@ -63,17 +63,31 @@ pub fn picture(pixels: &[u8], width: u32, height: u32, out: &mut Vec<u8>) -> Res
     writer.finish()?;
     Ok(())
 }
+// Match src/nativeFeedback.ts before creating the destination file. Map
+// metadata can contain controls even when the JSON itself is well formed.
+fn report_text(text: &str) -> bool {
+    text.encode_utf16().take(4001).count() <= 4000
+        && !text.bytes().any(|b| matches!(b, 0..=8 | 11..=12 | 14..=31))
+}
+fn report_picture(png: &[u8]) -> bool {
+    if !(33..=MAX_PNG).contains(&png.len())
+        || !png.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        || png[24..29] != [8, 6, 0, 0, 0]
+    {
+        return false;
+    }
+    let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+    let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+    (1..=MAX_EDGE).contains(&width) && (1..=MAX_EDGE).contains(&height)
+}
 pub fn capsule(context: &str, scenario: &str, png: &[u8]) -> Result<Vec<u8>> {
     ensure!(
         context.starts_with("Streets of Prague Native")
-            && context.encode_utf16().count() <= 4000
-            && scenario.encode_utf16().count() <= 4000,
+            && report_text(context)
+            && report_text(scenario),
         "Native feedback explicit diagnostic text bound"
     );
-    ensure!(
-        png.len() >= 33 && png.len() <= MAX_PNG && png[..8] == [137, 80, 78, 71, 13, 10, 26, 10],
-        "Native feedback actual PNG"
-    );
+    ensure!(report_picture(png), "Native feedback actual PNG");
     let mut screenshot = String::new();
     screenshot.try_reserve_exact(22 + png.len().div_ceil(3) * 4)?;
     screenshot.push_str("data:image/png;base64,");
@@ -109,6 +123,32 @@ pub fn capsule(context: &str, scenario: &str, png: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn local_report_respects_import_text_and_picture_limits() {
+        let context = "Streets of Prague Native\nPraha";
+        let mut png = Vec::new();
+        picture(&[0, 0, 0, 255], 1, 1, &mut png).unwrap();
+        assert!(capsule(context, &"😀".repeat(2000), &png).is_ok());
+        assert!(capsule(context, &"😀".repeat(2001), &png).is_err());
+        for ch in '\0'..='\u{1f}' {
+            let allowed = matches!(ch, '\t' | '\r' | '\n');
+            assert_eq!(capsule(context, &ch.to_string(), &png).is_ok(), allowed);
+            assert_eq!(capsule(&format!("{context}{ch}"), "", &png).is_ok(), allowed);
+        }
+        for offset in [16, 20] {
+            for value in [0, MAX_EDGE + 1, u32::MAX] {
+                let mut changed = png.clone();
+                changed[offset..offset + 4].copy_from_slice(&value.to_be_bytes());
+                assert!(capsule(context, "", &changed).is_err());
+            }
+        }
+        for offset in (0..16).chain(24..29) {
+            let mut changed = png.clone();
+            changed[offset] ^= 1;
+            assert!(capsule(context, "", &changed).is_err());
+        }
+        assert!(capsule(context, "", &png[..32]).is_err());
+    }
     #[test]
     fn actual_hd_pixels_reduce_to_importable_rgba_png_and_native_only_capsule() {
         let pixels = [231, 32, 17, 255].repeat(1920 * 1080);
