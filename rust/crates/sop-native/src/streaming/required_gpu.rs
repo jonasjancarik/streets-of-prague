@@ -177,7 +177,7 @@ fn keep_overhead_page(coverage:&sop_world::streaming::Coverage,overhead:Option<(
 }
 impl Streaming {
     pub(crate) fn fresh_catalogue_ready(&self, playable: impl FnOnce() -> bool) -> bool {
-        if !matches!(self.gpu_profile, gpu_profile::Profile::FullCity) {
+        if !matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_)) {
             return true;
         }
         let union = &self.required_gpu;

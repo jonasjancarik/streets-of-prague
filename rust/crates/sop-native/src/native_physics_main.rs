@@ -14,7 +14,7 @@ pub(super) const SOURCE_CHUNKS:usize=49;
 #[cfg(feature="rapier-physics")]
 const _:()=assert!(SOURCE_CHUNKS==crate::native_physics::NATIVE_R2_SOURCE_CHUNKS);
 #[cfg(feature="rapier-physics")]
-pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_19_cache2048_tiles49";
+pub(super) const R2_MEMORY_PROFILE:&str="native_full_city_192_19_adaptive_v1_tiles49";
 pub(super) fn scene_reservation(r2:bool)->usize{if r2{R2_SCENE_RESERVATION}else{SCENE_RESERVATION}}
 /// Same validated cold constructor choice as the Native Cache49 Scene.
 pub(crate) fn source_work_for_mode(requested:bool,r2:bool)->sop_world::ground_work::Profile{

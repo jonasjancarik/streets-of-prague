@@ -1,8 +1,43 @@
 import assert from 'node:assert/strict';
+export const adaptiveProfile='native_full_city_192_19_adaptive_v1_tiles49';
+export const cache49Profile=p=>p===adaptiveProfile||p==='native_full_city_192_19_cache2048_tiles49';
+
+// Recompute from the adapter snapshot. Never trust a larger declared ceiling
+// or infer a dedicated pool from shared system memory.
+export function adaptiveMemory(a){
+  assert.equal(a?.source_gpu_profile,'native_full_city_adaptive_v1');
+  const {ram,local,shared,cpu,gpu}=a.memory_plan;
+  const M=1024**2,integer=n=>Number.isSafeInteger(n)&&n>=0;
+  assert.equal(typeof shared,'boolean');
+  let c=2048*M,g=1280*M;
+  if(ram!==null){
+    const {total,available}=ram;
+    assert(integer(total)&&total>0&&integer(available)&&available<=total);
+    const pool=Math.min(Math.floor(total/3),Math.max(0,available-Math.max(2048*M,Math.floor(total/8))));
+    c=shared?Math.floor(pool*3/5):Math.min(pool,Math.floor(total/4));
+    g=shared?pool-c:4096*M;
+  }
+  if(local!==null){
+    const {budget,usage,dedicated}=local;
+    assert(integer(budget)&&budget>0&&integer(usage)&&integer(dedicated)&&(shared||dedicated>0));
+    g=Math.min(g,Math.min(budget-usage,shared?Infinity:dedicated)-Math.max(Math.floor(budget/4),256*M));
+  }else{
+    assert(shared);
+    c=Math.min(c,2048*M);
+    g=Math.min(g,1280*M);
+  }
+  const cap=v=>Math.min(4096,Math.floor(v/M))*M;
+  assert(cpu>0&&gpu>0);
+  assert.equal(cpu,cap(c));
+  assert.equal(gpu,cap(g));
+  assert.equal(a.limit_bytes,cpu);
+  assert.equal(a.source_gpu_profile_bytes,gpu);
+  return {cpu,gpu};
+}
 // Original base32 and each admitted post-family32 remain separate quotas.
 // Only the explicitly funded NativeCache49 profile owns their aggregate128.
 export function scenePropCounts(p,{partial=false}={}){
-  const cache49=p.memory_profile==='native_full_city_192_19_cache2048_tiles49'&&p.scene?.memory_profile==='native_full_city_cache49',limit=cache49?32+3*32:32;
+  const cache49=cache49Profile(p.memory_profile)&&p.scene?.memory_profile==='native_full_city_cache49',limit=cache49?32+3*32:32;
   assert(Number.isSafeInteger(p.scene?.props)&&p.scene.props>=0&&p.scene.props<=limit,'declared Scene prop profile exceeded');
   const count=(name,cap)=>{const a=p[name]?.active;if(p[name]!==undefined){assert(Array.isArray(a)&&a.length<=cap,'admitted '+name+' family exceeded');if(p[name].same_prop_pool!==undefined)assert.equal(p[name].same_prop_pool,32,'post family quota changed');}return p[name]===undefined?null:a.length;};
   const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',32),boards=count('boards',16),benches=count('benches',32);
@@ -20,14 +55,14 @@ export function checkLocalR2(s,{ready=false}={}){
   const p=s.physics;assert(p?.compiled&&p.requested&&p.r2_requested,'actual R2 backend required');
   assert(!p.error&&!p.scene?.fault&&!p.io?.upgrade?.error,'actual R2 fault');
   const full=p.owner_record_reservation_bytes===19*1024*1024,recordLimit=(full?19:2)*1024*1024;
-  const cache49=p.memory_profile==='native_full_city_192_19_cache2048_tiles49';
+  const cache49=cache49Profile(p.memory_profile);
   const native=cache49||p.memory_profile==='native_full_city_192_19_cache2048';
   const supplementary=p.supplementary_shape_credit_bytes??0;assert(Number.isSafeInteger(supplementary)&&supplementary>=0&&supplementary<=(cache49?368*1024*1024:0),'invalid actual Native supplementary shape credit');
   if(native){assert(full,'Native full-city records partition');if(p.scene){assert.equal(p.scene.memory_profile,cache49?'native_full_city_cache49':'native_full_city');if(cache49||p.scene.chunk_limit!==undefined)assert.equal(p.scene.chunk_limit,cache49?49:9);assert.equal(p.scene.shape_limit_bytes,192*1024*1024+supplementary);assert.equal(p.scene.static_collider_limit,128);assert(p.scene.chunks<=(cache49?49:9),'Native profile changed Scene counts');}}
   if(s.brief_owned_drive)assert.equal(s.validation_scope,'praha_parked_owned_drive_v1','unknown partial owner transport');
   if(p.scene)scenePropCounts(p,{partial:s.brief_owned_drive===true});
   const sixTile=full&&p.shape_reservation_limit_bytes===125*1024*1024;
-  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=(native?2048:full?(sixTile?1280:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
+  if(p.io?.cpu_admission?.limit_bytes!==undefined){const limit=p.memory_profile===adaptiveProfile?adaptiveMemory(p.io.cpu_admission).cpu:(native?2048:full?(sixTile?1280:800):768)*1024*1024;assert.equal(p.io.cpu_admission.limit_bytes,limit,'declared mode-sized CPU cache');assert(p.io.cache_cpu_bytes_including_temporary<=limit,'inclusive R2 CPU admission bound');}
   if(p.aggregate_owner_record_reservation_bytes!==null)assert(p.aggregate_owner_record_reservation_bytes<=recordLimit,'actual aggregate declared record reservation');
   if(full){assert.equal(p.shape_reservation_limit_bytes,(native?192:sixTile?125:109)*1024*1024+supplementary,'measured R2 Scene shape partition');if(p.reservation_bytes)assert.equal(p.reservation_bytes,(native?211:sixTile?144:128)*1024*1024+supplementary,'actual prepaid R2 Scene credit');}
   if(ready)assert(p.ready&&p.r2_ready&&!p.r2_consumer_wait&&!p.r2_unsupported_trunk,'actual R2 capture readiness');

@@ -10516,6 +10516,7 @@ impl ApplicationHandler<Event> for App {
                         self.physics.requested(),
                         self.options.rapier_r2,
                         self.effective_shadow_quality(),
+                        self.gpu.as_ref().map(|g| &g.renderer.adapter),
                     ).and_then(|stream|if self.options.dynamic_countryside {stream.with_dynamic_country(&self.options.data,self.options.countryside_archive.as_deref().context("country archive absent")?,self.options.countryside_elevation.as_deref())}else{stream.with_countryside(&self.options.data,self.options.countryside_cache.as_deref())}) {
                         Ok(mut stream) => {
                             // Eight bounded1,024-row vectors grow256B each (2MiB);
@@ -10813,6 +10814,12 @@ impl ApplicationHandler<Event> for App {
                     self.facade_atlas_source = gpu.facade_atlas_source.clone();
                 }
                 if generation != self.generation || self.suspended {
+                    return;
+                }
+                if let Some(stream) = &mut self.streaming
+                    && let Err(error) = stream.bind_memory(&gpu.renderer.adapter)
+                {
+                    self.fail(event_loop, format!("Native device memory admission: {error:#}"));
                     return;
                 }
                 if let Some(stream)=&self.streaming&&let Err(error)=native_standing_trees::adopt(&stream.cache,&mut gpu,&mut self.standing_wood){self.fail(event_loop,format!("Source treeWood GPU adoption: {error:#}"));return;}

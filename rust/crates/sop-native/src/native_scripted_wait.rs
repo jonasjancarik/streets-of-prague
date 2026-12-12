@@ -113,7 +113,7 @@ pub fn validation(value: &mut Value) -> Value {
         ],
     );
     keep_at(&mut result, "/physics/io/upgrade", &["error"]);
-    keep_at(&mut result, "/physics/io/cpu_admission", &["limit_bytes"]);
+    keep_at(&mut result, "/physics/io/cpu_admission", &["limit_bytes","memory_plan","source_gpu_profile","source_gpu_profile_bytes"]);
     keep_at(
         &mut result,
         "/physics/r2",
@@ -305,7 +305,7 @@ pub fn owned_drive_validation(value: &mut Value) -> Value {
     ]);
     keep_at(&mut result, "/physics/io", &["upgrade", "cpu_admission", "cache_cpu_bytes_including_temporary"]);
     keep_at(&mut result, "/physics/io/upgrade", &["error"]);
-    keep_at(&mut result, "/physics/io/cpu_admission", &["limit_bytes"]);
+    keep_at(&mut result, "/physics/io/cpu_admission", &["limit_bytes","memory_plan","source_gpu_profile","source_gpu_profile_bytes"]);
     keep_at(&mut result, "/physics/r2", &[
         "original_present", "active", "local_envelope", "sparse_contact_admission", "proxy_slots",
         "known_record_capacity_bytes", "primitive_shape_capacity_bytes", "owned_four_wheel",

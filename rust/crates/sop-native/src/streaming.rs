@@ -40,14 +40,6 @@ pub const PHOTO_TARGET_PRIORITY: u64 = 1800;
 // The two retained loans plus the pinned wgpu SmallVec callback/current/drain
 // capacity overlap. Reserved in the SAME CPU ledger before boxing a callback.
 const RENDER_RETIRE_CPU_BYTES:usize=std::mem::size_of::<(sop_world::streaming::TemporaryGpu,sop_world::streaming::TemporaryCpu)>()+6*std::mem::size_of::<Box<dyn FnOnce()+Send>>();
-// Full-content Native R2 retains genuine current sources and a required capture.
-// R156 retained1,219,934,961B in the old1280MiB Cache before complete13-page
-// donor/capture overlap. Native now prepays the explicit2GiB city CPU profile;
-// shared worker/job/content limits, pure R1/default768MiB and browser768MiB stay.
-// This is an accounting ceiling, not a process-RSS or platform-fit claim.
-fn cpu_budget(r2:bool)->usize{
-    if r2 { 2048*1024*1024 } else { 768*1024*1024 }
-}
 #[derive(Clone,Copy,serde::Serialize)]
 struct CpuAttempt {ticket:Ticket,rejection:sop_world::streaming::CpuRejection,headroom_before:usize}
 // Added fixed typed retry metadata and the bounded two worker envelopes.
@@ -619,14 +611,15 @@ impl Streaming {
     pub fn new_with_physics_mode(
         seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,
     )->Result<Self> {
-        Self::new_with_shadow_quality(seed,location,facade_cache,trace,physics,r2,Default::default())
+        Self::new_with_shadow_quality(seed,location,facade_cache,trace,physics,r2,Default::default(),None)
     }
     pub(super) fn standing_gpu_allowance_bytes(&self)->u64{if self.standing_request==sop_world::standing_trees::Request::Requested{sop_render::standing_trees::GPU_ALLOWANCE_BYTES}else{0}}
+    #[allow(clippy::too_many_arguments)]
     pub fn new_with_shadow_quality(
-        seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,quality:sop_render::shadow_quality::Quality,
+        seed:PreparedTile,location:&str,facade_cache:Option<&str>,trace:Arc<Trace>,physics:bool,r2:bool,quality:sop_render::shadow_quality::Quality,adapter:Option<&wgpu::Adapter>,
     )->Result<Self> {
         quality.validate()?;
-        let gpu_profile=gpu_profile::Profile::for_full_city(r2);
+        let gpu_profile=gpu_profile::Profile::detect(r2,adapter);
         anyhow::ensure!(!r2||physics,"R2 Scene reservation requires physics");
         let shell_request=if seed.shell_requested{sop_world::building_shell::Request::Requested}else{Default::default()};
         // Requested exactly when the seed was (Ok(None) is the unrequested receipt).
@@ -644,7 +637,7 @@ impl Streaming {
         let mut cache = Cache::new(Budget {
             tiles: crate::native_physics_main::SOURCE_CHUNKS,
             jobs: 2,
-            cpu_bytes: cpu_budget(r2),
+            cpu_bytes: gpu_profile.cpu(),
             // Prepaid independent post actor buffers; tile GPU budget remains
             // a tile cache envelope, not an all-renderer memory guarantee.
             gpu_bytes: gpu_profile.bytes().checked_sub(sop_render::car_probe::OFF_GPU_BYTES as usize + sop_render::simple_people::SHADOW_GPU_ALLOWANCE_BYTES as usize + sop_render::land_use::SPORTS_GPU_ALLOWANCE_BYTES as usize + sop_render::mapped_water::QUALITY_GPU_ALLOWANCE_BYTES as usize + sop_render::charles_stone::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_statues::GPU_ALLOWANCE_BYTES as usize + sop_render::charles_arches::GPU_ALLOWANCE_BYTES as usize + sop_render::native_windows::ROOF_GPU_ALLOWANCE_BYTES as usize + sop_render::chimney_smoke::GPU_ALLOWANCE_BYTES as usize + sop_render::spray::GPU_ALLOWANCE_BYTES as usize + sop_render::umbrellas::GPU_ALLOWANCE_BYTES as usize + sop_render::local_mist::GPU_ALLOWANCE_BYTES as usize + sop_render::tram_wires::ACTOR_GPU_ALLOWANCE_BYTES as usize + sop_render::street_lamps::BANNER_GPU_ALLOWANCE_BYTES as usize + relief_gpu + if standing_request==sop_world::standing_trees::Request::Requested{(sop_render::standing_trees::GPU_ALLOWANCE_BYTES+sop_render::light_fx::GPU_ALLOWANCE_BYTES) as usize}else{0}).context("Source shadow/current world GPU envelope")?,
@@ -834,7 +827,7 @@ impl Streaming {
             "facade_max_upload_bytes":tile.facade_chunks.iter().map(|c|c.bytes()).max().unwrap_or(0),
             "land_use_max_upload_bytes":tile.land_use.as_ref().ok().and_then(Option::as_ref).and_then(|p|p.parts.iter().map(|p|p.gpu_bytes()).max()).unwrap_or(0)
         }))).collect();
-        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
+        serde_json::json!({"attempts":self.cpu_admission_attempts,"metadata_reserved_bytes":CPU_ADMISSION_BYTES,"recent":self.cpu_admission_recent,"limit_bytes":self.cache.cpu_limit(),"headroom_bytes":self.cache.cpu_headroom(),"tiles":rows,"receiver_only":self.overlay_ground.status(&self.cache),"pending_tiles":pending,"memory_plan":self.gpu_profile.evidence(),"source_gpu_profile":self.gpu_profile.tag(),"source_gpu_profile_bytes":self.gpu_profile.bytes(),"gpu_limit_bytes":self.cache.gpu_limit(),"required_actor_gpu_wait_bytes":self.required_actor_gpu_wait,"required_sign_gpu_wait_bytes":self.required_sign_gpu_wait,"coarse_pending":coarse,"required_render_gpu":self.required_gpu_status(),"source_support":self.rider_support.map(SupportRegion::bounds),"constructor_required":self.constructor_required,"constructor_tickets":self.constructor_tickets.iter().flatten().collect::<Vec<_>>()})
     }
     pub fn physics_io_status(&self)->serde_json::Value {
         serde_json::json!({"captured_jobs":self.physics_jobs.len(),"source_retirement_ready":self.source_retirement_ready,
@@ -1548,7 +1541,16 @@ impl Streaming {
         for(field,used,limit)in [("cache.cpu_bytes",c.cpu_bytes,self.cache.cpu_limit()),("cache.gpu_bytes",c.gpu_bytes,self.cache.gpu_limit()),("cache.gpu_including_queue",c.gpu_bytes+c.external_gpu_bytes,self.gpu_profile.bytes()),("cache.tiles",c.wanted,49),("cache.jobs",c.pending_jobs,2)]{
             if used>limit{return Err((field,used,limit));}
         }
-        if self.cache.cpu_limit()!=2048*1024*1024{return Err(("cache.profile_cpu",self.cache.cpu_limit(),2048*1024*1024));}
+        if self.cache.cpu_limit()!=self.gpu_profile.cpu(){return Err(("cache.profile_cpu",self.cache.cpu_limit(),self.gpu_profile.cpu()));}
+        Ok(())
+    }
+    pub(crate) fn bind_memory(&mut self, adapter: &wgpu::Adapter) -> Result<()> {
+        if matches!(self.gpu_profile, gpu_profile::Profile::Historical) { return Ok(()); }
+        let carve = self.gpu_profile.bytes().checked_sub(self.cache.gpu_capacity()).context("fixed renderer carve")?;
+        let next = gpu_profile::Profile::detect(true, Some(adapter));
+        let capacity = next.bytes().checked_sub(carve).context("available device budget below renderer carve")?;
+        self.cache.set_memory_limits(next.cpu(), capacity)?;
+        self.gpu_profile = next;
         Ok(())
     }
     pub fn device_reset(&mut self) {

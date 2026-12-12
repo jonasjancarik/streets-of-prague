@@ -1025,8 +1025,10 @@ export async function checkStreetDistance({call,shot,profile}) {
  return {start,checked,selected:chosen,source_chip_order:chips,full_cone_required:true,off_cone_lazy_adaptation:true,physical_recipe_unchanged:true,global_atomic:false,whole_presets_qualified:false};
 }
 
+import {adaptiveMemory} from './rust-rapier-r2-local.mjs';
 export function sourceGpuProfile(a){
  const bytes=a?.source_gpu_profile_bytes,tag=a?.source_gpu_profile;
+ if(tag==='native_full_city_adaptive_v1')return {tag,bytes:adaptiveMemory(a).gpu};
  const historical=bytes===1073741824&&(tag===undefined||tag==='native_1024mib');
  const fullCity=bytes===1342177280&&tag==='native_full_city_1280mib';
  assert(historical||fullCity,'unknown actual Native GPU memory profile');

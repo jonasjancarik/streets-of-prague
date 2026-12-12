@@ -205,6 +205,17 @@ impl<T> Cache<T> {
     /// Page admission headroom after the same-budget external resources.
     pub fn gpu_limit(&self)->usize { self.budget.gpu_bytes.saturating_sub(self.temporary_gpu.load(Ordering::Acquire)) }
     pub fn gpu_capacity(&self)->usize{self.budget.gpu_bytes}
+    /// Change both ceilings together when the native device is identified.
+    /// Existing permits, including queue retirement, keep their exact ledgers.
+    pub fn set_memory_limits(&mut self, cpu: usize, gpu: usize) -> Result<()> {
+        let held = self.counts();
+        ensure!(cpu > 0 && gpu > 0 && held.cpu_bytes <= cpu
+            && held.gpu_bytes.checked_add(held.external_gpu_bytes).is_some_and(|n| n <= gpu),
+            "memory limits below resident and in-flight ownership");
+        self.budget.cpu_bytes = cpu;
+        self.budget.gpu_bytes = gpu;
+        Ok(())
+    }
     pub fn owns_temporary_gpu(&self,p:&TemporaryGpu)->bool{Arc::ptr_eq(&self.temporary_gpu,&p.used)}
     pub fn reserve_temporary_gpu(&self,bytes:usize)->Option<TemporaryGpu>{
         let pages=self.entries.values().map(|e|e.gpu_bytes).sum::<usize>();
