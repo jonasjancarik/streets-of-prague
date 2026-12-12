@@ -49,7 +49,8 @@ const METADATA_BYTES:usize=historical_metadata_bytes(WALLS)+(WALLS-24)*(
     std::mem::size_of::<Row>()+2*std::mem::size_of::<Interest>()
     +6*std::mem::size_of::<Arc<Complete>>()+std::mem::size_of::<Group<'static>>()
     +4*std::mem::size_of::<usize>())
-    +2*std::mem::size_of::<Option<CloseFacades>>()+std::mem::size_of::<Option<Street>>();
+    +2*std::mem::size_of::<Option<CloseFacades>>()+std::mem::size_of::<Option<Street>>()
+    +std::mem::size_of::<Option<(Ticket, usize)>>();
 const _:()=assert!(METADATA_BYTES<JOB_BYTES);
 struct Capped<'a>(&'a TrackedAssets, &'a AtomicBool);
 impl AssetSource for Capped<'_> {
@@ -230,6 +231,7 @@ pub struct State {
     scope: Arc<()>,
     dirty: Vec<Ticket>,
     backpressure: Option<&'static str>,
+    pub(crate) gpu_wait: Option<(Ticket, usize)>,
     offers_dirty: bool,
     ambiguous: Vec<String>,
     admission_deferred: usize,
@@ -268,6 +270,7 @@ impl State {
         }
     }
     pub fn reset_render(&mut self) {
+        self.gpu_wait = None;
         for r in &mut self.rows {
             r.visible = false;
         }
@@ -397,6 +400,7 @@ impl State {
         mut reserve_job: impl FnMut(&Cache<PreparedTile>, usize) -> Option<Arc<TemporaryCpu>>,
     ) -> Result<()> {
         self.backpressure = None;
+        self.gpu_wait = None;
         self.admission_deferred = 0;
         self.shade_waiting = None;
         self.dirty
@@ -811,6 +815,7 @@ impl State {
                 continue;
             }
             if !cache.add_fine_gpu_bytes(ticket, expected) {
+                self.gpu_wait.get_or_insert((ticket, expected));
                 self.backpressure = Some("shared close GPU overlap budget");
                 continue;
             }
@@ -1010,7 +1015,7 @@ impl State {
         self.rows.iter().filter(|r|r.current(cache)).find_map(|r|r.error.as_deref())
     }
     pub fn status(&self, cache: &Cache<PreparedTile>) -> serde_json::Value {
-        serde_json::json!({"error":self.first_error(cache),"high_m":self.quality.map(|q|q.reach),"keep_m":self.quality.map(CloseFacades::keep),"high_walls":self.quality.map(|q|q.walls),"selection_quality":self.quality,"requested_quality":self.requested,"source_wall_envelope":WALLS,"draw_group_envelope":sop_render::close_facades::MAX_GROUPS,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"metadata_quote":METADATA_BYTES,"metadata_delta_from_high24":METADATA_BYTES-historical_metadata_bytes(24),"metadata_item_bytes":{"row":std::mem::size_of::<Row>(),"interest":std::mem::size_of::<Interest>(),"key":std::mem::size_of::<Key>(),"group":std::mem::size_of::<Group<'static>>()},"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"source_none":r.source_none,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.first_error(cache),"high_m":self.quality.map(|q|q.reach),"keep_m":self.quality.map(CloseFacades::keep),"high_walls":self.quality.map(|q|q.walls),"selection_quality":self.quality,"requested_quality":self.requested,"source_wall_envelope":WALLS,"draw_group_envelope":sop_render::close_facades::MAX_GROUPS,"metadata_bytes":self.metadata.as_ref().map_or(0,TemporaryCpu::bytes),"metadata_quote":METADATA_BYTES,"metadata_delta_from_high24":METADATA_BYTES-historical_metadata_bytes(24),"metadata_item_bytes":{"row":std::mem::size_of::<Row>(),"interest":std::mem::size_of::<Interest>(),"key":std::mem::size_of::<Key>(),"group":std::mem::size_of::<Group<'static>>()},"considered_interest":self.interest_total,"ambiguous_street_keys":self.ambiguous,"pending_jobs":self.pending.len(),"visible_walls":self.rows.iter().filter(|r|r.visible).count(),"admission_deferred":self.admission_deferred,"shade_waiting":self.shade_waiting,"authoritative_flights":self.kept.len(),"authoritative_boards":self.boards.len(),"board_vertex_upload_bytes":self.board_upload_bytes,"boards":self.boards.iter().map(|b|serde_json::json!({"tile":b.source.key().ticket.tile,"wall":b.source.key().wall,"bay":b.source.ordinal(),"outward":b.source.outward(),"pivot":[b.source.centre()[0],b.source.centre()[1]-b.source.half()[1],b.source.centre()[2]],"cpu_reservation":b.charge.bytes(),"gpu_bytes":b.chunks.iter().map(FacadeChunk::bytes).sum::<usize>()})).collect::<Vec<_>>(),"scene_flights":self.scene_flights,"gpu_wait":self.gpu_wait,"backpressure":self.backpressure,"rows":self.rows.iter().map(|r|serde_json::json!({"ticket":r.key.ticket,"wall":r.key.wall,"current_owner":r.current(cache),"wanted":r.wanted,"visible":r.visible,"attempted":r.attempted,"cpu_bytes":r.cpu,"source_none":r.source_none,"complete":r.summary,"error":r.error})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

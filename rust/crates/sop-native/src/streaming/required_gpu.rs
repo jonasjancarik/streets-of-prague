@@ -425,7 +425,10 @@ impl Streaming {
         // A post-ACK chosen Source query may need a residency slot, even when
         // GPU quota is already funded. Retire only a real off-keep optional
         // image; all CPU/Scene/constructor owners remain independently paid.
-        if (funded && !self.actor_gpu_waiting()&&!source_cpu_room) || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
+        let close_room = self.required_gpu.complete && funded
+            && source_priority::close_needs_room(&self.cache, self.close.gpu_wait, total,
+                |id| tiles.contains(id));
+        if (funded && !self.actor_gpu_waiting()&&!source_cpu_room && !close_room) || self.required_gpu.retiring.load(Ordering::Acquire) != 0 {
             return Ok(());
         }
         // Only genuinely optional pages can yield. In particular required=false

@@ -24,6 +24,23 @@ pub(crate) fn initial_capture_prerequisite(
     scene_required && requested && source_ir_missing
 }
 
+/// Only a real refused close upload on a protected Fine page may displace
+/// off-keep images. The old page remains charged throughout the overlap.
+pub(crate) fn close_needs_room<T>(
+    cache: &sop_world::streaming::Cache<T>,
+    wait: Option<(sop_world::streaming::Ticket, usize)>,
+    protected_bytes: usize,
+    protected: impl Fn(sop_world::streaming::TileId) -> bool,
+) -> bool {
+    let Some((ticket, bytes)) = wait else { return false; };
+    let limit = cache.gpu_limit();
+    protected(ticket.tile)
+        && cache.resident(ticket.tile).is_some_and(|r| r.ticket == ticket
+            && r.readiness == sop_world::streaming::Readiness::Fine && r.payload.is_some())
+        && bytes <= limit.saturating_sub(protected_bytes)
+        && bytes > limit.saturating_sub(cache.counts().gpu_bytes)
+}
+
 pub(crate) fn initial_upload(
     collision: bool,
     requested: bool,
@@ -37,6 +54,42 @@ pub(crate) fn initial_upload(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_overlap_keeps_old_page_and_waits_for_real_retirement() {
+        use sop_world::streaming::{Budget, Cache, Demand, TileId};
+        let mut cache = Cache::new(Budget { tiles: 2, jobs: 2, cpu_bytes: 131072, gpu_bytes: 369_562_920 }).unwrap();
+        let home = TileId(52, 61);
+        let keep = 341_789_004;
+        cache.reconcile([home, TileId(54, 64)].map(|tile| Demand {
+            tile, priority: 0, required: tile == home, cpu_required: true, gpu_requested: true,
+        })).unwrap();
+        for ticket in cache.requests() {
+            assert!(cache.finish(ticket, Ok(((), 128))));
+            assert!(cache.coarse_ready(ticket, if ticket.tile == home { keep } else { 363_142_892 - keep }));
+            assert!(cache.fine_ready(ticket, 0));
+        }
+        let old = cache.resident(home).unwrap().ticket;
+        let other = cache.resident(TileId(54, 64)).unwrap().ticket;
+        let quote = 369_562_920 - 363_142_892 + 1;
+        let wait = Some((old, quote));
+        let protected = |tile| tile == home;
+        assert!(!cache.add_fine_gpu_bytes(old, quote));
+        assert!(close_needs_room(&cache, wait, keep, protected));
+        let mut stale = old;
+        stale.generation += 1;
+        assert!(!close_needs_room(&cache, Some((stale, quote)), keep, protected));
+        assert!(!close_needs_room(&cache, Some((other, quote)), keep, protected));
+        assert!(!close_needs_room(&cache, Some((old, cache.gpu_limit()-keep+1)), keep, protected));
+        assert!(cache.defer_optional_render(other));
+        let queued = cache.retire_render(other).unwrap();
+        assert!(!cache.add_fine_gpu_bytes(old, quote));
+        drop(queued);
+        assert!(!close_needs_room(&cache, wait, keep, protected));
+        assert!(cache.add_fine_gpu_bytes(old, quote));
+        assert_eq!(cache.resident(home).unwrap().gpu_bytes, keep + quote);
+        assert!(cache.resident(other.tile).unwrap().payload.is_some());
+    }
 
     #[test]
     fn only_a_cold_visual_model_yields_to_parking() {
