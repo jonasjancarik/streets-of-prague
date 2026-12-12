@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/58b0637a/sop-native.exe`,
-`58b0637a3175b435795e82cb4afc416699fa83c75fea308e035d7d9c7955a330`.
+`.codex-attachments/qualified-binaries/d7dd7464/sop-native.exe`,
+`d7dd746415d2f56c34092d6904582bdcb6fd9d105cd65f7be8105a5a4af1fee1`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -28,20 +28,28 @@ funicular and stop-bank caches in the preserved `rust-funicular-passenger` and
 `.codex-attachments/native-playable-build.json`. The executable alone is not a
 standalone distributable.
 
-On 12 December 2026, R299 passed a [462-step Windows check](evidence/rust-rapier-r2-smoke/1797031447462-17068/result.json).
+## Save recovery
+
+If a save cannot be read, the start menu may describe it as an earlier version
+even when it comes from a newer build. Before replacing an unreadable slot or
+clearing an unreadable autosave for New Game, R302 keeps the original bytes in
+a `recovered-save-*.json` file in the profile. These files stay outside the
+Saved Games list. Keep them for a compatible version. Recovery requires hard
+links. If the link cannot be made, the operation fails and leaves the slot intact.
+Explicitly deleting a slot does not create a recovery file.
+
+## Windows checks on 12 December 2026
+
+R302 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797033394847-17220/result.json).
 The estate reversed 1.43 m with steering and braking. The player saved, exited,
 re-entered the same vehicle, exited again, walked 0.58 m and saved on foot.
-Return and fresh-process restoration passed. Both processes exited normally.
-A separate ordinary FIFO run restored a Foot save at a different location from
-the launch link, rendered the street in third person and completed 707 physics
-steps. F5 and normal close produced Source-valid manual and automatic saves.
-The receipt is in `.codex-attachments/r299-playable-batch/normal-oldlink-1/result.json`.
+Return and fresh-process restoration passed. The version 1 test record
+upgraded to version 2 with its unknown nested data intact.
 
-An earlier attempt to reverse after re-entry ended with net forward motion.
-The successful check drove before re-entry. Long routes, all vehicle families,
-audio, performance, platform coverage and release readiness remain open.
-Use a separate profile for damaged or newer-format saves. This binary predates
-the recovery change in the [current ledger](rust-port-status.md).
+Two ordinary FIFO runs passed Start Game, F5, normal close and fresh Continue.
+They preserved a newer autosave byte for byte and left a damaged manual slot
+untouched. See `.codex-attachments/r302-playable-batch/` under `future-save-2`
+and `resume-save-1`. The [ledger](rust-port-status.md) records remaining work,
+including wider traversal, vehicle coverage, audio, performance and release checks.
 
-R262 remains available with its original manifest in
-`.codex-attachments/native-playable-build-r262.json`.
+The previous manifest is `.codex-attachments/native-playable-build-r299.json`.
