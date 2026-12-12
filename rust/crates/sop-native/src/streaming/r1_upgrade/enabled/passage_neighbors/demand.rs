@@ -10,8 +10,11 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     coupled: impl Fn(TileId) -> bool,
     rebuilding: impl Fn(TileId) -> bool,
 ) -> anyhow::Result<bool> {
-    let base: BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
-    let mut wanted = base.clone();
+    // Freeze original roles before merging any donor. An image requested
+    // for a primary opening retains its projection receivers. It cannot
+    // recursively promote a second ground-only opening to a primary image.
+    let base: BTreeSet<_> = demand.iter().map(|d| (d.tile, d.required || d.gpu_requested)).collect();
+    let mut wanted: BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
     let mut refused = false;
     for primary in [true, false] {
         // A newly rendered donor can also require additional rail receivers.
@@ -27,7 +30,9 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
                 .map(|(home, _, _)| home)
         };
         for (home, neighbors, pending) in residents() {
-            if neighbors.is_empty() || base.contains(&home) != primary || (!primary && !pending) {
+            let primary_image = base.contains(&(home, true));
+            let initial = primary_image || base.contains(&(home, false));
+            if neighbors.is_empty() || initial != primary || (!primary && !pending) {
                 continue;
             }
             if !primary && next != Some(home)
@@ -40,7 +45,7 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
             // Opening preparation and replacement validate Coarse/Fine donors.
             // A completed lining only retains their World. Never clear a
             // separate view, probe, Scene or second opening's image request.
-            let image = pending || rebuilding(home);
+            let image = primary_image || pending || rebuilding(home);
             for &tile in neighbors {
                 if let Some(old) = demand.iter_mut().find(|d| d.tile == tile) {
                     old.required |= image;
@@ -120,6 +125,22 @@ mod tests {
         rows.truncate(1);
         extend(&mut rows, || cold[..1].iter().copied(), |id| id == east, |_| false).unwrap();
         assert_eq!(rows[1].tile, west);
+    }
+
+    #[test]
+    fn primary_image_keeps_receiver_but_does_not_promote_a_second_hop() {
+        let home = TileId(52, 63);
+        let receiver = TileId(52, 64);
+        let west = TileId(51, 64);
+        let mut rows = vec![Demand { gpu_requested: true, ..row(home) }, row(receiver)];
+        let requests = [
+            (home, &[receiver][..], false),
+            (receiver, &[west][..], false),
+        ];
+        assert!(!extend(&mut rows, || requests.into_iter(), |_| false, |_| false).unwrap());
+        assert!(rows[1].required && rows[1].cpu_required);
+        assert_eq!(rows[2].tile, west);
+        assert!(rows[2].cpu_required && !rows[2].required && !rows[2].gpu_requested);
     }
 
     #[test]
