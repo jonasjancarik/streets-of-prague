@@ -383,7 +383,7 @@ pub(super) fn present<T>(
 ) -> Result<()> {
     let (width, height) = extent;
     let (dpr, using_pad) = policy;
-    let source_rows = hints.rows(runtime.dialog_rows(), using_pad);
+    let source_rows = hints.dialogue(runtime.dialog_rows(), using_pad);
     state.published = false;
     let Some(o) = &mut state.owned else {
         renderer.hud(source_rows, width, height);

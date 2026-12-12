@@ -3,7 +3,32 @@
 pub struct Hints {
     source: Vec<String>,
     mapped: Vec<String>,
-    panel_start: Option<usize>,
+    context: Context,
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Context {
+    #[default]
+    Gameplay,
+    Panel(usize),
+    Dialogue,
+    Job,
+}
+
+fn mission_hint(context: Context, index: usize, source: &str, out: &mut String) {
+    out.clear();
+    // X sends E and D-pad right sends J. K has no standard pad binding.
+    // Copy the rest literally, even if a place name resembles a key.
+    let binding = match (context, index) {
+        (Context::Dialogue, 13) | (Context::Job, 6) => ("E ", "X "),
+        (Context::Job, 0 | 7) => ("J ", "DPAD> "),
+        _ => return out.push_str(source),
+    };
+    if let Some(rest) = source.strip_prefix(binding.0) {
+        out.push_str(binding.1);
+        out.push_str(rest);
+    } else {
+        out.push_str(source);
+    }
 }
 // These panels have fixed control labels, unlike gameplay hints. In Czech,
 // "S" in "VOLBA SE UKLÁDÁ S HROU" is a preposition, never the brake key.
@@ -112,7 +137,13 @@ fn adapt(source: &str, out: &mut String) {
 }
 impl Hints {
     pub fn rows<'a>(&'a mut self, source: &'a [String], using: bool) -> &'a [String] {
-        self.render(source, using, None)
+        self.render(source, using, Context::Gameplay)
+    }
+    pub fn dialogue<'a>(&'a mut self, source: &'a [String; 14], using: bool) -> &'a [String] {
+        self.render(source, using, Context::Dialogue)
+    }
+    pub fn job<'a>(&'a mut self, source: &'a [String; 8], using: bool) -> &'a [String] {
+        self.render(source, using, Context::Job)
     }
     /// Only control rows may change. In particular import previews can
     /// contain arbitrary place names and must not go through the key mapper.
@@ -122,19 +153,19 @@ impl Hints {
         using: bool,
         first: usize,
     ) -> &'a [String] {
-        self.render(source, using, Some(first))
+        self.render(source, using, Context::Panel(first))
     }
     fn render<'a>(
         &'a mut self,
         source: &'a [String],
         using: bool,
-        panel_start: Option<usize>,
+        context: Context,
     ) -> &'a [String] {
         if !using || source.len() > 32 || source.iter().any(|s| s.len() > 512) {
             return source;
         }
-        if self.source != source || self.panel_start != panel_start {
-            self.panel_start = panel_start;
+        if self.source != source || self.context != context {
+            self.context = context;
             self.source.resize_with(source.len(), String::new);
             self.mapped.resize_with(source.len(), String::new);
             for (index, ((stored, mapped), source)) in self
@@ -146,10 +177,11 @@ impl Hints {
             {
                 stored.clear();
                 stored.push_str(source);
-                match panel_start {
-                    Some(first) if index >= first => panel_hint(source, mapped),
-                    Some(_) => mapped.clone_from(source),
-                    None => adapt(source, mapped),
+                match context {
+                    Context::Panel(first) if index >= first => panel_hint(source, mapped),
+                    Context::Panel(_) => mapped.clone_from(source),
+                    Context::Gameplay => adapt(source, mapped),
+                    Context::Dialogue | Context::Job => mission_hint(context, index, source, mapped),
                 }
             }
         }
@@ -159,6 +191,33 @@ impl Hints {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mission_prompts_preserve_names_wrapped_text_and_unbound_keys() {
+        let mut h = Hints::default();
+        let mut lines = std::array::from_fn(|_| "E  S AT J".to_owned());
+        lines[0] = "J Novák".into();
+        for footer in ["Next", "Continue", "Dál", "Pokračovat"] {
+            lines[13] = format!("E  {footer}");
+            let shown = h.dialogue(&lines, true);
+            assert_eq!(shown[..13], lines[..13]);
+            assert_eq!(shown[13], format!("X  {footer}"));
+            assert_eq!(h.dialogue(&lines, false), lines);
+        }
+        let mut job = std::array::from_fn(|_| "E  S AT J".to_owned());
+        job[0] = "J  hledat práci".into();
+        job[6] = "E  Převzít zásilku".into();
+        job[7] = "J take the job - K another one - 9 s".into();
+        let shown = h.job(&job, true);
+        assert_eq!(shown[0], "DPAD>  hledat práci");
+        assert_eq!(shown[1..6], job[1..6]);
+        assert_eq!(shown[6], "X  Převzít zásilku");
+        assert_eq!(shown[7], "DPAD> take the job - K another one - 9 s");
+        let ptr = shown[7].as_ptr();
+        assert_eq!(h.job(&job, true)[7].as_ptr(), ptr);
+        assert_eq!(h.job(&job, false), job);
+        assert_ne!(h.rows(&job, true)[2], job[2]);
+        assert_eq!(h.job(&job, true)[2], job[2]);
+    }
     #[test]
     fn localized_panel_controls_preserve_text_and_switch_cached_context() {
         let rows = vec![

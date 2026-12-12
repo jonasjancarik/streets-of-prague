@@ -8758,10 +8758,10 @@ impl App {
             if let Some(stream)=&self.streaming{
                 let dpr=self.window.as_ref().map_or(1.,|w|w.scale_factor());
                 if let Err(error)=native_mission_portraits::present(&mut self.mission_portraits,runtime,&mut gpu.renderer,(gpu.config.width,gpu.config.height),(dpr,self.pad.using_pad()),&stream.cache,&mut self.pad_hints){
-                    gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
+                    gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);
                     tracing::warn!(%error,"mission portrait layout retained text fallback");
                 }
-            }else{gpu.renderer.hud(self.pad_hints.rows(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);}
+            }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);}
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
         } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
@@ -8791,7 +8791,11 @@ impl App {
                 && (s.state != sop_core::taxi_mission::State::Idle || s.note_left > 0.)
         }) {
             match runtime.rows() {
-                Ok(rows)=>{let rows=self.satnav.rows(rows,self.pause_menu.status().language);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height)},
+                Ok(rows)=>{
+                    let rows=self.pad_hints.job(rows,self.pad.using_pad());
+                    let rows=self.satnav.rows(rows,self.pause_menu.status().language);
+                    gpu.renderer.hud(rows,gpu.config.width,gpu.config.height)
+                },
                 Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
             }
         } else {
