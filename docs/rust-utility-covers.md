@@ -59,3 +59,24 @@ checks real issued utility draws, returns to its original geography/heading, and
 retains the ordinary route's recovery/save lifecycle. Dataset/observer SHA and
 bounded route bytes/SHA are recorded. Device appearance, full-city breadth and
 working-set/performance qualification remain Root's combined gates.
+
+## R309 native review, 12 December 2026
+
+The full Prague map supplied with this checkout lacks the optional survey.
+The local test used the current offline producer with the same map grid.
+See `.codex-attachments/r309-survey/comparison.json`, `map-proof.json`
+and `pinned/proof.json`. All 54,645 original files were represented.
+The Charles lamp and passage dependencies kept seven original tiles intact.
+Only the isolated map includes the added rows. The [ledger](rust-port-status.md)
+records failed attempts and remaining release work.
+
+- [Drain at eye level](evidence/rust-rapier-r2-smoke/1797064329758-8552/drain-eye.png)
+- [Hydrant cover](evidence/rust-rapier-r2-smoke/1797065009981-10132/pair-eye.png)
+  and [the recovered view](evidence/rust-rapier-r2-smoke/1797065009981-10132/pair-eye-restored.png)
+  shared SHA-256 `c7eab23ba7da9a2c5fe3e96b915a07ea5b23dfb14fe9060476311fa583ce3d1d`.
+- [Third person](evidence/rust-rapier-r2-smoke/1797065009981-10132/cover-third.png)
+  shows the cover on the left and a grate on the right. Small white paving seams
+  remain visible. At [normal overhead zoom](evidence/rust-rapier-r2-smoke/1797065009981-10132/cover-overhead.png)
+  the individual castings are tiny. Five utility draws submitted 676 triangles.
+- [Device and lifecycle receipt](evidence/rust-rapier-r2-smoke/1797065009981-10132/result.json)
+  includes the original support height, tile counts, rendered triangles and both exits.
