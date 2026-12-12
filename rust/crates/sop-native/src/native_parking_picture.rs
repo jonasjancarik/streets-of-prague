@@ -9,6 +9,9 @@ pub(super) struct RetiredMotion {
 
 impl App {
     pub(super) fn retire_car_picture(&mut self, mut gpu: Box<Gpu>) {
+        if let Some(stream) = &mut self.streaming {
+            stream.retain_street_history(&gpu.renderer);
+        }
         let Some(rows) = gpu.renderer.take_retiring_city_motion() else { return };
         let mut credit = gpu.parking_picture_cpu.take();
         // The entire old capacity loan remains live through renderer drop.

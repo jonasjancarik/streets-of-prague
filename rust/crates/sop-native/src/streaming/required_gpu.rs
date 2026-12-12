@@ -189,6 +189,7 @@ impl Streaming {
         }
         for r in self.cache.residents() {
             if demand.is_none() && r.required()
+                || self.view_distance.recovering(r.ticket)
                 || renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
                     && keep_overhead_page(&self.coverage,overhead,r.ticket.tile)?
                 || self.upgrades.render_pin() == Some(r.ticket)

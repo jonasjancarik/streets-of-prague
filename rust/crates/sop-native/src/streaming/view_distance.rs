@@ -1,6 +1,7 @@
 //! Camera-primary Source load/draw intent through the SAME Cache/jobs/publisher.
 use super::*;
 use sop_world::streaming::{Demand, StreetView, ViewTiles};
+mod recovery;
 #[derive(Default)]
 pub(crate) struct State {
     pub current: Option<StreetView>,
@@ -8,12 +9,19 @@ pub(crate) struct State {
     scratch: ViewTiles,
     pub error: Option<&'static str>,
     pub deferred: usize,
+    recovery: recovery::Recovery,
 }
 pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
     + 2 * std::mem::size_of::<ViewTiles>()
     + 49 * std::mem::size_of::<Option<TileId>>()
     + super::probe_interest::TILES * std::mem::size_of::<Option<TileId>>();
 impl State {
+    pub(super) fn recovering(&self, ticket: Ticket) -> bool {
+        self.recovery.contains(ticket)
+    }
+    pub(super) fn published(&mut self, ticket: Ticket) -> bool {
+        self.recovery.published(ticket)
+    }
     pub(super) fn add(
         coverage: &Coverage,
         view: StreetView,
@@ -75,6 +83,17 @@ impl State {
     }
 }
 impl Streaming {
+    pub(crate) fn retain_street_history(&mut self, renderer: &Renderer) {
+        let recovery = &mut self.view_distance.recovery;
+        recovery.retain(|t| self.cache.resident(t.tile).is_some_and(|r| r.ticket == t));
+        for r in self.cache.residents() {
+            let shown = self.upgrades.fallback_ticket(&self.cache, r.ticket).unwrap_or(r.ticket);
+            if renderer.source_primary_history(shown) {
+                recovery.record(r.ticket);
+            }
+        }
+        recovery.follow(self.view_distance.current);
+    }
     pub(crate) fn source_parking_views(&self)->[Option<StreetView>;2] {
         [self.view_distance.current,self.view_distance.candidate]
     }
@@ -87,6 +106,7 @@ impl Streaming {
             let previous_current = self.view_distance.current;
             let previous_candidate = self.view_distance.candidate;
             self.view_distance.current = current;
+            self.view_distance.recovery.follow(current);
             self.view_distance.candidate = candidate;
             self.view_distance.error = None;
             // Preserve the existing100ms planning cadence while the camera

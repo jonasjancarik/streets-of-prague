@@ -404,6 +404,15 @@ impl Renderer {
     /// Exact current published geometry receipt; CPU-only support is not drawn.
     /// Actual camera-selected visibility, separate from uploaded page readiness.
     pub fn source_view_page_drawn(&self,ticket:Ticket)->bool{self.pages.get(&ticket).is_some_and(Page::renderable)}
+    pub fn source_primary_history(&self, ticket: Ticket) -> bool {
+        self.pages.get(&ticket).is_some_and(|p| p.ready && p.render_enabled == Some(true))
+    }
+    pub fn recover_source_primary_history(&mut self, ticket: Ticket) -> anyhow::Result<()> {
+        let page = self.pages.get_mut(&ticket).filter(|p| p.ready)
+            .context("recovered primary history requires the complete current page")?;
+        page.render_enabled = Some(true);
+        Ok(())
+    }
     pub fn source_view_page_counts(&self)->[usize;2]{[self.pages.values().filter(|p|p.ready).count(),self.pages.values().filter(|p|p.renderable()).count()]}
     pub fn source_tile_drawn(&self,ticket:Ticket)->bool{self.pages.get(&ticket).is_some_and(|p|p.ready)}
     pub fn commit_tile(&mut self, ticket: Ticket) {
