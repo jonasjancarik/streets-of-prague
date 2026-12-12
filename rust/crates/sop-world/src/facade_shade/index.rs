@@ -755,10 +755,10 @@ impl<'a> GroundIndex<'a> {
     pub(crate) fn road_drape(&self, t: &GroundTriangle) -> Option<(usize, usize)> {
         self.source_partition(t).filter(|p|p.2==crate::physics_source::Kind::Road).map(|(owner,layer,_)|(owner,layer))
     }
-    /// Only immediate neighbours in the same authenticated road producer.
+    /// Only immediate neighbours in the same authenticated terrain or road producer.
     /// Adjacency in storage alone proves nothing about their shared edges.
-    pub(super) fn road_neighbour(&self, t: &GroundTriangle, next: bool) -> Result<Option<[[f64; 3]; 3]>> {
-        let Some((owner, layer)) = self.road_drape(t) else { return Ok(None) };
+    pub(super) fn partition_neighbour(&self, t: &GroundTriangle, next: bool) -> Result<Option<[[f64; 3]; 3]>> {
+        let Some((owner, layer, _)) = self.source_partition(t) else { return Ok(None) };
         let tag = t.source_code & SOURCE_MASK;
         if tag == BORE_SOURCE { return Ok(None); }
         let n = tag & TRIANGLE_MASK;

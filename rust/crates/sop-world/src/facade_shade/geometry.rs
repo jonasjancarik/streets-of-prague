@@ -532,13 +532,20 @@ fn raster_coverage(
         for &cell in current.iter() {
             meter.tick(1)?;
             if cell.winner.is_some() { push(next, cell)?; continue; }
+            let checkpoint=next.len();
             let mut inside = cell;
             for i in 0..3 {
                 if inside.len < 3 { break; }
                 let (yes,no) = split(inside, t.points[i], t.points[(i+1)%3], sign, meter)?;
                 push(next,no)?; inside=yes;
             }
-            inside.winner=Some(ci); push(next,inside)?;
+            if inside.len < 3 {
+                meter.tick((next.len()-checkpoint) as u64)?;
+                next.truncate(checkpoint);
+                push(next,cell)?;
+            } else {
+                inside.winner=Some(ci); push(next,inside)?;
+            }
         }
         std::mem::swap(current,next);
     }
@@ -791,6 +798,7 @@ fn overlay_candidate(
             }
             overlap
         } else {
+            let checkpoint=next.len();
             let mut inside = cell;
             for i in 0..3 {
                 if inside.len < 3 {
@@ -799,6 +807,13 @@ fn overlay_candidate(
                 let (yes, no) = split(inside, t.points[i], t.points[(i + 1) % 3], sign, meter)?;
                 push(next, no)?;
                 inside = yes;
+            }
+            // Extended lines of a disjoint receiver do not cut a footprint.
+            if covered_only && cell.winner.is_none() && inside.len < 3 {
+                meter.tick((next.len()-checkpoint) as u64)?;
+                next.truncate(checkpoint);
+                push(next,cell)?;
+                continue;
             }
             inside
         };

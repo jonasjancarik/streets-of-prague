@@ -329,6 +329,40 @@ pub(super) fn repair_refined_steps(
 ) -> Result<(usize, f64)> {
     repair_steps_mode::<true>(current,candidates,index,edges,meter)
 }
+// Ordered edge mask for a fixed pending set. This only filters the
+// existing pair search. Every retained pair still needs its full proof.
+// Invalidate even after an unsuccessful subtraction: it can subdivide.
+fn near_mask(cells: &[Cell], candidates: &[GroundTriangle], edges: &mut Cache, meter: &mut Meter<'_>) -> Result<Option<u128>> {
+    meter.tick(1)?;
+    if candidates.len()>32 {return Ok(None);}
+    let mut mask=0u128;
+    for c in cells {
+        meter.tick(2*c.len as u64)?;
+        let centre=[0,1].map(|k| c.points[..c.len].iter().map(|p|p[k]).sum::<f64>()/c.len as f64);
+        for (i,t) in candidates.iter().enumerate() {
+            meter.tick(1)?;
+            if !t.has_source(){continue;}
+            for e in 0..3 {
+                if edges.near(centre,t,i,e,meter)? {mask|=1<<(3*i+e);}
+            }
+        }
+    }
+    Ok(Some(mask))
+}
+
+fn near_pending(cells:&[Cell], candidates:&[GroundTriangle], slot:usize, e:usize, cached:&mut Option<u128>, edges:&mut Cache, meter:&mut Meter<'_>) -> Result<bool> {
+    if cached.is_none(){*cached=near_mask(cells,candidates,edges,meter)?;}
+    if let Some(mask)=cached {
+        meter.tick(1)?;
+        return Ok(*mask & (1<<(slot*3+e)) != 0);
+    }
+    for c in cells {
+        meter.tick(2*c.len as u64)?;
+        let centre=[0,1].map(|k|c.points[..c.len].iter().map(|p|p[k]).sum::<f64>()/c.len as f64);
+        if edges.near(centre,&candidates[slot],slot,e,meter)? {return Ok(true);}
+    }
+    Ok(false)
+}
 fn repair_steps_mode<const REFINED_CURB:bool>(
     current: &mut Vec<Cell>,
     candidates: &[GroundTriangle],
@@ -349,12 +383,14 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
             c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
             c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
         ];
+        let mask=near_mask(std::slice::from_ref(&c),candidates,edges,meter)?;
         'owned: for (ti, top) in candidates
             .iter()
             .enumerate()
             .filter(|(_, t)| t.has_source())
         {
             meter.tick(1)?;
+            if mask.is_some_and(|bits| bits & (7 << (ti*3)) == 0) {continue;}
             if !REFINED_CURB {meter.tick(24)?;}
             let kerb_owner = if REFINED_CURB{None}else{index.curb_feature(top).map(|p|p.0)};
             let partition_owner = if REFINED_CURB{edges.partition(index,top,meter)?}else{index.source_partition(top)};
@@ -363,7 +399,7 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
                 continue;
             }
             for te in 0..3 {
-                if !edges.near(centre, top, ti, te, meter)? {
+                if if let Some(bits)=mask { meter.tick(1)?; bits & (1<<(ti*3+te)) == 0 } else { !edges.near(centre, top, ti, te, meter)? } {
                     continue;
                 }
                 meter.tick(9)?;
@@ -375,6 +411,7 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
                     .enumerate()
                     .filter(|(_, t)| t.has_source() && t.order != top.order)
                 {
+                    if let Some(bits)=mask {meter.tick(1)?; if bits & (7 << (ri*3)) == 0 {continue;}}
                     let partition_peer=if REFINED_CURB{edges.partition(index,road,meter)?}else{meter.tick(24)?;partition_owner.and_then(|_|index.source_partition(road))};
                     // Refined kerbs have no invented discrete feature ID. Their
                     // actual same-World RoadDrape/Kerb lineage can independently
@@ -394,7 +431,7 @@ fn repair_steps_mode<const REFINED_CURB:bool>(
                         continue;
                     }
                     for re in 0..3 {
-                        if !edges.near(centre, road, ri, re, meter)? {
+                        if if let Some(bits)=mask { meter.tick(1)?; bits & (1<<(ri*3+re)) == 0 } else { !edges.near(centre, road, ri, re, meter)? } {
                             continue;
                         }
                         meter.tick(9)?;
@@ -834,6 +871,15 @@ fn subtract<const WHOLE:bool>(
                 }
                 progress=true;continue;
             }
+            // A separating edge leaves the complete polygon pending. Do not
+            // subdivide it along the extensions of unrelated earlier edges.
+            let sign=w.area().signum();
+            meter.tick((w.len*original.len) as u64)?;
+            if (0..w.len).any(|i| {
+                let a=w.points[i];let b=w.points[(i+1)%w.len];
+                original.points[..original.len].iter().all(|p|
+                    cross([b[0]-a[0],b[1]-a[1]],[p[0]-a[0],p[1]-a[1]])*sign<=0.)
+            }){continue;}
             // A near-collinear remainder can have zero rounded intersection
             // area while still spanning two adjoining finite certificates.
             // Partition BOTH sides once and classify every retained fragment
@@ -842,7 +888,6 @@ fn subtract<const WHOLE:bool>(
             meter.tick((pending.len()-at) as u64)?;
             pending.remove(at);
             let mut rest=original;
-            let sign=w.area().signum();
             for i in 0..w.len {
                 if rest.len<3||rest.area()==0. {break;}
                 let a=w.points[i];let b=w.points[(i+1)%w.len];
@@ -926,6 +971,44 @@ pub(super) fn repair_refined_union(
 ) -> Result<(usize, f64)> {
     repair_union_mode::<true>(current,pending,candidates,source,Some(index),edges,meter)
 }
+// Require the entire remaining set to collapse onto ONE final line.
+// Independently rounded fragments alone cannot prove this.
+fn collapsed_end(pending: &[Cell],meter:&mut Meter<'_>)->Result<bool>{
+    let mut origin=None;
+    let mut second=None;
+    for cell in pending {
+        meter.tick(4*cell.len as u64)?;
+        for p in &cell.points[..cell.len] {
+            let xy=[0,1].map(|k|f64::from(p[k] as f32));
+            let start=*origin.get_or_insert(xy);
+            if xy!=start {
+                let end=*second.get_or_insert(xy);
+                if super::super::area(&[start,end,xy])!=0. {return Ok(false);}
+            }
+        }
+    }
+    Ok(true)
+}
+// Splits across adjoining certificates can leave an arithmetic remnant
+// spanning both intervals along a single real final edge. Only the complete
+// finite edge of an authenticated receiver can own such a polygon.
+fn edge_owner(c:&Cell,candidates:&[GroundTriangle],meter:&mut Meter<'_>)->Result<Option<usize>> {
+    for (i,t) in candidates.iter().enumerate(){
+        meter.tick(1)?;
+        if !t.has_source(){continue;}
+        for e in 0..3 {
+            let a=flat(t.points[e]);
+            let b=flat(t.points[(e+1)%3]);
+            let mut ok=true;
+            for p in &c.points[..c.len] {
+                meter.tick(24)?;
+                if station(a,b,[p[0],0.,p[1]]).is_none(){ok=false;break;}
+            }
+            if ok{return Ok(Some(i));}
+        }
+    }
+    Ok(None)
+}
 fn repair_union_mode<const REFINED:bool>(
     current: &mut Vec<Cell>,
     pending: &mut Vec<Cell>,
@@ -951,8 +1034,15 @@ fn repair_union_mode<const REFINED:bool>(
         let checkpoint = current.len();
         pending.clear();
         keep_fragment(pending, original, meter)?;
+        // After single-band repair the absence bitmap can be reused. A
+        // complete subtraction consumes this ordered pair on every pending
+        // piece. Descendants are subsets: clipping against it again can
+        // only manufacture rounding slivers. Newly near pairs remain eligible.
+        let once = candidates.len() <= 32;
+        if once { meter.tick(1)?; edges.no_bands=None; }
         loop {
             let mut progress = false;
+            let mut mask=None;
             'pairs: for (ci, coarse) in candidates.iter().enumerate() {
                 meter.tick(1)?;
                 if !coarse.has_source() {
@@ -960,16 +1050,7 @@ fn repair_union_mode<const REFINED:bool>(
                 }
                 for ce in 0..3 {
                     meter.tick(1)?;
-                    let mut near = false;
-                    for c in pending.iter() {
-                        meter.tick(2 * c.len as u64)?;
-                        let centre = [
-                            c.points[..c.len].iter().map(|p| p[0]).sum::<f64>() / c.len as f64,
-                            c.points[..c.len].iter().map(|p| p[1]).sum::<f64>() / c.len as f64,
-                        ];
-                        near |= edges.near(centre, coarse, ci, ce, meter)?;
-                    }
-                    if !near {
+                    if !near_pending(pending,candidates,ci,ce,&mut mask,edges,meter)? {
                         continue;
                     }
                     let original=if REFINED {
@@ -986,19 +1067,13 @@ fn repair_union_mode<const REFINED:bool>(
                         }
                         for fe in 0..3 {
                             meter.tick(1)?;
-                            let mut near = false;
-                            for c in pending.iter() {
-                                meter.tick(2 * c.len as u64)?;
-                                let centre = [
-                                    c.points[..c.len].iter().map(|p| p[0]).sum::<f64>()
-                                        / c.len as f64,
-                                    c.points[..c.len].iter().map(|p| p[1]).sum::<f64>()
-                                        / c.len as f64,
-                                ];
-                                near |= edges.near(centre, fine, fi, fe, meter)?;
-                            }
-                            if !near {
+                            if !near_pending(pending,candidates,fi,fe,&mut mask,edges,meter)? {
                                 continue;
+                            }
+                            let key=(ci*3+ce)*96+fi*3+fe;
+                            if once {
+                                if edges.absent(key,meter)? {continue;}
+                                edges.remember_absent(key,meter)?;
                             }
                             let original=if REFINED {
                                 meter.tick(9)?;
@@ -1033,6 +1108,7 @@ fn repair_union_mode<const REFINED:bool>(
                                         continue;
                                     }
                                     let first=current.len();
+                                    mask=None;
                                     progress |= subtract::<REFINED>(pending, current, w, ci, meter)?;
                                     if stepped {
                                         let end=current.len();
@@ -1054,7 +1130,26 @@ fn repair_union_mode<const REFINED:bool>(
                 break;
             }
         }
-        if pending.is_empty() {
+        if once { meter.tick(1)?; edges.no_bands=None; }
+        if REFINED && current.len()>checkpoint {
+            for j in (0..pending.len()).rev() {
+                if let Some(i)=edge_owner(&pending[j],candidates,meter)? {
+                    meter.tick((pending.len()-j) as u64)?;
+                    let mut part=pending.remove(j);
+                    part.winner=Some(i);
+                    keep_fragment(current,part,meter)?;
+                }
+            }
+        }
+        if REFINED && !pending.is_empty() && current.len()>checkpoint && collapsed_end(pending,meter)? {
+            // Keep the unresolved end for finish_cells, including area and
+            // final raster validation. Only the certified pieces earn credit.
+            meter.tick((current.len()-at) as u64)?;
+            area+=current[checkpoint..].iter().map(|p|p.area().abs()).sum::<f64>();
+            current.remove(at);
+            for rest in pending.drain(..){keep_fragment(current,rest,meter)?;}
+            count+=1;
+        } else if pending.is_empty() {
             meter.tick((current.len() - at) as u64)?;
             current.remove(at);
             count += 1;

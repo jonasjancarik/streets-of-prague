@@ -1,4 +1,4 @@
-//! A road fan can lose one face to an exact final XZ collapse. Its original
+//! A terrain or road fan can lose one face to an exact final XZ collapse. Its original
 //! outer edge can still certify a cast band. Never emit the collapsed plane.
 use super::super::GroundIndex;
 use super::{
@@ -94,7 +94,7 @@ pub(in super::super) fn repair(
             [0, 1].map(|k| c.points[..c.len].iter().map(|p| p[k]).sum::<f64>() / c.len as f64);
         'owned: for fan in candidates {
             meter.tick(4)?;
-            let Some((owner, _)) = index.road_drape(fan) else {
+            let Some((owner, _, _)) = index.source_partition(fan) else {
                 continue;
             };
             for fe in 0..3 {
@@ -111,7 +111,7 @@ pub(in super::super) fn repair(
                 }
                 for next in [false, true] {
                     meter.tick(32)?;
-                    let Some(raw) = index.road_neighbour(fan, next)? else {
+                    let Some(raw) = index.partition_neighbour(fan, next)? else {
                         continue;
                     };
                     for (i, j) in [(fe, (fe + 1) % 3), ((fe + 1) % 3, fe)] {
@@ -150,7 +150,7 @@ pub(in super::super) fn repair(
                                     continue;
                                 };
                                 meter.tick(64)?;
-                                // Either road fan can carry the longer edge. The live
+                                // Either fan can carry the longer edge. The live
                                 // counterpart supplies the real plane in both cases.
                                 let wedges = match bands(other, ce, a, &cast, 0, face) {
                                     Some(w) => w,
