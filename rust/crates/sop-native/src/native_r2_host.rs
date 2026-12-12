@@ -828,8 +828,19 @@ impl App {
 
             Ok(false)
         };
+        // The city tail publishes a selected bus before Traffic and standing
+        // contacts, after this pass over the existing agents. Cover its actual
+        // station without constructing the route or drawing its paint early.
+        // The nearby catchment includes the heavy centre offset (2.52 m),
+        // first step and 8 m resting-circle query, in either route direction.
+        let arriving_bus = self.bus_service.owner.as_ref()
+            .filter(|bus| bus.pending_origin() != Some(crate::native_buses::Origin::Refill))
+            .and_then(|bus| bus.spawn_point());
         let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State|->Result<bool>{
             let height=support.height;
+            if arriving_bus.is_some_and(|[x, y]| (car.x-x).hypot(car.y-y) <= 16. + car.dimensions().length) {
+                return Ok(true);
+            }
             if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_query_reachable(c,s.height,car,height))
                 ||traffic.agents().iter().any(|a|crate::native_physics::driver::contact_query_reachable(&a.vehicle().car,a.vehicle().support.height,car,height))
                 ||motion.loose().iter().filter(|v|v.vehicle().id()!=id).filter(|v|{
