@@ -1,8 +1,7 @@
-//! Native full-city cache ceilings. Sample at device binding, never in the
-//! render loop. The operating system's free memory is not a reservation.
+//! Sample at device binding and at bounded pressure checks. Free memory is not a reservation.
 const MIB: u64 = 1024 * 1024;
 const MAX: u64 = if usize::BITS >= 64 {
-    4096 * MIB
+    8192 * MIB
 } else {
     2048 * MIB
 };
@@ -23,6 +22,8 @@ pub(crate) struct Plan {
     ram: Option<Ram>,
     local: Option<Local>,
     shared: bool,
+    charged: [u64; 2],
+    max_mib: u64,
     pub(super) cpu: usize,
     pub(super) gpu: usize,
 }
@@ -32,7 +33,11 @@ impl Plan {
     pub(super) fn fallback() -> Self {
         Self::choose(None, None, false)
     }
+    #[cfg(test)]
     fn choose(ram: Option<Ram>, local: Option<Local>, discrete: bool) -> Self {
+        Self::refresh(ram, local, discrete, [0, 0])
+    }
+    fn refresh(ram: Option<Ram>, local: Option<Local>, discrete: bool, charged: [u64; 2]) -> Self {
         // Never add advertised shared GPU memory to physical RAM. Even
         // unidentified adapters share one pool until proven discrete.
         let shared = !discrete || local.is_none_or(|l| l.dedicated == 0);
@@ -40,7 +45,12 @@ impl Plan {
         let mut gpu = 1280 * MIB;
         if let Some(r) = ram {
             let reserve = (r.total / 8).max(2048 * MIB);
-            let pool = (r.total / 3).min(r.available.saturating_sub(reserve));
+            // OS availability already excludes live pages. Add back at most
+            // the charged share of observed usage, before applying total caps.
+            let own = charged[0]
+                .saturating_add(if shared { charged[1] } else { 0 })
+                .min(r.total.saturating_sub(r.available));
+            let pool = (r.total / 3).min(r.available.saturating_add(own).saturating_sub(reserve));
             if shared {
                 cpu = pool * 3 / 5;
                 gpu = pool - cpu;
@@ -50,7 +60,7 @@ impl Plan {
             }
         }
         if let Some(l) = local {
-            let free = l.budget.saturating_sub(l.usage);
+            let free = l.budget.saturating_sub(l.usage.saturating_sub(charged[1]));
             let usable = if shared { free } else { free.min(l.dedicated) };
             gpu = gpu.min(usable.saturating_sub((l.budget / 4).max(256 * MIB)));
         } else {
@@ -62,20 +72,24 @@ impl Plan {
             ram,
             local,
             shared,
+            charged,
+            max_mib: MAX / MIB,
             cpu: limit(cpu),
             gpu: limit(gpu),
         }
     }
     pub(super) fn detect(adapter: Option<&wgpu::Adapter>) -> Self {
+        Self::sample(adapter, [0, 0])
+    }
+    pub(super) fn sample(adapter: Option<&wgpu::Adapter>, charged: [u64; 2]) -> Self {
         let info = adapter.map(wgpu::Adapter::get_info);
-        let plan = Self::choose(
+        Self::refresh(
             ram(),
             info.as_ref().and_then(local),
             info.as_ref()
                 .is_some_and(|i| i.device_type == wgpu::DeviceType::DiscreteGpu),
-        );
-        tracing::info!(?plan, adapter=?info.as_ref().map(|i| &i.name),"native full-city memory admission");
-        plan
+            charged,
+        )
     }
 }
 
@@ -232,6 +246,74 @@ mod tests {
             true,
         );
         assert_eq!(saturated.gpu, 0);
+    }
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn pressure_recovery_and_accepted_quality() {
+        use super::super::{Choice, Demand, Tier};
+        let gib = 1024 * MIB;
+        let ram = Ram {
+            total: 32 * gib,
+            available: 16 * gib,
+        };
+        let local = Local {
+            dedicated: 16 * gib,
+            budget: 12 * gib,
+            usage: 4 * gib,
+        };
+        let discrete = Plan::refresh(Some(ram), Some(local), true, [3 * gib, 2 * gib]);
+        assert_eq!((discrete.cpu, discrete.gpu), (8 << 30, 7 << 30));
+        let shared = Plan::refresh(Some(ram), Some(local), false, [3 * gib, 2 * gib]);
+        assert!((shared.cpu + shared.gpu) as u64 <= ram.total / 3);
+        let tight = Plan::refresh(
+            Some(Ram {
+                available: 3 * gib,
+                ..ram
+            }),
+            Some(Local {
+                usage: 11 * gib,
+                ..local
+            }),
+            true,
+            [3 * gib, 2 * gib],
+        );
+        assert_eq!((tight.cpu, tight.gpu), (2 << 30, 0));
+        let missing = Plan::choose(None, Some(local), true);
+        assert_eq!((missing.cpu, missing.gpu), (2048 << 20, 1280 << 20));
+        for plan in [discrete, shared, tight, missing, Plan::fallback()] {
+            for (tier, choice) in [
+                (Tier::Lowest, Choice::Lowest),
+                (Tier::Low, Choice::Low),
+                (Tier::Medium, Choice::Medium),
+                (Tier::High, Choice::High),
+                (Tier::Ultra, Choice::Ultra),
+            ] {
+                let s = tier.settings();
+                for mode in [choice, Choice::Auto, Choice::Custom] {
+                    let targets =
+                        |chip| Demand::accepted(mode, &s, s.half_textures, chip).targets(plan);
+                    let [cpu, gpu] = targets(0);
+                    assert!(cpu <= plan.cpu && gpu <= plan.gpu);
+                    if mode == Choice::Custom {
+                        assert_eq!(targets(1), [cpu.min(2 << 30), gpu.min(2 << 30)]);
+                    } else {
+                        assert_eq!(targets(1), targets(0));
+                    }
+                    eprintln!("{mode:?} {tier:?} {cpu} {gpu}");
+                }
+            }
+        }
+        let auto =
+            |t: Tier| Demand::accepted(Choice::Auto, &t.settings(), false, 0).targets(discrete);
+        let mut wide = Tier::Ultra.settings();
+        wide.view = 1000.;
+        let targets = Demand::accepted(Choice::Custom, &wide, false, 0).targets(discrete);
+        assert!(targets.iter().all(|n| *n > 4 << 30));
+        assert_eq!(
+            auto(Tier::Ultra),
+            Demand::accepted(Choice::Ultra, &Tier::Ultra.settings(), false, 0).targets(discrete)
+        );
+        assert!(auto(Tier::Ultra)[1] > auto(Tier::Lowest)[1]);
     }
     #[test]
     fn live_memory_probe() {

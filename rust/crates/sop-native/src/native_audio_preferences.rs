@@ -207,6 +207,7 @@ pub struct Session<S = ProfileStore> {
     attached: bool,
     /// Source haptics.ts `on`: memory value of the `haptics` key.
     haptics: bool,
+    pub(crate) streaming_memory: u8,
 }
 impl Session<ProfileStore> {
     pub fn load(save_dir: Option<&Path>, force_mute: bool, context: LoadContext<'_>) -> Self {
@@ -244,6 +245,8 @@ where
         // Source: `localStorage.getItem('haptics') !== 'off'`; no storage stays on.
         let haptics = store.get_item("haptics").ok().flatten().as_deref() != Some("off");
         Self {
+            streaming_memory: store.get_item("nativeStreamingMemory").ok().flatten()
+                .and_then(|v| v.parse::<u8>().ok()).filter(|v| *v<=4).unwrap_or(0),
             prefs,
             store,
             mode,
@@ -327,6 +330,14 @@ where
     /// Source hapticsOn(); the host's controller vibration reads it per event.
     pub fn haptics(&self) -> bool {
         self.haptics
+    }
+    /// Native preference only. Source graphicsCustom and saves remain opaque.
+    pub(crate) fn set_streaming_memory(&mut self, chip:u8)->Persistence {
+        self.streaming_memory=chip;
+        let outcome=match self.store.set_item("nativeStreamingMemory",&chip.to_string()) {
+            Ok(())=>PersistenceOutcome::Stored, Err(_)=>PersistenceOutcome::Failed,
+        };
+        self.persistence(outcome)
     }
     /// Source setHaptics: memory first, then its caught 'on'/'off' write
     /// (always written, as Source does). The confirmation tick is the host's.

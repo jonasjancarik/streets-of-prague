@@ -198,6 +198,7 @@ impl State {
             error.truncate(end);
             error.push_str("...");
         }
+        tracing::warn!(target:"sop_native::r1",epoch,?old,?spacing,roof_clutter,%error,"Source replacement refused, retaining prior owner");
         self.failed.push((epoch, old,spacing,roof_clutter));
         self.error = Some(error);
         self.wait = Some("failed_source_or_preflight");

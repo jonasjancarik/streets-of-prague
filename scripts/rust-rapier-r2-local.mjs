@@ -6,27 +6,30 @@ export const cache49Profile=p=>p===adaptiveProfile||p==='native_full_city_192_19
 // or infer a dedicated pool from shared system memory.
 export function adaptiveMemory(a){
   assert.equal(a?.source_gpu_profile,'native_full_city_adaptive_v1');
-  const {ram,local,shared,cpu,gpu}=a.memory_plan;
+  const {ram,local,shared,cpu,gpu,charged=[0,0],max_mib=4096}=a.memory_plan;
   const M=1024**2,integer=n=>Number.isSafeInteger(n)&&n>=0;
   assert.equal(typeof shared,'boolean');
+  assert([2048,4096,8192].includes(max_mib));
+  assert(Array.isArray(charged)&&charged.length===2&&charged.every(n=>integer(n)&&n<=8192*M));
   let c=2048*M,g=1280*M;
   if(ram!==null){
     const {total,available}=ram;
     assert(integer(total)&&total>0&&integer(available)&&available<=total);
-    const pool=Math.min(Math.floor(total/3),Math.max(0,available-Math.max(2048*M,Math.floor(total/8))));
+    const own=Math.min(total-available,charged[0]+(shared?charged[1]:0));
+    const pool=Math.min(Math.floor(total/3),Math.max(0,available+own-Math.max(2048*M,Math.floor(total/8))));
     c=shared?Math.floor(pool*3/5):Math.min(pool,Math.floor(total/4));
-    g=shared?pool-c:4096*M;
+    g=shared?pool-c:max_mib*M;
   }
   if(local!==null){
     const {budget,usage,dedicated}=local;
     assert(integer(budget)&&budget>0&&integer(usage)&&integer(dedicated)&&(shared||dedicated>0));
-    g=Math.min(g,Math.min(budget-usage,shared?Infinity:dedicated)-Math.max(Math.floor(budget/4),256*M));
+    g=Math.min(g,Math.min(budget-Math.max(0,usage-charged[1]),shared?Infinity:dedicated)-Math.max(Math.floor(budget/4),256*M));
   }else{
     assert(shared);
     c=Math.min(c,2048*M);
     g=Math.min(g,1280*M);
   }
-  const cap=v=>Math.min(4096,Math.floor(v/M))*M;
+  const cap=v=>Math.min(max_mib,Math.floor(v/M))*M;
   assert(cpu>0&&gpu>0);
   assert.equal(cpu,cap(c));
   assert.equal(gpu,cap(g));

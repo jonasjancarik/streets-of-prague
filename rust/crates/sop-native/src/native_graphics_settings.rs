@@ -266,6 +266,11 @@ impl App {
             Edit::Probe(on)=>self.graphics_car_probe(on),
             Edit::PeopleShadows(simple)=>self.graphics_people_shadows(simple),
             Edit::Samples(samples)=>self.graphics_antialiasing(samples),
+            Edit::StreamingMemory(chip)=> {
+                if chip<=4&&self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Custom&&self.options.rapier_r2{
+                    Some(self.audio_preferences.set_streaming_memory(chip))
+                }else{None}
+            }
             Edit::StreetDistance(chip)=>self.graphics_street_distance(chip),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
@@ -620,6 +625,7 @@ impl App {
         Graphics {
             population:sop_app::settings::Population{crowd_bits:Some(self.population_quality.crowd.factor().to_bits()),traffic_bits:Some(self.population_quality.traffic.to_bits()),room:self.population_quality.crowd.room() as u8,crowd_fixed:self.population_quality.crowd_override},
             ground_preparing:self.manual_quality_pending()||self.auto_quality_pending()||self.graphics_settings.pending_ground.is_some()||self.view_distance.pending()||self.probe_request.pending(),probe_preparing:self.probe_request.pending(),
+            streaming_memory:self.options.rapier_r2.then_some(self.audio_preferences.streaming_memory),
             street_distance:sop_app::persistence::graphics::view_distance_chip(self.graphics_settings.inputs.view),street_distance_ready:self.street_distance_available(),
             textures_requested_half:prefs.texture_choice(),textures_active_half:Some(self.image_quality.half()),
             probe:if self.probe_request.pending(){Some(true)}else{prefs.effective().ok().map(|e|e.probe)},

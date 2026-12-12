@@ -39,10 +39,175 @@ impl Profile {
         }
     }
 }
+use sop_app::persistence::graphics::{Choice, Effective, Tier};
+use sop_world::streaming::{Cache, Counts};
+use std::time::{Duration, Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+pub(super) struct Demand {
+    choice: Choice,
+    tier: Tier,
+    view: f64,
+    half: bool,
+    detail: u8,
+    shadows: [u32; 2],
+    population: [f64; 2],
+    limit_gib: u8,
+}
+impl Demand {
+    pub(super) fn accepted(choice: Choice, s: &Effective, half: bool, chip: u8) -> Self {
+        let detail = [
+            s.clutter,
+            s.roofs,
+            s.close_relief,
+            s.street_detail,
+            s.canopy,
+            s.probe,
+            s.ground_fine <= 2.,
+        ]
+        .into_iter()
+        .filter(|v| *v)
+        .count() as u8;
+        Self {
+            choice,
+            tier: s.tier,
+            view: s.view,
+            half,
+            detail,
+            shadows: [s.shadow_size, s.lamp_map],
+            population: [s.crowd, s.traffic],
+            limit_gib: if choice == Choice::Custom {
+                [0, 2, 3, 4, 6].get(chip as usize).copied().unwrap_or(0)
+            } else {
+                0
+            },
+        }
+    }
+    // Working-set estimates in MiB, never allocation authority. Include
+    // worker and city owners before scaling the optional camera ring.
+    fn targets(self, plan: memory::Plan) -> [usize; 2] {
+        let distance = ((self.view / 100.).powi(2).clamp(0., 100.) * 32.) as u64;
+        let actors = (self.population.iter().sum::<f64>().clamp(0., 20.) * 96.) as u64;
+        let maps = self
+            .shadows
+            .map(|n| u64::from(n.min(8192)).pow(2) * 4 / (1 << 20));
+        let base = distance + u64::from(self.detail) * 64;
+        let cpu = 2304 + base + actors;
+        let gpu = 1280 + base + actors / 2 + maps[0] + maps[1] + if self.half { 128 } else { 512 };
+        let target = |n: u64, max: usize| {
+            let cap = if self.limit_gib == 0 {
+                8192
+            } else {
+                u64::from(self.limit_gib) * 1024
+            };
+            (n.min(cap) * (1 << 20)).min(max as u64) as usize
+        };
+        [target(cpu, plan.cpu), target(gpu, plan.gpu)]
+    }
+}
+#[derive(Default, serde::Serialize)]
+pub(super) struct Governor {
+    demand: Option<Demand>,
+    targets: [usize; 2],
+    pressure: bool,
+    pending: Option<memory::Plan>,
+    #[serde(skip)]
+    sampled: Option<Instant>,
+}
+impl Governor {
+    pub(super) fn charged(c: Counts, carve: usize) -> [usize; 2] {
+        [
+            c.cpu_bytes,
+            c.gpu_bytes
+                .saturating_add(c.external_gpu_bytes)
+                .saturating_add(carve),
+        ]
+    }
+    pub(super) fn pressure(&self) -> bool {
+        self.pressure
+    }
+    pub(super) fn update<T>(
+        &mut self,
+        profile: &mut Profile,
+        cache: &mut Cache<T>,
+        adapter: &wgpu::Adapter,
+        demand: Demand,
+        now: Instant,
+    ) {
+        let Profile::FullCity(plan) = profile else {
+            return;
+        };
+        let due = self
+            .sampled
+            .is_some_and(|then| now.saturating_duration_since(then) >= Duration::from_secs(5));
+        if !due && self.demand == Some(demand) {
+            return;
+        }
+        let carve = plan
+            .gpu
+            .checked_sub(cache.gpu_capacity())
+            .expect("fixed renderer carve");
+        let held = Self::charged(cache.counts(), carve);
+        if due {
+            let next = memory::Plan::sample(Some(adapter), held.map(|n| n as u64));
+            self.pending = Some(next);
+            if let Some(cap) = next.gpu.checked_sub(carve)
+                && cache.set_memory_limits(next.cpu, cap).is_ok()
+            {
+                *plan = next;
+                self.pending = None;
+            }
+        }
+        if due || self.sampled.is_none() {
+            self.sampled = Some(now);
+        }
+        self.demand = Some(demand);
+        self.targets = demand.targets(self.pending.unwrap_or(*plan));
+        // Hysteresis prevents a just-retired optional page from being
+        // immediately reloaded. Required pages always use normal admission.
+        let margin = if self.pressure { 128 << 20 } else { 0 };
+        self.pressure = self.pending.is_some()
+            || held
+                .iter()
+                .zip(self.targets)
+                .any(|(n, t)| n.saturating_add(margin) >= t);
+    }
+}
+
+impl Profile {
+    pub(super) fn rebind(adapter: &wgpu::Adapter, held: [usize; 2]) -> Self {
+        Self::FullCity(memory::Plan::sample(Some(adapter), held.map(|n| n as u64)))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Cache};
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn large_ledger_retirement_and_recovery() {
+        let gib = 1usize << 30;
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: 8 * gib,
+            gpu_bytes: 7 * gib,
+            ..Default::default()
+        })
+        .unwrap();
+        let cpu = cache.reserve_temporary_cpu(5 * gib).unwrap();
+        let held = cache.reserve_temporary_gpu(3 * gib).unwrap();
+        let retiring = cache.reserve_temporary_gpu(2 * gib).unwrap();
+        assert_eq!(Governor::charged(cache.counts(), gib), [5 * gib, 6 * gib]);
+        assert!(cache.reserve_temporary_gpu(usize::MAX).is_none());
+        assert!(cache.reserve_temporary_cpu(usize::MAX).is_none());
+        assert!(cache.set_memory_limits(6 * gib, 4 * gib).is_err());
+        assert_eq!(cache.cpu_limit(), 8 * gib);
+        drop(retiring);
+        cache.set_memory_limits(6 * gib, 4 * gib).unwrap();
+        assert_eq!(cache.gpu_limit(), gib);
+        drop((cpu, held));
+        cache.set_memory_limits(8 * gib, 7 * gib).unwrap();
+        assert_eq!(cache.gpu_limit(), 7 * gib);
+    }
     #[test]
     fn device_rebind_keeps_both_ledgers_and_rejects_partial_updates() {
         let mut cache = Cache::<()>::new(Budget {

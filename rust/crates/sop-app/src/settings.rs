@@ -67,7 +67,7 @@ pub enum Row {
     // Graphics page, Source Display order.
     /// Source 'Graphics' (Auto/Ultra/.../Custom).
     Quality,
-    ManualQuality, QualityBack,
+    ManualQuality, StreamingMemory, QualityBack,
     /// Custom 'Glow round bright lights'.
     Glow,
     /// Custom 'AO (shade in corners and under cars)'.
@@ -103,6 +103,9 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
 const MATERIAL_ORDER:[Row;8]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::MaterialBack];
+#[cfg(not(target_arch="wasm32"))]
+const QUALITY_ORDER:[Row;3]=[Row::ManualQuality,Row::StreamingMemory,Row::QualityBack];
+#[cfg(target_arch="wasm32")]
 const QUALITY_ORDER:[Row;2]=[Row::ManualQuality,Row::QualityBack];
 const AUTO_CHOICES:[Choice;7]=[Choice::Auto,Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
 const MANUAL_CHOICES:[Choice;6]=[Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom];
@@ -132,6 +135,8 @@ pub enum Edit {
     Water(bool),
     Shadows(crate::persistence::graphics::ShadowEdit),
     GroundFine(u8),
+    #[cfg(not(target_arch="wasm32"))]
+    StreamingMemory(u8),
     StreetDistance(u8),
     Roof(crate::persistence::graphics::RoofEdit),
     Canopy(bool),
@@ -212,6 +217,7 @@ pub struct Graphics {
     pub ground_preparing:bool,
     pub filtering:Option<u8>,
     pub sharpness:Option<u8>,
+    pub streaming_memory:Option<u8>,
     pub street_distance:Option<u8>,
     pub street_distance_ready:bool,
     pub samples:Option<u32>,
@@ -256,7 +262,7 @@ impl Default for Graphics {
             materials:Default::default(),
             ground_preparing:false,
             filtering:Some(2),
-            street_distance:None,street_distance_ready:false,
+            streaming_memory:None,street_distance:None,street_distance_ready:false,
             sharpness:Some(3),sharpness_fixed:false,samples:Some(4),people_simple:Some(false),probe:Some(false),probe_preparing:false,
             textures_requested_half:Some(false),textures_active_half:None,
             look_ready:false,
@@ -504,6 +510,10 @@ impl Panel {
             Row::LightBeams=>on_off(g.materials.lights,step).map_or(Action::Consumed,|on|Action::Edit(Edit::LightFx(on))),
             Row::CanopyLeaves=>on_off(g.materials.canopy,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Canopy(on))),
             Row::RoofClutter=>on_off(g.materials.clutter,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(on)))),
+            #[cfg(target_arch="wasm32")]
+            Row::StreamingMemory=>Action::Consumed,
+            #[cfg(not(target_arch="wasm32"))]
+            Row::StreamingMemory=>chip(usize::from(g.streaming_memory.unwrap_or(0)),5,step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreamingMemory(i as u8))),
             Row::StreetDistance=>chip(usize::from(g.street_distance.unwrap_or(2)),VIEW_DISTANCE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::StreetDistance(i as u8))),
             Row::GroundFine=>chip(GROUND_FINE_CHIPS.iter().position(|v|*v==g.materials.ground_fine).unwrap_or(1),GROUND_FINE_CHIPS.len(),step).map_or(Action::Consumed,|i|Action::Edit(Edit::GroundFine(GROUND_FINE_CHIPS[i]))),
             Row::CloseRelief=>on_off(g.materials.close_relief,step).map_or(Action::Consumed,|on|Action::Edit(Edit::CloseRelief(on))),
@@ -688,6 +698,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
         Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
+        Row::StreamingMemory=>("Streaming memory",if g.choice==Choice::Custom {match g.streaming_memory{Some(1)=>"2 GiB",Some(2)=>"3 GiB",Some(3)=>"4 GiB",Some(4)=>"6 GiB",_=>"Auto"}}else{"Auto"}),
         Row::StreetDistance=>("View distance from the street",match g.street_distance{Some(0)=>"250 m",Some(1)=>"300 m",Some(2)=>"400 m",Some(3)=>"500 m",Some(4)=>"700 m (demanding)",Some(5)=>"1000 m (demanding)",_=>"Custom (kept)"}),
         Row::PopulationControls=>("People and moving cars","ENTER"),
         Row::PopulationBack|Row::QualityBack=>("Back","ENTER"),
@@ -760,6 +771,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::MotionBlur => s.supports.motion_blur,
         Row::Water=>s.supports.water,
         Row::ManualQuality=>s.supports.manual_quality&&!s.graphics.ground_preparing,
+        Row::StreamingMemory=>s.graphics.choice==Choice::Custom&&s.graphics.streaming_memory.is_some()&&!s.graphics.ground_preparing,
         Row::QualityBack=>true,
         Row::Quality=>s.supports.manual_quality||s.supports.shadows||s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s),
         Row::CloseRelief=>s.supports.materials,
@@ -810,6 +822,8 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::ManualQuality if g.refused==Some(Row::Quality)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::ManualQuality if s.supports.automatic_quality=>"AUTO USES ACTUAL FRAMES - TEXTURES NEXT START",
         Row::ManualQuality=>"MANUAL LEVELS - TEXTURES NEXT START - AUTO PENDING",
+        Row::StreamingMemory if g.choice!=Choice::Custom=>"SELECT CUSTOM TO LIMIT STREAMING MEMORY",
+        Row::StreamingMemory=>"CACHE TARGET PER RAM AND VRAM POOL - HARDWARE LIMITS APPLY",
         Row::QualityBack=>"ENTER RETURNS TO GRAPHICS",
         Row::Quality if s.supports.materials=>"ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING",
         Row::Quality if (s.supports.sharpness||s.supports.textures||population_owner(s))&&!s.supports.shadows=>"ENTER OPENS SURFACE CONTROLS - PRESETS PENDING",

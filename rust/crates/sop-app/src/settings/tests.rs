@@ -31,6 +31,28 @@ const BROWSER: Supports = Supports {
 };
 
 #[test]
+#[cfg(not(target_arch="wasm32"))]
+fn streaming_memory_only_changes_custom() {
+    let mut s=snap();
+    s.supports.manual_quality=true;
+    s.graphics.streaming_memory=Some(0);
+    for lang in [Lang::En,Lang::Cs]{
+        let mut p=Panel::default();p.set_language(lang);graphics_page(&mut p);
+        p.input(Key::Left,s);
+        p.input(Key::Down,s);
+        assert_eq!(p.selected(),Row::StreamingMemory);
+        assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+        s.graphics.choice=Choice::Custom;
+        for chip in [1,2,3,4,0] {
+            assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::StreamingMemory(chip)));
+            s.graphics.streaming_memory=Some(chip);
+            assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));
+        }
+        s.graphics.choice=Choice::Auto;
+    }
+}
+
+#[test]
 fn manual_quality_uses_all_source_choices_preserves_custom_and_keeps_auto_gated(){
     let mut s=snap();s.supports.manual_quality=true;
     for lang in [Lang::En,Lang::Cs]{

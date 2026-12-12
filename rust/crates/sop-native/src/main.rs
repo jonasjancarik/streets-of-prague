@@ -3168,7 +3168,7 @@ impl App {
             Action::Edit(_) if self.manual_quality_pending()||self.auto_quality_pending()=>{},
             // Settings > Graphics: applied by the post/mirror owners first,
             // written only once accepted (a refusal keeps everything as before).
-            Action::Edit(edit @ (Edit::ManualQuality(_) | Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
+            Action::Edit(edit @ (Edit::ManualQuality(_) | Edit::Glow(_) | Edit::Ambient(_) | Edit::Reflections(_)|Edit::Water(_)|Edit::Shadows(_)|Edit::CloseRelief(_)|Edit::StreetDetail(_)|Edit::GroundFine(_)|Edit::StreamingMemory(_)|Edit::StreetDistance(_)|Edit::Roof(_)|Edit::Canopy(_)|Edit::LightFx(_)|Edit::Filtering(_)|Edit::Sharpness(_)|Edit::Textures(_)|Edit::Samples(_)|Edit::PeopleShadows(_)|Edit::Probe(_)|Edit::Population(_)|Edit::Look(_))) => {
                 if let Some(receipt) = self.graphics_edit(edit) {
                     self.settings_receipt = Some(receipt);
                 }
@@ -11124,6 +11124,11 @@ impl ApplicationHandler<Event> for App {
                     return;
                 }
                 self.poll_auto_quality();
+                if self.options.rapier_r2 && !self.manual_quality_pending() && !self.auto_quality_pending()
+                    && let (Some(stream),Some(gpu))=(&mut self.streaming,&self.gpu) {
+                    stream.refresh_memory(&gpu.renderer.adapter,self.audio_preferences.graphics().choice,
+                        self.graphics_settings.inputs(),self.image_quality.half(),self.audio_preferences.streaming_memory,Instant::now());
+                }
                 if let Some(event)=self.take_auto_deferred(){self.user_event(event_loop,event);return;}
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f64();
