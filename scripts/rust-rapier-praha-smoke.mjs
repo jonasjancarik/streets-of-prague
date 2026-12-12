@@ -249,7 +249,38 @@ export function sourcePlan(index,reference,mapped,tile){
     walking_point:project([78,-211]),
     route_scope:'existing qualified Zborovska/Petrinska geographic review waypoints reprojected to actual Praha; ordinary collision/support remain authoritative'};
 }
-export async function selfTest(projectRoot=root){const root=resolve(projectRoot);selfTestProductFootGuard();selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();selfTestStartPlaces();await readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
+// Native Pause retains the last row, including Weather (4). Follow the
+// shorter direction in the nine-item menu without extending the input guard.
+export async function selectSavedGames(call){
+  const rows=9, target=2;
+  let s=await call({op:'pause_menu',action:'toggle'});
+  for(let n=0;n<5;n++){
+    const {open,selected}=s.pause_menu.state;
+    assert(open&&Number.isInteger(selected)&&selected>=0&&selected<rows);
+    if(selected===target)return s;
+    const down=(target-selected+rows)%rows;
+    s=await call({op:'pause_menu',action:down<rows-down?'down':'up'});
+  }
+  assert(s.pause_menu.state.open);
+  assert.equal(s.pause_menu.state.selected,target);
+  return s;
+}
+
+export async function selfTest(projectRoot=root){
+  for(let selected=0;selected<9;selected++){
+    const state={open:false,selected};
+    const actions=[];
+    await selectSavedGames(async ({action})=>{
+      actions.push(action);
+      if(action==='toggle')state.open=!state.open;
+      else state.selected=(state.selected+(action==='down'?1:8))%9;
+      return {pause_menu:{state}};
+    });
+    assert.equal(state.selected,2);
+    assert(actions.length<=5);
+    if(selected===4)assert.deepEqual(actions,['toggle','up','up']);
+  }
+  const root=resolve(projectRoot);selfTestProductFootGuard();selfTestManualQualityPublication();assert.equal(graphicsInput([]),null);for(const tier of ['auto','ultra','high','medium','low','lowest'])assert.equal(graphicsInput(['--graphics='+tier]),tier);for(const args of [['--graphics=custom'],['--graphics=high','--graphics=low']])assert.throws(()=>graphicsInput(args));oldTest();selfTestStartPlaces();await readinessSelfTest();await fixedStepTest();await treeWalkTest();const index=JSON.parse(read(join(root,'public/data/praha_now/index.json'),2*1024*1024)),reference=JSON.parse(read(join(root,'public/data/ujezd_now/index.json'),2*1024*1024));
   const p=sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),JSON.parse(read(join(root,'public/data/praha_now/tiles/52_61.json'),2*1024*1024)));
   for(const q of [...p.rows.map(r=>r.point),...p.approach_points,p.walking_point,p.contact_reverse_point])assert.deepEqual(q.map((v,a)=>Math.floor((v+index.origin[a])/index.tile)),p.home,'first contact path escaped real Home');
   assert.throws(()=>sourcePlan(index,reference,JSON.parse(read(join(root,'public/data/praha_now/street-furniture.json'),2*1024*1024)),{drive:[]}));
@@ -763,7 +794,7 @@ export async function main(argv,scenario=null){
   async function parkingTurn(s,move=step){let turned=0,lastHeading=s.game.car.h;const initial=lastHeading;for(const [target,direction,steer]of [[1.2,1,1],[2.5,-1,-1],[Math.PI,1,1]]){for(let n=0;n<2400&&turned<target;n++){const c=s.game.car,v=c.vx*Math.cos(c.h)+c.vy*Math.sin(c.h);s=await move({throttle:Math.max(-.5,Math.min(.5,(direction*.75-v)*1.2)),steer});turned+=wrap(s.game.car.h-lastHeading);lastHeading=s.game.car.h;assert(turned>-.2);}assert(turned>=target,'ordinary three-point turn obstructed');s=await move({handbrake:true},180);turned+=wrap(s.game.car.h-lastHeading);lastHeading=s.game.car.h;}assert(Math.abs(wrap(s.game.car.h-initial-Math.PI))<.15);return s;}
   async function inspectBins(s){await step({handbrake:true},180);s=await call({op:'interact'});for(let n=0;n<420&&(s.game.driving||s.game.boarding.play);n++)s=await step({});assert(!s.game.driving&&!s.game.boarding.play);const exit=[s.game.walker.x,s.game.walker.y];await walkTo(source.walking_point,'source-standing-bins');await turnTo(source.rows.find(r=>r.row===source.contact_row).point);await call({op:'orbit',yaw:0,pitch:-.28});const eye=await shot('r1-standing-pedestrian-eye','eye');assert(eye.capture_draw.furniture_bin_draws>0);await shot('r1-standing-top','overhead');await walkTo(exit,'actual-return-door');return board();}
   async function saved(slot){let s=await call({op:'status'});while(s.save.busy){await sleep(30);s=await call({op:'status'});}const count=s.save.completed;await call({op:'save',slot});const until=Date.now()+15000;do{s=await call({op:'status'});if(!s.save.busy&&s.save.completed>count)break;await sleep(30);}while(Date.now()<until);assert(!s.save.busy&&s.save.completed>count&&s.save.last_slot===slot);savedRaw=read(slotPath(profile,slot),1024*1024);const saved=validator.upgrade(JSON.parse(savedRaw));assert(saved&&saved.car===null&&saved.clock===s.progress.clock);mark('source-f5',s);return s;}
-  async function menuReload(label){let s=await call({op:'pause_menu',action:'toggle'});for(let n=0;n<5&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
+  async function menuReload(label){let s=await selectSavedGames(call);await call({op:'pause_menu',action:'activate'});const until=Date.now()+15000;do{s=await call({op:'status'});if(s.saved_games?.state.open&&s.saved_games.operation==='Idle')break;await sleep(30);}while(Date.now()<until);assert(s.saved_games.state.open);for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!=='hand:1';n++)s=await call({op:'saved_games',action:'down'});assert.equal(s.saved_games.state.selected_slot,'hand:1');const epoch=s.pause_menu.scene_epoch;await call({op:'saved_games',action:'activate'});await call({op:'saved_games',action:'activate'});s=await ready(label);assert.equal(s.pause_menu.scene_epoch,epoch+1);assert.equal(hash(read(slotPath(profile,'auto'),1024*1024)),hash(savedRaw));return s;}
   async function shortProductThroughput(initial){
     assert.equal(initial.detailed_avatar.body,throughputCharacter,'ordinary stored Character did not reach actual first Start');
     const receipt={mode:throughputMode,product_step_projection:{requested:briefProductStep,scope:briefProductStep?PRODUCT_STEP_SCOPE:null,replies:productStepReplies},queue_redraw_baseline:queueRedrawBaseline,complete:false,correctness_only:true,performance_qualified:false,identity:{binary_sha256:binaryHash,graphics:fixedGraphics,character:characterInputProof,seed_sha256:seedHash,runtime_manifest:productRuntime.manifest_sha256,runtime_inputs_sha256:hash(JSON.stringify(productRuntime.inputs)),initial_time_ms:initialTime,load_policy:'status-only-before-and-after-warm-existing-ready-deadlines-census-v2'},phases:[],logical_controls:[],measured_wall_ms:0};
