@@ -8697,10 +8697,12 @@ impl App {
             let rows = self.settings_panel.rows(snapshot);
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if self.saved_games.is_open() {
+            self.saved_games.sync_controller(self.pad.using_pad(), saved_snapshot);
             let rows = self
                 .saved_games
                 .rows(saved_snapshot, self.launched.elapsed());
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            // This panel renders its own localized device hints. Leave save text intact.
+            pointer_layout=gpu.renderer.hud_with_layout(rows, gpu.config.width, gpu.config.height);
         } else if self.weather.borrow().open {
             let mut weather=self.weather.borrow_mut();let rows=weather.rows(self.pause_menu.status().language,self.progress.weather.kind(),self.progress.weather.fixed,self.progress.weather.live);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.pause_menu.is_open() {
@@ -11636,7 +11638,7 @@ impl ApplicationHandler<Event> for App {
                         },
                         self.game.car.speed() * 3.6,
                         fps,
-                        gpu.renderer.vertex_count / 3
+                        gpu.renderer.world_triangles()
                     ));
                     tracing::info!(
                         frames = self.frames,

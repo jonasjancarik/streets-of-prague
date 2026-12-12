@@ -173,6 +173,9 @@ impl Panel {
         self.entries = catalog.entries;
         self.issue = catalog.issue;
         self.selected = selected;
+        if self.controller_control.is_some() {
+            self.controller_control = Some(self.focused_control());
+        }
         self.dirty = true;
     }
     pub fn report(&mut self, notice: Notice) {
@@ -299,6 +302,39 @@ impl Panel {
         self.dirty = true;
         Action::Consumed
     }
+    fn enabled(&self, control: Control) -> bool {
+        match control {
+            Control::Load | Control::Export => {
+                self.entries.get(self.selected).is_some_and(|e| e.readable)
+            }
+            Control::Delete => !self.entries.is_empty(),
+            Control::Refresh => true,
+        }
+    }
+    fn focused_control(&self) -> Control {
+        self.controller_control
+            .filter(|&c| self.enabled(c))
+            .or_else(|| CONTROLS.into_iter().find(|&c| self.enabled(c)))
+            .expect("Refresh is always available")
+    }
+    // Wait for the first catalog before choosing the initial controller action.
+    // An empty cache while reading must not select Refresh over a loadable slot.
+    pub fn sync_controller(&mut self, using_pad: bool, snapshot: Snapshot) {
+        if !using_pad {
+            self.pointer_takeover();
+        } else if self.open
+            && self.controller_control.is_none()
+            && snapshot.operation == Operation::Idle
+            && snapshot.enabled
+        {
+            self.controller_control = Some(match self.confirm.as_ref().map(|c| c.intent) {
+                Some(Intent::Delete) => Control::Delete,
+                Some(Intent::Load) => Control::Load,
+                None => self.focused_control(),
+            });
+            self.dirty = true;
+        }
+    }
     /// Source panel semantics: directions focus visible controls, A activates
     /// one, B backs out. No extra gameplay button mapping or IO authority.
     pub fn controller_input(&mut self, key: Key, snapshot: Snapshot, now: Duration) -> Action {
@@ -309,17 +345,7 @@ impl Panel {
         {
             return self.input_key(key, snapshot, now);
         }
-        let readable = self.entries.get(self.selected).is_some_and(|e| e.readable);
-        let has_entry = !self.entries.is_empty();
-        let enabled = |c: Control| match c {
-            Control::Load | Control::Export => readable,
-            Control::Delete => has_entry,
-            Control::Refresh => true,
-        };
-        let mut control = self
-            .controller_control
-            .filter(|c| enabled(*c))
-            .unwrap_or_else(|| *CONTROLS.iter().find(|c| enabled(**c)).unwrap());
+        let mut control = self.focused_control();
         if matches!(key, Key::Left | Key::Right) {
             let mut index = CONTROLS.iter().position(|c| *c == control).unwrap();
             loop {
@@ -330,7 +356,7 @@ impl Panel {
                         CONTROLS.len() - 1
                     })
                     % CONTROLS.len();
-                if enabled(CONTROLS[index]) {
+                if self.enabled(CONTROLS[index]) {
                     control = CONTROLS[index];
                     break;
                 }
@@ -356,16 +382,7 @@ impl Panel {
             }
         } else {
             let action = self.input_key(key, snapshot, now);
-            if matches!(key, Key::Up | Key::Down)
-                && matches!(control, Control::Load | Control::Export)
-                && !self.entries.get(self.selected).is_some_and(|e| e.readable)
-            {
-                self.controller_control = Some(if self.entries.is_empty() {
-                    Control::Refresh
-                } else {
-                    Control::Delete
-                });
-            }
+            self.controller_control = Some(self.focused_control());
             action
         }
     }
@@ -476,6 +493,10 @@ impl Panel {
             Operation::Loading => "LOADING GAME",
             Operation::Idle if !snapshot.enabled => "SAVING IS OFF FOR THIS RUN",
             Operation::Idle => match self.confirm.as_ref().map(|c| c.intent) {
+                Some(Intent::Load) if self.controller_control.is_some() => "SURE - A AGAIN TO LOAD",
+                Some(Intent::Delete) if self.controller_control.is_some() => {
+                    "SURE - A AGAIN TO DELETE"
+                }
                 Some(Intent::Load) => "SURE - ENTER AGAIN TO LOAD",
                 Some(Intent::Delete) => "SURE - D AGAIN TO DELETE",
                 None => match self.notice {
@@ -501,10 +522,7 @@ impl Panel {
             // Same enabled controls as controller_input; fixed storage and width.
             self.lines[13].clear();
             for candidate in CONTROLS {
-                let readable = self.entries.get(self.selected).is_some_and(|e| e.readable);
-                if matches!(candidate, Control::Load | Control::Export) && !readable
-                    || candidate == Control::Delete && self.entries.is_empty()
-                {
+                if !self.enabled(candidate) {
                     continue;
                 }
                 if !self.lines[13].is_empty() {
@@ -526,10 +544,8 @@ impl Panel {
                     self.lines[13].push(')');
                 }
             }
-            if self.confirm.is_some() && snapshot.operation == Operation::Idle && snapshot.enabled {
-                self.lines[12].clear();
-                self.lines[12].push_str(text(self.lang, "SURE - A AGAIN TO CONFIRM"));
-            } else if snapshot.operation == Operation::Idle
+            if self.confirm.is_none()
+                && snapshot.operation == Operation::Idle
                 && snapshot.enabled
                 && self.notice == Notice::None
                 && self.issue.is_none()

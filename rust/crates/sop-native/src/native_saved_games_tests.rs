@@ -24,6 +24,77 @@ fn catalog(n: usize) -> Catalog {
     }
 }
 #[test]
+fn controller_refresh_keeps_the_highlight_and_action_in_sync() {
+    let mut panel = Panel::default();
+    panel.open();
+    panel.install(catalog(1));
+    panel.controller_input(Key::Right, idle(), Duration::ZERO);
+    panel.controller_input(Key::Right, idle(), Duration::ZERO);
+    assert_eq!(panel.status().controller_control, Some(Control::Export));
+    let mut damaged = catalog(1);
+    damaged.entries[0].readable = false;
+    panel.install(damaged);
+    assert_eq!(panel.status().controller_control, Some(Control::Delete));
+    assert!(panel.rows(idle(), Duration::ZERO)[13].contains("(DELETE)"));
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), Duration::ZERO),
+        Action::Consumed
+    );
+    assert!(panel.rows(idle(), Duration::ZERO)[12].contains("A AGAIN TO DELETE"));
+    panel.set_language(Lang::Cs);
+    assert!(!panel.status().confirming);
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), Duration::ZERO),
+        Action::Consumed
+    );
+    assert!(panel.rows(idle(), Duration::ZERO)[12].contains("A znovu smaže"));
+    panel.install(catalog(0));
+    assert!(!panel.status().confirming);
+    assert_eq!(panel.status().controller_control, Some(Control::Refresh));
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), Duration::ZERO),
+        Action::Refresh
+    );
+}
+#[test]
+fn controller_initial_focus_waits_for_catalog_and_preserves_input_handover() {
+    let mut panel = Panel::default();
+    let now = Duration::ZERO;
+    panel.open();
+    panel.sync_controller(
+        true,
+        Snapshot {
+            operation: Operation::Reading,
+            ..idle()
+        },
+    );
+    assert_eq!(panel.status().controller_control, None);
+    panel.install(catalog(1));
+    panel.sync_controller(true, idle());
+    assert!(panel.rows(idle(), now)[13].contains("(LOAD)"));
+    let revision = panel.status().revision;
+    panel.sync_controller(true, idle());
+    panel.rows(idle(), now);
+    assert_eq!(panel.status().revision, revision);
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), now),
+        Action::Consumed
+    );
+    assert!(panel.rows(idle(), now)[12].contains("A AGAIN TO LOAD"));
+    panel.sync_controller(false, idle());
+    assert!(panel.rows(idle(), now)[12].contains("ENTER AGAIN TO LOAD"));
+    assert_eq!(panel.input(Key::Delete, idle(), now), Action::Consumed);
+    panel.sync_controller(true, idle());
+    assert!(panel.rows(idle(), now)[13].contains("(DELETE)"));
+    assert!(panel.rows(idle(), now)[12].contains("A AGAIN TO DELETE"));
+    panel.rows(idle(), CONFIRM);
+    assert!(!panel.status().confirming);
+    assert_eq!(
+        panel.controller_input(Key::Activate, idle(), CONFIRM),
+        Action::Consumed
+    );
+}
+#[test]
 fn controller_focus_activates_existing_save_actions_and_keeps_guards() {
     let mut panel = Panel::default();
     panel.open();

@@ -933,9 +933,11 @@ export async function main(argv,scenario=null){
     }catch(error){receipt.error=error.stack;throw error;}
     finally{json(path,receipt);}
   }
-  async function productFeatures(){
+  async function productFeatures({controllerOnly=false}={}){
+    assert(fullProductProfile && fixedGraphics==='auto');
+    const evidence = join(out,controllerOnly?'saved-controller.json':'product-features.json');
     let s=valid(await call({op:'status'}));assert(!s.game.driving&&!s.game.boarding.play&&!s.game.paused);
-    const receipt={complete:false,hardware_qualified:false,captures:[],observations:[]};json(join(out,'product-features.json'),receipt);
+    const receipt={complete:false,hardware_qualified:false,captures:[],observations:[]};json(evidence,receipt);
     const originalLanguage=s.pause_menu.state.language;
     const stable=v=>({epoch:v.physics.epoch,sequence:v.physics.scene.steps,body:v.detailed_avatar.body,clock:v.progress.clock,money:v.progress.money,health:v.progress.health,elapsed:v.game.elapsed,walker:v.game.walker,car:v.game.car});
     const initial=stable(s),manualPrefix='kv-'+Buffer.from('save:hand:').toString('hex');
@@ -954,7 +956,12 @@ export async function main(argv,scenario=null){
     async function openSaved(){
       s=await call({op:'status'});if(!s.pause_menu.state.open)s=await call({op:'pause_menu',action:'toggle'});
       for(let n=0;n<7&&s.pause_menu.state.selected!==2;n++)s=await call({op:'pause_menu',action:'down'});
-      assert.equal(s.pause_menu.state.selected,2);await call({op:'pause_menu',action:'activate'});
+      assert.equal(s.pause_menu.state.selected,2);
+      if(controllerOnly){
+        await pad.step({buttons:0},1);
+        await pad.step({buttons:1},1);
+        await pad.step({buttons:0},1);
+      }else await call({op:'pause_menu',action:'activate'});
       s=await waitFor(v=>v.saved_games.state.open&&v.saved_games.operation==='Idle','feature Saved Games catalog');
       for(let n=0;n<s.saved_games.state.entries&&s.saved_games.state.selected_slot!==slot;n++)s=await call({op:'saved_games',action:'down'});
       assert.equal(s.saved_games.state.selected_slot,slot);assert(s.game.paused);unchanged(s);return s;
@@ -965,11 +972,26 @@ export async function main(argv,scenario=null){
       checkFacadeCapture({...state,...draw},state.game.view,label,facadeProof);unchanged(state);
       receipt.captures.push({label,image:label+'.png',status:label+'.json',language:state.saved_games.state.language,control:state.saved_games.state.controller_control});return state;
     }
+    async function checkArmed(name){
+      assert(s.saved_games.state.confirming);
+      observe('controller-'+name+'-armed',s);
+      if(controllerOnly){
+        const captured=await featurePicture('saved-controller-'+name+'-armed');
+        assert(captured.saved_games.state.confirming);
+        assert.equal(captured.saved_games.state.controller_control,s.saved_games.state.controller_control);
+      }
+    }
     try{
       await call({op:'pause_menu',action:'toggle'});if(originalLanguage!=='en')await call({op:'pause_menu',action:'language'});
-      await openSaved();await tap(0);assert.equal(s.saved_games.state.controller_control,'Load');assert(s.saved_games.state.confirming);observe('controller-load-armed',s);
+      await openSaved();
+      if(controllerOnly){
+        await featurePicture('saved-controller-initial');
+        s=await waitFor(v=>v.saved_games.state.controller_control==='Load','controller initial focus');
+        assert(!s.saved_games.state.confirming);
+      }
+      await tap(0);assert.equal(s.saved_games.state.controller_control,'Load');await checkArmed('load');
       await tap(1);assert(!s.saved_games.state.open&&!s.saved_games.state.confirming&&s.pause_menu.state.open&&s.game.paused);
-      await openSaved();await tap(15);assert.equal(s.saved_games.state.controller_control,'Delete');await tap(0);assert(s.saved_games.state.confirming);observe('controller-delete-armed',s);
+      await openSaved();await tap(15);assert.equal(s.saved_games.state.controller_control,'Delete');await tap(0);await checkArmed('delete');
       await tap(1);assert(!s.saved_games.state.open&&!s.saved_games.state.confirming&&s.pause_menu.state.open&&s.game.paused);
       await openSaved();await tap(15);await tap(15);assert.equal(s.saved_games.state.controller_control,'Export');assert(!s.saved_games.state.confirming);observe('controller-export-focus-only',s);
       await tap(15);assert.equal(s.saved_games.state.controller_control,'Refresh');await tap(0);
@@ -977,16 +999,21 @@ export async function main(argv,scenario=null){
       s=await featurePicture('product-controller-en-refresh');assert.equal(s.saved_games.state.language,'en');
       await tap(1);await call({op:'pause_menu',action:'language'});await openSaved();await tap(15);
       assert.equal(s.saved_games.state.language,'cs');assert.equal(s.saved_games.state.controller_control,'Delete');await featurePicture('product-controller-cs-delete');
-      await tap(0);assert(s.saved_games.state.confirming);observe('controller-cs-delete-armed',s);await tap(1);
+      await tap(0);await checkArmed('cs-delete');await tap(1);
       s=await call({op:'status'});if(s.pause_menu.state.language!==originalLanguage)await call({op:'pause_menu',action:'language'});
       unchanged(await pad.step({buttons:0},1));s=unchanged(await call({op:'pause_menu',action:'close'}));assert(!s.pause_menu.state.open&&!s.game.paused);receipt.controller={complete:true,slot,manual_sha256:files,pad:pad.stats,destructive_actions:0};
+      if(controllerOnly){
+        receipt.scope='Saved Games controls only, software pad, no physical device or material qualification';
+        receipt.complete=true;
+        return receipt;
+      }
       receipt.material_look=await checkGlobalLook({call:async command=>validateProductPackets(valid(await call(command))),shot:async(...args)=>validateProductPackets(await shot(...args)),profile,residentStopOnly:true});
       assert.deepEqual(manualFiles(),files,'MaterialLook changed manual saves');
       receipt.complete=true;return receipt;
     }catch(error){receipt.error=error.stack;throw error;}
     finally{
       let cleanupError;try{s=await call({op:'status'});if(s.saved_games.state.open)s=await call({op:'saved_games',action:'back'});if(s.pause_menu.state.open&&!s.settings.open){if(s.pause_menu.state.language!==originalLanguage)await call({op:'pause_menu',action:'language'});await call({op:'pause_menu',action:'close'});}}catch(error){receipt.cleanup_error=error.stack;cleanupError=error;}
-      json(join(out,'product-features.json'),receipt);if(cleanupError&&!receipt.error)throw cleanupError;
+      json(evidence,receipt);if(cleanupError&&!receipt.error)throw cleanupError;
     }
   }
   async function productTours(initial){
@@ -1082,7 +1109,7 @@ export async function main(argv,scenario=null){
       mark('saved-foot-resume-checked',s);await stop();passed=true;
     }else{
     if(!scenario?.ownedSeed&&!scenario?.initialFoot){s=await walkTo(nearestFrontDoor(s),'walk-to-real-hatch');s=await board();}
-    if(scenario?.initialFoot){assert(!s.game.driving&&!s.game.boarding.play&&s.game.walker.flight===null);mark('source-foot-scenario-start',{...s,parked_setup:{initial_foot:true,original_prelude:false,seed_unchanged:!newStart,new_game:!!newStart}});}if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},scenario?.initialFoot?'foot':'car'));result=await (scenario?.observe??observe)({call,step,ownedDriveStep,shot,mark,ready,focusWindow,data,index,district,initialFoot:!!scenario?.initialFoot,parkingTurn,inspectBins,walkTo,turnTo,recordWalkRoute,recordRoute:way=>recordWalkRoute(way,'drive'),saved,menuReload,profile,source,facadeProof,neighborObserver:source.western?context=>observeWestern({...context,source,recordWalkRoute}):null});if(helpCheck)result.controls_help=helpPictures;await stop();
+    if(scenario?.initialFoot){assert(!s.game.driving&&!s.game.boarding.play&&s.game.walker.flight===null);mark('source-foot-scenario-start',{...s,parked_setup:{initial_foot:true,original_prelude:false,seed_unchanged:!newStart,new_game:!!newStart}});}if(helpCheck)helpPictures.push(...await checkControlsHelp({call,step,shot,mark},scenario?.initialFoot?'foot':'car'));result=await (scenario?.observe??observe)({call,step,ownedDriveStep,shot,mark,ready,focusWindow,data,index,district,initialFoot:!!scenario?.initialFoot,parkingTurn,inspectBins,walkTo,turnTo,recordWalkRoute,checkSavedController:()=>productFeatures({controllerOnly:true}),recordRoute:way=>recordWalkRoute(way,'drive'),saved,menuReload,profile,source,facadeProof,neighborObserver:source.western?context=>observeWestern({...context,source,recordWalkRoute}):null});if(helpCheck)result.controls_help=helpPictures;await stop();
     if(scenario?.movingAutoCheck){assert(result?.completed&&result?.branch==='live_unpaused_auto','moving Auto prefix did not complete');passed=true;}else{
     const savedSnapshot=validator.upgrade(JSON.parse(savedRaw));s=await start('hand:1');assert.equal(s.progress.clock,savedSnapshot.clock);assert(s.physics.poses.every(p=>!p.detached));await shot('r1-fresh-third','third');await stop();passed=true;
     }
