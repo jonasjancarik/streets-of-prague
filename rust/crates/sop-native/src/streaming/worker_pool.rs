@@ -98,6 +98,23 @@ pub(crate) fn reserve_plain_ground<T>(
     }
     reserve_available_worker(cache, budget, &mut None)
 }
+/// Only after a plain ground worker has joined, with no cooks or donor
+/// aliases. Keep the entire output plus the bounded construction floor
+/// when available. The old page and retirement record stay separately paid.
+pub(crate) fn finish_plain_ground<T>(
+    cache: &Cache<T>,
+    permit: &mut TemporaryCpu,
+    output: usize,
+) -> anyhow::Result<()> {
+    use sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES;
+    anyhow::ensure!(cache.owns_temporary_cpu(permit), "foreign joined ground worker");
+    anyhow::ensure!(output <= permit.bytes(), "ground output exceeds paid worker");
+    let keep = output.saturating_add(GENERATED_MIN_BYTES);
+    if keep < permit.bytes() {
+        permit.shrink_to(keep)?;
+    }
+    Ok(())
+}
 pub(crate) fn reserve_measured_retry<T>(cache:&Cache<T>,ticket:sop_world::streaming::Ticket,
     budget:sop_world::tile_job::physics_budget::WorkerBudget,idle:&mut Option<TemporaryCpu>)->Option<SourceRetry>{
     let needed=cache.resident(ticket.tile).filter(|r|r.ticket==ticket)?.cpu_rejection?.needed_bytes;
@@ -280,6 +297,28 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn joined_plain_ground_preserves_output_and_frees_lamp_credit() {
+        use sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES;
+        let budget = Budget { tiles: 2, jobs: 1, cpu_bytes: 2048*MIB, gpu_bytes: 1 };
+        let cache = Cache::<()>::new(budget).unwrap();
+        let foreign = Cache::<()>::new(budget).unwrap();
+        let held = cache.reserve_temporary_cpu(cache.cpu_headroom()-308_415_672).unwrap();
+        let mut worker = cache.reserve_temporary_cpu(308_415_672).unwrap();
+        assert!(cache.reserve_temporary_cpu(169_184).is_none());
+        assert!(finish_plain_ground(&foreign, &mut worker, 71_255_171).is_err());
+        assert!(finish_plain_ground(&cache, &mut worker, 308_415_673).is_err());
+        assert_eq!(cache.cpu_headroom(), 0);
+        for _ in 0..2 {
+            finish_plain_ground(&cache, &mut worker, 71_255_171).unwrap();
+            assert_eq!(worker.bytes(), 71_255_171 + GENERATED_MIN_BYTES);
+            assert_eq!(cache.cpu_headroom(), 308_415_672-worker.bytes());
+        }
+        let lamp = cache.reserve_temporary_cpu(169_184).unwrap();
+        drop(worker);
+        assert_eq!(cache.cpu_headroom(), 308_415_672-169_184);
+        drop((lamp, held));
+    }
     #[test]
     fn plain_ground_replacement_uses_only_paid_current_headroom() {
         use sop_world::tile_job::physics_budget::{GENERATED_MIN_BYTES, WorkerBudget};

@@ -96,6 +96,25 @@ struct Pending {
     retirement_cpu:Option<TemporaryCpu>,
 }
 impl Pending {
+    fn metered_plain_ground(&self) -> bool {
+        !self.key.capture && !self.key.scene && !self.scene_expected
+            && self.key.neighbors.is_empty()
+            && matches!(self.budget, sop_world::tile_job::physics_budget::WorkerBudget::SourceGroundWithin { .. })
+    }
+    // A joined replacement for a required visible home needs its old image
+    // and the new packet at once. Quote both through the same union that
+    // funds uploads and retires only off-keep optional images after ACK.
+    fn needs_render_claim(&self, cache: &Cache<PreparedTile>, protected: bool,
+        spacing: Option<sop_world::ground_quality::Spacing>, roof_clutter: bool) -> bool {
+        if self.key.scene || self.scene_expected { return true; }
+        let old = self.key.replacement.old();
+        protected && cache.resident(old.tile).is_some_and(|r| {
+            r.ticket == old && r.payload.as_ref().is_some_and(|p| {
+                p.world.render_spacing != spacing || p.world.render_roof_clutter != roof_clutter
+                    || (r.required() && self.candidate.is_some() && self.metered_plain_ground())
+            })
+        })
+    }
     /// Cancellation is sealed even if demand returns before the worker's ack.
     /// Both update and completion must use this SAME live ownership predicate.
     fn current(&self,epoch:u64,cache:&Cache<PreparedTile>,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,required:bool)->bool{
@@ -141,8 +160,8 @@ impl State {
     pub(crate) fn hold_source_retirement(&mut self){self.wait=Some("Source parked semantic retirement acknowledgement");}
     pub(crate) fn required_render(&self,cache:&Cache<PreparedTile>,renderer:&Renderer,spacing:Option<sop_world::ground_quality::Spacing>,roof_clutter:bool,protected:impl Fn(TileId)->bool)->Option<RequiredRender>{
         let p=self.pending.as_ref()?;
-        let quality_required=protected(p.key.replacement.old().tile)&&cache.resident(p.key.replacement.old().tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.render_spacing!=spacing||p.world.render_roof_clutter!=roof_clutter);
-        if !(p.key.scene||p.scene_expected||quality_required)||!p.current(self.epoch,cache,spacing,roof_clutter,true){return None;}
+        if !p.needs_render_claim(cache,protected(p.key.replacement.old().tile),spacing,roof_clutter)
+            || !p.current(self.epoch,cache,spacing,roof_clutter,true){return None;}
         let r=cache.resident(p.key.replacement.old().tile)?;
         let render=match r.readiness{
             Readiness::Coarse|Readiness::Fine=>true,
@@ -598,14 +617,14 @@ impl Streaming {
             // keep its existing full-worker contract rather than losing this
             // exact same-permit handoff through that independent path.
             if handoff.is_none()&&render && self.publish_collision_before_image(physics,renderer,&mut pending,continuation,next_room)?{return Ok(false);}
+            let mandatory = pending.needs_render_claim(&self.cache, self.required_gpu.protected(old),
+                self.ground_spacing, self.roof_clutter);
             let candidate = pending.candidate.as_mut().unwrap();
             let normal = candidate.tile.chunks.len();
             let typed = candidate.tile.facade_chunks.len();
             if render {
             // CPU/collision replacement remains independent. A new visual
             // candidate cannot spend unknown/outstanding mandatory page credit.
-            let mandatory=pending.key.scene||pending.scene_expected
-                ||self.required_gpu.protected(old)&&self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter);
             let prior_ready=if mandatory{self.required_gpu.base_complete}else{self.required_gpu.complete};
             if !pending.charged && !prior_ready {
                 self.upgrades.wait=Some("required_render_union");
@@ -1156,9 +1175,12 @@ impl Streaming {
         }
         match done.result {
             Ok((tile, cooked)) => {
-                let permit = done
+                let mut permit = done
                     .permit
                     .context("R1 successful upgrade lost its reservation")?;
+                if cooked.is_none() && self.upgrades.pending.as_ref().unwrap().metered_plain_ground() {
+                    worker_pool::finish_plain_ground(&self.cache, &mut permit, tile.cpu_budget_bytes)?;
+                }
                 let gpu_bytes = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()
                     + tile.facade_chunks.iter().map(|c| c.bytes()).sum::<usize>()+tile.land_use.as_ref().ok().and_then(Option::as_ref).map_or(0,|p|p.gpu_bytes());
                 self.upgrades.pending.as_mut().unwrap().candidate = Some(Candidate {
