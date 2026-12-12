@@ -518,11 +518,22 @@ impl Inputs {
                         "complete multi-tile landmark donor preparation pending"
                     );
                     let neighbor = neighbors.remove(0);
+                    // The decoded input stays charged in held. Replacement
+                    // carries another Arc to that same allocation, or a new
+                    // decode if the input was encoded. Keep both Arc handles
+                    // and every replacement-specific buffer in the overlap.
+                    let mut replacement_bytes = replacement.retained_bytes();
+                    if let Input::Ready(original) = &named.input {
+                        ensure!(Arc::ptr_eq(original, &replacement.model),
+                            "landmark replacement changed decoded model owner");
+                        replacement_bytes = replacement_bytes.checked_sub(original.retained_bytes())
+                            .context("landmark shared model accounting")?;
+                    }
                     let live = crate::streaming::checked_bytes([
                         other_live,
                         held,
                         out.retained_bytes(),
-                        replacement.retained_bytes(),
+                        replacement_bytes,
                         64 * 1024,
                     ])?;
                     let available = budget

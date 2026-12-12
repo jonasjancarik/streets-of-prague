@@ -54,10 +54,9 @@ impl WorkerBudget {
     pub fn for_ground_donors(coverage: &[crate::native_wires::Coverage]) -> Result<Self> {
         let models = donor_models(coverage)?;
         // The entire pin still counts against input bytes in donor_loan.
-        // A single plain donor needs no extra model loan. Multiple pins can
-        // carry a reciprocal home through a nested landmark reconstruction,
-        // which still needs the larger parent allowance.
-        if models == 0 && coverage.len() == 1 {
+        // A reciprocal alias uses the parent's remaining live allowance.
+        // Only models already held by the donors need a separate model loan.
+        if models == 0 && !coverage.is_empty() {
             return Ok(Self::SourceGround);
         }
         let bytes = Self::SourceGround.bytes().checked_add(models)

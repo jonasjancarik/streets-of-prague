@@ -583,7 +583,10 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
             name == "rudolfinum" && error.contains("multi-tile landmark changed unrelated Source cell")
         ));
         drop(missing);
-        let model = build(home, &[pin, base], false)?;
+        let pins = [pin, base];
+        use crate::tile_job::physics_budget::WorkerBudget;
+        assert_eq!(WorkerBudget::for_ground_donors(&pins)?, WorkerBudget::SourceGround);
+        let model = build(home, &pins, false)?;
         let marks = &model.world.landmarks;
         assert!(marks.errors.is_empty(), "{:?}",marks.errors);
         assert!(model.world.passages.prepared.is_some());
