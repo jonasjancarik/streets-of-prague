@@ -258,7 +258,18 @@ impl Streaming {
     pub(crate) fn parking_cpu_donor_should_yield(&self,held_fixed:bool,paused_parking:bool)->bool{worker_pool::yield_parking_for_cpu_donor(&self.cache,held_fixed,paused_parking)}
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
-    pub(crate) fn parking_credit(&mut self,bytes:usize)->Option<Arc<sop_world::streaming::TemporaryCpu>>{self.worker_pool.reserve_parking(&self.cache,bytes)}
+    pub(crate) fn parking_credit(&mut self, ticket: Ticket, bytes: usize) -> Option<Arc<sop_world::streaming::TemporaryCpu>> {
+        if self.parking_wire_priority() != Some(ticket) { return None; }
+        let permit = self.worker_pool.reserve_parking(&self.cache, bytes);
+        // Wire production has already finished here. Its smaller invoice no
+        // longer describes the actual home, post snapshot and recipe worker.
+        // Mark only a joined, uncharged optional upload for ordinary stale
+        // retirement. The caller retries after its buffers really drop.
+        if permit.is_none() && self.parking_wire_receipt(ticket).is_some() {
+            self.upgrades.yield_for_parking_recipe(bytes, self.cache.cpu_headroom());
+        }
+        permit
+    }
     pub(crate) fn set_parking_wire_home(&mut self,home:Option<Ticket>)->Result<()>{
         anyhow::ensure!(home.is_none_or(|t|self.cache.resident(t.tile).is_some_and(|r|r.ticket==t&&r.payload.is_some())),"parking wire actual accepted home");
         if self.parking_wire_home!=home{self.parking_wire_home=home;self.last_demand=None;}Ok(())
