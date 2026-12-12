@@ -414,6 +414,18 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
         return;
     }
     assert_eq!(fallen.rider_seed, None);
+    // Two completed credits can reach render during the next admission.
+    // Preserve the unsolved body's exact birth pose until first readback.
+    let before_lean = motion.loose()[0].vehicle().car.lean();
+    let seen = std::cell::Cell::new(false);
+    bridge
+        .advance_cycle_presentation_owned(&mut traffic, &mut motion, 2. / 60., &|key| {
+            if key == id { seen.set(true); }
+            key == id
+        })
+        .unwrap();
+    assert!(seen.get());
+    assert_eq!(motion.loose()[0].vehicle().car.lean(), before_lean);
     bridge
         .advance_cycle_presentation(&mut traffic, &mut motion, 1. / 60.)
         .unwrap();
@@ -727,4 +739,19 @@ fn completed_fires_is_not_replayed_by_held_population_scatter(){
     assert!(matches!(fires.update(1,32,dt,[0.;2],40.,&mut effects,&mut rng),Err(sop_core::network::NetworkError::Invalid("fire Source prefix already consumed"))));
     for phase in [Phase::PlayerAir,Phase::Police,Phase::Brigade,Phase::Medical,Phase::Refuse,Phase::Cannon,Phase::TramDoors,Phase::Contacts,Phase::Fires]{assert!(phase.runs_fires());}
     assert!(fires.update(1,33,dt,[0.;2],40.,&mut effects,&mut||panic!("still no fire RNG")).unwrap());assert_eq!(effects.particles,2);
+}
+
+#[test]
+fn parked_moto_first_readback_gap_preserves_exact_lean_only_for_rigid_owner() {
+    let mut car = Car::from_two_wheel(
+        sop_core::two_wheel::Kind::Moto,
+        -4347.503950632427, 2153.8443941050887, 2.5794857534359834,
+    ).unwrap();
+    assert!(car.external_motion.is_none());
+    let before = serde_json::to_value(&car).unwrap();
+    assert!(car.advance_cycle_lean_with_owner(f64::NAN, true).is_err());
+    car.advance_cycle_lean_with_owner(2. / 60., true).unwrap();
+    assert_eq!(serde_json::to_value(&car).unwrap(), before);
+    car.advance_cycle_lean_with_owner(2. / 60., false).unwrap();
+    assert!((car.lean() - 0.04).abs() < 1e-15);
 }

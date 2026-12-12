@@ -978,6 +978,14 @@ impl NativeTraffic {
         reason = "Additive cycle host API; old main keeps its four-wheel readiness gate"
     )]
     pub fn advance_cycle_presentation(&mut self, dt: f64) -> Result<(), NetworkError> {
+        self.advance_cycle_presentation_owned(dt, &|_| false)
+    }
+
+    pub fn advance_cycle_presentation_owned(
+        &mut self,
+        dt: f64,
+        owns: &impl Fn(CityActorId) -> bool,
+    ) -> Result<(), NetworkError> {
         if !dt.is_finite() || dt < 0. {
             return Err(NetworkError::Invalid("native cycle render clock"));
         }
@@ -987,7 +995,7 @@ impl NativeTraffic {
             .filter(|v| v.car.two_wheel().is_some())
             .try_for_each(|v| {
                 v.car
-                    .advance_cycle_lean(dt)
+                    .advance_cycle_lean_with_owner(dt, v.car.external_motion.is_none() && owns(v.id()))
                     .and_then(|_| v.car.advance_cycle_rider(dt, false))
                     .map(|_| ())
                     .map_err(|_| NetworkError::Invalid("native cycle presentation"))

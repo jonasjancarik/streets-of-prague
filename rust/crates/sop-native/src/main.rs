@@ -8958,8 +8958,13 @@ impl App {
         }
         if !native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(){return Ok(());}
         let dt=view.consume_gameplay_elapsed(elapsed)?;
+        // Use the live Scene roster, never a proposed admission or a slot alone.
+        #[cfg(feature = "rapier-physics")]
+        let owns = |id| self.physics.r2_ridden_ids().any(|key| key == id);
+        #[cfg(not(feature = "rapier-physics"))]
+        let owns = |_| false;
         bridge
-            .advance_cycle_presentation(traffic, motion, dt)
+            .advance_cycle_presentation_owned(traffic, motion, dt, &owns)
             .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
         bridge
             .refresh_poses_owned_with_cycles(

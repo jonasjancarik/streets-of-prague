@@ -192,6 +192,12 @@ impl Car {
     /// Call once per actual render refresh, matching CarPool.render's first
     /// loop. Traffic/controller fixed steps must not advance this visual spring.
     pub fn advance_cycle_lean(&mut self, dt: f64) -> Result<(), Error> {
+        self.advance_cycle_lean_with_owner(dt, false)
+    }
+
+    /// A rigid body owns orientation from admission, even before its first
+    /// readback. A delayed render can carry time from earlier completed steps.
+    pub fn advance_cycle_lean_with_owner(&mut self, dt: f64, rigid_owner: bool) -> Result<(), Error> {
         if ![dt, self.h, self.vx, self.vy, self.lean()]
             .into_iter()
             .all(f64::is_finite)
@@ -199,7 +205,7 @@ impl Car {
         {
             return Err(Error::Invalid);
         }
-        if self.external_motion.is_some(){return Ok(());}
+        if rigid_owner || self.external_motion.is_some() { return Ok(()); }
         let speed = crate::interaction::distance(self.vx, self.vy);
         let forward = self.vx * self.h.cos() + self.vy * self.h.sin();
         let Chassis::TwoWheel(_, s) = &mut self.chassis else {

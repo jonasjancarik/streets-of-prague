@@ -266,10 +266,20 @@ impl NativeMotionBridge {
         motion: &mut NativeMotion,
         dt: f64,
     ) -> Result<(), Error> {
+        self.advance_cycle_presentation_owned(traffic, motion, dt, &|_| false)
+    }
+
+    pub fn advance_cycle_presentation_owned(
+        &mut self,
+        traffic: &mut NativeTraffic,
+        motion: &mut NativeMotion,
+        dt: f64,
+        owns: &impl Fn(CityActorId) -> bool,
+    ) -> Result<(), Error> {
         let result = traffic
-            .advance_cycle_presentation(dt)
+            .advance_cycle_presentation_owned(dt, owns)
             .map_err(Error::Traffic)
-            .and_then(|_| motion.advance_cycle_presentation(dt).map_err(Error::Motion));
+            .and_then(|_| motion.advance_cycle_presentation_owned(dt, owns).map_err(Error::Motion));
         self.latch(result)
     }
     #[cfg(test)]

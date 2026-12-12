@@ -594,6 +594,14 @@ impl NativeMotion {
         reason = "Additive cycle host API; standalone four-wheel harness remains compatible"
     )]
     pub fn advance_cycle_presentation(&mut self, dt: f64) -> Result<(), Error> {
+        self.advance_cycle_presentation_owned(dt, &|_| false)
+    }
+
+    pub fn advance_cycle_presentation_owned(
+        &mut self,
+        dt: f64,
+        owns: &impl Fn(CityActorId) -> bool,
+    ) -> Result<(), Error> {
         if let Some(e) = self.fatal {
             return Err(e);
         }
@@ -605,7 +613,7 @@ impl NativeMotion {
                 if v.vehicle.car.two_wheel().is_some() {
                     v.vehicle
                         .car
-                        .advance_cycle_lean(dt)
+                        .advance_cycle_lean_with_owner(dt, v.vehicle.car.external_motion.is_none() && owns(v.vehicle.id()))
                         .and_then(|_| v.vehicle.car.advance_cycle_rider(dt, false))
                         .map_err(Error::Contact)?;
                 }
