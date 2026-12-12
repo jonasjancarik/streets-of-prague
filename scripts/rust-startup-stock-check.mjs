@@ -51,7 +51,14 @@ export function linkedNewStart(argv,index){
  const tile=point.map((v,k)=>Math.floor((v+index.origin[k])/index.tile));assert(index.tiles.some(t=>t[0]===tile[0]&&t[1]===tile[1]),'new-game link needs indexed Source ground');
  return{point,tile};
 }
-export function linkedStartArguments(slot,link){return slot?['--resume',slot]:link?['--at='+link.point.join(',')]:[];}
+export function linkedStartArguments(slot,link,base=[]){
+ if(slot)return ['--resume',slot];
+ if(!link)return [];
+ const at='--at='+link.point.join(','),provided=base.filter(a=>a.startsWith('--at='));
+ if(!provided.length)return [at];
+ assert.deepEqual(provided,[at],'full product coordinates must match the single requested new-game link');
+ return [];
+}
 export function validateNewFoot(s,plan){
  const stock=validateStartupStock(s,plan,{freshFoot:true}),p=s.physics;
  assert(s.ready&&s.graphics?.ready&&!s.graphics.initializing&&!s.restoring&&s.ground_ready&&!s.blocked&&!s.tile_errors?.length&&s.presentation_error===null,'new-game support/picture not ready');
@@ -81,6 +88,11 @@ export async function selfTest(projectRoot=root){
  assert.equal(linkedNewStart([],index),null);
  const link=linkedNewStart(['--new-at='+plan.point.join(',')],index);assert.deepEqual(link.point,plan.point);
  assert.deepEqual(linkedStartArguments(null,link),['--at='+plan.point.join(',')]);assert.deepEqual(linkedStartArguments('hand:1',link),['--resume','hand:1']);assert.deepEqual(linkedStartArguments(null,null),[]);
+ const base=['--stream','--at='+plan.point.join(',')];
+ assert.deepEqual(linkedStartArguments(null,link,base),[]);
+ assert.deepEqual(linkedStartArguments('hand:1',link,base),['--resume','hand:1']);
+ assert.throws(()=>linkedStartArguments(null,link,[...base,base[1]]));
+ assert.throws(()=>linkedStartArguments(null,link,['--at=1,2']));
  for(const argv of [['--new-at=NaN,2'],['--new-at=1,'],['--new-at=1,2,3'],['--new-at=1,2','--new-at=1,2'],['--new-at=1,2','--seed-slot=auto'],['--new-at=1,2','--seed-profile=somewhere'],['--new-at=1,2','--resume-check'],['--new-at=1,2','--product-start-check'],['--new-at=1000000000,1000000000']])assert.throws(()=>linkedNewStart(argv,index));
  const fresh=structuredClone(s);Object.assign(fresh,{ready:true,graphics:{ready:true,initializing:false},restoring:false,ground_ready:true,blocked:false,tile_errors:[],presentation_error:null,game:{elapsed:0,driving:false,boarding:{play:null},walker:{x:1,y:2,flight:null},car:fresh.player_vehicle.parked.car},progress:{money:10000,health:100,ticket:null,clock:43200},streaming:{required_missing:0}});
  Object.assign(fresh.startup_stock,{context:'fresh_foot',foot:[1,2]});fresh.player_vehicle={id:null,controlled:false};Object.assign(fresh.physics,{requested:true,compiled:true,r2_requested:true,ready:true,r2_ready:true,error:null,epoch:2});fresh.physics.scene.fault=null;

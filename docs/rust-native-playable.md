@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/d7dd7464/sop-native.exe`,
-`d7dd746415d2f56c34092d6904582bdcb6fd9d105cd65f7be8105a5a4af1fee1`.
+`.codex-attachments/qualified-binaries/5c01cace/sop-native.exe`,
+`5c01cace255b935bd4c6bba87c15aba10f8b221c92a49407c65990e4454c2ac8`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -32,7 +32,7 @@ standalone distributable.
 
 If a save cannot be read, the start menu may describe it as an earlier version
 even when it comes from a newer build. Before replacing an unreadable slot or
-clearing an unreadable autosave for New Game, R302 keeps the original bytes in
+clearing an unreadable autosave for New Game, R309 keeps the original bytes in
 a `recovered-save-*.json` file in the profile. These files stay outside the
 Saved Games list. Keep them for a compatible version. Recovery requires hard
 links. If the link cannot be made, the operation fails and leaves the slot intact.
@@ -40,16 +40,22 @@ Explicitly deleting a slot does not create a recovery file.
 
 ## Windows checks on 12 December 2026
 
-R302 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797033394847-17220/result.json).
-The estate reversed 1.43 m with steering and braking. The player saved, exited,
+R309 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797062868006-27080/result.json).
+The estate reversed 1.41 m with steering and braking. The player saved, exited,
 re-entered the same vehicle, exited again, walked 0.58 m and saved on foot.
 Return and fresh-process restoration passed. The version 1 test record
-upgraded to version 2 with its unknown nested data intact.
+upgraded to version 2 and preserved unknown dent fields through re-entry.
+
+A separate [starter bicycle check](evidence/rust-rapier-r2-smoke/1797063313824-15896/result.json)
+covered the walk to the bike, mounting, a short ride, braking and dismount.
+The same bike returned to the street. The game saved while mounted and on
+foot, then restored the on-foot save in a fresh process. Both street views
+used the chase camera while mounted.
 
 Two ordinary FIFO runs passed Start Game, F5, normal close and fresh Continue.
 They preserved a newer autosave byte for byte and left a damaged manual slot
-untouched. See `.codex-attachments/r302-playable-batch/` under `future-save-2`
+untouched. See `.codex-attachments/r309-playable-batch/` under `future-save-1`
 and `resume-save-1`. The [ledger](rust-port-status.md) records remaining work,
 including wider traversal, vehicle coverage, audio, performance and release checks.
 
-The previous manifest is `.codex-attachments/native-playable-build-r299.json`.
+The previous manifest is `.codex-attachments/native-playable-build-r302.json`.
