@@ -499,7 +499,7 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
     let assets = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
     let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
-    let build = |id, donors: &[Coverage], capture: bool| -> anyhow::Result<_> {
+    let build_profile = |id, donors: &[Coverage], capture: bool, refined: bool| -> anyhow::Result<_> {
         let mut input = ready(TileBytes::fetch(&files, &index, id))?
             .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
             .with_standing_request(crate::standing_trees::Request::Requested)
@@ -515,7 +515,15 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         if !donors.is_empty() || id == TileId(58, 64) {
             ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], donors))?;
         }
-        if capture {
+        if refined {
+            use crate::tile_job::physics_budget::WorkerBudget;
+            let budget = if donors.is_empty() { WorkerBudget::Generated } else { WorkerBudget::Maximum };
+            input = input.with_worker_budget(budget).with_roof_clutter(false)
+                .with_ground_spacing(crate::ground_quality::Spacing { fine: 4., flat: 8. })?;
+            input.build_with_sources_and_coverage_and_bins(
+                index.clone(), Some(sources.clone()), donors, None, || false,
+            )
+        } else if capture {
             input.build_r1_with_coverage(index.clone(), Some(sources.clone()), None, donors, || false)
         } else {
             use crate::tile_job::physics_budget::WorkerBudget;
@@ -529,6 +537,28 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
             )
         }
     };
+    let build = |id, donors: &[Coverage], capture| build_profile(id, donors, capture, false);
+    {
+        let home = TileId(51, 64);
+        let north = TileId(51, 65);
+        let refined = |tile, donors: &[Coverage]| build_profile(tile, donors, false, true);
+        let pin = |tile, generation, page: &crate::tile_job::PreparedTile|
+            Coverage::from_prepared_ground(Ticket { tile, generation }, page);
+        let cold = refined(home, &[])?;
+        let neighbor = refined(north, &[pin(home, 1, &cold)?])?;
+        let page = refined(home, &[pin(north, 2, &neighbor)?])?;
+        assert_eq!(page.world.landmarks.replacements[0].model.name.as_ref(), "mikulas-ms");
+        let current = pin(home, 3, &page)?;
+        let model_bytes = page.world.landmarks.replacements[0].model.retained_bytes();
+        assert!(current.temporary_bytes() > model_bytes && model_bytes > 0);
+        eprintln!("refined home {} model {model_bytes}", current.temporary_bytes());
+        let joined = refined(north, &[current])?;
+        assert_eq!(joined.source_digest, neighbor.source_digest);
+        assert!(joined.world.passages.prepared.is_some());
+        assert_eq!(joined.world.passages.required_ground_neighbors(), [home]);
+        assert_eq!(joined.world.render_spacing, neighbor.world.render_spacing);
+        assert!(!joined.world.render_roof_clutter && joined.physics.as_ref().unwrap().is_none());
+    }
     {
         let page = build(TileId(58, 64), &[], false)?;
         let marks = &page.world.landmarks;

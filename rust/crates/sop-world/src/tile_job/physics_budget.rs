@@ -295,14 +295,14 @@ impl TileBytes {
         let full = checked_bytes(coverage.iter().map(crate::native_wires::Coverage::temporary_bytes))?;
         let ground_donors = matches!(self.worker_budget, WorkerBudget::SourceGroundDonors { .. });
         if ground_donors {
-            ensure!(!capture && !self.support_world_only
+            ensure!(!capture && !self.support_world_only && self.ground_spacing.is_none()
                 && WorkerBudget::for_ground_donors(coverage)? == self.worker_budget,
                 "ground donor worker requires its original non-capture loan");
         }
         if (!ground_donors && self.worker_budget != WorkerBudget::Maximum)
             || !self.facades.as_ref().is_ok_and(Option::is_none)
             || self.facade_index.is_some()
-            || (!capture && (!self.source_ground_requested || self.ground_spacing.is_some()))
+            || (!capture && !self.source_ground_requested)
         {
             ensure!(!ground_donors, "plain Source ground required for donor loan");
             return Ok((self.worker_budget, full));
@@ -313,7 +313,10 @@ impl TileBytes {
         }
         let remaining = self.worker_budget.bytes().checked_sub(models)
             .context("landmark donor model loan")?;
-        let child = if capture {
+        // A refined render-only replacement also uses the generated builder.
+        // Its donor models remain pinned for the whole parent loan, outside
+        // the terrain decoder. Only the remaining bytes can fund subdivision.
+        let child = if capture || self.ground_spacing.is_some() {
             WorkerBudget::generated_within(remaining.min(WorkerBudget::Generated.bytes()))?
         } else {
             WorkerBudget::source_ground_within(remaining.min(WorkerBudget::SourceGround.bytes()))?
