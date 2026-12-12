@@ -19,6 +19,12 @@ use std::{
 pub const MAX_HOMES: usize = 49;
 pub const MAX_FETCHES: usize = 5;
 const MAX_NEIGHBORS: usize = 8;
+// In Cache, required implies a GPU request even with gpu_requested=false.
+// Parking consumes CPU heights on both sides of the boundary. A real view
+// or actor demand is merged independently, including any tram receivers.
+fn parking_ground(tile: TileId) -> Demand {
+    Demand { tile, priority: 0, required: false, cpu_required: true, gpu_requested: false }
+}
 static NEXT_SCOPE: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -556,9 +562,9 @@ impl State {
     pub fn parking_demands(&self,cache:&Cache<PreparedTile>,home:Ticket)->Result<Vec<Demand>,Error>{
         let Some(row)=self.rows.iter().find(|r|r.home.value.ticket==home&&r.home.current(cache))else{return Ok(Vec::new());};
         let mut out=Vec::new();out.try_reserve_exact(MAX_HOMES).map_err(|_|Error::Allocation)?;
-        out.push(Demand{tile:home.tile,priority:0,required:true,cpu_required:true,gpu_requested:false});
+        out.push(parking_ground(home.tile));
         if self.receipt(cache,home).is_none(){for &tile in &row.needed{
-            if !out.iter().any(|d|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false});}
+            if !out.iter().any(|d|d.tile==tile){if out.len()==MAX_HOMES{return Err(Error::Limit);}out.push(parking_ground(tile));}
         }}Ok(out)
     }
     pub fn neighbor_demands(&self, cache: &Cache<PreparedTile>) -> Vec<Demand> {
@@ -899,6 +905,39 @@ impl Drop for State {
     fn drop(&mut self) {
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parking_preserves_home_and_donor_without_requesting_a_tram_image() {
+        let home = TileId(51, 58);
+        let donor = TileId(51, 57);
+        let mut cache = Cache::new(sop_world::streaming::Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 131072, gpu_bytes: 4096,
+        }).unwrap();
+        let parking = [parking_ground(home), parking_ground(donor)];
+        cache.reconcile(parking).unwrap();
+        let tickets = cache.requests();
+        assert_eq!(tickets.len(), 2);
+        for &ticket in &tickets {
+            assert!(cache.finish(ticket, Ok(((), 128))));
+        }
+        for view in [None, Some(home), Some(donor), None] {
+            let image = view.map(|tile| Demand {
+                tile, priority: 1, required: true, cpu_required: false, gpu_requested: true,
+            });
+            assert!(cache.reconcile(parking.into_iter().chain(image)).unwrap().is_empty());
+            for &ticket in &tickets {
+                let r = cache.resident(ticket.tile).unwrap();
+                assert_eq!(r.ticket, ticket);
+                assert!(r.cpu_required() && r.payload.is_some());
+                assert_eq!(r.gpu_requested(), Some(ticket.tile) == view);
+            }
         }
     }
 }
