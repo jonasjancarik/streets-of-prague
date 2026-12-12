@@ -546,6 +546,12 @@ export function productLoadIdle(s){
 // Full product checkpoints must expose real tile failures, including late
 // render producers outside the compact readiness projection. Do not equate
 // global material readiness with successful preparation of every tile.
+export function civilianCatalogueReady(s){
+  const donors=s.crowd?.visual?.donors;
+  if(donors?.loaded!==14||s.crowd.avatar_donor_warm!==null)return false;
+  assert(Number.isSafeInteger(donors.retained_cpu)&&donors.retained_cpu>0,'complete civilian catalogue missing retained models');
+  return true;
+}
 export function validateProductPackets(s){
   const water=s.mapped_water?.cpu?.tiles,tram=s.static_tram?.layers,rails=s.static_tram?.projection?.rails?.errors,bed=s.static_tram?.projection?.trambed?.errors;
   assert(Array.isArray(water)&&Array.isArray(tram)&&Array.isArray(rails)&&Array.isArray(bed),'full product packet diagnostics absent');
@@ -717,6 +723,13 @@ export async function main(argv,scenario=null){
           if(waiting){await sleep(100);continue;}
         }
         validateProductPackets(s);
+        // Check the fresh catalogue on every start and device restoration,
+        // including the last process. Keep observing passage dependencies
+        // while it warms, under the same deadline and before the first tick.
+        if(scenario?.requireCivilianCatalogue){
+          if(!civilianCatalogueReady(s)){await sleep(30);continue;}
+          console.log(JSON.stringify({label,run:runs.length,civilian_catalogue:s.crowd.visual.donors}));
+        }
       }
       checkPhysics(s);
       let expected=sceneHomes.get(s.physics.epoch);
@@ -734,6 +747,7 @@ export async function main(argv,scenario=null){
       assert.deepEqual(s.physics.home,expected.home);assert.deepEqual(s.physics.home_rows,expected.rows);mark(label,s);return s;}await sleep(30);
   }throw Error('real source readiness timeout: '+label+' '+JSON.stringify({
     observedPassageDependencies:[...pendingPassages],
+    civilianCatalogue:scenario?.requireCivilianCatalogue?last?.crowd?.visual?.donors:undefined,
     ready:last?.ready,restoring:last?.restoring,ground:last?.ground_ready,
     graphics:last?.graphics?.ready,save_busy:last?.save?.busy,
     physics:last?.physics?.ready,lamp_posts_wait:last?.physics?.lamp_posts_wait,
