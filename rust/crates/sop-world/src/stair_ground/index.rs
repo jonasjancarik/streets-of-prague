@@ -202,6 +202,38 @@ impl Index {
         }
         Ok(id)
     }
+    /// Unordered existence check only. The actual cut still obtains its
+    /// ordered planes from query_source, using the same separating axes.
+    pub(super) fn any_source_overlap(
+        &self, footprints: &[Footprint], bounds: [f64; 4], triangle: [[f64; 2]; 3],
+        sign: f64, b: &mut Budget,
+    ) -> Result<bool> {
+        if self.nodes.is_empty() { return Ok(false); }
+        let mut stack = [0usize; 16];
+        let mut len = 1;
+        while len > 0 {
+            len -= 1;
+            let node = &self.nodes[stack[len]];
+            checked(b.take(4))?;
+            if !overlaps(bounds, node.bounds) { continue; }
+            if let Some([left, right]) = node.children {
+                ensure!(len + 2 <= stack.len(), "stair ground index traversal depth");
+                stack[len] = left;
+                stack[len + 1] = right;
+                len += 2;
+            } else {
+                for &id in &self.ids[node.range.clone()] {
+                    checked(b.take(4))?;
+                    let f = &footprints[id];
+                    if overlaps(bounds, f.bounds) {
+                        checked(b.take(19))?;
+                        if f.overlaps(triangle, sign) { return Ok(true); }
+                    }
+                }
+            }
+        }
+        Ok(false)
+    }
     pub fn query(
         &self,
         footprints: &[Footprint],

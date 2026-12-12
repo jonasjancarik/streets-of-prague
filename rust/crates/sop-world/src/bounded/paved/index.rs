@@ -145,9 +145,21 @@ impl<'a> Index<'a> {
         work: &mut u64,
         cancel: &dyn Fn() -> bool,
     ) -> Result<()> {
+        ensure!(self.query_bounded(b, result, work, cancel)?, "paved candidate limit");
+        Ok(())
+    }
+    /// False means the broad phase filled the buffer. Discard its partial
+    /// output before retrying against the actual polygon.
+    pub(crate) fn query_bounded(
+        &self,
+        b: [f64; 4],
+        result: &mut Vec<u32>,
+        work: &mut u64,
+        cancel: &dyn Fn() -> bool,
+    ) -> Result<bool> {
         result.clear();
         if self.linear{
-            // A single real polygon does not amortize a full ground BVH.
+            // A few real polygons may not amortize a full ground BVH.
             // The complete ground was validated above; retain original IDs,
             // inclusive bounds, candidate/work limits and cancellation here.
             for(i,t)in self.ground.vertices.as_chunks::<3>().0.iter().enumerate(){
@@ -157,14 +169,15 @@ impl<'a> Index<'a> {
                 let mut a=[f32::INFINITY,f32::INFINITY,f32::NEG_INFINITY,f32::NEG_INFINITY];
                 for v in t{let p=[v.position[0],-v.position[2]];a=[a[0].min(p[0]),a[1].min(p[1]),a[2].max(p[0]),a[3].max(p[1])];}
                 if f64::from(a[2])+1e-7<b[0]||f64::from(a[3])+1e-7<b[1]||f64::from(a[0])-1e-7>b[2]||f64::from(a[1])-1e-7>b[3]{continue;}
-                ensure!(result.len()<16384,"paved candidate limit");result.try_reserve(1)?;result.push(i as u32);
+                if result.len() == 16384 { return Ok(false); }
+                result.try_reserve(1)?;result.push(i as u32);
                 *work=work.checked_add(1).context("paved linear candidate work overflow")?;
                 ensure!(*work<self.work_limit,"paved query work limit");
             }
-            return Ok(());
+            return Ok(true);
         }
         if self.nodes.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
         let mut stack = [0u32; 32];
         let mut len = 1;
@@ -184,7 +197,7 @@ impl<'a> Index<'a> {
             }
             if node.len > 0 {
                 let n = node.len as usize;
-                ensure!(result.len() + n <= 16384, "paved candidate limit");
+                if result.len() + n > 16384 { return Ok(false); }
                 result.try_reserve(n)?;
                 result.extend_from_slice(&self.ids[node.start as usize..node.start as usize + n]);
                 *work += n as u64;
@@ -200,7 +213,7 @@ impl<'a> Index<'a> {
             .context("paved query sort overflow")?;
         ensure!(*work < self.work_limit, "paved query sort work limit");
         result.sort_unstable();
-        Ok(())
+        Ok(true)
     }
     pub(crate) fn bytes(&self) -> usize {
         self.ids.capacity() * size_of::<u32>()

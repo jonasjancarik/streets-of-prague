@@ -185,7 +185,8 @@ impl World {
                 receipt.stats.bytes=crate::pavement_laying::mesh_bytes(&output);
                 return Ok(output);
             }
-            let index = index::Index::prepare_for_queries(ground, &mut receipt.stats.work, work_cap, cancel,queries==1)?;
+            let linear = queries == 1 || (queries <= 8 && ground.vertices.len() / 3 > 16384);
+            let index = index::Index::prepare_for_queries(ground, &mut receipt.stats.work, work_cap, cancel,linear)?;
             receipt.stats.index_bytes = index.bytes();
             let mut nearby = Vec::new();
             for tile in &self.tiles {
@@ -220,6 +221,9 @@ impl World {
                                 bounds[3].max(q[1]),
                             ];
                         }
+                        let wide = !index.query_bounded(
+                            bounds, &mut nearby, &mut receipt.stats.work, cancel,
+                        )?;
                         let (mut authored, scans) = physics::coverage(
                             std::iter::once(p),
                             &[],
@@ -229,7 +233,23 @@ impl World {
                         )?;
                         receipt.stats.work += scans;
                         let mut candidates = Vec::new();
-                        index.query(bounds, &mut nearby, &mut receipt.stats.work, cancel)?;
+                        if wide {
+                            // A concave square can span the whole tile. Reject
+                            // only faces that cannot survive the Source mask,
+                            // before occupying a bounded candidate slot.
+                            nearby.clear();
+                            for (id, face) in ground.vertices.as_chunks::<3>().0.iter().enumerate() {
+                                ensure!(!cancel(), "paved cancelled");
+                                let xy = face.map(|v| [f64::from(v.position[0]), -f64::from(v.position[2])]);
+                                if authored.intersects_ground_face(xy)? {
+                                    ensure!(nearby.len() < 16384, "paved candidate limit");
+                                    nearby.try_reserve(1)?;
+                                    nearby.push(id as u32);
+                                }
+                            }
+                            ensure!(receipt.stats.work + authored.work() < work_cap, "paved query work limit");
+
+                        }
                         receipt.stats.candidates += nearby.len();
                         for &id in &nearby {
                             let tri: &[crate::Vertex; 3] = ground.vertices
@@ -246,10 +266,15 @@ impl World {
                             physics::push(&mut candidates, t)?;
                         }
                         let mut input = Vec::new();
-                        authored.intersect_source_cancellable(&candidates, Some(cancel), |t| {
+                        let mut emit = |t| {
                             ensure!(input.len() < 16384, "paved intersection triangles");
                             physics::push(&mut input, t)
-                        })?;
+                        };
+                        if wide {
+                            authored.intersect_paved(&candidates, cancel, &mut emit)?;
+                        } else {
+                            authored.intersect_source_cancellable(&candidates, Some(cancel), &mut emit)?;
+                        }
                         receipt.stats.work = receipt
                             .stats
                             .work

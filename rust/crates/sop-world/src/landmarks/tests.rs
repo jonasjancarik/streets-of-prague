@@ -532,6 +532,12 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         donors.push(Coverage::from_prepared_ground(Ticket { tile, generation: 1 }, &build(tile, &[], true)?)?);
     }
     let page = build(home, &donors, true)?;
+    let paved = page.world.paved.as_ref().unwrap();
+    assert!(paved.error.is_none(), "{paved:?}");
+    assert_eq!(paved.stats.polygons, 6);
+    assert!(paved.stats.triangles > 0 && paved.stats.work <= paved.stats.work_cap);
+    assert!(paved.road_laying.as_ref().unwrap().error.is_none());
+    assert!(paved.square_laying.as_ref().unwrap().error.is_none());
     let marks = &page.world.landmarks;
     assert!(marks.errors.is_empty(), "{:?}", marks.errors);
     assert_eq!(marks.replacements.iter().map(|r| r.model.name.as_ref()).collect::<Vec<_>>(),

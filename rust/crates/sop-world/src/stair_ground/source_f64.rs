@@ -124,6 +124,57 @@ impl Mask {
     )->Result<()>{
         self.select_source(input,cancel,false,measure_queries,|_,t|emit(t))
     }
+    /// Test the same positive-area predicate before retaining a ground face.
+    pub(crate) fn intersects_ground_face(&mut self, p: [[f64; 2]; 3]) -> Result<bool> {
+        checked(self.budget.take(33))?;
+        ensure!(p.iter().flatten().all(|v| v.is_finite() && v.abs() <= 1e6), "nonfinite ground face");
+        let signed = crate::bounded::cross(p[0], p[1], p[2]);
+        if signed.abs() <= 1e-14 { return Ok(false); }
+        let bounds = [
+            p[0][0].min(p[1][0]).min(p[2][0]), p[0][1].min(p[1][1]).min(p[2][1]),
+            p[0][0].max(p[1][0]).max(p[2][0]), p[0][1].max(p[1][1]).max(p[2][1]),
+        ];
+        self.index.any_source_overlap(&self.footprints, bounds, p, signed.signum(), &mut self.budget)
+    }
+    /// A large paved polygon is one region. Opposite faces of an exact
+    /// triangulation diagonal cannot separate its inside from its outside.
+    /// Keep all perimeter and hole planes, and all original membership tests.
+    pub(crate) fn intersect_paved(
+        &mut self, input: &[[[f64; 3]; 3]], cancel: &dyn Fn() -> bool,
+        mut emit: impl FnMut([[f64; 3]; 3]) -> Result<()>,
+    ) -> Result<()> {
+        let n = self.footprints.len();
+        let mut skip = Vec::new();
+        type Side = ([[u64; 2]; 2], bool, usize, usize);
+        let mut edges = Vec::<Side>::new();
+        reserve(&mut skip, n, self.limits.footprints, &mut self.budget)?;
+        skip.resize(n, 0u8);
+        reserve(&mut edges, 3*n, 3*self.limits.footprints, &mut self.budget)?;
+        checked(self.budget.take(3*n*(24+8*(3*n).max(1).ilog2() as usize)))?;
+        for (i, face) in self.footprints.iter().enumerate() {
+            ensure!(!cancel(), "paved cancelled");
+            for j in 0..3 {
+                let a = face.p[j].map(f64::to_bits);
+                let b = face.p[(j+1)%3].map(f64::to_bits);
+                edges.push(([a.min(b), a.max(b)], (a < b) == (face.sign > 0.), i, j));
+            }
+        }
+        edges.sort_unstable_by_key(|e| e.0);
+        for group in edges.chunk_by(|a,b| a.0 == b.0) {
+            if let [a,b] = group && a.1 != b.1 {
+                skip[a.2] |= 1 << a.3;
+                skip[b.2] |= 1 << b.3;
+            }
+        }
+        let bytes = edges.capacity() * size_of::<Side>();
+        drop(edges);
+        self.budget.release(bytes);
+        let result = self.select_source_inner(input,Some(cancel),true,false,&skip,|_,t|emit(t));
+        let bytes = skip.capacity();
+        drop(skip);
+        self.budget.release(bytes);
+        result
+    }
     /// Intersect genuine authored coverage with an existing completed ground
     /// surface. The default outside/physical clipping path is unchanged.
     pub(crate) fn intersect_source_cancellable(
@@ -141,7 +192,7 @@ impl Mask {
         &mut self,input:&[[[f64;3];3]],cancel:Option<&dyn Fn()->bool>,inside:bool,measure_queries:bool,
         emit:impl FnMut(usize,[[f64;3];3])->Result<()>,
     )->Result<()>{
-        self.select_source_inner(input,cancel,inside,measure_queries,emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} live_bytes={} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.budget.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
+        self.select_source_inner(input,cancel,inside,measure_queries,&[],emit).with_context(||format!("source mask phase input_triangles={} input_corners={} input_bytes={} footprints={}/{} work={}/{} peak_bytes={}/{} live_bytes={} input_limit={} output_limit={} inside={}",input.len(),input.len()*3,std::mem::size_of_val(input),self.footprints.len(),self.limits.footprints,self.budget.work,self.limits.work,self.budget.peak,self.limits.bytes,self.budget.bytes,self.limits.input_vertices,self.limits.output_vertices,inside))
     }
     fn select_source_inner(
         &mut self,
@@ -149,6 +200,7 @@ impl Mask {
         cancel: Option<&dyn Fn() -> bool>,
         inside: bool,
         measure_queries:bool,
+        internal: &[u8],
         mut emit: impl FnMut(usize,[[f64; 3]; 3]) -> Result<()>,
     ) -> Result<()> {
         ensure!(
@@ -218,7 +270,9 @@ impl Mask {
                         &mut self.budget,
                     )?;
                     candidates.push(m);
-                    for e in &m.edges {
+                    if !internal.is_empty() { checked(self.budget.take(3))?; }
+                    for (edge, e) in m.edges.iter().enumerate() {
+                        if !internal.is_empty() && internal[id] & (1 << edge) != 0 { continue; }
                         let ds = p.map(|p| e.distance(p));
                         if ds.into_iter().fold(f64::INFINITY, f64::min) < -1e-7
                             && ds.into_iter().fold(f64::NEG_INFINITY, f64::max) > 1e-7
@@ -485,4 +539,40 @@ mod tests {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn paved_ring_keeps_hole_and_sloped_ground_with_reversed_faces() -> Result<()> {
+    let point = |x: f64, y: f64| [x, y, x + 2. * y];
+    let mut ring = Vec::new();
+    for x in 0..3 {
+        for y in 0..3 {
+            if (x, y) == (1, 1) { continue; }
+            let (x, y) = (x as f64, y as f64);
+            let a = point(x, y);
+            let b = point(x + 1., y);
+            let c = point(x + 1., y + 1.);
+            let d = point(x, y + 1.);
+            ring.extend([[a, b, c], [a, d, c]]);
+        }
+    }
+    let mut mask = Mask::source_triangles(ring, Limits::default(), None)?;
+    assert!(!mask.intersects_ground_face([[1.1, 1.1], [1.9, 1.1], [1.1, 1.9]])?);
+    let ground = [
+        [point(-1., -1.), point(4., -1.), point(-1., 4.)],
+        [point(4., 4.), point(4., -1.), point(-1., 4.)],
+    ];
+    let mut area = 0.;
+    mask.intersect_paved(&ground, &|| false, |t| {
+        for [x, y, h] in t {
+            assert!((h - x - 2. * y).abs() < 1e-10);
+        }
+        let [a, b, c] = t.map(|[x, y, _]| [x, y]);
+        area += crate::bounded::cross(a, b, c).abs() * 0.5;
+        Ok(())
+    })?;
+    assert!((area - 8.).abs() < 1e-10, "{area}");
+    assert!(mask.intersect_paved(&ground, &|| true, |_| Ok(())).is_err());
+    Ok(())
 }
