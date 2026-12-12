@@ -1218,7 +1218,17 @@ impl Streaming {
                 let mut permit = done
                     .permit
                     .context("R1 successful upgrade lost its reservation")?;
-                if cooked.is_none() && self.upgrades.pending.as_ref().unwrap().metered_plain_ground() {
+                let pending = self.upgrades.pending.as_ref().unwrap();
+                // Finished owns only the result and credits. The joined
+                // worker dropped its donor pins and decoder scratch. Current
+                // donor Worlds remain independently resident and stamped.
+                let joined_passage = !pending.key.capture && !pending.key.scene
+                    && !pending.scene_expected && !pending.key.neighbors.is_empty()
+                    && pending.key.passage_admitted
+                    && matches!(pending.budget,
+                        sop_world::tile_job::physics_budget::WorkerBudget::GeneratedWithin { .. }
+                        | sop_world::tile_job::physics_budget::WorkerBudget::SourceGroundWithin { .. });
+                if cooked.is_none() && (pending.metered_plain_ground() || joined_passage) {
                     worker_pool::finish_plain_ground(&self.cache, &mut permit, tile.cpu_budget_bytes)?;
                 }
                 let gpu_bytes = tile.chunks.iter().map(|c| c.bytes()).sum::<usize>()

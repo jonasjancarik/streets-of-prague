@@ -98,8 +98,8 @@ pub(crate) fn reserve_plain_ground<T>(
     }
     reserve_available_worker(cache, budget, &mut None)
 }
-/// Only after a plain ground worker has joined, with no cooks or donor
-/// aliases. Keep the entire output plus the bounded construction floor
+/// Only after a ground worker has joined, with no cook and its temporary
+/// donor pins dropped. Keep the entire output plus the construction floor
 /// when available. The old page and retirement record stay separately paid.
 pub(crate) fn finish_plain_ground<T>(
     cache: &Cache<T>,
@@ -297,6 +297,25 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn joined_passage_keeps_output_and_independent_donor_credit() {
+        use sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES;
+        // Custom St. Nicholas and the full-content Metro checkpoint.
+        for (loan, output, free) in [(372_655_816, 59_580_235, 128),
+                                     (318_767_104, 88_835_860, 23_594_799)] {
+            let budget = Budget { tiles: 2, jobs: 1, cpu_bytes: 2048*MIB, gpu_bytes: 1 };
+            let cache = Cache::<()>::new(budget).unwrap();
+            let owners = cache.reserve_temporary_cpu(cache.cpu_headroom() - loan - free).unwrap();
+            let mut worker = cache.reserve_temporary_cpu(loan).unwrap();
+            let before = owners.bytes();
+            finish_plain_ground(&cache, &mut worker, output).unwrap();
+            assert_eq!(owners.bytes(), before);
+            assert_eq!(worker.bytes(), output + GENERATED_MIN_BYTES);
+            assert_eq!(cache.cpu_headroom(), free + loan - worker.bytes());
+            let lamp = cache.reserve_temporary_cpu(169_184).unwrap();
+            assert!(cache.owns_temporary_cpu(&lamp));
+        }
+    }
     #[test]
     fn joined_plain_ground_preserves_output_and_frees_lamp_credit() {
         use sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES;
