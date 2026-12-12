@@ -5,6 +5,20 @@ pub(crate) fn optional_source(scene: bool, capture: bool) -> bool {
     !scene && !capture
 }
 
+/// Only order the first background catalogue request. A started request can
+/// itself own the outstanding actor quote and must be allowed to drain it.
+pub(crate) fn start_catalogue<T>(
+    cache: &sop_world::streaming::Cache<T>,
+    union_ready: bool,
+    protected: impl Fn(sop_world::streaming::Ticket) -> bool,
+    replacing: impl Fn(&T) -> bool,
+) -> bool {
+    union_ready && !cache.residents().any(|r| {
+        r.required() && protected(r.ticket)
+            && r.payload.as_ref().is_none_or(&replacing)
+    })
+}
+
 pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bool {
     !cpu_needed || !optional_source(scene, capture)
 }
@@ -78,6 +92,23 @@ pub(crate) fn shadow_victim<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fresh_catalogue_follows_required_images_but_not_optional_or_cpu_donors() {
+        use sop_world::streaming::{Budget, Cache, Demand, TileId};
+        let mut cache = Cache::new(Budget { tiles: 4, jobs: 4, cpu_bytes: 131072, gpu_bytes: 8192 }).unwrap();
+        cache.reconcile((0..4).map(|i| Demand {
+            tile: TileId(i,0), priority: 0, required: i == 0 || i == 2, cpu_required: true, gpu_requested: i < 2,
+        })).unwrap();
+        assert!(!start_catalogue(&cache, true, |_| true, |_: &i32| false));
+        for ticket in cache.requests() {
+            assert!(cache.finish(ticket, Ok((ticket.tile.0, 128))));
+            if ticket.tile.0 != 3 { assert!(cache.coarse_ready(ticket, 256)); }
+        }
+        assert!(!start_catalogue(&cache, false, |_| true, |_| false));
+        assert!(!start_catalogue(&cache, true, |_| true, |id| *id == 2));
+        assert!(start_catalogue(&cache, true, |_| true, |id| *id == 1 || *id == 3));
+    }
 
     #[test]
     fn shadow_edit_waits_for_actual_optional_queue_release() {

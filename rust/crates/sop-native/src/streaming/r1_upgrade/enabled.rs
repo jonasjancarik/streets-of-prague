@@ -113,6 +113,8 @@ impl Pending {
                 p.world.render_spacing != spacing || p.world.render_roof_clutter != roof_clutter
                     || (r.required() && self.candidate.as_ref().is_some_and(|candidate| {
                         self.metered_plain_ground()
+                            || (self.key.passage_admitted && !self.key.neighbors.is_empty()
+                                && !p.world.passages.pending_ground_neighbors().is_empty())
                             || (self.budget == sop_world::tile_job::physics_budget::WorkerBudget::SourceGround
                                 && !candidate.tile.world.landmarks.replacements.is_empty())
                     }))

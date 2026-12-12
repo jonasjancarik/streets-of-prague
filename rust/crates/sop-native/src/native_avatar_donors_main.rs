@@ -32,6 +32,7 @@ impl App {
             return Ok(true);
         }
         let recovery = view.donors.is_some();
+        let start = recovery || self.avatar_donor_warm.is_some() || stream.fresh_catalogue_ready();
         let mut funding = stream.actor_funding();
         if !funding.background_ready(
             self.avatar_donor_warm
@@ -79,6 +80,9 @@ impl App {
             cycles.retain_original_template(original.clone())?;
         }
         if self.avatar_donor_warm.is_none() {
+            if !start {
+                return Ok(true);
+            }
             self.avatar_donor_warm = Some(native_avatar_donors::Warm::new(
                 &mut funding,
                 original,
