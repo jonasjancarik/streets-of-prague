@@ -399,6 +399,44 @@ impl Inputs {
             })
             .sum()
     }
+
+    /// Finish GLB decoding before terrain construction on shared passage and
+    /// landmark jobs. The encoded buffer stays charged through atlas decode.
+    /// Only the ready model survives into the existing replacement path.
+    pub(crate) fn decode_before_terrain(
+        &mut self,
+        index: &Arc<MapIndex>,
+        context: &TileSources,
+        id: TileId,
+        remaining: usize,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<()> {
+        // Match prepare(): the atlas child keeps the full original input
+        // charge. Completed models occupy the parent worker's remaining
+        // credit, just as when already attached to earlier replacements.
+        let held = self.held_bytes();
+        let mut budget = remaining;
+        for i in 0..self.files.len() {
+            let named = &self.files[i];
+            let Input::Encoded(bytes) = &named.input else { continue };
+            ensure!(!cancelled(), "landmark input cancelled");
+            let entry = context.landmark_entries(id)?
+                .find(|e| e.name == named.name)
+                .context("landmark current manifest entry")?;
+            let available = budget.checked_sub(held)
+                .context("landmark cold input credit")?
+                .min(crate::models::landmarks::PREPARATION_BYTES);
+            let model = decode(index, entry, bytes, available, held, budget)
+                .with_context(|| format!("landmark input {}", named.name))?;
+            ensure!(model.owns(index), "landmark decoded map owner changed");
+            budget = budget.checked_sub(model.retained_bytes() + 2 * size_of::<usize>())
+                .context("landmark model worker credit")?;
+            ensure!(held <= budget, "landmark input and model overlap");
+            self.files[i].input = Input::Ready(model);
+            ensure!(self.held_bytes() <= remaining, "landmark decoded input credit");
+        }
+        Ok(())
+    }
     #[allow(
         clippy::too_many_arguments,
         reason = "Explicit actual map/manifest/tile/source bytes and remaining caller-owned worker credit"

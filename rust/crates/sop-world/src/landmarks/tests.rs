@@ -492,6 +492,54 @@ fn actual_square_five_offers_keep_other_owners_and_admit_column_hus_together() {
 }
 
 #[test]
+#[ignore = "requires SOP_SURVEY_DATA with the Old Town Square V2 passage bank"]
+fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::Result<()> {
+    use crate::{native_wires::Coverage, streaming::Ticket};
+    let files = Files(std::env::var_os("SOP_SURVEY_DATA").expect("survey map").into());
+    let assets = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(crate::tile_sources::TileSources::fetch(&files))?);
+    let build = |id, donors: &[Coverage]| -> anyhow::Result<_> {
+        let mut input = ready(TileBytes::fetch(&files, &index, id))?
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_standing_request(crate::standing_trees::Request::Requested)
+            .with_land_use_request(crate::land_use::Request::Requested)
+            .with_mapped_fences_request(crate::mapped_fences::Request::Requested)
+            .with_static_tram_request(crate::static_tram::Request::Requested)
+            .with_ground_relief_request(crate::ground_relief::Request::Requested);
+        ready(input.fetch_shell(&files, &index, crate::building_shell::Request::Requested));
+        ready(input.fetch_ground_relief(&files, &index));
+        if sources.traffic_sign_source().is_some() {
+            ready(input.fetch_traffic_signs(&files, &index, &sources, Default::default(), &|| false))?;
+        }
+        if !donors.is_empty() {
+            ready(input.fetch_landmarks_with_neighbors(&assets, &files, &index, &sources, &[], donors))?;
+        }
+        input.build_r1_with_coverage(index.clone(), Some(sources.clone()), None, donors, || false)
+    };
+    let home = TileId(56, 64);
+    let pending = build(home, &[])?;
+    let required = pending.world.passages.pending_ground_neighbors();
+    assert_eq!(required, [TileId(55, 64), TileId(56, 63)]);
+    let mut donors = Vec::new();
+    for tile in required.iter().copied().chain([TileId(57, 64)]) {
+        donors.push(Coverage::from_prepared_ground(Ticket { tile, generation: 1 }, &build(tile, &[])?)?);
+    }
+    let page = build(home, &donors)?;
+    let marks = &page.world.landmarks;
+    assert!(marks.errors.is_empty(), "{:?}", marks.errors);
+    assert_eq!(marks.replacements.iter().map(|r| r.model.name.as_ref()).collect::<Vec<_>>(),
+        ["tyn", "radnice", "mikulas", "hus", "sloup"]);
+    assert!(marks.replacements.iter().all(|r| r.model.atlases_ready()));
+    assert_eq!(marks.replacements[0].neighbors.len(), 1);
+    let edits = &page.world.passages.prepared.as_ref().unwrap().edits;
+    assert_eq!(edits.len(), 389);
+    assert!(edits.iter().all(|e| !marks.excludes(e.parent)));
+    assert!(page.physics.as_ref().unwrap().as_ref().unwrap().stats().triangles > 0);
+    Ok(())
+}
+
+#[test]
 fn actual_tyn_whole_five_fit_with_eastern_source_grid_and_same_source_retarget() {
     use crate::{
         native_wires::Coverage,

@@ -168,7 +168,14 @@ impl TileBytes {
         self.landmarks=Some(crate::landmarks::Inputs::alias(model));self.source_ground_requested=true;self
     }
     pub(crate) fn build_landmark_neighbor(self,index:Arc<MapIndex>,sources:Arc<crate::tile_sources::TileSources>,coverage:&[crate::native_wires::Coverage],available:usize)->Result<PreparedTile>{
-        self.build_with_source_allowance(index,Some(sources),coverage,None,false,||false,available)
+        // This nested alias prepares ordinary Source ground without a second
+        // IR collector or offline facade bank. Use the same live phase checks
+        // as a streaming ground donor, within the parent's remaining loan.
+        let bytes = available.min(physics_budget::WorkerBudget::SourceGround.bytes());
+        let budget = physics_budget::WorkerBudget::source_ground_within(bytes)
+            .with_context(|| format!("landmark neighbor Source ground loan {bytes}"))?;
+        self.with_worker_budget(budget)
+            .build_with_source_allowance(index,Some(sources),coverage,None,false,||false,bytes)
     }
     /// Actual owned input buffers at the host's cold landmark IO boundary.
     /// The caller still owns one Source-worker permit across this await.
@@ -676,6 +683,21 @@ impl TileBytes {
                 64*1024,
             ])?
         }else{0};
+        // Passage support and multi-tile landmarks can retain three or more
+        // actual donor Worlds together. Keep those owners pinned. Release the
+        // GLBs before TIN allocation, billing all model Arcs to the worker.
+        let captured_input = if source_render && !coverage.is_empty()
+            && self.passages.prepared.is_some() && tile.ipr.is_some()
+            && let Some(inputs) = self.landmarks.as_mut()
+        {
+            let other = captured_input.checked_sub(inputs.held_bytes())
+                .context("landmark predecode input ownership")?;
+            let remaining = worker_bytes.checked_sub(checked_bytes([other, self.facade_staging_bytes])?)
+                .context("landmark predecode worker credit")?;
+            inputs.decode_before_terrain(&index, sources.as_deref().context("landmark source")?,
+                self.id, remaining, &cancelled)?;
+            checked_bytes([other, inputs.held_bytes()])?
+        } else { captured_input };
         let tin = if source_render {
             physics_budget::tin(self.tin.as_deref(),&tile,&index,self.ground_work)?
                 .map(|raw| {
@@ -726,7 +748,9 @@ impl TileBytes {
             let model_pins=self.landmarks.as_ref().map_or(0,crate::landmarks::Inputs::retained_model_bytes);
             let input=checked_bytes([captured_input.checked_sub(model_pins).context("landmark decoded model input ownership")?,tin.as_ref().map_or(0,crate::tin::Tin::retained_bytes),
                 levels.iter().map(crate::levels::Level::retained_bytes).sum()])?;
-            ensure!(input<=physics_budget::INPUT_BYTES,"R1 retained terrain/level input category");
+            ensure!(input<=physics_budget::INPUT_BYTES,
+                "R1 retained terrain/level input category {:?}: {input}/{} (coverage {coverage_bytes}, passages {})",
+                self.id,physics_budget::INPUT_BYTES,self.passages.retained_bytes());
             ensure!(input.checked_add(model_pins).is_some_and(|n|n<=worker_bytes),"R1 actual terrain/decoded model worker overlap");
             #[cfg(test)]
             eprintln!("R1 retained input category={input}/{} includes encoded facade={}",

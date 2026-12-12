@@ -38,6 +38,29 @@ const worker=source(resolve(root,'src/tileWorker.ts')),ast=ts.createSourceFile('
 if(!groundFunction)throw Error('actual Source ground consumer absent');
 const groundCode=ts.transpileModule(groundFunction.getText(ast),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
 const groundAt=new Function(...Object.keys(groundDeps),groundCode+';return groundAt;')(...Object.values(groundDeps));
+// Source removes hidden IPR parents before opening walls. Keep an inverse
+// index so the reader can still verify every cut against the original mesh.
+const transpile=text=>ts.transpileModule(text,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.None}}).outputText;
+const polygon=ast.statements.find(n=>n.name?.getText(ast)==='inPolygon');
+const inPolygon=new Function(transpile(polygon.getText(ast))+';return inPolygon;')();
+const stairs=source(resolve(root,'src/map/stationStairwells.ts'));
+const pickStairs=stairs.slice(stairs.indexOf('const ways ='),stairs.indexOf('export const STAIRWELL_GLASS'));
+const tilesSource=source(resolve(root,'src/tiles.ts'));
+const hideSource=tilesSource.slice(tilesSource.indexOf('const hide = marks.flatMap'),tilesSource.indexOf('const givesWay ='));
+if(!hideSource.includes('isStationStairwell')||!hideSource.includes('divadlo'))throw Error('Source landmark selection moved');
+const hidden=new Function('marks','t',transpile(pickStairs.replace('export const','const')+hideSource)+';return hide;');
+function visibleParents(raw,n,meta,hide){
+ const result=[],material=((8+n*18+3)&~3)+3*n;
+ for(let t=0;t<n;t++){
+  const at=8+t*18,center=k=>(raw.readInt16LE(at+k)+raw.readInt16LE(at+k+6)+raw.readInt16LE(at+k+12))/300;
+  const x=meta.box[0]+center(0),y=meta.box[1]+center(4);
+  if(hide.some(rings=>inPolygon(x,y,rings)))continue;
+  // Source openPassages stops at parts.extras, before windows and chimneys.
+  const m=raw.length>=material+n?raw[material+t]&15:0;
+  if(m!==10&&m!==11)result.push(t);
+ }
+ return result;
+}
 source(fileURLToPath(import.meta.url));source(resolve(root,'scripts/rust-facade-source-tin.mjs'));source(resolve(root,'scripts/rust-source-passage-kerbs.mjs'));source(resolve(root,'package-lock.json'));
 const indexBytes=input('index.json'),index=JSON.parse(indexBytes),available=new Set(index.tiles.map(([i,j])=>`${i}_${j}`));
 const keys=values('--tile');if(!keys.length&&!args.includes('--all'))throw Error('supply --tile I_J (repeatable) or --all');
@@ -65,22 +88,24 @@ try{for(const key of tiles){
  const houses=meta.buildings.filter(b=>!(b.minh>=3)&&b.h>=3.25);let paths,sections;
  if(!meta.ipr)throw Error('Source OSM-only passage geometry requires its own prepared producer');
  const raw=gunzipSync(input(`tiles/${key}.ipr.bin.gz`)),n=raw.readUInt32LE(0);if(n!==meta.ipr.triangles||n>262144)throw Error('actual passage IPR count bound');
- const position=new Float64Array(n*9),normal=new Float64Array(n*9),color=new Float32Array(n*9),facade=new Float32Array(n*12),colourAt=(8+n*18+3)&~3;
- for(let t=0;t<n;t++){
+ const marks=JSON.parse(input('landmarks.json')).filter(l=>l.tiles.includes(key)),hide=hidden(marks,meta);
+ const parents=visibleParents(raw,n,meta,hide),count=parents.length;
+ const position=new Float64Array(count*9),normal=new Float64Array(count*9),color=new Float32Array(count*9),facade=new Float32Array(count*12),colourAt=(8+n*18+3)&~3;
+ for(const [slot,t] of parents.entries()){
   const points=[0,1,2].map(v=>{const p=8+t*18+v*6;return new THREE.Vector3(meta.box[0]+raw.readInt16LE(p)/100,raw.readInt16LE(p+2)/100,-meta.box[1]-raw.readInt16LE(p+4)/100);});
   const norm=points[1].clone().sub(points[0]).cross(points[2].clone().sub(points[0])).normalize();
-  for(let v=0;v<3;v++){position.set(points[v].toArray(),t*9+v*3);normal.set(norm.toArray(),t*9+v*3);color.set([0,1,2].map(k=>raw[colourAt+t*3+k]/255),t*9+v*3);}
+  for(let v=0;v<3;v++){position.set(points[v].toArray(),slot*9+v*3);normal.set(norm.toArray(),slot*9+v*3);color.set([0,1,2].map(k=>raw[colourAt+t*3+k]/255),slot*9+v*3);}
  }
  let completed=false;for(let attempt=0;attempt<=9;attempt++){
   try{edits=lining=undefined;paths=opening.reachPassages(meta.passages,houses,meta.box);sections=opening.passageSections(paths,height);if(sections.length>16384)throw Error('actual passage section bound');
-   const opened=opening.openPassages({position,normal,color,facade},paths,height);liner.passageLining(paths,houses,meta.box,height,[],opened.facades);completed=true;break;
+   const opened=opening.openPassages({position,normal,color,facade},paths,height);liner.passageLining(paths,houses,meta.box,height,hide,opened.facades);completed=true;break;
   }catch(e){if(!e.kerbKey||kerbs.size===9)throw e;const k=e.kerbKey;if(!metas.has(k))metas.set(k,JSON.parse(input('tiles/'+k+'.json')));kerbs.set(k,await kerbProducer.prepare(metas.get(k)));}
  }if(!completed)throw Error('actual passage dependency preparation did not settle');
- const changes=[...(edits??[])].map(([parent,vertices])=>({parent,vertices}));
+ const changes=[...(edits??[])].map(([slot,vertices])=>({parent:parents[slot],vertices}));
  const source_digest=hash(Buffer.from(JSON.stringify(Object.entries(sources).sort(([a],[b])=>a.localeCompare(b)))));
  if(args.includes('--write-descriptor')){mkdirSync(resolve(root,'rust/crates/sop-world/src/passages'),{recursive:true});writeFileSync(resolve(root,'rust/crates/sop-world/src/passages/descriptor.rs'),'// Actual Source passage preparation functions/dependencies.\npub const SOURCE_DIGEST: &str = '+JSON.stringify(source_digest)+';\n');}
- const doc={source_digest,format:'source_passages_v1',tile:[meta.i,meta.j],box:meta.box,index_sha256:hash(indexBytes),source_hashes:sources,input_hashes:inputs,ipr_triangles:n,raw_passages:meta.passages,open_passages:paths,sections,edits:changes,ground_samples:[...samples.values()],lining:lining??null,profile:{ground:'actual Source TIN/labelled heights and exact Source kerb caller/CPU Canvas per required home/neighbor; optional road-profile/road-surface absent and runtime verifies same support',parent_identity:'original IPR triangle; f64 point and barycentric weights before display conversion',geometry:'actual Source reachPassages/openPassages/passageLining',render_and_physics_atomic:true}};
- const encoded=Buffer.from(JSON.stringify(doc)),compressed=gzipSync(encoded,{level:9});if(encoded.length>32*1024*1024||compressed.length>4*1024*1024)throw Error('prepared passage bank byte bound');
+ const doc={source_digest,format:'source_passages_v2',tile:[meta.i,meta.j],box:meta.box,index_sha256:hash(indexBytes),source_hashes:sources,input_hashes:inputs,ipr_triangles:n,raw_passages:meta.passages,open_passages:paths,sections,edits:changes,ground_samples:[...samples.values()],lining:lining??null,profile:{ground:'actual Source TIN/labelled heights and exact Source kerb caller/CPU Canvas per required home/neighbor; optional road-profile/road-surface absent and runtime verifies same support',parent_identity:'original IPR triangle; f64 point and barycentric weights before display conversion',geometry:'actual Source reachPassages/openPassages/passageLining',render_and_physics_atomic:true}};
+ const encoded=Buffer.from(JSON.stringify(doc)),compressed=gzipSync(encoded,{level:9});if(encoded.length>8*1024*1024||compressed.length>2*1024*1024)throw Error('prepared passage bank byte bound');
  mkdirSync(resolve(out,'tiles'),{recursive:true});const path=resolve(out,`tiles/${key}.passages.json.gz`);writeFileSync(path,compressed);
  console.log(JSON.stringify({tile:key,paths:paths.length,sections:sections.length,parents:changes.length,cut_triangles:changes.reduce((n,e)=>n+e.vertices.length/3,0),lining_triangles:(lining?.position.length??0)/9,portal_triangles:(lining?.portalPosition.length??0)/9,support_samples:samples.size,neighbor_ground_tiles:groundCache.size,encoded:compressed.length,decoded:encoded.length,sha256:hash(compressed),path}));
 }

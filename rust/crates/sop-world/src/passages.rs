@@ -5,6 +5,8 @@ use anyhow::{Context,Result,ensure};
 use serde::Deserialize;
 use std::{collections::BTreeMap,io::Read,mem::size_of,sync::Arc};
 mod descriptor;
+// Previously qualified banks still authenticate against their exact producer.
+const V1_DIGEST: &str = "bd4d860d0472111206c938ff5c127fcb52e87b53cf315c8ecf98ae28d6746aaa";
 mod render;
 mod ground;
 pub const ENCODED_LIMIT:usize=2*1024*1024;
@@ -51,7 +53,14 @@ impl Prepared {
         let mut bytes=Vec::new();flate2::read::GzDecoder::new(encoded).take((DECODED_LIMIT+1)as u64).read_to_end(&mut bytes)?;
         ensure!(bytes.len()<=DECODED_LIMIT,"passage decoded credit");
         let mut result:Self=serde_json::from_slice(&bytes)?;result.artifact=sha256(encoded);
-        ensure!(result.format=="source_passages_v1"&&result.source_digest==descriptor::SOURCE_DIGEST&&result.tile==[id.0,id.1],"actual passage producer/tile");
+        let producer = match result.format.as_str() {
+            "source_passages_v1" => result.source_digest == V1_DIGEST
+                && !result.input_hashes.contains_key("landmarks.json"),
+            "source_passages_v2" => result.source_digest == descriptor::SOURCE_DIGEST
+                && result.input_hashes.contains_key("landmarks.json"),
+            _ => false,
+        };
+        ensure!(producer && result.tile == [id.0,id.1],"actual passage producer/tile");
         let x=f64::from(id.0)*index.tile-index.origin[0];let y=f64::from(id.1)*index.tile-index.origin[1];
         ensure!(result.r#box.into_iter().zip([x,y,(x+index.tile).min(index.size[0]-index.origin[0]),(y+index.tile).min(index.size[1]-index.origin[1])]).all(|(a,b)|(a-b).abs()<0.02),"passage map frame");
         ensure!(result.input_hashes.len()<=64&&result.input_hashes.get("index.json")==Some(&result.index_sha256)&&result.ipr_triangles<=262144,"passage input category bound");
@@ -104,7 +113,7 @@ pub async fn fetch(source:&impl AssetSource,index:&MapIndex,id:TileId,metadata:&
     let Some(encoded)=source.read_optional(&key).await?else{return Ok(None);};
     let prepared=Prepared::decode(&encoded,index,id)?;let mut total=0usize;
     for(path,expected)in &prepared.input_hashes{
-        ensure!(path=="index.json"||(path.starts_with("tiles/")&&!path.contains("..")&&path.bytes().all(|b|b.is_ascii_alphanumeric()||b"/_-.".contains(&b))),"passage source path scope");
+        ensure!(path=="index.json"||path=="landmarks.json"||(path.starts_with("tiles/")&&!path.contains("..")&&path.bytes().all(|b|b.is_ascii_alphanumeric()||b"/_-.".contains(&b))),"passage source path scope");
         let bytes=if path==&format!("tiles/{}_{}.json",id.0,id.1){metadata.to_vec()}else{source.read(path).await.with_context(||format!("passage dependency {path}"))?};
         total=total.checked_add(bytes.len()).context("passage dependency byte overflow")?;ensure!(total<=64*1024*1024,"passage dependency read credit");
         ensure!(hex(&bytes)==*expected,"actual passage dependency hash mismatch: {path}");

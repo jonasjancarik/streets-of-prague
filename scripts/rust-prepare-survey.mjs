@@ -53,6 +53,21 @@ for(const name of pending){
   const decode=bytes=>JSON.parse(gunzipSync(bytes,{maxOutputLength:32*1024*1024}));
   const bytes=fs.readFileSync(join(prepared??out,name));
   const old=decode(fs.readFileSync(join(source,name))),current=decode(bytes);
+  if(current.format==='source_passages_v2'){
+    const sources=Object.entries(current.source_hashes).sort(([a],[b])=>a.localeCompare(b));
+    const descriptor=fs.readFileSync(join(root,'rust/crates/sop-world/src/passages/descriptor.rs'),'utf8');
+    assert.equal(sha(JSON.stringify(sources)),current.source_digest);
+    assert(descriptor.includes('const SOURCE_DIGEST: &str = "'+current.source_digest+'";'));
+    for(const [key,digest] of sources){
+      assert.equal(sha(fs.readFileSync(join(root,key),'utf8').replaceAll('\r\n','\n')),digest);
+    }
+    // These four original tiles have no landmark exclusions. Account for
+    // the new provenance and still compare the entire decoded payload.
+    old.format=current.format;
+    old.source_hashes=current.source_hashes;
+    old.source_digest=current.source_digest;
+    old.input_hashes['landmarks.json']=sha(fs.readFileSync(join(source,'landmarks.json')));
+  }
   for(const [key,expected] of Object.entries(old.input_hashes)){
     assert.equal(sha(fs.readFileSync(join(source,key))),expected);
     old.input_hashes[key]=sha(fs.readFileSync(join(out,key)));
