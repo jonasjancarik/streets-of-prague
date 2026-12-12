@@ -57,7 +57,10 @@ impl WorkerBudget {
         // A reciprocal alias uses the parent's remaining live allowance.
         // Only models already held by the donors need a separate model loan.
         if models == 0 && !coverage.is_empty() {
-            return Ok(Self::SourceGround);
+            // Use the full existing ground reservation under the metered
+            // overlap contract. The donor bytes are live inputs to paving,
+            // not an addition to every unrelated phase's maximum.
+            return Self::source_ground_within(Self::SourceGround.bytes());
         }
         let bytes = Self::SourceGround.bytes().checked_add(models)
             .context("ground donor reservation overflow")?;

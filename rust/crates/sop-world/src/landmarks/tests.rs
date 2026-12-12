@@ -545,13 +545,23 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         let ground = build(north, &[], false)?;
         let pins = [Coverage::from_prepared_ground(Ticket { tile: north, generation: 1 }, &ground)?];
         let budget = WorkerBudget::for_ground_donors(&pins)?;
-        assert_eq!(budget, WorkerBudget::SourceGround);
+        assert_eq!(budget.bytes(), WorkerBudget::SourceGround.bytes());
+        assert!(budget.actual_phases());
         assert!(budget.bytes() <= 351_465_777);
         let page = build(home, &pins, false)?;
         assert_eq!(page.world.passages.required_ground_neighbors(), [north]);
         assert!(page.world.passages.prepared.is_some());
         assert!(page.world.landmarks.errors.is_empty(), "{:?}", page.world.landmarks.errors);
         assert!(page.physics.as_ref().unwrap().is_none());
+        let west = TileId(51, 64);
+        let side = build(west, &[], false)?;
+        let donors = [
+            Coverage::from_prepared_ground(Ticket { tile: west, generation: 2 }, &side)?,
+            Coverage::from_prepared_ground(Ticket { tile: home, generation: 3 }, &page)?,
+        ];
+        let joined = build(north, &donors, false)?;
+        assert!(joined.world.passages.prepared.is_some());
+        check_paving(&joined, crate::MaterialFamily::AreaSetts, 6);
     }
     {
         let home = TileId(51, 64);
@@ -585,8 +595,9 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         drop(missing);
         let pins = [pin, base];
         use crate::tile_job::physics_budget::WorkerBudget;
-        assert_eq!(WorkerBudget::for_ground_donors(&pins)?, WorkerBudget::SourceGround);
+        assert_eq!(WorkerBudget::for_ground_donors(&pins)?.bytes(), WorkerBudget::SourceGround.bytes());
         let model = build(home, &pins, false)?;
+        check_paving(&model, crate::MaterialFamily::AreaAsphalt, 1);
         let marks = &model.world.landmarks;
         assert!(marks.errors.is_empty(), "{:?}",marks.errors);
         assert!(model.world.passages.prepared.is_some());
@@ -594,6 +605,19 @@ fn surveyed_square_passages_and_five_landmarks_share_three_donors() -> anyhow::R
         assert!(alias.prepared_owner(&donor.world));
         assert_eq!(alias.changed_cells(), 1629);
         assert!(model.wires.is_ok(), "{:?}", model.wires.as_ref().err());
+    }
+    fn check_paving(page: &crate::tile_job::PreparedTile, family: crate::MaterialFamily, polygons: usize) {
+        let paved = page.world.paved.as_ref().unwrap();
+        assert!(paved.error.is_none(), "{paved:?}");
+        assert!(paved.stats.phase_peak <= crate::tile_job::physics_budget::WorkerBudget::SourceGround.bytes());
+        assert!(paved.stats.work <= paved.stats.work_cap);
+        assert!(paved.road_laying.as_ref().unwrap().error.is_none());
+        assert_eq!(paved.stats.polygons, polygons);
+        assert!(paved.stats.triangles > 0);
+        assert!(page.chunks.iter().any(|c| c.material == family));
+        assert_eq!(paved.square_laying.is_some(), family == crate::MaterialFamily::AreaSetts);
+        assert!(paved.square_laying.is_none_or(|r| r.error.is_none()));
+        eprintln!("paving {:?} {:?}", page.world.bounds, paved.stats);
     }
     let home = TileId(56, 64);
     let pending = build(home, &[], true)?;
