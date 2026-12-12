@@ -80,3 +80,25 @@ records failed attempts and remaining release work.
   the individual castings are tiny. Five utility draws submitted 676 triangles.
 - [Device and lifecycle receipt](evidence/rust-rapier-r2-smoke/1797065009981-10132/result.json)
   includes the original support height, tile counts, rendered triangles and both exits.
+
+## R310 local delivery
+
+The launcher uses all 313,483 survey records on 5,828 tiles. The source is
+IPR Praha DTMP_CUR_TMISZNAK_B (CC BY). The comparison with the cached input
+is in `.codex-attachments/r309-survey/comparison.json`. To stage another copy,
+use a new destination under an existing directory and keep the original public
+assets and cached survey unchanged.
+
+```powershell
+node scripts/rust-prepare-survey.mjs .codex-attachments/r309-survey/praha/utility.json .codex-attachments/new-survey
+```
+
+The script verifies the producer and source pins, compares the survey-only
+changes, regenerates the four existing passage banks and checks the Charles
+rails. An optional third argument supplies an already prepared bank directory
+such as `.codex-attachments/r310-map/praha_now`. Each decoded bank must retain
+its original geometry and match the new input hashes. The original and surveyed
+editions passed the same collision comparison on all seven affected tiles.
+The [R310 device check](evidence/rust-rapier-r2-smoke/1797065733935-21496/result.json)
+reproduced the R309 eye capture byte for byte with the previously excluded tiles
+present. Other authored passages still need preparation and qualification.
