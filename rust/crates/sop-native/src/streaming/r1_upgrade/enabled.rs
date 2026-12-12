@@ -979,6 +979,20 @@ impl Streaming {
         // different recipe before reserving this one; never relabel/add loans.
         if permit.as_ref().is_some_and(|p|p.bytes()!=budget.bytes()){drop(permit.take());}
         let mut permit=permit.or_else(||self.cache.reserve_temporary_cpu(budget.bytes()));
+        // A required plain opening can block the parking constructor that
+        // holds the other CPU pins. After paying retirement, use the same
+        // metered ground contract with only the free, reservable bytes.
+        // Coupled aliases and predecoded donor models keep their full loans.
+        if permit.is_none() && !capture && pins.len()==1
+            && matches!(budget, WorkerBudget::SourceGroundWithin{..})
+            && !self.landmark_ground_required(pins[0].provenance().ticket.tile)
+            && self.cache.resident(old.tile).is_some_and(|r| r.ticket==old && r.required())
+            && let Ok(actual)=WorkerBudget::source_ground_within(self.cache.cpu_headroom())
+            && let Some(worker)=self.cache.reserve_temporary_cpu(actual.bytes())
+        {
+            budget=actual;
+            permit=Some(worker);
+        }
         if permit.is_none() {
             self.upgrades.budget_refusals = self.upgrades.budget_refusals.saturating_add(1);
             self.upgrades.budget_before = self.cache.counts().cpu_bytes;
