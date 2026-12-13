@@ -19,7 +19,8 @@ fn previous<'a,I:Iterator<Item=ContactCandidate<'a>>>(plan:&mut Plan,sources:imp
 enum Change{Append,ChooseNext,Clear,Replace,Hole,Reverse,Generation,Noop,MutateErr,SecondErr}
 #[derive(Debug,PartialEq)]
 struct Outcome{result:Result<(),&'static str>,values:Vec<Option<CityActorId>>,retired:Vec<Option<CityActorId>>,events:Vec<(u8,CityActorId)>}
-fn run(change:Change,indexed:bool)->Outcome{
+fn run(change:Change,indexed:bool)->Outcome{ run_roster(change,indexed,false) }
+fn run_roster(change:Change,indexed:bool,resident:bool)->Outcome{
     let graph=GraphBudget::new(GraphLimits::default());let ids=CityIds::new(&graph,16).unwrap();
     let cars=(0..3).map(|i|{
         let car=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,None).unwrap(),f64::from(i),0.,0.).unwrap();
@@ -46,13 +47,19 @@ fn run(change:Change,indexed:bool)->Outcome{
         }Ok(())
     };
     let primary=Car::new(0.,0.,0.);
-    let result=if indexed{plan.admit_contacts(sources,None,[Some((&primary,0.)),None],select)}else{previous(&mut plan,sources,None,[Some((&primary,0.)),None],select)};
+    let result=if resident{plan.admit_resident_contacts(sources,None,[Some((&primary,0.)),None],select)}else if indexed{plan.admit_contacts(sources,None,[Some((&primary,0.)),None],select)}else{previous(&mut plan,sources,None,[Some((&primary,0.)),None],select)};
     Outcome{result,values:plan.values.iter().map(|v|v.map(|p|p.id)).collect(),retired:plan.retired.to_vec(),events:events.into_inner()}
 }
 #[test]
 fn arbitrary_success_and_error_callbacks_keep_complete_plan_and_source_order(){
     for change in [Change::Append,Change::ChooseNext,Change::Clear,Change::Replace,Change::Hole,Change::Reverse,Change::Generation,Change::Noop,Change::MutateErr,Change::SecondErr]{
         assert_eq!(run(change,false),run(change,true),"callback {change:?}");
+        let mut expected = run(change,false);
+        let mut snapshot = run_roster(change,false,true);
+        // Pure providers are enumerated once. Compare every actual callback.
+        expected.events.retain(|(kind,_)| *kind == 1);
+        snapshot.events.retain(|(kind,_)| *kind == 1);
+        assert_eq!(expected,snapshot,"immutable roster {change:?}");
     }
     assert_eq!(run(Change::Hole,true).result,Err("actual_finite_closure_order"));
     assert_eq!(run(Change::Generation,true).result,Err("actual_finite_closure_owner"));
@@ -62,17 +69,18 @@ fn arbitrary_success_and_error_callbacks_keep_complete_plan_and_source_order(){
 fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
     use super::super::{Limits,Scene,R2_OWNER_RECORD_BYTES,NATIVE_R2_PROP_CAPACITY,NATIVE_R2_SOURCE_CHUNKS};
     use sop_world::streaming::{Budget,Cache};
-    assert_eq!(CONTACT_MEMBERSHIP_SCRATCH_BYTES,8192);
+    assert_eq!(CONTACT_MEMBERSHIP_SCRATCH_BYTES,8192 + roster::SCRATCH);
     let shared=Scene::r2_record_capacity_bytes(Limits::default());
     let native=Scene::r2_record_capacity_bytes(Limits{props:NATIVE_R2_PROP_CAPACITY,chunks:NATIVE_R2_SOURCE_CHUNKS,..Default::default()});
     assert!(shared<R2_OWNER_RECORD_BYTES&&native<R2_OWNER_RECORD_BYTES);
     #[cfg(target_pointer_width="64")]
     {
-        assert_eq!(shared, 19_215_889);
-        assert_eq!(native, 19_226_641);
+        // 257 u16 car chain heads consume 512 extra bytes after alignment.
+        assert_eq!(shared, 19_216_401 + roster::SCRATCH);
+        assert_eq!(native, 19_227_153 + roster::SCRATCH);
         // Keep the entire previously measured auxiliary owner allocation.
         let aggregate = 19_738_124 - 19_231_625 + native;
-        assert_eq!(aggregate, 19_733_140);
+        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH);
         assert!(aggregate < R2_OWNER_RECORD_BYTES);
     }
     let cache=Cache::<()>::new(Budget{cpu_bytes:CONTACT_MEMBERSHIP_SCRATCH_BYTES,..Default::default()}).unwrap();

@@ -246,6 +246,19 @@ impl App {
         let mut admission_support=self.r2_prefix.and_then(|p|p.support).filter(|p|p.cpu_only());
         let ridden_plan=match crate::native_ridden_host::Plan::prepare(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),self.physics.r2_ridden_ids().chain(handback_id),owned_id,centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))),[original.map(|(c,m)|(c,m[3][1])),owned.map(|(_,c,m)|(c,m[3][1]))],&world,&mut admission_support){Ok(p)=>p,Err(reason)=>{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason)}};
         let vehicle=|id|self.city_traffic.as_ref().and_then(|t|t.vehicle(id)).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id))).or_else(||self.police.owner.as_ref().and_then(|p|p.vehicle(id))).or_else(||self.medical.owner.as_deref().and_then(|m|m.vehicle(id))).or_else(||self.fire.owner.as_deref().and_then(|f|f.vehicle(id)));
+        // Resolve all full IDs once while Traffic, Motion and responders
+        // are immutably borrowed. Only the existence query sorts coordinates.
+        let selected = ridden_plan.membership();
+        let mut finite = [None;crate::native_ridden_host::CAPACITY];
+        let mut peer_centres = [[0.;2];crate::native_ridden_host::CAPACITY];
+        let mut peer_count=0;
+        for (i,id) in ridden_plan.ids().enumerate() {
+            let v=vehicle(id).with_context(||format!("R2 query vehicle owner absent: {id:?}"))?;
+            finite[i]=Some(v);
+            peer_centres[i]=[v.car.x,v.car.y];
+            peer_count=i+1;
+        }
+        let peers = || finite[..peer_count].iter().flatten().copied();
         let car_proxy_relevant=|car:&sop_core::driving::Car,height:Option<f64>|->Result<bool>{
             // The late Source aircraft/car sensor consumes these same real
             // kinematic owners. Its 8m query must not disappear merely because
@@ -254,20 +267,23 @@ impl App {
             if crate::native_physics::driver::proxy_relevant(car,height,
                 original.into_iter().map(|(c,m)|(c,Some(m[3][1])))
                     .chain(owned.into_iter().map(|(_,c,m)|(c,Some(m[3][1]))))){return Ok(true);}
-            for id in ridden_plan.ids(){
-                let finite=vehicle(id).with_context(||format!("R2 query vehicle owner absent: {id:?}"))?;
+            for finite in peers() {
                 if crate::native_physics::driver::contact_reachable(&finite.car,finite.support.height,car,height){return Ok(true);}
             }
             self.physics.r2_prop_proxy_relevant(u64::from(self.scene_epoch),car,height)
         };
-        // Select from the resolved centres only. Keep the same owner order,
-        // including the current finite roster's missing-owner checks.
-        let mut peer_centres=[[0.;2];crate::native_ridden_host::CAPACITY];
-        let mut peer_count=0;
-        for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref()).enumerate(){peer_centres[i]=p;peer_count=i+1;}
+        let peer_centres = &mut peer_centres[..peer_count];
+        peer_centres.sort_unstable_by(|a,b| a[0].total_cmp(&b[0]));
+        let ordered = peer_centres.iter().all(|p| p[0].is_finite());
+        let near_peer = |x:f64,y:f64,v:f64| {
+            let reach = 16.+v*native_physics_dt();
+            let start = if ordered {peer_centres.partition_point(|p| x-p[0]>reach)} else {0};
+            peer_centres[start..].iter().take_while(|p| !ordered || x-p[0]>=-reach)
+                .any(|p| (x-p[0]).abs()<=reach && (y-p[1]).abs()<=reach)
+        };
         let near = |x: f64, y: f64, v: f64| -> bool {
-            centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres[..peer_count].iter().copied()).any(|at|
-                (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
+            centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).any(|at|
+                (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt()) || near_peer(x,y,v)
         };
         // Source throws use the OTHER presolve contact-point velocity. Include
         // actual admitted peer/profile/angular bounds, not only Bike.vmax.
@@ -280,8 +296,8 @@ impl App {
         if let Some(traffic) = &self.city_traffic {
             for a in traffic.agents() {
                 let v = a.vehicle();
-                if Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
-                    if !ridden_plan.contains(v.id())&&!car_proxy_relevant(&v.car,v.support.height)?{continue;}
+                if Some(v.id())!=owned_id&&(selected(v.id())||near(v.car.x, v.car.y, v.car.speed())) {
+                    if !selected(v.id())&&!car_proxy_relevant(&v.car,v.support.height)?{continue;}
                     let held=traffic.actor_held(v.id());
                     if let Some(reason) = crate::native_physics::actors::legacy_car_consumer_with_riders(
                         &v.car, held, &world, self.cycle_consumers_requested(),
@@ -291,7 +307,7 @@ impl App {
                         let car = &v.car;
                         anyhow::anyhow!(
                             "R2 car consumer: {e:?} id={:?} held={held} ridden={} body={:?} region={:?} speed={} car={car:?}",
-                            v.id(), ridden_plan.contains(v.id()),
+                            v.id(), selected(v.id()),
                             sop_core::driving::body_contact::validate(car),
                             native_car::readiness_region(car, 0.05), car.speed(),
                         )
@@ -300,7 +316,7 @@ impl App {
                         if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}
                         hold!(reason);
                     }
-                    if ridden_plan.contains(v.id()){continue;}
+                    if selected(v.id()){continue;}
                     let pose = if held { traffic.poses().iter().find(|p|p.id==v.id()).map(|p|p.transform)
                         .or_else(||self.city_motion.as_ref().and_then(|(_,b)|b.traffic_cycle_poses().iter().find(|p|p.id==v.id())).map(|p|p.transform))
                         .context("R2 held Traffic pose unavailable")?
@@ -323,7 +339,7 @@ impl App {
         if let Some((motion, _)) = &self.city_motion {
             for a in motion.loose() {
                 let v = a.vehicle();
-                if Some(v.id())!=owned_id && !ridden_plan.contains(v.id()) && near(v.car.x, v.car.y, v.car.speed()) && car_proxy_relevant(&v.car,v.support.height)? {
+                if Some(v.id())!=owned_id && !selected(v.id()) && near(v.car.x, v.car.y, v.car.speed()) && car_proxy_relevant(&v.car,v.support.height)? {
                     if let Some(reason)=crate::native_physics::actors::legacy_car_consumer(&v.car,a.held(),&world).map_err(|e|anyhow::anyhow!("R2 loose consumer: {e:?}"))?{crate::native_ridden_host::consumer_support(v,reason,&mut admission_support)?;if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
                     let pose = if a.held() {
                         a.retained_transform()
@@ -407,14 +423,19 @@ impl App {
         self.physics.begin_r2_person_queries(epoch,&ridden_plan,original.is_some(),owned_id)?;
         if let Some((car,matrix))=original { self.physics.r2_person_query_cold_car(epoch,None,car,Some(matrix[3][1]))?; }
         if let Some((id,car,matrix))=owned { self.physics.r2_person_query_cold_car(epoch,Some(id),car,Some(matrix[3][1]))?; }
-        for id in ridden_plan.ids() { let v=vehicle(id).context("R2 person query finite owner absent")?;
-            self.physics.r2_person_query_cold_car(epoch,Some(id),&v.car,v.support.height)?; }
+        for v in peers() {
+            self.physics.r2_person_query_cold_car(epoch,Some(v.id()),&v.car,v.support.height)?;
+        }
         for s in input.iter() { if let ActorKey::Car(Some(id))=s.key { let v=vehicle(id).context("R2 person query proxy owner absent")?;
             self.physics.r2_person_query_cold_car(epoch,Some(id),&v.car,Some(s.matrix[3][1]))?; } }
         if let Some(walker)=walker_snapshot.as_ref() { self.physics.r2_person_query_snapshot(epoch,walker)?; }
         let mut road_peers=0;let mut police_peers=0;let mut medical_peers=0;let mut fire_peers=0;let mut police_limit=crate::native_physics::actors::contact_capacity::POLICE_CARS;
-        for id in input.iter().filter_map(|p|match p.key{ActorKey::Car(Some(id))=>Some(id),_=>None}).chain(ridden_plan.ids()) {
-            let car=&vehicle(id).with_context(||format!("R2 local vehicle owner absent: {id:?}"))?.car;
+        let proxies = input.iter().filter_map(|p|match p.key{ActorKey::Car(Some(id))=>Some(id),_=>None})
+            .map(|id|vehicle(id).with_context(||format!("R2 local vehicle owner absent: {id:?}")));
+        for v in proxies.chain(peers().map(Ok)) {
+            let v=v?;
+            let id=v.id();
+            let car=&v.car;
             if crate::native_physics::ridden::police_profile(car){if let Some(p)=&self.police.owner{police_limit=p.r2_car_admission_limit(id)?;}police_peers+=1;}
             else if crate::native_medical::source_body(id,car){medical_peers+=1;}
             else if crate::native_fire::source_body(id,car){fire_peers+=1;}
@@ -597,7 +618,7 @@ impl App {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
             let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
             anyhow::ensure!(view.assets.owns(&mvp.avatar),"actual rider FigureKit owner");
-            let near=|x:f64,y:f64,v:f64|centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres[..peer_count].iter().copied()).any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
+            let near=|x:f64,y:f64,v:f64|centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt()) || near_peer(x,y,v);
             let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
             if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
                 ||!gpu.renderer.simple_people_owns(&mvp.avatar)
@@ -621,7 +642,7 @@ impl App {
             let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts(rail_at));
             let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
                 .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
-                .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
+                .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(selected(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
                     ||rail.as_ref().is_some_and(|test|test(&v.car,v.support.height))
                     ||original.into_iter().chain(owned.map(|(_,c,m)|(c,m))).any(|(c,m)|crate::native_physics::driver::contact_reachable(&v.car,v.support.height,c,Some(m[3][1])))
                     ||traffic.into_iter().flat_map(|t|t.agents()).map(|a|a.vehicle()).chain(motion.into_iter().flat_map(|m|m.loose()).map(|a|a.vehicle()))
@@ -660,6 +681,7 @@ impl App {
                 ids,revisions,
             )?;
         }
+        drop(selected);
         self.r2_ridden_plan=ridden_plan;
         self.r2_input = Some(input);
         Ok(true)

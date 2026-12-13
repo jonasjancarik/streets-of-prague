@@ -1250,7 +1250,12 @@ impl Streaming {
         if let Some(p)=physics.as_deref_mut() {
             let other=self.cache.counts().pending_jobs+self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs();
             #[cfg(feature="rapier-physics")]
-            let work=if self.r1_worker_lent()||self.worker_pool.optional_jobs()!=0||self.upgrades.active()||!self.physics_jobs.is_empty(){None}else{p.plan_with_worker_credit(&self.cache,other,self.worker_pool.credit())?};
+            let work = {
+                let available = other < 2 && !self.r1_worker_lent()
+                    && self.worker_pool.optional_jobs() == 0 && !self.upgrades.active()
+                    && self.physics_jobs.is_empty();
+                p.plan_stream_cook(&self.cache, available, self.worker_pool.credit())?
+            };
             #[cfg(not(feature="rapier-physics"))]
             let work=p.plan(&self.cache,other)?;
             if let Some(work)=work {crate::native_physics_io::start_cook(work,runtime,proxy);}

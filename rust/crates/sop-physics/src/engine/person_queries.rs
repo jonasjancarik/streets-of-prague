@@ -3,9 +3,9 @@ use super::{Error, actors, backend::{Backend, Body}, driver, sparse_contacts};
 use rapier3d_f64::{math::Vector, parry::bounding_volume::{Aabb, BoundingVolume}, prelude::ColliderHandle};
 use sop_core::{city_identity::CityActorId, driving::Car};
 const CAR_CAPACITY:usize=actors::contact_capacity::CARS+2;
-// The full person roster shares one frozen read-only query set. Bucket
-// only bounds wholly inside one horizontal cell. Spanning shapes stay in
-// a common chain. Aliased cells only add exact tests, never drop a pair.
+// Store a 1x1 through 2x2 envelope once by its minimum corner.
+// A single-cell probe checks that cell and its three possible predecessors.
+// Larger solids keep a common chain. Multi-cell probes use the full oracle.
 const SPANNING:usize=256;
 const END:u16=u16::MAX;
 const _:()=assert!(CAR_CAPACITY+super::NATIVE_R2_PROP_CAPACITY+1<END as usize);
@@ -15,19 +15,32 @@ fn bucket(x0:f64,z0:f64,x1:f64,z1:f64)->usize {
     if (x,z)!=cell(x1,z1){return SPANNING;}
     (x as usize&15)|((z as usize&15)<<4)
 }
-struct Query { next:u16, car:Option<Option<CityActorId>>, collider:Option<ColliderHandle>, bounds:Aabb }
-pub(super) struct Queries { heads:[u16;SPANNING+1], values:Vec<Query>, stamp:Option<(u64,u64)>,prop_limit:usize,cars:usize,snapshots:usize }
+fn origin(b: &Aabb) -> usize {
+    let (x,z) = cell(b.mins.x,b.mins.z);
+    let (end_x,end_z) = cell(b.maxs.x,b.maxs.z);
+    if end_x > x.saturating_add(1) || end_z > z.saturating_add(1) {
+        return SPANNING;
+    }
+    (x as usize&15)|((z as usize&15)<<4)
+}
+fn car_bucket(id:Option<CityActorId>)->usize {
+    id.map_or(SPANNING, |id| id.slot() as usize & (SPANNING-1))
+}
+struct Query { next_car:u16, next:u16, car:Option<Option<CityActorId>>, collider:Option<ColliderHandle>, bounds:Aabb }
+pub(super) struct Queries { car_heads:[u16;SPANNING+1], heads:[u16;SPANNING+1], values:Vec<Query>, stamp:Option<(u64,u64)>,prop_limit:usize,cars:usize,snapshots:usize }
 impl Queries {
     pub fn new(prop_limit:usize)->Result<Self,Error>{
         if prop_limit==0||prop_limit>super::NATIVE_R2_PROP_CAPACITY{return Err(Error::Limit);}
-        Ok(Self{heads:[END;SPANNING+1],values:Vec::with_capacity(CAR_CAPACITY+prop_limit+1),stamp:None,prop_limit,cars:0,snapshots:0})
+        Ok(Self{car_heads:[END;SPANNING+1],heads:[END;SPANNING+1],values:Vec::with_capacity(CAR_CAPACITY+prop_limit+1),stamp:None,prop_limit,cars:0,snapshots:0})
     }
     pub fn capacity_bytes(prop_limit:usize)->usize { std::mem::size_of::<Self>()+2*std::mem::size_of::<usize>()+(CAR_CAPACITY+prop_limit+1)*std::mem::size_of::<Query>() }
     fn check(&self,epoch:u64,sequence:u64)->Result<(),Error>{if self.stamp==Some((epoch,sequence)){Ok(())}else{Err(Error::ForeignSource)}}
     fn push(&mut self,mut query:Query)->Result<(),Error>{
         if self.values.len()==CAR_CAPACITY+self.prop_limit+1{return Err(Error::Limit);}
-        let b=query.bounds;
-        let key=bucket(b.mins.x,b.mins.z,b.maxs.x,b.maxs.z);
+        let key=origin(&query.bounds);
+        if let Some(id) = query.car {
+            query.next_car=std::mem::replace(&mut self.car_heads[car_bucket(id)],self.values.len() as u16);
+        }
         query.next=std::mem::replace(&mut self.heads[key],self.values.len() as u16);
         self.values.push(query);
         Ok(())
@@ -37,8 +50,9 @@ impl Queries {
         if key==SPANNING||previous.is_some()||self.values.len()<16{
             return self.values.iter().any(test);
         }
-        for start in [self.heads[key],self.heads[SPANNING]]{
-            let mut cursor=start;
+        let west = (key & 240) | (key.wrapping_sub(1) & 15);
+        for at in [key, west, (key+240)&255, (west+240)&255, SPANNING] {
+            let mut cursor=self.heads[at];
             while cursor!=END {
                 let q=&self.values[cursor as usize];
                 if test(q){return true;}
@@ -48,14 +62,23 @@ impl Queries {
         false
     }
     pub fn begin(&mut self,b:&Backend,dynamic:impl Iterator<Item=Result<(Option<CityActorId>,Body,Aabb),Error>>,props:impl Iterator<Item=Body>,epoch:u64,sequence:u64)->Result<(),Error>{
-        self.stamp=None;self.heads.fill(END);self.values.clear();self.cars=0;self.snapshots=0;
+        self.stamp=None;self.car_heads.fill(END);self.heads.fill(END);self.values.clear();self.cars=0;self.snapshots=0;
         for value in dynamic {if self.cars==CAR_CAPACITY{return Err(Error::Limit);}let(id,body,rays)=value?;let mut bounds=sparse_contacts::collider_aabb(b,body,None,true)?;bounds.merge(&rays);
-            self.push(Query{next:END,car:Some(id),collider:Some(body.collider),bounds})?;self.cars+=1;}
+            self.push(Query{next_car:END,next:END,car:Some(id),collider:Some(body.collider),bounds})?;self.cars+=1;}
         for (i,body) in props.enumerate() {if i==self.prop_limit{return Err(Error::Limit);}let bounds=sparse_contacts::collider_aabb(b,body,None,false)?;
-            self.push(Query{next:END,car:None,collider:Some(body.collider),bounds})?;}
+            self.push(Query{next_car:END,next:END,car:None,collider:Some(body.collider),bounds})?;}
         self.stamp=Some((epoch,sequence));Ok(())
     }
-    pub fn car_present(&self,id:Option<CityActorId>,epoch:u64,sequence:u64)->Result<bool,Error>{self.check(epoch,sequence)?;Ok(self.values.iter().any(|q|q.car==Some(id)))}
+    pub fn car_present(&self,id:Option<CityActorId>,epoch:u64,sequence:u64)->Result<bool,Error>{
+        self.check(epoch,sequence)?;
+        let mut i=self.car_heads[car_bucket(id)];
+        while i!=END {
+            let query=&self.values[i as usize];
+            if query.car==Some(id){return Ok(true);}
+            i=query.next_car;
+        }
+        Ok(false)
+    }
     /// A genuine Source car not installed yet. The same canonical conservative
     /// closure radius encloses its chassis, wheel rays, spin and fixed-step sweep.
     pub fn cold_car(&mut self,id:Option<CityActorId>,car:&Car,height:Option<f64>,epoch:u64,sequence:u64)->Result<(),Error>{
@@ -64,12 +87,12 @@ impl Queries {
         let r=driver::contact_radius(car);if !h.is_finite()||!r.is_finite(){return Err(Error::Invalid);}
         let p=Vector::new(car.x,h,-car.y);
         if self.cars==CAR_CAPACITY{return Err(Error::Limit);}
-        self.push(Query{next:END,car:Some(id),collider:None,bounds:Aabb::new(p-Vector::splat(r),p+Vector::splat(r))})?;self.cars+=1;Ok(())
+        self.push(Query{next_car:END,next:END,car:Some(id),collider:None,bounds:Aabb::new(p-Vector::splat(r),p+Vector::splat(r))})?;self.cars+=1;Ok(())
     }
     pub fn snapshot(&mut self,b:&Backend,s:&actors::Snapshot,epoch:u64,sequence:u64)->Result<(),Error>{
         self.check(epoch,sequence)?;
         if self.snapshots==1{return Err(Error::Limit);}
-        self.push(Query{next:END,car:None,collider:None,bounds:s.query_aabb(b.world.integration_parameters.prediction_distance())?})?;self.snapshots+=1;Ok(())
+        self.push(Query{next_car:END,next:END,car:None,collider:None,bounds:s.query_aabb(b.world.integration_parameters.prediction_distance())?})?;self.snapshots+=1;Ok(())
     }
     pub fn unknown_relevant(&self,b:&Backend,point:[f64;2],radius:f64,previous:Option<ColliderHandle>,epoch:u64,sequence:u64)->Result<bool,Error>{
         self.check(epoch,sequence)?;if !point.into_iter().chain([radius]).all(f64::is_finite)||radius<0.{return Err(Error::Invalid);}
@@ -89,6 +112,31 @@ mod tests {
     use super::*;
     use actors::{Key,Primitive,Snapshot};
     use sop_core::{city_identity::CityIds,network::{GraphBudget,GraphLimits}};
+    #[test]
+    fn frozen_car_chains_keep_generation_aliases_and_clear_on_next_step() {
+        let budget=GraphBudget::new(GraphLimits::default());
+        let ids=CityIds::new(&budget,1024).unwrap();
+        let mut leases:Vec<_>=(0..514).map(|_|ids.allocate().unwrap()).collect();
+        let backend=Backend::new();
+        let mut queries=Queries::new(super::super::BASE_PROP_CAPACITY).unwrap();
+        queries.begin(&backend,std::iter::empty(),std::iter::empty(),1,1).unwrap();
+        let car=Car::new(0.,0.,0.);
+        for id in leases.iter().map(|l| Some(l.id())).chain([None]) {
+            queries.cold_car(id,&car,Some(0.),1,1).unwrap();
+            queries.cold_car(id,&car,Some(0.),1,1).unwrap();
+        }
+        assert_eq!(queries.cars,515);
+        for lease in &leases {assert!(queries.car_present(Some(lease.id()),1,1).unwrap());}
+        let old=leases.pop().unwrap();
+        let slot=old.id().slot();
+        drop(old);
+        let fresh=ids.allocate().unwrap();
+        assert_eq!(fresh.id().slot(),slot);
+        assert!(!queries.car_present(Some(fresh.id()),1,1).unwrap());
+        queries.begin(&backend,std::iter::empty(),std::iter::empty(),1,2).unwrap();
+        assert!(!queries.car_present(None,1,2).unwrap());
+        assert!(!queries.car_present(Some(leases[0].id()),1,2).unwrap());
+    }
     #[test]
     fn full_logical_roster_keeps_real_prop_and_walker_queries_without_nearest_clipping(){
         let budget=GraphBudget::new(GraphLimits::default());

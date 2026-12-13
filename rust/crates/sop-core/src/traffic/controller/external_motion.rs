@@ -55,6 +55,39 @@ impl Agent {
         })
     }
 }
+/// Source's segment query can project beyond the lane's trimmed end.
+/// Compare the actual endpoints when choosing between adjacent route legs.
+fn on_leg(leg: &RouteLeg, x: f64, y: f64) -> Projection {
+    let mut p = project(leg.path(), x, y, leg.start(), leg.end());
+    if p.s < leg.start() || p.s > leg.end() {
+        p.s = p.s.clamp(leg.start(), leg.end());
+        let end = leg.path().at(p.s);
+        p.d = (x - end.x).hypot(y - end.y);
+        p.ang = end.ang;
+    }
+    p
+}
+
+fn hired_station(head: &RouteLeg, next: &RouteLeg, [x, y]: [f64; 2], heading: f64, reach: f64) -> f64 {
+    let p = on_leg(head, x, y);
+    let end = head.path().at(head.end());
+    let near = (x - end.x).hypot(y - end.y) <= reach;
+    let returning = head.turn().is_some_and(|t| t >= 3.05)
+        && turn_of(heading, next.path().at(next.start()).ang).abs() < 0.8;
+    // A real chassis can miss the 2m endpoint circle on either side of a
+    // curve. Require the current leg to be exhausted and the adjacent leg
+    // to be closer, forward-facing and within Source's lateral envelope.
+    if near || returning || p.s == head.end() {
+        let q = on_leg(next, x, y);
+        if q.s > next.start() && q.d < p.d
+            && (near || (q.d <= 3.2 && (returning || turn_of(heading, q.ang).abs() < 0.8)))
+        {
+            return head.end() + (q.s - next.start());
+        }
+    }
+    p.s
+}
+
 /// Keep the current authored route cursor at the real physical position. Only
 /// the actual head and its adjacent leg can win; no arbitrary graph shortcut.
 /// The caller advances once at the original Source route-choice/RNG boundary.
@@ -74,6 +107,13 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     if count > point_limit {
         return Err(NetworkError::Limit("external route work"));
     }
+    if a.controller.taxi.is_some() && let Some(next) = a.route.legs().get(1) {
+        let s = hired_station(head, next, [x,y], c.h, 2. + c.speed()/60.);
+        if !s.is_finite() {
+            return Err(NetworkError::Invalid("external taxi route projection"));
+        }
+        return Ok(s - a.route.station());
+    }
     let p = crate::network::project(head.path(), x, y, head.start(), head.end());
     if !p.d.is_finite() {
         return Err(NetworkError::Invalid("external route projection"));
@@ -82,16 +122,9 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     if let Some(next) = a.route.legs().get(1) {
         let end = head.path().at(head.end());
         let reach = 2. + c.speed() / 60.;
-        // A physical turn can cross the connector end outside its 2 m
-        // circle. Only the immediately adjoining, forward-facing return
-        // lane within Source's lateral envelope can take over.
-        let near = (x - end.x).hypot(y - end.y) <= reach;
-        let returning = a.controller.taxi.is_some()
-            && head.turn().is_some_and(|t| t >= 3.05)
-            && turn_of(c.h, next.path().at(next.start()).ang).abs() < 0.8;
-        if near || returning {
+        if (x - end.x).hypot(y - end.y) <= reach {
             let q = crate::network::project(next.path(), x, y, next.start(), next.end());
-            if q.d < p.d && q.s > next.start() && (near || q.d <= 3.2) {
+            if q.d < p.d && q.s > next.start() {
                 station = head.end() + q.s.clamp(next.start(), next.end()) - next.start();
             }
         }
@@ -227,4 +260,78 @@ pub(super) fn taxi_turn(a: &Agent, obstacles: &[Obstacle], dt: f64) -> Option<Mo
         speed,
         braking: speed == 0. || forward > speed + 0.4,
     })
+}
+
+// Real short block on Zubatého, tile 51_59. The mirrored layout also
+// exercises both directions without using any simulation pose override.
+#[cfg(test)]
+mod junction_tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    fn junction(mirror: bool) -> (DriveGraph, DriveBatch, Route) {
+        let mut edges: Vec<RawStreetEdge> = serde_json::from_str(r#"[{"id":"338798771>338798772>0","u":"338798771","v":"338798772","hw":"residential","name":"Drtinova","oneway":true,"lanes":1,"maxspeed":null,"width":3.75,"bridge":false,"surface":"asphalt","pts":[[-4544.87,1773.92],[-4537.86,1910.92],[-4537.17,1924.66]],"kerb":[2.66,1.88]},{"id":"338798772>25675010>0","u":"338798772","v":"25675010","hw":"residential","name":"Zubatého","oneway":false,"lanes":null,"maxspeed":null,"width":9,"bridge":false,"surface":"asphalt","pts":[[-4537.17,1924.66],[-4549.23,1924.81]],"kerb":[6.76,7.1]},{"id":"25675010>338798771>0","u":"25675010","v":"338798771","hw":"residential","name":"Drtinova","oneway":true,"lanes":1,"maxspeed":null,"width":3.75,"bridge":false,"surface":"asphalt","pts":[[-4549.23,1924.81],[-4549.67,1914.02],[-4549.77,1911.47],[-4556.06,1775.62],[-4556.39,1769.22],[-4562.25,1666.01],[-4562.35,1664.19],[-4561.05,1661.99],[-4559.28,1660.4],[-4556.67,1659.62],[-4553.96,1659.96],[-4551.96,1661.42],[-4550.82,1663.81],[-4545.23,1768.38],[-4544.87,1773.92]],"kerb":[2.51,2.62]}]"#).unwrap();
+        if mirror {
+            for edge in &mut edges {
+                for p in &mut edge.pts {
+                    p[0] = -p[0];
+                }
+            }
+        }
+        let mut graph = DriveGraph::default();
+        let receipt = graph.add_batch(edges).unwrap();
+        let route = Route::new(
+            &graph, graph.get("338798771>338798772>0").unwrap().clone(), 80.,
+            &mut RouteChoice { random:&mut ||0.25, pick:None },
+            RouteOptions::default(), SearchLimits::default(),
+        ).unwrap();
+        (graph, receipt, route)
+    }
+
+    #[test]
+    fn short_blocks_keep_the_adjacent_turn_and_refuse_opposite_or_remote_lane() {
+        for mirror in [false, true] {
+            let (_graph, _receipt, route) = junction(mirror);
+            let legs = route.legs();
+            let lane = &legs[2];
+            let curve = &legs[3];
+            assert_eq!(lane.edge().unwrap().raw().id, "338798772>25675010>0");
+            assert!(lane.end()-lane.start()<4.1 && curve.turn().unwrap()>1.);
+            let p = curve.path().at(curve.end()*0.72);
+            let at = [p.x,p.y];
+            let s = hired_station(lane, curve, at, p.ang, 2.);
+            assert!(s > lane.end()+2. && s <= lane.end()+curve.end());
+            assert_eq!(hired_station(lane,curve,at,p.ang+PI,2.),lane.end());
+            let far = [p.x+12.*p.ang.cos(),p.y+12.*p.ang.sin()];
+            assert!(hired_station(lane,curve,far,p.ang,2.)<=lane.end());
+            let ahead = lane.path().at(lane.end()-0.6);
+            assert!(hired_station(lane,curve,[ahead.x,ahead.y],ahead.ang,2.)<lane.end());
+            let exit = &legs[4];
+            let next = exit.path().at(exit.start()+3.);
+            assert!(hired_station(curve,exit,[next.x,next.y],next.ang,2.)>curve.end());
+            if !mirror {
+                // Step 953, already turning down Drtinova outside the former endpoint gate.
+                let at = [-4550.651234757445,1924.7557072325917];
+                let projected = on_leg(curve,at[0],at[1]);
+                assert!(hired_station(lane,curve,at,projected.ang,2.11)>lane.end());
+            }
+        }
+    }
+
+    #[test]
+    fn braking_and_crossing_for_both_turn_directions() {
+        for side in [-1.,1.] {
+            assert!(crossing_conflict([6.,side*6.],[-6.,-side*6.],2.,8.));
+            assert!(!crossing_conflict([6.,side*6.],[-6.,side*6.],2.,8.));
+            assert!(!crossing_conflict([6.,side*6.],[0.,0.],2.,8.));
+        }
+        for speed in [0.,2.,8.] {
+            let mut last = 0.;
+            for gap in 0..=40 {
+                let allowed = taxi_approach(f64::from(gap),speed,0.8);
+                assert!(allowed >= last);
+                last = allowed;
+            }
+        }
+    }
 }

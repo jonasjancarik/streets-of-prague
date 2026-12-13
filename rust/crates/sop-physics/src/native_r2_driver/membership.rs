@@ -59,6 +59,6 @@ mod tests{
         for(i,&id)in keys.iter().take(CAPACITY).enumerate(){plan.values[i]=Some(super::super::Planned{id,intent:None});}
         index.rebuild_with(&plan,|_|0);
         for &id in keys.iter().chain(std::iter::once(&replacement.id())){assert_eq!(index.contains_with(&plan,id,|_|0),plan.contains(id));}
-        assert_eq!(super::super::CONTACT_MEMBERSHIP_SCRATCH_BYTES,8192);
+        assert_eq!(super::super::CONTACT_MEMBERSHIP_SCRATCH_BYTES,8192 + super::super::roster::SCRATCH);
     }
 }

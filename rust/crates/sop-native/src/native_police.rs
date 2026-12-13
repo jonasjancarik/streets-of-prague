@@ -437,7 +437,7 @@ impl State {
     }
     pub fn status(&self, traffic: &NativeTraffic) -> serde_json::Value {
         #[allow(unused_mut,reason="Actual R2 diagnostics are appended only in the opt-in build")]
-        let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height,"entry_geometry":v.car.interaction_geometry}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass(),"entry_geometry":c.vehicle.car.interaction_geometry})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","car_shooting","developer_pistol_compatibility","R2_external_police"]});
+        let mut status=serde_json::json!({"profile":if self.response_stars==3{"native_known_three_star_police"}else{"native_known_two_star_police"},"max_supported_stars":self.response_stars,"last_notice":self.notice,"routing":self.routes.status(),"heat":self.wanted.heat(),"stars":self.wanted.stars(),"seen":self.wanted.seen(),"known":self.wanted.known(),"headed":self.wanted.headed(),"lose":self.wanted.lose(),"speed_limit":self.wanted.speed_limit(),"reports":self.wanted.reports(),"arresting":self.arresting,"stamp":self.last_stamp,"fault":self.fault().map(|e|format!("{e:?}")),"hold":self.hold().map(|e|format!("{e:?}")),"patrols":traffic.agents().iter().map(|a|a.vehicle()).filter_map(|v|v.police_body_key().map(|key|serde_json::json!({"id":v.id(),"key":key,"x":v.car.x,"y":v.car.y,"h":v.car.h,"speed":v.car.speed(),"damage":v.car.damage,"level":v.support.level,"gz":v.support.height,"entry_geometry":v.car.interaction_geometry}))).collect::<Vec<_>>(),"cars":self.cars.iter().map(|c|serde_json::json!({"id":c.vehicle.id(),"key":c.vehicle.police_body_key(),"x":c.vehicle.car.x,"y":c.vehicle.car.y,"h":c.vehicle.car.h,"speed":c.vehicle.car.speed(),"damage":c.vehicle.car.damage,"level":c.vehicle.support.level,"gz":c.vehicle.support.height,"crew":c.crew,"calm":c.calm,"wrecked":c.wrecked,"halt":c.halt,"held":c.held,"follower":c.follower,"pit":c.pit,"block":c.block,"cut":c.cut,"effective_mass":c.vehicle.car.mass(),"entry_geometry":c.vehicle.car.interaction_geometry})).collect::<Vec<_>>(),"officers":self.officers.iter().map(|o|{let mut status=serde_json::json!({"id":o.id(),"car":o.car,"point":o.actor.point,"h":o.actor.heading,"velocity":o.actor.velocity,"led":o.actor.led,"animation":o.actor.animation,"out":o.state.out,"down":o.state.down,"back":o.state.back,"door":o.state.door,"grip":o.state.grip(),"diving":o.state.diving(),"held":o.held,"post":o.state.post(),"level":o.support.level,"gz":o.support.height,"look":{"hex":[0x1f3a68,0x1a2438,0xe3b99a,0x15233f],"sleeves":true}});status["avatar_id"]=o.avatar_id().into();status["uniform_role"]=o.role().into();status}).collect::<Vec<_>>(),"reserved_officers":self.crew.len(),"actor_obligations":self.actor_obligations(),"officer_capacity":MAX_OFFICERS,"car_capacity":MAX_CARS,"events":self.events,"missing":["four_plus_star_response","car_shooting","developer_pistol_compatibility","R2_external_police"]});
         if self.response_stars<3{status["missing"].as_array_mut().unwrap().extend(["three_plus_star_response","armed_police","helicopters","roadblocks","cutoff_multi_car"].map(serde_json::Value::from));}
         status["owner_reservation_bytes"] = Self::owner_capacity_bytes().into();
         status["controller_quotes"]=serde_json::json!(self.assets.roles().map(|a|a.controller_quote().ok()));
@@ -802,6 +802,64 @@ impl State {
             return Ok(vehicle);
         }
         traffic.enlist_police(id).ok_or(NetworkError::Invalid("police patrol transfer"))
+    }
+
+    // Source snapshots eligible patrols before spawning, then takes as many
+    // nearby units as the active response requires before considering dispatch.
+    fn enlist_patrols(&mut self, traffic: &mut NativeTraffic, world: &impl Ground,
+        goal: Point, mut eligible: usize, mut chasing: usize, want: usize,
+    ) -> Result<usize, NetworkError> {
+        while chasing < want {
+            // Source patrol insertion order, without sorting or allocating.
+            let selected = traffic
+                .agents()
+                .iter()
+                .take(eligible)
+                .map(|a| a.vehicle())
+                .find(|v| {
+                    v.police_body_key().is_some()
+                        && distance([v.car.x, v.car.y], goal) <= 250.
+                })
+                .map(|v| v.id());
+            if let Some(id) = selected {
+                let v = traffic.vehicle(id).unwrap();
+                let pose =
+                    presentation::car_transform(&v.car, &v.support, world)
+                        .map_err(|_| NetworkError::Invalid("police enlist support"))?;
+                self.reserve_source_counts(1,0)?;
+                if self.cars.len() >= self.car_capacity() {
+                    return Err(NetworkError::Limit("police chase table"));
+                }
+                if self.events.len() >= self.event_capacity() {
+                    return Err(NetworkError::Limit("police enlist event capacity"));
+                }
+                let vehicle = self.take_patrol(traffic,id)?;
+                self.cars.push(Chase {
+                    pit: Default::default(),
+                    vehicle,
+                    #[cfg(feature="rapier-physics")]
+                    r2_controls:Some(Controls::default()),
+                    follower: Default::default(),
+                    path: None,
+                    look: None,
+            block:None,cut:None,side:None,reload:None,
+                    crew: true,
+                    calm: false,
+                    wrecked: false,
+                    halt: false,
+                    held: false,source_birth:traffic.police_birth_scope(id).map(|(epoch,seq)|(epoch as u32,seq)),
+                    transform: pose,
+                });
+                self.emit(Event::Enlisted { car: id })?;
+                chasing += 1;
+                // detach removes in insertion order. Exclude the new tail
+                // patrol even after multiple removals from the old prefix.
+                eligible -= 1;
+            } else {
+                break;
+            }
+        }
+        Ok(chasing)
     }
 
     fn enlist(&mut self, vehicle: CityVehicle, world: &impl Ground) -> Result<(), NetworkError> {
@@ -1289,48 +1347,8 @@ impl State {
         let mut chasing=early.chasing;
         if early.stage==EarlyStage::Enlist{
         chasing = self.cars.iter().filter(|c| !c.calm && !c.wrecked && c.block.is_none()).count();
-        if chasing < want {
-            // Source patrol insertion order, without sorting or allocating.
-            let selected = traffic
-                .agents()
-                .iter()
-                .take(before_patrol_spawn)
-                .map(|a| a.vehicle())
-                .find(|v| {
-                    v.police_body_key().is_some()
-                        && distance([v.car.x, v.car.y], policy.goal.point) <= 250.
-                })
-                .map(|v| v.id());
-            if let Some(id) = selected {
-                let v = traffic.vehicle(id).unwrap();
-                let pose =
-                    presentation::car_transform(&v.car, &v.support, frame.environment.world())
-                        .map_err(|_| NetworkError::Invalid("police enlist support"))?;
-                self.reserve_source_counts(1,0)?;
-                if self.cars.len() >= self.car_capacity() {
-                    return Err(NetworkError::Limit("police chase table"));
-                }
-                let vehicle = self.take_patrol(traffic,id)?;
-                self.cars.push(Chase {
-                    pit: Default::default(),
-                    vehicle,
-                    #[cfg(feature="rapier-physics")]
-                    r2_controls:Some(Controls::default()),
-                    follower: Default::default(),
-                    path: None,
-                    look: None,
-            block:None,cut:None,side:None,reload:None,
-                    crew: true,
-                    calm: false,
-                    wrecked: false,
-                    halt: false,
-                    held: false,source_birth:traffic.police_birth_scope(id).map(|(epoch,seq)|(epoch as u32,seq)),
-                    transform: pose,
-                });
-                self.emit(Event::Enlisted { car: id })?;
-                chasing += 1;
-            }
-        }
+        chasing = self.enlist_patrols(traffic, frame.environment.world(), policy.goal.point,
+            before_patrol_spawn, chasing, want)?;
         early.chasing=chasing;early.want=want;early.stage=EarlyStage::Send;
         }
         let want=early.want;
@@ -2520,6 +2538,10 @@ impl<E: Environment> police::Observations for Eyes<'_, E> {
 #[path="native_inspector.rs"]
 pub mod inspector;
 
+
+#[cfg(all(test, feature="rapier-physics"))]
+#[path = "native_patrol_tests.rs"]
+mod patrol_tests;
 
 #[cfg(test)]
 mod arrival_retirement_tests {

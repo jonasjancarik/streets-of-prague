@@ -108,7 +108,7 @@ impl Plan {
         // Primary bodies and every already-selected finite body seed the SAME
         // bounded contact closure. Retained peers can leave the primary16m
         // square; an overlapping real lease must not become an infinite proxy.
-        out.admit_contacts(||sources(traffic,motion,police,medical,fire),owned,primaries,|out,candidate|select(out,&mut counts,candidate,false,true,world,support,police))?;
+        out.admit_resident_contacts(||sources(traffic,motion,police,medical,fire),owned,primaries,|out,candidate|select(out,&mut counts,candidate,false,true,world,support,police))?;
         let mut n = 0;
         for id in old.into_iter().flatten() {
             if Some(id) == owned || out.contains(id) {
@@ -130,24 +130,6 @@ impl Plan {
             }
         }
         Ok(out)
-    }
-    pub fn centres<'a>(
-        &'a self,
-        traffic: Option<&'a NativeTraffic>,
-        motion: Option<&'a NativeMotion>,
-        police: Option<&'a crate::native_police::State>,
-        medical:Option<&'a crate::native_medical::State>,
-    fire:Option<&'a crate::native_fire::State>,
-    ) -> impl Iterator<Item = [f64; 2]> + 'a {
-        self.ids().filter_map(move |id| {
-            traffic
-                .and_then(|t| t.vehicle(id))
-                .or_else(|| motion.and_then(|m| m.vehicle(id)))
-                .or_else(||police.and_then(|p|p.vehicle(id)))
-                .or_else(||medical.and_then(|p|p.vehicle(id)))
-                .or_else(||fire.and_then(|p|p.vehicle(id)))
-                .map(|v| [v.car.x, v.car.y])
-        })
     }
 }
 pub fn matrix(

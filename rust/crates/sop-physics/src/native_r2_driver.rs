@@ -5,9 +5,10 @@ use sop_core::traffic::CityVehicle;
 use sop_core::{city_identity::CityActorId, driving::Controls, traffic::MotionIntent};
 pub const CAPACITY: usize = super::actors::contact_capacity::CARS;
 #[path="native_r2_driver/membership.rs"]mod membership;
+#[path="native_r2_driver/roster.rs"]mod roster;
 // Stack scratch and a conservative construction overlap, charged by the
 // existing complete R2 record quote before actual host admission begins.
-pub(super) const CONTACT_MEMBERSHIP_SCRATCH_BYTES:usize=2*std::mem::size_of::<membership::Membership>();
+pub(super) const CONTACT_MEMBERSHIP_SCRATCH_BYTES:usize=2*std::mem::size_of::<membership::Membership>() + roster::SCRATCH;
 #[derive(Clone, Copy, Debug)]
 pub enum Intent {
     Traffic(MotionIntent),
@@ -41,6 +42,13 @@ impl Default for Plan {
     }
 }
 impl Plan {
+    /// One immutable pass. The borrow prevents a stale slot or generation
+    /// after a caller mutates the public roster.
+    pub fn membership(&self) -> impl Fn(CityActorId) -> bool + '_ {
+        let mut table = membership::Membership::ZERO;
+        table.rebuild(self);
+        move |id| table.contains(self, id)
+    }
     pub fn contains(&self, id: CityActorId) -> bool {
         self.values.iter().flatten().any(|p| p.id == id)
     }

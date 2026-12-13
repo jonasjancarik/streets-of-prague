@@ -22,6 +22,13 @@ pub async fn prepare(
 impl App {
     pub(super) fn update_metro_markers(&mut self) -> Result<()> {
         let detail=self.render_detail();
+        let walker = (!self.game.driving && !self.game.boarding.active()
+            && !self.play_options().external_walker_motion && !self.photo.active()
+            && self.game.view != sop_core::play::View::Overhead)
+            .then_some(self.game.walker_support.height).flatten().map(|z| {
+                let w=&self.game.walker;
+                [w.x,w.y,z+w.z]
+            });
         let few_reach=self.graphics_settings.inputs().street.few_reach;
         let (Some(camera), Some(gpu), Some(mvp), Some(metro)) = (
             self.camera,
@@ -49,7 +56,10 @@ impl App {
         };
         let result = metro
             .refresh(&world, camera, radius, street,few_reach)
-            .and_then(|()| metro.draw(&mut gpu.renderer, camera, aspect, street, dark));
+            .and_then(|()| {
+                if let Some(at)=walker { metro.clear_walker_silhouette(at); }
+                metro.draw(&mut gpu.renderer, camera, aspect, street, dark)
+            });
         if result.is_err() {
             gpu.renderer.clear_metro_markers();
         }

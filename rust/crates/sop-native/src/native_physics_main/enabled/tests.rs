@@ -1048,6 +1048,40 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
     assert_eq!(game.elapsed, 0.);
 }
 #[test]
+fn paid_recipe_reinstalls_while_workers_are_busy_without_a_second_permit() {
+    let (mut state, cache, game, world) = setup();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    let done = work.prepare();
+    let cooked = done.result.as_ref().unwrap().copy_prepared().unwrap();
+    let bytes = cooked.owned_bytes_without_world().unwrap() + state.pending.as_ref().unwrap().source_bytes;
+    let mut recipe = Reusable {
+        source: done.source.clone(), ticket: done.key.ticket, cooked,
+        loan: cache.reserve_temporary_cpu(bytes).unwrap(),
+    };
+    // Exercise admission before first publication (no live Scene bodies).
+    state.pending = None;
+    state.scene.as_mut().unwrap().cancel_expected(state.epoch, recipe.ticket).unwrap();
+    drop(done);
+    let credit = Arc::new(cache.reserve_temporary_cpu(1024).unwrap());
+    let _busy = credit.clone();
+    let _pressure = cache.reserve_temporary_cpu(cache.cpu_headroom() - 1024).unwrap();
+    let before = cache.counts().cpu_bytes;
+    recipe.ticket.generation += 1;
+    state.reusable[0] = Some(recipe);
+    assert!(state.plan_with_worker_credit(&cache, 2, Some(&credit)).unwrap().is_none());
+    assert_eq!(state.scene.as_ref().unwrap().status().chunks, 0);
+    assert_eq!(state.reused, 0);
+    state.reusable[0].as_mut().unwrap().ticket.generation -= 1;
+    assert!(state.plan_with_worker_credit(&cache, 2, Some(&credit)).unwrap().is_none());
+    assert_eq!(state.scene.as_ref().unwrap().status().chunks, 1);
+    assert_eq!(state.reused, 1);
+    assert!(state.reusable[0].is_none() && state.pending.is_none());
+    assert_eq!(cache.counts().cpu_bytes, before - bytes);
+    assert_eq!(Arc::strong_count(&credit), 2);
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+}
+#[test]
 fn actual_source_owner_cooks_once_pins_support_and_steps_at_the_real_game_boundary() {
     let (mut state, mut cache, mut game, world) = setup();
     let before = pose(&game, &world);

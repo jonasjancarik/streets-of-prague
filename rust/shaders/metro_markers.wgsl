@@ -14,7 +14,7 @@ struct Material {control:vec4<f32>,padding:vec4<f32>};
 struct Output {
  @builtin(position) clip:vec4<f32>,@location(0) normal:vec3<f32>,@location(1) color:vec3<f32>,
  @location(2) world:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) @interpolate(flat) layers:vec2<u32>,
- @location(5) local_y:f32,@location(6) depth:f32,@location(7) view_normal:vec3<f32>,
+ @location(5) shaft:vec2<f32>,@location(6) depth:f32,@location(7) view_normal:vec3<f32>,
 };
 fn turn(p:vec3<f32>,cs:vec2<f32>)->vec3<f32>{return vec3(cs.x*p.x+cs.y*p.z,p.y,-cs.y*p.x+cs.x*p.z);}
 @vertex fn vs_stop(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) role:u32,@builtin(instance_index) index:u32)->Output{
@@ -23,7 +23,7 @@ fn turn(p:vec3<f32>,cs:vec2<f32>)->vec3<f32>{return vec3(cs.x*p.x+cs.y*p.z,p.y,-
  if(role>=2u){cs=vec2(1.,0.);}
  let local=turn(position,cs);var out:Output;out.clip=draw_data.projection*vec4(local+pose.relative.xyz,1.);
  out.normal=turn(normal,cs);out.view_normal=(draw_data.view*vec4(out.normal,0.)).xyz;out.color=color;out.world=local+pose.world.xyz;out.uv=uv;
- out.layers=vec2(pose.printed,pose.icon);out.local_y=position.y;out.depth=out.clip.w;return out;
+ out.layers=vec2(pose.printed,pose.icon);out.shaft=vec2(position.y,pose.relative.w);out.depth=out.clip.w;return out;
 }
 // Current Native Standard closure, shared arithmetic with the admitted avatar.
 // Source smooth CylinderGeometry needs its actual view-normal derivatives.
@@ -51,7 +51,13 @@ fn pole_wear(c0:vec3<f32>,p:vec3<f32>,h:f32)->vec3<f32>{
  // Source POLE_WEAR dust=0; dust octave contributes exactly zero.
  return mix(c0,c,material.control.z);
 }
-@fragment fn fs_frame(in:Output)->@location(0) vec4<f32>{return stop_fog(vec4(stop_standard(in.color,normalize(in.normal),in.world,normalize(in.view_normal)),1.),in.depth);}
-@fragment fn fs_print(in:Output)->@location(0) vec4<f32>{let c=textureSample(prints,canvas_sampler,in.uv,in.layers.x).rgb;return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world)+textureSample(emission,canvas_sampler,in.uv,in.layers.x).rgb*material.control.w,1.),in.depth);}
-@fragment fn fs_pole(in:Output)->@location(0) vec4<f32>{let c=pole_wear(in.color,in.world,in.local_y);return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world),1.),in.depth);}
+// Dither only the lower case and pole where the walker and post occupy
+// the same pavement. Preserve depth, the overhead M and the station name.
+fn shaft_cutaway(in:Output) {
+ let fade=in.shaft.y*(1.-smoothstep(1.86,2.06,in.shaft.x));
+ if(fade>0. && fract(52.9829189*fract(dot(floor(in.clip.xy),vec2(.06711056,.00583715))))<fade){discard;}
+}
+@fragment fn fs_frame(in:Output)->@location(0) vec4<f32>{shaft_cutaway(in);return stop_fog(vec4(stop_standard(in.color,normalize(in.normal),in.world,normalize(in.view_normal)),1.),in.depth);}
+@fragment fn fs_print(in:Output)->@location(0) vec4<f32>{shaft_cutaway(in);let c=textureSample(prints,canvas_sampler,in.uv,in.layers.x).rgb;return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world)+textureSample(emission,canvas_sampler,in.uv,in.layers.x).rgb*material.control.w,1.),in.depth);}
+@fragment fn fs_pole(in:Output)->@location(0) vec4<f32>{shaft_cutaway(in);let c=pole_wear(in.color,in.world,in.shaft.x);return stop_fog(vec4(stop_lambert(c,normalize(in.normal),in.world),1.),in.depth);}
 @fragment fn fs_icon(in:Output)->@location(0) vec4<f32>{return stop_fog(textureSample(icon,icon_sampler,in.uv,in.layers.y),in.depth);}

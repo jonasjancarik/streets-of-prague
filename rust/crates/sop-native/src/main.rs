@@ -11726,12 +11726,16 @@ impl ApplicationHandler<Event> for App {
                 // Early redraws can precede asynchronous map/model/light input
                 // preparation. No source packet is required before GPU readiness.
                 if self.gpu.is_none() || self.camera.is_none() || (!self.presentation_frame_ready&&!self.manual_quality_canvas_current()) {
+                    if self.camera.is_some() && self.mvp.is_some() && let Some(timing)=timing_frame.take() {
+                        timing.preparing();
+                    }
                     return;
                 }
                 // Poll BEFORE this pending gate. A skipped draw submits no old
                 // buffer with the latest CPU count; simulation stays unchanged.
                 match self.gpu.as_ref().unwrap().renderer.poll_source_simple_people(){
                     Ok(true)=>{},Ok(false)=>{
+                        if let Some(timing)=timing_frame.take(){timing.preparing();}
                         if self.source_queue_needs_redraw(){window.request_redraw();}
                         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));
                         return;
@@ -11772,7 +11776,7 @@ impl ApplicationHandler<Event> for App {
                             .map_or(self.progress.clock.night(), |s| s.dark > 0.005),
                     },
                 ) {
-                    if error.downcast_ref::<sop_render::city_cars::capacity::NearCapacity>().is_some(){self.parking.wait=Some("actual selected near car picture capacity");self.presentation_frame_ready=false;return;}
+                    if error.downcast_ref::<sop_render::city_cars::capacity::NearCapacity>().is_some(){self.parking.wait=Some("actual selected near car picture capacity");self.presentation_frame_ready=false;if let Some(timing)=timing_frame.take(){timing.preparing();}return;}
                     self.fail(event_loop, format!("city render extraction: {error:#}"));
                     return;
                 }
@@ -11899,6 +11903,15 @@ impl ApplicationHandler<Event> for App {
                         let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);
                         sample.present_ms = elapsed(present_clock);
+                        if self.profiler.trace.enabled {
+                            sample.scene_epoch = self.scene_epoch;
+                            #[cfg(feature="rapier-physics")]
+                            { sample.physics_step = self.physics.scripted_sequence(); }
+                            sample.graphics_choice = self.audio_preferences.graphics().choice.as_str();
+                            sample.graphics_tier = self.graphics_settings.inputs().tier.as_str();
+                            sample.fixed_step_held = self.r2_prefix.is_some() || self.city_continuation.is_some();
+                            sample.required_tiles_missing = self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing);
+                        }
                         sample.cpu_work_ms = sample.driver_ms
                             + sample.stream_install_ms
                             + sample.simulation_ms

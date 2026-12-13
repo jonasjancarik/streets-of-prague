@@ -210,11 +210,12 @@ impl Scene {
         };
         if r.pending { return Err(Error::ForeignSource); }
         let b = &self.backend;
+        let selected = plan.membership();
         let dynamic = r.hatch.iter().filter(|_| original)
             .map(|h| h.query_aabb(b).map(|a| (None, Body { body: h.body(), collider: h.collider() }, a)))
-            .chain(r.owned.iter().filter(|v| Some(v.id) == owned || plan.contains(v.id))
+            .chain(r.owned.iter().filter(|v| Some(v.id) == owned || selected(v.id))
                 .map(|v| v.hatch.query_aabb(b).map(|a| (Some(v.id), Body { body: v.hatch.body(), collider: v.hatch.collider() }, a))))
-            .chain(r.riders.slots.iter().flatten().filter(|v| plan.contains(v.id) || Some(v.id) == owned)
+            .chain(r.riders.slots.iter().flatten().filter(|v| selected(v.id) || Some(v.id) == owned)
                 .map(|v| v.bike.query_aabb(b).map(|a| (Some(v.id), Body { body: v.bike.body(), collider: v.bike.collider() }, a))));
         self.person_queries.as_deref_mut().unwrap()
             .begin(b, dynamic, self.props.iter().map(|p| p.body), epoch, self.steps + 1)

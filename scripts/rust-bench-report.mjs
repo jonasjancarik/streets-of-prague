@@ -3,6 +3,45 @@ import {readFileSync,writeFileSync,mkdirSync,existsSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 const base=resolve('docs/evidence/rust-stage3'),folders=process.argv.slice(2).length?process.argv.slice(2).map(p=>resolve(p)):[join(base,'qualification-final'),join(base,'calibration-final'),join(base,'latency-final'),join(base,'overhead-final')];
 function stats(v){v=v.filter(Number.isFinite).sort((a,b)=>a-b);if(!v.length)return null;const at=q=>v[Math.ceil((v.length-1)*q)];return{n:v.length,mean:v.reduce((a,b)=>a+b,0)/v.length,p50:at(.5),p95:at(.95),p99:at(.99),max:v.at(-1),over50:v.filter(x=>x>50).length,over100:v.filter(x=>x>100).length};}
+// Private native resume measurements use an actual 10s warmup and a 30s
+// wall-clock window. They are diagnostics, separate from suite qualification.
+if (process.argv[2] === '--interactive') {
+  for (const dir of process.argv.slice(3)) {
+    const read = name => JSON.parse(readFileSync(join(dir, name), 'utf8'));
+    const run = read('result.json'), trace = read('metrics.json');
+    if (!run.passed || run.exit.code !== 0 || trace.dropped_frames || trace.metadata.failure)
+      throw Error('Incomplete interactive performance record in '+dir);
+    const obs = run.observations.filter(o => o.steps > 0 && o.state === 'walking');
+    const elapsed = o => Date.parse(o.at) - Date.parse(run.startedAt);
+    const start = elapsed(obs[0]) + 10000, end = start + 30000;
+    if (elapsed(obs.at(-1)) < end || trace.frames.at(-1).at_ms < end)
+      throw Error('Missing 30 second window in '+dir);
+    const frames = trace.frames.filter(f => f.at_ms >= start && f.at_ms < end);
+    const polls = obs.filter(o => elapsed(o) >= start && elapsed(o) < end);
+    if (frames.length < 2 || polls.length < 2) throw Error('Insufficient interactive samples');
+    const exact = frames.every(f => Number.isInteger(f.physics_step));
+    const series = exact ? frames : polls;
+    const steps = series.map(s => exact ? s.physics_step : s.steps);
+    const tiers = [...new Set(series.map(s => exact ? s.graphics_tier : s.quality))];
+    const choice = polls[0].governor.demand.choice;
+    const seconds = (exact ? frames.at(-1).at_ms - frames[0].at_ms : elapsed(polls.at(-1))-elapsed(polls[0]))/1000;
+    if (steps.some((n,i) => i>0 && n<steps[i-1]) || new Set(frames.map(f=>f.scene_epoch)).size>1 ||
+        polls.some(o=>o.governor.demand.choice!==choice) ||
+        (choice !== 'auto' && choice !== 'custom' && (tiers.length !== 1 || tiers[0] !== choice)))
+      throw Error('Scene or fixed quality mismatch in '+dir);
+    const ids = new Set(frames.map(f=>f.frame));
+    const samples = trace.source_gpu_samples.filter(s=>ids.has(s.frame));
+    console.log(JSON.stringify({dir, binary:run.binary, adapter:trace.metadata.adapter, present:trace.metadata.present,
+      choice, tiers, size:frames[0].size, fps:frames.length/30, seconds, ticks:steps.at(-1)-steps[0],
+      tickSource:exact?'submitted frames':'observed game status', ticksPerSecond:(steps.at(-1)-steps[0])/seconds,
+      held:exact ? frames.filter(f=>f.fixed_step_held).length : null,
+      blockedTiles:exact ? frames.filter(f=>f.required_tiles_missing>0).length : null,
+      hdr:stats(samples.map(s=>s.hdr_scene_ms)),
+      ...Object.fromEntries(['interval_ms','simulation_ms','stream_install_ms','extraction_ms','acquire_ms','present_ms'].map(k=>[k,stats(frames.map(f=>f[k]))]))
+    }));
+  }
+  process.exit(0);
+}
 const all=[];for(const folder of folders){if(!existsSync(join(folder,'index.json')))continue;const index=JSON.parse(readFileSync(join(folder,'index.json')));for(const item of index.results){
  const r=JSON.parse(readFileSync(item.path)),gpu=new Map(r.gpu_samples.map(s=>[s.frame,s])),phases={};
  for(const phase of new Set(r.frames.map(f=>f.phase))){const frames=r.frames.filter(f=>f.phase===phase),g=frames.map(f=>gpu.get(f.frame)).filter(Boolean);phases[phase]={frames:frames.length,duration_seconds:(frames.at(-1).at_ms-frames[0].at_ms)/1000,interval_ms:stats(frames.filter(f=>f.interval_valid).map(f=>f.interval_ms)),cpu_work_ms:r.metadata.diagnostics==='basic'?null:stats(frames.map(f=>f.cpu_work_ms)),gpu_total_ms:stats(g.map(s=>s.scene_ms+(s.hud_ms??0))),uploads:r.metadata.diagnostics==='basic'?null:stats(frames.map(f=>f.draw.upload_bytes))};}

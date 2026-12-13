@@ -82,6 +82,14 @@ pub struct Frame {
     pub interval_valid: bool,
     pub interval_ms: f64,
     pub simulation_dt_ms: f64,
+    // Observed at submission. A redraw can spend its whole budget on
+    // preparation. Only actual fixed-step readbacks count as progress.
+    pub scene_epoch: u32,
+    pub physics_step: Option<u64>,
+    pub graphics_choice: &'static str,
+    pub graphics_tier: &'static str,
+    pub fixed_step_held: bool,
+    pub required_tiles_missing: usize,
     pub driver_ms: f64,
     pub stream_install_ms: f64,
     pub simulation_ms: f64,

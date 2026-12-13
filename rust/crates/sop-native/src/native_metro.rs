@@ -13,6 +13,16 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 
+// Arrival and the marker can independently select the same genuine pavement.
+// Leave the map, entrance, label and player exactly where Source put them.
+#[cfg(not(target_arch="wasm32"))]
+fn shaft_fade(root: [f64;4], [x,y,z]: [f64;3]) -> f32 {
+    if !z.is_finite() || (root[1]-z).abs() > 0.6 { return 0.; }
+    let distance = (root[0]-x).hypot(root[2]+y);
+    let t = ((0.8-distance)/0.42).clamp(0.,1.);
+    (0.94*t*t*(3.-2.*t)) as f32
+}
+
 pub struct Prepared {
     pub catalogue: Arc<Catalogue>,
     pub source: Option<PreparedMetroMarkers>,
@@ -147,6 +157,13 @@ impl State {
     pub fn placements(&self) -> &Placements {
         &self.placement
     }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn clear_walker_silhouette(&mut self, walker: [f64;3]) {
+        for instance in &mut self.instances {
+            instance.shaft_fade = shaft_fade(instance.root[3],walker);
+        }
+    }
+
     pub fn instances(&self) -> &[Instance] {
         &self.instances
     }
@@ -241,6 +258,7 @@ impl State {
                 ],
                 angle: row.facing,
                 detail: row.detail,
+                shaft_fade: 0.,
             });
         }
         Ok(())
@@ -398,6 +416,18 @@ impl State {
 #[cfg(test)]
 mod invoice_tests {
     use super::*;
+    #[cfg(not(target_arch="wasm32"))]
+    #[test]
+    fn malostranska_walkthrough_keeps_other_floors_and_nearby_signs_opaque() {
+        let root = [-4020.,10.708759898532549,-3466.9,1.];
+        let fade = |dx:f64,dz:f64| shaft_fade(root,[root[0]+dx,-root[2],root[1]+dz]);
+        assert!(fade(0.,0.)>0.9);
+        assert!(fade(0.,0.)>fade(0.56,0.) && fade(0.56,0.)>fade(0.75,0.));
+        assert_eq!(fade(1.,0.),0.);
+        assert_eq!(fade(0.,3.),0.);
+        assert_eq!(fade(0.,-3.),0.);
+    }
+
     #[test]
     fn actual_empty_metro_print_pixels_yield_required_ground_credit(){
         use sop_world::streaming::{Budget,Cache};

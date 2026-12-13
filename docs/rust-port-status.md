@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## R458 · 13 December 2026 · Physical driving, timing and contact queries
+
+Source Traffic advances by speed and writes the taxi position. Taxi.stopNear projects the destination. Neither uses the physical driver's route progress query. Treat the missed Drtinova turn as a physical adaptation. Only a hired vehicle compares the trimmed adjacent legs using its solved position and brakes for tight successive bends. The real short block, mirrored turns, crossing and stopping tests pass. No completed journey claim.
+
+A patrol from 51_60 transferred from Traffic into Police with its solved handle intact and advanced under Police alone. Multiple eligible patrols now join in Source order. The new patrol waits one tick. Immediate inspection debt and arrest remain open. The Metro sign now fades below the station name at walker overlap. Device review pending.
+
+R457 fixed High at 960×640 on the same foot save measured 10.70 FPS Vulkan FIFO and 19.63 FPS DX12 FIFO. DX12 spent 29.27 ms per frame in simulation. R458 preserves Auto timing across held work, limits queue waits, reuses funded collision meshes during other worker activity and indexes the real contact rosters. Physics passed 128 with five ignored. See `.codex-attachments/r458-physics.log` and `.codex-attachments/r458-warm-tests.log`. No performance gate claimed.
+
+## R457 · 13 December 2026 · Delivered native preview
+
+Promoted opt3 `cb911372` from `234ea0dc6` after [wet Prague driving and recovery](evidence/rust-rapier-r2-smoke/1797192395265-22244/result.json), menu reload, fresh process and ordinary Auto FIFO on Lidická. The taxi menu, queued F5, Source-valid manual and exit records and clean exit passed. R454 is archived. Full 18 families and eight banks retained. A different Zipp cab crashed on Drtinova before pickup (1797192319133-16572). No fare charged. The second Hořejší dip remains unverified in play.
+
+FIFO averaged 91.32 ms with 40.19 ms acquisition, 11 paid collision reuses and 1,217 observed physics ticks. Immediate Vulkan averaged 52.43 ms, DX12 46.89 ms. Both held High, unlike R456 which dropped to Medium and Low. Vulkan Immediate window capture remained unreliable. All three profiles validated both saves. Local receipts in `.codex-attachments/r457-playable-batch`. No performance pass or card closure.
+
 ## R456 · 13 December 2026 · Road contact and frame costs
 
 Native full city road and kerb meshes now correct internal edges on the original triangles. The worker charges for the extra normals within the 384 MiB ceiling. Three production tiles passed the focused cook checks. Zipp cleared the old false wall but overturned on crossfall before pickup at tick 5051 (1797191356822-32892). No fare charged.

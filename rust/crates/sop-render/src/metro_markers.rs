@@ -23,6 +23,7 @@ pub struct Instance {
     pub root: [[f64; 4]; 4],
     pub angle: f64,
     pub detail: bool,
+    pub shaft_fade: f32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -60,6 +61,7 @@ pub struct Status {
     pub visible: usize,
     pub detailed: usize,
     pub pending_detail: usize,
+    pub fading: usize,
     pub street: bool,
     pub keys: [u32; 8],
 }
@@ -134,6 +136,7 @@ impl Frame {
                 instances[..i].iter().all(|o| o.key != s.key)
                     && s.key < 4096
                     && s.angle.is_finite()
+                    && (0.0..=1.0).contains(&s.shaft_fade)
                     && s.root.iter().flatten().all(|v| v.is_finite()),
                 "metro invalid pose/key"
             );
@@ -167,6 +170,8 @@ impl Frame {
             if i < 8 {
                 status.keys[i] = s.key;
             }
+            let fade = if street { s.shaft_fade } else { 0. };
+            status.fading += usize::from(fade > 0.);
             self.scratch.push(Tagged {
                 pose: Packed {
                     world: [root.x as f32, root.y as f32, root.z as f32, 1.],
@@ -174,7 +179,7 @@ impl Frame {
                         (root.x - eye.x) as f32,
                         (root.y - eye.y) as f32,
                         (root.z - eye.z) as f32,
-                        0.,
+                        fade,
                     ],
                     rotation: [s.angle.cos() as f32, s.angle.sin() as f32],
                     printed,
@@ -902,6 +907,7 @@ mod tests {
             root: glam::DMat4::from_translation(glam::dvec3(-14., 0., 28.)).to_cols_array_2d(),
             angle: 0.4,
             detail: true,
+            shaft_fade: 0.,
         };
         let mut f = Frame::new();
         let mut loaded = [None; 8];
@@ -929,6 +935,15 @@ mod tests {
             .unwrap();
         assert_eq!(s.pending_detail, 1);
         assert!(f.data.poses[0].printed < 6);
+        let near = Instance { shaft_fade: 0.94, ..input };
+        for street in [true,false] {
+            let (s,_) = f.prepare(&source,&loaded,camera,1.5,street,1.,0.,&[near]).unwrap();
+            assert_eq!(s.fading,usize::from(street));
+            assert_eq!(f.data.poses[0].relative[3],if street {0.94} else {0.});
+            assert_eq!(f.data.poses[0].world,[-14.,0.,28.,1.]);
+        }
+        let invalid=Instance{shaft_fade:f32::NAN,..input};
+        assert!(f.prepare(&source,&loaded,camera,1.5,true,1.,0.,&[invalid]).is_err());
     }
     #[test]
     fn all_material_profiles_and_storage_validate_without_gpu() {
