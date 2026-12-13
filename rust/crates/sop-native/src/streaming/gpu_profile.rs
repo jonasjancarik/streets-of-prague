@@ -113,6 +113,8 @@ pub(super) struct Governor {
     pending: Option<memory::Plan>,
     #[serde(skip)]
     sampled: Option<Instant>,
+    #[serde(skip)]
+    measured: Option<Instant>,
 }
 impl Governor {
     pub(super) fn charged(c: Counts, carve: usize) -> [usize; 2] {
@@ -134,29 +136,50 @@ impl Governor {
         demand: Demand,
         now: Instant,
     ) {
+        self.update_with(profile, cache, demand, now, |held| {
+            memory::Plan::sample(Some(adapter), held)
+        });
+    }
+
+    fn update_with<T>(
+        &mut self,
+        profile: &mut Profile,
+        cache: &mut Cache<T>,
+        demand: Demand,
+        now: Instant,
+        sample: impl FnOnce([u64; 2]) -> memory::Plan,
+    ) {
         let Profile::FullCity(plan) = profile else {
             return;
         };
         let due = self
             .sampled
             .is_some_and(|then| now.saturating_duration_since(then) >= Duration::from_secs(5));
-        if !due && self.demand == Some(demand) {
+        // A queue callback or worker can change the ledger between OS
+        // samples. Check local charges independently, including retirement
+        // while a smaller pair of ceilings is pending.
+        if !due && self.demand == Some(demand)
+            && self.measured.is_some_and(|then| {
+                now.saturating_duration_since(then) < Duration::from_millis(250)
+            })
+        {
             return;
         }
+        self.measured = Some(now);
         let carve = plan
             .gpu
             .checked_sub(cache.gpu_capacity())
             .expect("fixed renderer carve");
         let held = Self::charged(cache.counts(), carve);
         if due {
-            let next = memory::Plan::sample(Some(adapter), held.map(|n| n as u64));
-            self.pending = Some(next);
-            if let Some(cap) = next.gpu.checked_sub(carve)
-                && cache.set_memory_limits(next.cpu, cap).is_ok()
-            {
-                *plan = next;
-                self.pending = None;
-            }
+            self.pending = Some(sample(held.map(|n| n as u64)));
+        }
+        if let Some(next) = self.pending
+            && let Some(cap) = next.gpu.checked_sub(carve)
+            && cache.set_memory_limits(next.cpu, cap).is_ok()
+        {
+            *plan = next;
+            self.pending = None;
         }
         if due || self.sampled.is_none() {
             self.sampled = Some(now);
@@ -183,6 +206,45 @@ impl Profile {
 mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Cache};
+    #[test]
+    fn local_pressure_and_queue_retirement_between_hardware_samples() {
+        let mib = 1usize << 20;
+        let mut plan = memory::Plan::fallback();
+        let mut profile = Profile::FullCity(plan);
+        let mut cache = Cache::<()>::new(Budget {
+            cpu_bytes: plan.cpu,
+            gpu_bytes: plan.gpu - 128 * mib,
+            ..Default::default()
+        }).unwrap();
+        let mut g = Governor::default();
+        let demand = Demand::accepted(Choice::High, &Tier::High.settings(), false, 0);
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let no_probe = |_| panic!("unexpected hardware sample");
+        g.update_with(&mut profile, &mut cache, demand, start, no_probe);
+        assert!(!g.pressure());
+        let queued = cache.reserve_temporary_gpu(1152 * mib).unwrap();
+        g.update_with(&mut profile, &mut cache, demand, at(250), no_probe);
+        assert!(g.pressure());
+        plan.cpu = 1536 * mib;
+        plan.gpu = 1024 * mib;
+        g.update_with(&mut profile, &mut cache, demand, at(5000), |held| {
+            assert_eq!(held, [0, (1280 * mib) as u64]);
+            plan
+        });
+        assert!(g.pending.is_some() && g.pressure());
+        assert_eq!(cache.cpu_limit(), 2048 * mib);
+        assert_eq!(cache.gpu_capacity(), 1152 * mib);
+        drop(queued);
+        g.update_with(&mut profile, &mut cache, demand, at(5249), no_probe);
+        assert!(g.pending.is_some());
+        g.update_with(&mut profile, &mut cache, demand, at(5250), no_probe);
+        assert!(g.pending.is_none() && !g.pressure());
+        assert_eq!(cache.cpu_limit(), 1536 * mib);
+        assert_eq!(cache.gpu_capacity(), 896 * mib);
+        assert_eq!(profile.bytes() - cache.gpu_capacity(), 128 * mib);
+    }
+
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn large_ledger_retirement_and_recovery() {
