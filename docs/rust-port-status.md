@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R410 · Native skid marks and snow tracks
+
+R410 showed parallel brake marks behind the estate. Source replay matched all 24 sampled horizontal quads and strengths. Snow produced five measured pieces and seven by exit. Both fresh Foot restores cleared transient marks. Snow visibility and wider vehicle coverage remain open.
+
+Runtime 4d8338664 retains 4096 pieces on accepted wheel contacts with Source ground heights, fade and spacing. GPU storage and upload each reserve 245760 bytes. The presentation reads R2 contact loads and velocities without applying impulses. Focused r410marksb passed five tests after correcting two harness expectations against Source. Native strict 10.732s, opt3 204.426s (de46bd44), shared Wasm compile only 20.172s.
+
+Both full-city High estate runs used scripted immediate presentation and muted audio. [Braking](evidence/rust-rapier-r2-smoke/1797147592194-21480/result.json) passed in 180.817s. The handbrake added 48 pieces to 25, visible in third person and overhead. Device recreation restored 73 pieces in one 4380-byte upload. Local r410-compare.mjs replay used recorded native poses and slip, so independent slip and vertical equivalence remain unproven. [Snow](evidence/rust-rapier-r2-smoke/1797147883276-22272/result.json) passed in 133.233s. Reloading the occupied snow save produced full snow cover, no spray and no missing track heights. The reversing estate obscured the trail. All four processes exited 0. No performance or player promotion claim. R385 remains the preview.
+
 ## 13 December 2026 — R409 · Spray timing through drying and renewed rain
 
 R409 preserves accepted weather durations for spray. Two 36,000-tick CPU cycles matched Source emission counts and visibility at every tick with Look on and off. The full-city estate run verified reduced emission, GPU recovery, gradual clearing and fresh Foot restoration.
