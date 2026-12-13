@@ -325,6 +325,7 @@ mod native_tram_environment;
 #[allow(dead_code)]
 mod native_tram_assets;
 mod native_tram_main;
+mod native_transit_input;
 mod native_tram_driver_main;
 mod native_bus_assets;
 mod native_bus_board;
@@ -4562,7 +4563,7 @@ impl App {
                 }
                 if doors_resume{self.city_continuation=None;}
             }
-            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};let hit=trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&self.input.handbrake&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;if hit>0.{self.camera_shake=(self.camera_shake+hit*0.06).min(1.2);self.haptics.crash(hit,self.audio_preferences.haptics(),&mut self.pad_device);}}
+            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};let hit=trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&crate::native_transit_input::wait_held(self.input.handbrake,self.keys.contains(&KeyCode::Space),bodies.game().walker.flight.is_some())&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;if hit>0.{self.camera_shake=(self.camera_shake+hit*0.06).min(1.2);self.haptics.crash(hit,self.audio_preferences.haptics(),&mut self.pad_device);}}
             if let Some(seat)=trams.seat()?{
                 anyhow::ensure!(world.ready(seat.part.x,seat.part.y),"actual ridden tram support is preparing");
                 let game=bodies.game_mut();[game.walker.x,game.walker.y]=[seat.part.x,seat.part.y];game.walker.h=seat.part.angle;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.part.x,seat.part.y);
@@ -8783,7 +8784,10 @@ impl App {
                     Err(error)=>{self.failure=Some(format!("bus mission card: {error}"));return;}
                 }
             }else{None};
-            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,self.pause_menu.status().language,self.progress.wallet.balance,driven,mission){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
+            let riding=self.bus_service.active();
+            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,self.pause_menu.status().language,self.progress.wallet.balance,driven,mission){
+                gpu.renderer.hud(self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
+            }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
             let mission = if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()) {
                 match self.missions.as_mut().map(|m|m.rows()).transpose() {
@@ -8791,7 +8795,11 @@ impl App {
                     Err(error) => { self.failure=Some(format!("tram mission card: {error}")); return; }
                 }
             } else { None };
-            if let Some(rows)=self.tram_service.rows(self.pause_menu.status().language,self.progress.wallet.balance,mission){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
+            let driving=self.tram_service.driving();
+            let riding=self.tram_service.active();
+            if let Some(rows)=self.tram_service.rows(self.pause_menu.status().language,self.progress.wallet.balance,mission){
+                gpu.renderer.hud(self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding),gpu.config.width,gpu.config.height);
+            }
         } else if !self.departures_hud.is_empty() {
             gpu.renderer.hud(self.pad_hints.rows(&self.departures_hud,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if let Some(runtime) = self.missions.as_mut().filter(|m| {

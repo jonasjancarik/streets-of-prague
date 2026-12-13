@@ -11,7 +11,42 @@ enum Context {
     Gameplay,
     Panel(usize),
     Dialogue,
+    Transit { tram: bool, driving: bool, riding: bool },
     Job,
+}
+
+// Match controls only on known HUD rows. Route, destination and stop names
+// are arbitrary text even when they look exactly like a keyboard prompt.
+fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out: &mut String) {
+    if driving {
+        let start=if tram {9} else {4};
+        if i>=start {
+            return mission_hint(Context::Job,i-start,s,out);
+        }
+    }
+    let text=match (tram,driving,riding,i,s) {
+        (true,true,_,1,"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE")=>"RT ACCELERATE   LT BRAKE   A HARD BRAKE",
+        (true,true,_,1,"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO")=>"RT ZRYCHLIT   LT BRZDIT   A PRUDCE BRZDIT",
+        (true,true,_,2,"A / D TURN   X DOORS   Q BELL   E GET OFF")=>"LS TURN   R3 DOORS   Y BELL   X GET OFF",
+        (true,true,_,2,"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT")=>"LS SMĚR   R3 DVEŘE   Y ZVONEK   X VYSTOUPIT",
+        (false,true,_,1,"E GET OUT  X PASSENGER DOORS")=>"X GET OUT   R3 PASSENGER DOORS",
+        (false,true,_,1,"E VYSTOUPIT  X DVERE")=>"X VYSTOUPIT   R3 DVEŘE",
+        (true,false,false,2,"HOLD SPACE TO WAIT   E BOARD") |
+        (false,false,false,1,"HOLD SPACE TO WAIT  E BOARD")=>"HOLD A TO WAIT   X BOARD",
+        (true,false,false,2,"MEZERNIK CEKAT   E NASTOUPIT") |
+        (false,false,false,1,"MEZERNIK CEKAT  E NASTOUPIT")=>"DRŽET A PRO ČEKÁNÍ   X NASTOUPIT",
+        (true,false,true,1,"W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER") |
+        (false,false,true,9,"W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT")=>"DPAD UP/DOWN STOP   LB SPEED UP   RB TAKE OVER",
+        (true,false,true,1,"W / S CIL   SHIFT ZRYCHLIT SVET   F PREVZIT") |
+        (false,false,true,9,"W/S CIL  SHIFT ZRYCHLIT  F ZA VOLANT")=>"DPAD NAHORU/DOLŮ CÍL   LB ZRYCHLIT   RB PŘEVZÍT",
+        (_,false,true,2,"E GET OFF")=>"X GET OFF",
+        (_,false,true,2,"E VYSTOUPIT")=>"X VYSTOUPIT",
+        (_,false,true,2,"E REQUEST NEXT STOP")=>"X REQUEST NEXT STOP",
+        (_,false,true,2,"E POZADAT O ZASTAVENI"|"E PRISTI ZASTAVKA")=>"X PŘÍŠTÍ ZASTÁVKA",
+        _=>s,
+    };
+    out.clear();
+    out.push_str(text);
 }
 
 fn mission_hint(context: Context, index: usize, source: &str, out: &mut String) {
@@ -155,6 +190,9 @@ impl Hints {
     ) -> &'a [String] {
         self.render(source, using, Context::Panel(first))
     }
+    pub fn transit<'a>(&'a mut self, source:&'a [String], using:bool, tram:bool, driving:bool, riding:bool)->&'a [String] {
+        self.render(source,using,Context::Transit{tram,driving,riding})
+    }
     fn render<'a>(
         &'a mut self,
         source: &'a [String],
@@ -181,6 +219,7 @@ impl Hints {
                     Context::Panel(first) if index >= first => panel_hint(source, mapped),
                     Context::Panel(_) => mapped.clone_from(source),
                     Context::Gameplay => adapt(source, mapped),
+                    Context::Transit{tram,driving,riding} => transit_hint(tram,driving,riding,index,source,mapped),
                     Context::Dialogue | Context::Job => mission_hint(context, index, source, mapped),
                 }
             }
@@ -191,6 +230,56 @@ impl Hints {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transit_controls_follow_the_current_seat_and_preserve_destination_text() {
+        let mut h=Hints::default();
+        for tram in [true,false] {
+            for cs in [true,false] {
+                let mut lines=vec![String::new();if tram {17}else{12}];
+                let wait=if tram {2}else{1};
+                lines[wait]=match (tram,cs) {
+                    (true,false)=>"HOLD SPACE TO WAIT   E BOARD",
+                    (true,true)=>"MEZERNIK CEKAT   E NASTOUPIT",
+                    (false,false)=>"HOLD SPACE TO WAIT  E BOARD",
+                    (false,true)=>"MEZERNIK CEKAT  E NASTOUPIT",
+                }.into();
+                let shown=h.transit(&lines,true,tram,false,false);
+                assert!(shown[wait].contains(" A ") && shown[wait].contains(" X "));
+                assert_eq!(h.transit(&lines,false,tram,false,false),lines);
+                assert_eq!(h.transit(&lines,true,tram,false,true),lines);
+                let pick=if tram {1}else{9};
+                lines[pick]=match (tram,cs) {
+                    (true,false)=>"W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER",
+                    (true,true)=>"W / S CIL   SHIFT ZRYCHLIT SVET   F PREVZIT",
+                    (false,false)=>"W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT",
+                    (false,true)=>"W/S CIL  SHIFT ZRYCHLIT  F ZA VOLANT",
+                }.into();
+                lines[2]=if cs {"E VYSTOUPIT"}else{"E GET OFF"}.into();
+                lines[3]=lines[2].clone();
+                let shown=h.transit(&lines,true,tram,false,true);
+                assert!(shown[pick].starts_with("DPAD ") && shown[pick].contains(" LB ") && shown[pick].contains(" RB "));
+                assert!(shown[2].starts_with("X "));
+                assert_eq!(shown[3],lines[3]);
+                let cab=if tram {2}else{1};
+                lines[cab]=match (tram,cs) {
+                    (true,false)=>"A / D TURN   X DOORS   Q BELL   E GET OFF",
+                    (true,true)=>"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT",
+                    (false,false)=>"E GET OUT  X PASSENGER DOORS",
+                    (false,true)=>"E VYSTOUPIT  X DVERE",
+                }.into();
+                let job=if tram {9}else{4};
+                lines[job]="J JOB".into();
+                lines[job+1]="J Náměstí".into();
+                let shown=h.transit(&lines,true,tram,true,false);
+                assert!(shown[cab].contains("R3 ") && shown[cab].contains("X "));
+                assert_eq!(shown[job],"DPAD> JOB");
+                assert_eq!(shown[job+1],lines[job+1]);
+                assert!(shown.iter().all(|l|l.chars().count()<=64));
+                let ptr=shown[cab].as_ptr();
+                assert_eq!(h.transit(&lines,true,tram,true,false)[cab].as_ptr(),ptr);
+            }
+        }
+    }
     #[test]
     fn mission_prompts_preserve_names_wrapped_text_and_unbound_keys() {
         let mut h = Hints::default();

@@ -48,7 +48,9 @@ impl Panel {
             Mode::Car | Mode::Fire => t("DRIVING", "V AUTĚ"),
             Mode::Bike => t("CYCLING", "NA KOLE"),
             Mode::Moto => t("RIDING", "NA MOTORCE"),
-            Mode::Tram => t("TRAM PASSENGER", "CESTUJICI TRAMVAJE"),
+            Mode::Tram => t("TRAM PASSENGER", "CESTUJÍCÍ TRAMVAJE"),
+            Mode::TramDriver => t("DRIVING THE TRAM", "ŘÍZENÍ TRAMVAJE"),
+            Mode::Bus => t("BUS PASSENGER", "CESTUJÍCÍ AUTOBUSU"),
             Mode::Funicular => t("FUNICULAR PASSENGER", "CESTUJICI LANOVKY"),
             Mode::Boat => t("PEDAL / SWAN BOAT", "ŠLAPADLO / LABUŤ"),
             Mode::Ferry => t("FERRY PASSENGER", "CESTUJICI PRIVOZU"),
@@ -57,7 +59,8 @@ impl Panel {
         self.lines[0].push_str(mode);
         self.lines[2].push_str(match context.mode {
             Mode::Boat => t("W / S PEDAL / REVERSE", "W / S ŠLAPAT / COUVAT"),
-            Mode::Tram => t("W / S SELECT A DESTINATION", "W / S VYBRAT CIL"),
+            Mode::Tram | Mode::Bus => t("W EARLIER STOP    S LATER STOP", "W DŘÍVĚJŠÍ ZASTÁVKA    S POZDĚJŠÍ ZASTÁVKA"),
+            Mode::TramDriver => t("W ACCELERATE    S BRAKE", "W ZRYCHLIT    S BRZDIT"),
             Mode::Funicular | Mode::Ferry => t("SHIFT SPEED UP THE RIDE", "SHIFT ZRYCHLIT JIZDU"),
             Mode::Foot => t(
                 "W / S WALK    A / D MOVE OR TURN",
@@ -125,19 +128,29 @@ impl Panel {
         } else {
             t("C CENTRE CAMERA", "C VYSTŘEDIT KAMERU")
         });
-        if matches!(context.mode, Mode::Tram) {
+        if matches!(context.mode, Mode::Foot) && context.streaming {
+            self.lines[5].push_str(t("AT A STOP HOLD SPACE TO WAIT", "NA ZASTÁVCE DRŽET MEZERNÍK PRO ČEKÁNÍ"));
+        }
+        if matches!(context.mode, Mode::TramDriver) {
+            self.lines[3].clear();
+            self.lines[3].push_str(t("A / D CHOOSE TURN    SPACE HARD BRAKE", "A / D ZVOLIT SMĚR    MEZERNÍK PRUDCE BRZDIT"));
+            self.lines[4].clear();
+            self.lines[4].push_str(t("X DOORS AT STOP    Q BELL    E GET OFF", "X DVEŘE V ZASTÁVCE    Q ZVONEK    E VYSTOUPIT"));
+        }
+        if matches!(context.mode, Mode::Tram | Mode::Bus) {
             self.lines[3].clear();
             self.lines[3].push_str(t(
                 "SHIFT SPEED UP THE WHOLE WORLD",
-                "SHIFT ZRYCHLIT CELY SVET",
+                "SHIFT ZRYCHLIT CELÝ SVĚT",
             ));
             self.lines[4].clear();
             self.lines[4].push_str(t(
                 "E REQUEST STOP / GET OFF   B BUY A TICKET",
-                "E POZADAT O ZASTAVENI / VYSTOUPIT   B JIZDENKA",
+                "E POŽÁDAT O ZASTAVENÍ / VYSTOUPIT   B JÍZDENKA",
             ));
+            self.lines[5].push_str(t("F TAKE OVER AS DRIVER", "F PŘEVZÍT ŘÍZENÍ"));
         }
-        if context.jobs {
+        if context.jobs && !matches!(context.mode, Mode::Tram | Mode::Bus) {
             self.lines[9].push_str(t(
                 "J JOBS    K ANOTHER OFFER    ENTER ANSWER PHONE",
                 "J ZAKÁZKY    K DALŠÍ NABÍDKA    ENTER ODPOVĚDĚT",
@@ -164,7 +177,9 @@ impl Panel {
                 "B JIZDENKA / ZAPLATIT   1-4 VOLBA JIZDENKY",
             ));
         }
-        self.lines[10].push_str(if context.streaming {
+        self.lines[10].push_str(if matches!(context.mode, Mode::Tram | Mode::Bus | Mode::TramDriver) {
+            t("M SOUND ON / OFF", "M ZAPNOUT / VYPNOUT ZVUK")
+        } else if context.streaming {
             t(
                 "Q HORN / BELL WHEN RIDING    M SOUND ON / OFF",
                 "Q KLAKSON / ZVONEK ZA JÍZDY    M ZAPNOUT ZVUK",
@@ -341,8 +356,12 @@ impl crate::App {
                 Mode::Ferry
             } else if self.funicular.active() {
                 Mode::Funicular
+            } else if self.tram_service.driving() {
+                Mode::TramDriver
             } else if self.tram_service.active() {
                 Mode::Tram
+            } else if self.bus_service.active() {
+                Mode::Bus
             } else if !self.game.driving {
                 Mode::Foot
             } else {
@@ -358,7 +377,7 @@ impl crate::App {
                 lang: self.pause_menu.status().language,
                 streaming: self.options.stream,
                 photo: self.photo_available(),
-                jobs: self.missions.is_some()
+                jobs: self.missions.is_some() && !matches!(mode,Mode::Tram|Mode::Bus)
                     && !(self.funicular.active() || self.ferries.active() || self.boats.active()),
                 radio: self.game.driving
                     && self.game.car.two_wheel().is_none()
@@ -385,6 +404,23 @@ impl crate::App {
 #[cfg(test)]
 mod service_tests {
     use super::*;
+    #[test]
+    fn transit_help_distinguishes_driving_and_passenger_controls() {
+        let mut panel=Panel::default();
+        let capacity=panel.lines.iter().map(String::capacity).sum::<usize>();
+        for lang in [Lang::Cs,Lang::En] {
+            for mode in [Mode::Bus,Mode::Tram,Mode::TramDriver] {
+                let driver=mode==Mode::TramDriver;
+                panel.open(false,Context{lang,mode,jobs:true,streaming:true,photo:true,radio:false},false);
+                assert_eq!(panel.lines[4].contains("X "),driver);
+                assert_eq!(panel.lines[9].contains("J "),driver);
+                assert_eq!(panel.lines[5].starts_with("F "),!driver);
+                assert!(panel.lines[0].ends_with(&mode.title(lang).to_uppercase()));
+                assert!(panel.lines.iter().all(|l|l.chars().count()<=64));
+                assert_eq!(panel.lines.iter().map(String::capacity).sum::<usize>(),capacity);
+            }
+        }
+    }
     #[test]
     fn service_page_preserves_the_original_pause_and_owns_only_its_shortcuts(){
         for prior in [false,true] {for lang in [Lang::En,Lang::Cs] {

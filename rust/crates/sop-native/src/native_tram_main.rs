@@ -309,12 +309,16 @@ impl State {
             let v = o.ride.actual(&o.service).ok()?;
             let _ = write!(self.rows[0], "   {:.0} KM/H", v.speed * 3.6);
             if o.driving(){
-                self.rows[1].push_str(if cs{"RIDITE   W ZRYCHLIT / S BRZDIT / MEZERNIK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
-                self.rows[2].push_str("A / D TURN   X DOORS   Q BELL   E GET OFF");
-                let d=v.manual.as_ref().unwrap();let _=write!(self.rows[3],"JUNCTION: {} M   PICK {}",if d.junction.is_finite(){format!("{:.0}",d.junction)}else{"---".into()},d.preference);
-                for(i,turn)in [1,0,-1].into_iter().enumerate(){if d.options.iter().any(|o|o.turn==turn){let _=write!(self.rows[4+i],"{} {}",if d.preference==turn{">"}else{" "},match turn{1=>"LEFT",0=>"STRAIGHT",_=>"RIGHT"});}}
+                self.rows[1].push_str(if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
+                self.rows[2].push_str(if cs{"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT"}else{"A / D TURN   X DOORS   Q BELL   E GET OFF"});
+                let d=v.manual.as_ref().unwrap();let _=write!(self.rows[3],"{}: {} M   {} {}",if cs{"VÝHYBKA"}else{"JUNCTION"},if d.junction.is_finite(){format!("{:.0}",d.junction)}else{"---".into()},if cs{"VOLBA"}else{"PICK"},d.preference);
+                for(i,turn)in [1,0,-1].into_iter().enumerate(){if d.options.iter().any(|o|o.turn==turn){let _=write!(self.rows[4+i],"{} {}",if d.preference==turn{">"}else{" "},match (turn,cs){(1,true)=>"VLEVO",(0,true)=>"ROVNĚ",(_,true)=>"VPRAVO",(1,false)=>"LEFT",(0,false)=>"STRAIGHT",_=>"RIGHT"});}}
                 if let Some(n)=o.passengers.at{self.rows[7].push_str(o.passengers.name(&o.service,n));}else if let Some((n,dist))=o.passengers.next{let _=write!(self.rows[7],"{} {dist:.0} M",o.passengers.name(&o.service,n));}
-                let _=write!(self.rows[8],"DOORS {}   {} OFF / {} ON",if o.passengers.vehicle.is_some(){"OPEN"}else if o.passengers.open_pending(){"WAITING"}else{"CLOSED"},o.passengers.off,o.passengers.on);
+                if cs {
+                    let _=write!(self.rows[8],"DVEŘE {}   {} VYSTOUPILO / {} NASTOUPILO",if o.passengers.vehicle.is_some(){"OTEVŘENÉ"}else if o.passengers.open_pending(){"ČEKAJÍ"}else{"ZAVŘENÉ"},o.passengers.off,o.passengers.on);
+                } else {
+                    let _=write!(self.rows[8],"DOORS {}   {} OFF / {} ON",if o.passengers.vehicle.is_some(){"OPEN"}else if o.passengers.open_pending(){"WAITING"}else{"CLOSED"},o.passengers.off,o.passengers.on);
+                }
                 if let Some(mission) = mission {
                     // This is the actual mission runtime's card, including its
                     // once-only award/terminal note and J cancellation prompt.
@@ -475,7 +479,7 @@ impl App {
             )?;
             let waiting = owner.board.selected().is_some()
                 && owner.board.mine > 8.
-                && self.input.handbrake
+                && crate::native_transit_input::wait_held(self.input.handbrake,self.keys.contains(&KeyCode::Space),self.game.walker.flight.is_some())
                 && self.input.throttle == 0.;
             owner.frame_steps(
                 real_dt,
@@ -767,8 +771,8 @@ impl App {
             TramKey::Left|TramKey::Straight|TramKey::Right=>unreachable!(),
             TramKey::Interact => KeyCode::KeyE,
             TramKey::Ticket => KeyCode::KeyB,
-            TramKey::Next => KeyCode::KeyW,
-            TramKey::Previous => KeyCode::KeyS,
+            TramKey::Next => KeyCode::KeyS,
+            TramKey::Previous => KeyCode::KeyW,
             TramKey::Ticket30 => KeyCode::Digit1,
             TramKey::Ticket90 => KeyCode::Digit2,
             TramKey::TicketDay => KeyCode::Digit3,
@@ -784,7 +788,7 @@ impl App {
     }
     pub(super) fn tram_key(&mut self, key: KeyCode) -> Result<bool> {
         if !self.tram_service.active() {
-            return Ok(key == KeyCode::Space
+            return Ok(key == KeyCode::Space && self.game.walker.flight.is_none()
                 && self
                     .tram_service
                     .owner
@@ -796,15 +800,13 @@ impl App {
         if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()){
             return self.tram_driver_key(key);
         }
+        if let Some(step)=crate::native_transit_input::stop_step(key) {
+            self.tram_service.owner.as_mut().unwrap().pick(step)?;
+            return Ok(true);
+        }
         match key {
             KeyCode::KeyE => {
                 self.tram_interact()?;
-            }
-            KeyCode::KeyW | KeyCode::ArrowUp => {
-                self.tram_service.owner.as_mut().unwrap().pick(1)?
-            }
-            KeyCode::KeyS | KeyCode::ArrowDown => {
-                self.tram_service.owner.as_mut().unwrap().pick(-1)?
             }
             KeyCode::KeyB => {
                 if !self.inspector_pay()? {

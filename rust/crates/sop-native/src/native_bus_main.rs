@@ -174,19 +174,6 @@ impl State {
             .filter_map(|o| o.spawn_point())
             .map(|p| (p, p))
     }
-    /// The ordinary board has the same priority as Source: tram, then bus.
-    pub fn waiting(&self) -> bool {
-        self.owner.as_ref().is_some_and(|o| {
-            o.board.selected.is_some()
-                && o.board
-                    .due
-                    .iter()
-                    .filter(|d| d.mine)
-                    .map(|d| d.eta)
-                    .fold(f64::INFINITY, f64::min)
-                    > 8.
-        })
-    }
     pub fn status(
         &self,
         traffic: Option<&native_traffic::NativeTraffic>,
@@ -452,7 +439,7 @@ impl App {
                 crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,camera,radius,&mut||self.random.draw())?;
             }
         }
-        let scale=crate::native_bus_passenger::scale(owner,traffic,&stream.coverage,&world,dt,tram_priority,self.input.handbrake,self.input.throttle,self.input.run,&mut self.bus_service.wait_scale,&mut self.bus_service.pid)?;
+        let scale=crate::native_bus_passenger::scale(owner,traffic,&stream.coverage,&world,dt,tram_priority,crate::native_transit_input::wait_held(self.input.handbrake,self.keys.contains(&KeyCode::Space),self.game.walker.flight.is_some()),self.input.throttle,self.input.run,&mut self.bus_service.wait_scale,&mut self.bus_service.pid)?;
         Ok(
             (owner.active() || (!tram_priority && owner.board.selected.is_some()))
                 .then(|| sop_core::trams::WorldSteps::new(real_dt, scale, self.game.paused))
@@ -628,26 +615,20 @@ impl App {
         if key==KeyCode::KeyF && self.bus_active(){self.bus_takeover()?;return Ok(true);}
         if key==KeyCode::KeyE && self.bus_service.driver.is_some() && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
         if !self.bus_active() {
-            return Ok(key == KeyCode::Space && self.bus_service.waiting());
+            // A shown board owns Space even inside eight seconds. Only the
+            // speed-up policy depends on ETA, and flight keeps parachute input.
+            return Ok(key == KeyCode::Space && self.game.walker.flight.is_none()
+                && self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some()));
+        }
+        if let Some(step)=crate::native_transit_input::stop_step(key) {
+            self.bus_service.owner.as_mut().unwrap().ride
+                .pick(self.city_traffic.as_ref().unwrap().core_traffic(),step)?;
+            return Ok(true);
         }
         match key {
             KeyCode::KeyE => {
                 self.bus_interact()?;
             }
-            KeyCode::KeyW | KeyCode::ArrowUp => self
-                .bus_service
-                .owner
-                .as_mut()
-                .unwrap()
-                .ride
-                .pick(self.city_traffic.as_ref().unwrap().core_traffic(), -1)?,
-            KeyCode::KeyS | KeyCode::ArrowDown => self
-                .bus_service
-                .owner
-                .as_mut()
-                .unwrap()
-                .ride
-                .pick(self.city_traffic.as_ref().unwrap().core_traffic(), 1)?,
             KeyCode::KeyB
             | KeyCode::Digit1
             | KeyCode::Digit2
