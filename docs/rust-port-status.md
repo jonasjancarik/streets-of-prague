@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R406 · Live gameplay heading
+
+R406 showed Lidická and Prairie Orla Kombi 1.5 D while driving, then Lidická alone on foot. The original StreetNames lookup agreed across three camera modes and GPU recovery. Manual vehicle and Foot saves retained the street and the occupied slot kept its exact variant key. Menu and fresh Foot reloads passed.
+
+0fb7053fb adds a bounded street and vehicle row to gameplay, keeping existing menu and dialog hit surfaces. Long names shorten on Unicode boundaries. The underlying rows take priority when height or geometry is exhausted. Local narrow builds r406hud and r406hudb lacked the bytemuck binding and correct relative Czech fixture path respectively. Corrected r406hudc and final r406hudd passed 17 checks including cached geometry, no additional hot allocations, controller hints and Czech accents. Native strict 31.379s, opt3 197.946s, frozen ab6b3553, shared Wasm compilation 20.867s.
+
+[Wet estate drive](evidence/rust-rapier-r2-smoke/1797143915969-16252/result.json) passed in 143.337s (157.759s canonical), PIDs29444 and 2948 exit0. All eleven 960×640 captures reviewed with zero HUD rejections. [Moving third person](evidence/rust-rapier-r2-smoke/1797143915969-16252/wet-moving-third.png), Eye and overhead at tick 363 kept the heading, including after device recovery. [Fresh Foot](evidence/rust-rapier-r2-smoke/1797143915969-16252/r1-fresh-third.png) showed the street without the car. Hand 3 kept Prairie|Orla Kombi|1.5 D, Hand 1 and auto were Foot. Walk Eye showed a loading message. Nearby rear spray still has an abrupt bottom edge. Both src/webgpu/glows.ts and native spray.wgsl expand the particle in screen XY at constant center depth, so the road can clip the quad. This does not isolate the visible difference. Other locales, transit and remaining vehicle views need integrated checks. Muted immediate presentation, no performance, audio or player promotion claim. R385 remains the preview.
+
 ## 13 December 2026 — R405 · Current street in native saves
 
 R405 captured Jiráskův most from the live graph on the lower quay, matching the original StreetNames query. The Czech catalog showed the corrected manual slot alongside the unchanged Stará ulice import. Three processes exited 0. Unknown weather, job, reputation and root fields survived.
