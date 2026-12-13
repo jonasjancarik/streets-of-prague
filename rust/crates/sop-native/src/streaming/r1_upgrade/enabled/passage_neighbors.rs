@@ -4,6 +4,7 @@ use sop_world::native_wires::Coverage as GroundPin;
 #[derive(Clone)]
 pub(super) struct GroundNeighbor{ticket:Ticket,digest:[u8;32],world:Weak<World>,index:Weak<MapIndex>}
 impl GroundNeighbor{
+    pub(super) fn covers(&self,id:TileId)->bool{self.ticket.tile==id}
     pub(super) fn from_prepared(ticket:Ticket,p:&PreparedTile)->Result<Self>{
         ensure!(p.world.source_ground&&p.world.tiles.len()==1&&[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j]==[ticket.tile.0,ticket.tile.1],"actual Source ground donor ticket/profile");
         Ok(Self{ticket,digest:p.source_digest,world:Arc::downgrade(&p.world),index:Arc::downgrade(&p.world.index)})

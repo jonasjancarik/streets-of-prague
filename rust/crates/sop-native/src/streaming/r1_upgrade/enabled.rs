@@ -143,8 +143,14 @@ fn retire_after_submission(renderer:&Renderer,gpu:TemporaryGpu,cpu:TemporaryCpu)
     renderer.queue.submit([]);
     renderer.queue.on_submitted_work_done(move||drop((gpu,cpu)));
 }
+// A CPU-only opening can leave the render union in the same update as
+// publication. Keep only committed ticket identities, never World owners.
+#[derive(Clone,Copy,serde::Serialize)]
+struct PublishedOpening { old:Ticket, next:Ticket }
 #[derive(Default)]
 pub(crate) struct State {
+    published_openings:[Option<PublishedOpening>;8],
+    opening_cursor:usize,
     epoch: u64,
     fallbacks:render_fallback::Fallbacks,
     pending: Option<Pending>,
@@ -466,6 +472,8 @@ impl Streaming {
         if self.upgrades.epoch != physics::epoch(physics,self.source_epoch) {
             self.upgrades.rebind_fallback_epoch(&self.cache,physics::epoch(physics,self.source_epoch));
             self.upgrades.epoch = physics::epoch(physics,self.source_epoch);
+            self.upgrades.published_openings.fill(None);
+            self.upgrades.opening_cursor=0;
             self.upgrades.required_credit_wait=None;
             self.upgrades.failed.clear();
             self.upgrades.error = None;
@@ -799,6 +807,17 @@ impl Streaming {
             // not the worker snapshot. A fall may have advanced while cooking.
             let prior=pending.key.world.upgrade().context("standing runtime source retired")?;
             anyhow::ensure!(Arc::ptr_eq(&prior.index,&candidate.tile.world.index),"standing runtime map owner");
+            let needed=prior.passages.pending_ground_neighbors();
+            let opening=!needed.is_empty();
+            if opening {
+                let actual=&candidate.tile.world.passages;
+                ensure!(candidate.tile.world.source_ground && actual.prepared.is_some()
+                    && actual.declared==prior.passages.declared && actual.error.is_none()
+                    && actual.pending_ground_neighbors().is_empty()
+                    && needed.iter().all(|id|actual.required_ground_neighbors().contains(id)
+                        && pending.key.neighbors.iter().any(|n|n.covers(*id))),
+                    "pending Source opening lost compatible ground donors before publication");
+            }
             match (&prior.standing,&candidate.tile.world.standing){
                 (Some(old),Some(new))=>new.inherit_runtime(old)?,
                 (Some(_),None)=>anyhow::bail!("standing runtime owner omitted"),
@@ -846,6 +865,11 @@ impl Streaming {
             self.navigation.queue(next);
             self.geometry_changed();
             self.upgrades.published += 1;
+            if opening {
+                let state=&mut self.upgrades;
+                state.published_openings[state.opening_cursor]=Some(PublishedOpening{old,next});
+                state.opening_cursor=(state.opening_cursor+1)%state.published_openings.len();
+            }
             self.upgrades.error = None;
             self.upgrades.wait = None;
             Ok(false)
@@ -1294,6 +1318,7 @@ impl Streaming {
     }
     pub(crate) fn r1_upgrade_status(&self) -> serde_json::Value {
         serde_json::json!({"preparing":self.upgrades.pending.is_some(),"prepared":self.upgrades.prepared,
+            "epoch":self.upgrades.epoch,"published_openings":self.upgrades.published_openings,
             "render_fallbacks":self.upgrades.fallback_status(),"published":self.upgrades.published,"cancelled":self.upgrades.cancelled,"error":self.upgrades.error,"wait":self.upgrades.wait,"required_credit_wait":self.upgrades.required_credit_wait,
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
