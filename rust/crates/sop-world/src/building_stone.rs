@@ -21,6 +21,14 @@ pub struct SourceIdentity {
     pub key: u64,
     pub generation: u64,
 }
+// Input and owned geometry each contain at least 18 f32s per
+// vertex. A byte-admitted primary can never exceed this many complete
+// triangles, even before stone indexing, labels or scratch. The actual
+// producer still charges every field and checks each phase separately.
+pub const DEFAULT_PEAK_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_PRIMARY_VERTICES: usize =
+    DEFAULT_PEAK_BYTES / (2 * 18 * size_of::<f32>() * 3) * 3;
+
 #[derive(Clone, Copy)]
 pub struct Limits {
     pub vertices: usize,
@@ -32,8 +40,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            vertices: 131_070,
-            peak_bytes: 64 * 1024 * 1024,
+            vertices: MAX_PRIMARY_VERTICES,
+            peak_bytes: DEFAULT_PEAK_BYTES,
             work: 20_000_000,
         }
     }

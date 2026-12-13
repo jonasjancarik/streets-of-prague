@@ -257,6 +257,24 @@ fn small() -> [Vec<f32>; 12] {
     f
 }
 #[test]
+fn dense_primary_obeys_actual_bytes_and_work_above_the_old_vertex_target() {
+    // One complete triangle above the former 131,070-vertex ceiling.
+    let mut f = small();
+    for field in &mut f[..6] {
+        let stride = field.len() / 6;
+        *field = field[..3 * stride].repeat(43_691);
+    }
+    f[5].chunks_exact_mut(4).for_each(|v| v[2] = 0.);
+    let prepare = |limits| building_stone::prepare(input(&f), identity(), limits);
+    let primary = prepare(Limits::default()).unwrap();
+    assert_eq!(primary.complete().positions().len(), 131_073);
+    let charge = primary.accounting();
+    assert!(charge.peak_bytes <= Limits::default().peak_bytes);
+    assert!(prepare(Limits { peak_bytes: charge.peak_bytes - 1, ..Limits::default() }).is_err());
+    assert!(prepare(Limits { work: charge.work - 1, ..Limits::default() }).is_err());
+    assert!(prepare(Limits { vertices: 131_070, ..Limits::default() }).is_err());
+}
+#[test]
 fn identity_seams_reordering_owners_and_caps() {
     let mut f = small();
     f[3][12] = -0.;

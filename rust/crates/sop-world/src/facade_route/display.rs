@@ -52,7 +52,7 @@ pub(super) fn partition(
         FacadeFamily::Stone | FacadeFamily::Shell |FacadeFamily::Shelter|FacadeFamily::RoofClutter|FacadeFamily::OsmBuilding|FacadeFamily::RoofSurface=> false,
     };
     let n = source.positions().len() / 3;
-    ensure!(n <= 131070 / 3, "display source triangle cap");
+    ensure!(n <= building_stone::MAX_PRIMARY_VERTICES / 3, "display source triangle cap");
     let count = source
         .details()
         .as_chunks::<3>()

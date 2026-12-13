@@ -25,6 +25,14 @@ pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bo
     !cpu_needed || !optional_source(scene, capture)
 }
 
+/// A captured old packet may still have collision data even though the
+/// current Scene no longer needs that tile. A refresh outside the required
+/// image union must yield the shared cook lane, or it waits for the very
+/// Scene preparation it is preventing. Keep the old live Page and IR intact.
+pub(crate) fn defer_capture_refresh(scene_cpu: bool, scene: bool, capture: bool, protected: bool) -> bool {
+    scene_cpu && !scene && capture && !protected
+}
+
 /// A quality change must publish image and Scene together. The old image
 /// cannot serve as a fallback, so first let missing union pages use the lane.
 pub(crate) fn quality_waits_for_union<T>(
@@ -217,6 +225,17 @@ mod tests {
         for i in 0..5 {
             assert!(!landmark_only(true, i==0, i==1, i==2, i==3, i==4));
         }
+    }
+
+    #[test]
+    fn lidicka_capture_refresh_yields_and_does_not_immediately_reclaim_the_scene_lane() {
+        // Step 698, 54_57 generation 78. The replacement preserved collision
+        // data, with no current Scene or mandatory page obligation.
+        assert!(defer_capture_refresh(true, false, true, false));
+        assert!(!defer_capture_refresh(false, false, true, false));
+        assert!(!defer_capture_refresh(true, true, true, false));
+        assert!(!defer_capture_refresh(true, false, true, true));
+        assert!(!defer_capture_refresh(true, false, false, false));
     }
 
     #[test]

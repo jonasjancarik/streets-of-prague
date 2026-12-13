@@ -52,8 +52,8 @@ pub fn tables() -> &'static Tables {
     })
 }
 pub const WORK: usize = 20_000_000;
-pub const PREPARATION_BYTES: usize = 64 * 1024 * 1024;
-pub const VERTICES: usize = 131070;
+pub const PREPARATION_BYTES: usize = crate::building_stone::DEFAULT_PEAK_BYTES;
+pub const VERTICES: usize = crate::building_stone::MAX_PRIMARY_VERTICES;
 #[derive(Clone, Copy)]
 pub struct InputVertex {
     pub vertex: Vertex,

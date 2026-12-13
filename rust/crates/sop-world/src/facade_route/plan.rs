@@ -26,7 +26,7 @@ pub fn plan(bytes: &[u8], index: &MapIndex, tile: &TileMetadata, ipr: &[u8]) -> 
         let n = r.fields[0].len() / 12;
         ensure!(
             n > 0
-                && n <= 131070
+                && n <= building_stone::MAX_PRIMARY_VERTICES
                 && n.is_multiple_of(3)
                 && r.fields[0].len() == n * 12
                 && r.fields[5].len() == n * 16,
@@ -84,7 +84,7 @@ pub fn plan(bytes: &[u8], index: &MapIndex, tile: &TileMetadata, ipr: &[u8]) -> 
             }
         }
         let current = borrowed * 2 + stone * 176 + 4096;
-        ensure!(current <= 64 * 1024 * 1024, "facade plan group peak");
+        ensure!(current <= building_stone::DEFAULT_PEAK_BYTES, "facade plan group peak");
         peak = peak.max(bytes.len() + scan_bytes + retained + current);
         retained += borrowed + stone * 84 + 4096 + r.parents.len();
         primary += n / 3;

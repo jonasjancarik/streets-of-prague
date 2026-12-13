@@ -9057,7 +9057,9 @@ impl App {
                 minute: clock.minute() as u8,
                 rounded_money: progress_hud.rounded_money,
                 hp: progress_hud.health_visible.then_some(progress_hud.hp),
-                save: if self.manual_after_source == Some(self.scene_epoch) { Save::Queued } else { Save::from_message(&self.saves.message) },
+                save: if self.exit_after_source == Some(self.scene_epoch) { Save::FinishingExit }
+                    else if self.manual_after_source == Some(self.scene_epoch) { Save::Queued }
+                    else { Save::from_message(&self.saves.message) },
                 map_available,
                 jobs_available: jobs_available && phase==Phase::Active && self.recovery.state.frozen<=0.,
                 radio,

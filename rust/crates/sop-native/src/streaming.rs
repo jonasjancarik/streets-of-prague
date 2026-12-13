@@ -1493,19 +1493,17 @@ impl Streaming {
                     let source=relief.unwrap();let bytes=source.upload_bytes();
                     if bytes>bytes_left{break;}renderer.upload_ground_relief(ticket,source)?;bytes_left-=bytes;*at+=1;continue;
                 }
-                let bytes = if *at < tile.chunks.len() {
-                    tile.chunks[*at].bytes()
-                } else if *at<normal+typed {
-                    tile.facade_chunks[*at - normal].bytes()
-                }else if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else if *at<fence_end{fences.unwrap().upload_part(*at-land_end)?.bytes()}else if *at<tram_end{tram.unwrap().upload_part_bytes(*at-fence_end)?}else{tile.world.landmarks.replacements[*at-tram_end].model.upload_bytes()};
+                if *at<normal+typed {
+                    let n=renderer.upload_primary_batch(ticket,&tile.chunks,&tile.facade_chunks,*at,&mut bytes_left)?;
+                    if n==0 {break;}
+                    *at+=n;
+                    continue;
+                }
+                let bytes = if *at<land_end{land.unwrap().parts[*at-normal-typed].gpu_bytes()}else if *at<fence_end{fences.unwrap().upload_part(*at-land_end)?.bytes()}else if *at<tram_end{tram.unwrap().upload_part_bytes(*at-fence_end)?}else{tile.world.landmarks.replacements[*at-tram_end].model.upload_bytes()};
                 if bytes > bytes_left {
                     break;
                 }
-                if *at < tile.chunks.len() {
-                    renderer.upload_chunk(ticket, &tile.chunks[*at])?;
-                } else if *at<normal+typed {
-                    renderer.upload_facade_chunk(ticket,&tile.facade_chunks[*at-normal])?;
-                }else if *at<land_end{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}else if *at<fence_end{renderer.upload_mapped_fence_part(ticket,fences.unwrap(),*at-land_end)?;}else if *at<tram_end{renderer.upload_static_tram_part(ticket,tram.unwrap(),&tile.world,*at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
+                if *at<land_end{renderer.upload_land_use_part(ticket,land.unwrap(),*at-normal-typed)?;}else if *at<fence_end{renderer.upload_mapped_fence_part(ticket,fences.unwrap(),*at-land_end)?;}else if *at<tram_end{renderer.upload_static_tram_part(ticket,tram.unwrap(),&tile.world,*at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
                 bytes_left = bytes_left.saturating_sub(bytes);
                 *at += 1;
             }

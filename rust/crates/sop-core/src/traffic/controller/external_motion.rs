@@ -99,6 +99,25 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     Ok(station - a.route.station())
 }
 
+// The physical brake transmits about 0.62 of the nominal deceleration.
+// Leave room for tyre slip and pedal response. Only count escape speed
+// along our heading, so a stopped or crossing vehicle gets the full gap.
+pub(super) fn taxi_approach(gap: f64, forward: f64, buffer: f64) -> f64 {
+    let distance = (gap - buffer).max(0.);
+    (forward.max(0.).powi(2) + 2. * 3.8 * distance).sqrt()
+}
+
+#[cfg(test)]
+#[test]
+fn taxi_brakes_before_reaching_a_stopped_crossing_car() {
+    // At 11 m/s Source's app following curve still requests acceleration
+    // with 13 metres left. A physical cab needs to be braking already.
+    assert!(taxi_approach(13., 0., 0.8) < 11.);
+    assert_eq!(taxi_approach(13., -1., 0.8), taxi_approach(13., 0., 0.8));
+    assert!(taxi_approach(13., 9., 0.8) > 11.);
+    assert_eq!(taxi_approach(0.7, 0., 0.8), 0.);
+}
+
 // A route may join twin lanes with a straight transverse connector narrower
 // than the physical turning circle. Follow that exact connector with a
 // three-point turn. Only steering and pedals change, never pose or route.

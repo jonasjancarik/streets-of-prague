@@ -337,8 +337,64 @@ impl Renderer {
     }
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.
+    /// Dispatch GPU callbacks around a bounded run of uncommitted page
+    /// writes. Check the sticky owner latch for every buffer pair. The
+    /// caller cannot publish or advance its cursor before the final poll.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn upload_primary_batch(
+        &mut self,
+        ticket: Ticket,
+        normal: &[Chunk],
+        typed: &[sop_world::facade_route::FacadeChunk],
+        at: usize,
+        budget: &mut usize,
+    ) -> anyhow::Result<usize> {
+        let start = at.min(normal.len());
+        let stone = at - start;
+        anyhow::ensure!(at < normal.len() + typed.len(), "primary batch cursor");
+        anyhow::ensure!(self.pages.get(&ticket).map_or(at == 0, |p|
+            !p.ready && p.chunks.len() == start && p.stone.len() == stone),
+            "primary batch owner or ordinal");
+        let mut left = *budget;
+        let mut end = at;
+        while end < normal.len() + typed.len() && end-at < 128 {
+            let bytes = if end < normal.len() {
+                normal[end].bytes()
+            } else {
+                typed[end-normal.len()].bytes()
+            };
+            anyhow::ensure!(bytes <= 4 * 1024 * 1024, "primary upload exceeds frame bound");
+            if bytes > left { break; }
+            left -= bytes;
+            end += 1;
+        }
+        if end == at { return Ok(0); }
+        self.poll_device_loss()?;
+        let result = (|| {
+            for c in &normal[start..end.min(normal.len())] {
+                self.stage_chunk(ticket,c,false)?;
+            }
+            for c in &typed[stone..end.saturating_sub(normal.len())] {
+                self.stage_facade(ticket,&c.geometry,c.family,false)?;
+            }
+            self.poll_device_loss()
+        })();
+        if let Err(error) = result {
+            if let Some(page) = self.pages.get_mut(&ticket) {
+                page.chunks.truncate(start);
+                page.stone.truncate(stone);
+            }
+            return Err(error);
+        }
+        *budget = left;
+        Ok(end-at)
+    }
     pub fn upload_chunk(&mut self, ticket: Ticket, chunk: &Chunk) -> anyhow::Result<()> {
         self.poll_device_loss()?;
+        self.stage_chunk(ticket,chunk,true)
+    }
+    fn stage_chunk(&mut self, ticket: Ticket, chunk: &Chunk, poll: bool) -> anyhow::Result<()> {
+        self.device_loss.check_owner(&self.lighting_owner)?;
         anyhow::ensure!(
             self.pages.get(&ticket).is_none_or(|p| !p.ready),
             "normal upload into committed tile"
@@ -346,7 +402,7 @@ impl Renderer {
         self.check_chunk_material(chunk)?;
         let vertices = crate::buffer_upload::create(&self.device,"spatial world vertices",bytemuck::cast_slice(&chunk.vertices),wgpu::BufferUsages::VERTEX)?;
         let indices = crate::buffer_upload::create(&self.device,"spatial world indices",bytemuck::cast_slice(&chunk.indices),wgpu::BufferUsages::INDEX)?;
-        self.poll_device_loss()?;
+        if poll { self.poll_device_loss()?; } else { self.device_loss.check_owner(&self.lighting_owner)?; }
         let page = self.pages.entry(ticket).or_insert(Page {
             #[cfg(not(target_arch="wasm32"))] fallback_owner:None,
               chunks: Vec::new(),
@@ -452,9 +508,13 @@ impl Renderer {
             self.pages.get(&ticket).is_none_or(|p| !p.ready),
             "stone upload into committed tile"
         );
+        self.poll_device_loss()?;
+        self.stage_facade(ticket,chunk,family,true)
+    }
+    fn stage_facade(&mut self, ticket: Ticket, chunk:&sop_world::facade_route::StoneChunk,
+        family:sop_world::facade_route::FacadeFamily, poll:bool) -> anyhow::Result<()> {
         check_facade_style(chunk,family)?;
-        self.device_loss
-            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.device_loss.check_owner(&self.lighting_owner)?;
         let mut ready = crate::native_stone::GpuStoneChunk::upload(
             &self.device,
             &chunk.vertices,
@@ -463,7 +523,7 @@ impl Renderer {
             chunk.bounds,
             chunk.visibility,
         )?;
-        self.poll_device_loss()?;
+        if poll { self.poll_device_loss()?; } else { self.device_loss.check_owner(&self.lighting_owner)?; }
 
         ready.family = family;
         let bytes = ready.bytes();

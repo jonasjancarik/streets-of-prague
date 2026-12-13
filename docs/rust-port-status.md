@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R451 · City CPU cost and taxi turning
+
+R451 28e777e12, opt3 37b51966, withheld. On Lidická, the sampled step 30–660 window reduced mean city work 9.58 → 6.65 ms and R2 preparation 6.68 → 5.61 ms (`.codex-attachments/r451-steps-30-660.json`). Proxy holes keep their order and handles. The ordinary Vulkan run then held step 698 for 137 samples. An uncharged 54_57 replacement waited for required Scene preparation while owning the shared lane. Manual save released. Exit timed out and the private observer terminated the process. No frame-rate or clean exit pass.
+
+[Zipp to Anděl](evidence/rust-rapier-r2-smoke/1797186495272-39088/result.json) used reverse and forward gear on the 3.5 m twin connector, rejoined its outbound lane, then collided with stationary hatch 3846. Both became loose, the player returned to Foot and retained 10,000 Kč. The arrival assertion failed.
+
 ## 13 December 2026 — R450 · Save during loading and frame costs
 
 R450 a51ab1868, opt3 c86b0187, R449 remains delivered. One F5 during the retained resume frame produced a manual save on the first safe tick. Both ordinary runs validated manual and exit saves and exited 0. RTX 5060 Ti frame means were 85.84 ms Vulkan FIFO (575 frames, 26.32 ms acquire) and 69.09 ms DX12 FIFO (622 frames, 3.65 ms acquire). The windows include different Auto quality histories. Vulkan simulation used 31.14 ms per frame and R2 preparation alone took 6.59 ms per attempt. No default change. Local measurements in `.codex-attachments/r450-{,dx12-}measurements.json`.

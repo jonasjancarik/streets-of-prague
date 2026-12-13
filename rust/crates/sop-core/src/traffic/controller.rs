@@ -1320,6 +1320,12 @@ fn step(
     }
     let heavy_reference = external_motion::heavy_reference(&a.vehicle.car);
     let heavy = heavy_reference.is_some();
+    if migrated && a.controller.taxi.is_some() && retreat==0.
+        && let Some(o)=blocker {
+        // Keep Source's obstacle selection, signal, passing and honk decisions.
+        // Translate its forward request to the physical chassis's braking range.
+        target=target.min(external_motion::taxi_approach(gap,o.vx*fx+o.vy*fy,if app{0.8}else{1.5}));
+    }
     let acc = if target > a.speed {if heavy{1.2}else{3.}} else { 9. };
     let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);
     if !migrated{a.vehicle.car.braking=braking;}

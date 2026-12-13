@@ -500,7 +500,13 @@ impl Streaming {
                             prior.world.render_spacing != p.key.spacing || prior.world.render_roof_clutter != p.key.roof_clutter,
                             |t|self.required_gpu.protected(t)))
         });
-        if quality_wait || self.upgrades.preempt_for_required_cpu(physics.needs_cpu_preparation(&self.cache)||self.required_coarse_cpu()||self.actor_gpu_waiting())
+        let scene_cpu=physics.needs_cpu_preparation(&self.cache);
+        let stale_capture=self.upgrades.pending.as_ref().is_some_and(|p|{
+            !p.scene_expected && !p.charged && p.uploaded==0 && p.gpu_owner.is_none()
+                && p.candidate.is_some() && source_priority::defer_capture_refresh(
+                    scene_cpu,p.key.scene,p.key.capture,self.required_gpu.protected(p.key.replacement.old()))
+        });
+        if stale_capture || quality_wait || self.upgrades.preempt_for_required_cpu(scene_cpu||self.required_coarse_cpu()||self.actor_gpu_waiting())
             ||self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
             self.upgrades.cancel_worker();
         }
@@ -734,11 +740,13 @@ impl Streaming {
                     let source=relief.unwrap();let bytes=source.upload_bytes();
                     if bytes>*bytes_left{return Ok(true);}renderer.upload_ground_relief(next,source)?;*bytes_left-=bytes;pending.uploaded+=1;continue;
                 }
-                let bytes = if at < normal {
-                    candidate.tile.chunks[at].bytes()
-                } else if at<normal+typed {
-                    candidate.tile.facade_chunks[at-normal].bytes()
-                }else if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else if at<fence_end{fences.unwrap().upload_part(at-land_end)?.bytes()}else if at<tram_end{tram.unwrap().upload_part_bytes(at-fence_end)?}else{candidate.tile.world.landmarks.replacements[at-tram_end].model.gpu_bytes()};
+                if at<normal+typed {
+                    let n=renderer.upload_primary_batch(next,&candidate.tile.chunks,&candidate.tile.facade_chunks,at,bytes_left)?;
+                    if n==0 {return Ok(true);}
+                    pending.uploaded+=n;
+                    continue;
+                }
+                let bytes = if at<land_end{land.unwrap().parts[at-normal-typed].gpu_bytes()}else if at<fence_end{fences.unwrap().upload_part(at-land_end)?.bytes()}else if at<tram_end{tram.unwrap().upload_part_bytes(at-fence_end)?}else{candidate.tile.world.landmarks.replacements[at-tram_end].model.gpu_bytes()};
                 ensure!(
                     bytes <= 4 * 1024 * 1024,
                     "R1 primary upload exceeds frame bound"
@@ -746,11 +754,7 @@ impl Streaming {
                 if bytes > *bytes_left {
                     return Ok(true);
                 }
-                if at < normal {
-                    renderer.upload_chunk(next, &candidate.tile.chunks[at])?;
-                } else if at<normal+typed {
-                    renderer.upload_facade_chunk(next,&candidate.tile.facade_chunks[at-normal])?;
-                }else if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else if at<tram_end{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
+                if at<land_end{renderer.upload_land_use_part(next,land.unwrap(),at-normal-typed)?;}else if at<fence_end{renderer.upload_mapped_fence_part(next,fences.unwrap(),at-land_end)?;}else if at<tram_end{renderer.upload_static_tram_part(next,tram.unwrap(),&candidate.tile.world,at-fence_end)?;}else{unreachable!("bounded landmark handled before regular parts");}
                 pending.uploaded += 1;
                 *bytes_left = bytes_left.saturating_sub(bytes);
             }
@@ -938,7 +942,8 @@ impl Streaming {
             .failed
             .retain(|(epoch, _, spacing,clutter)| *epoch == physics::epoch(physics,self.source_epoch)&&*spacing==self.ground_spacing&&*clutter==self.roof_clutter);
         let required_coarse=self.required_coarse_cpu();
-        let source_cpu_priority=physics.needs_cpu_preparation(&self.cache)||required_coarse||self.actor_gpu_waiting();
+        let scene_cpu=physics.needs_cpu_preparation(&self.cache);
+        let source_cpu_priority=scene_cpu||required_coarse||self.actor_gpu_waiting();
         let mut selected = None;
         let mut selected_passage = false;
         let mut cold_landmark = false;
@@ -955,7 +960,8 @@ impl Streaming {
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             // Match joined-candidate preemption: do not reclaim the sole lane
             // for work that the next update must cancel for the same CPU need.
-            if !source_priority::prepare_source(source_cpu_priority,scene,capture){continue;}
+            if !source_priority::prepare_source(source_cpu_priority,scene,capture)
+                || source_priority::defer_capture_refresh(scene_cpu,scene,capture,self.required_gpu.protected(r.ticket)){continue;}
             if let Some(scope)=continuation&&(!scene||!physics.continuation_source_current(scope,r.ticket.tile)?){continue;}
             if self.upgrades.fallback_ticket(&self.cache,r.ticket).is_some(){continue;}
             // Finish actual new required/actor/render packets before borrowing

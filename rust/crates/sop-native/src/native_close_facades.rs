@@ -23,7 +23,7 @@ mod boards;
 mod outcome;
 use outcome::Outcome;
 const FLIGHTS: usize = admission::FLIGHTS;
-const JOB_BYTES: usize = 64 * 1024 * 1024;
+const JOB_BYTES: usize = building_close::PREPARATION_BYTES;
 const fn historical_metadata_bytes(walls:usize)->usize{ 2 * walls * std::mem::size_of::<usize>()
     // Current and in-flight weak selection-token envelopes; keys never pin
     // complete geometry outside the actual resident cache owner.

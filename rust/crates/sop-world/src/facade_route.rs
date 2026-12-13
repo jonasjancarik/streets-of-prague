@@ -453,7 +453,7 @@ pub fn prepare(
         let n = r.fields[0].len() / 12;
         ensure!(
             n > 0
-                && n <= 131070
+                && n <= building_stone::MAX_PRIMARY_VERTICES
                 && r.fields[0].len().is_multiple_of(36)
                 && r.fields[5].len() == n * 16,
             "facade preflight primary counts"
@@ -463,7 +463,7 @@ pub fn prepare(
         // stone. The actual producer's tighter accounting follows validation.
         ensure!(
             retained + borrowed * 2 + n * 176 + 4096 <= MAX_PREPARATION_BYTES
-                && borrowed * 2 + n * 176 + 4096 <= 64 * 1024 * 1024,
+                && borrowed * 2 + n * 176 + 4096 <= building_stone::DEFAULT_PEAK_BYTES,
             "facade pre-allocation peak budget"
         );
         let fields: [Vec<f32>; 12] = std::array::from_fn(|j| {
