@@ -39,7 +39,10 @@ pub fn support_current(proof:AdmissionSupport,traffic:Option<&NativeTraffic>,mot
 #[allow(clippy::too_many_arguments,reason="Borrow the actual funded Police owner alongside unchanged finite-car/source support inputs")]
 fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,contact:bool,world:&impl Ground,support:&mut Option<AdmissionSupport>,police:Option<&crate::native_police::State>)->Result<(),&'static str>{
     let v=candidate.vehicle;let car=&v.car;let id=v.id();
-    if out.contains(id){return Err("actual_duplicate_finite_owner");}
+    // Each admitted owner increments exactly one of the four class counts.
+    // Selection appends densely. Unused capacity cannot contain a duplicate.
+    let i=counts.iter().sum::<usize>();
+    if out.values[..i].iter().flatten().any(|p|p.id==id){return Err("actual_duplicate_finite_owner");}
     let road=car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(car);
     let cop=crate::native_physics::ridden::police_profile(car);let medic=crate::native_medical::source_body(id,car);let firefighter=crate::native_fire::source_body(id,car);
     let bare=car.two_wheel().is_some()&&car.cycle_rider().is_none();
@@ -53,7 +56,7 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     let police_limit=if cop{police.map_or(Ok(crate::native_physics::actors::contact_capacity::POLICE_CARS),|p|p.r2_car_admission_limit(id)).map_err(|_|"actual_police_primary_namespace")?}else{crate::native_physics::actors::contact_capacity::POLICE_CARS};
     if cop{counts[1]+=1;}else if medic{counts[2]+=1;}else if firefighter{counts[3]+=1;}else{counts[0]+=1;}
     if counts[0]>crate::native_physics::actors::contact_capacity::ROAD_PEERS||counts[1]>police_limit||counts[2]>crate::native_physics::actors::contact_capacity::MEDICAL_CARS||counts[3]>crate::native_physics::actors::contact_capacity::FIRE_CARS{return Err("actual_local_road_police_capacity");}
-    let i=out.len();if i==CAPACITY{return Err("actual_ridden_physics_capacity");}
+    if i==CAPACITY{return Err("actual_ridden_physics_capacity");}
     out.values[i]=Some(Planned{id,intent:if bare&&candidate.loose&&!kept&&!matches!(candidate.intent,Some(Intent::Parked)){Some(Intent::SourceLoose)}else{candidate.intent}});Ok(())
 }
 fn retired_source(id:CityActorId,traffic:Option<&NativeTraffic>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool {
@@ -89,11 +92,13 @@ impl Plan {
     ) -> Result<Self, &'static str> {
         *support=None;
         let mut old = [None; CAPACITY];
+        let mut retained_len=0;
         for (i, id) in retained.enumerate() {
             if i == CAPACITY {
                 return Err("actual_ridden_physics_capacity");
             }
             old[i] = Some(id);
+            retained_len=i+1;
         }
         let mut out = Self::default();
         let mut counts=[0usize;4];
@@ -101,7 +106,7 @@ impl Plan {
             let v=candidate.vehicle;let id=v.id();
             if Some(id)==owned{continue;}
             let near=centres.clone().into_iter().any(|at|(v.car.x-at[0]).abs()<=16.+v.car.speed()/60.&&(v.car.y-at[1]).abs()<=16.+v.car.speed()/60.);
-            let kept=old.contains(&Some(id));
+            let kept=old[..retained_len].contains(&Some(id));
             let initial=v.car.requires_external_import()||v.pavement_driver()||matches!(candidate.intent,Some(Intent::Parked))||near&&(v.car.cycle_rider().is_some()||crate::native_physics::ridden::responder_profile(&v.car)||(v.car.four_wheel().is_some()&&crate::native_physics::ridden::admitted(&v.car)&&candidate.intent.is_some()));
             if kept||initial{select(&mut out,&mut counts,candidate,kept,false,world,support,police)?;}
         }
@@ -110,8 +115,9 @@ impl Plan {
         // square; an overlapping real lease must not become an infinite proxy.
         out.admit_resident_contacts(||sources(traffic,motion,police,medical,fire),owned,primaries,|out,candidate|select(out,&mut counts,candidate,false,true,world,support,police))?;
         let mut n = 0;
-        for id in old.into_iter().flatten() {
-            if Some(id) == owned || out.contains(id) {
+        let planned=counts.iter().sum::<usize>();
+        for id in old[..retained_len].iter().flatten().copied() {
+            if Some(id) == owned || out.values[..planned].iter().flatten().any(|p|p.id==id) {
                 continue;
             }
             if !retired_source(id,traffic,police,medical,fire) {

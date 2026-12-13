@@ -1087,3 +1087,37 @@ fn actual_native_district_shape_credit_follows_candidate_scene_and_retirement(){
     for ticket in published{scene.retire(2,ticket).unwrap();}assert_eq!(scene.supplementary_shape_bytes(),0);assert_eq!(scene.status().shape_limit_bytes,NATIVE_R2_SHAPE_BYTES);
     drop(scene);drop(worker);drop(scene_credit);cache.reconcile([]).unwrap();let tickets=cache.residents().map(|r|r.ticket).collect::<Vec<_>>();for t in tickets{assert!(cache.retire_optional_for_replacement(t));}assert_eq!(cache.cpu_headroom(),baseline);
 }
+
+#[test]
+fn post_and_bench_batches_match_live_scalar_sweeps_and_overflow() {
+    use rapier3d_f64::{math::Vector, prelude::{ColliderBuilder, RigidBodyBuilder}};
+    let mut scene = scene();
+    let mut n = 0;
+    for count in [0, 1, 25, 256, 257, 384, 385] {
+        while n < count {
+            let at = Vector::new(n as f64 * 32., 0., 0.);
+            scene.backend.world.insert(
+                RigidBodyBuilder::dynamic().translation(at)
+                    .linvel(Vector::new(0., 0., -15.))
+                    .angvel(Vector::new(0., (n % 3) as f64, 0.)),
+                ColliderBuilder::cuboid(2., 0.6, 1.).mass(1200.),
+            );
+            n += 1;
+        }
+        let posts = scene.post_queries();
+        let benches = scene.bench_queries();
+        let x = (n as f64 - 1.) * 32.;
+        for dx in [-5.5, -4., 0., 4., 4.01, 5.4999, 5.5, 6.] {
+            for y in [0., 2.5, 2.500001] {
+                for z in [0., -3.4, 3.4] {
+                    let p = [x + dx, y, z];
+                    assert_eq!(posts(p), scene.wire_pole_interested(p));
+                    assert_eq!(benches(p), scene.bench_interested(p));
+                }
+            }
+        }
+        assert_eq!(posts([x, 0., 0.]), count > 0);
+        assert_eq!(benches([x, 0., 0.]), count > 0);
+        assert!(!benches([x + 5.5, 0., 0.]));
+    }
+}

@@ -358,9 +358,6 @@ impl State {
     pub fn r2_person_query_cold_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car,height:Option<f64>)->Result<()> {
         self.scene.as_deref_mut().context("R2 person query Scene absent")?.r2_person_query_cold_car(epoch,id,car,height).map_err(|e|anyhow::anyhow!("R2 cold car query: {e:?}"))
     }
-    pub fn r2_parked_prop_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
-        self.scene.as_deref().map_or(Ok(false),|s|s.r2_parked_prop_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("parked actual dynamic prop query: {e:?}")))
-    }
     pub fn parked_prop_queries(&self,epoch:u64)->impl Fn(&Car,Option<f64>)->Result<bool>+'_ {
         let queries=self.scene.as_deref().map(|s|s.parked_prop_queries(epoch));
         move |car,h|queries.as_ref().map_or(Ok(false),|q|q(car,h).map_err(|e|anyhow::anyhow!("parked actual dynamic prop query: {e:?}")))
@@ -739,7 +736,10 @@ impl State {
     pub fn hold_benches(&mut self,wait:bool){self.benches_wait=wait;}
     pub fn enable_benches(&mut self,enabled:bool){self.benches_enabled=enabled;}
     pub fn bench_capacity(&self)->usize{self.scene.as_deref().map_or(0,Scene::bench_capacity)}
-    pub fn bench_interested(&self,centre:[f64;3])->bool{self.scene.as_deref().is_some_and(|s|s.bench_interested(centre))}
+    pub fn bench_queries(&self)->impl Fn([f64;3])->bool + Copy + '_ {
+        let q=self.scene.as_deref().map(Scene::bench_queries);
+        move |point| q.as_ref().is_some_and(|query|query(point))
+    }
     pub fn bench_source_current(&self,ticket:Ticket,tile:&PreparedTile)->bool{self.scene.as_deref().is_some_and(|s|tile.physics.as_ref().ok().and_then(Option::as_ref).is_some_and(|p|s.matches_source(ticket,p)))}
     pub fn bench_tickets(&self)->impl Iterator<Item=Ticket>+'_ {self.scene.as_deref().into_iter().flat_map(Scene::tickets)}
     pub fn bench_pose(&self,epoch:u64,b:&sop_world::native_benches::Bench)->Result<Option<([[f64;4];4],bool)>>{

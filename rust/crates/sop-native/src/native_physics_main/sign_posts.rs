@@ -12,11 +12,6 @@ impl State {
     pub fn sign_post_capacity(&self) -> usize {
         self.scene.as_deref().map_or(0, Scene::sign_post_capacity)
     }
-    pub fn sign_post_interested(&self, point: [f64; 3]) -> bool {
-        self.scene
-            .as_ref()
-            .is_some_and(|s| s.wire_pole_interested(point))
-    }
     pub fn sign_post_state(
         &self,
         epoch: u64,

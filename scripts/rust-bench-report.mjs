@@ -13,11 +13,20 @@ if (process.argv[2] === '--interactive') {
       throw Error('Incomplete interactive performance record in '+dir);
     const obs = run.observations.filter(o => o.steps > 0 && o.state === 'walking');
     const elapsed = o => Date.parse(o.at) - Date.parse(run.startedAt);
-    const start = elapsed(obs[0]) + 10000, end = start + 30000;
-    if (elapsed(obs.at(-1)) < end || trace.frames.at(-1).at_ms < end)
+    // The launcher, GPU profiler and game have independent time origins.
+    // Synchronize at the first positive walking poll and its frame number.
+    // Take both complete windows on their own clocks, never pad missing data.
+    const first = read('first-completed.json');
+    const anchor = trace.frames.find(f => f.frame === first.frames);
+    if (!obs.length || !anchor || first.physics.scene.steps !== obs[0].steps ||
+        (Number.isInteger(anchor.physics_step) && anchor.physics_step < obs[0].steps))
+      throw Error('No matching completed foot observation in '+dir);
+    const start = anchor.at_ms + 10000, end = start + 30000;
+    const pollStart = elapsed(obs[0]) + 10000;
+    if (elapsed(obs.at(-1)) < pollStart+30000 || trace.frames.at(-1).at_ms < end)
       throw Error('Missing 30 second window in '+dir);
     const frames = trace.frames.filter(f => f.at_ms >= start && f.at_ms < end);
-    const polls = obs.filter(o => elapsed(o) >= start && elapsed(o) < end);
+    const polls = obs.filter(o => elapsed(o) >= pollStart && elapsed(o) < pollStart+30000);
     if (frames.length < 2 || polls.length < 2) throw Error('Insufficient interactive samples');
     const exact = frames.every(f => Number.isInteger(f.physics_step));
     const series = exact ? frames : polls;
@@ -29,11 +38,25 @@ if (process.argv[2] === '--interactive') {
         polls.some(o=>o.governor.demand.choice!==choice) ||
         (choice !== 'auto' && choice !== 'custom' && (tiers.length !== 1 || tiers[0] !== choice)))
       throw Error('Scene or fixed quality mismatch in '+dir);
+    // A submitted frame reports cumulative completed steps AFTER that
+    // frame. The first is a boundary only. Include all intermediate work
+    // (even held or zero-step frames) in the cost of the same step delta.
+    const ticks = steps.at(-1) - steps[0];
+    const perTick = key => {
+      if (!exact || ticks <= 0) return null;
+      let sum = 0;
+      for (const f of frames.slice(1)) {
+        if (!Number.isFinite(f[key]) || f[key] < 0) return null;
+        sum += f[key];
+      }
+      return sum / ticks;
+    };
     const ids = new Set(frames.map(f=>f.frame));
     const samples = trace.source_gpu_samples.filter(s=>ids.has(s.frame));
     console.log(JSON.stringify({dir, binary:run.binary, adapter:trace.metadata.adapter, present:trace.metadata.present,
-      choice, tiers, size:frames[0].size, fps:frames.length/30, seconds, ticks:steps.at(-1)-steps[0],
-      tickSource:exact?'submitted frames':'observed game status', ticksPerSecond:(steps.at(-1)-steps[0])/seconds,
+      choice, tiers, size:frames[0].size, fps:frames.length/30, seconds, ticks,
+      simulationMsPerTick:perTick('simulation_ms'), cpuWorkMsPerTick:perTick('cpu_work_ms'),
+      tickSource:exact?'submitted frames':'observed game status', ticksPerSecond:ticks/seconds,
       held:exact ? frames.filter(f=>f.fixed_step_held).length : null,
       blockedTiles:exact ? frames.filter(f=>f.required_tiles_missing>0).length : null,
       hdr:stats(samples.map(s=>s.hdr_scene_ms)),

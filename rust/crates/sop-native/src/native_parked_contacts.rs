@@ -53,10 +53,19 @@ pub(super) fn reachable(
     motion: &NativeMotion,
     id: CityActorId,
     car: &Car,
-    height: Option<f64>,
+    support: &sop_core::support::Support,
+    world: &impl sop_core::play::Ground,
 ) -> bool {
     let test = |v: &CityVehicle| {
-        v.id() != id && driver::contact_query_reachable(&v.car, v.support.height, car, height)
+        if v.id() == id {
+            return false;
+        }
+        // Unsolved route traffic can turn at a junction in the Source tail.
+        // Keep its full sweep until a physical readback owns that trajectory.
+        if !v.source_parked_origin() && v.car.external_motion.is_none() {
+            return driver::contact_query_reachable(&v.car, v.support.height, car, support.height);
+        }
+        driver::parking::reachable(&v.car, &v.support, car, support, world)
     };
     if let Some(ix) = index {
         let r = ix.radius + driver::contact_radius(car);

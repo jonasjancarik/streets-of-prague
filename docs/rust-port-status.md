@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## R459 vehicle admission and simulation cost (13 Dec)
+
+Pre-change private Lidická census with the pinned opt0 host and instrumented opt3 physics recorded 2,138 promotions, 2,031 handbacks and no same-pass returns in 600 preparations. First matching retention reasons included 15,896 parking movers and 13,506 traffic. Contact expansion supplied 1,250 promotions. In 600 solves controller updates averaged 0.686 ms including lookups, 0.032 ms for sleeping parked controllers. There were 667 prior-sleeping to awake observations by publication, none during the individual update. The pass does not attribute every wake to an impact. Two opt0 diagnostic launches hit stack limits before play. Only the diagnostic used larger stacks.
+
+Parking now rejects separated swept chassis and wheel rays after preserving Source circle and standing tests. Cold route turns retain full coverage. The bank keeps exact obstacles, lease order, fire, owner, support and acknowledged handback guards. The same candidate uses indexed frozen traffic queries and immutable vehicle bounds for benches, poles and signs. Powered parallel, oblique and cross-street approaches first moved the car on the same Rapier tick as continuous presence. Separate Source timing correction moves fare forgiveness after the completed transit frame including late fire effects (src/main.ts). This does not qualify immediate arrest.
+
+Strict native and shared checks passed. Physics 131 passed, five ignored, plus the powered comparison. Host groups 56 and 80 passed, one ignored, three failed. R458 reproduced all three unchanged failures in the northern and western byte assertions and the six-tile historical stress floor (110,780,000 B, 59 layers). Existing tests and budgets unchanged. See r459-road.log and r459-boundary-prechange.log in .codex-attachments. Matched device result pending.
+
+## R458 preview promotion and baseline (13 Dec)
+
+Delivered opt3 c63dc69f from bb805c872 with DX12 FIFO at 960×640, all 18 families and eight required banks. R457 and its launch manifest remain intact. Private Auto Continue on rainy Lidická, walking, T open/close, F5, normal close and distinct Source-valid hand/auto saves passed. Wet driver 1797195659213-7832 passed interaction, driving, recovery, save/load, Foot and clean exit. Some spray edges look square. Inspector 1797195488670-4984 reached a delayed Reported witness with zero heat and no patrol. Immediate debt and arrest remain open.
+
+Auto averaged 21.73 FPS (80.58 ms p95, 8.91 ms acquire). Matched fixed High after 10 s warmup across 30 s from first completed frame gave DX12 19.93 FPS / 70.18 ms p95 / 39.95 ticks/s and Vulkan 10.70 / 122.59 / 21.80. Both below real time. Stationary DX12 ended at 211 physical four-wheelers. No new closure or parity claim.
+
 ## R458 · 13 December 2026 · Physical driving, timing and contact queries
 
 Source Traffic advances by speed and writes the taxi position. Taxi.stopNear projects the destination. Neither uses the physical driver's route progress query. Treat the missed Drtinova turn as a physical adaptation. Only a hired vehicle compares the trimmed adjacent legs using its solved position and brakes for tight successive bends. The real short block, mirrored turns, crossing and stopping tests pass. No completed journey claim.

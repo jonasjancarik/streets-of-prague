@@ -553,20 +553,45 @@ impl Snapshot {
             .filter(|n| *n >= 0 && *n as u64 <= self.query_cap as u64)
             .ok_or(NetworkError::Limit("native traffic query cells"))?;
         let _ = count;
-        // Source SpatialHash.near: cell i outer, j inner, insertion order per cell.
+        // One mask for this query's 49 immutable homes. It can only omit
+        // banks with no circle in the entire cell range. Bits follow the
+        // original home order, and larger inputs retain the scalar walk.
+        let mut homes = 0u64;
+        let scalar = parked.len() > u64::BITS as usize;
+        if !scalar {
+            for (i, frame) in parked.iter().enumerate() {
+                if frame.overlaps(lo, hi) {
+                    homes |= 1 << i;
+                }
+            }
+        }
+        // Source SpatialHash.near: cell i outer, j inner, insertion order
+        // per cell. The sorted live snapshot needs one search per column.
         for resting in [false, true] {
             for i in lo[0]..=hi[0] {
+                let mut at = self.circles.partition_point(|c| {
+                    (c.resting, c.cell) < (resting, [i, lo[1]])
+                });
                 for j in lo[1]..=hi[1] {
                     let key = [i, j];
-                    if resting{for frame in parked{frame.visit_cell(key,visit)?;}}
-                    let at = self
-                        .circles
-                        .partition_point(|c| (c.resting, c.cell) < (resting, key));
-                    for c in &self.circles[at..] {
+                    if resting {
+                        if scalar {
+                            for frame in parked { frame.visit_cell(key, visit)?; }
+                        } else {
+                            let mut bits = homes;
+                            while bits != 0 {
+                                let index = bits.trailing_zeros() as usize;
+                                bits &= bits - 1;
+                                parked[index].visit_cell(key, visit)?;
+                            }
+                        }
+                    }
+                    while let Some(c) = self.circles.get(at) {
                         if c.resting != resting || c.cell != key {
                             break;
                         }
                         visit(c)?;
+                        at += 1;
                     }
                 }
             }

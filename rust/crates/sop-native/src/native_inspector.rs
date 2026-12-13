@@ -303,6 +303,12 @@ impl Inspector {
     pub(crate) fn arrest_fare_paid(&self) -> Option<f64> {
         self.arrest_fare_paid
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn finish_fare_frame(&mut self, completed: bool, stars: u8) {
+        if completed {
+            self.forgive_debt_if_clear(stars);
+        }
+    }
     pub fn forgive_debt_if_clear(&mut self, stars: u8) {
         if stars == 0 {
             self.core.owed = 0.;
@@ -775,6 +781,28 @@ mod tests {
             .is_err()
         );
     }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn late_fare_settlement_waits_for_the_last_substep_and_late_police_effects() {
+        let budget = sop_core::network::GraphBudget::new(Default::default());
+        let ids = CityIds::new(&budget, 32).unwrap();
+        for final_stars in [0,1,2] {
+            let mut owner=Inspector::new(ids.clone(),&budget,1).unwrap();
+            owner.core.owed=sop_core::money::FINE_LATE;
+            for interim_stars in [0,1,0] {
+                owner.finish_fare_frame(false,interim_stars);
+                assert_eq!(owner.core.owed,sop_core::money::FINE_LATE);
+            }
+            owner.finish_fare_frame(true,final_stars);
+            let due=if final_stars==0 {0.} else {sop_core::money::FINE_LATE};
+            assert_eq!(owner.core.owed,due);
+            let mut wallet=Wallet::new(Some(3000.));
+            assert_eq!(owner.busted(&mut wallet),due);
+            assert_eq!(owner.busted(&mut wallet),0.);
+            assert_eq!(wallet.balance,3000.-due);
+        }
+    }
+
     #[test]
     fn actual_busted_boundary_collects_late_debt_once_and_releases_only_its_owner() {
         let budget = sop_core::network::GraphBudget::new(Default::default());

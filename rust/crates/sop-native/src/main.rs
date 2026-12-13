@@ -3493,7 +3493,22 @@ impl App {
             }
         }
     }
-    fn tick_game(&mut self,dt:f64)->Result<bool>{if (self.options.trams||self.options.buses||self.options.funiculars||self.options.ferries)&&!self.photo.active()&&!self.metro_trip.active()&&!self.navigation_map.active(){self.tick_tram_frame(dt)}else{self.tick_world_step(dt)}}
+    fn tick_game(&mut self, dt: f64) -> Result<bool> {
+        let completed = if (self.options.trams || self.options.buses || self.options.funiculars || self.options.ferries)
+            && !self.photo.active() && !self.metro_trip.active() && !self.navigation_map.active()
+        {
+            self.tick_tram_frame(dt)?
+        } else {
+            self.tick_world_step(dt)?
+        };
+        // Source main.ts clears a late fare only after all simulate calls,
+        // including Fires, and the frame's passenger inspection callbacks.
+        // A held frame can still change Wanted before its exact continuation.
+        if let (Some(i), Some(p)) = (&mut self.police.inspector, &self.police.owner) {
+            i.finish_fare_frame(completed, p.wanted.stars());
+        }
+        Ok(completed)
+    }
     fn tick_world_step(&mut self, dt: f64) -> Result<bool> {
         let _cpu_phase = native_cpu_phase("world_step");
         if self.options.police&&self.options.rapier_r2&&self.police.owner.is_none(){
@@ -4972,7 +4987,6 @@ impl App {
             }
             crowd.refresh(&world)?;
         }
-        if !fires_resume&&!population_resume&&let(Some(i),Some(p))=(&mut self.police.inspector,bodies.police.as_ref()){i.forgive_debt_if_clear(p.wanted.stars());}
         let subphase = crate::native_cpu_phase("city_fires");
         // Source Fires follows the actual contacts and precedes Scene's final
         // acknowledgement. A held chosen birth retains THIS Population token;

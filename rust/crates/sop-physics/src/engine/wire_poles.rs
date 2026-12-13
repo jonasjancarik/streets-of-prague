@@ -225,6 +225,32 @@ impl Scene {
     pub fn visit_post_bounds(&self,visit:&mut dyn FnMut([f64;4],f64)){
         for(h,b)in self.backend.world.bodies.iter().filter(|(_,b)|b.is_enabled()&&b.is_dynamic()){if self.props.iter().any(|p|p.body.body==h){continue;}for handle in b.colliders(){let c=&self.backend.world.colliders[*handle];if !c.is_enabled()||c.is_sensor(){continue;}let Some(local)=c.position_wrt_parent()else{continue;};let a=c.shape().compute_aabb(&(*b.position()**local));let v=b.linvel();let pad=2.+b.angvel().length()*(a.maxs-a.mins).length()*DT;visit([a.mins.x.min(a.mins.x+v.x*2.*DT)-pad,(-a.maxs.z).min(-a.maxs.z-v.z*2.*DT)-pad,a.maxs.x.max(a.maxs.x+v.x*2.*DT)+pad,(-a.mins.z).max(-a.mins.z-v.z*2.*DT)+pad],b.translation().y);}}
     }
+    /// One immutable Scene view per source traversal. Never retain a query
+    /// across publication or a solve. Larger scenes use the original scan.
+    pub fn post_queries(&self) -> impl Fn([f64; 3]) -> bool + Copy + '_ {
+        type Bounds = [([f64; 4], f64); 256];
+        // Non-overlapping with driver selection. Include construction copies.
+        const _: () = assert!(3 * size_of::<Bounds>() <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+        let mut rows: Bounds = [([0.; 4], 0.); 256];
+        let mut count = 0;
+        self.visit_post_bounds(&mut |bounds, h| {
+            if let Some(row) = rows.get_mut(count) {
+                *row = (bounds, h);
+            }
+            count += 1;
+        });
+        move |point| {
+            let Some(rows) = rows.get(..count) else {
+                return self.wire_pole_interested(point);
+            };
+            let [x, y, z] = point;
+            rows.iter().any(|&([x0, y0, x1, y1], h)| {
+                if (h - y).abs() > 2.5 { return false; }
+                x >= x0 && x <= x1 && -z >= y0 && -z <= y1
+            })
+        }
+    }
+
     fn post_body_interest(&self, bounds: [f64; 4], ground: Option<f64>) -> bool {
         self.backend
             .world

@@ -185,6 +185,7 @@ impl State {
             !self.waiting_source(),
             "Source post authenticated neighbor-height preparation pending"
         );
+        let interested = physics.post_queries();
         let mut wanted: Vec<Arc<Pole>> = Vec::with_capacity(ACTORS);
         let mut additions = Vec::with_capacity(ACTORS);
         for k in &self.kept {
@@ -192,7 +193,7 @@ impl State {
                 .wire_pole_state(epoch, &k.source)?
                 .context("Source post retained authority absent")?;
             if state.0
-                || physics.wire_pole_interested(k.source.ground_origin())
+                || interested(k.source.ground_origin())
                 || !physics.can_retire_wire_pole(epoch, &k.source, walker)?
             {
                 wanted.push(k.source.clone());
@@ -203,7 +204,7 @@ impl State {
                 let old = wanted.iter().position(|p| {
                     p.key().ticket.tile == source.ticket.tile && p.key().ordinal == i as u32
                 });
-                if old.is_none() && !physics.wire_pole_interested([row.x, row.z, -row.y]) {
+                if old.is_none() && !interested([row.x, row.z, -row.y]) {
                     continue;
                 }
                 if old.is_some_and(|i| {

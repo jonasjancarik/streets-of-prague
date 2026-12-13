@@ -38,9 +38,6 @@ impl App {
             .as_ref()
             .is_none_or(|i| i.core.phase == sop_core::inspector::Phase::Off)
         {
-            if let (Some(i), Some(p)) = (&mut self.police.inspector, &self.police.owner) {
-                i.forgive_debt_if_clear(p.wanted.stars());
-            }
             return Ok(false);
         }
         let (
@@ -114,7 +111,6 @@ impl App {
             native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.taxi.riding()||self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:self.taxi.riding()||bodies.game().driving||self.bus_service.active()||self.boats.active()||self.player_air.active(),air:self.player_air.inspector_observer(&world)?},
             run_now,
         )?;
-        inspector.forgive_debt_if_clear(owner.wanted.stars());
         if !pay {
             self.police.inspector_updated = true;
         }

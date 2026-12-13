@@ -7,7 +7,7 @@ use std::{mem::size_of,sync::{Arc,Weak,atomic::{AtomicU64,Ordering}}};
 mod retirement;
 struct Row{id:CityActorId,source_row:usize,capsule:Capsule,car:ExternalCar}
 pub(crate) struct Builder{rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,count:usize,_memory:TemporaryCpu}
-pub(crate) struct Bank{epoch:u32,map:Weak<MapIndex>,ids:CityIds,rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,revision:AtomicU64,_memory:TemporaryCpu}
+pub(crate) struct Bank{cells:[[i32;2];2],epoch:u32,map:Weak<MapIndex>,ids:CityIds,rows:Vec<Row>,lookup:Vec<(u64,usize)>,retired:Vec<AtomicU64>,snapshot:Snapshot,revision:AtomicU64,_memory:TemporaryCpu}
 #[derive(Clone)]
 pub(crate) struct Frame{bank:Arc<Bank>,revision:u64}
 impl Builder{
@@ -37,7 +37,18 @@ impl Builder{
         if epoch==0||self.rows.len()!=self.count||self.rows.iter().any(|r|!ids.is_live(r.id)||!ids.contains(r.id)){return Err(NetworkError::Invalid("parked query actual namespace/epoch"));}
         self.lookup.sort_unstable_by_key(|r|r.0);if self.lookup.windows(2).any(|p|p[0].0==p[1].0){return Err(NetworkError::Invalid("duplicate parked query full ID"));}
         self.snapshot.finish();
-        Ok(Arc::new(Bank{epoch,map:Arc::downgrade(index),ids:ids.clone(),rows:self.rows,lookup:self.lookup,retired:self.retired,snapshot:self.snapshot,revision:AtomicU64::new(0),_memory:self._memory}))
+        // Include every actual circle, including the ends of long vehicles
+        // and settled cars which have moved across their home tile edge.
+        // Retirement only removes rows so this bound stays conservative
+        // for every frozen revision of the same bank.
+        let mut cells = [[i32::MAX; 2], [i32::MIN; 2]];
+        for circle in &self.snapshot.circles {
+            for (i, value) in circle.cell.into_iter().enumerate() {
+                cells[0][i] = cells[0][i].min(value);
+                cells[1][i] = cells[1][i].max(value);
+            }
+        }
+        Ok(Arc::new(Bank{cells,epoch,map:Arc::downgrade(index),ids:ids.clone(),rows:self.rows,lookup:self.lookup,retired:self.retired,snapshot:self.snapshot,revision:AtomicU64::new(0),_memory:self._memory}))
     }
 }
 impl Bank{
@@ -86,17 +97,31 @@ impl Bank{
     }
 }
 impl Frame{
+    pub(super) fn overlaps(&self, lo: [i32; 2], hi: [i32; 2]) -> bool {
+        let [min, max] = self.bank.cells;
+        min[0] <= hi[0] && min[1] <= hi[1] && max[0] >= lo[0] && max[1] >= lo[1]
+    }
+    fn lookup(&self, key: u64) -> Option<usize> {
+        let table = &self.bank.lookup;
+        if key < table.first()?.0 || key > table.last()?.0 {
+            return None;
+        }
+        table.binary_search_by_key(&key, |r| r.0).ok().map(|i| table[i].1)
+    }
     fn row(&self,id:CityActorId)->Result<Option<&Row>,NetworkError>{
-        let Ok(at)=self.bank.lookup.binary_search_by_key(&id.encoded(),|r|r.0)else{return Ok(None)};let row=self.bank.lookup[at].1;let retired=self.bank.retired[row].load(Ordering::Acquire);
+        let Some(row)=self.lookup(id.encoded())else{return Ok(None)};self.live_row(row,id)
+    }
+    fn live_row(&self,row:usize,id:CityActorId)->Result<Option<&Row>,NetworkError>{
+        let retired=self.bank.retired[row].load(Ordering::Acquire);
         if !self.bank.ids.is_live(id){return if retired>0{Ok(None)}else{Err(NetworkError::Invalid("parked DTO live owner absent"))};}
         Ok((retired==0||retired>self.revision).then_some(&self.bank.rows[row]))
     }
     pub fn capsule(&self,id:CityActorId)->Result<Option<Capsule>,NetworkError>{Ok(self.row(id)?.map(|r|r.capsule))}
-    pub fn car(&self,key:CarKey)->Option<ExternalCar>{let at=self.bank.lookup.binary_search_by_key(&key.0,|r|r.0).ok()?;let id=self.bank.rows[self.bank.lookup[at].1].id;self.row(id).ok().flatten().map(|r|r.car)}
+    pub fn car(&self,key:CarKey)->Option<ExternalCar>{let row=self.lookup(key.0)?;let id=self.bank.rows[row].id;self.live_row(row,id).ok().flatten().map(|r|r.car)}
     fn position(&self,key:CarKey)->Result<Option<[f64;2]>,NetworkError>{
-        let Ok(at)=self.bank.lookup.binary_search_by_key(&key.0,|r|r.0)else{return Ok(None)};
-        let id=self.bank.rows[self.bank.lookup[at].1].id;
-        Ok(self.row(id)?.map(|r|r.capsule.position))
+        let Some(row)=self.lookup(key.0)else{return Ok(None)};
+        let id=self.bank.rows[row].id;
+        Ok(self.live_row(row,id)?.map(|r|r.capsule.position))
     }
     pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let at=self.bank.snapshot.circles.partition_point(|c|c.cell<key);
@@ -159,4 +184,69 @@ impl super::NativeTraffic{
         Ok(found)
     }
     pub(crate) fn parked_query_credit_bytes(&self)->usize{self.query.borrow()._memory.bytes()}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::network::DriveGraph;
+
+    #[test]
+    fn frozen_cells_match_scalar_source_order_across_homes_and_retirement() {
+        let map=Arc::new(MapIndex::decode(br#"{"format":2,"area":"parking-cells","built":"primitive","size":[250,250],"origin":[0,0],"tile":250,"cols":1,"rows":1,"tiles":[[0,0,0]],"terrain":{"n":2,"step":250}}"#).unwrap());
+        let graph=DriveGraph::default();
+        let ids=CityIds::new_with_parked_pool(graph.budget(),1,1,80).unwrap();
+        let pool=ids.parked_pool().unwrap();
+        let cache=Cache::<()>::new(sop_world::streaming::Budget{
+            tiles:1,jobs:1,cpu_bytes:4*1024*1024,gpu_bytes:1
+        }).unwrap();
+        let mut leases=Vec::new();
+        let mut frames=Vec::new();
+        let mut s=Support::default();
+        s.height=Some(0.);
+        for i in 0..65 {
+            let lease=pool.allocate().unwrap();
+            let x=match i%5 {0=>9.99,1=>-10.01,2=>0.,_=>i as f64*12.};
+            let c=Car::new(x,if i%3==0 {10.}else{-0.01},i as f64*0.7);
+            let mut builder=Builder::reserve(&cache,1,Builder::circle_count(&c).unwrap()).unwrap();
+            builder.push(lease.id(),&c,&s).unwrap();
+            let bank=builder.finish(&map,1,&pool).unwrap();
+            let frozen=bank.frame();
+            if i%7==0 {
+                bank.invalidate(lease.id()).unwrap();
+                assert!(frozen.capsule(lease.id()).unwrap().is_some());
+                assert!(bank.frame().capsule(lease.id()).unwrap().is_none());
+            }
+            frames.push(if i%2==0{frozen}else{bank.frame()});
+            leases.push(lease);
+        }
+        let mut live=Snapshot::new(super::super::Limits::default());
+        let primary=ids.allocate().unwrap();
+        live.car(&Car::new(0.,0.,0.),BodyKey::Foreground,Some(0.),true,false).unwrap();
+        live.car(&Car::new(10.,10.,0.),BodyKey::City(primary.id()),Some(0.),false,true).unwrap();
+        live.finish();
+        let tag=|c:&Circle|(c.resting,c.cell,c.body,c.order);
+        for n in [0,1,49,64,65] {
+            let banks=&frames[..n];
+            for (p,r) in [([-10.,-0.01],0.),([0.,0.],5.),([9.99,10.],10.),([350.,-4.],24.),([100.,30.],63.)] {
+                let mut actual=Vec::new();
+                live.visit_combined(banks,p,r,&mut |c|{actual.push(tag(c));Ok(())}).unwrap();
+                let mut expected=Vec::new();
+                let lo=super::super::cell(p[0]-r,p[1]-r).unwrap();
+                let hi=super::super::cell(p[0]+r,p[1]+r).unwrap();
+                for resting in [false,true] {
+                    for i in lo[0]..=hi[0] { for j in lo[1]..=hi[1] {
+                        if resting {
+                            for frame in banks {
+                                frame.visit_cell([i,j],&mut |c|{expected.push(tag(c));Ok(())}).unwrap();
+                            }
+                        }
+                        expected.extend(live.circles.iter().filter(|c|c.resting==resting&&c.cell==[i,j]).map(tag));
+                    }}
+                }
+                assert_eq!(actual,expected);
+            }
+        }
+        assert!(live.visit_combined(&frames,[0.;2],f64::NAN,&mut |_|Ok(())).is_err());
+    }
 }

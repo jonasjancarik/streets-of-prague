@@ -512,6 +512,7 @@ impl Hatch {
 mod tests {
     use super::*;
     use rapier3d_f64::prelude::ColliderBuilder;
+    mod parking_approaches { include!("parking_approaches.rs"); }
     fn fixture() -> (Backend, Hatch, Car) {fixture_car(Car::new(0.,0.,0.))}
     fn fixture_car(c:Car) -> (Backend, Hatch, Car) {
         let mut b = Backend::new();

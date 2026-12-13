@@ -139,6 +139,20 @@ impl Registry {
     #[cfg(feature="rapier-physics")]
     pub fn stale_home(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,keep:&[Option<sop_world::streaming::TileId>;49])->Option<usize>{self.homes.iter().position(|h|{let t=h.recipe.stamp.ticket();!keep.contains(&Some(t.tile))||!cache.resident(t.tile).filter(|r|r.ticket==t).and_then(|r|r.payload.as_ref()).is_some_and(|p|h.recipe.stamp.owns_payload(index,t,p))})}
     #[cfg(feature="rapier-physics")]
+    pub fn select_handbacks(&mut self,mut candidate:impl FnMut(CityActorId)->Result<bool>)->Result<()> {
+        // Reuse the promotion scratch bit. A successful selection grants no
+        // authority to retire. All ownership checks still precede handback.
+        for e in self.homes.iter_mut().flat_map(|h|&mut h.cars) {
+            e.selected=match e.active {Some(id)=>candidate(id)?,None=>false};
+        }
+        Ok(())
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn handback_at(&self,home:usize,row:usize)->Option<CityActorId>{
+        let e=&self.homes[home].cars[row];
+        e.active.filter(|_|e.selected)
+    }
+    #[cfg(feature="rapier-physics")]
     pub fn home_active_at(&self,home:usize,row:usize)->Option<CityActorId>{self.homes[home].cars.get(row).and_then(|e|e.active)}
     #[cfg(feature="rapier-physics")]
     pub fn home_logical(&self,home:usize)->impl Iterator<Item=&ParkedCar>{self.homes[home].cars.iter().filter_map(|e|e.owner.as_ref())}
@@ -332,7 +346,7 @@ impl Registry {
                         if !ready||self.homes[home].cars[row].selected{return Ok(());}
                         let connected=if let Some(other)=&self.homes[home].cars[row].owner{
                             let source=self.homes[h].cars[r].owner.as_ref().unwrap();
-                            crate::native_physics::driver::contact_query_reachable(source.car(),source.support().height,other.car(),other.support().height)
+                            crate::native_physics::driver::parking::reachable(source.car(),source.support(),other.car(),other.support(),world)
                         }else{false};
                         if connected{ready=self.stage(home,row,motion,world,budget)?;}Ok(())
                     })?;

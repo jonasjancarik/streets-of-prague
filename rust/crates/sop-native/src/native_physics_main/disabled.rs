@@ -56,7 +56,7 @@ impl State {
     pub fn hold_benches(&mut self,_wait:bool){}
     pub fn enable_benches(&mut self,_enabled:bool){}
     pub fn bench_capacity(&self)->usize{0}
-    pub fn bench_interested(&self,_centre:[f64;3])->bool{false}
+    pub fn bench_queries(&self)->impl Fn([f64;3])->bool + Copy + '_ { |_| false }
     pub fn bench_source_current(&self,_ticket:Ticket,_tile:&PreparedTile)->bool{false}
     pub fn bench_tickets(&self)->impl Iterator<Item=Ticket> {std::iter::empty()}
     pub fn bench_pose(&self,_epoch:u64,_b:&sop_world::native_benches::Bench)->Result<Option<([[f64;4];4],bool)>>{Ok(None)}

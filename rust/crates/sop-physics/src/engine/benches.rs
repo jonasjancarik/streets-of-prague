@@ -389,6 +389,30 @@ impl Scene {
             })
         })
     }
+    /// Same body filter and strict distance as bench_interested, including
+    /// static, kinematic and sleeping bodies. Never truncate a large scene.
+    pub fn bench_queries(&self) -> impl Fn([f64; 3]) -> bool + Copy + '_ {
+        type Bounds = [(DVec3, f64); 384];
+        const _: () = assert!(3 * size_of::<Bounds>() <= super::driver::CONTACT_MEMBERSHIP_SCRATCH_BYTES);
+        let mut rows: Bounds = [(DVec3::ZERO, 0.); 384];
+        let mut count = 0;
+        for (h, b) in self.backend.world.bodies.iter() {
+            if !b.is_enabled() || self.props.iter().any(|p| p.body.body == h) {
+                continue;
+            }
+            count += 1;
+            let Some(row) = rows.get_mut(count - 1) else { break };
+            *row = (DVec3::from_array(b.translation().to_array()), 5. + b.linvel().length() * 2. * DT);
+        }
+        move |point| {
+            let Some(rows) = rows.get(..count) else {
+                return self.bench_interested(point);
+            };
+            let c = DVec3::from_array(point);
+            rows.iter().any(|(at, radius)| (*at - c).length() < *radius)
+        }
+    }
+
     pub fn bench_interested(&self, centre: [f64; 3]) -> bool {
         let c = DVec3::from_array(centre);
         self.backend

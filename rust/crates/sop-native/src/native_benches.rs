@@ -269,6 +269,7 @@ impl State {
                 world: &tile.world,
             });
         }
+        let interested = physics.bench_queries();
         let mut wanted = Vec::<Arc<Bench>>::with_capacity(ACTORS);
         for k in &mut self.kept {
             let pose = physics
@@ -293,7 +294,7 @@ impl State {
                     row.spot[2] + 0.45,
                     -row.spot[1],
                 ]);
-                if !physics.bench_interested(centre) {
+                if !interested(centre) {
                     continue;
                 }
                 ensure!(

@@ -353,6 +353,7 @@ impl State {
         use crate::native_physics::sign_posts::LiveSource;
         if !physics.post_sources_initialized(epoch)? { return Ok(true); }
         physics.plan_lamp_post_sources(epoch)?;
+        let interested = physics.post_queries();
         let mut wanted = Vec::new();
         wanted.try_reserve_exact(CAP)?;
         let mut additions = Vec::new();
@@ -365,7 +366,7 @@ impl State {
                 || k.post
                     .legs()
                     .iter()
-                    .any(|p| physics.sign_post_interested(*p))
+                    .any(|p| interested(*p))
                 || !physics.can_retire_sign_post(epoch, &k.post, walker)?
             {
                 wanted.push(k.post.clone());
@@ -405,7 +406,7 @@ impl State {
                     .position(|k| k.key().ticket.tile == ticket.tile && k.key().part == part);
                 let (legs, n, vertices) = Post::selected_geometry(p, part)?;
                 source_vertices=source_vertices.max(vertices);
-                if old.is_none() && !legs[..n].iter().any(|v| physics.sign_post_interested(*v)) {
+                if old.is_none() && !legs[..n].iter().any(|v| interested(*v)) {
                     continue;
                 }
                 if old

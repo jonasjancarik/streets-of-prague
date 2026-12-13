@@ -11,10 +11,9 @@ impl State {
     pub fn wire_pole_capacity(&self) -> usize {
         self.scene.as_deref().map_or(0, Scene::wire_pole_capacity)
     }
-    pub fn wire_pole_interested(&self, point: [f64; 3]) -> bool {
-        self.scene
-            .as_ref()
-            .is_some_and(|s| s.wire_pole_interested(point))
+    pub fn post_queries(&self) -> impl Fn([f64; 3]) -> bool + Copy + '_ {
+        let queries = self.scene.as_deref().map(Scene::post_queries);
+        move |point| queries.as_ref().is_some_and(|q| q(point))
     }
     pub fn wire_pole_source_interest(&self, bounds: [f64; 4]) -> bool {
         self.scene
