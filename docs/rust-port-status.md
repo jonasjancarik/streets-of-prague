@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R398 · Moving tram exits
+
+R398 boarded scheduled T3 301 at Újezd B, paid 46 Kč, displaced the driver into the live crowd and drove 294 ticks under throttle. E at 5.570723 m/s applied the middle-section velocity times 0.6, a 2.2 s fall and 6.684867 damage. The same tram coasted 0.278336 m over the next three ticks.
+
+[Full-service R2 run](evidence/rust-tram-passenger-smoke/1797137866813-18300/result.json) passed at 6,633 Scene ticks in 284.203 s including setup and drain. PID 33048 exited 0. The [third-person frame](evidence/rust-tram-passenger-smoke/1797137866813-18300/fall.png) shows the first 50 ms beside the tram and an overturned vehicle on the pavement. Its cause is unresolved. No live fatal recovery, full fall sequence, T15 shift, performance or audio acceptance. R385 remains the preview.
+
+0f5aff25b strict 14.440 s, opt3 156.691 s, frozen 1088646b. Shared Wasm compile 13.705 s. Five focused checks passed in r398exit.log including the 4 m/s boundary and mission callback before death animation draws. Leaving clears both stop labels. The maintained observer now checks (442 × 1026 + 4096) × 112 bytes. Its self-test and actual detached three-body frame passed. One missing contact was correctly rejected in a separate in-memory copy.
+
 ## 13 December 2026 — R397 · Waiting at stops and transit controls
 
 R397 restores held Space and standard pad A at stops. Native tram W/Up selects an earlier stop and S/Down a later one, matching Source and buses. Passenger and driver help and controller prompts now follow the seat. Újezd B passed hold, release, disconnect and help pause at 179 Scene ticks. Physical controllers and boarded interactions remain open.

@@ -9,7 +9,9 @@ export function rigidTrams(s,id){
  if(!s.physics?.r2_requested)return;
  const r=s.trams.runtime,p=r.physics,scene=s.physics.r2;
  assert(s.physics.r2_ready&&scene?.active&&Number.isFinite(p?.clock),'actual sealed R2 tram frame must be ready');
- assert.equal(s.motion?.tram_event_graph_bytes,29732*112,'complete pre-RNG local/full-bank tram event credit');
+ // Motion::prepare_tram_events reserves MAX_TRAMS times HOST_CAR_BODIES
+ // plus the ordinary motion events, even for the single-line observer.
+ assert.equal(s.motion?.tram_event_graph_bytes,(442*(1024+2)+4096)*112,'complete pre-RNG local/full-bank tram event credit');
  assert.equal(s.physics.aggregate_owner_record_reservation_bytes<=s.physics.owner_record_reservation_bytes,true);
  const rows=(scene.proxies??[]).filter(row=>row.key.Tram),bodies=scene.tram_readbacks??[],frozen=p.frozen.flatMap(t=>t.parts);
  assert.equal(rows.length,frozen.length);assert.equal(bodies.length,frozen.length);assert.equal(frozen.length%3,0);
