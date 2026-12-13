@@ -59,10 +59,13 @@ impl NativeCrowd {
         let coverage = self
             .source_coverage()?
             .ok_or(NetworkError::Invalid("Source Tours coverage absent"))?;
-        if !coverage.matches_index(map) {
-            return Err(NetworkError::Invalid("Source Tours current map"));
-        }
         if self.tours.is_none() {
+            // Validate the full tile set once. Crowd binds coverage only once,
+            // and the retained Weak map below rejects any new allocation.
+            // Neither Arc can be mutably borrowed while its Weak is live.
+            if !coverage.matches_index(map) {
+                return Err(NetworkError::Invalid("Source Tours current map"));
+            }
             let projection = map
                 .projection()
                 .map_err(|_| NetworkError::Invalid("Source Tours projection"))?;

@@ -25,6 +25,7 @@ impl Builder{
     #[cfg(feature="rapier-physics")]
     pub fn push_stopped_at(&mut self,source_row:usize,id:CityActorId,car:&Car,support:&Support)->Result<(),NetworkError>{self.push_policy(source_row,id,car,support,true)}
     fn push_policy(&mut self,source_row:usize,id:CityActorId,car:&Car,support:&Support,stopped:bool)->Result<(),NetworkError>{
+        if self.rows.last().is_some_and(|p|p.source_row>=source_row){return Err(NetworkError::Invalid("parked query source order"));}
         if self.rows.len()==self.count{return Err(NetworkError::Limit("parked query actual census"));}
         let capsule=Capsule::from_car(car,support.height)?;
         if capsule.speed!=0.&&!stopped{return Err(NetworkError::Invalid("parked initial stationary DTO"));}
@@ -56,6 +57,23 @@ impl Bank{
         if let Some(error)=failure{return Err(error);}Ok(())
     }
     pub fn count(&self)->usize{self.rows.len()}
+    /// One ordered walk of a home, including holes left by promotion. Check the
+    /// same generation, epoch, namespace and retirement mask as random access.
+    pub fn source_rows(&self,epoch:u32,ids:&CityIds)->Result<impl FnMut(usize,CityActorId)->bool+'_,NetworkError>{
+        if self.epoch!=epoch || !self.ids.same_namespace(ids){
+            return Err(NetworkError::Invalid("Source parked query generation"));
+        }
+        let mut next=0;
+        Ok(move |source,id|{
+            while next<self.rows.len() && self.rows[next].source_row<source{next+=1;}
+            let Some(row)=self.rows.get(next) else{return false};
+            if row.source_row!=source || row.id!=id{return false;}
+            let revision=self.revision.load(Ordering::Acquire);
+            let retired=self.retired[next].load(Ordering::Acquire);
+            next+=1;
+            (retired==0||retired>revision) && self.ids.is_live(id)
+        })
+    }
     /// Current logical row, authenticated against the SAME full-ID live mask.
     pub fn logical_row(self:&Arc<Self>,id:CityActorId)->Result<Option<usize>,NetworkError>{Ok(self.frame().row(id)?.map(|r|r.source_row))}
     pub fn owns(&self,index:&Arc<MapIndex>,epoch:u32,ids:&CityIds)->bool{self.epoch==epoch&&self.map.ptr_eq(&Arc::downgrade(index))&&self.ids.same_namespace(ids)}

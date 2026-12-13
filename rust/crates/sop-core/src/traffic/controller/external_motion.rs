@@ -29,7 +29,7 @@ pub struct MotionIntent {
     pub target: [f64; 2],
     pub heading: f64,
     /// Signed longitudinal request. Forward is the ordinary Source speed;
-    /// negative is only its rear-clearance-checked, same-leg four-wheel retreat
+    /// negative is only a rear-clearance-checked four-wheel retreat or taxi shunt
     /// (at most 1.2 m/s). This is intent for pedals, never a velocity assignment.
     pub speed: f64,
     pub braking: bool,
@@ -82,12 +82,96 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     if let Some(next) = a.route.legs().get(1) {
         let end = head.path().at(head.end());
         let reach = 2. + c.speed() / 60.;
-        if (x - end.x).hypot(y - end.y) <= reach {
+        // A physical turn can cross the connector end outside its 2 m
+        // circle. Only the immediately adjoining, forward-facing return
+        // lane within Source's lateral envelope can take over.
+        let near = (x - end.x).hypot(y - end.y) <= reach;
+        let returning = a.controller.taxi.is_some()
+            && head.turn().is_some_and(|t| t >= 3.05)
+            && turn_of(c.h, next.path().at(next.start()).ang).abs() < 0.8;
+        if near || returning {
             let q = crate::network::project(next.path(), x, y, next.start(), next.end());
-            if q.d < p.d && q.s > next.start() {
+            if q.d < p.d && q.s > next.start() && (near || q.d <= 3.2) {
                 station = head.end() + q.s.clamp(next.start(), next.end()) - next.start();
             }
         }
     }
     Ok(station - a.route.station())
+}
+
+// A route may join twin lanes with a straight transverse connector narrower
+// than the physical turning circle. Follow that exact connector with a
+// three-point turn. Only steering and pedals change, never pose or route.
+pub(super) fn taxi_turn(a: &Agent, obstacles: &[Obstacle], dt: f64) -> Option<MotionIntent> {
+    a.controller.taxi.as_ref()?;
+    let car = &a.vehicle.car;
+    let profile = car.four_wheel()?;
+    let head = &a.route.legs()[0];
+    let (link, exit, approach) = if head.edge().is_some() {
+        (
+            a.route.legs().get(1)?,
+            a.route.legs().get(2)?,
+            head.end() - a.route.station(),
+        )
+    } else {
+        (head, a.route.legs().get(1)?, 0.)
+    };
+    if approach > 1. || link.turn()? < 3.05 {
+        return None;
+    }
+    let outgoing = exit.path().at(exit.start());
+    let start = link.path().at(link.start());
+    let width = (outgoing.x - start.x).hypot(outgoing.y - start.y);
+    let radius = profile.physical_spec.radius;
+    if width < 0.5 || width >= 2. * radius {
+        return None;
+    }
+    let side = ((outgoing.x - start.x) * outgoing.ang.sin()
+        - (outgoing.y - start.y) * outgoing.ang.cos())
+    .signum();
+    let remaining = side * turn_of(car.h, outgoing.ang);
+    if (-2.9..0.35).contains(&remaining) {
+        return None;
+    }
+    let (fx, fy) = (car.h.cos(), car.h.sin());
+    let forward = car.vx * fx + car.vy * fy;
+    // Two forward arcs and one opposite-lock reverse arc. Start braking
+    // before each change of gear to account for steering and inertia.
+    let sweep = ((2. * radius - width) / (4. * radius)).acos();
+    let backing = remaining > sweep && remaining < std::f64::consts::PI - sweep + 0.12;
+    let speed = if backing {
+        let tail = a.vehicle.collision_offsets().next()?;
+        let key = CarKey(a.vehicle.id().encoded());
+        let blocked = obstacles.iter().any(|o| {
+            if o.car_key == Some(key) || apart(o.z, a.vehicle.support.height) {
+                return false;
+            }
+            let dx = o.x - car.x;
+            let dy = o.y - car.y;
+            let along = dx * fx + dy * fy;
+            let lateral = dx * fy - dy * fx;
+            let margin = a.vehicle.collision_radius() + o.r + 0.55;
+            along < tail
+                && lateral.abs() < margin
+                && tail - along < 1.2 * dt + (margin * margin - lateral * lateral).sqrt()
+        });
+        if blocked { 0. } else { -1.2 }
+    } else {
+        a.speed.min(2.4)
+    };
+    let lock = if (backing && forward < 0.15) || (!backing && forward < -0.15) {
+        -side
+    } else {
+        side
+    };
+    let along = if backing { -1. } else { 1. };
+    Some(MotionIntent {
+        target: [
+            car.x + fx * along - fy * lock,
+            car.y + fy * along + fx * lock,
+        ],
+        heading: outgoing.ang,
+        speed,
+        braking: speed == 0. || forward > speed + 0.4,
+    })
 }

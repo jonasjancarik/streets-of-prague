@@ -127,7 +127,7 @@ pub(crate) fn armed_blast_relevant(origin:&Car,floor:&Support,inert:bool,car:&Ca
     (car.x-origin.x).hypot(car.y-origin.y)<=reach
 }
 #[derive(Clone,Copy)]
-struct Entry {
+pub(crate) struct Entry {
     body: native_fires::Body,
     level: i32,
     kind: &'static str,
@@ -504,7 +504,18 @@ impl Sources {
                 reserved(key),
             )?;
         }
-        if let Some(parked)=parked{parked.visit_source_members(traffic.police_ids(),u64::from(epoch),&mut|p|{let entry=Self::entry(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;self.push_unique_parked(entry)})?;}
+        if let Some(parked)=parked{parked.visit_source_members(traffic.police_ids(),u64::from(epoch),&mut|p,cache|{
+            // Logical parked cars have one private owner. Reuse its validated
+            // immutable fields, sampling mission reservation at this phase.
+            let mut entry=if let Some(saved)=cache.get(){
+                *saved
+            }else{
+                let fresh=Self::entry(Key::City(p.id()),p.car(),p.support(),false,false)?;
+                *cache.get_or_init(||fresh)
+            };
+            entry.reserved=reserved(CarKey::City(p.id()));
+            self.push_unique_parked(entry)
+        })?;}
         for i in 0..self.retired_parked.len(){let p=&self.retired_parked[i].owner;let ids=traffic.police_ids().parked_pool().ok_or(NetworkError::Invalid("retained parked issuer absent"))?;if !p.has_city_owner(&ids)||!ids.is_live(p.id())||p.car().source_loose().is_member(){return Err(NetworkError::Invalid("retained parked true inert lease"));}let mut entry=Self::entry(Key::City(p.id()),p.car(),p.support(),false,reserved(CarKey::City(p.id())))?;entry.source_live=false;self.push_unique_parked(entry)?;}
         for i in 0..self.retired.len() {
             let v = &self.retired[i];

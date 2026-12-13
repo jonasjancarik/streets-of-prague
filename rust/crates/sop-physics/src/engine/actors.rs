@@ -382,6 +382,9 @@ pub struct Contact {
     pub other_velocity:[f64;3],
 }
 pub(super) struct Proxies {
+    // Slots retain their exact order and holes. The unoccupied suffix is
+    // often thousands of rows when a local scene has only a few contacts.
+    used_end: usize,
     slots: Box<[Option<Slot>; PROXY_CAPACITY]>,
     // Keep the fixed pair bank off the event thread's stack, including its
     // constructor temporary. Box::new([None; N]) would still build it inline.
@@ -392,6 +395,7 @@ pub(super) struct Proxies {
 impl Default for Proxies {
     fn default() -> Self {
         Self {
+            used_end: 0,
             slots: vec![None; PROXY_CAPACITY].into_boxed_slice().try_into().unwrap_or_else(|_|panic!("fixed Source proxy bank length")),
             contacts: vec![None; CONTACT_CAPACITY]
                 .into_boxed_slice()
@@ -406,12 +410,15 @@ impl Proxies {
     pub(super) const fn heap_capacity_bytes() -> usize {
         CONTACT_CAPACITY * std::mem::size_of::<Option<Contact>>()+PROXY_CAPACITY*std::mem::size_of::<Option<Slot>>()
     }
+    fn trim_slots(&mut self){
+        while self.used_end!=0 && self.slots[self.used_end-1].is_none(){self.used_end-=1;}
+    }
     pub(super) fn retire_car(&mut self,b:&mut Backend,id:Option<CityActorId>)->usize{
         let key=Key::Car(id);let mut removed=0;
-        for s in self.slots.iter_mut(){if s.is_some_and(|s|s.source.key==key){b.remove(s.take().unwrap().body);removed+=1;}}
+        for s in self.slots[..self.used_end].iter_mut(){if s.is_some_and(|s|s.source.key==key){b.remove(s.take().unwrap().body);removed+=1;}}
         let mut n=0;
         for i in 0..self.len{if let Some(c)=self.contacts[i]&&c.source!=id&&c.key!=key{self.contacts[n]=Some(c);n+=1;}}
-        self.contacts[n..self.len].fill(None);self.len=n;removed
+        self.contacts[n..self.len].fill(None);self.len=n;self.trim_slots();removed
     }
     /// Cold synchronization only. A changed identity/primitive requires a new
     /// shape; the caller must complete this before admission of the fixed tick.
@@ -422,7 +429,7 @@ impl Proxies {
         for s in input.iter() {
             s.validate()?;
         }
-        for slot in self.slots.iter_mut() {
+        for slot in self.slots[..self.used_end].iter_mut() {
             if slot.is_some_and(|s| {
                 !input
                     .iter()
@@ -431,9 +438,10 @@ impl Proxies {
                 b.remove(slot.take().unwrap().body);
             }
         }
+        self.trim_slots();
         for s in input.iter() {
             if let Some(slot) = self
-                .slots
+                .slots[..self.used_end]
                 .iter_mut()
                 .flatten()
                 .find(|v| v.source.key == s.key)
@@ -442,10 +450,11 @@ impl Proxies {
                 continue;
             }
             let i = self
-                .slots
+                .slots[..self.used_end]
                 .iter()
                 .position(Option::is_none)
-                .ok_or(Error::Limit)?;
+                .unwrap_or(self.used_end);
+            if i==PROXY_CAPACITY{return Err(Error::Limit);}
             let collider = match s.primitive {
                 Primitive::Box { half, offset } => {
                     ColliderBuilder::cuboid(half[0], half[1], half[2])
@@ -480,6 +489,7 @@ impl Proxies {
             } else {
                 b.world.insert(RigidBodyBuilder::kinematic_velocity_based().pose(s.pose()),collider)
             };
+            self.used_end=self.used_end.max(i+1);
             self.slots[i] = Some(Slot {
                 source: *s,
                 body: Body { body, collider },
@@ -489,12 +499,12 @@ impl Proxies {
     }
     /// No identity/shape mutation or resource allocation in the simulation step.
     pub fn before(&mut self, b: &mut Backend, input: &Inputs) -> Result<(), Error> {
-        if self.pending || input.len() != self.slots.iter().flatten().count() {
+        if self.pending || input.len() != self.slots[..self.used_end].iter().flatten().count() {
             return Err(Error::ForeignSource);
         }
         for s in input.iter() {
             let slot = self
-                .slots
+                .slots[..self.used_end]
                 .iter()
                 .flatten()
                 .find(|p| p.source.key == s.key && p.source.primitive == s.primitive)
@@ -506,7 +516,7 @@ impl Proxies {
                 return Err(Error::ForeignSource);
             }
         }
-        for slot in self.slots.iter().flatten() {
+        for slot in self.slots[..self.used_end].iter().flatten() {
             let s = slot.source;
             let body = &mut b.world.bodies[slot.body.body];
             body.set_position(s.pose(), false);
@@ -553,7 +563,7 @@ impl Proxies {
         &mut self,b:&Backend,source:Option<CityActorId>,collider:ColliderHandle,
         before_velocity:Vector,before_omega:Vector,
     )->Result<(),Error>{
-        for slot in self.slots.iter().flatten() {
+        for slot in self.slots[..self.used_end].iter().flatten() {
             let Some(pair) = b
                 .world
                 .narrow_phase
@@ -653,24 +663,24 @@ impl Proxies {
             self.len+=1;
         }Ok(())
     }
-    pub(super) fn budget_slots(&self)->impl Iterator<Item=(&Snapshot,Body)>{self.slots.iter().flatten().map(|s|(&s.source,s.body))}
+    pub(super) fn budget_slots(&self)->impl Iterator<Item=(&Snapshot,Body)>{self.slots[..self.used_end].iter().flatten().map(|s|(&s.source,s.body))}
     pub(super) fn player_air_body(&self,key:sop_core::helicopter::Key)->Option<Body>{
-        self.slots.iter().flatten().find(|s|s.source.key==Key::PlayerAir(key)).map(|s|s.body)
+        self.slots[..self.used_end].iter().flatten().find(|s|s.source.key==Key::PlayerAir(key)).map(|s|s.body)
     }
     pub(super) fn car_body(&self,id:Option<CityActorId>)->Option<(&Snapshot,Body)>{
-        self.slots.iter().flatten().find(|s|s.source.key==Key::Car(id)).map(|s|(&s.source,s.body))
+        self.slots[..self.used_end].iter().flatten().find(|s|s.source.key==Key::Car(id)).map(|s|(&s.source,s.body))
     }
     pub(super) fn retire_player_air(&mut self,b:&mut Backend,key:sop_core::helicopter::Key)->Result<bool,Error>{
         if self.pending{return Ok(false);}
-        for slot in self.slots.iter_mut(){
+        for slot in self.slots[..self.used_end].iter_mut(){
             if slot.is_some_and(|s|s.source.key==Key::PlayerAir(key)){
-                b.remove(slot.take().unwrap().body);return Ok(true);
+                b.remove(slot.take().unwrap().body);self.trim_slots();return Ok(true);
             }
         }
         Ok(true)
     }
     pub fn snapshots(&self) -> impl Iterator<Item = &Snapshot> {
-        self.slots.iter().flatten().map(|s| &s.source)
+        self.slots[..self.used_end].iter().flatten().map(|s| &s.source)
     }
     /// Source trams use the frozen begin-frame body/old velocity at their car
     /// contact phase. Rapier may integrate this collision-only proxy internally;
@@ -679,7 +689,7 @@ impl Proxies {
     /// People likewise expose their sealed pose and incoming velocity to
     /// contact consumers, including the strongest-hit injury selector.
     pub(super) fn restore_frozen_sources(&self,b:&mut Backend)->Result<(),Error>{
-        for s in self.slots.iter().flatten().filter(|s|matches!(s.source.key,Key::Tram(_)|Key::Person(_)|Key::ExternalPerson(_)|Key::Walker)){
+        for s in self.slots[..self.used_end].iter().flatten().filter(|s|matches!(s.source.key,Key::Tram(_)|Key::Person(_)|Key::ExternalPerson(_)|Key::Walker)){
             let body=&mut b.world.bodies[s.body.body];
             if body.is_dynamic() {
                 if !body.translation().is_finite() || !body.rotation().is_finite() ||
@@ -700,10 +710,10 @@ impl Proxies {
         self.contacts[..self.len].iter().flatten()
     }
     pub(super) fn rail_readbacks<'a>(&'a self,b:&'a Backend)->impl Iterator<Item=(RailKey,[[f64;4];4])>+'a{
-        self.slots.iter().flatten().filter_map(|s|{let Key::Funicular(key)=s.source.key else{return None;};let p=b.world.bodies[s.body.body].position();Some((key,glam::DMat4::from_rotation_translation(glam::DQuat::from_array(p.rotation.to_array()),glam::DVec3::from_array(p.translation.to_array())).to_cols_array_2d()))})
+        self.slots[..self.used_end].iter().flatten().filter_map(|s|{let Key::Funicular(key)=s.source.key else{return None;};let p=b.world.bodies[s.body.body].position();Some((key,glam::DMat4::from_rotation_translation(glam::DQuat::from_array(p.rotation.to_array()),glam::DVec3::from_array(p.translation.to_array())).to_cols_array_2d()))})
     }
     pub(super) fn tram_readbacks<'a>(&'a self,b:&'a Backend)->impl Iterator<Item=(TramKey,[[f64;4];4])>+'a{
-        self.slots.iter().flatten().filter_map(|s|{let Key::Tram(key)=s.source.key else{return None;};let p=b.world.bodies[s.body.body].position();Some((key,glam::DMat4::from_rotation_translation(glam::DQuat::from_array(p.rotation.to_array()),glam::DVec3::from_array(p.translation.to_array())).to_cols_array_2d()))})
+        self.slots[..self.used_end].iter().flatten().filter_map(|s|{let Key::Tram(key)=s.source.key else{return None;};let p=b.world.bodies[s.body.body].position();Some((key,glam::DMat4::from_rotation_translation(glam::DQuat::from_array(p.rotation.to_array()),glam::DVec3::from_array(p.translation.to_array())).to_cols_array_2d()))})
     }
     pub fn acknowledge(&mut self) {
         self.pending = false;
@@ -769,6 +779,31 @@ mod tests {
                 std::mem::size_of::<Inputs>(), Inputs::heap_capacity_bytes(), CAPACITY, PROXY_CAPACITY,
                 super::super::Scene::r2_record_capacity_bytes(super::super::Limits::default()));
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn proxy_extent_retains_handles_reuses_holes_and_drains(){
+        let mut b=Backend::new();
+        let mut proxies=Proxies::default();
+        let mut input=Inputs::default();
+        let walker=Snapshot{key:Key::Walker,primitive:Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},
+            matrix:glam::DMat4::IDENTITY.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.};
+        let budget=sop_core::network::GraphBudget::new(sop_core::network::GraphLimits::default());
+        let ids=sop_core::city_identity::CityIds::new(&budget,1).unwrap();
+        let lease=ids.allocate().unwrap();
+        let car=Snapshot{key:Key::Car(Some(lease.id())),primitive:Primitive::Box{half:[1.;3],offset:[0.;3]},mass:1000.,..walker};
+        input.push(car).unwrap();input.push(walker).unwrap();
+        proxies.prepare(&mut b,&input).unwrap();
+        let survivor=proxies.slots[1].unwrap().body.collider;
+        assert_eq!(proxies.retire_car(&mut b,Some(lease.id())),1);
+        assert_eq!(proxies.snapshots().count(),1);
+        assert_eq!(proxies.used_end,2);
+        proxies.prepare(&mut b,&input).unwrap();
+        assert_eq!(proxies.slots[1].unwrap().body.collider,survivor);
+        assert_eq!(proxies.budget_slots().map(|(s,_)|s.key).collect::<Vec<_>>(),[car.key,walker.key]);
+        proxies.prepare(&mut b,&Inputs::default()).unwrap();
+        assert_eq!(proxies.used_end,0);
+        assert!(proxies.slots.iter().all(Option::is_none));
     }
 
     #[test]

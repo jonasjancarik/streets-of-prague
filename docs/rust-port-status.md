@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R450 · Save during loading and frame costs
+
+R450 a51ab1868, opt3 c86b0187, R449 remains delivered. One F5 during the retained resume frame produced a manual save on the first safe tick. Both ordinary runs validated manual and exit saves and exited 0. RTX 5060 Ti frame means were 85.84 ms Vulkan FIFO (575 frames, 26.32 ms acquire) and 69.09 ms DX12 FIFO (622 frames, 3.65 ms acquire). The windows include different Auto quality histories. Vulkan simulation used 31.14 ms per frame and R2 preparation alone took 6.59 ms per attempt. No default change. Local measurements in `.codex-attachments/r450-{,dx12-}measurements.json`.
+
+The [Anděl run](evidence/rust-rapier-r2-smoke/1797185269992-33788/result.json) boarded the same Zipp. Its 3.5 m return connector left the physical cab crawling beyond the lane. No arrival or new closure.
+
 ## 13 December 2026 — R449 · Dense collision tiles and pole scheduling
 
 R449 0c71c6b39, opt3 6b2a8e24 promoted. The [wet driving journey](evidence/rust-rapier-r2-smoke/1797183990799-4396/result.json) covered 10.606 m, GPU recovery, braking, leaving, walking, menu and fresh-process restore with both exits 0. Unmuted Auto FIFO, keyboard taxi, F5 and exit passed in `.codex-attachments/r449-playable-batch/normal-oldlink-2`. F5 during aircraft preparation needed a retry. Pole priority cleared the step 714 hold by the next sample. 584 frames averaged 83.53 ms, p95 127.60 ms. Performance remains open.

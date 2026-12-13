@@ -1416,6 +1416,10 @@ fn step(
     a.vehicle.support.grounded = a.kerb.is_some() || next
         .is_some_and(|e| named.map_or(!e.raw().bridge && !e.raw().tunnel, |n| n == 0))
         && (on.is_some() || a.vehicle.support.grounded);
+    if migrated && retreat==0. && !held
+        && let Some(intent)=external_motion::taxi_turn(a,&work.obstacles.values,dt){
+        a.controller.motion_intent=Some(intent);
+    }
     // Clear only after the Source brain, route policy and next intent finish.
     // A held/error attempt cannot silently consume this birth obligation.
     if birth_step { a.police_birth_step=false;if let Some(collection)=a.refuse.as_mut(){collection.birth_step=false;} }
