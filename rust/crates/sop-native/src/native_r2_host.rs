@@ -514,6 +514,7 @@ impl App {
             && self.gpu.as_ref().is_none_or(|g|!g.renderer.standing_tree_owns(source)){
             hold!("actual_trunk_model_picture_owner");
         }
+        let mut air_credit = None;
         if self.options.player_helicopters {
             if !self.player_air.hull_ready{hold!("actual_player_air_body_source");}
             if self.fire.fires.is_none()||self.fire.sources.is_none()||self.fire.particles.is_none(){hold!("actual_player_air_shared_effect_owners");}
@@ -528,12 +529,14 @@ impl App {
             let controls=Some(sop_core::helicopter::Controls{movement:ctl.throttle,turn,up:ctl.handbrake,down:ctl.run});
             let geometry=self.physics.player_air_geometry_revision().context("aircraft actual static revision")?;
             let physics=&self.physics;
-            if !owner.prepare(crate::native_player_air::Credit{epoch:self.scene_epoch,sequence:physics.r2_next_sequence()?,geometry,dt:prefix.dt,controls},&world,
+            let credit = crate::native_player_air::Credit{epoch:self.scene_epoch,sequence:physics.r2_next_sequence()?,geometry,dt:prefix.dt,controls};
+            if !owner.prepare(credit,&world,
                 |key,s|physics.player_air_relevant(key,s.point).map_err(|_|sop_core::helicopter::Error::Invalid),
                 |key,from,to|physics.cast_player_air(key,from,to))? {
                 if let Some(bounds)=owner.demand(){self.physics.plan_player_air_source(u64::from(self.scene_epoch),bounds)?;}
                 hold!("actual_player_air_source_or_static_cast");
             }
+            air_credit = Some(credit);
             for (key,before,after) in owner.requests(){
                 input.push(crate::native_physics::Scene::player_air_query(key,before,after).map_err(|e|anyhow::anyhow!("actual aircraft query: {e:?}"))?).map_err(|e|anyhow::anyhow!("actual aircraft query capacity: {e:?}"))?;
             }
@@ -558,7 +561,22 @@ impl App {
             self.r2_input=Some(input);
             return Ok(false);
         }
-        if self.options.player_helicopters&&self.physics.player_air_geometry_revision().is_none_or(|revision|self.player_air.owner.as_ref().is_some_and(|o|!o.geometry_current(revision))||!self.player_air.flight_geometry_current(revision)){hold!("actual_player_air_static_owner_refined");}
+        if let Some(credit) = air_credit {
+            let Some(revision) = self.physics.player_air_geometry_revision() else {
+                hold!("actual_player_air_static_owner_refined");
+            };
+            if !self.player_air.flight_geometry_current(revision) {
+                hold!("actual_player_air_static_owner_refined");
+            }
+            let owner = self.player_air.owner.as_deref_mut().context("aircraft retained owner")?;
+            if !owner.geometry_current(revision)
+                && (self.physics.r2_next_sequence()? != credit.sequence
+                    || !owner.reprepare_empty(credit, revision, &world)?
+                    || !owner.geometry_current(revision))
+            {
+                hold!("actual_player_air_static_owner_refined");
+            }
+        }
         if self.city_traffic.as_ref().is_some_and(|t|t.mounted_riders()>0)||self.city_motion.as_ref().is_some_and(|m|m.0.mounted_riders()>0) {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
             let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};

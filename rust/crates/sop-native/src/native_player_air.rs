@@ -442,6 +442,25 @@ impl State {
             .as_ref()
             .is_some_and(|f| f.geometry == revision && f.next == self.entries.len())
     }
+    // R2 can publish static colliders after aircraft preparation. An empty
+    // frame has no relevance result, cast or input to retract. Run the normal
+    // retained-credit path immediately, without advancing or replacing it.
+    #[cfg(feature = "rapier-physics")]
+    pub(crate) fn reprepare_empty(
+        &mut self, credit: Credit, revision: u64, world: &impl Ground,
+    ) -> Result<bool> {
+        if !self.entries.is_empty() || self.occupied.is_some() || self.demand().is_some()
+            || !self.geometry_current(credit.geometry)
+            || self.frame.as_ref().is_none_or(|f| !f.requested.is_empty())
+        {
+            return Ok(false);
+        }
+        self.prepare(
+            Credit { geometry: revision, ..credit }, world,
+            |_, _| Err(air::Error::Invalid),
+            |_, _, _| Err(air::Error::Invalid),
+        )
+    }
     #[cfg(feature = "rapier-physics")]
     pub(crate) fn commit(
         &mut self,
@@ -538,4 +557,48 @@ fn same_controls(a: Option<air::Controls>, b: Option<air::Controls>) -> bool {
         }
         _ => false,
     }
+}
+
+#[cfg(all(test, feature = "rapier-physics"))]
+#[test]
+fn empty_air_revision_retains_credit_and_rejects_live_owners() {
+    struct Flat;
+    impl Ground for Flat {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn water_at(&self, _: f64, _: f64) -> Option<bool> { Some(false) }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../public/data/praha_now/index.json");
+    let map = Arc::new(MapIndex::decode(&std::fs::read(path).unwrap()).unwrap());
+    let mut state = State::new(1, &map, &GraphBudget::new(Default::default())).unwrap();
+    let credit = Credit { epoch: 1, sequence: 7, geometry: 3, dt: 1. / 60., controls: None };
+    assert!(!state.reprepare_empty(credit, 4, &Flat).unwrap());
+    assert!(state.prepare(credit, &Flat, |_, _| unreachable!(), |_, _, _| unreachable!()).unwrap());
+    for bad in [
+        Credit { sequence: 8, ..credit }, Credit { epoch: 2, ..credit },
+        Credit { dt: 1. / 30., ..credit },
+        Credit { controls: Some(air::Controls { movement: 0., turn: 0., up: true, down: false }), ..credit },
+    ] {
+        assert!(state.reprepare_empty(bad, 4, &Flat).is_err());
+        assert!(state.geometry_current(3));
+    }
+    state.park_needed = Some([[0.; 2]; 2]);
+    assert!(!state.reprepare_empty(credit, 4, &Flat).unwrap());
+    state.park_needed = None;
+    assert!(state.reprepare_empty(credit, 4, &Flat).unwrap());
+    assert!(state.geometry_current(4));
+    assert!(!state.reprepare_empty(credit, 5, &Flat).unwrap());
+    assert_eq!(state.requests().count(), 0);
+    state.commit(1, 7, |_, _| unreachable!()).unwrap();
+    assert!(state.finished(7));
+    assert!(state.commit(1, 7, |_, _| unreachable!()).is_err());
+    assert!(state.reserve_entry().unwrap());
+    state.entries.push(Entry { key: Key::new(1, 1).unwrap(),
+        aircraft: Chopper::new(&Flat, [0., 0.], 0., 0.).unwrap(), exploded: false, detailed: false });
+    let next = Credit { sequence: 8, geometry: 4, ..credit };
+    assert!(state.prepare(next, &Flat, |_, _| Ok(false), |_, _, _| unreachable!()).unwrap());
+    assert!(!state.reprepare_empty(next, 5, &Flat).unwrap());
+    assert!(state.geometry_current(4));
+    assert!(!state.geometry_current(5));
 }
