@@ -60,6 +60,7 @@ if (process.argv[2] === '--interactive') {
       held:exact ? frames.filter(f=>f.fixed_step_held).length : null,
       blockedTiles:exact ? frames.filter(f=>f.required_tiles_missing>0).length : null,
       hdr:stats(samples.map(s=>s.hdr_scene_ms)),
+      ...Object.fromEntries(['encoder_ms','lamps_probe_sun_ms','mirrors_ms','between_passes_ms','output_hud_ms'].map(k=>[k,stats(samples.map(s=>s[k]))])),
       ...Object.fromEntries(['interval_ms','simulation_ms','stream_install_ms','extraction_ms','acquire_ms','present_ms'].map(k=>[k,stats(frames.map(f=>f[k]))]))
     }));
   }

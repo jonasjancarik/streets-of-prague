@@ -1,5 +1,23 @@
 # Rust engine port: remaining-stage ledger
 
+## R460 parking workers, secondary views and walking under bridges (13 Dec)
+
+At the R459 Auto High to Medium transition, step 2,023 waited for parking while one funded CPU donor occupied a worker. Live parking may use the remaining slot only with headroom, valid tickets and no competing work or pressure. The parser can borrow the full worker quote up front and refund the unused balance on join. Exclusive constructor handback now restores a smaller SourceGround loan to Generated only if the entire gap fits. Exact parking queries retain validated row indices and contact queries reuse full identity marks within the snapshot. No new vehicle retirement rule.
+
+Each shadow or reflection view tests its own traffic bounds, preserving offscreen casters and instance order. Sun depth and receiver matrix now follow the paired 24 ms / 5 m Source refresh rule (src/main.ts). Optional encoder timestamps measure lighting, mirrors and the full encoded GPU interval separately from acquisition, CPU simulation and queue writes.
+
+Plan 042 correction for an inherited Source start defect. The R387 TypeScript production-tile replay showed zero movement after 75 westward input ticks and 30 coasting. main.ts selected an untracked clear cell under the Jiráskův bridge. Walker.sync selected ground where people.ts blocked the 0.3 m footprint. Before creating a fresh walker only, search in the same nearestWalkable ring order on the initial level and require clear tracked footing. Missing support holds construction. No change to a live pose, save, owned vehicle, RNG or tile. Real tile tests confirm one metre of start adjustment on level 0 and unchanged Most Legií level 1 placement.
+
+Native and shared strict checks, host contacts/worker tests, renderer, placement and actual starts passed. The earlier three geometry stress failures remain open. No new release or performance acceptance.
+
+## R459 playable preview promoted (13 Dec)
+
+Delivered opt3 3e524ecf from 9089ce752. Prior R458 and receipts retained. In the matched fixed High rainy Lidická test at 960×640 on DX12 FIFO, completed ticks/s rose 39.95 → 45.86, simulation ms/tick fell 14.21 → 9.37 and profiled CPU work ms/tick fell 19.42 → 13.73. FPS rose 19.93 → 24.30 and frame p95 fell 70.18 → 62.99 ms. Acquisition rose 4.45 → 9.78 ms. Physical four-wheelers ended at 67 vs 211, parking-origin 33 vs 179. Two common parked IDs kept both handles vs 6/7 changed previously. No reported physics or Motion fault.
+
+Ordinary Auto F5 and exit autosave validated separately after 3,031 observed ticks. Across consecutive status samples 43/1,074 common parking identities changed handle vs 2,417/8,874 previously. Auto 30 s at +10 s reached 48.61 ticks/s, 8.33 simulation ms/tick, 25.43 FPS and 61.46 ms p95. Worker waits still held step 2,023 after the High → Medium transition. See .codex-attachments/r459-playable-batch/{fixed-dx-fifo,normal-oldlink-2}.
+
+Real wet 24 km/h driving, braking, ownership save, exit, walking, menu reload and fresh process passed in 1797198298558-34368. Third person and recovered GPU matched 171 umbrellas, 14 held casters and 383 live spray particles. Eye and top showed 15 and zero held casters respectively. Extra instant-dry assertion failed in 1797197903024-23424. Source and Rust both select gradually. Dry traversal, guide poses, three earlier geometry stress failures, full taxi arrival and performance acceptance remain open.
+
 ## R459 vehicle admission and simulation cost (13 Dec)
 
 Pre-change private Lidická census with the pinned opt0 host and instrumented opt3 physics recorded 2,138 promotions, 2,031 handbacks and no same-pass returns in 600 preparations. First matching retention reasons included 15,896 parking movers and 13,506 traffic. Contact expansion supplied 1,250 promotions. In 600 solves controller updates averaged 0.686 ms including lookups, 0.032 ms for sleeping parked controllers. There were 667 prior-sleeping to awake observations by publication, none during the individual update. The pass does not attribute every wake to an impact. Two opt0 diagnostic launches hit stack limits before play. Only the diagnostic used larger stacks.

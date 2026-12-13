@@ -422,7 +422,10 @@ const _:()=assert!(std::mem::size_of::<Selection>()+2*std::mem::size_of::<usize>
 #[derive(Clone, Copy)]
 struct Circle {
     cell: [i32; 2],
-    order: usize,
+    order: u32,
+    // Immutable parked snapshots stamp this before sorting. Live circles
+    // have no row and are visited through their ordinary body handle.
+    parked_row: u32,
     value: Obstacle,
     body: Option<BodyKey>,
     resting: bool,
@@ -456,7 +459,8 @@ impl Snapshot {
         let cell = cell(value.x, value.y)?;
         self.circles.push(Circle {
             cell,
-            order: self.circles.len(),
+            order: u32::try_from(self.circles.len()).map_err(|_| NetworkError::Limit("native traffic circle order"))?,
+            parked_row: u32::MAX,
             value,
             body,
             resting,

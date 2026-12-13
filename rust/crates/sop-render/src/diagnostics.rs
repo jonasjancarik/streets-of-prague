@@ -209,7 +209,32 @@ pub struct SourceGpuSample {
     pub profile: SourceProfile,
     pub hdr_scene_ms: f64,
     pub output_hud_ms: f64,
+    #[serde(flatten)]
+    pub timeline: Option<SourceGpuTimeline>,
     pub readback_latency_ms: f64,
+}
+/// Only the commands in the Source encoder. Queue writes, surface waits and
+/// CPU work before submission are deliberately outside these GPU intervals.
+#[derive(Clone, Debug, Serialize)]
+pub struct SourceGpuTimeline {
+    pub encoder_ms: f64,
+    pub lamps_probe_sun_ms: f64,
+    pub mirrors_ms: f64,
+    pub between_passes_ms: f64,
+}
+fn source_timeline(v: &[u64; 6], period: f64) -> Option<SourceGpuTimeline> {
+    // Keep 0..4 compatible with the original pass-only timer.
+    let [hdr, hdr_end, output, end, start, mirrors] = *v;
+    let ms = |ticks: u64| ticks as f64 * period / 1_000_000.;
+    if hdr > hdr_end || output > end || !period.is_finite() || period <= 0. {
+        return None;
+    }
+    Some(SourceGpuTimeline {
+        encoder_ms: ms(end.checked_sub(start)?),
+        lamps_probe_sun_ms: ms(mirrors.checked_sub(start)?),
+        mirrors_ms: ms(hdr.checked_sub(mirrors)?),
+        between_passes_ms: ms(output.checked_sub(hdr_end)?),
+    })
 }
 /// Availability is device instrumentation, not performance qualification.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -262,6 +287,7 @@ pub struct GpuTimer {
     pub errors: u64,
     pub sampled: u64,
     source_status: SourceGpuTimingStatus,
+    encoder_timestamps: bool,
 }
 impl GpuTimer {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Option<Self> {
@@ -279,17 +305,17 @@ impl GpuTimer {
                     query: device.create_query_set(&wgpu::QuerySetDescriptor {
                         label: Some("frame pass timestamps"),
                         ty: wgpu::QueryType::Timestamp,
-                        count: 4,
+                        count: 6,
                     }),
                     resolve: device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("timestamp resolve"),
-                        size: 32,
+                        size: 48,
                         usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                         mapped_at_creation: false,
                     }),
                     read: device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("asynchronous timestamp readback"),
-                        size: 32,
+                        size: 48,
                         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
                         mapped_at_creation: false,
                     }),
@@ -303,6 +329,7 @@ impl GpuTimer {
         Some(Self {
             slots,
             period,
+            encoder_timestamps: device.features().contains(wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS),
             skipped: 0,
             errors: 0,
             sampled: 0,
@@ -348,8 +375,18 @@ impl GpuTimer {
         }
     }
     pub fn resolve(&self, index: usize, encoder: &mut wgpu::CommandEncoder, hud: bool) {
+        self.resolve_count(index, encoder, if hud { 4 } else { 2 });
+    }
+    pub fn source_marker(&self, index: usize, encoder: &mut wgpu::CommandEncoder, mirrors: bool) {
+        if self.encoder_timestamps {
+            encoder.write_timestamp(&self.slots[index].query, if mirrors { 5 } else { 4 });
+        }
+    }
+    pub fn resolve_source(&self, index: usize, encoder: &mut wgpu::CommandEncoder) {
+        self.resolve_count(index, encoder, if self.encoder_timestamps { 6 } else { 4 });
+    }
+    fn resolve_count(&self, index: usize, encoder: &mut wgpu::CommandEncoder, count: u32) {
         let s = &self.slots[index];
-        let count = if hud { 4 } else { 2 };
         encoder.resolve_query_set(&s.query, 0..count, &s.resolve, 0);
         encoder.copy_buffer_to_buffer(&s.resolve, 0, &s.read, 0, (count * 8) as u64);
     }
@@ -372,7 +409,7 @@ impl GpuTimer {
         });
     }
     pub fn collect(&mut self) -> Vec<GpuSample> {
-        self.collect_matching(false, |p, scene_ms, hud_ms, readback_latency_ms| {
+        self.collect_matching(false, |p, scene_ms, hud_ms, readback_latency_ms, _| {
             GpuSample {
                 frame: p.frame,
                 scene_ms,
@@ -382,7 +419,7 @@ impl GpuTimer {
         })
     }
     pub fn collect_source(&mut self) -> Vec<SourceGpuSample> {
-        self.collect_matching(true, |p, hdr_scene_ms, output_ms, readback_latency_ms| {
+        self.collect_matching(true, |p, hdr_scene_ms, output_ms, readback_latency_ms, timeline| {
             let SampleKind::Source { profile } = p.kind else {
                 unreachable!("source-only collector")
             };
@@ -390,6 +427,7 @@ impl GpuTimer {
                 frame: p.frame,
                 profile,
                 hdr_scene_ms,
+                timeline,
                 output_hud_ms: output_ms.expect("source always timestamps both passes"),
                 readback_latency_ms,
             }
@@ -398,7 +436,7 @@ impl GpuTimer {
     fn collect_matching<T>(
         &mut self,
         source: bool,
-        sample: impl Fn(Pending, f64, Option<f64>, f64) -> T,
+        sample: impl Fn(Pending, f64, Option<f64>, f64, Option<SourceGpuTimeline>) -> T,
     ) -> Vec<T> {
         let mut samples = Vec::new();
         for s in &mut self.slots {
@@ -425,7 +463,7 @@ impl GpuTimer {
                         continue;
                     };
                     let bytes = data.as_chunks::<8>().0;
-                    let values: [u64; 4] = std::array::from_fn(|i| u64::from_le_bytes(bytes[i]));
+                    let values: [u64; 6] = std::array::from_fn(|i| u64::from_le_bytes(bytes[i]));
                     if let Some((scene_ms, hud_ms)) =
                         durations(&values, self.period, pending.kind.second_pass())
                     {
@@ -434,6 +472,9 @@ impl GpuTimer {
                             scene_ms,
                             hud_ms,
                             pending.submitted.elapsed().as_secs_f64() * 1000.,
+                            if source && self.encoder_timestamps {
+                                source_timeline(&values, self.period)
+                            } else { None },
                         ));
                         self.sampled += 1;
                         if source {
@@ -480,6 +521,17 @@ fn durations(v: &[u64], period: f64, hud: bool) -> Option<(f64, Option<f64>)> {
 mod tests {
     use super::*;
     #[test]
+    fn source_commands_cover_lamps_mirrors_hdr_intermediate_and_output_once() {
+        let n = 1_u64 << 60;
+        let mut v = [14, 30, 34, 36, 0, 10].map(|i| n + i);
+        let t = source_timeline(&v, 1_000_000.).unwrap();
+        assert_eq!(t.encoder_ms, 36.);
+        assert_eq!(t.lamps_probe_sun_ms + t.mirrors_ms + 16. + t.between_passes_ms + 2., t.encoder_ms);
+        v[5] = n + 15;
+        assert!(source_timeline(&v, 1.).is_none());
+        assert!(durations(&v, 1., true).is_some());
+    }
+    #[test]
     fn timestamp_units_and_invalid_order() {
         assert_eq!(
             durations(&[100, 120, 130, 140], 1_000_000., true),
@@ -511,6 +563,7 @@ mod tests {
                 frame: u64::MAX,
                 profile,
                 hdr_scene_ms: hdr,
+                timeline: None,
                 output_hud_ms: output.unwrap(),
                 readback_latency_ms: 3.,
             };

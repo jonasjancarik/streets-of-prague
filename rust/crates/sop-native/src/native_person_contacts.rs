@@ -391,7 +391,7 @@ impl NativePersonContacts {
     fn query(&mut self, traffic: &NativeTraffic, at: [f64; 2], include_rigid: bool) -> Result<(), NetworkError> {
         self.charge()?;
         self.last.queries += 1;
-        self.candidates.clear();self.marks.clear();
+        self.candidates.clear();
         self.query_stamp = self.query_stamp.checked_add(1).unwrap_or_else(|| {
             self.marks.clear();
             1
@@ -403,18 +403,22 @@ impl NativePersonContacts {
                 BodyKey::Foreground => Key::Foreground,
                 BodyKey::City(id) => Key::City(id),
             };
+            // Charge every circle, but resolve the same full ID only once
+            // per query. Marks are scoped to this fixed contact snapshot.
+            // A full mark table can still service a small query without
+            // allocating or rejecting a valid new key.
+            if self.marks.get(&key) == Some(&stamp) { return Ok(()); }
+            if self.marks.len() == self.candidates.capacity() && !self.marks.contains_key(&key) {
+                self.marks.clear();
+                self.marks.extend(self.candidates.iter().map(|k| (*k, stamp)));
+            }
             // SELF and Crowd still need the Source outline for clearance.
             // Service owners already project through rigid_external.
-            if !include_rigid && self.body(key,traffic)?.external{return Ok(());}
-            if self.marks.get(&key)==Some(&stamp) {
-                return Ok(());
-            }
-            if self.marks.len()==self.candidates.capacity()&&!self.marks.contains_key(&key){return Err(NetworkError::Limit("person mark active membership"));}
-            self.marks.insert(key,stamp);
+            if self.body(key,traffic)?.external && !include_rigid { return Ok(()); }
             if self.candidates.len() == self.candidates.capacity() {
                 return Err(NetworkError::Limit("native person candidates"));
             }
-            self.body(key,traffic)?;
+            self.marks.insert(key,stamp);
             self.candidates.push(key);
             self.last.candidates += 1;
             Ok(())

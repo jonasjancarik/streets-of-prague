@@ -405,6 +405,7 @@ mod tests {
             profile: sop_render::source_scene::SourceProfile::BaseLightingAtmosphereNoPost,
             hdr_scene_ms: 2.,
             output_hud_ms: 0.1,
+            timeline: None,
             readback_latency_ms: 1.,
         };
         p.collect_source_gpu(vec![source.clone()]);

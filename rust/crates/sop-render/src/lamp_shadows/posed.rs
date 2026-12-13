@@ -200,7 +200,7 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
                 pass.set_bind_group(3, &shared.shadow_bind, &[]);
-                self.draw_lamp_casters(&mut pass, &mut d)?;
+                self.draw_lamp_casters(&mut pass, &mut d, u.close[i].matrix)?;
             }
         }
         *last = Some(Last {
@@ -213,11 +213,11 @@ impl Renderer {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(())
     }
-    fn draw_lamp_casters<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, d: &mut DrawStats)->Result<()> {
+    fn draw_lamp_casters<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, d: &mut DrawStats, matrix: [[f32;4];4])->Result<()> {
         let source = self.source_scene.as_ref().unwrap();
         let shared = self.shared_atmosphere.as_ref().unwrap();
         if let (Some(cars), Some(pipeline)) = (&self.city_cars, &source.shadow_traffic) {
-            cars.draw_sun_shadow(pass, pipeline, d);
+            cars.draw_secondary(pass, pipeline, d, matrix);
         }
         pass.set_bind_group(1, &source.empty, &[]);
         pass.set_bind_group(2, &source.empty, &[]);

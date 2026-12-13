@@ -29,6 +29,8 @@ mod tests {
             available_limits: wgpu::Limits::default(),
         };
         assert_eq!(c.enabled_features(), wgpu::Features::TIMESTAMP_QUERY);
+        c.available_features |= wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS;
+        assert_eq!(c.enabled_features(), wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS);
         c.available_features = wgpu::Features::empty();
         assert!(c.enabled_features().is_empty());
         c.available_features = wgpu::Features::all();
@@ -117,7 +119,7 @@ impl Capabilities {
     }
     pub fn enabled_features(&self) -> wgpu::Features {
         if self.profile == Profile::NativeTimed {
-            self.available_features & wgpu::Features::TIMESTAMP_QUERY
+            self.available_features & (wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::TIMESTAMP_QUERY_INSIDE_ENCODERS)
         } else {
             wgpu::Features::empty()
         }

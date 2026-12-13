@@ -196,7 +196,12 @@ impl State {
             edges.dedup_by(|a, b| Arc::ptr_eq(a, b));
             self.selected=Some(sop_app::road_startup::select(&nav.drive,&edges,nav.revision(),target)?);
         }
-        let p=sop_app::road_startup::resolve(self.selected.as_ref().unwrap(),world,(self.kind==Kind::Owned).then_some(target))?;
+        let selection = self.selected.as_ref().unwrap();
+        let p = match self.kind {
+            Kind::FreshFoot => sop_app::road_startup::resolve_fresh_foot(selection, world)?,
+            Kind::SavedFoot => sop_app::road_startup::resolve(selection, world, None)?,
+            Kind::Owned => sop_app::road_startup::resolve(selection, world, Some(target))?,
+        };
         self.foot=p.foot;self.bike=p.bike;self.bike_omitted=p.bike_omitted;self.needed=p.needed;
         self.foot_queries=p.foot_queries;self.hold=p.hold;self.omitted=p.omitted;Ok(p.ready)
     }

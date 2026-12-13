@@ -103,6 +103,26 @@ pub(crate) fn visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
     }
     !outside.into_iter().any(|x| x)
 }
+/// Keep the accepted buffer and its instance indices intact. A car can be
+/// behind the main camera yet in the directional light's projection. Clip
+/// only against that pass, coalescing surviving runs in original draw order.
+fn caster_runs(
+    packed: &[Packed],
+    range: Range<u32>,
+    bounds: [[f32; 3]; 2],
+    light: glam::Mat4,
+    mut emit: impl FnMut(Range<u32>),
+) {
+    let mut start = range.start;
+    for i in range.clone() {
+        let model = glam::Mat4::from_cols_array_2d(&packed[i as usize].model);
+        if !visible(bounds, light * model) {
+            if start < i { emit(start..i); }
+            start = i + 1;
+        }
+    }
+    if start < range.end { emit(start..range.end); }
+}
 impl Frame {
     fn new() -> Self {
         Self {
@@ -261,12 +281,14 @@ impl CityCars {
             pass.draw_indexed(0..b.count, 0, range);
         }
     }
-    pub(crate) fn draw_sun_shadow<'a>(
+    pub(crate) fn draw_secondary<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         pipeline: &'a wgpu::RenderPipeline,
         stats: &mut DrawStats,
+        matrix: [[f32; 4]; 4],
     ) {
+        let light = glam::Mat4::from_cols_array_2d(&matrix);
         pass.set_pipeline(pipeline);
         pass.set_vertex_buffer(1, self.instances.slice(..));
         for (i, b) in self.bodies.iter().enumerate() {
@@ -276,10 +298,13 @@ impl CityCars {
             }
             pass.set_vertex_buffer(0, b.vertices.slice(..));
             pass.set_index_buffer(b.indices.slice(..), wgpu::IndexFormat::Uint32);
-            stats.city_car_draws += 1;
-            stats.city_car_instances += u64::from(range.end - range.start);
-            stats.triangles += u64::from(b.count / 3) * u64::from(range.end - range.start);
-            pass.draw_indexed(0..b.count, 0, range);
+            caster_runs(&self.frame.packed, range, self.bounds[i], light, |run| {
+                let n = u64::from(run.end - run.start);
+                stats.city_car_draws += 1;
+                stats.city_car_instances += n;
+                stats.triangles += u64::from(b.count / 3) * n;
+                pass.draw_indexed(0..b.count, 0, run);
+            });
         }
     }
 }
@@ -560,6 +585,19 @@ pub(crate) mod tests {
         assert_eq!(f.packed.len(), 4);
         assert_eq!(f.packed[3].model[3][0], 1.);
         assert_eq!(c.view_projection, camera().matrix(1.5));
+    }
+    #[test]
+    fn directional_culling_preserves_offscreen_casters_and_touching_bounds() {
+        let packed = [0., 9., 8., 10., 14., 12., 0., 10.].map(|x| Packed {
+            model: instance(CLASSES[0], x).model, paint: [1.; 4],
+        });
+        let light = glam::Mat4::from_translation(glam::vec3(-10., 0., 0.));
+        let mut runs = Vec::new();
+        caster_runs(&packed, 1..8, bounds()[0], light, |r| runs.push(r));
+        assert_eq!(runs, [1..4, 5..6, 7..8]);
+        runs.clear();
+        caster_runs(&packed, 1..8, bounds()[0], glam::Mat4::IDENTITY, |r| runs.push(r));
+        assert_eq!(runs, [6..7]);
     }
     #[test]
     fn repeated_full_capacity_packing_retains_storage_without_allocations() {

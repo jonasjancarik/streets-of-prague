@@ -11,16 +11,40 @@ pub fn nearest_walkable(
         x.is_finite() && y.is_finite() && max_r.is_finite() && (0. ..=150.).contains(&max_r),
         "placement exceeds supported source search radius"
     );
-    search(&mut cell,x,y,max_r)
+    Ok(search(&mut cell, x, y, max_r, |_, _| Ok(true))?.unwrap_or([x, y]))
 }
 /// Source helicopter splash alone uses nearestWalkable200. The supplied
 /// sampler treats absent/unloaded/wet cells as blocked; it does not demand all
 /// possible rings or borrow another actor's placement radius.
-pub fn nearest_helicopter_bank(mut cell:impl FnMut(f64,f64)->Result<u8>,x:f64,y:f64)->Result<[f64;2]>{
-    ensure!(x.is_finite()&&y.is_finite(),"helicopter actual splash coordinates");
-    search(&mut cell,x,y,200.)
+pub fn nearest_helicopter_bank(
+    mut cell: impl FnMut(f64, f64) -> Result<u8>,
+    x: f64,
+    y: f64,
+) -> Result<[f64; 2]> {
+    ensure!(
+        x.is_finite() && y.is_finite(),
+        "helicopter actual splash coordinates"
+    );
+    Ok(search(&mut cell, x, y, 200., |_, _| Ok(true))?.unwrap_or([x, y]))
 }
-fn search(cell:&mut impl FnMut(f64,f64)->Result<u8>,x:f64,y:f64,max_r:f64)->Result<[f64;2]>{
+/// Preserve nearestWalkable's probes and ring order. Only a fresh start
+/// additionally checks the walker's tracked footprint before construction.
+pub fn fresh_start(
+    mut cell: impl FnMut(f64, f64) -> Result<u8>,
+    x: f64,
+    y: f64,
+    accept: impl FnMut(f64, f64) -> Result<bool>,
+) -> Result<Option<[f64; 2]>> {
+    ensure!(x.is_finite() && y.is_finite(), "invalid fresh start point");
+    search(&mut cell, x, y, 60., accept)
+}
+fn search(
+    cell: &mut impl FnMut(f64, f64) -> Result<u8>,
+    x: f64,
+    y: f64,
+    max_r: f64,
+    mut accept: impl FnMut(f64, f64) -> Result<bool>,
+) -> Result<Option<[f64; 2]>> {
     let mut r = 0.;
     while r <= max_r {
         let n = (r * 6.).round().max(8.) as usize;
@@ -33,13 +57,14 @@ fn search(cell:&mut impl FnMut(f64,f64)->Result<u8>,x:f64,y:f64,max_r:f64)->Resu
                 && cell(px - 1., py)? == 0
                 && cell(px, py + 1.)? == 0
                 && cell(px, py - 1.)? == 0
+                && accept(px, py)?
             {
-                return Ok([px, py]);
+                return Ok(Some([px, py]));
             }
         }
         r += 1.;
     }
-    Ok([x, y])
+    Ok(None)
 }
 #[cfg(test)]
 mod tests {
@@ -86,6 +111,20 @@ mod tests {
             assert_eq!(queries, c.queries, "({},{},{})", c.x, c.y, c.max_r);
             assert!((p[0] - c.expected[0]).abs() < 1e-12 && (p[1] - c.expected[1]).abs() < 1e-12);
         }
+    }
+    #[test]
+    fn fresh_foot_checks_support_in_source_order_and_cannot_fallback_into_a_wall() {
+        let open = |_: f64, _: f64| Ok(0);
+        let at = fresh_start(open, 2., 4., |x, _| Ok(x != 2.)).unwrap();
+        assert_eq!(at, Some([3., 4.]));
+        assert_eq!(fresh_start(open, 2., 4., |_, _| Ok(false)).unwrap(), None);
+        let mut probes = 0;
+        let result = fresh_start(open, 2., 4., |_, _| {
+            probes += 1;
+            anyhow::bail!("missing neighbouring support")
+        });
+        assert!(result.is_err());
+        assert_eq!(probes, 1);
     }
     #[test]
     fn unavailable_collision_aborts_and_resource_limits_are_explicit() {

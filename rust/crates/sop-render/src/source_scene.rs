@@ -1942,6 +1942,9 @@ impl Renderer {
                     "BaseLightingNoPost frame"
                 }),
             });
+        if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
+            t.source_marker(i, &mut encoder, false);
+        }
         {let(bytes,calls)=self.flush_chimney_smoke(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_spray(&camera)?;let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         if packet.lighting.look(){let(bytes,calls)=self.flush_car_shade(packet.atmospheric().map_or([0.;4],|a|a.uniform.cutaway().dig))?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
@@ -1963,6 +1966,9 @@ impl Renderer {
         let probe_advance=self.encode_car_probe(&mut encoder,source,packet,probe_origin,MirrorFacades{stone,display,windows,masonry,metals,finish,paint,shop_signs},&mut stats)?;
         self.encode_sun_shadows(&mut encoder,packet,&mut stats)?;
         if packet.street_lamps.is_some(){self.street_lamps.as_ref().unwrap().pools(self,&mut encoder);stats.street_lamp_map_passes=2;}
+        if let (Some(t), Some(i)) = (timer.as_ref(), slot) {
+            t.source_marker(i, &mut encoder, true);
+        }
         // main.ts: the river mirror, then the wet-street mirror, then the view.
         match river {
             Some((r, kit, request, true)) => {
@@ -2626,7 +2632,7 @@ impl Renderer {
         }
         stats.hud_encode_ms = elapsed(display_start);
         if let Some(i) = slot {
-            timer.as_ref().unwrap().resolve(i, &mut encoder, true);
+            timer.as_ref().unwrap().resolve_source(i, &mut encoder);
         }
         stats.encode_ms = elapsed(start);
         let submit = self.profiling.then(Instant::now);
@@ -2870,10 +2876,9 @@ impl Renderer {
   // cables) and signals (signals.ts poles/boxes/lamps, reflected View).
   if packet.street_lamps.is_some()&&let Some(l)=&self.street_lamps{secondary.draw_lamps(l,&mut pass,&mut d,false);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let (Some(heads),Some(b))=(&self.signal_heads,signal_bind){let mut c=crate::signal_heads::DrawCounts::default();secondary.draw_signals(heads,&mut pass,&mut c,b);d.triangles+=c.triangles;if !secondary.is_probe(){stats.mirror_signal_heads=c.heads;}pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  // Road vehicles (CarPool, every kind) and trams. Distant traffic: every
-  // instance (its unculled caster ranges), not only those the scene camera kept.
+  // The reflected camera tests the full retained traffic bank independently.
   if !secondary.is_probe(){
-  if let (Some(cars),Some(pipeline))=(&self.city_cars,source.traffic.as_ref()){cars.draw_sun_shadow(&mut pass,pipeline,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let (Some(cars),Some(pipeline))=(&self.city_cars,source.traffic.as_ref()){cars.draw_secondary(&mut pass,pipeline,&mut d,vp);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(cars)=&self.near_city_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
   if let Some(cars)=&self.police_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_formed_sedan(&mut pass,&mut d,false){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
@@ -2940,7 +2945,7 @@ impl Renderer {
   input.uniform.control[2]=maps.blur/maps.size as f32;
   input.people_simple=packet.people_simple&&!self.ground_picture_street;
   maps.coverage.store(input.coverage_ready,std::sync::atomic::Ordering::Relaxed);
-  let mut last=maps.last.lock().unwrap();if !maps.every_frame&&last.is_some_and(|p|input.owner_epoch==p.owner_epoch&&input.people_simple==p.people_simple&&input.uniform.matrix==p.uniform.matrix&&input.milliseconds>=p.milliseconds&&input.milliseconds-p.milliseconds<24.&&(0..3).map(|i|(f64::from(input.camera.eye[i])-f64::from(p.camera.eye[i])).powi(2)).sum::<f64>()<=25.){return Ok(());}*last=Some(input);drop(last);
+  let mut last=maps.last.lock().unwrap();if last.as_ref().is_some_and(|p|crate::sun_shadows::retain_map(p,&input,maps.every_frame)){return Ok(());}*last=Some(input);drop(last);
   self.queue.write_buffer(&maps.uniform,0,bytemuck::bytes_of(&input.uniform));self.queue.write_buffer(&maps.camera,0,bytemuck::bytes_of(&input.caster));stats.upload_calls+=2;stats.upload_bytes+=160;
   let source=self.source_scene.as_ref().context("sun shadow Source scene")?;let view=maps.texture.create_view(&Default::default());let mut d=DrawStats::default();
   {let mut pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source High sun/moon current casters"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});
@@ -2952,7 +2957,7 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(trees)=&self.standing_trees{trees.draw_sun_shadow(&mut pass,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let (Some(cars),Some(pipeline))=(&self.city_cars,&source.shadow_traffic){cars.draw_sun_shadow(&mut pass,pipeline,&mut d);}
+  if let (Some(cars),Some(pipeline))=(&self.city_cars,&source.shadow_traffic){cars.draw_secondary(&mut pass,pipeline,&mut d,input.uniform.matrix);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(cars)=&self.near_city_cars{for glass in [false,true]{cars.draw_sun_shadow(&mut pass,&mut d,true,glass);}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);

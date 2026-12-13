@@ -13,12 +13,50 @@ impl Worlds{fn at(&self,x:f64,y:f64)->Option<&sop_world::bounded::World>{self.0.
 impl Ground for Worlds{
  fn ready(&self,x:f64,y:f64)->bool{self.at(x,y).is_some()}
  fn height(&self,x:f64,y:f64)->f64{self.at(x,y).map_or(f64::NAN,|w|w.height(x,y))}
+ fn cell_at(&self,x:f64,y:f64,l:i32,z:f64)->u8{self.at(x,y).map_or(255,|w|w.cell_at(x,y,l,z))}
+ fn terrain_height(&self,x:f64,y:f64)->f64{self.at(x,y).map_or(f64::NAN,|w|w.terrain_height(x,y))}
  fn solid(&self,x:f64,y:f64)->bool{self.at(x,y).is_none_or(|w|w.solid(x,y))}
  fn base_cell(&self,x:f64,y:f64)->u8{self.at(x,y).map_or(255,|w|w.base_cell(x,y))}
  fn each_level(&self,x:f64,y:f64,v:&mut dyn FnMut(i32,f64)){if let Some(w)=self.at(x,y){w.each_level(x,y,v);}}
  fn has_levels(&self,x:f64,y:f64)->bool{self.at(x,y).is_some_and(|w|w.has_levels(x,y))}
  fn level_height(&self,x:f64,y:f64,l:i32)->f64{self.at(x,y).map_or(f64::NAN,|w|w.level_height(x,y,l))}
  fn raw_level_height(&self,x:f64,y:f64,l:i32)->f64{self.at(x,y).map_or(f64::NAN,|w|w.raw_level_height(x,y,l))}
+}
+#[test]
+#[ignore="requires SOP_NATIVE_DATA=actual public/data/praha_now"]
+fn actual_jiraskuv_quay_rejects_an_obstructed_footprint_before_construction() -> Result<()> {
+    use sop_core::{play::foot_blocked, support::Support};
+    let files = Files(PathBuf::from(std::env::var("SOP_NATIVE_DATA")?));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    let cache = Cache::<()>::new(Budget { cpu_bytes: 768*1024*1024, ..Budget::default() })?;
+    let loan = cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WorkerBudget::SourceSupport.bytes()).context("cold worker")?;
+    let mut input = ready(TileBytes::fetch(&files, &index, TileId(53,59)))?;
+    ready(input.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
+    let world = input.build_source_support_world(index.clone(), sources.clone(), || false)?.world;
+    assert!(world.retained_bytes()? < loan.bytes());
+    let mut graph = DriveGraph::default();
+    let _batch = graph.add_batch(world.tiles[0].metadata.drive.iter().map(sop_world::roads::Street::graph_edge).collect::<Result<Vec<_>>>()?)?;
+    let edges = graph.edges().iter().collect::<Vec<_>>();
+    let selection = select(&graph, &edges, 0, [-4011.4125089311196, 1735.1710945044194])?;
+    assert_eq!(selection.edge.raw().id, "8571419401>10174495021>0");
+    let old = resolve(&selection, &world, None)?;
+    let [x,y] = old.foot.context("Source start")?;
+    assert!((x + 4012.8413680343806).hypot(y - 1742.1640426715821) < 1e-8);
+    let mut s = Support::default();
+    assert_eq!(s.track(&world,x,y), 0);
+    assert!(foot_blocked(&s.view(&world),x,y));
+    let fresh = resolve_fresh_foot(&selection, &world)?;
+    let [a,b] = fresh.foot.context("actual tracked Foot start")?;
+    assert!(fresh.ready);
+    assert_eq!(old.omitted, fresh.omitted);
+    let mut s = Support::default();
+    assert_eq!(s.track(&world,a,b), 0);
+    assert!(!foot_blocked(&s.view(&world),a,b));
+    assert!(!foot_blocked(&s.view(&world),a - 0.1,b));
+    assert!((a-x).hypot(b-y) <= 1.00001);
+    println!("Jiráskův most Ground {:?} => {:?}, queries {}", old.foot, fresh.foot, fresh.foot_queries);
+    Ok(())
 }
 #[test]
 #[ignore="requires SOP_SOURCE_DATA=actual public/data/ujezd_now; no device"]
@@ -35,6 +73,9 @@ fn actual_legii_bridge_start_keeps_source_foot_original_and_starter_on_prepared_
  let edges=graph.edges().iter().collect::<Vec<_>>();let selection=select(&graph,&edges,0,[145.,-20.])?;
  assert_eq!(selection.edge.raw().id,"299059749>1225419809>0");assert!((selection.station-276.).abs()<1e-12);
  let plan=resolve(&selection,&worlds,None)?;assert!(plan.ready);assert_eq!(plan.omitted,None);assert_eq!(plan.bike_omitted,None);
+ let fresh = resolve_fresh_foot(&selection,&worlds)?;
+ assert_eq!(fresh.foot,plan.foot);
+ assert_eq!(fresh.bike,plan.bike);
  let foot=plan.foot.context("actual Source foot")?;assert!((foot[0]-145.00766519302016).hypot(foot[1]+16.78143284649765)<1e-8,"must replay nearestWalkable, not just selected point");
  for p in [foot,[selection.pose[0],selection.pose[1]]]{assert_ne!(worlds.base_cell(p[0],p[1]),0);assert_eq!(sop_core::support::untracked_cell(&worlds,p[0],p[1]),Some(0));let mut support=sop_core::support::Support::default();assert_eq!(support.track(&worlds,p[0],p[1]),1);assert!((support.height.unwrap()-worlds.raw_level_height(p[0],p[1],1)).abs()<1e-12);}
  let mut draws=0;let mut random=||{draws+=1;0.5};

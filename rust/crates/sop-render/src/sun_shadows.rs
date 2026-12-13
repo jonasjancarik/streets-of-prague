@@ -25,6 +25,37 @@ pub struct Input {
     pub interest:Interest,
     pub(crate) caster:crate::CameraUniform,
 }
+// main.ts fits the camera every frame but refreshes the map on a wall
+// clock or after moving over five metres. Keep the accepted receiver
+// matrix paired with its depth texture even when the sun moves meanwhile.
+pub(crate) fn retain_map(previous: &Input, next: &Input, every_frame: bool) -> bool {
+    !every_frame
+        && previous.owner_epoch == next.owner_epoch
+        && previous.people_simple == next.people_simple
+        && previous.coverage_ready == next.coverage_ready
+        && (0. ..24.).contains(&(next.milliseconds - previous.milliseconds))
+        && (0..3).map(|i| (f64::from(next.camera.eye[i]) - f64::from(previous.camera.eye[i])).powi(2)).sum::<f64>() <= 25.
+}
+
+#[test]
+fn source_shadow_refresh_keeps_the_accepted_matrix_until_due() {
+    let camera = crate::CameraUniform { eye: [0., 0., 0., 1.], view_projection: glam::Mat4::IDENTITY.to_cols_array_2d() };
+    let old = Input::from_source(camera, [0.;3], 40., 55., 1.5, [0., -1.], [80., 500., 200.], [0.;9], 100., 1).unwrap();
+    let mut next = old;
+    next.uniform.matrix[0][0] += 0.00001;
+    next.camera.eye[0] = 5.;
+    next.milliseconds = 123.999;
+    assert!(retain_map(&old, &next, false));
+    assert!(!retain_map(&old, &next, true));
+    for milliseconds in [99., 124., 185.] {
+        assert!(!retain_map(&old, &Input { milliseconds, ..next }, false));
+    }
+    assert!(!retain_map(&old, &Input { owner_epoch: 2, ..next }, false));
+    assert!(!retain_map(&old, &Input { coverage_ready: true, ..next }, false));
+    assert!(!retain_map(&old, &Input { people_simple: true, ..next }, false));
+    next.camera.eye[1] = 0.1;
+    assert!(!retain_map(&old, &next, false));
+}
 impl Input {
     /// Actual Source fitShadow rectangle. Ground and its nine terrain samples
     /// are authenticated host inputs; no missing terrain becomes a made-up zero.

@@ -97,6 +97,22 @@ pub fn resolve(
     world: &impl Ground,
     owned_at: Option<[f64; 2]>,
 ) -> Result<Placement> {
+    resolve_stock(s, world, owned_at, false)
+}
+
+/// A bridge can mask an impassable ground cell for an untracked search.
+/// At a new Foot start only, check the exact Walker.sync support and walking
+/// radius before creating the player. Never move an existing walker or save.
+pub fn resolve_fresh_foot(s: &Selection, world: &impl Ground) -> Result<Placement> {
+    resolve_stock(s, world, None, true)
+}
+
+fn resolve_stock(
+    s: &Selection,
+    world: &impl Ground,
+    owned_at: Option<[f64; 2]>,
+    fresh: bool,
+) -> Result<Placement> {
     ensure!(
         owned_at.into_iter().flatten().all(f64::is_finite),
         "Source startup owned target"
@@ -117,32 +133,47 @@ pub fn resolve(
     } else {
         None
     };
-    let mut queries = 0usize;
+    let queries = std::cell::Cell::new(0usize);
+    let charge = |n| -> Result<()> {
+        queries.set(queries.get() + n);
+        ensure!(queries.get() <= 60_000, "startup foot query bound");
+        Ok(())
+    };
     let mut needed = None;
-    let foot = sop_world::placement::nearest_walkable(
-        |x, y| {
-            queries += 1;
-            ensure!(queries <= 60_000, "startup foot query bound");
-            if !world.ready(x, y) {
-                needed = Some([x, y]);
-                anyhow::bail!("startup foot support unavailable");
+    let cell = |x, y| {
+        charge(1)?;
+        let Some(cell) = sop_core::support::untracked_cell(world, x, y) else {
+            needed = Some([x, y]);
+            anyhow::bail!("startup foot support unavailable");
+        };
+        if cell == 0 {
+            ensure!(world.height(x, y).is_finite(), "invalid startup foot height");
+        }
+        Ok(cell)
+    };
+    let [x, y] = s.foot_target;
+    let mut missing_probe = None;
+    let foot = if fresh {
+        let mut initial_level = None;
+        sop_world::placement::fresh_start(cell, x, y, |px, py| {
+            charge(5)?;
+            let mut support = sop_core::support::Support::default();
+            let level = support.track(world, px, py);
+            if *initial_level.get_or_insert(level) != level { return Ok(false); }
+            ensure!(support.height.is_some_and(f64::is_finite), "invalid start walking surface");
+            for (dx, dy) in [(0.3, 0.), (-0.3, 0.), (0., 0.3), (0., -0.3)] {
+                if !world.ready(px + dx, py + dy) {
+                    missing_probe = Some([px + dx, py + dy]);
+                    anyhow::bail!("startup walking footprint unavailable");
+                }
             }
-            let Some(cell)=sop_core::support::untracked_cell(world,x,y)else{
-                needed=Some([x,y]);anyhow::bail!("startup foot support unavailable");
-            };
-            if cell == 0 {
-                ensure!(
-                    world.height(x, y).is_finite(),
-                    "invalid startup foot height"
-                );
-            }
-            Ok(cell)
-        },
-        s.foot_target[0],
-        s.foot_target[1],
-        60.,
-    );
-    out.foot_queries = queries;
+            Ok(!sop_core::play::foot_blocked(&support.view(world), px, py))
+        }).and_then(|p| p.context("no clear fresh Foot placement on selected walking surface"))
+    } else {
+        sop_world::placement::nearest_walkable(cell, x, y, 60.)
+    };
+    needed = needed.or(missing_probe);
+    out.foot_queries = queries.get();
     let foot = match foot {
         Ok(p) => p,
         Err(_) if needed.is_some() => {

@@ -254,9 +254,27 @@ impl Streaming {
     pub(crate) fn parking_cpu_donor_should_yield(&self,held_fixed:bool,paused_parking:bool)->bool{worker_pool::yield_parking_for_cpu_donor(&self.cache,held_fixed,paused_parking)}
     pub(crate) fn parking_source(&self)->Assets{self.source.inner.clone()}
     pub(crate) fn service_source(&self)->Assets{self.source.inner.clone()}
-    pub(crate) fn parking_credit(&mut self, ticket: Ticket, bytes: usize) -> Option<Arc<sop_world::streaming::TemporaryCpu>> {
+    pub(crate) fn parking_credit(&mut self, ticket: Ticket, bytes: usize, live: bool, physics_jobs: usize) -> Option<Arc<sop_world::streaming::TemporaryCpu>> {
         if self.parking_wire_priority() != Some(ticket) { return None; }
-        let permit = self.worker_pool.reserve_parking(&self.cache, bytes);
+        // Avoid bouncing the same work through the event loop for typed
+        // parsing and constructor credit when the full quote fits twice.
+        // Completed::retain refunds the unused balance after the worker joins.
+        let full = sop_world::tile_job::physics_budget::WORKER_BYTES;
+        let spare = !self.memory.pressure() && self.cache.cpu_headroom() >= 2 * full;
+        let quote = if spare { bytes.max(full) } else { bytes };
+        let permit = if let Some((&donor, cancel)) = self.physics_jobs.iter().next() {
+            if !live || !spare || self.physics_jobs.len() != 1 || cancel.load(std::sync::atomic::Ordering::Acquire)
+                || physics_jobs != 0 || self.upgrades.active() || self.optional_source_jobs() != 0
+                || self.wires.pending_jobs() != 0 || self.shades.pending_jobs() != 0
+                || self.tram_rails.pending_jobs() != 0 || self.tram_bed.pending_jobs() != 0
+                || self.water.pending_jobs() != 0 || self.navigation.pending_metadata_jobs() != 0
+            {
+                return None;
+            }
+            self.worker_pool.reserve_parking_beside_donor(&self.cache, donor, quote)
+        } else {
+            self.worker_pool.reserve_parking(&self.cache, quote)
+        };
         // Wire production has already finished here. Its smaller invoice no
         // longer describes the actual home, post snapshot and recipe worker.
         // Mark only a joined, uncharged optional upload for ordinary stale

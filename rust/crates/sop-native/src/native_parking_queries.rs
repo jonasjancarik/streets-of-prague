@@ -29,7 +29,10 @@ impl Builder{
         if self.rows.len()==self.count{return Err(NetworkError::Limit("parked query actual census"));}
         let capsule=Capsule::from_car(car,support.height)?;
         if capsule.speed!=0.&&!stopped{return Err(NetworkError::Invalid("parked initial stationary DTO"));}
+        let start = self.snapshot.circles.len();
         self.snapshot.car(car,BodyKey::City(id),support.height,false,true)?;
+        let row = u32::try_from(self.rows.len()).map_err(|_| NetworkError::Limit("parked circle index"))?;
+        for c in &mut self.snapshot.circles[start..] { c.parked_row = row; }
         self.lookup.push((id.encoded(),self.rows.len()));self.retired.push(AtomicU64::new(0));
         self.rows.push(Row{id,source_row,capsule,car:ExternalCar{key:CarKey(id.encoded()),mode:CarMode::Other,h:car.h,length:car.dimensions().length,working:car.working,bin_round:car.bin_round}});Ok(())
     }
@@ -57,13 +60,20 @@ impl Bank{
         let row=self.lookup.binary_search_by_key(&id.encoded(),|r|r.0).ok().map(|i|self.lookup[i].1).map(|row|(self.rows[row].source_row,&self.retired[row]));
         retirement::prepare(row,source_row,logical,&self.revision)
     }
+    fn circle_row(&self, circle: &Circle) -> Result<(usize, &Row), NetworkError> {
+        let i = circle.parked_row as usize;
+        let row = self.rows.get(i).ok_or(NetworkError::Invalid("parked indexed row absent"))?;
+        if circle.body != Some(BodyKey::City(row.id)) {
+            return Err(NetworkError::Invalid("parked query car identity"));
+        }
+        Ok((i, row))
+    }
     #[cfg(feature="rapier-physics")]
     pub fn visit_near(&self,point:[f64;2],radius:f64,visit:&mut impl FnMut(usize)->anyhow::Result<()>)->anyhow::Result<()>{
         let mut failure=None;
         self.snapshot.visit_combined(&[],point,radius,&mut |circle|{
-            let Some(BodyKey::City(id))=circle.body else{return Err(NetworkError::Invalid("parked indexed car ID"));};
-            let at=self.lookup.binary_search_by_key(&id.encoded(),|r|r.0).map_err(|_|NetworkError::Invalid("parked indexed row absent"))?;
-            if failure.is_none()&&let Err(error)=visit(self.rows[self.lookup[at].1].source_row){failure=Some(error);}Ok(())
+            let (_, row) = self.circle_row(circle)?;
+            if failure.is_none()&&let Err(error)=visit(row.source_row){failure=Some(error);}Ok(())
         })?;
         if let Some(error)=failure{return Err(error);}Ok(())
     }
@@ -125,7 +135,11 @@ impl Frame{
     }
     pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let at=self.bank.snapshot.circles.partition_point(|c|c.cell<key);
-        for c in &self.bank.snapshot.circles[at..]{if c.cell!=key{break;}let Some(BodyKey::City(id))=c.body else{return Err(NetworkError::Invalid("parked query car identity"))};if self.row(id)?.is_some(){visit(c)?;}}
+        for c in &self.bank.snapshot.circles[at..] {
+            if c.cell != key { break; }
+            let (index, row) = self.bank.circle_row(c)?;
+            if self.live_row(index, row.id)?.is_some() { visit(c)?; }
+        }
         Ok(())
     }
 }
@@ -204,6 +218,27 @@ mod tests {
         let mut frames=Vec::new();
         let mut s=Support::default();
         s.height=Some(0.);
+        // Sorting by cell reverses source order. The compact lookup must
+        // still point at the correct full lease, including source holes.
+        {
+            let cars = [Car::new(32., 0., 0.), Car::new(-35., 0., 1.)];
+            let holders = [pool.allocate().unwrap(), pool.allocate().unwrap()];
+            let mut builder = Builder::reserve(&cache, 2, cars.iter().map(|c| Builder::circle_count(c).unwrap()).sum()).unwrap();
+            for (i, c) in cars.iter().enumerate() {
+                builder.push_at(4 + 3*i, holders[i].id(), c, &s).unwrap();
+            }
+            let bank = builder.finish(&map, 1, &pool).unwrap();
+            let first = bank.snapshot.circles[0];
+            assert_eq!(bank.circle_row(&first).unwrap().1.source_row, 7);
+            assert!(bank.circle_row(&Circle { parked_row: 0, ..first }).is_err());
+            assert!(bank.circle_row(&Circle { parked_row: u32::MAX, ..first }).is_err());
+            #[cfg(feature="rapier-physics")]
+            {
+                let mut rows = Vec::new();
+                bank.visit_near([-35., 0.], 5., &mut |i| { rows.push(i); Ok(()) }).unwrap();
+                assert_eq!(rows, vec![7; Builder::circle_count(&cars[1]).unwrap()]);
+            }
+        }
         for i in 0..65 {
             let lease=pool.allocate().unwrap();
             let x=match i%5 {0=>9.99,1=>-10.01,2=>0.,_=>i as f64*12.};

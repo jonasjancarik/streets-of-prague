@@ -197,6 +197,16 @@ impl SourceWorkerPool {
         // recipe would recreate the first-tick admission deadlock.
         let reusable=self.required&&!self.bootstrap&&matches!(budget,sop_world::tile_job::physics_budget::WorkerBudget::Generated)&&self.idle.as_ref().is_some_and(|p|
             cache.owns_temporary_cpu(p)&&p.bytes()<=budget.bytes()&&required_worker_budget(budget,p.bytes()).is_some());
+        // A constructor can leave a smaller SourceGround loan with a live
+        // reader. Once exclusive, top it up only if the entire Generated
+        // invoice fits. Otherwise retain the paid bounded worker unchanged.
+        if reusable && !self.busy && !other_busy && self.optional_jobs() == 0
+            && let Some(worker) = self.idle.as_mut().and_then(Arc::get_mut)
+            && let Some(gap) = budget.bytes().checked_sub(worker.bytes()).filter(|n| *n > 0)
+            && let Some(mut extra) = cache.reserve_temporary_cpu(gap)
+        {
+            extra.move_bytes_to(worker, gap).expect("same cache and exact generated worker gap");
+        }
         if !reusable && self
             .idle
             .as_ref()
@@ -264,14 +274,46 @@ impl SourceWorkerPool {
         self.optional = Arc::downgrade(&permit);
         Some(permit)
     }
-    /// Source tile cars are an actual startup dependency, after accepted
-    /// World preparation and before population construction. Use the same one
-    /// optional worker slot/Cache ledger; only its bootstrap exclusion differs.
-    pub(crate) fn reserve_parking<T>(&mut self,cache:&Cache<T>,bytes:usize)->Option<Arc<TemporaryCpu>>{
-        if self.required||self.constructor||self.busy||self.lent()||self.optional_jobs()!=0||bytes>PHYSICS_BYTES{return None;}
+    /// One live recipe can share the two-job cache with an already funded
+    /// CPU donor. Never borrow the donor's permit or start a second world.
+    /// A retired ticket still consumes its slot until the worker joins.
+    pub(crate) fn reserve_parking_beside_donor<T>(
+        &mut self,
+        cache: &Cache<T>,
+        donor: sop_world::streaming::Ticket,
+        bytes: usize,
+    ) -> Option<Arc<TemporaryCpu>> {
+        let row = cache.resident(donor.tile)?;
+        if row.ticket != donor
+            || row.readiness != sop_world::streaming::Readiness::Loading
+            || !row.cpu_required()
+            || row.required()
+            || row.gpu_requested()
+            || cache.job_limit() < 2
+            || cache.counts().pending_jobs != 1
+            || cache.cpu_headroom() < 2 * PHYSICS_BYTES
+            || self.bootstrap
+        {
+            return None;
+        }
+        self.fund_parking(cache, bytes)
+    }
+
+    /// The normal path waits for the single source lane. Startup parking
+    /// remains a prerequisite of population construction during bootstrap.
+    pub(crate) fn reserve_parking<T>(&mut self, cache: &Cache<T>, bytes: usize) -> Option<Arc<TemporaryCpu>> {
+        if self.busy { return None; }
+        self.fund_parking(cache, bytes)
+    }
+
+    fn fund_parking<T>(&mut self, cache: &Cache<T>, bytes: usize) -> Option<Arc<TemporaryCpu>> {
+        if self.required || self.constructor || self.lent() || self.optional_jobs() != 0 || bytes > PHYSICS_BYTES {
+            return None;
+        }
         self.release_idle();
-        let permit=Arc::new(cache.reserve_temporary_cpu(bytes)?);
-        self.optional=Arc::downgrade(&permit);Some(permit)
+        let permit = Arc::new(cache.reserve_temporary_cpu(bytes)?);
+        self.optional = Arc::downgrade(&permit);
+        Some(permit)
     }
     pub(crate) fn idle_bytes(&self) -> usize {
         if self.lent() {
@@ -297,6 +339,55 @@ mod tests {
     use super::*;
     use sop_world::streaming::{Budget, Demand, TileId};
     const MIB: usize = 1024 * 1024;
+    #[test]
+    fn live_parking_and_cpu_donor_remain_independently_funded_until_both_join() {
+        let tile = TileId(55, 59);
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(false, false, true);
+        let mut cache = Cache::<()>::new(Budget {
+            tiles: 2, jobs: 2, cpu_bytes: 3 * PHYSICS_BYTES, gpu_bytes: 1,
+        }).unwrap();
+        let row = Demand { tile, priority: 0, required: false, cpu_required: true, gpu_requested: false };
+        cache.reconcile([row]).unwrap();
+        let donor = cache.reserve_temporary_cpu(PHYSICS_BYTES).unwrap();
+        let ticket = cache.requests_admitted(0, |_, _| true)[0];
+        let denied = |pool: &mut SourceWorkerPool, cache: &Cache<()>| {
+            assert!(pool.reserve_parking_beside_donor(cache, ticket, PHYSICS_BYTES).is_none());
+        };
+        assert!(pool.reserve_parking(&cache, 1).is_none());
+        let pressure = cache.reserve_temporary_cpu(1).unwrap();
+        denied(&mut pool, &cache);
+        drop(pressure);
+        for (required, gpu_requested) in [(true, true), (false, true)] {
+            cache.reconcile([Demand { required, gpu_requested, ..row }]).unwrap();
+            denied(&mut pool, &cache);
+        }
+        cache.reconcile([row]).unwrap();
+        for (required, bootstrap) in [(true, false), (false, true)] {
+            pool.set_phase(required, bootstrap, true);
+            denied(&mut pool, &cache);
+        }
+        pool.set_phase(false, false, true);
+        pool.set_constructor(true);
+        denied(&mut pool, &cache);
+        pool.set_constructor(false);
+        let parking = pool.reserve_parking_beside_donor(&cache, ticket, PHYSICS_BYTES).unwrap();
+        assert_eq!(cache.cpu_headroom(), PHYSICS_BYTES);
+        let joined = parking.clone();
+        drop(parking);
+        denied(&mut pool, &cache);
+        cache.reconcile([row, Demand { tile: TileId(55, 60), ..row }]).unwrap();
+        assert!(cache.requests_admitted(pool.optional_jobs(), |_, _| true).is_empty());
+        drop(joined);
+        assert_eq!(pool.optional_jobs(), 0);
+        assert_eq!(donor.bytes(), PHYSICS_BYTES);
+        cache.reconcile([]).unwrap();
+        cache.reconcile([row]).unwrap();
+        denied(&mut pool, &cache);
+        assert!(!cache.finish(ticket, Ok(((), 1))));
+        drop(donor);
+        assert_eq!(cache.counts().cpu_bytes, 0);
+    }
     #[test]
     fn joined_passage_keeps_output_and_independent_donor_credit() {
         use sop_world::tile_job::physics_budget::GENERATED_MIN_BYTES;
@@ -637,6 +728,24 @@ mod tests {
             assert!(dropped.load(Ordering::SeqCst));assert_eq!(cache.counts().cpu_bytes,held.bytes());
             drop(held);assert_eq!(cache.counts().cpu_bytes,0);
         }
+    }
+    #[test]
+    fn constructor_handoff_preserves_short_loan_until_the_full_gap_fits() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        let cache = cache();
+        let mut pool = SourceWorkerPool::default();
+        pool.set_phase(true, false, false);
+        let full = WorkerBudget::Generated.bytes();
+        let paid = WorkerBudget::SourceGround.bytes();
+        let held = cache.reserve_temporary_cpu(cache.cpu_headroom() - full + 1).unwrap();
+        pool.give_back(cache.reserve_temporary_cpu(paid).unwrap());
+        pool.restore_with_budget(&cache, false, WorkerBudget::Generated);
+        assert_eq!(pool.idle_bytes(), paid);
+        assert_eq!(cache.cpu_headroom(), full - paid - 1);
+        drop(held);
+        pool.restore_with_budget(&cache, false, WorkerBudget::Generated);
+        assert_eq!(pool.idle_bytes(), full);
+        assert_eq!(cache.counts().cpu_bytes, full);
     }
     #[test]
     fn completed_constructor_hands_the_same_lane_back_to_normal_capture_without_refunding_live_work() {
