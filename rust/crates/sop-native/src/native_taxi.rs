@@ -868,16 +868,25 @@ impl State {
                 "{dest}   {choose}   {:.1}× {info}",
                 self.scale
             );
-            for i in 0..PLACES.len() {
-                let name = place_name(i, cs);
-                let _ = write!(
-                    self.rows[2 + i],
-                    "{} {}  {name}",
-                    if i == self.selected { ">" } else { " " },
-                    (i + 1) % 10
-                );
+            // Keep the whole list selectable without hiding the street ahead.
+            // Up/down follows number order, first down the left column.
+            let half = PLACES.len().div_ceil(2);
+            for row in 0..half {
+                for i in [row, row + half] {
+                    if i >= PLACES.len() {
+                        continue;
+                    }
+                    let name = place_name(i, cs);
+                    let cursor = if i == self.selected { ">" } else { " " };
+                    let chosen = if self.dest == Some(i) { "*" } else { " " };
+                    let _ = write!(
+                        self.rows[2 + row],
+                        "{cursor} {}{chosen} {name:<20}",
+                        (i + 1) % 10
+                    );
+                }
             }
-            Some(&self.rows)
+            Some(&self.rows[..2 + half])
         } else {
             let dx = c.x - game.walker.x;
             let dy = c.y - game.walker.y;

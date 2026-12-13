@@ -747,6 +747,7 @@ fn step(
     let (length, width) = (shape.length, shape.width);
     let look = a.route.lookahead(6. + a.speed * 1.2);
     let app = a.controller.taxi.as_ref().is_some_and(|order| order.firm.app());
+    let mut crossing_brake = false;
     let mut target = if app { (look.limit * 1.4).min(c.vmax() * 0.9) }
         else { (look.limit * a.cruise).min(c.vmax() * 0.75) };
     let (fx, fy) = (c.h.cos(), c.h.sin());
@@ -809,6 +810,23 @@ fn step(
         } else {
             crate::interaction::distance(o.vx, o.vy)
         };
+        if migrated && a.controller.taxi.is_some() && !crossing_brake
+            && o.kind == ObstacleKind::Car && ov > 1.
+            && dx * fx + dy * fy > 0. && (o.vx * fy - o.vy * fx).abs() > 1.
+        {
+            // Moving cross traffic can cut across the front of a physical
+            // cab before its centre enters the Source lane test. Preserve
+            // every driver rule and only constrain the physical speed request.
+            let radius = o.r + a.vehicle.collision_radius();
+            crossing_brake = a.vehicle.collision_offsets().any(|offset| {
+                external_motion::crossing_conflict(
+                    [dx - offset * fx, dy - offset * fy],
+                    [o.vx - c.vx, o.vy - c.vy],
+                    radius,
+                    a.speed,
+                )
+            });
+        }
         let mut lat = (o.x - here.x) * hy - (o.y - here.y) * hx;
         let mut along = (o.x - here.x) * hx + (o.y - here.y) * hy;
         let you =
@@ -1325,6 +1343,9 @@ fn step(
         // Keep Source's obstacle selection, signal, passing and honk decisions.
         // Translate its forward request to the physical chassis's braking range.
         target=target.min(external_motion::taxi_approach(gap,o.vx*fx+o.vy*fy,if app{0.8}else{1.5}));
+    }
+    if crossing_brake && retreat == 0. {
+        target = 0.;
     }
     let acc = if target > a.speed {if heavy{1.2}else{3.}} else { 9. };
     let braking=target < a.speed - 0.4 || (a.speed < 0.3 && target < 0.3);

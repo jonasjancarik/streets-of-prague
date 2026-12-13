@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R453 · Roster queries and Újezd
+
+6a77be7d7, opt3 2611f4ca, R452 remains delivered. The person index retained exact hits versus full scans, including spanning cells and hash collisions. Reused immutable tram and parked bounds, with scalar overflow. Three focused physics tests passed. R453 Immediate on Lidická averaged 29.45 ms over 1,775 frames, p95 76.91 ms. R2 preparation and query means were 3.61 and 0.42 ms versus 5.84 and 1.79 ms on R452 Mailbox. Different presentation and Auto timing preclude a controlled frame rate comparison. Windows capture was white. Manual and exit saves validated, 1,824 observed steps, exit 0. See `.codex-attachments/r453-immediate-measurements.json`.
+
+[Zipp to Újezd](evidence/rust-rapier-r2-smoke/1797188380725-7240/result.json) reached 502.98 m with 128.53 m to go before crossing sedan 1 and taxi 30 became loose. The passenger returned to Foot with 10,000 Kč. Arrival failed.
+
 ## 13 December 2026 — R452 · Playable preview, retained save and frame costs
 
 Delivered 98873f780, opt3 a03fa01a. A captured refresh now yields to required Scene preparation before it can own the lane. F5 survives a retained resume and exit reports the wait. The ordinary FIFO run passed step 698, reached 1,229 observed steps and validated manual and exit saves. [Wet driving, recovery, walking, menu and fresh restore](evidence/rust-rapier-r2-smoke/1797187378818-25880/result.json) passed with both exits 0. Previous players preserved. Batched page uploads retain per-chunk accounting. The phase budget admitted wall 2821 with 182,502 vertices in the frontage replay. Missing wall sources remain open.

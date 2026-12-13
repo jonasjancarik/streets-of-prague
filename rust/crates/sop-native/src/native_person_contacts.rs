@@ -309,10 +309,14 @@ impl NativePersonContacts {
             + self.records.allocated_payload_bytes()
     }
     fn charge(&mut self) -> Result<(), NetworkError> {
-        if self.last.work == self.limits.work {
+        self.charge_count(1)
+    }
+    fn charge_count(&mut self, n: usize) -> Result<(), NetworkError> {
+        if n > self.limits.work - self.last.work {
+            self.last.work = self.limits.work;
             return Err(NetworkError::Limit("native person contact work"));
         }
-        self.last.work += 1;
+        self.last.work += n;
         Ok(())
     }
     #[cfg(feature="rapier-physics")]
@@ -683,6 +687,29 @@ impl NativePersonContacts {
                     [game.walker.x, game.walker.y]
                 }
             };
+            // The tram frame and origin are fixed through this contact pass.
+            // Retain Source's order, including work for each skipped body,
+            // so exhaustion still interrupts before the same mutation.
+            let mut local = [0usize; sop_core::trams::MAX_TRAMS];
+            let mut count = 0;
+            let nearby = |t: &crate::native_motion::trams::TramBody| {
+                !((t.point[0]-origin[0]).abs()>=150. || (t.point[1]-origin[1]).abs()>=150.)
+            };
+            for (i,t) in trams.iter().enumerate().take(local.len()) {
+                if nearby(t) {
+                    local[count] = i;
+                    count += 1;
+                }
+            }
+            let candidates = || {
+                let tail = trams.iter().enumerate().skip(local.len()).filter(|(_,t)|nearby(t)).map(|(i,_)|i);
+                let mut next = 0;
+                local[..count].iter().copied().chain(tail).chain(std::iter::once(trams.len())).map(move |i| {
+                    let charges = i + usize::from(i < trams.len()) - next;
+                    next += charges;
+                    (charges, trams.get(i))
+                })
+            };
             self.civilian_ids.clear();
             for (id, _, _) in crowd.contact_people() {
                 if self.civilian_ids.len() == self.civilian_ids.capacity() { return Err(NetworkError::Limit("Source person contact snapshot")); }
@@ -700,9 +727,9 @@ impl NativePersonContacts {
                 if (p.x - origin[0]).abs() >= 120. || (p.y - origin[1]).abs() >= 120. {
                     continue;
                 }
-                for t in trams{
-                    self.charge()?;
-                    if (t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
+                for (work, body) in candidates() {
+                    self.charge_count(work)?;
+                    let Some(t) = body else { break };
                     let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("tram civilian owner"))?;
                     if (p.x-t.point[0]).abs()>=18.||(p.y-t.point[1]).abs()>=18.{continue}
                     if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,[p.x,p.y],p.support.height,0.3)?&&self.free(ground,hit.target)?{
@@ -767,8 +794,9 @@ impl NativePersonContacts {
                     self.last.held += 1;
                     continue;
                 }
-                for t in trams{
-                    self.charge()?;if(t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
+                for (work, body) in candidates() {
+                    self.charge_count(work)?;
+                    let Some(t) = body else { break };
                     let p=owner.person(key).ok_or(NetworkError::Invalid("tram external owner"))?;
                     if(p.point[0]-t.point[0]).abs()>=18.||(p.point[1]-t.point[1]).abs()>=18.{continue}
                     if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,p.point,Some(p.height),0.3)?&&self.external_free(ground,key,hit.target)?{self.record()?;owner.push(key,hit.target)?;self.mutation(Mutation::TramExternalPush{person:key,tram:t.key.id(),from:p.point,to:hit.target})?;}
@@ -840,8 +868,9 @@ impl NativePersonContacts {
                     self.last.held += 1;
                     return Ok(());
                 }
-                for t in trams{
-                    self.charge()?;if(t.point[0]-origin[0]).abs()>=150.||(t.point[1]-origin[1]).abs()>=150.{continue}
+                for (work, body) in candidates() {
+                    self.charge_count(work)?;
+                    let Some(t) = body else { break };
                     if(game.walker.x-t.point[0]).abs()>=18.||(game.walker.y-t.point[1]).abs()>=18.{continue}
                     if let Some(hit)=sop_core::trams::person_hit(&t.parts,&t.heights,[game.walker.x,game.walker.y],game.walker_support.height,0.35)?{
                         if self.records.len()+4>self.limits.records{return Err(NetworkError::Limit("tram SELF contact records"))}

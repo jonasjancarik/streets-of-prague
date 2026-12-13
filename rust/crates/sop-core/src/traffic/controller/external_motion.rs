@@ -99,6 +99,40 @@ pub(super) fn actual_progress(a: &Agent, point_limit: usize) -> Result<f64, Netw
     Ok(station - a.route.station())
 }
 
+/// Relative closest approach of two Source collision circles during the
+/// physical braking horizon. Ignore separating pairs and limit straight-line
+/// extrapolation through turns. Stationary queues use the normal gap policy.
+pub(super) fn crossing_conflict(
+    [x, y]: [f64; 2],
+    [vx, vy]: [f64; 2],
+    radius: f64,
+    speed: f64,
+) -> bool {
+    let closing = -(x * vx + y * vy);
+    if closing <= 0. {
+        return false;
+    }
+    let horizon = (0.18 + speed / 5.5).min(1.5);
+    let time = (closing / (vx * vx + vy * vy)).min(horizon);
+    (x + vx * time).powi(2) + (y + vy * time).powi(2) < (radius + 0.15).powi(2)
+}
+
+#[cfg(test)]
+#[test]
+fn passenger_taxi_yields_to_crossing_rear_before_lane_entry() {
+    // Újezd step 6862, taxi 30 and sedan 1. Replay with the front
+    // and rear sample points 1.35 m from their respective centres.
+    let x = -4352.8192 - -4353.8188 - 1.35 * ((-0.7718_f64).cos() + 1.7033_f64.cos());
+    let y = 2236.5779 - 2232.9424 - 1.35 * ((-0.7718_f64).sin() + 1.7033_f64.sin());
+    let (vx, vy) = (4.0826 + 0.6866, -2.5623 - 6.7969);
+    for lead in [0., 0.5, 0.8] {
+        assert!(crossing_conflict([x - lead * vx, y - lead * vy], [vx, vy], 1.8, 6.83));
+    }
+    assert!(!crossing_conflict([x, y], [-vx, -vy], 1.8, 6.83));
+    assert!(!crossing_conflict([x + 4., y], [vx, vy], 1.8, 6.83));
+    assert!(!crossing_conflict([x, y + 30.], [vx, vy], 1.8, 6.83));
+}
+
 // The physical brake transmits about 0.62 of the nominal deceleration.
 // Leave room for tyre slip and pedal response. Only count escape speed
 // along our heading, so a stopped or crossing vehicle gets the full gap.

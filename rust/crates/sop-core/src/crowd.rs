@@ -706,6 +706,13 @@ impl Crowd {
         {
             return Err(Error::Invalid("crowd threat"));
         }
+        // Same threat order and work charges for each civilian. Motion is
+        // immutable for this call, so share exact Source speeds across the
+        // common traffic roster. Larger rosters retain the scalar tail.
+        let mut speeds = [0.; 128];
+        for (out, c) in speeds.iter_mut().zip(threats) {
+            *out = distance(c.vx, c.vy);
+        }
         let q = Queries::new(env, self.limits.work);
         self.tick = (self.tick + 1) % 4;
         self.clock += dt;
@@ -737,11 +744,11 @@ impl Crowd {
                 }
             }
             if matches!(p.state, State::Walk | State::Hold) {
-                for c in threats {
+                for (index, c) in threats.iter().enumerate() {
                     if !q.charge() {
                         break;
                     }
-                    let speed = distance(c.vx, c.vy);
+                    let speed = speeds.get(index).copied().unwrap_or_else(|| distance(c.vx, c.vy));
                     if speed < 1.5 {
                         continue;
                     }

@@ -28,6 +28,7 @@ pub(super) struct Step {
     pub part: Part,
     pub bytes: usize,
 }
+#[derive(Clone)]
 pub(super) struct Plan {
     vertices: usize,
     index_bytes: usize,
@@ -147,6 +148,22 @@ impl Plan {
         }
         None
     }
+    /// Build a tentative cursor. It cannot consume the next image's RGB
+    /// credit or move the published cursor before submission acknowledgement.
+    pub fn mip_batch(
+        &self,
+        mut room: usize,
+        mut encode: impl FnMut(usize, u32, std::ops::Range<u32>, [u32; 2]),
+    ) -> Self {
+        let mut after = self.clone();
+        while let Some(step) = after.next(room) {
+            let Part::Mip {image, level, row, rows} = step.part else {break};
+            encode(image, level, row..row + rows, after.dimensions(level));
+            after.commit(step);
+            room -= step.bytes;
+        }
+        after
+    }
     pub fn commit(&mut self, step: Step) {
         match step.part {
             Part::Initialize => self.initialized = true,
@@ -197,6 +214,32 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn mip_batch_keeps_unacknowledged_cursor_and_stops_before_next_image() {
+        let mut p = Plan::new(1728, 1383 * 12, &[[1024, 1024], [512, 512]]).unwrap();
+        let budget = upload_budget::FRAME_BYTES;
+        while let Some(s) = p.next(budget) {
+            if matches!(s.part, Part::Mip { .. }) {break;}
+            p.commit(s);
+        }
+        let before = p.status();
+        let partial = p.mip_batch(2048, |image, level, rows, dims| {
+            assert_eq!((image, level, rows, dims), (0, 1, 0..1, [512, 512]));
+        });
+        assert_eq!(p.status(), before);
+        assert_eq!(partial.debited, p.debited + 2048);
+        let mut next_level = 1;
+        let after = partial.mip_batch(budget, |image, level, rows, dims| {
+            assert_eq!(image, 0);
+            assert_eq!(next_level, level);
+            assert_eq!(rows, u32::from(level == 1)..dims[1]);
+            next_level += 1;
+        });
+        assert_eq!(next_level, 11);
+        assert!(matches!(after.next(budget).unwrap().part, Part::Rgb {image: 1, row: 0, ..}));
+        assert_eq!(p.status(), before);
+        assert_eq!(after.debited - p.debited, (1024*1024-1)/3*4);
+    }
     fn drive(mut p: Plan, expected: usize) -> usize {
         let mut frames = 0;
         while !p.complete() {

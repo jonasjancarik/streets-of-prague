@@ -2,7 +2,7 @@
 use super::{Context, Duration, GpuImage, GpuModel, Result, ensure};
 use crate::native_asphalt::image::Mips;
 mod plan;
-use plan::{Part, Plan, Step};
+use plan::{Part, Plan};
 use sop_world::models::landmarks::upload_budget;
 const _:()=assert!(upload_budget::ROW_ALIGNMENT==wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize
     &&upload_budget::MIP_UNIFORM_BYTES==crate::building_plaster_mips::NO_FLIP_BYTES as usize);
@@ -10,7 +10,49 @@ pub(super) struct Upload {
     plan: Plan,
     mips: Mips,
     scratch: Vec<u8>,
-    submission:Option<(Step,wgpu::SubmissionIndex)>,
+    submission: Option<Submission>,
+}
+
+// Only the acknowledged plan may be observed or published. The tentative
+// cursor lives with the stripe and its paid staging until the GPU fence.
+struct Submission {
+    after: Plan,
+    index: wgpu::SubmissionIndex,
+    device: wgpu::Device,
+    started: web_time::Instant,
+}
+impl Drop for Upload {
+    fn drop(&mut self) {
+        // Cancellation and retirement are the only blocking path. The page
+        // still owns its full reservation until retirement returns.
+        if let Some(s) = &self.submission
+            && finish(&s.device, s.index.clone()).is_err()
+        {
+            s.device.destroy();
+        }
+    }
+}
+impl Upload {
+    fn submitted(&mut self, device: &wgpu::Device, index: wgpu::SubmissionIndex, after: Plan, left: &mut usize) {
+        *left -= after.debited - self.plan.debited;
+        self.submission = Some(Submission {
+            after, index, device: device.clone(), started: web_time::Instant::now(),
+        });
+    }
+    fn acknowledged(&mut self, device: &wgpu::Device) -> Result<bool> {
+        let Some(s) = &self.submission else {return Ok(true)};
+        match device.poll(wgpu::PollType::Wait {
+            submission_index: Some(s.index.clone()),
+            timeout: Some(Duration::ZERO),
+        }) {
+            Ok(_) => {
+                self.plan = self.submission.take().unwrap().after;
+                Ok(true)
+            }
+            Err(wgpu::PollError::Timeout) if s.started.elapsed() < Duration::from_secs(30) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
 }
 impl Upload {
     pub fn new(
@@ -91,14 +133,8 @@ pub(super) fn advance(
         return Ok(true);
     };
     let result = (|| -> Result<bool> {
-        // A timeout retains the actual submitted step and its paid Queue peak.
-        // Resume its acknowledgement before issuing ANY new writes; never
-        // duplicate an unacknowledged stripe or advance Source row/mip order.
-        if let Some((step,index))=&pending.submission{
-            finish(device,index.clone())?;
-            let step=*step;pending.submission=None;
-            pending.plan.commit(step);*left=left.saturating_sub(step.bytes);
-        }
+        // A previous frame already paid for the outstanding writes.
+        if !pending.acknowledged(device)? {return Ok(false);}
         while let Some(step) = pending.plan.next(*left) {
             match step.part {
                 Part::Initialize => {}
@@ -148,33 +184,24 @@ pub(super) fn advance(
                         rows,
                         &mut pending.scratch,
                     )?;
-                    let index=queue.submit([]);
-                    pending.submission=Some((step,index.clone()));
-                    finish(device,index)?;
-                    pending.submission=None;
+                    let mut after = pending.plan.clone();
+                    after.commit(step);
+                    pending.submitted(device, queue.submit([]), after, left);
+                    return Ok(false);
                 }
-                Part::Mip {
-                    image,
-                    level,
-                    row,
-                    rows,
-                } => {
+                Part::Mip { .. } => {
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                             label: Some("bounded Source landmark mip rows"),
                         });
-                    pending.mips.encode(
-                        device,
-                        &mut encoder,
-                        &gpu.images[image].texture,
-                        level,
-                        row..row + rows,
-                        pending.plan.dimensions(level),
-                    );
-                    let index=queue.submit([encoder.finish()]);
-                    pending.submission=Some((step,index.clone()));
-                    finish(device,index)?;
-                    pending.submission=None;
+                    let after = pending.plan.mip_batch(*left, |image, level, rows, dimensions| {
+                        pending.mips.encode(
+                            device, &mut encoder, &gpu.images[image].texture,
+                            level, rows, dimensions,
+                        );
+                    });
+                    pending.submitted(device, queue.submit([encoder.finish()]), after, left);
+                    return Ok(false);
                 }
             }
             pending.plan.commit(step);
