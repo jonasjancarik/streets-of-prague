@@ -262,6 +262,12 @@ pub struct ExternalBody {
 }
 impl ExternalBody {
     pub(crate) fn with_emergency(mut self,on:bool)->Self{self.emergency=on;self}
+    // The local coast integrator is deliberately inactive for a Rapier car.
+    // Its solved motion must still participate in the Source near-car query.
+    // This flag only publishes circles. It never schedules a second mover.
+    fn query_membership(active: bool, standing: bool, rigid: bool) -> (bool, bool) {
+        (active || (rigid && !standing), standing)
+    }
     pub fn from_vehicle(v: &CityVehicle, moving: bool, held: bool) -> Result<Self, NetworkError> {
         body_contact::validate(&v.car).map_err(|_| NetworkError::Invalid("external loose body"))?;
         if v.support.height.is_some_and(|h| !h.is_finite()) {
@@ -269,6 +275,8 @@ impl ExternalBody {
         }
         let c = &v.car;
         let d = c.dimensions();
+        let (moving,standing)=Self::query_membership(moving,
+            held || !sop_core::driving::native_coast::moving(c), c.external_motion.is_some());
         Ok(Self {
             key: BodyKey::City(v.id()),
             player: false,
@@ -285,7 +293,7 @@ impl ExternalBody {
             width: d.width,
             moving,
             mounted_rider: c.two_wheel().is_some() && c.rider.is_some(),
-            standing: held || !sop_core::driving::native_coast::moving(c),
+            standing,
         })
     }
 }
@@ -320,6 +328,8 @@ impl ExternalBody {
         player: bool,
     ) -> Result<Self, NetworkError> {
         body_contact::validate(car).map_err(|_| NetworkError::Invalid("owned host body"))?;
+        let (moving,standing)=Self::query_membership(moving,
+            !player && (held || !sop_core::driving::native_coast::moving(car)), car.external_motion.is_some());
         if support.height.is_none_or(|z| !z.is_finite()) {
             return Err(NetworkError::Invalid("owned host support"));
         }
@@ -339,7 +349,7 @@ impl ExternalBody {
             length: d.length,
             width: d.width,
             moving,
-            standing: !player && (held || !sop_core::driving::native_coast::moving(car)),
+            standing,
             mounted_rider: !player && car.two_wheel().is_some() && car.rider.is_some(),
         })
     }
@@ -2181,6 +2191,18 @@ pub(crate) fn paint(s: &str) -> Result<[f32; 4], NetworkError> {
 #[cfg(test)]
 mod r2_mover_tests {
     use super::*;
+    #[test]
+    fn rolling_rigid_owner_never_falls_between_snapshot_lists() {
+        for active in [false,true] {
+            for standing in [false,true] {
+                assert_eq!(ExternalBody::query_membership(active,standing,false),(active,standing));
+                let pair=ExternalBody::query_membership(active,standing,true);
+                assert!(pair.0 || pair.1);
+                if active || standing { assert_eq!(pair,(active,standing)); }
+                else { assert_eq!(pair,(true,false)); }
+            }
+        }
+    }
     #[test]
     fn source_car_seal_bank_is_heap_paid_and_transactional_on_one_mib_stack(){
         std::thread::Builder::new().name("Traffic-seal-1MiB".into()).stack_size(1024*1024).spawn(||{
