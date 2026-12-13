@@ -55,20 +55,25 @@ pub(super) fn cook(
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .as_ref()
             .context("actual Source IR required")?;
+        // Use the same sealed profile and conversion credit as direct R1
+        // cooks. The replacement worker already owns both allocations.
+        let limits = crate::native_physics::CookLimits::for_source(source);
+        let conversion = Cooked::conversion_bytes(source)
+            .map_err(|e| anyhow::anyhow!("R1 upgrade conversion: {e:?}"))?;
         let peak = sop_world::streaming::checked_bytes([
             tile.cpu_budget_bytes,
             pin_bytes,
-            Cooked::conversion_bytes(source)
-                .map_err(|e| anyhow::anyhow!("R1 upgrade conversion: {e:?}"))?,
-            crate::native_physics::CookLimits::default().reservation_bytes,
+            conversion,
+            limits.reservation_bytes,
         ])?;
         ensure!(
             peak <= worker_bytes,
             "R1 upgrade cook phase exceeds admitted worker"
         );
-        crate::native_physics::Cooked::prepare(
+        Cooked::prepare_with_conversion(
             source,
-            crate::native_physics::CookLimits::default(),
+            limits,
+            conversion,
             || cancel.load(Ordering::Acquire),
         )
         .map(Some)

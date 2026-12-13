@@ -591,8 +591,13 @@ impl State {
     #[cfg(feature="rapier-physics")]
     pub fn plan_for_posts(&self,cache:&Cache<PreparedTile>,homes:&[Option<Ticket>])->Result<Option<Plan>,Error>{
         for &home in homes.iter().flatten(){
-            if self.receipt(cache,home).is_none(){return self.plan_selected(cache,Some(home));}
-        }self.plan(cache)
+            if self.receipt(cache,home).is_none()
+                && let Some(plan)=self.plan_selected(cache,Some(home))?
+            {
+                return Ok(Some(plan));
+            }
+        }
+        Ok(None)
     }
     pub fn plan_for_parking(&self,cache:&Cache<PreparedTile>,home:Ticket)->Result<Option<Plan>,Error>{
         // A genuine current receipt completes ONLY this worker prerequisite.

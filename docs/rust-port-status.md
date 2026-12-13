@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R448 · Taxi recovery and presentation timing
+
+R448 ff869efce, opt3 6b9089f6. Seven taxi tests, pickup marker shader and shared Wasm check passed. The [Drtinova hire](evidence/rust-rapier-r2-smoke/1797182886328-16832/result.json) transferred to loose motion after a collision. The booking ended at 10,000 Kč. The [Hopla run](evidence/rust-rapier-r2-smoke/1797183151054-29036/result.json) hit a replacement cook limit on 49_58. Pickup marker publication was observed. Boarding, nearby visuals and fare remain open.
+
+Lidická FIFO Continue, F5, keyboard Zipp request, cancellation and exit passed. Source accepted both saves. 625 frames averaged 85.89 ms including 25.19 ms acquisition. Required poles for 52_57 and 51_57 waited through 14 replacements at step 714. Mailbox averaged 29.29 ms over 2,387 frames, 0.035 ms acquisition, white Windows capture. The timing windows include different simulation holds. No mode change, promotion or capability closure. Records in `.codex-attachments/r448-playable-batch` attempts 2 and 4.
+
 ## 13 December 2026 — R447 · Tram contact search and ground retention
 
 R447 1aac73b58, opt3 704e171d. One nearby tram selection now serves the parked-car pass. Paid support worlds reuse spare slots. Optional unallocated rail images can defer on overflow. Two support and three overlay tests passed. Ordinary FIFO Continue, F5, Source save checks and exit passed in `.codex-attachments/r447-playable-batch/normal-oldlink-2`. The first run exceeded the observer log bound. CPU spans went to a separate bounded file on retry.

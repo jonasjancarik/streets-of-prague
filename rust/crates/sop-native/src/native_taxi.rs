@@ -24,6 +24,103 @@ const PLACES: [(&str, f64, f64); 10] = [
     ("Letná", 14.4250, 50.0975),
     ("Vyšehrad", 14.4200, 50.0650),
 ];
+const PLACE_CS: [&str; 10] = [
+    "Staroměstské náměstí",
+    "Václavské náměstí",
+    "Hlavní nádraží",
+    "Karlovo náměstí",
+    "Náměstí Míru",
+    "Anděl",
+    "Újezd",
+    "Pražský hrad",
+    "Letná",
+    "Vyšehrad",
+];
+
+fn place_name(index: usize, cs: bool) -> &'static str {
+    if cs { PLACE_CS[index] } else { PLACES[index].0 }
+}
+
+#[derive(Default, Clone, Copy)]
+enum Notice {
+    #[default]
+    None,
+    Need(u32),
+    NoStreet,
+    Busy,
+    NoPassing,
+    NoRoute,
+    Cancelled,
+    Crash,
+    Accident,
+    Broke,
+    Timeout,
+    Away,
+    Arrived,
+}
+
+impl Notice {
+    // Keep the cause through cold landing support and language switches.
+    fn write(self, row: &mut String, paid: Option<(Firm, f64)>, cs: bool) {
+        use std::fmt::Write;
+        if let Some((firm, amount)) = paid {
+            let name = match firm {
+                Firm::Street => {
+                    if cs {
+                        "Pouliční taxi"
+                    } else {
+                        "Street taxi"
+                    }
+                }
+                Firm::Zipp => "Zipp",
+                Firm::Hopla => "Hopla",
+            };
+            let _ = write!(row, "{name}   {amount:.0} Kč");
+            if !matches!(self, Self::None) {
+                row.push_str("   ");
+            }
+        }
+        let (en, cz) = match self {
+            Self::None => return,
+            Self::Need(minimum) => {
+                if cs {
+                    let _ = write!(row, "Na taxi potřebuješ aspoň {minimum} Kč");
+                } else {
+                    let _ = write!(row, "Need {minimum} Kč for a taxi");
+                }
+                return;
+            }
+            Self::NoStreet => (
+                "No street here for a taxi to stop in",
+                "Tady nemá taxi kde zastavit",
+            ),
+            Self::Busy => (
+                "No taxi free nearby. Try again shortly",
+                "Poblíž není volné taxi. Zkus to za chvíli",
+            ),
+            Self::NoPassing => (
+                "No passing taxi. Try Zipp or Hopla",
+                "Žádné taxi nejede kolem. Zkus Zipp nebo Hopla",
+            ),
+            Self::NoRoute => ("No taxi route available", "Taxi nemůže najít cestu"),
+            Self::Cancelled => ("Taxi cancelled", "Taxi zrušeno"),
+            Self::Crash => (
+                "Taxi crashed. Ride was free",
+                "Taxi mělo nehodu. Jízda byla zdarma",
+            ),
+            Self::Accident => ("Your taxi had an accident", "Tvoje taxi cestou mělo nehodu"),
+            Self::Broke => ("Money ran out", "Došly ti peníze"),
+            Self::Timeout => ("Taxi gave up waiting", "Taxi čekání vzdalo a odjelo"),
+            Self::Away => (
+                "You walked away from your taxi",
+                "Jsi moc daleko, taxi ti odjelo",
+            ),
+            Self::Arrived => ("Arrived", "Jsi v cíli"),
+        };
+        row.push_str(if cs { cz } else { en });
+    }
+}
+
 const FIRMS: [Firm; 3] = [Firm::Street, Firm::Zipp, Firm::Hopla];
 const DIGITS: [KeyCode; 10] = [
     KeyCode::Digit1,
@@ -51,7 +148,7 @@ enum Action {
     Call(Firm),
     Cancel,
     Board,
-    Leave,
+    Leave(Notice),
     Go(usize),
 }
 #[derive(Default)]
@@ -71,7 +168,8 @@ pub(super) struct State {
     wait_scale: f64,
     loading: bool,
     landing_needed: Option<[f64; 2]>,
-    note: String,
+    note: Notice,
+    paid: Option<(Firm, f64)>,
     note_t: f64,
     marker_clock: f64,
     rows: [String; 12],
@@ -170,9 +268,9 @@ impl State {
                 Some(([p.x, p.y], [p.x, p.y]))
             }))
     }
-    fn close(&mut self, note: impl Into<String>) {
+    fn close(&mut self, note: Notice) {
         *self = Self {
-            note: note.into(),
+            note,
             note_t: 5.,
             wait_scale: self.wait_scale,
             ..Default::default()
@@ -224,7 +322,9 @@ impl State {
     }
     pub(super) fn status(&self, t: Option<&NativeTraffic>) -> serde_json::Value {
         let agent = t.and_then(|t| self.agent(t));
-        serde_json::json!({"state":format!("{:?}",self.phase),"selected":self.selected,"destination":self.dest,"metres":self.metres,"scale":self.scale,"loading":self.loading,"wait":self.wait,"note":self.note,
+        let mut note = String::new();
+        self.note.write(&mut note, self.paid, false);
+        serde_json::json!({"state":format!("{:?}",self.phase),"selected":self.selected,"destination":self.dest,"metres":self.metres,"scale":self.scale,"loading":self.loading,"wait":self.wait,"note":note,
  "agent":agent.map(|a|{let c=&a.vehicle().car;let order=a.taxi_order().unwrap();let left=order.stop.left(a.route());serde_json::json!({"id":a.vehicle().id(),"external_motion":c.external_motion,"x":c.x,"y":c.y,"speed":c.speed(),"left":left,"final":order.final_stop,"firm":format!("{:?}",order.firm),"fare":order.firm.fare(self.metres).ok()})})})
     }
 }
@@ -287,7 +387,7 @@ impl App {
     }
     pub(super) fn taxi_interact(&mut self) -> bool {
         if self.taxi.riding() {
-            self.taxi.pending = Some(Action::Leave);
+            self.taxi.pending = Some(Action::Leave(Notice::None));
             return true;
         }
         if !self.game.driving
@@ -317,8 +417,7 @@ impl App {
     }
     fn call_taxi(&mut self, firm: Firm) -> Result<()> {
         if !self.progress.wallet.has(firm.start().into()) {
-            self.taxi
-                .close(format!("Need {} Kč for a taxi", firm.start()));
+            self.taxi.close(Notice::Need(firm.start()));
             return Ok(());
         }
         let stream = self.streaming.as_ref().context("taxi roads")?;
@@ -334,7 +433,7 @@ impl App {
             Some((_, stop)) => Some(stop.clone()),
             None => stop(stream, at, false)?,
         }) else {
-            self.taxi.close("No street here for a taxi to stop in");
+            self.taxi.close(Notice::NoStreet);
             return Ok(());
         };
         let pickup = Pickup::new(g, kerb.clone(), SearchLimits::default())?;
@@ -395,9 +494,9 @@ impl App {
         }
         let Some(booking) = booking else {
             self.taxi.close(if firm.app() {
-                "No taxi free nearby. Try again shortly"
+                Notice::Busy
             } else {
-                "No passing taxi. Try Zipp or Hopla"
+                Notice::NoPassing
             });
             return Ok(());
         };
@@ -409,7 +508,7 @@ impl App {
         #[cfg(not(feature = "rapier-physics"))]
         let hired = t.hire_taxi(g, booking, &mut draw)?;
         if !hired {
-            self.taxi.close("No taxi route available");
+            self.taxi.close(Notice::NoRoute);
             return Ok(());
         }
         self.taxi.id = Some(id);
@@ -418,16 +517,19 @@ impl App {
         Ok(())
     }
 
-    fn end_taxi(&mut self, reason: &str) -> Result<()> {
+    fn end_taxi(&mut self, reason: Notice) -> Result<()> {
         let state = &mut self.taxi;
         let id = state.id.context("taxi owner")?;
         let t = self.city_traffic.as_mut().context("taxi traffic")?;
         let fare = state
             .agent(t)
             .filter(|a| !a.vehicle().car.overturned())
-            .map(|a| a.taxi_order().unwrap().firm.fare(state.metres))
+            .map(|a| {
+                let firm = a.taxi_order().unwrap().firm;
+                firm.fare(state.metres).map(|cost| (firm, cost))
+            })
             .transpose()?;
-        let mut note = reason.to_owned();
+        let mut payment = None;
         let stream = self.streaming.as_ref().context("taxi world")?;
         let world = GroundView::new(&self.mvp.as_ref().unwrap().world, Some(stream));
         let landing = if state.riding() {
@@ -451,7 +553,7 @@ impl App {
             );
             if let Some(p) = missing {
                 state.landing_needed = Some(p);
-                state.pending = Some(Action::Leave);
+                state.pending = Some(Action::Leave(reason));
                 return Ok(());
             }
             Some((point?, h))
@@ -469,16 +571,17 @@ impl App {
             w.vx = 0.;
             w.vy = 0.;
             self.game.walker_support.track(&world, w.x, w.y);
-            if let Some(cost) = fare {
+            if let Some((firm, cost)) = fare {
                 let paid = self.progress.wallet.take(cost.into(), "taxi");
-                note = format!("Taxi   {paid:.0} Kč   {reason}");
+                payment = Some((firm, paid));
             }
             self.eye_camera = Default::default();
             self.native_follow
                 .reset()
                 .map_err(|e| anyhow::anyhow!("taxi camera: {e:?}"))?;
         }
-        state.close(note);
+        state.close(reason);
+        state.paid = payment;
         Ok(())
     }
     fn taxi_route(&mut self, dest: Option<usize>) -> Result<()> {
@@ -542,9 +645,9 @@ impl App {
         {
             if ready {
                 self.end_taxi(if self.taxi.riding() {
-                    "Taxi crashed. Ride was free"
+                    Notice::Crash
                 } else {
-                    "Your taxi had an accident"
+                    Notice::Accident
                 })?;
             }
             return Ok(scale);
@@ -552,7 +655,7 @@ impl App {
         if ready && let Some(action) = self.taxi.pending.take() {
             match action {
                 Action::Call(firm) => self.call_taxi(firm)?,
-                Action::Cancel => self.end_taxi("Taxi cancelled")?,
+                Action::Cancel => self.end_taxi(Notice::Cancelled)?,
                 Action::Board => {
                     if self
                         .taxi
@@ -572,7 +675,7 @@ impl App {
                             .map_err(|e| anyhow::anyhow!("taxi camera: {e:?}"))?;
                     }
                 }
-                Action::Leave => self.end_taxi("")?,
+                Action::Leave(reason) => self.end_taxi(reason)?,
                 Action::Go(i) => {
                     if self
                         .taxi
@@ -593,9 +696,9 @@ impl App {
         let t = self.city_traffic.as_ref().context("taxi traffic")?;
         let Some(a) = self.taxi.agent(t) else {
             self.end_taxi(if self.taxi.riding() {
-                "Taxi crashed. Ride was free"
+                Notice::Crash
             } else {
-                "Your taxi had an accident"
+                Notice::Accident
             })?;
             return Ok(scale);
         };
@@ -608,9 +711,9 @@ impl App {
             self.taxi.metres += speed * dt * self.taxi.scale;
             if f64::from(order.firm.fare(self.taxi.metres)?) >= self.progress.wallet.balance {
                 if ready {
-                    self.end_taxi("Money ran out")?;
+                    self.end_taxi(Notice::Broke)?;
                 } else {
-                    self.taxi.pending = Some(Action::Leave);
+                    self.taxi.pending = Some(Action::Leave(Notice::Broke));
                 }
                 return Ok(None);
             }
@@ -636,9 +739,9 @@ impl App {
             self.taxi.wait -= dt;
             if ready && (self.taxi.wait < 0. || distance > 120.) {
                 self.end_taxi(if self.taxi.wait < 0. {
-                    "Taxi gave up waiting"
+                    Notice::Timeout
                 } else {
-                    "You walked away from your taxi"
+                    Notice::Away
                 })?;
             }
             return Ok(scale);
@@ -648,9 +751,9 @@ impl App {
         }
         if self.taxi.dest.is_some() && there {
             if ready {
-                self.end_taxi("Arrived")?;
+                self.end_taxi(Notice::Arrived)?;
             } else {
-                self.taxi.pending = Some(Action::Leave);
+                self.taxi.pending = Some(Action::Leave(Notice::Arrived));
             }
             return Ok(None);
         }
@@ -700,7 +803,7 @@ impl State {
         let enter = if pad { "X" } else { "E" };
         match self.phase {
             Phase::Off => {
-                self.rows[1].push_str(&self.note);
+                self.note.write(&mut self.rows[1], self.paid, cs);
                 return Some(&self.rows[..2]);
             }
             Phase::Menu => {
@@ -748,7 +851,7 @@ impl State {
             );
             let dest = self
                 .dest
-                .map_or(if cs { "Kam?" } else { "Where to?" }, |i| PLACES[i].0);
+                .map_or(if cs { "Kam?" } else { "Where to?" }, |i| place_name(i, cs));
             let info = if self.loading {
                 if cs {
                     "Načítání"
@@ -765,7 +868,8 @@ impl State {
                 "{dest}   {choose}   {:.1}× {info}",
                 self.scale
             );
-            for (i, (name, ..)) in PLACES.iter().enumerate() {
+            for i in 0..PLACES.len() {
+                let name = place_name(i, cs);
                 let _ = write!(
                     self.rows[2 + i],
                     "{} {}  {name}",

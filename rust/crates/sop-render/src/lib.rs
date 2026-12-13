@@ -1263,11 +1263,12 @@ impl Renderer {
             .unwrap_or_default()
     }
     pub fn retained_buffer_bytes(&self) -> u64 {
+        let indicators = self.navigation_indicators_status();
         self.camera.size()
             + self.minimap_status().map_or(0, |m| m.buffer_bytes)
             + self.navigation_map_status().map_or(0,|m|m.buffer_bytes)
             + self.navigation_route_status().map_or(0,|m|m.buffer_bytes)
-            + self.navigation_indicators_status().buffer_bytes
+            + indicators.buffer_bytes + indicators.taxi_buffer_bytes
             + self.retained_canopy_buffer_bytes()
             + self.retained_hatch_buffer_bytes()
             + self.retained_detailed_avatar_buffer_bytes()

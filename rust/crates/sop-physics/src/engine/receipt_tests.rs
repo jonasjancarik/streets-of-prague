@@ -735,6 +735,17 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
 #[cfg(not(target_arch="wasm32"))]
 #[test]
 fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
+    check_native_dense_tile(TileId(47,60));
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
+fn actual_praha_49_58_native_capture_cooks_inside_unchanged_byte_budgets() {
+    check_native_dense_tile(TileId(49,58));
+}
+
+#[cfg(not(target_arch="wasm32"))]
+fn check_native_dense_tile(tile_id: TileId) {
     use sop_world::{AssetSource,tile_job::TileBytes,ground_work::Profile,streaming::{Budget,Cache}};
     use std::{future::Future,path::PathBuf,task::{Context,Poll,Waker}};
     struct Files(PathBuf);
@@ -749,19 +760,19 @@ fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
     let context=Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let mut cache=Cache::<sop_world::tile_job::PreparedTile>::new(Budget{tiles:49,jobs:1,cpu_bytes:2*1024*1024*1024,gpu_bytes:1024*1024*1024}).unwrap();
     let baseline=cache.cpu_headroom();
-    cache.reconcile([sop_world::streaming::Demand{tile:TileId(47,60),required:true,cpu_required:true,gpu_requested:false,priority:100}]).unwrap();
+    cache.reconcile([sop_world::streaming::Demand{tile:tile_id,required:true,cpu_required:true,gpu_requested:false,priority:100}]).unwrap();
     let ticket=cache.requests()[0];
     let scene_credit=cache.reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES+R2_OWNER_RECORD_BYTES).unwrap();
     let worker=cache.reserve_temporary_cpu(sop_world::tile_job::physics_budget::WORKER_BYTES).unwrap();
-    let mut bytes=ready(TileBytes::fetch(&files,&index,TileId(47,60))).unwrap().with_ground_work(Profile::NativeFullCityCache49);
+    let mut bytes=ready(TileBytes::fetch(&files,&index,tile_id)).unwrap().with_ground_work(Profile::NativeFullCityCache49);
     ready(bytes.fetch_shell(&files,&index,sop_world::building_shell::Request::Requested));
     let tile=bytes.build_r1(index.clone(),Some(context),None,||false).unwrap();
     let source=Arc::clone(tile.physics.as_ref().unwrap().as_ref().unwrap());
-    let stats=source.stats();eprintln!("actual47_60 capture {stats:?}; tile_cpu={}",tile.cpu_budget_bytes);
+    let stats=source.stats();eprintln!("{tile_id:?} capture {stats:?}; tile_cpu={}",tile.cpu_budget_bytes);
     assert_eq!(source.capture_profile(),Profile::NativeFullCityCache49);
     assert!(stats.triangles>262_144 && stats.triangles<=1_000_000);
     assert!(stats.vertices<=262_144 && stats.peak_bytes<=32*1024*1024 && stats.work<=32_000_000);
-    for layer in source.layers(){eprintln!("actual47_60 layer {:?}/{:?} {:?}: vertices={} triangles={} construction={}",layer.kind(),layer.provenance(),layer.role(),layer.positions().len(),layer.triangles().len(),cook::layer_construction_bytes(layer.positions().len(),layer.triangles().len()).unwrap());}
+    for layer in source.layers(){eprintln!("{tile_id:?} layer {:?}/{:?} {:?}: vertices={} triangles={} construction={}",layer.kind(),layer.provenance(),layer.role(),layer.positions().len(),layer.triangles().len(),cook::layer_construction_bytes(layer.positions().len(),layer.triangles().len()).unwrap());}
     let limits=CookLimits::for_source(&source);
     assert_eq!((limits.vertices,limits.layers,limits.source_bytes,limits.reservation_bytes),(262_144,64,32*1024*1024,64*1024*1024));
     let conversion=Cooked::conversion_bytes(&source).unwrap();
@@ -770,7 +781,7 @@ fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
     assert_eq!(CookLimits::default().triangles,262_144);
     if stats.triangles-stats.overlap_triangles>262_144 {assert!(matches!(Cooked::prepare_with_conversion(&source,CookLimits::default(),conversion,||false),Err(CookError::Limit)),"historical solid count limit must still refuse");}
     let cooked=Cooked::prepare_with_conversion(&source,limits,conversion,||false).unwrap();
-    eprintln!("actual47_60 cooked {:?}; conversion={conversion}",cooked.stats());
+    eprintln!("{tile_id:?} cooked {:?}; conversion={conversion}",cooked.stats());
     assert_exact_source_groups(&source,&cooked);
     assert!(cooked.stats().construction_live_peak_bytes<=64*1024*1024);
     assert!(Arc::ptr_eq(&cooked.world,&tile.world));

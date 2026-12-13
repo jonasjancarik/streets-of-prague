@@ -1251,7 +1251,21 @@ impl Streaming {
             let work=p.plan(&self.cache,other)?;
             if let Some(work)=work {crate::native_physics_io::start_cook(work,runtime,proxy);}
             let other=self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+p.pending_jobs();
-            if self.worker_pool.optional_jobs()==0{self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy,continuation)?;}
+            // A sequence of private replacements can monopolize the idle
+            // cache boundary indefinitely. A blocked physical pole needs its
+            // authenticated wire job at that same boundary. Give it first
+            // refusal before planning another replacement, retaining all
+            // current tickets, worker limits and real temporary CPU charges.
+            #[cfg(feature="rapier-physics")]
+            let blocked_posts = self.wire_poles.waiting_source();
+            #[cfg(not(feature="rapier-physics"))]
+            let blocked_posts = false;
+            if blocked_posts && other == 0 {
+                self.start_wire_job(runtime, proxy, true)?;
+            }
+            if self.worker_pool.optional_jobs()==0 && !(blocked_posts && self.wires.pending_jobs()!=0) {
+                self.plan_r1_upgrade(p,other,eye,renderer,runtime,proxy,continuation)?;
+            }
         }
         let external=self.optional_source_jobs()+self.wires.pending_jobs()+self.shades.pending_jobs()+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs());
         // Only typed retained-capacity failures are automatically requeued.
@@ -1379,7 +1393,7 @@ impl Streaming {
         {
             self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),Some(page.ticket))?;
         }
-        if external==0 {self.start_wire_job(runtime,proxy)?;}
+        if external==0 {self.start_wire_job(runtime,proxy,false)?;}
         self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())?;
         if self.overlay_ground.current(&self.cache){self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;}
         self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;
@@ -1651,15 +1665,23 @@ impl Streaming {
         &mut self,
         runtime: &tokio::runtime::Runtime,
         proxy: &EventLoopProxy<Event>,
+        posts_only: bool,
     ) -> Result<()> {
         // Fine work starts after the existing coarse queue drains, sharing its
         // two-worker limit. New coarse demand can still use the remaining slot.
         if self.water.pending_jobs()!=0 || self.wires.pending_jobs() != 0 || self.cache.counts().pending_jobs != 0 {
             return Ok(());
         }
-        let selected=if let Some(home)=self.parking_wire_priority(){self.wires.plan_for_parking(&self.cache,home)?}else{
-            #[cfg(feature="rapier-physics")]{self.wires.plan_for_posts(&self.cache,self.wire_poles.source_wait())?}
-            #[cfg(not(feature="rapier-physics"))]{self.wires.plan(&self.cache)?}
+        #[cfg(feature="rapier-physics")]
+        let post = self.wires.plan_for_posts(&self.cache,self.wire_poles.source_wait())?;
+        #[cfg(not(feature="rapier-physics"))]
+        let post = None;
+        let selected = if post.is_some() || posts_only {
+            post
+        } else if let Some(home) = self.parking_wire_priority() {
+            self.wires.plan_for_parking(&self.cache,home)?
+        } else {
+            self.wires.plan(&self.cache)?
         };
         let Some(plan) = selected else {
             return Ok(());
