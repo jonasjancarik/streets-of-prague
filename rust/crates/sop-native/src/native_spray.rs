@@ -58,6 +58,26 @@ impl State {
     }
 }
 impl App {
+    /// Capture-only subset of the accepted ring for camera/depth checks.
+    /// Keep ring indices and f32 attributes, including drops from nearby peers.
+    pub(super) fn capture_spray_rows(&self) -> Option<serde_json::Value> {
+        let stream = self.streaming.as_ref()?;
+        let state = stream.spray.as_ref().filter(|s| s.epoch == self.scene_epoch
+            && s.map.ptr_eq(&Arc::downgrade(stream.index())))?;
+        let car = &self.game.car;
+        let now = state.ring.time as f32;
+        let mut rows = Vec::new();
+        for (i,d) in state.ring.drops.iter().enumerate() {
+            if (0.0..spray::LIFE as f32).contains(&(now - d.born))
+                && (f64::from(d.from[0]) - car.x).hypot(f64::from(d.from[2]) + car.y) < 12.
+            {
+                rows.push((i, d.from, d.born, d.velocity));
+                if rows.len() == 64 { break; }
+            }
+        }
+        Some(serde_json::json!({"time":now, "sequence":state.ring.sequence, "rows":rows}))
+    }
+
     fn spray_car(&self, key: Key) -> Option<&sop_core::driving::Car> {
         match key {
             Key::Original => self
@@ -156,11 +176,9 @@ impl App {
                     let Some(car) = self.spray_car(key) else {
                         failure = Some(anyhow::anyhow!("spray actual picture Car absent")); return;
                     };
-                    // Source viewRadius adds15, the lamp view adds25. Thus
-                    // lamp radius+2 is exactly Source viewRadius+12.
-                    if (car.x-view.point[0]).abs() >= view.radius+2.
-                        || (car.y-view.point[1]).abs() >= view.radius+2. { return; }
-                    if cut.is_some_and(|c| (car.x-f64::from(c[0])).hypot(car.y+f64::from(c[2])) < f64::from(c[3]) && ground > f64::from(c[1])) { return; }
+                    if !crate::native_vehicle_lights::drawn(view, cut, controlled, [car.x,car.y], ground) {
+                        return;
+                    }
                     if state.cars.len() == state.cars.capacity() {
                         failure = Some(anyhow::anyhow!("spray actual visible Car capacity")); return;
                     }

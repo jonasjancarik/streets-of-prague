@@ -6887,6 +6887,7 @@ impl App {
         record["street_detail"]=self.street_vegetation_status();
         record["static_tram"]=self.static_tram_status();record["mapped_water"]=self.water_status();
         record["weather_fx"]=self.weather_status();
+        record["spray_sample"]=self.capture_spray_rows().into();
         record["ironwork"]=self.street_ironwork_status();
         record["castle_horizon"]=self.castle_horizon_status();
         record["standing_trees"]=self.standing_tree_status();

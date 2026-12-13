@@ -156,6 +156,25 @@ pub struct State {
     shade_view:Option<(sop_render::source_viewpoint::View,Option<[f32;4]>,Option<Key>)>,
     logical_memory:Option<sop_world::streaming::TemporaryCpu>,
 }
+/// src/main.ts appends inCar before see(). Only peers are tested against
+/// the cutaway and view box. The lamp radius is Source viewRadius + 10 m.
+pub(super) fn drawn(
+    view: sop_render::source_viewpoint::View,
+    cut: Option<[f32; 4]>,
+    controlled: bool,
+    point: [f64; 2],
+    height: f64,
+) -> bool {
+    controlled || (in_view(view, point) && !cut.is_some_and(|[x, z, y, radius]| {
+        radius > 0. && height > f64::from(z)
+            && (point[0] - f64::from(x)).hypot(point[1] + f64::from(y)) < f64::from(radius)
+    }))
+}
+
+fn in_view(view: sop_render::source_viewpoint::View, point: [f64; 2]) -> bool {
+    (point[0] - view.point[0]).abs() < view.radius + 2.
+        && (point[1] - view.point[1]).abs() < view.radius + 2.
+}
 fn reserve<T>(n: usize) -> Result<Vec<T>> {
     let mut v = Vec::new();
     v.try_reserve_exact(n)?;
@@ -202,11 +221,12 @@ impl State {
     }
     pub fn source_shade_view(&mut self,view:sop_render::source_viewpoint::View,cut:Option<[f32;4]>,controlled:Option<Key>){self.shade_view=Some((view,cut,controlled));}
     pub fn shade_in_view(&self,key:Key,point:[f64;2])->bool{
-        self.shade_view.is_none_or(|(view,_,controlled)|controlled==Some(key)||(point[0]-view.point[0]).abs()<view.radius+2.&&(point[1]-view.point[1]).abs()<view.radius+2.)
+        self.shade_view.is_none_or(|(view,_,controlled)|controlled==Some(key)||in_view(view, point))
     }
     pub fn shade_eligible(&self,key:Key,point:[f64;2],height:f64)->bool{
-        let Some((_,cut,controlled))=self.shade_view else{return true;};
-        controlled==Some(key)||self.shade_in_view(key,point)&&!cut.is_some_and(|c|c[3]>0.&&(point[0]-f64::from(c[0])).hypot(point[1]+f64::from(c[2]))<f64::from(c[3])&&height>f64::from(c[1]))
+        self.shade_view.is_none_or(|(view, cut, controlled)| {
+            drawn(view, cut, controlled == Some(key), point, height)
+        })
     }
     pub fn shade_candidates(&self)->usize{self.shade_current.len()}
     pub fn logical_credit(&self)->usize{self.logical_memory.as_ref().map_or(0,|m|m.bytes())}
@@ -461,6 +481,19 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spray_and_shade_keep_the_driven_car_and_apply_strict_peer_boundaries() {
+        let view = sop_render::source_viewpoint::View { point: [10.,20.], height: 20., radius: 20., box_xy: None };
+        let cut = Some([10.,11.,-20.,3.]);
+        for point in [[10.,20.], [32.,20.], [10.,-2.], [10.,500.]] {
+            assert!(drawn(view, cut, true, point, 12.));
+            assert!(!drawn(view, cut, false, point, 12.));
+        }
+        assert!(drawn(view, cut, false, [10.,20.], 11.));
+        assert!(drawn(view, cut, false, [13.,20.], 12.));
+        assert!(drawn(view, None, false, [31.999,20.], 12.));
+    }
 
     #[test]
     fn actual_census_inputs_keep_source_shade_pool_limits_and_paid_ownership() {
