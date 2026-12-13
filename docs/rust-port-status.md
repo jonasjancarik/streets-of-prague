@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R413 · Walking reverse and bicycle power
+
+R413 matched Source walking reverse and pedal power on level ground. On Lidická the pedestrian walked to a real starter bicycle, mounted, backed up 4.62 m, pedaled, coasted, stopped without damage and dismounted. Fresh processes restored both Foot and bicycle saves. Curb behavior remains open.
+
+Runtime 09d70e220 sends rider thrust through the same Rapier wheels. The bicycle uses 250 W at full input with rolling and air resistance. Both vehicles use the Source 1.65 radius factor and request walking reverse at 1.5 m/s² toward 1.2 m/s. Only the bicycle pedals. The code does not write velocity or pose. Native strict 9.546s, opt3 103.942s (21273b68), shared Wasm compilation only 11.945s.
+
+Local r413bikea reproduced 2.50 m/s Moto reverse and 5.50 m/s bicycle speed at two seconds. Test b exposed insufficient bicycle run-up at 250 W. Test c retained the minimum speed and stopping window after a longer approach. Test d measured a 1.97 m turn against 3.30 m. Final r413bikee passed ten focused tests in 13.177s including compile. r413-compare.mjs replayed actual TwoWheel.step and drivingSpec. Five pedal/coast speeds differed by less than 0.005 m/s over ten seconds. Bike and Moto reverse turn radii were 3.284/4.111 m against 3.300/4.125 m. Level support only.
+
+Full-city High scripted immediate muted checks used isolated profiles. [Motorcycle first attempt](evidence/rust-rapier-r2-smoke/1797150285704-19844/result.json) failed 111.626s because the observer wrote over its copied input slot. Original bytes unchanged. [Motorcycle rerun](evidence/rust-rapier-r2-smoke/1797150429927-27072/result.json) passed 129.540s from R412 hand:3, reserving hand:2 for output. Reverse steering covered 1.838 m with forward velocity −1.198 m/s, followed by acceleration to 5.216 m/s, braking, dismount, walk and fresh Foot restore. The next input copied that exact Foot record to a distinct test slot.
+
+[Straight sidewalk ride](evidence/rust-rapier-r2-smoke/1797150616879-26016/result.json) failed 56.854s on damage 1.652 at tick 350. [Turn toward street](evidence/rust-rapier-r2-smoke/1797150706114-28144/result.json) failed 52.639s on damage 0.247 at tick 296 with both rays off ground. Contact cause unisolated. [Starter bicycle ride](evidence/rust-rapier-r2-smoke/1797150796143-16696/result.json) passed 151.757s after backing up before pedaling. Scene 495–639 pedaling to 3.546 m/s, 30 ticks coasting to 3.591 m/s on the street slope and stop at 744. Eye reported UnsupportedBody and showed the same chase camera as Third, consistent with non-headset vehicle follow in src/main.ts. No rider-eye or animation quality claim. [Fresh bicycle reload](evidence/rust-rapier-r2-smoke/1797151030735-31516/result.json) passed 54.884s with exact hand:2 SHA256 5617755b1009c1ac5979aadea824e1d63ae6e1f15106a55f59292a3652c50967, zero damage and wheel sequence matching Scene 108. All nine processes exited 0. No player or performance promotion. R385 remains the preview.
+
 ## 13 December 2026 — R411–412 · Rider braking and cold restoration
 
 R411–412 applied rider brake squeeze and road grip on Rapier wheels and kept startup gated until publication. A Prague fixture reached 5.44 m/s and stopped on Lidická with unchanged damage. A fresh process read the motorcycle save written on that ride and matched the two-wheel sequence at tick 108.
