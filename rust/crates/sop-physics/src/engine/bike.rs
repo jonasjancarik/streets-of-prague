@@ -254,7 +254,9 @@ impl Bike {
         let spec = self.profile.spec();
         let geometry=sop_world::models::cycles::wheel_geometry(self.profile.kind());
         let ride = self.profile.ride();
-        let max_steer = ((geometry.front - geometry.rear) / spec.radius)
+        // driveTune.ts BASE applies to the rider's radius, not the wheelbase.
+        let radius = spec.radius * 1.65;
+        let max_steer = ((geometry.front - geometry.rear) / radius)
             .atan()
             .min(((geometry.front - geometry.rear) * 9.81 * ride.lean.tan() / (speed * speed + 1.)).atan());
         let wanted = ctl.steer.clamp(-1., 1.) * max_steer;
@@ -275,14 +277,34 @@ impl Bike {
             0.
         };
         let rolling_back = input > 0. && speed < -0.3;
-        let cap = ctl.cap.map_or(1., |v| ((v - speed) / 1.5).clamp(0., 1.));
-        let gas = if braking || rolling_back || ctl.handbrake || self.fall.is_some() {
-            0.
+        let bike = self.profile.kind() == Kind::Bike;
+        let thrust = input.min(ctl.cap.map_or(1., |v| ((v - speed) / 2.).clamp(0., 1.)));
+        let riding = controls.is_some() && self.fall.is_none() && !ctl.handbrake;
+        let backing = riding && input < 0. && !braking;
+        let gas = if riding && !rolling_back { thrust.max(0.) } else { 0. };
+        // Source twoWheel.ts at stock tuning. A rider walks either machine
+        // backwards. The speed gap limits the request, never the body velocity.
+        let drive = if backing {
+            -((speed + 1.2) / FIXED_DT).clamp(0., 1.5)
+        } else if bike {
+            (250. * gas / (spec.mass * speed.abs().max(1.))).min(spec.accel).min(room)
         } else {
-            input * if input > 0. { cap } else { 1. }
+            (gas * spec.accel * (1. - (speed / spec.vmax).powi(2))).max(0.).min(room)
         };
-        let vmax = if gas < 0. { 2.5 } else { spec.vmax };
-        let engine = gas * spec.mass * spec.accel * (1. - (speed.abs() / vmax).powi(2)).max(0.);
+        let resistance = if backing {
+            0.
+        } else if bike && controls.is_some() {
+            0.6125 * 0.45 * speed.powi(2) / spec.mass + 0.006 * 9.81
+        } else if gas == 0. {
+            spec.drag
+        } else {
+            0.
+        };
+        // Rapier ignores a wheel's brake when its engine force is nonzero.
+        // Consume resistance once, first against forward thrust and then as
+        // rolling friction on both wheels when coasting.
+        let opposed = drive.max(0.).min(resistance).min(speed.max(0.) / FIXED_DT);
+        let engine = (drive - opposed) * spec.mass;
         let over = ctl.cap.map_or(0., |v| (speed - v).max(0.));
         self.braking = controls.is_some() && (braking || rolling_back || ctl.handbrake || over > 0.);
         let stopping = if ctl.handbrake && speed.abs() <= 0.3 {
@@ -292,11 +314,7 @@ impl Bike {
         } else {
             brake
         }.max((over * 2.).min(spec.brake));
-        let rolling = if gas.abs() < 0.01 {
-            spec.drag * spec.mass
-        } else {
-            0.
-        };
+        let rolling = (resistance - opposed) * spec.mass;
         let command = VehicleCommand {
             steering: [self.steer, 0., 0., 0.],
             engine_force: [0., engine, 0., 0.],
@@ -313,7 +331,7 @@ impl Bike {
         self.vehicle
             .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
-        self.pedaling = controls.is_some() && gas > 0.;
+        self.pedaling = bike && riding && thrust > 0.02;
         self.landing = None;
         let wheels = self.vehicle.controller().wheels();
         self.squeeze = squeeze;
@@ -363,7 +381,7 @@ impl Bike {
                 .any(|p| p.has_any_active_contact());
         let by = ((speed.abs() - 1.5) / 4.).clamp(0., 1.);
         let most = ride.lean.min((0.88 * ride.mu * tires.multiplier).atan());
-        let direct = ctl.steer.clamp(-1., 1.) * speed / spec.radius;
+        let direct = ctl.steer.clamp(-1., 1.) * speed / radius;
         if source_tip.is_some() && controls.is_none() {
             self.fall = Some(Fall::Over);
         }
@@ -502,6 +520,80 @@ mod tests {
         b.step();
         v.publish(b, 7, c).unwrap();
     }
+    #[test]
+    fn rider_walks_both_cycles_backwards_then_pulls_away_on_same_body() {
+        for kind in [Kind::Moto, Kind::Bike] {
+            let (mut b, mut v, mut c) = fixture(kind);
+            let owner = v.body();
+            for _ in 0..120 {
+                step(&mut b, &mut v, &mut c, None);
+            }
+            let start = c.x;
+            let drive = |throttle| Some(Controls { throttle, ..Default::default() });
+            for _ in 0..120 {
+                step(&mut b, &mut v, &mut c, drive(-1.));
+                assert!(!c.two_wheel().unwrap().pedaling);
+            }
+            eprintln!("{kind:?} backing vx={} dx={}", c.vx, c.x-start);
+            assert!((c.vx + 1.2).abs() < 0.05 && (c.x-start+1.93).abs() < 0.1);
+            for _ in 0..90 {
+                step(&mut b, &mut v, &mut c, drive(1.));
+            }
+            assert!(c.vx > 1. && v.fall.is_none());
+            assert_eq!(c.two_wheel().unwrap().pedaling, kind == Kind::Bike);
+            assert!(c.two_wheel().unwrap().wheels.is_none());
+            assert_eq!(owner, v.body());
+            assert_eq!(c.external_motion.unwrap().sequence, 330);
+        }
+    }
+
+    #[test]
+    fn slow_reverse_turn_uses_rider_radius_and_correct_yaw() {
+        for kind in [Kind::Bike, Kind::Moto] {
+            let (mut b, mut v, mut c) = fixture(kind);
+            let reverse = |steer| Some(Controls { throttle: -1., steer, ..Default::default() });
+            for _ in 0..120 {
+                step(&mut b, &mut v, &mut c, reverse(0.));
+            }
+            for _ in 0..60 {
+                step(&mut b, &mut v, &mut c, reverse(1.));
+            }
+            let mut travel = 0.;
+            let start = c.h;
+            for _ in 0..120 {
+                step(&mut b, &mut v, &mut c, reverse(1.));
+                travel += -(c.vx * c.h.cos() + c.vy * c.h.sin()) * FIXED_DT;
+            }
+            let radius = travel / (start - c.h);
+            let target = v.profile.spec().radius * 1.65;
+            eprintln!("{kind:?} reverse radius={radius} target={target} travel={travel}");
+            assert!(travel > 2. && v.fall.is_none());
+            assert!((radius / target - 1.).abs() < 0.1);
+        }
+    }
+
+    #[test]
+    fn bicycle_pedal_power_and_freewheel_match_level_source_ride() {
+        let (mut b, mut v, mut c) = fixture(Kind::Bike);
+        for _ in 0..120 {
+            step(&mut b, &mut v, &mut c, None);
+        }
+        let mut reference: f64 = 0.;
+        for tick in 1..=600 {
+            let throttle = if tick <= 480 { 1. } else { 0. };
+            let drive = 250. * throttle / (90. * reference.max(1.));
+            let drag = 0.6125 * 0.45 * reference.powi(2) / 90. + 0.006 * 9.81;
+            reference = (reference - drag * FIXED_DT).max(0.) + drive * FIXED_DT;
+            step(&mut b, &mut v, &mut c, Some(Controls { throttle, ..Default::default() }));
+            assert_eq!(c.two_wheel().unwrap().pedaling, throttle > 0.);
+            if tick % 120 == 0 {
+                eprintln!("pedal tick={tick} expected={reference} actual={}", c.vx);
+                assert!((reference - c.vx).abs() < 0.01);
+            }
+        }
+        assert!(v.fall.is_none());
+    }
+
     #[test]
     fn moto_brake_squeeze_and_release_follow_supported_wheels() {
         let (mut b, mut v, mut c) = fixture(Kind::Moto);
@@ -714,7 +806,9 @@ mod tests {
                 for _ in 0..120 {
                     step(&mut b, &mut v, &mut c, None);
                 }
-                for _ in 0..210 {
+                // The bicycle needs a longer run-up at the rider's 250 W
+                // power limit. Keep the same minimum speed and stopping window.
+                for _ in 0..if kind == Kind::Bike { 420 } else { 210 } {
                     step(&mut b, &mut v, &mut c, Some(Controls {
                         throttle: 0.6, cap: Some(6.), ..Default::default()
                     }));
