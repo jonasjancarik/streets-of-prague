@@ -21,8 +21,8 @@
 //! its first `update_vehicle` call (and again only if the wheel count changed). This
 //! module performs no per-step allocation of its own.
 //!
-//! Wheel rays: the query filter excludes only this chassis rigid body (and therefore its
-//! colliders). Every other collider, including other dynamic bodies, can act as ground.
+//! Wheel rays exclude this chassis, sensors, people and horizontal post proxies.
+//! Other dynamic bodies can act as ground.
 //! Colliders inserted since the last `world.step()` may not yet be in the broad phase
 //! and therefore may be invisible to wheel rays until the next step.
 
@@ -39,8 +39,10 @@ pub const WHEEL_COUNT: usize = 4;
 /// Source post/root-circle gameplay proxies have horizontal contacts only.
 /// They are never physical wheel/ground support. No body identity is encoded.
 pub(super) const SOURCE_ROOT_PROXY_TAG: u64 = 0x534f5054524f4f54;
+pub(super) const PERSON_PROXY: u128 = 0x534f50504552534f_u128 << 64;
 pub(super) fn support_collider(_: ColliderHandle, collider: &rapier3d_f64::geometry::Collider) -> bool {
-    !collider.is_sensor() && (collider.user_data >> 64) as u64 != SOURCE_ROOT_PROXY_TAG
+    !collider.is_sensor() && collider.user_data != PERSON_PROXY
+        && (collider.user_data >> 64) as u64 != SOURCE_ROOT_PROXY_TAG
 }
 /// The only accepted controller timestep. The world's `integration_parameters.dt`
 /// must equal it as well, so the controller impulses match the caller's step.

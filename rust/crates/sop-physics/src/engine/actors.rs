@@ -1,4 +1,4 @@
-//! Bounded temporary kinematic legacy actors. They never publish actor movement.
+//! Bounded temporary contact bodies. They never publish actor movement.
 //! Full IDs/shape ownership are captured before Game; later legacy motion is not
 //! compared against that pose when the once-only solved receipt is delivered.
 use super::{
@@ -468,10 +468,18 @@ impl Proxies {
             // Explicit first-profile interoperability: frictionless kinematic
             // peer contacts. Public0.36.1 exposes whole-step normal impulse but
             // not the full-step world tangent basis. Never guess that impulse.
-            let (body, collider) = b.world.insert(
-                RigidBodyBuilder::kinematic_velocity_based().pose(s.pose()),
-                collider,
-            );
+            let (body, collider) = if matches!(s.key,Key::Person(_)|Key::ExternalPerson(_)|Key::Walker) {
+                // One translational effective mass for the whole character,
+                // independent of animation shape. Only the chassis keeps
+                // solved motion. Source owns the actual knock and fall.
+                b.world.insert(
+                    RigidBodyBuilder::dynamic().gravity_scale(0.).lock_rotations().pose(s.pose()),
+                    collider.mass(75.).user_data(super::raycast_vehicle::PERSON_PROXY)
+                        .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS|ActiveHooks::MODIFY_SOLVER_CONTACTS),
+                )
+            } else {
+                b.world.insert(RigidBodyBuilder::kinematic_velocity_based().pose(s.pose()),collider)
+            };
             self.slots[i] = Some(Slot {
                 source: *s,
                 body: Body { body, collider },
@@ -668,8 +676,21 @@ impl Proxies {
     /// contact phase. Rapier may integrate this collision-only proxy internally;
     /// restore that sealed pose before receipts/queries/publication. Service
     /// remains the sole mover and performs its actual update at the later phase.
-    pub(super) fn restore_frozen_trams(&self,b:&mut Backend)->Result<(),Error>{
-        for s in self.slots.iter().flatten().filter(|s|matches!(s.source.key,Key::Tram(_))){
+    /// People likewise expose their sealed pose and incoming velocity to
+    /// contact consumers, including the strongest-hit injury selector.
+    pub(super) fn restore_frozen_sources(&self,b:&mut Backend)->Result<(),Error>{
+        for s in self.slots.iter().flatten().filter(|s|matches!(s.source.key,Key::Tram(_)|Key::Person(_)|Key::ExternalPerson(_)|Key::Walker)){
+            let body=&mut b.world.bodies[s.body.body];
+            if body.is_dynamic() {
+                if !body.translation().is_finite() || !body.rotation().is_finite() ||
+                    !body.linvel().is_finite() || !body.angvel().is_finite() {
+                    return Err(Error::BackendAt("nonfinite solved person contact"));
+                }
+                let angular=Vector::from_array(s.source.angular_velocity);
+                let lever=body.center_of_mass()-body.position().translation;
+                body.set_linvel(Vector::from_array(s.source.velocity)+angular.cross(lever),false);
+                body.set_angvel(angular,false);
+            }
             let pose=s.source.pose();b.world.bodies[s.body.body].set_position(pose,false);
             let collider=&mut b.world.colliders[s.body.collider];let local=*collider.position_wrt_parent().ok_or(Error::Backend)?;
             collider.set_position(pose*local);let aabb=collider.compute_aabb();b.world.broad_phase.set_aabb(&b.world.integration_parameters,s.body.collider,aabb);
@@ -771,7 +792,7 @@ mod tests {
             let mut b=Backend::new();b.world.gravity=Vector::ZERO;let mut proxies=Proxies::default();proxies.prepare(&mut b,&input).unwrap();
             let car=sop_core::driving::Car::new(0.,0.,0.);let d=car.dimensions();let x=sop_core::trams::STEP+sop_core::trams::SECTION/2.+d.length/2.-0.1;
             let(body,collider)=b.world.insert(RigidBodyBuilder::dynamic().translation(Vector::new(x,1.4,0.)),ColliderBuilder::cuboid(d.length/2.,d.height/2.,d.width/2.).mass(car.mass()));
-            proxies.before(&mut b,&input).unwrap();let v=b.world.bodies[body].linvel();let w=b.world.bodies[body].angvel();b.step();proxies.restore_frozen_trams(&mut b).unwrap();proxies.after(&b,collider,v,w).unwrap();
+            proxies.before(&mut b,&input).unwrap();let v=b.world.bodies[body].linvel();let w=b.world.bodies[body].angvel();b.step();proxies.restore_frozen_sources(&mut b).unwrap();proxies.after(&b,collider,v,w).unwrap();
             for slot in proxies.slots.iter().flatten(){assert_eq!(b.world.bodies[slot.body.body].position(),&slot.source.pose());assert_eq!(b.world.bodies[slot.body.body].linvel().x,speed);assert_eq!(b.world.colliders[slot.body.collider].position(),&(slot.source.pose()* *b.world.colliders[slot.body.collider].position_wrt_parent().unwrap()));}
             let hit=proxies.contacts().copied().max_by(|a,b|a.closing_speed.total_cmp(&b.closing_speed));
             if let Some(hit)=hit{assert!(matches!(hit.key,Key::Tram(key)if key.id()==full_id&&key.epoch()==7&&key.part()==2));}assert!(b.finite());
@@ -905,12 +926,37 @@ mod tests {
         // No Backend::step or CollisionPipeline ran to make either query work.
     }
     #[test]
+    fn overlapping_person_cannot_jack_a_parked_car_or_support_wheels() {
+        let mut b=Backend::new();
+        b.world.gravity=Vector::ZERO;
+        let (body,collider)=b.world.insert(RigidBodyBuilder::dynamic(),
+            ColliderBuilder::cuboid(1.,0.5,0.5).mass(1100.).user_data(super::super::bridge_opening::SOURCE_ORIGIN));
+        let mut input=Inputs::default();
+        let pose=glam::DMat4::from_translation(glam::DVec3::new(0.65,-0.75,0.35));
+        input.push(Snapshot{key:Key::Walker,primitive:Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},
+            matrix:pose.to_cols_array_2d(),velocity:[0.;3],angular_velocity:[0.;3],mass:0.}).unwrap();
+        let mut proxies=Proxies::default();
+        proxies.prepare(&mut b,&input).unwrap();
+        let person=proxies.slots[0].unwrap().body;
+        assert!(!super::super::raycast_vehicle::support_collider(person.collider,&b.world.colliders[person.collider]));
+        for _ in 0..120 {
+            proxies.before(&mut b,&input).unwrap();
+            b.step();
+            proxies.restore_frozen_sources(&mut b).unwrap();
+            proxies.after(&b,collider,Vector::ZERO,Vector::ZERO).unwrap();
+            assert!(b.world.narrow_phase.contact_pair(collider,person.collider).is_some());
+            assert!(b.world.bodies[body].translation().length()<1e-8);
+            assert!(b.world.bodies[body].angvel().length()<1e-8);
+            proxies.acknowledge();
+        }
+    }
+    #[test]
     fn glancing_proxy_contact_relays_only_genuine_accumulated_normal_once() {
         let mut b = Backend::new();
         b.world.gravity = Vector::ZERO;
         let (body, collider) = b.world.insert(
             RigidBodyBuilder::dynamic().linvel(Vector::new(4., 0., 1.)),
-            ColliderBuilder::cuboid(1., 0.5, 0.5).mass(1100.),
+            ColliderBuilder::cuboid(1., 0.5, 0.5).mass(1100.).user_data(super::super::bridge_opening::SOURCE_ORIGIN),
         );
         let mut input = Inputs::default();
         input
@@ -935,6 +981,7 @@ mod tests {
             let v = b.world.bodies[body].linvel();
             let w = b.world.bodies[body].angvel();
             b.step();
+            proxies.restore_frozen_sources(&mut b).unwrap();
             proxies.after(&b, collider, v, w).unwrap();
             if let Some(c) = proxies.contacts().next() {
                 hit = Some(*c);
@@ -948,6 +995,8 @@ mod tests {
         let hit = hit.unwrap();
         assert_eq!(hit.key, Key::Walker);
         assert!(hit.impulse[0] > 0. && hit.closing_speed > 1.);
+        assert!(hit.impulse[0] < 500., "finite person impulse {:?}",hit.impulse);
+        assert_eq!(hit.other_velocity,[0.;3]);
         assert!(
             hit.impulse[2].abs() < 1e-10,
             "no fabricated tangent {:?}",

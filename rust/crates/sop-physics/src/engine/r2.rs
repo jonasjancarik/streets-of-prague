@@ -1018,7 +1018,7 @@ impl Scene {
                 }
             }
             self.backend.step_with_sources(&self.chunks);
-            r.proxies.restore_frozen_trams(&mut self.backend)?;
+            r.proxies.restore_frozen_sources(&mut self.backend)?;
             self.steps += 1;
             if !self.backend.finite() {
                 return Err(Error::BackendAt("nonfinite solved world"));

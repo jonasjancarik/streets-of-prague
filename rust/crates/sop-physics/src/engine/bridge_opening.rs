@@ -24,8 +24,32 @@ impl Hooks<'_>{
     }
 }
 impl PhysicsHooks for Hooks<'_>{
-    fn filter_contact_pair(&self,c:&PairFilterContext)->Option<SolverFlags>{super::trunks::root_proxy::Hooks.filter_contact_pair(c)}
+    fn filter_contact_pair(&self,c:&PairFilterContext)->Option<SolverFlags>{
+        // Finite-mass contact proxies only participate in the vehicle pairs
+        // previously admitted by the kinematic person bridge. Source owns
+        // walking, ground support and person/person interactions.
+        use super::raycast_vehicle::PERSON_PROXY;
+        let a=c.colliders[c.collider1].user_data;
+        let b=c.colliders[c.collider2].user_data;
+        if a==PERSON_PROXY || b==PERSON_PROXY {
+            let (tag,body)=if a==PERSON_PROXY {(b,c.rigid_body2)} else {(a,c.rigid_body1)};
+            return (tag>>64==SOURCE_ORIGIN>>64 && c.bodies.get(body?)?.is_dynamic())
+                .then_some(SolverFlags::COMPUTE_RIGID_IMPULSES);
+        }
+        super::trunks::root_proxy::Hooks.filter_contact_pair(c)
+    }
     fn modify_solver_contacts(&self,c:&mut ContactModificationContext){
+        if [c.collider1,c.collider2].iter().any(|h|c.colliders[*h].user_data==super::raycast_vehicle::PERSON_PROXY) {
+            // A new Source pose may already overlap a vehicle. Keep every
+            // manifold point and relative approach speed, but don't convert
+            // that pre-existing overlap into a fresh push on each rebind.
+            if let Some(m)=c.rigid_mut(){
+                for point in m.solver_contacts.iter_mut() {
+                    if point.dist<0. {point.dist=0.;}
+                }
+            }
+            return;
+        }
         super::trunks::root_proxy::Hooks.modify_solver_contacts(c);
         let a=&c.colliders[c.collider1];let b=&c.colliders[c.collider2];
         let (id,handle,body,tag,first)=if let Some(id)=tile(a){(id,c.collider1,c.rigid_body2,b.user_data,true)}else if let Some(id)=tile(b){(id,c.collider2,c.rigid_body1,a.user_data,false)}else{return;};
