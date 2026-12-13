@@ -45,6 +45,7 @@ pub struct DrawStats {
     pub river_mirror_slab_draws:u64,pub river_mirror_slab_culled:u64,
     pub chimney_draws:u64,pub chimney_puffs:u64,
     pub spray_draws:u64,pub spray_drops:u64,
+    pub skid_draws:u64,pub skid_pieces:u64,
     /// Source "Lights reflect" (streaks.ts): draws and streak quads drawn.
     pub streak_draws:u64,pub streaks:u64,
     pub light_fx_draws:u64,pub light_fx_beams:u64,pub light_fx_searchlights:u64,pub light_fx_glints:u64,

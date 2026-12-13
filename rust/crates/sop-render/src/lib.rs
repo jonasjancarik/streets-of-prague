@@ -157,6 +157,7 @@ pub mod mapped_water;
 pub mod precipitation;
 pub mod umbrellas;
 pub mod spray;
+pub mod skids;
 pub mod chimney_smoke;
 mod mist_sheets;
 pub mod local_mist;
@@ -1292,7 +1293,7 @@ impl Renderer {
             + self.mapped_fence_uniform_bytes()
             + self.precipitation.as_ref().map_or(0, |_|precipitation::GPU_BUFFER_BYTES)
             + if self.chimney_smoke.is_some(){224}else{0}
-            + self.spray_status().map_or(0,|s|s.gpu_retained)
+            + self.spray_status().map_or(0,|s|s.gpu_retained + s.skid_gpu_bytes)
             + self.umbrella_status().map_or(0,|s|s.gpu_retained)
             + if self.local_mist_ready(){(sop_world::local_mist::VERTICES*52*2+sop_world::local_mist::INDICES*2+128)as u64}else{0}
             + self.retained_city_car_buffer_bytes()

@@ -6157,7 +6157,7 @@ impl App {
                     // This same preparation order is reused for GPU recovery.
                     if prepare_asphalt {
                         let samples=renderer.source_scene().context("required Source effects scene")?.sample_count();
-                        renderer.prepare_spray(samples).await.context("required Source tyre spray bank")?;
+                        renderer.prepare_native_spray(samples).await.context("required Source tyre spray bank")?;
                         renderer.prepare_chimney_smoke(samples).await.context("required Source chimney vapour bank")?;
                         renderer.prepare_light_fx(samples).await.context("required Source LIGHT_FX bank")?;
                     }
@@ -6889,6 +6889,7 @@ impl App {
         record["static_tram"]=self.static_tram_status();record["mapped_water"]=self.water_status();
         record["weather_fx"]=self.weather_status();
         record["spray_sample"]=self.capture_spray_rows().into();
+        record["skid_sample"]=self.capture_skid_rows().into();
         record["ironwork"]=self.street_ironwork_status();
         record["castle_horizon"]=self.castle_horizon_status();
         record["standing_trees"]=self.standing_tree_status();

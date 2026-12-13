@@ -2477,6 +2477,14 @@ impl Renderer {
                 kit.draw(&mut pass, stone, windows, camera.view_projection, &self.pages, &mut stats);
             }
             stats.foot_shade_encode_ms = elapsed(foot_shade_start);
+            // Source skids render at order 1, over decks and below wet reflections.
+            if let Some(spray)=&self.spray {
+                pass.set_bind_group(0,&self.bind,&[]);
+                pass.set_bind_group(2,&source.empty,&[]);
+                pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);
+                spray.draw_skids(&mut pass,&mut stats);
+                pass.set_bind_group(1,&source.empty,&[]);
+            }
             // Source streaks (renderOrder 3): additive over the finished opaque
             // ground, before the lamps' panes and glows.
             if streak_count>0&&let Some(streaks)=&self.source_streaks{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);streaks.draw(&mut pass,streak_count,&mut stats);pass.set_bind_group(1,&source.empty,&[]);}

@@ -10,6 +10,8 @@ use sop_core::{
     vehicle::{Drive, FourWheelClass},
 };
 
+#[path="skid.rs"]
+mod skid;
 #[path="police_handoff.rs"]
 mod police_handoff;
 #[path="police_mass.rs"]pub(super) mod police_mass;
@@ -33,6 +35,8 @@ pub struct Hatch {
     gear: f64,
     reverse_wait: f64,
     braking: bool,
+    rear_lock:f64,
+    skid:[f64;2],
     sequence: u64,
 }
 impl Hatch {
@@ -214,6 +218,7 @@ impl Hatch {
             gear: 1.,
             reverse_wait: 0.,
             braking: false,
+            rear_lock:0.,skid:[0.;2],
             sequence: 0,
         })
     }
@@ -393,6 +398,8 @@ impl Hatch {
             .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
         super::wheel_damage::scrub(&mut self.vehicle,&mut backend.world,damage.wheels,self.mass,if self.spec.drive==Drive::Fwd{0.6}else if self.spec.drive==Drive::Rwd{0.51}else{0.55})?;
+        self.sample_skid(skid::Inputs{velocity,omega,com,speed:abs,brake,handbrake:ctl.handbrake,
+            pull,braking,engine,driven_front:front,road:tires.multiplier},damage.wheels);
         self.wheel_damage=Some(damage);
         self.landing = None;
         let wheels = self.vehicle.controller().wheels();
@@ -464,6 +471,7 @@ impl Hatch {
         car.w = s.angvel.y;
         car.steer = self.steer;
         car.braking = self.braking;
+        [car.skid_front,car.skid_back] = self.skid;
         car.pitch = f.y.atan2(f.x.hypot(f.z));
         car.roll = pose.axes[1][2].atan2(pose.axes[2][2]);
         car.travel = std::array::from_fn(|i| self.neutral[i] - s.wheels[i].suspension_length);

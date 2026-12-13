@@ -1,4 +1,5 @@
 //! Actual picture/full-Car readers feed src/spray.ts; no second vehicle mover.
+mod skids;
 use crate::{App, native_vehicle_lights::Key};
 use anyhow::{Context, Result, ensure};
 use sop_world::{
@@ -13,6 +14,7 @@ use std::{
 const CARS: usize = crate::native_vehicle_lights::MAX_BODIES;
 pub struct State {
     ring: spray::State<Key>,
+    tracks: skids::Tracks<Key>,
     cars: Vec<Emitter<Key>>,
     map: Weak<MapIndex>,
     epoch: u32,
@@ -26,6 +28,7 @@ impl State {
     fn try_new<T>(cache:&Cache<T>)->Result<Option<Self>>{
         let bytes = size_of::<Self>()
             + spray::DROPS * spray::DROP_BYTES
+            + skids::Tracks::<Key>::wheel_bytes(CARS) + sop_render::skids::BUFFER_BYTES as usize
             + CARS * (size_of::<Emitter<Key>>() + size_of::<(Key, f64)>())
             + size_of::<MapIndex>()
             + 16
@@ -36,6 +39,7 @@ impl State {
         ensure!(cars.capacity() == CARS, "spray exact emitter capacity");
         Ok(Some(Self {
             _memory: memory,
+            tracks: skids::Tracks::new(CARS)?,
             ring: spray::State::new(CARS, 0x53505259)?,
             cars,
             map: Weak::new(),
@@ -48,13 +52,14 @@ impl State {
         let count=count.max(CARS);if count>spray::LOGICAL_WORK_LIMIT{return Ok(false);}
         if slot.is_none(){let Some(state)=Self::try_new(cache)?else{return Ok(false);};*slot=Some(state);}
         let state=slot.as_mut().unwrap();if count<=state.ring.capacity(){return Ok(true);}
-        let bytes=count*(size_of::<Emitter<Key>>()+size_of::<(Key,f64)>())+size_of::<(Vec<Emitter<Key>>,Vec<(Key,f64)>,Option<TemporaryCpu>)>();
+        let bytes=skids::Tracks::<Key>::wheel_bytes(count)+count*(size_of::<Emitter<Key>>()+size_of::<(Key,f64)>())+size_of::<(Vec<Emitter<Key>>,Vec<(Key,f64)>,Option<TemporaryCpu>)>();
         let Some(memory)=cache.reserve_temporary_cpu(bytes)else{return Ok(false);};
         let mut cars=Vec::new();cars.try_reserve_exact(count)?;ensure!(cars.capacity()==count,"Source spray grown emitters");cars.extend_from_slice(&state.cars);
-        state.ring.grow_capacity(count)?;state.cars=cars;state.logical_memory=Some(memory);Ok(true)
+        let install=state.tracks.prepare_growth(count)?;
+        state.ring.grow_capacity(count)?;install();state.cars=cars;state.logical_memory=Some(memory);Ok(true)
     }
     pub fn status(&self, epoch: u32, map: &Arc<MapIndex>) -> serde_json::Value {
-        serde_json::json!({"epoch":self.epoch,"current_owner":epoch==self.epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"time":self.ring.time,"emitted":self.ring.emitted,"live":self.ring.live(),"next":self.ring.next,"sequence":self.ring.sequence,"rows_hash":format!("{:016x}",self.ring.hash()),"emitters":self.cars.len(),"live_car_owed":self.ring.owners(),"logical_capacity":self.ring.capacity(),"logical_credit":self.logical_memory.as_ref().map(|m|m.bytes()),"cpu_credit":self._memory.bytes(),"cpu_bytes":size_of::<Self>()+self.ring.bytes()-size_of::<spray::State<Key>>()+self.cars.capacity()*size_of::<Emitter<Key>>()+size_of::<MapIndex>()+16+1024,"audio":"Source has no spray-specific cue","error":self.error})
+        serde_json::json!({"epoch":self.epoch,"current_owner":epoch==self.epoch&&self.map.ptr_eq(&Arc::downgrade(map)),"time":self.ring.time,"emitted":self.ring.emitted,"live":self.ring.live(),"skid_pieces":self.tracks.pieces.len(),"skid_laid":self.tracks.laid,"skid_missing":self.tracks.missing,"next":self.ring.next,"sequence":self.ring.sequence,"rows_hash":format!("{:016x}",self.ring.hash()),"emitters":self.cars.len(),"live_car_owed":self.ring.owners(),"logical_capacity":self.ring.capacity(),"logical_credit":self.logical_memory.as_ref().map(|m|m.bytes()),"cpu_credit":self._memory.bytes(),"cpu_bytes":size_of::<Self>()+self.ring.bytes()+self.tracks.bytes()-size_of::<spray::State<Key>>()+self.cars.capacity()*size_of::<Emitter<Key>>()+size_of::<MapIndex>()+16+1024,"audio":"Source has no spray-specific cue","error":self.error})
     }
 }
 impl App {
@@ -78,15 +83,29 @@ impl App {
         Some(serde_json::json!({"time":now, "sequence":state.ring.sequence, "rows":rows}))
     }
 
-    fn spray_car(&self, key: Key) -> Option<&sop_core::driving::Car> {
+    /// Capture only the newest mark pieces. Keep ordinary status independent
+    /// of the ring size and never expose pieces from a retired scene.
+    pub(super) fn capture_skid_rows(&self)->Option<serde_json::Value>{
+        let stream=self.streaming.as_ref()?;
+        let state=stream.spray.as_ref().filter(|s|s.epoch==self.scene_epoch
+            && s.map.ptr_eq(&Arc::downgrade(stream.index())))?;
+        let tracks=&state.tracks;
+        let rows:Vec<_>=(tracks.laid.saturating_sub(24)..tracks.laid).map(|id|{
+            let p=tracks.pieces[id as usize%sop_render::skids::SLOTS];
+            (id,p.corners,p.mark)
+        }).collect();
+        Some(serde_json::json!({"time":state.ring.time,"laid":tracks.laid,"rows":rows}))
+    }
+
+    fn spray_body(&self, key: Key) -> Option<(&sop_core::driving::Car,&sop_core::support::Support)> {
         match key {
             Key::Original => self
                 .player_vehicle
                 .body(&self.game, crate::native_motion::Key::Foreground)
-                .map(|p| p.0),
+                .map(|p| (p.0,p.1)),
             Key::City(id) => {
                 if self.player_vehicle.city_id() == Some(id) {
-                    return Some(&self.game.car);
+                    return Some((&self.game.car,&self.game.car_support));
                 }
                 self.city_motion
                     .as_ref()
@@ -95,12 +114,12 @@ impl App {
                     .or_else(|| self.police.owner.as_ref().and_then(|p| p.vehicle(id)))
                     .or_else(|| self.fire.owner.as_ref().and_then(|p| p.vehicle(id)))
                     .or_else(|| self.medical.owner.as_ref().and_then(|p| p.vehicle(id)))
-                    .map(|v| &v.car)
+                    .map(|v| (&v.car,&v.support))
                     // The accepted light picture also contains genuine logical
                     // parked cars, before their lease moves into Motion/Traffic.
                     .or_else(|| self.parking.live.as_ref()
                         .and_then(|r| r.logical().find(|p| p.id() == id))
-                        .map(|p| p.car()))
+                        .map(|p| (p.car(),p.support())))
             }
         }
     }
@@ -122,7 +141,8 @@ impl App {
         let detail = crate::native_weather_detail::Detail::new(conditions, self.graphics_settings.inputs().look);
         gpu.renderer.stage_spray(stream.index(),self.scene_epoch,&state.ring.drops,state.ring.sequence,
             detail.spray_visible(state.ring.time - state.ring.last),
-            frame,witness)
+            frame,witness)?;
+        gpu.renderer.stage_skids(stream.index(),self.scene_epoch,&state.tracks.pieces,state.tracks.laid)
     }
     pub(super) fn refresh_spray_picture(&mut self) -> Result<()> {
         if !self.options.stream
@@ -152,11 +172,16 @@ impl App {
             let now = self.weather.borrow().time;
             if state.epoch != self.scene_epoch || !state.map.ptr_eq(&Arc::downgrade(&map)) {
                 state.ring.reset(now);
+                state.tracks.reset();
                 self.weather.borrow_mut().spray_steps.reset(now);
                 state.epoch = self.scene_epoch;
                 state.map = Arc::downgrade(&map);
             }
-            state.ring.retain(|key| self.spray_car(key).is_some());
+            state.ring.retain(|key| self.spray_body(key).is_some());
+            state.tracks.retain(|key| self.spray_body(key).is_some());
+            let weather=self.progress.weather.conditions();
+            let snow=weather.cover*(1.-weather.cleared);
+            let world=self.streaming.as_ref().context("skid world unavailable")?;
             state.cars.clear();
             let cut = self.standing_tree_cut()?;
             // Source order: controlled, loose, traffic, police, fire, medical. Within a
@@ -175,7 +200,7 @@ impl App {
                     else if matches!(key, Key::City(id) if self.medical.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 5 }
                     else { 2 };
                     if rank != family { return; }
-                    let Some(car) = self.spray_car(key) else {
+                    let Some((car,support)) = self.spray_body(key) else {
                         failure = Some(anyhow::anyhow!("spray actual picture Car absent")); return;
                     };
                     if !crate::native_vehicle_lights::drawn(view, cut, controlled, [car.x,car.y], ground) {
@@ -185,11 +210,18 @@ impl App {
                         failure = Some(anyhow::anyhow!("spray actual visible Car capacity")); return;
                     }
                     let d = car.dimensions();
+                    let two=car.two_wheel().is_some();
+                    let bike=matches!(car.kind(), sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike));
+                    let tyre=skids::Car{key,point:[car.x,car.y],heading:car.h,dimensions:[d.length,d.width],
+                        speed:car.vx.hypot(car.vy),back:car.skid_back,front:car.skid_front,two,bike,traffic:rank==2};
+                    if let Err(e)=state.tracks.update(now,snow,tyre,|x,y|{
+                        use sop_core::play::Ground;
+                        world.ready(x,y).then(||support.view(world).height(x,y))
+                    }){failure=Some(e);return;}
                     state.cars.push(Emitter {
                         key, point: [car.x,car.y], heading: car.h, ground,
                         velocity: [car.vx,car.vy], dimensions: [d.length,d.width],
-                        two: car.two_wheel().is_some(),
-                        bike: matches!(car.kind(), sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)),
+                        two, bike,
                     });
                 });
                 if let Some(e) = failure {
@@ -220,7 +252,8 @@ impl App {
                 detail.spray_visible(now - state.ring.last),
                 frame,
                 witness,
-            )
+            )?;
+            gpu.renderer.stage_skids(&map,self.scene_epoch,&state.tracks.pieces,state.tracks.laid)
         })();
         state.error = result.as_ref().err().map(|e| format!("{e:#}"));
         self.streaming.as_mut().unwrap().spray = Some(state);

@@ -1,5 +1,5 @@
 //! Source tyre spray: no texture, body, independent clock or per-step Queue writes.
-crate::antialiasing::visit::fields!(Ready; pipeline);
+crate::antialiasing::visit::fields!(Ready; pipeline, skids);
 use crate::{CameraUniform, Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_world::{
@@ -53,6 +53,7 @@ impl Frame {
     }
 }
 struct Upload {
+    skids: Option<crate::skids::Upload>,
     data: Vec<Drop>,
     frame: Frame,
     camera: CameraUniform,
@@ -66,6 +67,7 @@ struct Upload {
     dirty: bool,
 }
 pub struct Ready {
+    skids: Option<crate::skids::Ready>,
     owner: Arc<()>,
     scene: Arc<()>,
     generation: u64,
@@ -78,6 +80,9 @@ pub struct Ready {
 }
 #[derive(serde::Serialize)]
 pub struct Status {
+    pub skid_gpu_bytes:u64,
+    pub skid_upload_bytes:u64,
+    pub skid_upload_calls:u64,
     pub count: usize,
     pub epoch: u32,
     pub token: u64,
@@ -115,6 +120,12 @@ pub fn vertex_shader() -> Result<String> {
 const ATTRIBUTES:[wgpu::VertexAttribute;3]=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32,2=>Float32x3];
 impl Renderer {
     pub async fn prepare_spray(&mut self, samples: u32) -> Result<()> {
+        self.prepare_spray_bank(samples,false).await
+    }
+    pub async fn prepare_native_spray(&mut self, samples:u32)->Result<()> {
+        self.prepare_spray_bank(samples,true).await
+    }
+    async fn prepare_spray_bank(&mut self,samples:u32,native_marks:bool)->Result<()> {
         ensure!(self.spray.is_none(), "spray bank already installed");
         let source = self
             .source_scene
@@ -135,6 +146,12 @@ impl Renderer {
         ensure!(limits.max_uniform_buffer_binding_size>=96 && limits.max_buffer_size>=(DROPS*DROP_BYTES) as u64,"spray hardware buffer limits");
         if vertex_instances{ensure!(limits.max_vertex_attributes>=3&&limits.max_vertex_buffers>=1&&limits.max_vertex_buffer_array_stride>=DROP_BYTES as u32,"spray exact vertex limits");}
         else{ensure!(limits.max_storage_buffer_binding_size as usize>=DROPS*DROP_BYTES,"spray hardware storage limit");}
+        let marks = if native_marks {
+            ensure!(limits.max_vertex_attributes>=5 && limits.max_vertex_buffers>0 &&
+                limits.max_vertex_buffer_array_stride>=size_of::<crate::skids::Piece>() as u32 &&
+                limits.max_buffer_size>=crate::skids::BUFFER_BYTES,"Source skid device limits");
+            Some((crate::skids::shader()?,crate::skids::Upload::new()?))
+        }else{None};
         let mut data = Vec::new();
         data.try_reserve_exact(DROPS)?;
         ensure!(data.capacity() == DROPS, "spray exact latest ring capacity");
@@ -225,6 +242,10 @@ impl Renderer {
                 multiview_mask: None,
                 cache: None,
             });
+        let (skids,skid_upload)=match marks {
+            Some((code,u))=>(Some(crate::skids::Ready::new(self,&pl,samples,code)),Some(u)),
+            None=>(None,None),
+        };
         // Pop both scopes before any await, in LIFO order.
         #[cfg(target_arch="wasm32")]
         let submission=self.queue.submit([]);
@@ -241,6 +262,7 @@ impl Renderer {
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         self.spray = Some(Ready {
+            skids,
             owner: self.lighting_owner.clone(),
             scene: source.city_token().clone(),
             generation: self.source_generation,
@@ -250,6 +272,7 @@ impl Renderer {
             pipeline,
             vertex_instances,
             upload: Mutex::new(Upload {
+                skids:skid_upload,
                 data,
                 frame: bytemuck::Zeroable::zeroed(),
                 camera: bytemuck::Zeroable::zeroed(),
@@ -290,6 +313,7 @@ impl Renderer {
         );
         let mut u = b.upload.lock().unwrap();
         let owner = u.epoch == epoch && u.map.ptr_eq(&Arc::downgrade(map));
+        if !owner && let Some(m)=&mut u.skids {m.reset();}
         if !owner || u.sequence != sequence || u.data.is_empty() {
             u.data.clear();
             u.data.extend_from_slice(drops);
@@ -309,6 +333,14 @@ impl Renderer {
         u.visible = visible;
         Ok(())
     }
+    pub fn stage_skids(&self,map:&Arc<MapIndex>,epoch:u32,pieces:&[crate::skids::Piece],laid:u64)->Result<()>{
+        let b=self.spray.as_ref().context("Source skid bank absent")?;
+        self.device_loss.check_owner(&b.owner)?;
+        let mut u=b.upload.lock().unwrap();
+        ensure!(u.epoch==epoch && u.map.ptr_eq(&Arc::downgrade(map)),"skid picture owner");
+        let token=u.token;
+        u.skids.as_mut().context("native skid upload absent")?.stage(token,pieces,laid)
+    }
     pub(crate) fn flush_spray(&self, camera: &CameraUniform) -> Result<(u64, u64)> {
         let Some(b) = &self.spray else {
             return Ok((0, 0));
@@ -321,8 +353,12 @@ impl Renderer {
             u.camera.view_projection == camera.view_projection && u.camera.eye == camera.eye,
             "spray exact final camera"
         );
+        let token=u.token;
+        let (skid_bytes,skid_calls)=if let (Some(b),Some(m))=(&b.skids,&mut u.skids){
+            b.flush(&self.queue,m,token)?
+        }else{(0,0)};
         if u.flushed == u.token {
-            return Ok((0, 0));
+            return Ok((skid_bytes,skid_calls));
         }
         // Alternate only when the ring changes; a frame-only update uses the current ring.
         let mut bytes = 96;
@@ -337,12 +373,15 @@ impl Renderer {
         let calls = if u.dirty { 2 } else { 1 };
         u.dirty = false;
         u.flushed = u.token;
-        Ok((bytes, calls))
+        Ok((bytes+skid_bytes, calls+skid_calls))
     }
     pub fn spray_status(&self) -> Option<Status> {
         self.spray.as_ref().map(|b| {
             let u = b.upload.lock().unwrap();
             Status {
+                skid_gpu_bytes: if b.skids.is_some(){crate::skids::BUFFER_BYTES}else{0},
+                skid_upload_bytes:u.skids.as_ref().map_or(0,|m|m.bytes),
+                skid_upload_calls:u.skids.as_ref().map_or(0,|m|m.calls),
                 count: if u.visible { DROPS } else { 0 },
                 epoch: u.epoch,
                 token: u.token,
@@ -365,6 +404,13 @@ impl Renderer {
     }
 }
 impl Ready {
+    pub(crate) fn draw_skids<'a>(&'a self,pass:&mut wgpu::RenderPass<'a>,stats:&mut DrawStats){
+        let u=self.upload.lock().unwrap();
+        if u.map.strong_count()==0||u.token!=u.flushed{return;}
+        if let (Some(m),Some(rows))=(&self.skids,&u.skids){
+            m.draw(rows,u.token,u.frame.control[2],&self.binds[u.slot],pass,stats);
+        }
+    }
     pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
         let u = self.upload.lock().unwrap();
         if !u.visible || u.map.strong_count() == 0 || u.token != u.flushed {

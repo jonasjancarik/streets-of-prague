@@ -24,6 +24,7 @@ pub(super) struct Bike {
     steer: f64,
     pedaling: bool,
     braking: bool,
+    rear_skid:f64,
     roll_target: f64,
     roll_impulse: f64,
     fall: Option<Fall>,
@@ -158,6 +159,7 @@ impl Bike {
             steer: 0.,
             pedaling: false,
             braking: false,
+            rear_skid:0.,
             roll_target: 0.,
             roll_impulse: 0.,
             fall: if source_loose{car.two_wheel().and_then(|s|s.fell)}else{None},
@@ -296,6 +298,7 @@ impl Bike {
             .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
         self.pedaling = controls.is_some() && gas > 0.;
+        self.rear_skid=if ctl.handbrake && speed.abs()>1. && self.vehicle.controller().wheels()[1].raycast_info().is_in_contact {0.8}else{0.};
         self.landing = None;
         let wheels = self.vehicle.controller().wheels();
         let ground = wheels.iter().any(|w| w.raycast_info().is_in_contact);
@@ -398,6 +401,7 @@ impl Bike {
         car.w = s.angvel.y;
         car.steer = self.steer;
         car.braking = self.braking;
+        car.skid_front=0.;car.skid_back=self.rear_skid;
         car.pitch = f.y.atan2(f.x.hypot(f.z));
         car.roll = pose.axes[1][2].atan2(pose.axes[2][2]);
         car.travel = std::array::from_fn(|i| {
