@@ -24,7 +24,8 @@ pub(super) struct Bike {
     steer: f64,
     pedaling: bool,
     braking: bool,
-    rear_skid:f64,
+    squeeze: f64,
+    skid: [f64; 2],
     roll_target: f64,
     roll_impulse: f64,
     fall: Option<Fall>,
@@ -159,7 +160,8 @@ impl Bike {
             steer: 0.,
             pedaling: false,
             braking: false,
-            rear_skid:0.,
+            squeeze: 0.,
+            skid: [0.; 2],
             roll_target: 0.,
             roll_impulse: 0.,
             fall: if source_loose{car.two_wheel().and_then(|s|s.fell)}else{None},
@@ -258,13 +260,23 @@ impl Bike {
         let wanted = ctl.steer.clamp(-1., 1.) * max_steer;
         self.steer += (wanted - self.steer) * (1. - (-ride.rate * 3. * FIXED_DT).exp());
         let input = ctl.throttle.clamp(-1., 1.);
-        let brake = if input * speed < -0.15 {
-            input.abs()
+        // Source twoWheel.ts lever timing and RIDE limits at default tuning.
+        // Rapier alone resolves the requested impulses at the two ray contacts.
+        let braking = input < 0. && speed > 0.3;
+        let squeeze = (self.squeeze + if braking { FIXED_DT } else { -2. * FIXED_DT } / 0.3)
+            .clamp(0., 1.);
+        let mu = ride.mu * tires.multiplier;
+        let lateral = (speed * omega.y).abs() / 9.81;
+        let room = ((0.88 * mu).powi(2) - lateral * lateral).max(0.).sqrt() * 9.81;
+        let brake = squeeze * (ride.stop * 9.81).min(0.88 * mu * 9.81);
+        let back = if ctl.handbrake && speed.abs() > 0.3 {
+            (0.35 * mu * 9.81).min(room)
         } else {
             0.
         };
+        let rolling_back = input > 0. && speed < -0.3;
         let cap = ctl.cap.map_or(1., |v| ((v - speed) / 1.5).clamp(0., 1.));
-        let gas = if brake > 0. || ctl.handbrake || self.fall.is_some() {
+        let gas = if braking || rolling_back || ctl.handbrake || self.fall.is_some() {
             0.
         } else {
             input * if input > 0. { cap } else { 1. }
@@ -272,10 +284,14 @@ impl Bike {
         let vmax = if gas < 0. { 2.5 } else { spec.vmax };
         let engine = gas * spec.mass * spec.accel * (1. - (speed.abs() / vmax).powi(2)).max(0.);
         let over = ctl.cap.map_or(0., |v| (speed - v).max(0.));
-        self.braking = controls.is_some() && (brake > 0. || ctl.handbrake || over > 0.);
-        let stopping = (brake * spec.brake)
-            .max(if ctl.handbrake { spec.brake } else { 0. })
-            .max((over * 2.).min(spec.brake));
+        self.braking = controls.is_some() && (braking || rolling_back || ctl.handbrake || over > 0.);
+        let stopping = if ctl.handbrake && speed.abs() <= 0.3 {
+            spec.brake // retain the parking hold
+        } else if rolling_back {
+            spec.brake * 0.5
+        } else {
+            brake
+        }.max((over * 2.).min(spec.brake));
         let rolling = if gas.abs() < 0.01 {
             spec.drag * spec.mass
         } else {
@@ -286,7 +302,7 @@ impl Bike {
             engine_force: [0., engine, 0., 0.],
             brake: [
                 (stopping * spec.mass * 0.6 + rolling * 0.5) * FIXED_DT,
-                (stopping * spec.mass * 0.4 + rolling * 0.5) * FIXED_DT,
+                ((stopping * 0.4 + back) * spec.mass + rolling * 0.5) * FIXED_DT,
                 0.,
                 0.,
             ],
@@ -298,9 +314,21 @@ impl Bike {
             .update_before_step_filtered(&mut backend.world, FIXED_DT, &command,&|h,c|hooks.wheel(origin,bounds,h,c))
             .map_err(|_| Error::Backend)?;
         self.pedaling = controls.is_some() && gas > 0.;
-        self.rear_skid=if ctl.handbrake && speed.abs()>1. && self.vehicle.controller().wheels()[1].raycast_info().is_in_contact {0.8}else{0.};
         self.landing = None;
         let wheels = self.vehicle.controller().wheels();
+        self.squeeze = squeeze;
+        self.skid = [
+            if wheels[0].raycast_info().is_in_contact && squeeze > 0.8 && brake > 0.8 * mu * 9.81 {
+                0.5
+            } else {
+                0.
+            },
+            if wheels[1].raycast_info().is_in_contact && speed.abs() > 1. && back > 0. {
+                0.8
+            } else {
+                0.
+            },
+        ];
         let ground = wheels.iter().any(|w| w.raycast_info().is_in_contact);
         if ground && !self.had_ground {
             for w in wheels {
@@ -401,7 +429,7 @@ impl Bike {
         car.w = s.angvel.y;
         car.steer = self.steer;
         car.braking = self.braking;
-        car.skid_front=0.;car.skid_back=self.rear_skid;
+        [car.skid_front, car.skid_back] = self.skid;
         car.pitch = f.y.atan2(f.x.hypot(f.z));
         car.roll = pose.axes[1][2].atan2(pose.axes[2][2]);
         car.travel = std::array::from_fn(|i| {
@@ -473,6 +501,54 @@ mod tests {
         v.update(b, ctl, t, c.two_wheel().unwrap().tipped).unwrap();
         b.step();
         v.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn moto_brake_squeeze_and_release_follow_supported_wheels() {
+        let (mut b, mut v, mut c) = fixture(Kind::Moto);
+        let owner = v.body();
+        for _ in 0..120 {
+            step(&mut b, &mut v, &mut c, None);
+        }
+        let drive = |throttle| Some(Controls { throttle, ..Default::default() });
+        for _ in 0..150 {
+            step(&mut b, &mut v, &mut c, drive(0.55));
+        }
+        for _ in 0..30 {
+            step(&mut b, &mut v, &mut c, drive(0.));
+        }
+        assert!(c.vx > 9., "moto speed {}", c.vx);
+        let mut skids = vec![];
+        for _ in 0..18 {
+            step(&mut b, &mut v, &mut c, drive(-1.));
+            assert!(c.vx > 0.3);
+            assert!(v.vehicle.controller().wheels()[0].raycast_info().is_in_contact);
+            skids.push(c.skid_front);
+            assert_eq!(c.skid_back, 0.);
+        }
+        assert_eq!(&skids[..16], &[0.; 16]);
+        assert_eq!(&skids[16..], &[0.5; 2]);
+        step(&mut b, &mut v, &mut c, drive(0.));
+        assert_eq!(c.skid_front, 0.);
+        let mut supported = false;
+        for _ in 0..30 {
+            step(&mut b, &mut v, &mut c, Some(Controls { handbrake: true, ..Default::default() }));
+            let rear = v.vehicle.controller().wheels()[1].raycast_info().is_in_contact;
+            assert_eq!(c.skid_back, if rear { 0.8 } else { 0. });
+            supported |= rear;
+        }
+        assert!(supported);
+        assert_eq!(v.body(), owner);
+        assert_eq!(c.external_motion.unwrap().sequence, 349);
+        let x = c.x;
+        let speed = c.vx;
+        for _ in 0..180 {
+            if c.vx < 0.3 { break; }
+            step(&mut b, &mut v, &mut c, drive(-1.));
+            assert!(v.fall.is_none() && c.pitch.abs() < 0.4, "pitch={} vx={}", c.pitch, c.vx);
+        }
+        eprintln!("moto stop from {speed} m/s in {} m remaining {}", c.x-x, c.vx);
+        assert!(c.vx.abs() <= 0.3 && c.x > x);
+        assert_eq!(v.body(), owner);
     }
     #[test]
     fn actual_bare_source_moto_imports_tipped_pose_once_without_generic_rider_admission(){
@@ -626,6 +702,50 @@ mod tests {
         );
         assert_eq!(owner, v.body());
         assert!(c.external_motion.unwrap().valid_wheels());
+    }
+    #[test]
+    fn supported_cycle_brakes_use_accepted_road_grip() {
+        use sop_core::vehicle::RoadConditions;
+        for kind in [Kind::Bike, Kind::Moto] {
+            let mut distances = Vec::new();
+            for (wet, snow) in [(0., 0.), (1., 0.), (0., 1.)] {
+                let (mut b, mut v, mut c) = fixture(kind);
+                let owner = v.body();
+                for _ in 0..120 {
+                    step(&mut b, &mut v, &mut c, None);
+                }
+                for _ in 0..210 {
+                    step(&mut b, &mut v, &mut c, Some(Controls {
+                        throttle: 0.6, cap: Some(6.), ..Default::default()
+                    }));
+                }
+                let road = RoadConditions { wet, snow, street_snow: snow, ..Default::default() };
+                let tires = v.tire_targets(road, true).unwrap();
+                let x = c.x;
+                let speed = c.vx;
+                assert!(speed > 4.);
+                let mut front_skid = false;
+                for _ in 0..180 {
+                    if c.vx < 0.3 { break; }
+                    let ctl = Controls { throttle: -1., ..Default::default() };
+                    v.update(&mut b, Some(ctl), tires, c.two_wheel().unwrap().tipped).unwrap();
+                    b.step();
+                    v.publish(&b, 7, &mut c).unwrap();
+                    assert!(v.fall.is_none() && c.pitch.abs() < 0.4);
+                    assert_eq!(c.skid_back, 0.);
+                    if c.skid_front > 0. {
+                        assert!(v.vehicle.controller().wheels()[0].raycast_info().is_in_contact);
+                        front_skid = true;
+                    }
+                }
+                eprintln!("{kind:?} wet={wet} snow={snow} from={speed} distance={} vx={} front={front_skid}", c.x-x, c.vx);
+                assert!(c.vx.abs() <= 0.3 && c.x > x);
+                assert_eq!(front_skid, kind == Kind::Moto || snow > 0.);
+                assert_eq!(owner, v.body());
+                distances.push(c.x - x);
+            }
+            assert!(distances[2] > distances[1] && distances[2] > distances[0]);
+        }
     }
     #[test]
     fn bike_weather_targets_and_invalid_tail_are_atomic() {
