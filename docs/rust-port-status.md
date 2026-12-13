@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R420 · Paused bicycle camera replay
+
+R420 reproduced both R419 chase camera positions exactly. On tile 52_58 the restored doorway steps at wall 6363, ordinal 1, blocked probe 58 of 67 after the sign fell. The two captures had different collision geometry. Equal-geometry device recovery remains open.
+
+The [impact view](evidence/rust-rapier-r2-smoke/1797156019070-30364/impact-third.json) and eye fallback had all four flights. [Overhead](evidence/rust-rapier-r2-smoke/1797156019070-30364/impact-overhead.json) retained 1 and 2. [Before device destruction](evidence/rust-rapier-r2-smoke/1797156019070-30364/fallen-before.json) only 2 remained while contact shade readiness held back the close walls. [After recovery](evidence/rust-rapier-r2-smoke/1797156019070-30364/fallen-after.json) all four were present. The sign was already detached in both paused captures.
+
+The CPU replay used the R419 native clamp, real R1 tile, complete Source wall preparation and the sign occupancy transition for group 12. With the sign standing the initial comparison failed at probe 6. With the recorded detachment, flight 2 alone allowed the full 6.65 m. Flight 1 alone and the complete set both reproduced 5.458955223880629 m after the three-probe safety margin. Public data reproduced the positions with a different shell digest. The actual R312 runtime bank matched the digest, all four bounds and both eye vectors exactly. Local files are `.codex-attachments/r420bounds.rs`, `r420bounds.args`, `r420full.log` (standing control failure) and `r420-compare.mjs` / `.log` (pass).
+
+This isolates a sufficient collision change. A device-only comparison still needs matching active doorsteps and settled facade readiness on both sides. No runtime, safety or preview changes.
+
 ## 13 December 2026 — R419 · Fixed gantries and bicycle sign impacts
 
 R419 fixed double damage from fixed sign gantries and restored wall-only impact reporting. A bicycle knocked down sign 12 on tile 52_58. The falling sign kept its identity and pose through graphics recovery. Fresh processes restored Foot and the occupied bicycle with 0.12 damage. The paused camera moved 1.19 m closer during recovery.
