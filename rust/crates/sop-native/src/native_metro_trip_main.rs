@@ -304,6 +304,7 @@ impl App {
         match result {
             Ok(arrived) => {
                 if arrived {
+                    self.street = None;
                     if let Some(police)=&mut self.police.owner{police.wanted.forgive();}
                     let dodging=self.metro_trip.take_dodging_arrival().context("Metro actual completion receipt absent")?;
                     if let Some(i)=&mut self.police.inspector{i.arrived(dodging,dodging.then(||self.camera_random.draw()),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"actual inspector owner absent");}

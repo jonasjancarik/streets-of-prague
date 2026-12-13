@@ -43,6 +43,7 @@ impl Session {
             "saved descriptor belongs to another class"
         );
         Ok(Snapshot {
+            street: None,
             at,
             pose: super::LocalPose {
                 east: game.car.x,

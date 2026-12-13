@@ -38,6 +38,16 @@ fn actual_source_cells_order_rank_strict_radius_and_real_ujezd_queries() {
                 )
                 .unwrap();
             assert_eq!(actual, q["expected"].as_str(), "{} {q}", case["name"]);
+            let mut query = StreetQuery::new(
+                [q["x"].as_f64().unwrap(), q["y"].as_f64().unwrap()],
+                q["max_d"].as_f64().unwrap(),
+            )
+            .unwrap();
+            // The streaming owner visits batches in tile order, not graph order.
+            for (serial, &i) in order.iter().enumerate().rev() {
+                query.visit(&edges[i], false, serial as u64).unwrap();
+            }
+            assert_eq!(query.name(), actual, "{} {q}", case["name"]);
             if let Some(name) = actual {
                 assert!(
                     edges
@@ -51,6 +61,22 @@ fn actual_source_cells_order_rank_strict_radius_and_real_ujezd_queries() {
         assert_eq!(budget.usage().bytes, 0);
     }
 }
+#[test]
+fn streaming_drive_precedes_walk_and_a_work_refusal_is_not_an_empty_street() {
+    let walk = edge("walk");
+    let drive = edge("drive");
+    let mut query = StreetQuery::new([2., 0.], 14.).unwrap();
+    query.visit(&walk, true, 1).unwrap();
+    query.visit(&drive, false, 99).unwrap();
+    assert_eq!(query.name(), Some("drive"));
+    let mut query = StreetQuery::new([2., 14.], 14.).unwrap();
+    query.visit(&drive, false, 1).unwrap();
+    assert_eq!(query.name(), None);
+    let mut query = StreetQuery::new([2., 0.], 14.).unwrap();
+    query.work = Work::new(1);
+    assert!(query.visit(&drive, false, 1).is_err());
+}
+
 #[test]
 fn complete_refusals_return_all_budget_and_query_limits_are_not_false_none() {
     let e = edge("borrowed");

@@ -431,6 +431,7 @@ impl Navigation {
                     self.tiles.insert(
                         key.tile,
                         TileReceipt {
+                            name_bounds: TileReceipt::name_bounds(&batches),
                             built_up,
                             batches,
                             fingerprint,

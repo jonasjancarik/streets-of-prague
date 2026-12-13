@@ -56,7 +56,24 @@ pub struct Session {
     pub last_slot: Option<String>,
     pub completed: u64,
 }
+/// A snapshot may outlive the graph receipt. Hold only the paid name, never
+/// its tile or graph edge, through completion of an asynchronous write.
+pub(crate) struct Street {
+    pub name: Box<str>,
+    _memory: sop_core::network::GraphMemory,
+}
+
+impl Street {
+    pub fn retain(name: &str, budget: &sop_core::network::GraphBudget) -> Result<Arc<Self>> {
+        let bytes = name.len().checked_add(size_of::<Self>() + 2 * size_of::<usize>())
+            .context("street name size overflow")?;
+        let memory = budget.reserve_memory(bytes)?;
+        Ok(Arc::new(Self { name: name.into(), _memory: memory }))
+    }
+}
+
 pub struct Snapshot {
+    pub(crate) street: Option<Arc<Street>>,
     at: f64,
     pose: LocalPose,
     progress: Progress,
@@ -292,6 +309,7 @@ impl Session {
             )
         };
         Ok(Snapshot {
+            street: None,
             at,
             pose,
             progress: progress.clone(),
@@ -508,6 +526,7 @@ impl WriteJob {
             let kind=serde_json::to_string(&p.weather.kind())?;
             let fixed=if p.weather.fixed{"true"}else{"false"};
             let data=data.patched([
+                persistence::SavePatch::set(&["street"], serde_json::json!(s.street.as_ref().map(|s| s.name.as_ref()))),
                 persistence::SavePatch::from_raw(&["weather","kind"],&kind),
                 persistence::SavePatch::from_raw(&["weather","fixed"],fixed),
             ])?;
@@ -522,7 +541,7 @@ impl WriteJob {
         }
         // These describe this fresh MVP session. They must never replace raw
         // state belonging to an imported document.
-        let street = serde_json::value::RawValue::from_string("null".into())?;
+        let street = serde_json::value::to_raw_value(&s.street.as_ref().map(|s| s.name.as_ref()))?;
         let weather = serde_json::value::RawValue::from_string(serde_json::to_string(
             &serde_json::json!({"kind":p.weather.kind(),"fixed":p.weather.fixed}),
         )?)?;

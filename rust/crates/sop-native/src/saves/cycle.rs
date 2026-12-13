@@ -55,6 +55,7 @@ impl Session {
             "cycle failed query state is not prepared for capture"
         );
         Ok(Snapshot {
+            street: None,
             at,
             pose: super::LocalPose {
                 east: game.car.x,

@@ -1049,6 +1049,7 @@ struct App {
     native_follow: native_follow::NativeFollow,
     minimap: native_minimap::State,
     minimap_nearby: sop_world::streaming::NearbyTiles,
+    street: Option<Arc<saves::Street>>,
     minimap_error: Option<String>,
     follow_error: Option<sop_core::follow_camera::Error>,
     presentation_error: Option<sop_core::presentation::ExtractError>,
@@ -1267,6 +1268,33 @@ fn departure_hud_line(value: &str) -> String {
     out
 }
 impl App {
+    // main.ts keeps the last named street over gaps, even with the minimap off.
+    // Re-query before a save as it can precede this frame's HUD update.
+    fn refresh_street(&mut self) -> Result<()> {
+        let Some(stream) = &self.streaming else { return Ok(()) };
+        let nav = &stream.navigation;
+        let name = if let Some(frame) = self.metro_trip.frame()? {
+            nav.street_at([frame.picture.x, frame.picture.y])?
+        } else if let Some(line) = self.funicular.rider_line_name() {
+            Some(line)
+        } else {
+            let at = if let Some((_, air)) = self.player_air.current() {
+                [air.point[0], air.point[1]]
+            } else if self.game.driving {
+                [self.game.car.x, self.game.car.y]
+            } else {
+                [self.game.walker.x, self.game.walker.y]
+            };
+            nav.street_at(at)?
+        };
+        if let Some(name) = name
+            && self.street.as_ref().is_none_or(|old| old.name.as_ref() != name)
+        {
+            self.street = Some(saves::Street::retain(name, nav.drive.budget())?);
+        }
+        Ok(())
+    }
+
     fn refresh_minimap(&mut self, dt: f64) {
         // Source minimap.update(dt, minimapOn() && ...): the saved Settings row.
         let show = self.started.is_some()
@@ -1333,7 +1361,7 @@ impl App {
             .as_ref()
             .and_then(|gpu| self.minimap.frame(gpu.config.width, gpu.config.height));
         serde_json::json!({"requested":self.streaming.is_some(),"enabled":self.audio_preferences.minimap(),"state":self.minimap.status(),
-            "state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
+            "street":self.street.as_ref().map(|s| s.name.as_ref()),"state_cpu_bytes":self.minimap.retained_bytes(),"error":self.minimap_error,
             "render":self.gpu.as_ref().and_then(|g|g.renderer.minimap_status()),
             "frame":frame.map(|f|serde_json::json!({"width":f.width,"height":f.height,"dpr":f.dpr,"offset":f.offset,"heading":f.heading,"goal":f.goal}))})
     }
@@ -2623,6 +2651,7 @@ impl App {
         self.bus_service.restored_bus=self.player_vehicle.city_id().filter(|_|sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car));
         if let Some(owner)=buses{self.bus_service.owner=Some(*owner);}
         self.tram_service.publish_candidate(trams);
+        self.street = None;
         self.scene_epoch = epoch;self.car_areas.reset_scene();self.scene_stop.clear();
         self.heavy_roads.replace_scene(epoch);self.medical.replace_scene(epoch);self.refuse.replace_scene(epoch);self.fire.replace_scene_with_prepared_source(epoch,prepared_source);self.service_packets=None;self.traffic_take=Default::default();self.city_continuation=None;self.contact_prefix=None;self.contact_record=None;if let Some(stream)=&mut self.streaming{stream.cancel_city_source();}
         #[cfg(feature="rapier-physics")]
@@ -5088,13 +5117,14 @@ impl App {
             self.save_settled(),
             "cannot save during death or hospital placement"
         );
-        let mvp = self.mvp.as_ref().context("game is not ready")?;
         // An unplayed scene under the start screen never replaces the auto slot.
         anyhow::ensure!(!self.start.holds(), "the start screen holds an unplayed scene");
         anyhow::ensure!(
             self.started.is_some() && !(self.pending_restore.is_some() || self.cold_startup.is_some()),
             "game is preparing or restoring"
         );
+        self.refresh_street()?;
+        let mvp = self.mvp.as_ref().context("game is not ready")?;
         let at = self.civil_clock.now()?.at_millis as f64;
         let mut snapshot = if self.player_vehicle.city_id().is_some() {
             let paint = self
@@ -5134,6 +5164,7 @@ impl App {
                 self.car_key(),
             )?
         };
+        snapshot.street = self.street.clone();
         if let Some(anchor)=self.funicular.capture_anchor().or_else(||self.ferries.capture_anchor()).or_else(||self.boats.capture_anchor()){snapshot=snapshot.with_funicular_anchor(anchor)?;}
         if self.game.driving
             && self.game.car.two_wheel().is_none()
@@ -5397,6 +5428,7 @@ impl App {
             return;
         }
         self.game.walker.end_flight();
+        self.street = None;
         self.game.walker.x = target.local[0];
         self.game.walker.y = target.local[1];
         self.game.walker.vx = 0.;
@@ -8100,6 +8132,12 @@ impl App {
         match self.prepare_civilian_donors(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.cycle_error=Some(format!("actual donor preparation: {error:#}"));if self.crowd_visuals.as_ref().is_some_and(|view|view.donors.is_some()){return;}}}
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
+        if self.started.is_some() && !self.start.holds() && !self.menu_loading
+            && self.pending_restore.is_none() && self.cold_startup.is_none()
+            && let Err(error) = self.refresh_street()
+        {
+            self.minimap_error = Some(format!("street name: {error:#}"));
+        }
         let pause_snapshot = self.pause_snapshot();
         let saved_snapshot = self.saved_snapshot();
         self.sync_audio_state();
@@ -12408,6 +12446,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         native_follow: native_follow::NativeFollow::new(1).expect("nonzero native camera host"),
         minimap: native_minimap::State::new()?,
         minimap_nearby: sop_world::streaming::NearbyTiles::new(4096)?,
+        street: None,
         minimap_error: None,
         follow_error: None,
         presentation_error: None,

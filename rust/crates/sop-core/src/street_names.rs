@@ -346,13 +346,7 @@ impl<'a> StreetNames<'a> {
                         break;
                     }
                     let s = &self.segments[entry.segment];
-                    let dx = s.b[0] - s.a[0];
-                    let dy = s.b[1] - s.a[1];
-                    let denominator = dx * dx + dy * dy;
-                    let t = (((x - s.a[0]) * dx + (y - s.a[1]) * dy)
-                        / if denominator == 0. { 1. } else { denominator })
-                    .clamp(0., 1.);
-                    let d = distance(x - s.a[0] - dx * t, y - s.a[1] - dy * t) + s.rank * 4.;
+                    let d = ranked_distance(x, y, *s.a, *s.b, s.rank);
                     if d < best_d {
                         best_d = d;
                         best = Some(s.name);
@@ -362,6 +356,107 @@ impl<'a> StreetNames<'a> {
         }
         Ok(best)
     }
+}
+
+type StreetHit<'a> = ([i32; 2], bool, u64, usize, &'a str);
+
+/// One streaming HUD lookup over borrowed graph batches. Tile iteration is
+/// unordered, so break equal-distance ties by Source cell then graph order.
+/// Repeated references to the same edge have identical keys and cannot win twice.
+pub struct StreetQuery<'a> {
+    point: Point,
+    center: [i32; 2],
+    best: Option<StreetHit<'a>>,
+    radius: f64,
+    reach: f64,
+    work: Work,
+}
+
+impl<'a> StreetQuery<'a> {
+    pub fn new(point: Point, radius: f64) -> Result<Self, NetworkError> {
+        coordinate(point)?;
+        if !radius.is_finite() || radius < 0. {
+            return Err(NetworkError::Invalid("street names distance"));
+        }
+        Ok(Self {
+            point,
+            center: cell(point),
+            best: None,
+            radius,
+            reach: radius,
+            work: Work::new(Limits::default().query_work),
+        })
+    }
+
+    pub fn visit(
+        &mut self,
+        edge: &'a RawStreetEdge,
+        walk: bool,
+        serial: u64,
+    ) -> Result<(), NetworkError> {
+        self.work.charge(1)?;
+        let Some(name) = edge.name.as_deref().filter(|s| !s.is_empty()) else {
+            return Ok(());
+        };
+        let rank = if matches!(edge.hw.as_str(), "footway" | "steps") {
+            1.
+        } else {
+            0.
+        };
+        let [x, y] = self.point;
+        for (index, pair) in edge.pts.windows(2).enumerate() {
+            self.work.charge(1)?;
+            let (a, b) = (pair[0], pair[1]);
+            coordinate(a)?;
+            coordinate(b)?;
+            let reach = self.reach;
+            if x < a[0].min(b[0]) - reach
+                || x > a[0].max(b[0]) + reach
+                || y < a[1].min(b[1]) - reach
+                || y > a[1].max(b[1]) + reach
+            {
+                continue;
+            }
+            let d = ranked_distance(x, y, a, b, rank);
+            if d > self.radius || (d == self.radius && self.best.is_none()) {
+                continue;
+            }
+            let mut first: Option<[i32; 2]> = None;
+            cells(a, b, &mut self.work, |key| {
+                if key[0].abs_diff(self.center[0]) <= 1
+                    && key[1].abs_diff(self.center[1]) <= 1
+                    && first.is_none_or(|old| key < old)
+                {
+                    first = Some(key);
+                }
+                Ok(())
+            })?;
+            let Some(key) = first else { continue };
+            if d < self.radius
+                || self
+                    .best
+                    .is_some_and(|(k, w, s, i, _)| (key, walk, serial, index) < (k, w, s, i))
+            {
+                self.best = Some((key, walk, serial, index, name));
+                self.radius = d;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn name(self) -> Option<&'a str> {
+        self.best.map(|(_, _, _, _, name)| name)
+    }
+}
+
+fn ranked_distance(x: f64, y: f64, a: Point, b: Point, rank: f64) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let denominator = dx * dx + dy * dy;
+    let t = (((x - a[0]) * dx + (y - a[1]) * dy)
+        / if denominator == 0. { 1. } else { denominator })
+    .clamp(0., 1.);
+    distance(x - a[0] - dx * t, y - a[1] - dy * t) + rank * 4.
 }
 
 #[cfg(test)]

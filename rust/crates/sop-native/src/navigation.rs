@@ -20,7 +20,26 @@ mod memory;
     reason = "Opaque worker/event ABI for application integration"
 )]
 pub use metadata::{MetadataCompletion, MetadataFinished, MetadataKey, MetadataWork};
+impl TileReceipt {
+    // Use real segment bounds. A long street may extend outside its owning tile.
+    fn name_bounds(batches: &(DriveBatch, WalkBatch)) -> [f64; 4] {
+        let mut bounds = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+        for edge in batches.0.edges().iter().map(|e| e.raw())
+            .chain(batches.1.edges().iter().map(|e| e.raw()))
+            .filter(|e| e.name.as_ref().is_some_and(|s| !s.is_empty()))
+        {
+            for &[x,y] in &edge.pts {
+                bounds[0] = bounds[0].min(x);
+                bounds[1] = bounds[1].min(y);
+                bounds[2] = bounds[2].max(x);
+                bounds[3] = bounds[3].max(y);
+            }
+        }
+        bounds
+    }
+}
 struct TileReceipt {
+    name_bounds: [f64; 4],
     built_up:Option<sop_world::built_up::Receipt>,
     batches: (DriveBatch, WalkBatch),
     fingerprint: [u8; 32],
@@ -208,6 +227,24 @@ impl Navigation {
             .checked_add(1)
             .expect("navigation revision exhausted");
     }
+    pub(crate) fn street_at(&self, point: [f64; 2]) -> Result<Option<&str>, sop_core::network::NetworkError> {
+        const RADIUS: f64 = 14.;
+        let [x,y] = point;
+        let mut query = sop_core::street_names::StreetQuery::new(point, RADIUS)?;
+        for receipt in self.tiles.values() {
+            let [west,south,east,north] = receipt.name_bounds;
+            if x < west - RADIUS || y < south - RADIUS || x > east + RADIUS || y > north + RADIUS {
+                continue;
+            }
+            for edge in receipt.batches.0.edges() {
+                query.visit(edge.raw(), false, edge.serial().0)?;
+            }
+            for edge in receipt.batches.1.edges() {
+                query.visit(edge.raw(), true, edge.serial().0)?;
+            }
+        }
+        Ok(query.name())
+    }
     fn receipt(&self, tile: TileId) -> Option<&(DriveBatch, WalkBatch)> {
         self.tiles.get(&tile).map(|t| &t.batches)
     }
@@ -378,6 +415,7 @@ impl Navigation {
                 self.tiles.insert(
                     ticket.tile,
                     TileReceipt {
+                        name_bounds: TileReceipt::name_bounds(&batches),
                         built_up:tile.world.built_up.iter().find(|r|r.tile()==ticket.tile).copied(),
                         batches,
                         fingerprint,
@@ -496,7 +534,7 @@ pub(crate) mod tests {
             let input=Input::prepare_metadata_bounded(&index,tile,&raw,&||false,metadata::WORKER_BYTES).unwrap();
             let fingerprint=metadata::fingerprint(&input).unwrap();
             let batches=nav.add_input(input).unwrap();
-            nav.tiles.insert(tile,TileReceipt{built_up:None,batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
+            nav.tiles.insert(tile,TileReceipt{built_up:None,name_bounds:TileReceipt::name_bounds(&batches),batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
             nav.changed();
         };
         for &tile in &wanted {load(&mut nav,tile);}
@@ -696,12 +734,12 @@ pub(crate) mod tests {
         let expected=metadata::fingerprint(&input).unwrap();
         assert!(Input::prepare_metadata_bounded(&index,id,&raw,&||false,1).is_err());
         let mut nav=Navigation::default();let batches=nav.add_input(input).unwrap();
-        nav.tiles.insert(id,TileReceipt{built_up:None,batches,fingerprint:expected,index:index.clone(),worlds:0,metadata:true});
+        nav.tiles.insert(id,TileReceipt{built_up:None,name_bounds:TileReceipt::name_bounds(&batches),batches,fingerprint:expected,index:index.clone(),worlds:0,metadata:true});
         let raw_edge=nav.drive.edges().iter().find(|e|e.path().length()>10.).unwrap();
         let a=raw_edge.path().at(2.);let b=raw_edge.path().at(8.);let from=sop_core::routing::Driver{x:a.x,y:a.y,h:a.ang};let goal=[b.x,b.y];
         let coverage=Coverage::new(&index);
         let mut around=NearbyTiles::new(16).unwrap();coverage.around([from.x,from.y],200.,&mut around).unwrap();
-        for &(_,tile) in around.entries(){if nav.tiles.contains_key(&tile){continue}let bytes=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();let input=Input::prepare_metadata_bounded(&index,tile,&bytes,&||false,metadata::WORKER_BYTES).unwrap();let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();nav.tiles.insert(tile,TileReceipt{built_up:None,batches,fingerprint,index:index.clone(),worlds:0,metadata:true});}
+        for &(_,tile) in around.entries(){if nav.tiles.contains_key(&tile){continue}let bytes=std::fs::read(root.join(format!("tiles/{}_{}.json",tile.0,tile.1))).unwrap();let input=Input::prepare_metadata_bounded(&index,tile,&bytes,&||false,metadata::WORKER_BYTES).unwrap();let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();nav.tiles.insert(tile,TileReceipt{built_up:None,name_bounds:TileReceipt::name_bounds(&batches),batches,fingerprint,index:index.clone(),worlds:0,metadata:true});}
         // Existing real retained consumers plus ONE actual metadata worker.
         let other=index.tiles.iter().map(|t|TileId(i32::try_from(t[0]).unwrap(),i32::try_from(t[1]).unwrap())).find(|t|!nav.tiles.contains_key(t)).unwrap();nav.reconcile_metadata(index,1,&[id,other]).unwrap();
         let work=nav.next_metadata_work().unwrap().unwrap();

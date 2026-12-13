@@ -26,7 +26,7 @@ fn actual_all_services_metadata_query_and_birth_credit_coexist(){
         let tile=TileId(i,j);let raw=std::fs::read(root.join(format!("tiles/{i}_{j}.json"))).unwrap();
         let input=Input::prepare_metadata_bounded(&index,tile,&raw,&||false,metadata::WORKER_BYTES).unwrap();
         let fingerprint=metadata::fingerprint(&input).unwrap();let batches=nav.add_input(input).unwrap();
-        nav.tiles.insert(tile,TileReceipt{built_up:None,batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
+        nav.tiles.insert(tile,TileReceipt{built_up:None,name_bounds:TileReceipt::name_bounds(&batches),batches,fingerprint,index:index.clone(),worlds:0,metadata:true});
     }
     let ids=CityIds::new(nav.drive.budget(),1024).unwrap();
 

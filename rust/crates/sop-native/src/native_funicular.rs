@@ -159,6 +159,11 @@ impl State {
     fn standing_at(&self,id:usize,pose:&funicular::Pose,world:&impl Ground)->Option<sop_world::models::funicular::Standing>{
         self.prepared.as_ref()?.standing_clear(id,pose,self.standing,world)
     }
+    pub fn rider_line_name(&self) -> Option<&str> {
+        let id = self.owner.rider?;
+        let p = self.prepared.as_ref()?;
+        Some(&p.metadata.lines[p.cars[id].line].spec.name)
+    }
     pub fn capture_anchor(&self)->Option<[f64;2]>{self.owner.rider.map(|id|self.owner.poses[id].point)}
     pub fn boardable(&self, point: [f64; 2], any: bool) -> Option<usize> {
         let p = self.prepared.as_ref()?;
@@ -592,6 +597,7 @@ impl App {
             .is_some_and(|i| i.core.phase == sop_core::inspector::Phase::Decide);
         let line = self.funicular.prepared.as_ref().unwrap().cars[id].line;
         ensure!(self.funicular.owner.leave(), "actual funicular departure");
+        self.street = None;
         self.funicular.standing=None;
         self.funicular.last_landing = Some(Landing {
             car: id,
