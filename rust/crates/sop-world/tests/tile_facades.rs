@@ -374,6 +374,47 @@ fn cancelled_optional_index_read_can_be_retried_without_double_counting() {
     assert!(b.build(i).unwrap().facades.is_some());
 }
 
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_ACTUAL_PRAHA with full Source sign and survey data"]
+fn actual_malostranske_one_way_mount_on_mixed_tile() -> Result<()> {
+    use sop_world::{building_shell, native_bins::Catalogue, tile_sources::TileSources};
+    let data = Files(std::env::var_os("SOP_ACTUAL_PRAHA").context("Prague bank")?.into());
+    let index = Arc::new(MapIndex::decode(&immediate(data.read("index.json"))?)?);
+    let sources = Arc::new(immediate(TileSources::fetch(&data))?);
+    let catalogue = Arc::new(Catalogue::decode(
+        index.clone(),
+        &immediate(data.read("street-furniture.json"))?,
+        &immediate(data.read("lamps.bin.gz"))?,
+    )?);
+    let mut bytes = immediate(TileBytes::fetch(&data, &index, TileId(51, 64)))?;
+    immediate(bytes.fetch_shell(&data, &index, building_shell::Request::Requested));
+    bytes = bytes.with_ground_relief_request(sop_world::ground_relief::Request::Requested);
+    immediate(bytes.fetch_ground_relief(&data, &index));
+    immediate(bytes.fetch_traffic_signs(&data, &index, &sources, Default::default(), &|| false))?;
+    let tile = bytes.build_r1(index, Some(sources), Some(catalogue), || false)?;
+    let world = &tile.world;
+    let signs = world.traffic_signs.get().context("missing mounted traffic signs")?;
+    assert!(signs.owns_world(world) && world.tiles[0].metadata.ipr.is_some());
+    assert!(matches!(
+        signs.counts.roof_evidence,
+        sop_world::traffic_signs::walls::RoofEvidence::PreparedOsm(2)
+    ));
+    assert_eq!(signs.counts.mounted, [1, 0]);
+    let traffic = signs.traffic().context("traffic mesh")?;
+    let [mount] = traffic.mounts() else { bail!("expected a single house bracket") };
+    let [x, y, _, _, first, count] = *mount;
+    assert!((x + 4409.8315).abs() < 0.001 && (y - 3115.9526).abs() < 0.001);
+    assert_eq!(count, 120.);
+    // Source signGeometry and mountOnWalls on the genuine worker post. Both
+    // arm rays hit survey triangle 6244 at 1.407499535584657 m. Neither hit
+    // the 78 OSM triangles. Include every plate and bracket coordinate.
+    let vertices = &traffic.position()[first as usize..][..count as usize];
+    let packed = vertices.iter().flatten().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+    assert_eq!(sha(&packed), "7298cf90bfc78e8acc93c5782293a62d0dba1d4112f0701cdea875fa1d776795");
+    Ok(())
+}
+
 struct Files(std::path::PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {
