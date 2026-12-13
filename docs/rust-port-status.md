@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R424 · Finite rail ribbons
+
+R424 restored both finite Újezd rail ends. Home reported static tram ready, then stopped before gameplay. Tile 2_3 refused land cover and the water pass required that land source.
+
+[Baseline](evidence/rust-playable-route/1797158603283-31004/last.json) failed with missing ground. The two real edge banks kept 1,220 and 284 source triangles with 17 exact exterior corner references. Missing interior owners, cancellation and insufficient memory still refused. Only the level-zero rail fringe within 0.792 m can continue on its own plane. Six projection tests and the owner union check passed. Native strict and opt3 passed, as did shared Wasm compilation. [Home retry](evidence/rust-playable-route/1797159590432-31956/last.json) failed in 21.674 s on opt3 61cfbe8c. No standing-sign route or recovery acceptance. R385 remains the preview.
+
 ## 13 December 2026 — R423 · Mounted one-way sign on mixed survey and OSM geometry
 
 R423 verified the one-way sign at Karmelitská and Malostranské náměstí. Both arm rays hit survey triangle 6244 on mixed tile 51_64. All 120 native vertices matched Source. Four street views showed the plate, while overhead drew no signs. Adding 18 missing artworks to the local R312 bank let all 445 supported wall clusters on this tile prepare.
