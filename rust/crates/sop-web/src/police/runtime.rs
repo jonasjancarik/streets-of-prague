@@ -165,7 +165,8 @@ impl Police{
             *started=true;
         }
         if self.arrest.arrival.is_some(){
-            if !self.arrest.arrive(&mut self.owner,game,nav,coverage,world,crowd,traffic,&mut||random.draw())?{return Ok(false);}
+            if !self.arrest.arrive(&mut self.owner,game,nav,coverage,world,crowd,traffic,&mut||random.draw(),
+                &mut|traffic,_|Ok(traffic.release_agents_for_arrival()?))?{return Ok(false);}
             recovery.pending=None;
         }
         owner.id=owner.player.city_id();

@@ -20,7 +20,7 @@ async function entrance(c,name){let s=await c.call({op:'status'});for(let n=0;n<
     if(rows.length){const p=rows.reduce((a,b)=>Math.hypot(a.point[0]-s.game.walker.x,a.point[1]-s.game.walker.y)<=Math.hypot(b.point[0]-s.game.walker.x,b.point[1]-s.game.walker.y)?a:b);await walkSourceRoute(c,{goal:p.point,label:`inspector-reenter-${name}`,endpointGap:2.5,arrived:v=>Math.hypot(v.game.walker.x-p.point[0],v.game.walker.y-p.point[1])<3,guard:v=>assert(!v.metro_trip.active)});return;}
     s=await c.step({},1);await sleep(20);
   }throw Error('genuine destination entrance placement unavailable');}
-export async function observeInspector(c,{data,index,approachCheckpoint=null,action='run'}){assert(['run','pay','escalate'].includes(action));const {call,step,mark,shot,recover}=c;
+export async function observeInspector(c,{data,index,approachCheckpoint=null,action='run'}){assert(['run','pay','report','escalate'].includes(action));const {call,step,mark,shot,recover}=c;
   const approached=await approachMetro(c,{data,index,approachCheckpoint});let s=await awaitMetroReady(c);for(let n=0;n<600&&!(s.police?.initialized&&s.police?.gpu_ready&&s.police?.inspector);n++)s=await step({},1);inspector(s);
   const before=structuredClone({money:s.progress.money,checks:inspector(s).checks,hatch:heldBody(s.game.car),key:s.player_vehicle.key}),trips=[];
   for(let attempt=0;attempt<8&&inspector(s).phase!=='decide';attempt++){
@@ -36,7 +36,7 @@ export async function observeInspector(c,{data,index,approachCheckpoint=null,act
   assert.equal(inspector(s).phase,'decide','bounded genuine trips produced no inspection; no forced roll or qualification');const decision=structuredClone(inspector(s));assert(decision.left>0&&decision.left<=5&&decision.reserved&&!decision.person);
   s=await recover(s);assert.equal(inspector(s).phase,'decide');await shot('inspector-decision','third',{settle:0});let actor=null,walk=null;
   if(action==='pay'){s=await call({op:'inspector_pay'});assert.equal(inspector(s).phase,'off');assert.equal(inspector(s).person,null);}
-  else{const chosen=departureGoal(data,index,s,action==='escalate');mark('inspector-pinned-authored-walk',s);walk=await walkSourceRoute(c,{goal:chosen.goal,label:'inspector-source-run',pace:action==='escalate'?'run':'walk',endpointGap:1.5,arrived:v=>inspector(v).phase!=='decide',guard:v=>assert.equal(inspector(v).phase,'decide')});
+  else{const wantsCall=action==='report'||action==='escalate',chosen=departureGoal(data,index,s,wantsCall);mark('inspector-pinned-authored-walk',s);walk=await walkSourceRoute(c,{goal:chosen.goal,label:'inspector-source-run',pace:wantsCall?'run':'walk',endpointGap:1.5,arrived:v=>inspector(v).phase!=='decide',guard:v=>assert.equal(inspector(v).phase,'decide')});
     s=await call({op:'status'});assert.equal(inspector(s).phase,'chase','Source timeout payment is not actor/run acceptance');actor=structuredClone(inspector(s).person);assert(actor?.id&&actor.look?.hex?.length===4&&actor.look.hex.every(Number.isInteger));assert.equal(s.progress.money,before.money);assert(!s.crowd?.state?.poses?.some(p=>key(p.id)===key(actor.id)),'independent inspector reused a civilian lease');
     const priorPause=s.game.paused;s=await call({op:'pause',value:true});
     try{
@@ -51,7 +51,7 @@ export async function observeInspector(c,{data,index,approachCheckpoint=null,act
       assert.equal(s.pause_menu.state.open,false);assert.equal(s.progress.money,before.money);
     }finally{s=await call({op:'pause',value:priorPause});}
 
-    if(action==='escalate')return observeEscalation(c,{s,chosen,before,trips,approached,decision,actor,walk});
+    if(wantsCall)return observeEscalation(c,{action,s,chosen,before,trips,approached,decision,actor,walk});
     for(let n=0;n<1800&&inspector(s).fines===decision.fines;n++)s=await step({},1);assert.equal(inspector(s).fines,decision.fines+1,'actual inspector did not catch/pay; no synthetic reward or fine');assert.equal(key(inspector(s).person?.id),key(actor.id),'payment replaced the genuine inspector');
   }
   const paid=Math.min(1200,before.money);assert.equal(s.progress.money,before.money-paid);assert.equal(inspector(s).fines,decision.fines+1);assert.equal(inspector(s).last_paid,paid);assert.equal(inspector(s).owed,0);mark('inspector-actual-fine',s);await shot('inspector-fine','third',{settle:0});
@@ -59,13 +59,40 @@ export async function observeInspector(c,{data,index,approachCheckpoint=null,act
 }
 // Reuses the same natural trip and authored WalkingWay. A failed witness/report
 // remains a failure; this never manufactures a wanted level or an inspector.
-async function observeEscalation(c,{s,chosen,before,trips,approached,decision,actor,walk}){
+async function observeEscalation(c,{action,s,chosen,before,trips,approached,decision,actor,walk}){
   const {call,step,mark,shot}=c;
   const noticeBefore=s.police.runtime.last_notice?.sequence??0;
   const escape=await walkSourceRoute(c,{goal:chosen.goal,label:'inspector-call-run',pace:'run',endpointGap:1.5,
     arrived:v=>inspector(v).called,
     guard:v=>{assert.equal(inspector(v).phase,'chase','real inspector caught/gave up before the call');assert.equal(inspector(v).fines,decision.fines);assert.equal(v.progress.money,before.money);assert.equal(key(inspector(v).person?.id),key(actor.id));}});
   s=await call({op:'status'});const called=structuredClone(inspector(s)),notice=structuredClone(s.police.runtime.last_notice);
+  // A delayed witness leaves zero stars on the call tick, so Source clears the debt.
+  if(action==='report'){
+    assert(called.called&&called.owed===0&&s.police.runtime.stars===0);
+    assert(notice?.sequence>noticeBefore&&notice.crime==='fare_dodge'&&notice.stamp!==null&&notice.result==='Reported');
+    const reports=s.police.runtime.reports;
+    assert.equal(reports.length,1);const report=structuredClone(reports[0]);
+    assert.deepEqual(report.point,notice.point);assert.equal(report.heat,1);assert(report.left>0&&report.left<=16);
+    assert.equal(s.progress.money,before.money);mark('inspector-real-delayed-report',s);
+    const paid=Math.min(1200,before.money);
+    let ticks=0;
+    while(ticks<1800&&(s.police.runtime.stars===0||inspector(s).fines===decision.fines)){
+      const prev=s.police.runtime.reports[0]?.left;
+      s=await step({},8);ticks+=8;
+      const i=inspector(s),r=s.police.runtime;
+      assert.equal(i.owed,0);assert.equal(r.last_notice.sequence,notice.sequence);
+      assert([decision.fines,decision.fines+1].includes(i.fines));
+      assert.equal(s.progress.money,before.money-(i.fines-decision.fines)*paid);
+      if(r.reports.length){assert(r.reports[0].left<prev);assert.equal(r.stars,0);}
+      else assert(r.stars>=1);
+    }
+    assert.equal(s.police.runtime.reports.length,0);assert(s.police.runtime.stars>=1);
+    assert.equal(inspector(s).fines,decision.fines+1);assert.equal(inspector(s).last_paid,paid);
+    assert.equal(s.progress.money,before.money-paid);
+    mark('inspector-witness-report-matured-and-ordinary-fine',s);
+    await shot('inspector-report-third','third',{settle:0});
+    return{completed:true,branch:'delayed-report',expected_money:before.money-paid,trips,approach:approached,decision,actor,walk,escape,called,notice,report,ticks,paid,final:structuredClone(inspector(s)),called_observed:true,escalation_qualified:false,arrest_qualified:false};
+  }
   assert(called.called&&called.owed===1500,'actual Source call/debt was not retained by genuine wanted state');
   assert(notice?.sequence>noticeBefore&&notice.crime==='fare_dodge'&&notice.stamp!==null,'actual inspector FareDodge producer receipt unavailable');
   assert(s.police.runtime.stars>=1,'real witnesses/police have not produced wanted state; no forced heat');

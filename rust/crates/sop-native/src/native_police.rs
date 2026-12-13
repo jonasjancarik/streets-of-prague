@@ -772,6 +772,38 @@ impl State {
         self.events.push(event);
         Ok(())
     }
+    /// A patrol can change policy owner after this tick's Rapier readback.
+    /// Preflight both paid receipts before moving the unchanged vehicle.
+    fn take_patrol(&mut self, traffic:&mut NativeTraffic, id:CityActorId)->Result<CityVehicle,NetworkError>{
+        #[cfg(feature="rapier-physics")]
+        if let Some(m)=traffic.vehicle(id).and_then(|v|v.car.external_motion){
+            let stamp=(m.owner,m.sequence);
+            if m.wheel_count!=4 || !m.valid_wheels() || !traffic.owns_mover(id,stamp){
+                return Err(NetworkError::Invalid("patrol Traffic mover receipt"));
+            }
+            if let Some(source)=&mut self.source_storage {
+                if source.mover_stamp!=Some(stamp)||source.movers.contains(&id){
+                    return Err(NetworkError::Invalid("patrol Police mover receipt"));
+                }
+                if source.movers.len()>=source.movers.capacity(){
+                    return Err(NetworkError::Limit("patrol Police mover room"));
+                }
+                let vehicle=traffic.enlist_police(id).ok_or(NetworkError::Invalid("police patrol transfer"))?;
+                source.movers.push(id);
+                return Ok(vehicle);
+            }
+            let (epoch,seq,keys)=self.r2_movers.as_mut().ok_or(NetworkError::Invalid("local Police mover receipt"))?;
+            if (*epoch,*seq)!=stamp||keys.contains(&Some(id)){
+                return Err(NetworkError::Invalid("local patrol mover receipt"));
+            }
+            let slot=keys.iter_mut().find(|k|k.is_none()).ok_or(NetworkError::Limit("local patrol mover room"))?;
+            let vehicle=traffic.enlist_police(id).ok_or(NetworkError::Invalid("police patrol transfer"))?;
+            *slot=Some(id);
+            return Ok(vehicle);
+        }
+        traffic.enlist_police(id).ok_or(NetworkError::Invalid("police patrol transfer"))
+    }
+
     fn enlist(&mut self, vehicle: CityVehicle, world: &impl Ground) -> Result<(), NetworkError> {
         self.reserve_source_counts(1,0)?;
         if self.cars.len() >= self.car_capacity()
@@ -1272,9 +1304,7 @@ impl State {
                 if self.cars.len() >= self.car_capacity() {
                     return Err(NetworkError::Limit("police chase table"));
                 }
-                let vehicle = traffic
-                    .enlist_police(id)
-                    .ok_or(NetworkError::Invalid("police patrol transfer"))?;
+                let vehicle = self.take_patrol(traffic,id)?;
                 self.cars.push(Chase {
                     pit: Default::default(),
                     vehicle,
@@ -2125,9 +2155,7 @@ impl State {
                         }
                         presentation::car_transform(&v.car, &v.support, environment.world())
                             .map_err(|_| NetworkError::Invalid("police crime body support"))?;
-                        let vehicle = traffic
-                            .enlist_police(id)
-                            .ok_or(NetworkError::Invalid("police crime traffic owner"))?;
+                        let vehicle = self.take_patrol(traffic,id)?;
                         self.enlist(vehicle, environment.world())?;
                     }
                 }

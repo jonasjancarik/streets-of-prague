@@ -1099,7 +1099,15 @@ impl NativeTraffic {
     /// lease into Police.enlist. It never certifies a vacant cabin.
     pub(crate) fn enlist_police(&mut self,id:CityActorId)->Option<CityVehicle>{
         self.vehicle(id)?.police_body_key()?;
-        self.traffic.detach(id)
+        let vehicle=self.traffic.detach(id)?;
+        if let Some(slot)=self.r2_movers.keys.iter_mut().find(|k|**k==Some(id)){
+            *slot=None;
+        }
+        Some(vehicle)
+    }
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn owns_mover(&self,id:CityActorId,stamp:(u64,u64))->bool{
+        self.r2_movers.frame==Some(stamp)&&self.r2_movers.keys.contains(&Some(id))
     }
     pub(crate) fn release_source_fire(&mut self,id:CityActorId)->Option<CityVehicle>{self.traffic.detach(id)}
     pub fn take_for_shunt(&mut self, id: CityActorId) -> Option<CityVehicle> {
