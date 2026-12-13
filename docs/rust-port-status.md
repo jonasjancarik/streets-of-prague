@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R430 · Localized passenger controls and inspection prompts
+
+R430 verified Czech P2 boarding and ticket purchase with a software controller. X boarded, B bought a 90-minute ticket and a second B press kept the same 9,954 Kč balance. Menu and fresh-process restoration preserved the ticket.
+
+The [full-content native run](evidence/rust-rapier-r2-smoke/1797165180139-9260/result.json) used the unchanged R429 P2 input fixture in a separate profile. After 105 bank probes and 228 walking steps, the [Czech fare prompt](evidence/rust-rapier-r2-smoke/1797165180139-9260/p2-cs-pad-grace.png) displayed 10 s for 9.5667 s of grace, X to leave and B to buy. The [receipt](evidence/rust-rapier-r2-smoke/1797165180139-9260/p2-ticket-third.png) showed 46 Kč. The [restored heading](evidence/rust-rapier-r2-smoke/1797165180139-9260/p2-after-ticket.png) kept the ticket valid. [Source validation](evidence/rust-rapier-r2-smoke/1797165180139-9260/ticket-validation.json) matched hand:1, auto and the fresh process at purchase time 42960.719582463615. Both processes exited 0. Observer time 57.863 s, 531 fixed steps plus seven pad steps, scripted muted immediate presentation.
+
+Native opt3 9bede8366, frozen 64d10ea2. Native bus, tram, ferry and funicular fares now follow grace, dodging, inspection and input device. Three focused tests covered those transitions, bilingual payment and escape prompts, ferry seasons and clock rounding, and funicular direction, station distance and speed. Live inspection, other passenger services, physical controllers and the receipt fade remain open. R385 remains the preview.
+
 ## 13 December 2026 — R429 · Surface transit ticket receipts
 
 R429 added English and Czech purchase and insufficient-funds messages for bus, tram, ferry and funicular PID tickets. On P2 the player paid 46 Kč once. The 90-minute ticket and 9,954 Kč balance survived menu and fresh-process restoration.
