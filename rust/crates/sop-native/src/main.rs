@@ -8858,7 +8858,13 @@ impl App {
                 }
             }else{None};
             let riding=self.bus_service.active();
-            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,passenger_hud,self.progress.wallet.balance,driven,mission){
+            let door = if driven.is_none() && !riding
+                && let (Some(owner), Some(traffic)) = (&self.bus_service.owner, &self.city_traffic) {
+                // As in Status, an unavailable read-only probe cannot advertise a door.
+                // Interaction still runs its own fallible boarding and ownership checks.
+                owner.boardable(g, traffic, &gpu.renderer).ok().flatten()
+            } else { None };
+            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,door,passenger_hud,self.progress.wallet.balance,driven,mission){
                 gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
@@ -8870,7 +8876,7 @@ impl App {
             } else { None };
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
-            if let Some(rows)=self.tram_service.rows(passenger_hud,self.progress.wallet.balance,mission){
+            if let Some(rows)=self.tram_service.rows(g,passenger_hud,self.progress.wallet.balance,mission){
                 gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding),gpu.config.width,gpu.config.height);
             }
         } else if !self.departures_hud.is_empty() {

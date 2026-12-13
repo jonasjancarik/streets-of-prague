@@ -458,6 +458,7 @@ impl State {
         }
         Ok(())
     }
+    pub fn wait_scale(&self) -> f64 { self.wait_scale }
     pub fn boardable(&self, game: &Game) -> Option<TramId> {
         if game.driving || game.boarding.active() || game.paused || self.active() {
             None

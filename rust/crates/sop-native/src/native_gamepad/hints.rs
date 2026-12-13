@@ -24,6 +24,13 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
             return mission_hint(Context::Job,i-start,s,out);
         }
     }
+    if !driving && !riding && i == (if tram { 2 } else { 1 })
+        && (s.starts_with("E GET ON THE ") || s.starts_with("E NASTOUPIT DO LINKY ")) {
+        out.clear();
+        out.push('X');
+        out.push_str(&s[1..]);
+        return;
+    }
     let text=match (tram,driving,riding,i,s) {
         (true,true,_,1,"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE")=>"RT ACCELERATE   LT BRAKE   A HARD BRAKE",
         (true,true,_,1,"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO")=>"RT ZRYCHLIT   LT BRZDIT   A PRUDCE BRZDIT",
@@ -246,6 +253,11 @@ mod tests {
                 assert!(shown[wait].contains(" A ") && shown[wait].contains(" X "));
                 assert_eq!(h.transit(&lines,false,tram,false,false),lines);
                 assert_eq!(h.transit(&lines,true,tram,false,true),lines);
+                lines[wait]=if cs {"E NASTOUPIT DO LINKY 9 SMĚR Spojovací"} else {"E GET ON THE 9 TO Spojovací"}.into();
+                lines[3]=lines[wait].clone();
+                let shown=h.transit(&lines,true,tram,false,false);
+                assert_eq!(shown[wait],format!("X{}",&lines[wait][1..]));
+                assert_eq!(shown[3],lines[3]);
                 let pick=if tram {1}else{9};
                 lines[pick]=match (tram,cs) {
                     (true,false)=>"W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER",

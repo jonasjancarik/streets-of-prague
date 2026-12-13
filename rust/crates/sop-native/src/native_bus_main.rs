@@ -186,12 +186,28 @@ impl State {
     pub fn rows(
         &mut self,
         traffic: &native_traffic::NativeTraffic,
+        door: Option<sop_core::city_identity::CityActorId>,
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
         mission:Option<&[String;crate::native_mission_hud::ROWS]>,
     ) -> Option<&[String]> {
-        crate::native_bus_hud::rows(self.owner.as_ref()?,traffic,hud.lang,balance,driven,&self.pid,&mut self.rows)?;
+        let owner = self.owner.as_ref()?;
+        crate::native_bus_hud::rows(owner,traffic,hud.lang,balance,driven,&self.pid,&mut self.rows)?;
+        if driven.is_none() && !owner.active() {
+            let cs = hud.lang == sop_app::persistence::preferences::Lang::Cs;
+            let destination = door.and_then(|id| owner.route_of(id)).map(|route| {
+                let line = &owner.assets.service.lines[route];
+                (line.reference.as_str(), line.destination.as_str())
+            });
+            if destination.is_some() || self.wait_scale > 1.5 {
+                self.rows[1].clear();
+                crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, self.wait_scale, destination);
+            }
+            if owner.board.due.is_empty() {
+                self.rows[3].push_str(if cs { "ZATÍM NEJEDE ŽÁDNÝ AUTOBUS" } else { "NO BUS DUE YET" });
+            }
+        }
         if driven.is_none() && self.active() {
             hud.fare(&mut self.rows[10..12], &self.pid, true);
             if hud.decision.is_some() {

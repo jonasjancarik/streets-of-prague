@@ -62,11 +62,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                 );
             }
         } else {
-            rows[1].push_str(if cs {
-                "DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT"
-            } else {
-                "HOLD SPACE TO WAIT  E BOARD"
-            });
+            departure::platform(&mut rows[1], cs, false, 1., None);
             for (i, d) in o.board.due.iter().take(6).enumerate() {
                 let l = &o.assets.service.lines[d.route];
                 let _ = write!(

@@ -279,6 +279,7 @@ impl State {
     }
     pub fn rows(
         &mut self,
+        game: &Game,
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
@@ -365,11 +366,19 @@ impl State {
             for c in h.name.chars().take(58) {
                 self.rows[1].push(c)
             }
-            self.rows[2].push_str(if cs {
-                "DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT"
-            } else {
-                "HOLD SPACE TO WAIT   E BOARD"
+            use crate::native_bus_hud::departure;
+            if o.board.rows().iter().any(|r| r.lettered) && let Some(p) = &h.platform {
+                self.rows[1].push_str(" · ");
+                self.rows[1].extend(p.chars().take(6));
+            }
+            let door = o.boardable(game).and_then(|id| o.service.actor(id)).map(|a| {
+                let route = o.service.line_for(a);
+                (route.reference.as_str(), route.headsign(o.service.front(a)))
             });
+            departure::platform(&mut self.rows[2], cs, true, o.wait_scale(), door);
+            if o.board.rows().is_empty() {
+                self.rows[3].push_str(if cs { "DALŠÍ PŮLHODINU NEPŘIJEDE ŽÁDNÁ TRAMVAJ" } else { "NO TRAMS DUE IN THE NEXT HALF HOUR" });
+            }
             for (i, r) in o.board.rows().iter().take(6).enumerate() {
                 let _ = write!(
                     self.rows[3 + i],
@@ -377,12 +386,18 @@ impl State {
                     if r.mine { ">" } else { " " },
                     o.service.lines()[r.route].reference,
                 );
-                crate::native_bus_hud::departure::append(&mut self.rows[3 + i], cs, r.here, r.eta);
+                let line = &o.service.lines()[r.route];
+                let halt = &line.halts[r.halt];
+                let row = &mut self.rows[3 + i];
+                if r.lettered && let Some(p) = &halt.platform {
+                    row.extend(p.chars().take(6));
+                    row.push(' ');
+                }
+                departure::append(row, cs, r.here, r.eta);
+                row.push(' ');
+                row.extend(line.headsign(halt.station).chars().take(32));
                 if let Some(v) = o.service.actor(r.tram) {
-                    self.rows[3 + i].push(' ');
-                    for c in o.service.line_for(v).headsign(v.station).chars().take(32) {
-                        self.rows[3 + i].push(c);
-                    }
+                    departure::delay(row, cs, v.late);
                 }
             }
         }
