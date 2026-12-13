@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Use **1** for third person, **2** for overhead and **3** for eye height. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/71a8eccc/sop-native.exe`,
-`71a8eccc30ccc7427445ce5f29aeff5ff03e9bea7ef38bad79b3e30086c734f7`.
+`.codex-attachments/qualified-binaries/746d4e86/sop-native.exe`,
+`746d4e86bafa9797826cbe756b5b569e7a0cc2d285c15e2f277eb673b56c97c6`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -28,7 +28,7 @@ funicular and stop-bank caches in the preserved `rust-funicular-passenger` and
 `.codex-attachments/native-playable-build.json`. The executable alone is not a
 standalone distributable.
 
-The R380 preview also requires the staged map at
+The R385 preview also requires the staged map at
 `.codex-attachments/r312-native/praha_now`. It includes surveyed utility covers
 and 17 prepared passage banks. Wider city traversal remains unqualified.
 Loading can recur while stationary. Some bright spots on paving
@@ -57,6 +57,20 @@ links. If the link cannot be made, the operation fails and leaves the slot intac
 Explicitly deleting a slot does not create a recovery file.
 
 ## Windows checks on 13 December 2026
+
+R385 passed the [staged wet drive](evidence/rust-rapier-r2-smoke/1797127532433-22160/result.json)
+with device recovery, a save, menu reload and a fresh launch. In a separate
+unmuted FIFO run, Continue loaded the same rainy street that stalled in
+two earlier builds. F5 and Alt+F4 produced valid manual and automatic saves.
+The window reported about 13 fps on the test PC.
+
+The earlier [R383 walk by the Vltava](evidence/rust-rapier-r2-smoke/1797126072778-29192/result.json)
+showed boat and bridge reflections. Some background sections were still
+loading after recovery. One new-game link at the western end of Jiráskův
+most left the walker stuck beneath the bridge. The previous manifest is
+`.codex-attachments/native-playable-build-r380.json`.
+
+## Earlier Windows checks on 13 December 2026
 
 R380 passed a [wet-road driving and save check](evidence/rust-rapier-r2-smoke/1797122926158-30924/result.json).
 The estate backed out, turned, reached 24 km/h and braked. The same paused
