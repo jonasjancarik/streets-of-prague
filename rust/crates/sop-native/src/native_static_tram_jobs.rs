@@ -666,11 +666,15 @@ impl State {
         cache: &mut Cache<PreparedTile>,
         renderer: &mut Renderer,
         bytes_left: &mut usize,
+        only: Option<Ticket>,
     ) -> Result<(), Error> {
         if !renderer.static_tram_ready() {
             return Ok(());
         }
         for row in &mut self.rows {
+            if only.is_some_and(|ticket| ticket != row.home.ticket) {
+                continue;
+            }
             if cache
                 .resident(row.home.ticket.tile)
                 .is_none_or(|r| !r.gpu_requested())

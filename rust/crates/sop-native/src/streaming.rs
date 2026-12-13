@@ -1354,13 +1354,28 @@ impl Streaming {
             if let Err(error)=self.country_places.start(self.index.clone(),self.source.clone(),self.navigation.drive.budget(),crate::native_country_places::Query{epoch:self.source_epoch,at:point},runtime,proxy){tracing::debug!(%error,"country place names await shared Graph credit");}
         }
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
+        // A recovered page can already be drawable while its own rail bed
+        // and water still compete with the entire optional camera ring.
+        // Spend the same frame credit on the current player's committed
+        // page first, behind physical, actor and required page admission.
+        let point = if game.driving { [game.car.x, game.car.y] } else { [game.walker.x, game.walker.y] };
+        let home = self.coverage.at(point);
+        if self.required_gpu.complete && !self.actor_gpu_waiting() && self.shadow_wait.is_none()
+            && let Some(page) = home.and_then(|tile| self.cache.resident(tile))
+            && page.gpu_requested() && matches!(page.readiness, Readiness::Coarse | Readiness::Fine)
+        {
+            let only = Some(page.ticket);
+            self.water.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
+            self.tram_rails.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
+            self.tram_bed.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
+        }
         let mut ready: Vec<_> = self
             .cache
             .residents()
             .filter(|e| e.readiness == Readiness::Collision && e.gpu_requested())
             .map(|e| e.ticket)
             .collect();
-        ready.sort_by_key(|t| (!self.required_gpu.protected(*t),!self.initial_source_upload_required(physics.as_deref(),*t),!self.cache.resident(t.tile).unwrap().required(), *t));
+        ready.sort_by_key(|t| (!self.required_gpu.protected(*t),!self.initial_source_upload_required(physics.as_deref(),*t),!self.cache.resident(t.tile).unwrap().required(), Some(t.tile) != home, *t));
         for ticket in ready {
             let resident=self.cache.resident(ticket.tile).unwrap();
             // A Scene-required resident may need its first Coarse publication
@@ -1466,7 +1481,9 @@ impl Streaming {
         if self.required_gpu.complete && !self.actor_gpu_waiting() && self.shadow_wait.is_none() {
         self.upload_wires(renderer, &mut bytes_left)?;
         self.shades.upload(&mut self.cache,renderer,&mut bytes_left)?;
-        self.water.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left)?;self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left)?;
+        self.water.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
+        self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
+        self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
         }
         let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {

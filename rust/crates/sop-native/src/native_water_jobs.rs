@@ -436,11 +436,15 @@ impl State {
         cache: &mut Cache<PreparedTile>,
         renderer: &mut Renderer,
         left: &mut usize,
+        only: Option<Ticket>,
     ) -> Result<()> {
         if !renderer.mapped_water_ready() {
             return Ok(());
         }
         for r in &mut self.rows {
+            if only.is_some_and(|ticket| ticket != r.seen.ticket) {
+                continue;
+            }
             if cache.resident(r.seen.ticket.tile).is_none_or(|r| !r.gpu_requested()) || r.gpu.is_some() || r.gpu_error.is_some() || !r.seen.current(cache) {
                 continue;
             }
