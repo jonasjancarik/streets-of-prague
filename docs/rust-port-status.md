@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R390 · Streamed wall collision and Staroměstská arrival
+
+R390 matches the Source wall footprint at Staroměstská. All 40 local collision probes agree. A full native paid Metro trip put the sign exactly at the Source point and the walker within 0.04 mm. The sign and walker still coincide by design of the two placement searches. Third-person overlap remains open.
+
+R389 diagnosis (`.codex-attachments/r389-wall.mjs`, `r389-wall.log`) reproduced the previous marker exactly with the 0.2 m centreline samples. The original tileGrid stroke blocks the east footprint of the diagonal candidate at red 114 > 100. Earlier sign comparisons including IPR and Canvas remain failed evidence. The reference uses the original tileGrid and nearestWalkable with staged 55_65 IPR solids, noIpr buildings and street/path seeds. It omits step edges, tree, post and landmark overlays. This is a local comparison.
+
+R390 `abfe92ce2` uses the 0.9 m butt-capped stroke on streamed Source ground before passages, with checked remaining worker memory, work bounds and cancellation. Fence sampling, panel geometry and other collision layers stay unchanged. Six real tile probes (`r390wall.log`) and focused mask tests (`r390c.log`, 37.517 s including compilation) passed, including insufficient credit, cancellation and row order. The focused run preceded a test-only loop style edit. Strict 36.303 s, opt3 237.674 s, frozen 9e46caa9. Shared Wasm compile only passed in 40.898 s.
+
+[Native full18 High R2 paid Metro](evidence/rust-metro-trip-smoke/1797131768363-31972/result.json) passed in 211.598 s including paused graphics recovery, one 46 Kč fare and fresh ticket and 9954 Kč restoration. Both owned processes 16796 and 32620 exited 0. Arrival eye and overhead captures reviewed. `.codex-attachments/r390-arrival.log` records Source and native marker [-3537.7, 3222.4] and walker separation 0.00003750 m. No forced offset. This leaves wider grid composition, bridge-aware placement, physical controller coverage and performance open. R385 remains the preview.
+
 ## 13 December 2026 — R389 · Controller travel and street controls
 
 R388 b8062a839 adds a separate metro controller context. A or X confirms once, B backs out and Menu opens pause through the existing keyboard actions. Held buttons are latched across transitions and a replacement device cannot generate a held confirmation. Metro rows cache the device and show English or Czech hints. Six focused gamepad tests passed (.codex-attachments/r388padb.log, compile 0.508s, total 1.143s). Strict 23.375s, opt3 176.891s, frozen 77e7ab24. The shared Wasm compile first failed E0061 at the existing keyboard-only metro caller (12.263s). R389 supplies the explicit keyboard setting and compilation passed 11.137s. Browser execution deferred.
