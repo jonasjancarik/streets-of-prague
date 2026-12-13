@@ -1075,7 +1075,8 @@ impl Streaming {
             }
             }
             self.add_landmark_source_demands(&mut demand,physics.as_deref(),landmark_walker)?;
-            self.add_passage_ground_demands(&mut demand, physics.as_deref(), renderer)?;
+            let cold_support=load_target.is_some() || self.constructor_source_bounds().is_some();
+            self.add_passage_ground_demands(&mut demand, physics.as_deref(), renderer, cold_support)?;
 
             self.add_local_mist_demands(&mut demand);
             // These are normal retirement tickets, not discarded actors. All
@@ -1157,8 +1158,13 @@ impl Streaming {
             let _view_demand_cpu=self.add_view_distance_demands(&mut demand)?;
             // A refused complete view plan cannot evict the accepted cone.
             // Drop its grown Vec BEFORE releasing its same-cache CPU loan.
-            let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,&mut demand,overhead){Ok(union)=>Some(union),Err(_)=>{self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
-            if render_union.is_some() && !needs_room && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
+            let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,&mut demand,overhead){Ok(union)=>Some(union),Err(error)=>{
+                if !self.view_distance.refusal_logged{
+                    tracing::warn!("protected render union refused: {error:#}");
+                    self.view_distance.refusal_logged=true;
+                }
+                self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
+            if !cold_support && render_union.is_some() && !needs_room && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
                 self.retain_openings(&mut demand);
             }
             let retired=if let Some((union,_ground,_credit))=&render_union{self.cache.reconcile_render_union(demand,union.slice())?}else{drop(demand);Vec::new()};

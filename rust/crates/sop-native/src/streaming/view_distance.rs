@@ -9,6 +9,7 @@ pub(crate) struct State {
     scratch: ViewTiles,
     pub error: Option<&'static str>,
     pub deferred: usize,
+    pub refusal_logged: bool,
     recovery: recovery::Recovery,
 }
 pub(crate) const CPU_BYTES: usize = std::mem::size_of::<State>()
@@ -109,6 +110,7 @@ impl Streaming {
             self.view_distance.recovery.follow(current);
             self.view_distance.candidate = candidate;
             self.view_distance.error = None;
+            self.view_distance.refusal_logged = false;
             // Preserve the existing100ms planning cadence while the camera
             // moves. A new accepted/requested distance or view mode replans now.
             let distance = |v: Option<StreetView>| v.map(|v| v.distance);

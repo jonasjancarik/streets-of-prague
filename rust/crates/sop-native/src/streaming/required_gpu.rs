@@ -267,9 +267,9 @@ impl Streaming {
         let tiles = self.collect_render_union(renderer, Some(demand),overhead)?;
         let ground=overlay_ground::Plan::prepare(&self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice())?;
         let mut complete = tiles;
-        for &id in ground.cpu.slice(){complete.add(id)?;}
+        for &id in ground.cpu.slice(){complete.add(id).with_context(||format!("projected ground receiver {id:?}"))?;}
         for row in demand.iter().filter(|d| d.required || d.cpu_required) {
-            complete.add(row.tile)?;
+            complete.add(row.tile).with_context(||format!("required support {:?} with {} image and {} receiver tiles",row.tile,tiles.len,ground.cpu.slice().len()))?;
         }
         ground.apply_existing(demand);
         demand.sort_unstable_by_key(|d| d.tile);

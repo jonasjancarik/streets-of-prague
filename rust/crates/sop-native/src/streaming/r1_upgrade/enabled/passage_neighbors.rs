@@ -90,7 +90,7 @@ impl Streaming {
         }));
     }
 
-    pub(crate) fn add_passage_ground_demands(&mut self,demand:&mut Vec<Demand>,physics:Option<&Physics>,renderer:&Renderer)->Result<()> {
+    pub(crate) fn add_passage_ground_demands(&mut self,demand:&mut Vec<Demand>,physics:Option<&Physics>,renderer:&Renderer,cold:bool)->Result<()> {
         // Wire, overlay and render dependencies can enter after the base pass.
         // On the next frame their actual pending openings also need donors.
         let refused = demand::extend(demand, || self.cache.residents().filter_map(|row| {
@@ -115,7 +115,11 @@ impl Streaming {
                 || p.world.render_roof_clutter != self.roof_clutter
                 || (physics.is_some_and(|s| s.capture_required(id)) && matches!(&p.physics, Ok(None)))
                 || self.needs_landmark_upgrade(renderer, id, p)
-        })?;
+        }, |id| cold && self.cache.resident(id).is_some_and(|r|
+            !self.required_gpu.protected(r.ticket)
+            && !renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
+            && !physics.is_some_and(|p|p.capture_required(id))
+            && !self.upgrades.pending.as_ref().is_some_and(|job|job.key.replacement.old()==r.ticket)))?;
         if refused {
             self.upgrades.ground_demand_refusals=self.upgrades.ground_demand_refusals.saturating_add(1);
             self.upgrades.wait=Some("actual_passage_neighbor_cache_demand_limit");

@@ -13,12 +13,19 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     residents: impl Fn() -> I,
     coupled: impl Fn(TileId) -> bool,
     rebuilding: impl Fn(TileId) -> bool,
+    defer_unshown: impl Fn(TileId) -> bool,
 ) -> anyhow::Result<bool> {
     // Freeze original roles before merging any donor. An image requested
     // for a primary opening retains its projection receivers. It cannot
     // recursively promote a second ground-only opening to a primary image.
     let base: BTreeSet<_> = demand.iter().map(|d| (d.tile, d.required || d.gpu_requested)).collect();
     let mut wanted: BTreeSet<_> = demand.iter().map(|d| d.tile).collect();
+    // A cold scatter query must fit alongside the displayed pages. An
+    // unfinished CPU-only home still supplies its actual ground, but cannot
+    // promote its own donors into required images ahead of that query.
+    let residents = || residents().filter(|(home, _, pending)| {
+        !*pending || base.contains(&(*home, true)) || !defer_unshown(*home)
+    });
     let mut refused = false;
     for primary in [true, false] {
         // A newly rendered donor can also require additional rail receivers.
@@ -95,6 +102,28 @@ pub(super) fn keep_openings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
+        demand: &mut Vec<Demand>, residents: impl Fn() -> I,
+        coupled: impl Fn(TileId) -> bool, rebuilding: impl Fn(TileId) -> bool,
+    ) -> anyhow::Result<bool> {
+        super::extend(demand,residents,coupled,rebuilding,|_|false)
+    }
+
+    #[test]
+    fn cold_scatter_preserves_visible_and_pinned_openings_before_late_donors() {
+        let [query, visible, pinned, idle, donor] =
+            [TileId(50,64),TileId(54,63),TileId(52,64),TileId(54,65),TileId(55,65)];
+        let mut rows=vec![row(query),Demand{required:true,..row(visible)},row(pinned),row(idle)];
+        let requests=[(idle,&[donor][..],true),(visible,&[TileId(54,64)][..],true),
+            (pinned,&[TileId(51,64)][..],true)];
+        super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,|id|id!=pinned).unwrap();
+        assert_eq!(rows.len(),6);
+        assert!(rows[0].cpu_required && rows[0].tile==query);
+        assert!(rows[4..].iter().all(|d|d.required && d.tile!=donor));
+        extend(&mut rows,||requests.into_iter(),|_|false,|_|true).unwrap();
+        assert!(rows.iter().any(|d|d.tile==donor && d.required));
+    }
 
     fn row(tile: TileId) -> Demand {
         Demand { tile, priority: 2, required: false, cpu_required: true, gpu_requested: false }
