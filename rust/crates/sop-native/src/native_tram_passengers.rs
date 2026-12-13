@@ -133,6 +133,11 @@ impl Passengers {
         let s = self.stops[n];
         &service.lines()[s.route].halts[s.halt].name
     }
+    // Ride.leave clears the cab labels but preserves the Source look timer.
+    pub(super) fn clear_stop_labels(&mut self) {
+        self.at = None;
+        self.next = None;
+    }
     pub(crate) fn open_pending(&self)->bool{self.open_requested.is_some()}
     pub fn open(
         &mut self,

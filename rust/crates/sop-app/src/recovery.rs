@@ -178,14 +178,50 @@ impl RecoveryState {
         capabilities: Capabilities,
         effects: &mut E,
     ) -> Result<DamageOutcome, RecoveryError<E::Error>> {
+        let outcome = self.apply_hit(health, points, unhurt, context, capabilities)?;
+        self.finish_hit(outcome, context, effects)
+    }
+
+    /// The live host owns both Health and the synchronous callbacks. End the
+    /// Health borrow before dispatch so MissionWasted observes the actual hit
+    /// and may consume the same random stream before the two knock draws.
+    pub fn hurt_owner<E: RecoveryEffects>(
+        &mut self,
+        owner: &mut E,
+        health: fn(&mut E) -> &mut Health,
+        points: f64,
+        context: Context,
+        capabilities: Capabilities,
+    ) -> Result<DamageOutcome, RecoveryError<E::Error>> {
+        let outcome = self.apply_hit(health(owner), points, false, context, capabilities)?;
+        self.finish_hit(outcome, context, owner)
+    }
+
+    fn apply_hit<T>(
+        &self,
+        health: &mut Health,
+        points: f64,
+        unhurt: bool,
+        context: Context,
+        capabilities: Capabilities,
+    ) -> Result<DamageOutcome, RecoveryError<T>> {
         if !damage_allowed(unhurt, self.wasted_t) || health.dead() || points <= 0.0 {
             return Ok(DamageOutcome::Ignored);
         }
         context
             .qualify(capabilities)
             .map_err(RecoveryError::Unsupported)?;
-        if !health.hurt(points) {
-            return Ok(DamageOutcome::Hurt);
+        Ok(if health.hurt(points) { DamageOutcome::Wasted } else { DamageOutcome::Hurt })
+    }
+
+    fn finish_hit<E: RecoveryEffects>(
+        &mut self,
+        outcome: DamageOutcome,
+        context: Context,
+        effects: &mut E,
+    ) -> Result<DamageOutcome, RecoveryError<E::Error>> {
+        if outcome != DamageOutcome::Wasted {
+            return Ok(outcome);
         }
         let emit = |effects: &mut E, action, state| {
             effects.emit(action, state).map_err(RecoveryError::Effect)

@@ -512,6 +512,7 @@ impl State {
     pub fn leave(&mut self) -> Result<()> {
         ensure!(self.alightings < u64::MAX, "tram alighting count");
         self.ride.leave(&mut self.service)?;
+        self.passengers.clear_stop_labels();
         self.pid.leave();
         self.alightings += 1;
         Ok(())
@@ -526,6 +527,7 @@ impl State {
             v.hold = false;
         }
         self.ride = Default::default();
+        self.passengers.clear_stop_labels();
         self.pid.leave();
     }
     pub fn seat(&self) -> Result<Option<Seat>> {

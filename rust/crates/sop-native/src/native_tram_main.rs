@@ -593,7 +593,7 @@ impl App {
         }
         if self.tram_service.active() {
             if self.tram_service.owner.as_ref().unwrap().can_leave()? {
-                self.tram_alight()?;
+                self.tram_alight(true)?;
             } else {
                 self.tram_service.owner.as_mut().unwrap().request_stop()?;
             }
@@ -641,7 +641,7 @@ impl App {
         self.eye_camera = Default::default();
         Ok(true)
     }
-    pub(super) fn tram_alight(&mut self) -> Result<bool> {
+    pub(super) fn tram_alight(&mut self, manual_exit: bool) -> Result<bool> {
         let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) else {
             return Ok(false);
         };
@@ -676,6 +676,8 @@ impl App {
             }
         }
         let actor = owner.ride.actual(&owner.service)?;
+        let fall = native_tram_exit::Fall::prepare(manual_exit && owner.driving(), actor.speed, exit.angle)?
+            .map(|hit| hit.preflight(self).map(|admission| (hit, admission))).transpose()?;
         let landing = native_tram_service::Landing {
             tram: actor.id,
             route: actor.line,
@@ -695,7 +697,10 @@ impl App {
         self.game.walker_support.track(&world, point[0], point[1]);
         self.tram_service.ride_at = None;
         self.tram_service.permit = None;
-        if run {
+        if let Some((fall, admission)) = fall {
+            fall.apply(self, admission)?;
+        }
+        if run && !self.progress.health.dead() {
             self.inspector_step_transit(0., false, true)?;
         }
         if let Some(i) = &mut self.police.inspector {
@@ -741,7 +746,7 @@ impl App {
         let alight=sop_app::tram_passenger::Frame{service:&mut owner.service,ride:&owner.ride,pid:&mut owner.pid,ticket_was:&mut self.tram_service.ticket_was,ride_at:&mut self.tram_service.ride_at,ticket_capture:&mut self.progress.ticket_capture}
             .finish(&mut self.progress.wallet,self.progress.clock.t,&mut||self.camera_random.draw(),Some(&mut inspect))?;
         if alight {
-            self.tram_alight()?;
+            self.tram_alight(false)?;
         }
         Ok(())
     }

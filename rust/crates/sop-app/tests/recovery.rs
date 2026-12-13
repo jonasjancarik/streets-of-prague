@@ -59,6 +59,8 @@ fn equal(a: &Value, b: &Value, path: &str) {
     }
 }
 struct Effects {
+    owned_health: Health,
+    health_at_mission: Option<f64>,
     draws: Vec<f64>,
     used: usize,
     actions: Vec<Value>,
@@ -70,6 +72,8 @@ struct Effects {
 impl Effects {
     fn from_input(v: &Value) -> Self {
         Self {
+            owned_health: Health::default(),
+            health_at_mission: None,
             draws: v["draws"].as_array().unwrap().iter().map(n).collect(),
             used: 0,
             actions: Vec::new(),
@@ -130,6 +134,9 @@ impl RecoveryEffects for Effects {
             Action::ShowWastedBanner => ("show_wasted_banner", json!({})),
             Action::PlayIdle => ("play_idle", json!({})),
         };
+        if name == "mission_wasted" {
+            self.health_at_mission=Some(self.owned_health.value);
+        }
         self.record(name, extra, state)?;
         if name == "mission_wasted" && self.consume_mission
             || name == "exit_car" && self.consume_exit
@@ -219,6 +226,44 @@ fn wasted_and_recovery_match_source_order_rng_and_async_teleport_outcomes() {
             equal(&actual, step, &format!("{} {op}", case["name"]));
         }
     }
+}
+
+#[test]
+fn same_host_damage_exposes_health_before_mission_and_knock_draws() {
+    let source = fixture();
+    let input = &source["cases"][0]["input"];
+    let mut effects = Effects::from_input(input);
+    effects.consume_mission = true;
+    effects.throw_on = None;
+    effects.draws = vec![0.9, 0.125, 0.75];
+    let ctx = Context {
+        mission: true, inspector: true, police: true,
+        funicular: false, ferry: false, bus: false, boat: false,
+        helicopter: None, car: false, arrest: false,
+    };
+    let mut state = RecoveryState::default();
+    let hit = |state: &mut RecoveryState, e: &mut Effects, points, caps| {
+        state.hurt_owner(e, |host| &mut host.owned_health, points, ctx, caps)
+    };
+    assert!(matches!(hit(&mut state,&mut effects,12.,Capabilities::default()),
+        Err(RecoveryError::Unsupported(Dependency::Mission))));
+    assert_eq!(effects.owned_health.value,100.);
+    assert_eq!(hit(&mut state,&mut effects,12.,all_caps()).unwrap(),recovery::DamageOutcome::Hurt);
+    assert_eq!(effects.owned_health.value,88.);
+    assert!(effects.actions.is_empty());
+    assert_eq!(effects.used,0);
+    assert_eq!(hit(&mut state,&mut effects,88.,all_caps()).unwrap(),recovery::DamageOutcome::Wasted);
+    assert!(effects.owned_health.dead());
+    assert_eq!(effects.health_at_mission,Some(0.));
+    assert_eq!(effects.used,3);
+    assert_eq!(effects.actions[0]["action"],"mission_wasted");
+    let knock=effects.actions.iter().find(|e|e["action"]=="knock").unwrap();
+    assert_eq!(knock["east"],-0.75);
+    assert_eq!(knock["north"],0.5);
+    assert_eq!(state.wasted_t,3.);
+    let count=effects.actions.len();
+    assert_eq!(hit(&mut state,&mut effects,12.,all_caps()).unwrap(),recovery::DamageOutcome::Ignored);
+    assert_eq!((effects.used,effects.actions.len()),(3,count));
 }
 
 #[test]

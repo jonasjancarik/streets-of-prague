@@ -226,7 +226,7 @@ impl App {
     pub(super) fn tram_driver_key(&mut self, key: KeyCode) -> Result<bool> {
         match key {
             KeyCode::KeyE => {
-                self.tram_alight()?;
+                self.tram_alight(true)?;
             }
             KeyCode::KeyX => {
                 let owner = self.tram_service.owner.as_mut().unwrap();

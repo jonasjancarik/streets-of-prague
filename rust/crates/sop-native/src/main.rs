@@ -327,6 +327,7 @@ mod native_tram_assets;
 mod native_tram_main;
 mod native_transit_input;
 mod native_tram_driver_main;
+mod native_tram_exit;
 mod native_bus_assets;
 mod native_bus_board;
 mod native_bus_captions;
