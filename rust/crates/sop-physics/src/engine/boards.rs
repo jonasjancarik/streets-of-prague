@@ -432,7 +432,7 @@ pub(super) fn contact(
         prop.detached = true;
         prop.pending_fixing = None;
         prop.heard_step = Some(sequence);
-        car.damage += GIVE * 2. * 0.85;
+        car.damage += GIVE * 2. * super::r2::impact_scale(car);
         car.knock_dent(hit.point.x, -hit.point.z, speed * GIVE, None)
             .map_err(|_| Error::Invalid)?;
         emit(events, prop, speed * 0.5, 12., hit.point.to_array(), by)?;

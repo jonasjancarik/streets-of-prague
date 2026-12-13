@@ -211,7 +211,7 @@ impl Effects {
                 sop_core::two_wheel::profile(k).spec().toughness
             }
         };
-        let damage = (event.contact.closing_speed - tough).max(0.) * 0.85;
+        let damage = (event.contact.closing_speed - tough).max(0.) * super::r2::impact_scale(car);
         event.damage_before = car.damage;
         car.damage += damage;
         event.damage_after = car.damage;
@@ -412,7 +412,9 @@ pub(super) fn exercise_scene_fixture(
                 assert!(detachment.is_none());
                 let speed = r.fixing_speed.unwrap();
                 assert!(speed > 2.5);
-                assert!((r.damage - speed * 0.05 * 0.5 * 0.85).abs() < 1e-10);
+                assert!(vehicle.car.two_wheel().is_some());
+                assert!((r.damage - speed * 0.05 * 0.5).abs() < 1e-10,
+                    "cycle bin damage {} at fixing speed {}", r.damage, speed);
                 detachment = Some(*e);
             }
         }
@@ -451,7 +453,7 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, id: CityActorId) -> Batch
     let source = prop_impacts::audio_fixture(epoch, sequence, false);
     let mut r = *source.records().next().unwrap();
     r.body = Some(id);
-    r.damage = r.fixing_speed.unwrap() * 0.05 * 0.5 * 0.85;
+    r.damage = r.fixing_speed.unwrap() * 0.05 * 0.5;
     r.notice.as_mut().unwrap().mass = 90.;
     let mut e = Effects::default();
     e.outcomes[0] = Some(Event {

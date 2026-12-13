@@ -233,8 +233,8 @@ impl Effects {
                 .is_none_or(|d| d.version().checked_add(CAPACITY as u64 + 1).is_none()))
             || !max_speed.is_finite()
             || !car.damage.is_finite()
-            || !(car.damage + max_speed * super::benches::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
-            || !(self.damage + max_speed * super::benches::GIVE * 0.5 * 0.85 * CAPACITY as f64).is_finite()
+            || !(car.damage + max_speed * super::benches::GIVE * 0.5 * super::r2::impact_scale(car) * CAPACITY as f64).is_finite()
+            || !(self.damage + max_speed * super::benches::GIVE * 0.5 * super::r2::impact_scale(car) * CAPACITY as f64).is_finite()
         {
             return Err(Error::Limit);
         }
@@ -327,7 +327,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
             let heard = speed * (prop.mass() / 300.).sqrt().clamp(0.3, 1.);
             (
                 Rule::Detachment,
-                speed * prop.give() * 0.5 * 0.85,
+                speed * prop.give() * 0.5 * super::r2::impact_scale(car),
                 speed * prop.give(),
                 heard,
                 (heard >= 1.2).then_some(Notice {

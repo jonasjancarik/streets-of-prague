@@ -6,6 +6,12 @@ use super::{
     *,
 };
 use rapier3d_f64::math::Vector;
+/// Source Car.takeImpactDamage for ordinary R2 contacts. Touch-aware
+/// receivers handle their additional player reduction separately.
+pub(super) fn impact_scale(car: &sop_core::driving::Car) -> f64 {
+    if car.two_wheel().is_some() { 1. } else { 0.85 }
+}
+
 #[path="fire_effects.rs"]
 mod fire_effects;
 #[path="player_air_effects.rs"]mod player_air_effects;
@@ -570,7 +576,7 @@ impl Scene {
                         )
                     }else{None};
                     if let Some((give,first))=snap {
-                        if first {car.damage+=give*2.*0.85;car.knock_dent(point.x,-point.z,speed*give,None).map_err(|_|Error::Invalid)?;}
+                        if first {car.damage+=give*2.*impact_scale(car);car.knock_dent(point.x,-point.z,speed*give,None).map_err(|_|Error::Invalid)?;}
                         if give==0.{continue;}
                     }
                     let vertical = snap.is_none() && normal.y.abs() > 0.7;
@@ -589,6 +595,21 @@ impl Scene {
                     if hit.speed > if vertical { 0.8 } else { 1.2 }
                         && slot.is_none_or(|old| hit.speed > old.speed)
                     {
+                        if car.two_wheel().is_some()
+                            && tracing::enabled!(target: "sop_physics::cycle_contact", tracing::Level::DEBUG)
+                        {
+                            let chunk = self.chunks.iter().find_map(|c| {
+                                let index = c.colliders.iter().position(|h| *h == other)?;
+                                Some((c.ticket.tile, index))
+                            });
+                            tracing::debug!(target: "sop_physics::cycle_contact",
+                                epoch=self.epoch, step=self.steps, ?source, ?chunk,
+                                doorstep=step_handles.contains(&Some(other)),
+                                trunk=trunk_handles.contains(&Some(other)),
+                                bench=self.benches.iter().flat_map(|b| b.handles()).any(|h| h == other),
+                                vertical, speed, impulse=p.data.impulse, ?point, ?normal,
+                                "cycle solver contact candidate");
+                        }
                         *slot = Some(hit);
                     }
                 }
@@ -1086,10 +1107,10 @@ impl Scene {
                 let world_wall=if prop_wins{r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,prop_wall)?;None}else{world_wall};
                 let car=&mut p.vehicle.car;let before=source_damage_before;
                 let tough=match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
-                let damage=world_wall.map_or(0.,|w|if w.kind==motion::ImpactKind::Post{0.}else{(w.speed-tough).max(0.)*0.85});
+                let damage=world_wall.map_or(0.,|w|if w.kind==motion::ImpactKind::Post{0.}else{(w.speed-tough).max(0.)*impact_scale(car)});
                 if let Some(t)=self.trunks.as_mut(){t.finish(world_wall,true,damage);}
                 if let Some(hit)=world_wall&&hit.kind!=motion::ImpactKind::Post{car.damage+=damage;car.knock_dent(hit.x,hit.y,hit.speed,None).map_err(|_|Error::Invalid)?;}
-                if let Some(hit)=landing{car.damage+=hit.speed*2.*0.85;}
+                if let Some(hit)=landing{car.damage+=hit.speed*2.*impact_scale(car);}
                 r.npc_prop_effects.intrinsic(slot,id,[landing.map(|mut hit|{hit.speed*=2.2;hit}),world_wall],before,car.damage)?;
             }
             self.advance_tree_falls()?;
@@ -1155,9 +1176,15 @@ impl Scene {
         }
         let (wall,landing)=self.solved_world_impacts(car,source,chassis,velocity,omega,vehicle_landing,wall)?;
         let toughness = match car.kind(){sop_core::driving::VehicleKind::FourWheel(_)=>car.four_wheel().ok_or(Error::Invalid)?.toughness,sop_core::driving::VehicleKind::TwoWheel(k)=>sop_core::two_wheel::profile(k).spec().toughness};
-        let wall_damage = wall.map_or(0., |hit| if hit.kind==motion::ImpactKind::Post{0.}else{(hit.speed - toughness).max(0.) * 0.85});
+        let wall_damage = wall.map_or(0., |hit| if hit.kind==motion::ImpactKind::Post{0.}else{(hit.speed - toughness).max(0.) * impact_scale(car)});
         if let Some(trunks) = self.trunks.as_mut() {
             trunks.finish(wall, controls.is_some(), wall_damage);
+        }
+        if car.two_wheel().is_some() && (wall_damage > 0. || landing.is_some()) {
+            tracing::debug!(target: "sop_physics::cycle_contact",
+                epoch=self.epoch, step=self.steps, ?source, wall_damage,
+                landing_damage=landing.map_or(0., |l| l.speed * 2. * impact_scale(car)),
+                "cycle impact damage");
         }
         let collisions = u64::from(wall.is_some());
         let impact = wall
@@ -1171,7 +1198,7 @@ impl Scene {
                 .map_err(|_| Error::Invalid)?;
         }
         if let Some(hit) = landing {
-            car.damage += hit.speed * 2. * 0.85;
+            car.damage += hit.speed * 2. * impact_scale(car);
         }
         let notices = if controls.is_some() {
             [

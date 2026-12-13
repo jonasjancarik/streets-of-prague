@@ -584,11 +584,7 @@ pub(super) fn contact(
     sequence: u64,
 ) -> Result<Option<sop_core::driving::motion::Impact>, Error> {
     let lamp = of(prop).ok_or(Error::ForeignSource)?;
-    let scale = if matches!(car.kind(), sop_core::driving::VehicleKind::TwoWheel(_)) {
-        1.
-    } else {
-        0.85
-    };
+    let scale = super::r2::impact_scale(car);
     if let Some(speed) = prop.pending_fixing.filter(|_| prop.pending_fixing_by == by) {
         let point = lamp.root();
         prop.pending_fixing = None;
