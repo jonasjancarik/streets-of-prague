@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R408 · Weather detail through Materials and GPU recovery
+
+R408 connected tyre spray, local mist and chimney vapour to accepted Look. At tick 363, switching Look off through Materials removed three mist sheets and 1,470 chimney puffs through GPU recovery. Restoring Look brought both back. Rain held at 3,500 street particles and all 39 sampled drops were unchanged. Fresh Foot reload restored Custom with Look on.
+
+[Full wet estate route](evidence/rust-rapier-r2-smoke/1797145184356-21208/result.json) on de7cf083b, opt3 78fd99ff, passed in 179.444 s including setup and drain. Both native processes exited cleanly. [Off](evidence/rust-rapier-r2-smoke/1797145184356-21208/wet-look-off.png), [recovered](evidence/rust-rapier-r2-smoke/1797145184356-21208/wet-recovered-third.png) and [restored](evidence/rust-rapier-r2-smoke/1797145184356-21208/wet-look-restored.png) held the 378-live-drop hash 72d01205f3b12c6b with real mist 0.12. The earlier [observer failure](evidence/rust-rapier-r2-smoke/1797145082068-27436/result.json) required a gameplay heading under Materials. The corrected observer checked menu ownership and an absent gameplay heading there and exact headings in gameplay. No binary or guard change.
+
+Two focused tests passed with the production spray ring, including six versus three emitted drops for a 12 m/s car in full rain over 0.1 s and the dry lifetime boundary. Weather observer self-test passed. The integrated run measured held spray continuity, default sheets and smoke draw counts. Live reduced emission, volume mode, seasonal transitions, visible plume tips and performance remain separate. Scripted immediate presentation and muted audio cover correctness only.
+
 ## 13 December 2026 — R407 · Wet-road visibility and road intersections
 
 R407 retained the controlled car in the spray pass and shared peer visibility with car shadows. At tick 363 on Lidická, all 39 sampled drops and the full 378-live-drop ring hash survived view changes and GPU recovery. Six abrupt lower edges were consistent with road depth clipping.
