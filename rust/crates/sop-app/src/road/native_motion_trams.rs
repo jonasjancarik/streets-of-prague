@@ -336,7 +336,15 @@ impl NativeMotion {
             circles.points().iter().any(|b| (a[0]-b[0]).hypot(a[1]-b[1])<BODY_RADIUS+circles.radius)
         });
         if self.dormant_body(host,traffic,key)? {
-            return if touching{Err(Error::DormantContact)}else{Ok(())};
+            if touching {
+                tracing::error!(
+                    ?key, tram=?t.key.id(), car=?[car.x,car.y], floor=?body.support.height,
+                    centre=?t.point, heights=?t.heights, phase="trams",
+                    "actual dormant parked contact lacks promotion"
+                );
+                return Err(Error::DormantContact);
+            }
+            return Ok(());
         }
         let rigid_contact = if let Some(motion) = car.external_motion {
             let rigid = frame.rigid.ok_or(Error::Provider)?;

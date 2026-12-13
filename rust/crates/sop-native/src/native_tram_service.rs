@@ -27,6 +27,40 @@ mod physics;
 /// Additional candidate storage is charged while it coexists with the live owner.
 pub const RUNTIME_STAGING_BYTES: usize = 16 * 1024 * 1024;
 const ALONG: [f64; 7] = [-3.85, -2.57, -1.28, 0., 1.28, 2.57, 3.85];
+/// Rapier uses each section's height. Source main.ts tests all 21 circles
+/// against levels[1].gz, including the front and rear on grades. Retain the
+/// union so either consumer can require this same parked owner before solve.
+#[cfg(feature = "rapier-physics")]
+fn parked_part_relevant(
+    car_height: Option<f64>,
+    section: usize,
+    height: impl Fn(usize) -> Option<f64>,
+) -> bool {
+    use sop_core::driving::body_contact::apart;
+    !apart(car_height, height(section)) || (section != 1 && !apart(car_height, height(1)))
+}
+
+#[cfg(all(test, feature = "rapier-physics"))]
+#[test]
+fn parked_tram_grade_preserves_both_contact_queries() {
+    // At 3 m the Source floors still touch. Unknown support is conservative.
+    for front in [None, Some(-3.01), Some(3.), Some(7.)] {
+        for middle in [None, Some(-4.), Some(0.), Some(3.01)] {
+            for rear in [None, Some(-3.), Some(4.)] {
+                let heights: [Option<f64>; 3] = [front, middle, rear];
+                let near = |h: Option<f64>| h.is_none_or(|z| z.abs() <= 3.);
+                for i in 0..3 {
+                    assert_eq!(
+                        parked_part_relevant(Some(0.), i, |j| heights[j]),
+                        near(middle) || near(heights[i])
+                    );
+                    assert!(parked_part_relevant(None, i, |j| heights[j]));
+                }
+            }
+        }
+    }
+}
+
 pub use crate::native_motion::trams::{TramBody as Body, TramKey as Key};
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Landing {
@@ -257,7 +291,8 @@ impl State {
             v.parts.iter().enumerate().any(|(i,p)|{
                 let dx=(car.x-p.x).abs();let dy=(car.y-p.y).abs();
                 // Reject distant service parts before support lookup or sqrt.
-                dx<=radius&&dy<=radius&&dx*dx+dy*dy<=radius*radius&&!sop_core::driving::body_contact::apart(height,self.body_height(v.id,i))
+                dx<=radius&&dy<=radius&&dx*dx+dy*dy<=radius*radius
+                    && parked_part_relevant(height, i, |part| self.body_height(v.id, part))
             })
         })
     }
