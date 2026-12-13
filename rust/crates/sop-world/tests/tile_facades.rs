@@ -374,10 +374,8 @@ fn cancelled_optional_index_read_can_be_retried_without_double_counting() {
     assert!(b.build(i).unwrap().facades.is_some());
 }
 
-#[test]
 #[cfg(not(target_arch = "wasm32"))]
-#[ignore = "requires SOP_ACTUAL_PRAHA with full Source sign and survey data"]
-fn actual_malostranske_one_way_mount_on_mixed_tile() -> Result<()> {
+fn mixed_sign_tile(id: TileId) -> Result<PreparedTile> {
     use sop_world::{building_shell, native_bins::Catalogue, tile_sources::TileSources};
     let data = Files(std::env::var_os("SOP_ACTUAL_PRAHA").context("Prague bank")?.into());
     let index = Arc::new(MapIndex::decode(&immediate(data.read("index.json"))?)?);
@@ -387,12 +385,19 @@ fn actual_malostranske_one_way_mount_on_mixed_tile() -> Result<()> {
         &immediate(data.read("street-furniture.json"))?,
         &immediate(data.read("lamps.bin.gz"))?,
     )?);
-    let mut bytes = immediate(TileBytes::fetch(&data, &index, TileId(51, 64)))?;
+    let mut bytes = immediate(TileBytes::fetch(&data, &index, id))?;
     immediate(bytes.fetch_shell(&data, &index, building_shell::Request::Requested));
     bytes = bytes.with_ground_relief_request(sop_world::ground_relief::Request::Requested);
     immediate(bytes.fetch_ground_relief(&data, &index));
     immediate(bytes.fetch_traffic_signs(&data, &index, &sources, Default::default(), &|| false))?;
-    let tile = bytes.build_r1(index, Some(sources), Some(catalogue), || false)?;
+    bytes.build_r1(index, Some(sources), Some(catalogue), || false)
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_ACTUAL_PRAHA with full Source sign and survey data"]
+fn actual_malostranske_one_way_mount_on_mixed_tile() -> Result<()> {
+    let tile = mixed_sign_tile(TileId(51, 64))?;
     let world = &tile.world;
     let signs = world.traffic_signs.get().context("missing mounted traffic signs")?;
     assert!(signs.owns_world(world) && world.tiles[0].metadata.ipr.is_some());
@@ -412,6 +417,47 @@ fn actual_malostranske_one_way_mount_on_mixed_tile() -> Result<()> {
     let vertices = &traffic.position()[first as usize..][..count as usize];
     let packed = vertices.iter().flatten().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
     assert_eq!(sha(&packed), "7298cf90bfc78e8acc93c5782293a62d0dba1d4112f0701cdea875fa1d776795");
+    Ok(())
+}
+
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "requires SOP_ACTUAL_PRAHA with full Source sign and survey data"]
+fn actual_main_road_osm_mount_on_mixed_tile() -> Result<()> {
+    let tile = mixed_sign_tile(TileId(51, 53))?;
+    let world = &tile.world;
+    let signs = world.traffic_signs.get().context("missing mounted traffic signs")?;
+    assert!(signs.owns_world(world) && world.tiles[0].metadata.ipr.is_some());
+    let osm = world.osm_buildings.as_ref().context("missing OSM geometry")?;
+    assert!(osm.belongs(world));
+    assert_eq!(osm.stats.built, 7);
+    assert!(matches!(
+        signs.counts.roof_evidence,
+        sop_world::traffic_signs::walls::RoofEvidence::PreparedOsm(7)
+    ));
+    assert_eq!(signs.counts.mounted, [2, 0]);
+    let traffic = signs.traffic().context("traffic mesh")?;
+    assert_eq!(traffic.mounts().len(), 6);
+    // Both arms of Source point 19702 miss the survey and hit OSM triangle
+    // 44 on way/30626077 at 1.4074703272574134 m. The nearby parking pair
+    // hits that same wall at 1.4039730583761312 m, below the 5 mm cutoff.
+    // Hash all Source signGeometry positions after mountOnWalls, including
+    // the misses and the final parking pair that moves on the survey instead.
+    let expected = [
+        "5f88a715d5034e1552b31a8e7e56ed450545a68eba39e9f56c1dff3b55e7e934",
+        "8fa68dca623e09eb45241a1f4ab1e7d21c5fdda827a77a446c6bce1e58dcb751",
+        "e6c9c8600e9677fedf752b6811a9185396de2ea8f40b600b1f1b8e59acaf637e",
+        "0b55238f628ce15e3bf236582abf5590ac64e499974b2724cbae3b8915ff46e6",
+        "76eac823e27778ad11b13e6a42e7e019ede32140210fb0eb76baef41968c4138",
+        "907cc42cd7fc6584528719d0a25dee0109e4e23a6e518f6a6ab27e4295d216c7",
+    ];
+    for (i, (mount, digest)) in traffic.mounts().iter().zip(expected).enumerate() {
+        let [_, _, _, _, first, count] = *mount;
+        assert_eq!(count, if i < 4 { 120. } else { 240. });
+        let vertices = &traffic.position()[first as usize..][..count as usize];
+        let packed = vertices.iter().flatten().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+        assert_eq!(sha(&packed), digest, "wall mount {i}");
+    }
     Ok(())
 }
 

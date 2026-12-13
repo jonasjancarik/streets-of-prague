@@ -63,8 +63,8 @@ shapes. A local union refusal is not a global density bound.
 
 Focused checks compile production World/App/Render/shared Physics and Native
 feature/default declarations, plus affected unit/external test declarations. The
-actual Home World and same-body Scene tests are supplied for Root's existing
-batched harness; this lane does not claim execution or device qualification.
+Home World ownership, same-body Scene, fixed gantry, union limit and shader
+checks passed together in R426.
 `rust-route-smoke.mjs --standing-signs-check --seed-profile=<actual Home Foot seed>`
 extends the ordinary route with an authenticated public footway facing the real
 crossing plate, eye/third/overhead views and existing GPU recovery. Route bytes,
@@ -86,6 +86,34 @@ The sign and building tickets matched on each tile before and after GPU
 recreation. Each pair kept 94 shell draws and five roof clutter draws.
 Rain kept 27 road sign draws and Snow kept 26. The images matched within each
 pair. All 13 visible close façade records also matched on 52_61, which had
-zero OSM extrusions. These observations establish availability of the OSM
-inputs. Identifying which wall supported each sign, checking readability
-and verifying an actual post impact and recovery remain open.
+zero OSM extrusions.
+
+## Which surface supports a sign?
+
+On [51_64](evidence/rust-rapier-r2-smoke/1797158179333-7296/result.json),
+both arms of the one-way sign hit survey triangle 6244 and missed OSM.
+R423 matched all 120 positions to Source. On
+[51_53](evidence/rust-road-signs/r427-mixed-mount/result.json), both arms
+of main road sign 19702 missed the survey and hit OSM triangle 44 on
+way/30626077 at 1.4074703272574134 m. The post moved 7.47 mm.
+The nearby parking pair hit the same wall within the 5 mm tolerance and
+stayed put. Another pair moved 9.13 mm on the survey.
+
+R427 compared all 960 positions across six mounts exactly and repeated the
+Source mounting operation without further movement. The Source extrusions
+used measured native corner heights. The offline terrain comparison lacked
+the kerb layer and differed by one floating-point step on the ray distance.
+Independent ground-height agreement remains open. Run both mixed-tile
+tests in `tile_facades` with `SOP_ACTUAL_PRAHA` pointing to the full map
+and the test filter `mixed_tile --ignored`.
+
+## Native presentation and impact
+
+The [Home route](evidence/rust-playable-route/1797161839615-32800/result.json)
+showed the crossing sign at eye height and in third person with 13 sign
+draws in each view and zero overhead. The route continued through GPU
+recreation. In the [impact run](evidence/rust-playable-route/1797162791328-18284/result.json)
+the hatch struck post 935 at step 699. Damage increased by 0.102.
+At step 751 the fallen post kept its body, pose and identical captured
+pixels across device recreation. These checks cover standing signs on the
+tested native paths. They do not establish citywide readability or performance.
