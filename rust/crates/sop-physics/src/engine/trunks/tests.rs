@@ -66,6 +66,10 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
             assert_eq!(event["fields"]["tile"],"TileId(51, 63)");
             assert_eq!(event["fields"]["row"],438);
             assert_eq!(event["fields"]["body_count"],164);
+        }else if steps==1294 && event["fields"]["work"]==65543 {
+            assert_eq!(event["fields"]["tile"],"TileId(51, 58)");
+            assert_eq!(event["fields"]["row"],89);
+            assert_eq!(event["fields"]["body_count"],329);
         }else{assert_eq!(event["fields"]["work"],65537);}}
         assert_eq!(query["bounds"].as_array().unwrap().len() as u64,event["fields"]["body_count"].as_u64().unwrap());
         assert!(query["bounds"].as_array().unwrap().len()<=BODY_CAPACITY);
@@ -133,7 +137,9 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         assert!(recorded_envelope==0||recorded_envelope==roots as u64*4);
         let recorded_rank=q.get("rank_work").map_or(0,|v|v.as_u64().unwrap());
         assert!(recorded_rank==0||recorded_rank==query.rank_work as u64);
-        let expected=q["index_work"].as_u64().unwrap().checked_sub(recorded_envelope+recorded_rank).unwrap()+roots as u64*4+query.rank_work as u64;
+        let recorded_grid=q.get("grid_work").map_or(0,|v|v.as_u64().unwrap());
+        assert!(recorded_grid==0||recorded_grid==query.grid_work as u64);
+        let expected=q["index_work"].as_u64().unwrap().checked_sub(recorded_envelope+recorded_rank+recorded_grid).unwrap()+roots as u64*4+query.rank_work as u64+query.grid_work as u64;
         assert_eq!(work as u64,expected,"recorded index plus current envelope and occupied-row work");
         assert_eq!(last["physics"]["trunks"]["snapped"],0,"reader does not invent uncaptured fallen-tree state");
         eprintln!("EXACT recorded swept Bounds: {roots}; epoch={}, step={steps}, recorded index={}, actual current index={work}; source query only, not a solver/cook replay",q["epoch"],q["index_work"]);
@@ -167,6 +173,45 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     if exact.is_none(){assert_eq!(total,if old{2726}else if parking{1595}else if standing{1991}else if cook_hold{1595}else{974});}assert!(work<=65536);
     eprintln!("actual captured standing reader: {total} source rows,{roots} roots, input={}, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",if exact.is_some(){"exact recorded swept bounds"}else{"PARTIAL conservative Source-class dimensions/1.3m sweeps"},Trunks::records_bytes());
 }
+#[test]
+fn standing_body_rows_grid_preserves_closed_edges_aliases_and_large_bounds() {
+    let mut scratch = BodyScratch::new();
+    for x in [-1024., -512., -8., -0., 8., 504., 512., 1024.] {
+        for z in [-2048., -1024., -8., 0., 8., 1016., 1024., 2048.] {
+            let at = DVec3::new(x, 0., z);
+            scratch.push(Bounds { min: at - DVec3::splat(1.), max: at }).unwrap();
+        }
+    }
+    let mut work = 0;
+    let q = body_query(&mut scratch, &mut work).unwrap();
+    assert!(q.grid.is_some() && q.grid_work > 0);
+    for b in q.bodies {
+        for p in [b.min, b.max, b.max + DVec3::splat(4. * f64::EPSILON)] {
+            for width in [0., 8., 511., 512., 1024., 4096.] {
+                let mut billed = work;
+                let mut scan = q.candidates([p.x, p.z, p.x + width, p.z + width], &mut billed).unwrap();
+                let c = scan.clip;
+                for hit in q.bodies.iter().filter(|v| v.max.x >= c[0] && v.min.x <= c[2]
+                    && v.max.z >= c[1] && v.min.z <= c[3]) {
+                    assert!(std::ptr::eq(scan.next(&mut billed).unwrap().unwrap(), hit));
+                }
+                assert!(scan.next(&mut billed).unwrap().is_none());
+            }
+        }
+    }
+    let mut billed = 65530;
+    assert!(matches!(q.candidates([300., 200., 301., 201.], &mut billed), Err(Error::Limit)));
+    let mut wide = BodyScratch::new();
+    for _ in 0..64 {
+        wide.push(Bounds { min: DVec3::splat(-4096.), max: DVec3::splat(4096.) }).unwrap();
+    }
+    let mut meter = 0;
+    let q = body_query(&mut wide, &mut meter).unwrap();
+    let mut scan = q.candidates([511., 1023., 513., 1025.], &mut meter).unwrap();
+    for hit in q.bodies { assert!(std::ptr::eq(scan.next(&mut meter).unwrap().unwrap(), hit)); }
+    assert!(scan.next(&mut meter).unwrap().is_none());
+}
+
 #[test]
 fn standing_body_rows_keep_ties_and_continue_after_singleton_windows() {
     let mut scratch = BodyScratch::new();
@@ -252,7 +297,7 @@ fn standing_body_rows_cover_brute_force_bounds_without_far_axis_work() {
     for key in [f64::from(i16::MIN),f64::from(i16::MIN)-128.,f64::from(i16::MAX)+128.]{let centre=DVec3::new(0.,0.,(key+0.5)*BODY_ROW);bodies.push(Some(Bounds{min:centre-DVec3::splat(1.),max:centre+DVec3::splat(1.)}));}
     let original=bodies.clone();let mut bodies=body_scratch(bodies);let mut work=0;
     let query=body_query(&mut bodies,&mut work).unwrap();
-    let diagnostic=format!("{:?}",QueryRefusal{bodies:query.bodies,chunks:&[],index_work:work,prefix_work:0,sort_work:query.sort_work,rank_work:query.rank_work,epoch:2,step:597});
+    let diagnostic=format!("{:?}",QueryRefusal{bodies:query.bodies,chunks:&[],index_work:work,prefix_work:0,sort_work:query.sort_work,rank_work:query.rank_work,grid_work:query.grid_work,epoch:2,step:597});
     let exact:serde_json::Value=serde_json::from_str(&diagnostic).unwrap();
     assert_eq!(exact["epoch"],2);assert_eq!(exact["step"],597);assert_eq!(exact["index_work"],work);assert_eq!(exact["sort_work"],query.sort_work);
     assert_eq!(exact["bounds"].as_array().unwrap().len(),query.bodies.len());

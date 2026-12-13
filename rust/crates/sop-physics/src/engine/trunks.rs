@@ -262,11 +262,11 @@ impl Refusal {
 // independent of uncaptured proposed vehicles and original sort comparisons.
 struct QueryRefusal<'a> {
     bodies: &'a [Bounds], chunks: &'a [Chunk], index_work: usize,
-    prefix_work: usize, sort_work: usize, rank_work: usize, epoch: u64, step: u64,
+    prefix_work: usize, sort_work: usize, rank_work: usize, grid_work: usize, epoch: u64, step: u64,
 }
 impl std::fmt::Debug for QueryRefusal<'_> {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
-        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"rank_work\":{},\"envelope_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work,self.rank_work,self.bodies.len()*4)?;
+        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"rank_work\":{},\"grid_work\":{},\"envelope_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work,self.rank_work,self.grid_work,self.bodies.len()*4)?;
         for (i,c) in self.chunks.iter().enumerate(){
             if i!=0{f.write_str(",")?;}
             write!(f,"[{},{},{},{},{}]",c.ticket.tile.0,c.ticket.tile.1,c.ticket.generation,
@@ -289,14 +289,32 @@ fn row_key(row:BodyRow,bodies:&[Bounds],work:&mut usize)->f64{
     *work+=1; // One actual row/key read.
     if row.key==i16::MIN{*work+=1;body_row(&bodies[usize::from(row.first)])}else{f64::from(row.key)}
 }
+// Conservative occupied-cell filter over the full swept rectangles. Both
+// axes wrap, so distant cells can only add false positives. A hit always
+// runs the original sorted, padded query. No body or tree is quantized.
+const GRID_ROWS: usize = 128;
+type Grid = [u64; GRID_ROWS];
+fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
+    // Floor is monotone, including the saturating float-to-integer cast.
+    // Use closed endpoints so a touch exactly on a cell edge survives.
+    *work += 4;
+    let [x, z, right, bottom] = clip.map(|v| (v / 8.).floor() as i64);
+    *work += 2; // bounded column mask and bounded row span
+    let mask = u64::MAX.checked_shl(right.abs_diff(x).min(63) as u32 + 1)
+        .unwrap_or(0);
+    ((!mask).rotate_left(x as u32), z as usize % GRID_ROWS,
+        bottom.abs_diff(z).min(GRID_ROWS as u64 - 1) as usize + 1)
+}
+
 struct BodyScratch {
+    grid: Grid,
     bodies: [Bounds; BODY_CAPACITY],
     rows: [BodyRow; BODY_CAPACITY],
     len: usize,
 }
 impl BodyScratch {
     fn new() -> Self {
-        Self { bodies: [UpperNode::EMPTY.branches; BODY_CAPACITY], rows: [BodyRow::default(); BODY_CAPACITY], len: 0 }
+        Self { grid: [0; GRID_ROWS], bodies: [UpperNode::EMPTY.branches; BODY_CAPACITY], rows: [BodyRow::default(); BODY_CAPACITY], len: 0 }
     }
     fn push(&mut self, body: Bounds) -> Result<(), Error> {
         let at=self.bodies.get_mut(self.len).ok_or(Error::Limit)?;
@@ -304,6 +322,8 @@ impl BodyScratch {
     }
 }
 struct BodyQuery<'a> {
+    grid: Option<&'a Grid>,
+    grid_work: usize,
     bodies: &'a [Bounds],
     rows: &'a [BodyRow],
     half_x: f64,
@@ -331,11 +351,27 @@ fn centre_x(b: &Bounds) -> f64 { b.min.x * 0.5 + b.max.x * 0.5 }
 fn body_row(b: &Bounds) -> f64 { ((b.min.z * 0.5 + b.max.z * 0.5) / BODY_ROW).floor() }
 fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<BodyQuery<'a>, Error> {
     let bodies=&mut scratch.bodies[..scratch.len];
+    // Small rosters retain the cheaper envelope and ordered row lookup.
+    let use_grid = bodies.len() >= 64;
+    let mut grid_work = 0;
+    if use_grid {
+        scratch.grid.fill(0);
+        grid_work += GRID_ROWS;
+    }
     let mut half_x = 0_f64;let mut half_z = 0_f64;
     let mut envelope=[f64::INFINITY,f64::INFINITY,f64::NEG_INFINITY,f64::NEG_INFINITY];
     for b in bodies.iter() {
         *work += 1;
         if !b.min.is_finite() || !b.max.is_finite() || !b.min.cmple(b.max).all() {return Err(Error::Invalid);}
+        if use_grid {
+            let (columns, first, count) =
+                grid_range([b.min.x, b.min.z, b.max.x, b.max.z], &mut grid_work);
+            for offset in 0..count {
+                grid_work += 1;
+                if *work + grid_work > 65536 { *work += grid_work; return Err(Error::Limit); }
+                scratch.grid[(first + offset) % GRID_ROWS] |= columns;
+            }
+        }
         // Same complete proposed/swept bodies as the row index. These four
         // charged min/max comparisons permit an exact conservative rejection
         // of remote Source forests without repeating their row searches.
@@ -345,6 +381,7 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
         half_x = half_x.max((b.max.x - b.min.x) * 0.5);
         half_z = half_z.max((b.max.z - b.min.z) * 0.5);
     }
+    *work += grid_work;
     let sort_start=*work;
     bodies.sort_unstable_by(|a,b| {
         *work += 1;
@@ -379,7 +416,7 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
     if *work > 65536 {return Err(Error::Limit);}
     *work+=rank_work;
     if *work>65536{return Err(Error::Limit);}
-    Ok(BodyQuery {occupied,base,rank_work,bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work,envelope})
+    Ok(BodyQuery {grid:use_grid.then_some(&scratch.grid),grid_work,occupied,base,rank_work,bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work,envelope})
 }
 #[derive(Clone, Copy)]
 struct BodyCandidates<'a> {
@@ -461,10 +498,25 @@ impl BodyQuery<'_> {
         // Use the SAME padded closed interval as each body's final 2D test.
         // Strict separation alone rejects; touching and padded-only overlap
         // still follow the unchanged ordered row/candidate proof below.
-        let outside={*work+=1;hi+pad<self.envelope[0]}
-            ||{*work+=1;lo-pad>self.envelope[2]}
-            ||{*work+=1;top+pad<self.envelope[1]}
-            ||{*work+=1;bottom-pad>self.envelope[3]};
+        let outside = if let Some(grid) = self.grid {
+            let (columns, first, count) =
+                grid_range([lo-pad, bottom-pad, hi+pad, top+pad], work);
+            let mut empty = true;
+            for offset in 0..count {
+                *work += 1;
+                if *work > 65536 { return Err(Error::Limit); }
+                if grid[(first + offset) % GRID_ROWS] & columns != 0 {
+                    empty = false;
+                    break;
+                }
+            }
+            empty
+        } else {
+            ({*work+=1;hi+pad<self.envelope[0]})
+                ||{*work+=1;lo-pad>self.envelope[2]}
+                ||{*work+=1;top+pad<self.envelope[1]}
+                ||{*work+=1;bottom-pad>self.envelope[3]}
+        };
         if *work>65536{return Err(Error::Limit);}
         if outside {
             return Ok(BodyCandidates{bodies:self.bodies,rows:&[],cursor:0,at:0,until:0,
@@ -1668,7 +1720,7 @@ impl Scene {
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
                 let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{
                     tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),
-                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,epoch:self.epoch,step:self.steps},
+                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
                         "standing Source query refused");
                 })?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
@@ -1757,7 +1809,7 @@ impl Scene {
             .ok_or(Error::Limit)?;
         let report_large=needed>CAPACITY&&!bank.large_query_reported;
         if report_large && std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some() {tracing::debug!(target:"sop_physics::standing",needed,work,body_count=refusal.bodies,
-            query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,epoch:self.epoch,step:self.steps},
+            query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,grid_work:body_query.grid_work,epoch:self.epoch,step:self.steps},
             "standing complete Native selection exceeds historical16; exact body witness");}
         let new_count=selected.iter().flatten().filter(|c|!bank.slots.iter().flatten().any(|s|s.matches(c,&self.chunks))).count();
         if self.trunks.is_none(){self.trunks=cold.take();}
