@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R414 · Bicycle impact damage and persistence
+
+R414 corrected two-wheel impact scaling. A Lidická turn produced 0.2910759506015852 damage at tick 294, matching Source for the measured closing speed. Brake, save and fresh bicycle reload preserved it exactly. A second ride saved 1.6504278415954583 damage at tick 350. Both Foot reloads passed.
+
+The R2 wall, landing, mature tree, board and loose furniture paths now use the Source two-wheel multiplier of 1. The ordinary four-wheel multiplier remains 0.85. Preparing the required contact budget each tick let the Újezd fixture reach the actual NPC bicycle and bin. At identical 2.881206611962427 m/s the old result was 0.06122564050420158 and the corrected result was 0.07203016529906069. The original hatchback assertion still passed. Local logs preserve the initial budget refusal and mismatch, then 16 focused passes including Home sign. Shared Wasm compilation took 11.86 s. Native strict and opt3 took 9.68 and 129.35 s at 404e3fc1c, binary 6ed6a1b5.
+
+[Turn](evidence/rust-rapier-r2-smoke/1797151924089-25948/result.json) and [straight ride](evidence/rust-rapier-r2-smoke/1797152073105-15148/result.json) used full-city High with immediate presentation and muted audio. Both stopped, saved, dismounted, walked and restored Foot. A [fresh occupied bicycle](evidence/rust-rapier-r2-smoke/1797152355396-18500/result.json) restored the unmodified turn slot with SHA-256 a4d15f942e920e4ed955047256622541499be09b2dd8712ca1294296a52c2d2c. All five processes exited cleanly. The two R413 damage-free attempts remain failures.
+
+Both wheel rays had support at the turn. The solver reported 1.7910759506015852 m/s against tile 52_58 collider 2, zero landing damage. The actual Source mesh places the contact within 2.58 mm of a shared coplanar kerb edge perpendicular to the normal (`.codex-attachments/r414surfaceb.log`). Internal edge handling and the straight ride's contact source remain open. The Source comparison verifies scaling given the contact, not whether the collision should occur. R385 remains the preview.
+
 ## 13 December 2026 — R413 · Walking reverse and bicycle power
 
 R413 matched Source walking reverse and pedal power on level ground. On Lidická the pedestrian walked to a real starter bicycle, mounted, backed up 4.62 m, pedaled, coasted, stopped without damage and dismounted. Fresh processes restored both Foot and bicycle saves. Curb behavior remains open.
