@@ -921,6 +921,12 @@ impl Streaming {
         consumer_regions:impl IntoIterator<Item=Result<Option<[[f64;2];2]>>>,
         scripted_fault:Option<&mut crate::native_scripted_fault::Fault>,
     ) -> Result<()> {
+        // Subdivide the native interactive trace only. Loading redraws
+        // without presentations can outnumber real frames by thousands.
+        let timing = crate::native_cpu_spans_enabled()
+            && tracing::Span::current().metadata().is_some_and(|m| m.name()=="native_cpu_phase");
+        let phase = |name| if timing { crate::native_cpu_phase(name) } else { None };
+        let upgrade_phase = phase("world_upgrade");
         let density_ready=self.built_up.refresh(&self.index,&self.cache,self.navigation.revision(),self.navigation.built_up_receipts())?;
         // A retired optional page can free credit while physical post readiness
         // still prevents the parking caller from retrying. Hold the exact loan
@@ -993,6 +999,8 @@ impl Streaming {
         let constructor_changed=self.worker_pool.set_constructor(self.constructor_source_pending());
         if self.worker_pool.set_phase(cpu_needed,bootstrap,busy)||constructor_changed{self.last_demand=None;}
         self.restore_r1_worker();
+        drop(upgrade_phase);
+        let demand_phase = phase("world_demand");
         if self
             .last_demand
             .is_none_or(|t| t.elapsed() >= Duration::from_millis(100))
@@ -1211,6 +1219,8 @@ impl Streaming {
             self.last_demand = Some(Instant::now());
         }
         self.restore_r1_worker();
+        drop(demand_phase);
+        let request_phase = phase("world_requests");
         if self.shade_revision!=self.joined {
             self.shades.reconcile(&mut self.cache,Some(renderer))?;
             self.water.reconcile(&mut self.cache,Some(renderer))?;
@@ -1357,6 +1367,8 @@ impl Streaming {
                 let _=proxy.send_event(event);
             });
         }
+        drop(request_phase);
+        let projection_phase = phase("world_projection");
         // Give the player's actual water page the first idle optional cook.
         // Subsequent planners see the normal pending job and worker credit.
         let point = if game.driving { [game.car.x, game.car.y] } else { [game.walker.x, game.walker.y] };
@@ -1513,6 +1525,7 @@ impl Streaming {
         self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
         self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
         }
+        drop(projection_phase);
         let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {
             game.camera.fresh = true;

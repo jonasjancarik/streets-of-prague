@@ -11,7 +11,7 @@ use sop_core::{
     presentation::Transform,
 };
 use sop_render::navigation_indicators::{
-    COLD_CPU_BYTES, GPU_ALLOWANCE_BYTES, Picture, QUEUE_IMAGES, RETAINED_CPU_BYTES, UNIFORM_BYTES,
+    COLD_CPU_BYTES, Picture, QUEUE_IMAGES, RETAINED_CPU_BYTES, UNIFORM_BYTES,
 };
 use sop_world::streaming::{Cache, TemporaryCpu, TemporaryGpu};
 use std::mem::size_of;
@@ -64,6 +64,7 @@ pub(super) struct Credit {
 }
 /// Renderer kit headers, this credit's own Gpu slot and the inline App
 /// State (funded while a kit can consume it).
+const GPU_ALLOWANCE_BYTES:u64 = 2 * sop_render::navigation_indicators::GPU_ALLOWANCE_BYTES;
 pub(super) const CPU_BYTES: usize =
     RETAINED_CPU_BYTES + size_of::<Option<Credit>>() + size_of::<State>();
 impl Credit {
@@ -85,7 +86,7 @@ impl Credit {
         let s = renderer.navigation_indicators_status();
         ensure!(
             s.prepared
-                && s.buffer_bytes + QUEUE_IMAGES * UNIFORM_BYTES <= self.gpu.bytes() as u64
+                && s.buffer_bytes + s.taxi_buffer_bytes + 2 * QUEUE_IMAGES * UNIFORM_BYTES <= self.gpu.bytes() as u64
                 && s.retained_cpu_bytes + size_of::<Option<Credit>>() + size_of::<State>()
                     <= self.cpu.bytes(),
             "actual Source indicator invoice exceeds its credit"
@@ -103,7 +104,7 @@ impl Credit {
             return Ok(None);
         }
         let gpu = cache
-            .reserve_temporary_gpu(usize::try_from(s.buffer_bytes + QUEUE_IMAGES * UNIFORM_BYTES)?)
+            .reserve_temporary_gpu(usize::try_from(s.buffer_bytes + s.taxi_buffer_bytes + 2 * QUEUE_IMAGES * UNIFORM_BYTES)?)
             .context("Source indicator incoming resident uniform + Queue prepayment")?;
         let cpu = cache
             .reserve_temporary_cpu(CPU_BYTES)

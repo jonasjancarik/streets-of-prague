@@ -589,7 +589,7 @@ struct Options {
     /// `on` opts a scenario in to the same keys; `off` keeps the direct start.
     #[arg(long,default_value="auto",value_parser=["auto","on","off"])]
     start_screen: String,
-    #[arg(long,default_value="fifo",value_parser=["fifo","immediate"])]
+    #[arg(long,default_value="fifo",value_parser=["fifo","immediate","mailbox"])]
     present: String,
     /// Timer calibration only; repeats identical world draws without changing gameplay.
     #[arg(long, default_value_t = 1)]
@@ -5575,6 +5575,7 @@ impl App {
         let generation = self.generation;
         let profiling = self.profiler.trace.enabled && self.options.diagnostics != "basic";
         let immediate = self.options.present == "immediate";
+        let mailbox = self.options.present == "mailbox";
         let repeat = self.options.diagnostic_repeat;
         let streamed = self.streaming.is_some();
         let source_atmosphere = self.options.source_atmosphere;
@@ -6190,7 +6191,7 @@ impl App {
                         if u64::from(config.desired_maximum_frame_latency)+1>sop_render::navigation_indicators::QUEUE_IMAGES {
                             tracing::warn!("Source indicators: surface frame latency exceeds the funded Queue images; no kit");
                         } else {
-                            match renderer.prepare_navigation_indicators().await {
+                            match renderer.prepare_road_indicators().await {
                                 Ok(())=>credit.prepared(&renderer)?,
                                 // Nothing installed; the credit stays with this Gpu until it retires.
                                 Err(error)=>tracing::warn!(%error,"Source indicators unavailable"),
@@ -6337,7 +6338,14 @@ impl App {
                         "immediate presentation unsupported; no silent FIFO fallback"
                     );
                 }
-                config.present_mode = if immediate {
+                if mailbox {
+                    anyhow::ensure!(surface.get_capabilities(&renderer.adapter)
+                        .present_modes.contains(&wgpu::PresentMode::Mailbox),
+                        "mailbox presentation unsupported");
+                }
+                config.present_mode = if mailbox {
+                    wgpu::PresentMode::Mailbox
+                } else if immediate {
                     wgpu::PresentMode::Immediate
                 } else {
                     wgpu::PresentMode::Fifo
@@ -9040,6 +9048,12 @@ impl App {
                 _ => false,
             };
             self.navigation_indicators.adopted(funded);
+            let marker = self.city_traffic.as_ref()
+                .filter(|_| funded && !self.menu_loading && !self.held_start_preview())
+                .and_then(|t| self.taxi.marker(t, &self.game));
+            if let Some(gpu) = &mut self.gpu {
+                gpu.renderer.update_taxi_marker(marker);
+            }
             let input = self.navigation_indicator_input();
             let pose = input.on.and_then(|_| self.navigation_indicator_pose());
             native_navigation_indicators::publish(
@@ -11328,10 +11342,14 @@ impl ApplicationHandler<Event> for App {
                 self.sync_car_probe_interest();
                 self.sync_stored_ground_spacing();
                 let stream_clock = self.profiler.clock();
-                let sync_phase=native_cpu_phase("physics_sync");
+                // Cold restore can redraw without presenting thousands of times.
+                // Keep timing scope on actual interactive play.
+                let profiling_world = native_cpu_spans_enabled() && !self.fixed_frame_held();
+                let stream_phase=|name| if profiling_world {native_cpu_phase(name)} else {None};
+                let sync_phase=stream_phase("physics_sync");
                 if let Err(e)=self.synchronize_r1(){self.fail(event_loop,format!("R1 source admission: {e:#}"));return;}
                 drop(sync_phase);
-                let city_phase=native_cpu_phase("stream_city");
+                let city_phase=stream_phase("stream_city");
                 let play_options = self.play_options();
                 if let Some(stream) = &mut self.streaming {
                     let target = (!self.exit_requested)
@@ -11409,7 +11427,7 @@ impl ApplicationHandler<Event> for App {
                     if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(ready);}
                 }
                 drop(city_phase);
-                let world_phase=native_cpu_phase("stream_world");
+                let world_phase=stream_phase("stream_world");
                 let overhead_load=match self.source_overhead_load(){Ok(v)=>v,Err(e)=>{self.fail(event_loop,format!("Source overhead keep: {e:#}"));return;}};
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     let eye = photo_interest.map(|p|p.eye).or_else(||self
@@ -11518,10 +11536,10 @@ impl ApplicationHandler<Event> for App {
                     if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking published Source transfer: {error:#}"));return;}
                 }
                 drop(world_phase);
-                let close_phase=native_cpu_phase("stream_close");
+                let close_phase=stream_phase("stream_close");
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!self.taxi.riding()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.graphics_settings.inputs().street,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
                 drop(close_phase);
-                let graphics_phase=native_cpu_phase("stream_quality");
+                let graphics_phase=stream_phase("stream_quality");
                 self.poll_manual_quality();
                 self.poll_ground_spacing();
                 self.poll_shadow_edit();

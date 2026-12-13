@@ -72,6 +72,33 @@ fn same_level_stationary_taxi_across_lane_only() {
 }
 
 #[test]
+fn overturned_cab_is_unavailable_even_if_the_booking_predates_rollover() {
+    let (mut g, batch) = graph("");
+    let mut t = taxi(&g, "road");
+    let p = pickup(&g, 125.);
+    let b = p.nearest_free(&t, Firm::Street, [125.,0.], None).unwrap().unwrap();
+    let id = b.id();
+    // Staropramenná, R447. Reproduce the final roof contact as an input
+    // to the eligibility test only. No path, position or controller edits.
+    let roof = crate::driving::ExternalMotion {
+        owner:1, sequence:4188, sleeping:false, up:-0.9944871851934671,
+        wheel_count:4, wheel_contact:[false;4], suspension_length:[0.2;4],
+        linear_velocity:[0.;3], angular_velocity:[0.;3],
+        wheel_rotation:[1930.8810728379565,1948.7329358569204,1937.4484085299473,1934.652415432441],
+        wheel_steering:[-0.004276594520561623,-0.004276594520561623,0.,0.],
+    };
+    t.agents[0].vehicle.car.external_motion=Some(roof);
+    for firm in [Firm::Street,Firm::Zipp,Firm::Hopla] {
+        assert!(p.nearest_free(&t,firm,[125.,0.],None).unwrap().is_none());
+    }
+    assert!(!t.hire_taxi(&g,b,&mut || panic!("rollover consumed route RNG")).unwrap());
+    assert_eq!(t.agents()[0].vehicle.id(),id);
+    assert_eq!(t.agents()[0].vehicle.car.external_motion,Some(roof));
+    drop(p);
+    drop(g.release(batch).unwrap());
+}
+
+#[test]
 fn booking_brakes_at_pickup_routes_and_releases_same_traffic_car() {
     let (mut g, batch) = graph("");
     for firm in [Firm::Street, Firm::Zipp, Firm::Hopla] {

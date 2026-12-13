@@ -70,6 +70,34 @@ pub const RETAINED_CPU_BYTES: usize = size_of::<Option<Kit>>()
 pub const COLD_CPU_BYTES: usize = 3 * SHADER.len() + size_of::<wgpu::ShaderModule>();
 const _: () = assert!(UNIFORM_BYTES == 96 && GPU_ALLOWANCE_BYTES == 384);
 
+#[derive(Clone,Copy,Debug)]
+pub struct TaxiMarker {
+    pub position: [f32; 3],
+    pub clock: f64,
+    pub near: bool,
+}
+impl TaxiMarker {
+    fn uniform(self) -> Option<Uniform> {
+        if !self.position.into_iter().all(f32::is_finite) || !self.clock.is_finite() {
+            return None;
+        }
+        let [x,y,z] = self.position;
+        let mut u = Uniform { model:[[0.;4];4],lamps:[[0.;4];2] };
+        u.model[0] = [x,y,z,(3.4+(self.clock*3.).sin()*0.3) as f32];
+        u.lamps[0] = if self.near {
+            [125./255.,1.,154./255.,0.45]
+        } else {
+            [1.,210./255.,58./255.,(0.22+(self.clock*4.).sin()*0.06) as f32]
+        };
+        Some(u)
+    }
+}
+struct MarkerBuffer {
+    uniform: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    current: Option<Uniform>,
+}
+
 struct Stage {
     current: Uniform,
     visible: bool,
@@ -85,6 +113,7 @@ pub(crate) struct Kit {
     uniform: wgpu::Buffer,
     bind: wgpu::BindGroup,
     pipeline: crate::antialiasing::Pipeline,
+    marker: Option<MarkerBuffer>,
     stage: Mutex<Stage>,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -95,6 +124,8 @@ pub struct Status {
     pub published: u64,
     pub queue_writes: u64,
     pub buffer_bytes: u64,
+    pub taxi_buffer_bytes: u64,
+    pub taxi_visible: bool,
     pub gpu_allowance_bytes: u64,
     pub retained_cpu_bytes: usize,
 }
@@ -103,6 +134,12 @@ impl crate::Renderer {
     /// LIFO error scopes and a device-owner check precede installation; a
     /// refusal installs nothing (its caller retains the funding credit).
     pub async fn prepare_navigation_indicators(&mut self) -> Result<()> {
+        self.prepare_indicator_kit(false).await
+    }
+    pub async fn prepare_road_indicators(&mut self) -> Result<()> {
+        self.prepare_indicator_kit(true).await
+    }
+    async fn prepare_indicator_kit(&mut self, taxi: bool) -> Result<()> {
         ensure!(self.navigation_indicators.is_none(), "indicator kit already installed");
         let source = self.source_scene.as_ref().context("indicators need the installed Source scene")?;
         self.check_source_owner(source)?;
@@ -133,6 +170,20 @@ impl crate::Renderer {
             label: Some("source indicator body/lamps"),
             layout: &layout,
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        });
+        let marker = taxi.then(|| {
+            let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Source taxi marker"),
+                size: UNIFORM_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Source taxi marker"),
+                layout: &layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+            });
+            MarkerBuffer { uniform, bind, current: None }
         });
         // Same shader-creation boundary as the route ribbon; no shadow adapter.
         let module = crate::portable_depth::create(
@@ -196,6 +247,7 @@ impl crate::Renderer {
             uniform,
             bind,
             pipeline,
+            marker,
             stage: Mutex::new(Stage {
                 current: Uniform { model: [[0.; 4]; 4], lamps: [[0.; 4]; 2] },
                 visible: false,
@@ -277,6 +329,25 @@ impl crate::Renderer {
             stats.triangles += 4;
         }
     }
+    pub fn update_taxi_marker(&mut self, marker: Option<TaxiMarker>) {
+        if let Some(m) = self.navigation_indicators.as_mut().and_then(|k| k.marker.as_mut()) {
+            m.current = marker.and_then(TaxiMarker::uniform);
+        }
+    }
+    pub(crate) fn flush_taxi_marker(&self) -> bool {
+        let Some(m) = self.indicator_kit().and_then(|k| k.marker.as_ref()) else {return false;};
+        let Some(u) = &m.current else {return false;};
+        self.queue.write_buffer(&m.uniform,0,bytemuck::bytes_of(u));
+        true
+    }
+    pub(crate) fn draw_taxi_marker(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut crate::diagnostics::DrawStats) {
+        if let Some(k) = self.indicator_kit() && let Some(m) = &k.marker {
+            pass.set_pipeline(&k.pipeline);
+            pass.set_bind_group(1, &m.bind, &[]);
+            pass.draw(12..132, 0..1);
+            stats.triangles += 40;
+        }
+    }
     pub fn navigation_indicators_status(&self) -> Status {
         let Some(k) = &self.navigation_indicators else {
             return Status { gpu_allowance_bytes: GPU_ALLOWANCE_BYTES, retained_cpu_bytes: RETAINED_CPU_BYTES, ..Default::default() };
@@ -289,7 +360,9 @@ impl crate::Renderer {
             published: s.published,
             queue_writes: s.writes,
             buffer_bytes: k.uniform.size(),
-            gpu_allowance_bytes: GPU_ALLOWANCE_BYTES,
+            taxi_buffer_bytes: k.marker.as_ref().map_or(0, |m| m.uniform.size()),
+            taxi_visible: k.marker.as_ref().is_some_and(|m| m.current.is_some()),
+            gpu_allowance_bytes: GPU_ALLOWANCE_BYTES * if k.marker.is_some() {2} else {1},
             retained_cpu_bytes: RETAINED_CPU_BYTES,
         }
     }

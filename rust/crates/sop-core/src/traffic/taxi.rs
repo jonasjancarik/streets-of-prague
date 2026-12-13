@@ -99,7 +99,7 @@ impl Pickup<'_> {
         for a in traffic.agents() {
             let c = &a.vehicle.car;
             let d = distance(c.x - walker[0], c.y - walker[1]);
-            if d < reach
+            if d < reach && !c.overturned()
                 && let Some(pickup) = self.for_agent(a, walker, height)?
             {
                 reach = d;
@@ -193,6 +193,9 @@ impl Traffic {
             return Err(NetworkError::Invalid("taxi already hired"));
         }
         let car = &a.vehicle.car;
+        if car.overturned() {
+            return Ok(false);
+        }
         if booking.firm.app()
             && (car.external_motion.is_some() != prepare.is_some() || car.physical.is_some())
         {

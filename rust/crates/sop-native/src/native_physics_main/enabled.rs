@@ -1591,6 +1591,8 @@ impl State {
         status["wire_poles"]=self.scene.as_deref().map(Scene::wire_pole_status).into();
         status["traffic_sign_posts"]=self.scene.as_deref().map(Scene::sign_post_status).into();status["traffic_sign_posts_wait"]=self.sign_wait.into();status["lamp_posts"]=self.scene.as_deref().map(Scene::lamp_post_status).into();status["lamp_posts_wait"]=self.lamp_wait.into();
         status["wire_poles_wait"]=self.pole_wait.into();
+        status["world_ready"]=self.ready.into();
+        status["bench_wait"]=(self.benches_enabled && (self.benches_wait || !self.scene.as_deref().is_some_and(Scene::benches_current))).into();
         status["resident_cook_shape_credit_wait"]=serde_json::json!(self.pending.as_ref().is_some_and(|p|p.finished.is_some()));
         status["supplementary_shape_credit_bytes"]=serde_json::json!(self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes));
         status["landmark_source_homes"] = serde_json::json!(self.landmark_required);

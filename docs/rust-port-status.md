@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R447 · Tram contact search and ground retention
+
+R447 1aac73b58, opt3 704e171d. One nearby tram selection now serves the parked-car pass. Paid support worlds reuse spare slots. Optional unallocated rail images can defer on overflow. Two support and three overlay tests passed. Ordinary FIFO Continue, F5, Source save checks and exit passed in `.codex-attachments/r447-playable-batch/normal-oldlink-2`. The first run exceeded the observer log bound. CPU spans went to a separate bounded file on retry.
+
+Rainy Lidická, 747 frames, mean 84.99 ms and p95 116.67 ms. Parked preparation averaged 1.51 ms versus R446's 4.57 ms. World streaming averaged 9.22 ms, acquisition 37.79 ms. Stationary stalls persist. [Staropramenná](evidence/rust-rapier-r2-smoke/1797181932071-6028/result.json) lacked house 207. The separate R447b inventory added 67 artworks, preserving 877. [Retry](evidence/rust-rapier-r2-smoke/1797182111922-32608/result.json) exposed an overturned hired taxi with no wheel contact at step 4188. No promotion or card closure.
+
 ## 13 December 2026 — R445–446 · Windows preview and passenger taxis
 
 R446 aedf5d1ef, opt3 192abbc2, replaces R385 in the local preview manifest. The [wet estate run](evidence/rust-rapier-r2-smoke/1797180599619-12060/result.json) passed driving at 24 km/h, paused GPU recovery with matching spray, rail and water, owned save, exit, walking, menu reload and fresh restoration. Both runs exited 0. Ordinary unmuted FIFO Continue, T, F5 and close passed with Source-valid manual and exit records in `.codex-attachments/r446-playable-batch/normal-oldlink-1`. R385 and the player profile are preserved. Strict native and shared Wasm compilation passed.

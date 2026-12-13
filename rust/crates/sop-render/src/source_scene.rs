@@ -1949,6 +1949,11 @@ impl Renderer {
         // only with the lamps' frame (their LAMP_ON) in this packet.
         let(light_fx_counts,bytes,calls)=self.flush_light_fx(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;
         // Source blinkers: at most one staged 96B write, before this frame's submit.
+        let taxi_marker = self.flush_taxi_marker();
+        if taxi_marker {
+            stats.upload_bytes += crate::navigation_indicators::UNIFORM_BYTES;
+            stats.upload_calls += 1;
+        }
         let(indicators_drawn,bytes,calls)=self.flush_navigation_indicators();stats.upload_bytes+=bytes;stats.upload_calls+=calls;
         let streak_count=if source.atmosphere_token.is_some()&&self.shared_atmosphere.is_some(){let(n,bytes,calls)=self.flush_source_streaks(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;n}else{0};
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
@@ -2466,6 +2471,10 @@ impl Renderer {
                 signs.draw(&mut pass, &mut stats, true, true);
             }
             if let Some(route)=&self.navigation_route { pass.set_bind_group(0,&self.bind,&[]);route.draw(&mut pass,source.samples,&mut stats); }
+            if taxi_marker {
+                pass.set_bind_group(0, &self.bind, &[]);
+                self.draw_taxi_marker(&mut pass, &mut stats);
+            }
             if indicators_drawn { pass.set_bind_group(0,&self.bind,&[]);self.draw_navigation_indicators(&mut pass,&mut stats); }
             stats.actors_encode_ms = elapsed(actor_start);
             if let Some(trees)=&self.standing_trees{trees.draw(&mut pass,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}

@@ -9,8 +9,37 @@ struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};
 struct Indicators{model:mat4x4<f32>,lamps:array<vec4<f32>,2>};
 @group(1) @binding(0) var<uniform> indicators:Indicators;
 const GLOW:f32=1.6;
-struct Out{@builtin(position) clip:vec4<f32>,@location(0) uv:vec2<f32>};
+struct Out{@builtin(position) clip:vec4<f32>,@location(0) uv:vec2<f32>,@location(1) tint:vec4<f32>};
+// The native taxi uses a second binding of the same size, with a separate
+// draw range. Its open 16-sided cylinder and inverted square cone share the
+// unlit, double-sided, depth-tested transparent material with the glow.
+fn taxi_vertex(vertex_id:u32)->Out {
+ let index=vertex_id-12u;
+ let arrow=index>=96u;
+ let face=select(index/6u,(index-96u)/6u,arrow);
+ let step=index%6u;
+ let n=select(16u,4u,arrow);
+ let right=step==1u || step==2u || step==4u;
+ let a=6.28318530718*f32((face+select(0u,1u,right))%n)/f32(n);
+ let b=6.28318530718*f32((face+1u)%n)/f32(n);
+ let base=indicators.model[0].xyz;
+ var point=vec3(.9*sin(a),select(2.,42.,step==2u || step>=4u),.9*cos(a));
+ var color=indicators.lamps[0];
+ if arrow {
+  // Source ConeGeometry rotated about X. Each face has one side and
+  // one base triangle. The arrow's vertex points down at the taxi.
+  let edge=vec3(.7*sin(a),.7,-.7*cos(a));
+  point=edge;
+  if step==2u { point=vec3(0.,-.7,0.); }
+  if step==3u { point=vec3(0.,.7,0.); }
+  if step==4u { point=vec3(.7*sin(b),.7,-.7*cos(b)); }
+  point.y+=indicators.model[0].w;
+  color.a=.95;
+ }
+ return Out(camera.view_projection*vec4(base+point,1.),vec2(0.),color);
+}
 @vertex fn vertex(@builtin(vertex_index) v:u32)->Out{
+ if v>=12u {return taxi_vertex(v);}
  let corners=array<vec2<f32>,6>(vec2(-.5,-.5),vec2(.5,-.5),vec2(.5,.5),vec2(-.5,-.5),vec2(.5,.5),vec2(-.5,.5));
  let q=corners[v%6u];
  let centre=indicators.lamps[min(v/6u,1u)].xyz;
@@ -22,10 +51,12 @@ struct Out{@builtin(position) clip:vec4<f32>,@location(0) uv:vec2<f32>};
  // A planar quad is front-facing exactly when the eye is on its normal side.
  o.clip=select(vec4(2.,2.,2.,1.),camera.view_projection*world,dot(up,camera.eye.xyz-mid.xyz)>0.);
  o.uv=q*2.;
+ o.tint=vec4(0.);
  return o;
 }
 fn indicator_linear(c:vec3<f32>)->vec3<f32>{return select(pow((c+vec3(.055))/1.055,vec3(2.4)),c/12.92,c<=vec3(.04045));}
 @fragment fn fragment(i:Out)->@location(0) vec4<f32>{
+ if i.tint.a>0. {return vec4(indicator_linear(i.tint.rgb),i.tint.a);}
  let r=length(i.uv);
  if r>=1. {discard;}
  // Canvas stops, interpolated unpremultiplied in sRGB, then the SRGBColorSpace

@@ -73,6 +73,7 @@ pub(super) struct State {
     landing_needed: Option<[f64; 2]>,
     note: String,
     note_t: f64,
+    marker_clock: f64,
     rows: [String; 12],
 }
 fn edges(stream: &Streaming, at: [f64; 2], radius: f64) -> Result<Vec<Arc<DriveEdge>>> {
@@ -127,6 +128,28 @@ impl State {
         t.agents()
             .iter()
             .find(|a| a.vehicle().id() == id && a.taxi_order().is_some())
+    }
+    pub(super) fn marker(
+        &self,
+        traffic: &NativeTraffic,
+        game: &Game,
+    ) -> Option<sop_render::navigation_indicators::TaxiMarker> {
+        if !matches!(self.phase, Phase::Coming | Phase::Waiting) {
+            return None;
+        }
+        let v = self.agent(traffic)?.vehicle();
+        let c = &v.car;
+        let h = v
+            .support
+            .height
+            .or(game.walker_support.height)
+            .unwrap_or(0.);
+        Some(sop_render::navigation_indicators::TaxiMarker {
+            position: [c.x as f32, h as f32, -c.y as f32],
+            clock: self.marker_clock,
+            near: self.phase == Phase::Waiting
+                && (c.x - game.walker.x).hypot(c.y - game.walker.y) < 7.,
+        })
     }
     pub(super) fn interests(
         &self,
@@ -401,6 +424,7 @@ impl App {
         let t = self.city_traffic.as_mut().context("taxi traffic")?;
         let fare = state
             .agent(t)
+            .filter(|a| !a.vehicle().car.overturned())
             .map(|a| a.taxi_order().unwrap().firm.fare(state.metres))
             .transpose()?;
         let mut note = reason.to_owned();
@@ -434,7 +458,7 @@ impl App {
         } else {
             None
         };
-        if fare.is_some() {
+        if state.agent(t).is_some() {
             t.taxi_boundary()?
                 .cancel_taxi(&stream.navigation.drive, id, &mut || self.random.draw())?;
         }
@@ -488,6 +512,9 @@ impl App {
             return Ok(None);
         }
         self.taxi.note_t -= dt;
+        if matches!(self.taxi.phase, Phase::Coming | Phase::Waiting) {
+            self.taxi.marker_clock += dt;
+        }
         let wait = self.taxi.coming()
             && (self.keys.contains(&KeyCode::Space) || self.input.handbrake)
             && self.input.throttle == 0.;
@@ -503,6 +530,25 @@ impl App {
             .city_traffic
             .as_ref()
             .is_some_and(NativeTraffic::population_edit_ready);
+        // A Rapier car can overturn on static geometry while retaining its
+        // Traffic lease. Treat this like a lost cab before accepting a fare,
+        // boarding, or honoring an exit request. Never move or retire the car.
+        if self.taxi.id.is_some()
+            && self
+                .city_traffic
+                .as_ref()
+                .and_then(|t| self.taxi.agent(t))
+                .is_none_or(|a| a.vehicle().car.overturned())
+        {
+            if ready {
+                self.end_taxi(if self.taxi.riding() {
+                    "Taxi crashed. Ride was free"
+                } else {
+                    "Your taxi had an accident"
+                })?;
+            }
+            return Ok(scale);
+        }
         if ready && let Some(action) = self.taxi.pending.take() {
             match action {
                 Action::Call(firm) => self.call_taxi(firm)?,
@@ -734,7 +780,11 @@ impl State {
             let distance = dx.hypot(dy);
             let bearing = ((dx.atan2(dy) / std::f64::consts::FRAC_PI_4).round() as i32)
                 .rem_euclid(8) as usize;
-            let direction = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][bearing];
+            let direction = if cs {
+                ["S", "SV", "V", "JV", "J", "JZ", "Z", "SZ"]
+            } else {
+                ["N", "NE", "E", "SE", "S", "SW", "W", "NW"]
+            }[bearing];
             let _ = write!(
                 self.rows[0],
                 "   {distance:.0} m {direction}    {cancel} {}",
