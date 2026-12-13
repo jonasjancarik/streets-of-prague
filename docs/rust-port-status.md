@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R429 · Surface transit ticket receipts
+
+R429 added English and Czech purchase and insufficient-funds messages for bus, tram, ferry and funicular PID tickets. On P2 the player paid 46 Kč once. The 90-minute ticket and 9,954 Kč balance survived menu and fresh-process restoration.
+
+The [full native P2 run](evidence/rust-rapier-r2-smoke/1797164551669-30504/result.json) used the unchanged earlier P2 test fixture in an isolated profile. The original ferry fixture sets position, time and season. After 105 bank probes and 228 walking steps, the player boarded at V Podbabě. The [English receipt](evidence/rust-rapier-r2-smoke/1797164551669-30504/p2-ticket-third.png) used the existing gameplay heading for 2.6 unscaled seconds. The [location returned](evidence/rust-rapier-r2-smoke/1797164551669-30504/p2-after-ticket.png) with the ticket valid. The heading switches without the Source opacity fade. [Source validation](evidence/rust-rapier-r2-smoke/1797164551669-30504/ticket-validation.json) preserved the purchase time 42960.28624912887 in hand:1, auto and the fresh process. Both processes exited 0. The run completed 509 fixed steps in 58.545 s of observer time under scripted muted immediate presentation.
+
+Native opt3 826efa624, frozen 6c261dba. Two focused tests cover all four durations, both languages, refused purchases, a cheaper retry, ineligible states and duplicate input. Live Czech, other passenger paths, inspector escalation, audio and performance remain separate. R385 remains the preview.
+
 ## 13 December 2026 — R428 · Independent ground heights on 51_53
 
 R428 resolved the 51_53 terrain discrepancy. The Source kerb raster and tunnel fade matched byte for byte. All 30 building corners and six wall posts matched native heights exactly before rounding.
