@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R408 follow-up · Live spray and gradual clearing
+
+R408 live estate on Lidická emitted at exactly ticks 347, 356 and 364 with Look off. The full-detail formula predicts six launches. After selecting Clear, mist fell from 0.12 to zero over 304 ticks while the road stayed wet. Both manual saves kept Clear and the fresh Foot process restored dry conditions.
+
+[Real full-city run](evidence/rust-rapier-r2-smoke/1797145624752-11072/result.json) on frozen 78fd99ff (de7cf083b) with the existing R2 observer, standalone at 5663ebf0e after a documentation-only change. The 95 one-tick poses and the Source tyre offsets identify the three estate launches among 20 nearby particles at tick 365. The full 148-live-drop hash 2e977843ee9c8d5b survived GPU recovery. Clear was selected via the pause menu after restoring Look. At 256 and 280 ticks after selection, mist of 0.0176 and 0.008 gave three and zero sheets respectively. At 304 ticks, rain was 0.79733 and wetness 1. Fresh Foot restored zero rain, wetness and spray. PIDs 23496 and 30916 exited 0 in 165.576 s including setup and drain. Scripted immediate presentation with muted audio. Full dry-out during play, other vehicles and cost remain open.
+
+[Earlier failed observer](evidence/rust-rapier-r2-smoke/1797145479373-14156/result.json) in 65.813 s, PID 33180 exit 0. Its per-step spray timestamps preceded picture refresh by one tick. Replay using completed Scene ticks and the final captured simulation clock matched all three launch positions and birth windows. The corrected run used the same binary. Recheck with `node .codex-attachments/r408-transition.mjs` using the saved r408-liveb.log trajectory and native sidecars. The maintained R2 weather check rejected five negative controls. Original receipts unchanged.
+
 ## 13 December 2026 — R408 · Weather detail through Materials and GPU recovery
 
 R408 connected tyre spray, local mist and chimney vapour to accepted Look. At tick 363, switching Look off through Materials removed three mist sheets and 1,470 chimney puffs through GPU recovery. Restoring Look brought both back. Rain held at 3,500 street particles and all 39 sampled drops were unchanged. Fresh Foot reload restored Custom with Look on.

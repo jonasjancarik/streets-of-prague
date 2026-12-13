@@ -103,3 +103,87 @@ export function selfTest(){
  assert.throws(()=>checkTires(state,{wet:0,snow:0,street_snow:1,driven:true}));
  const parked=structuredClone(state);parked.physics.r2.tires.applied={conditions:{wet:1,snow:1,street_snow:1,driven:false},multiplier:1,friction_slip:[1,2,3,4],side_friction_stiffness:[1,1,1,1]};checkTires(parked);
 }
+// Match only launches by the estate, using src/car.ts and src/spray.ts.
+function checkEstateSpray(frames, shot, detail) {
+  const {spray_sample: sample, weather_fx: weather, physics, game} = shot;
+  assert(game.driving && weather.spray.current_owner && !weather.spray.error);
+  assert.equal(game.car.class, 'estate');
+  assert.equal(weather.weather_detail, detail);
+  assert.equal(weather.conditions.wet, 1);
+  assert.equal(weather.conditions.rain, 1);
+  assert.equal(sample.sequence, weather.spray.sequence);
+  assert(sample.rows.length < 64, 'nearby launch sample could be truncated');
+  const last = frames.at(-1);
+  assert.equal(physics.scene.steps, last.tick);
+  assert.equal(weather.spray.epoch, physics.epoch);
+  assert.equal(Math.fround(sample.time), Math.fround(last.tick / 60));
+  for (const key of ['x','y','vx','vy','h']) assert.equal(last[key], game.car[key]);
+  assert(Math.hypot(frames[0].vx, frames[0].vy) < .08);
+  const observed = [], expected = [], alternate = [];
+  let owed = 0, other = 0;
+  for (const [i, a] of frames.entries()) {
+    assert.equal(a.tick, frames[0].tick + i);
+    assert([a.x,a.y,a.h,a.vx,a.vy].every(Number.isFinite));
+    const speed = Math.hypot(a.vx, a.vy), fx = Math.cos(a.h), fy = Math.sin(a.h);
+    if (speed >= 4) {
+      assert(speed <= 8 && a.vx * fx + a.vy * fy > 0);
+      assert((last.tick - a.tick + 1) / 60 < .7, 'launch may already have expired');
+      const credit = speed / 60 * 5 * Math.min(1, speed / 12);
+      owed += credit * (detail ? 1 : .5);
+      other += credit * (detail ? .5 : 1);
+      while (owed >= 1) { expected.push(a.tick); owed--; }
+      while (other >= 1) { alternate.push(a.tick); other--; }
+    }
+    // Step replies can precede picture refresh. The captured bank uses the
+    // completed 60 Hz simulation time, with birth jitter inside each step.
+    for (const [, [x,,z], born] of sample.rows) {
+      if (born < Math.fround((a.tick - 1) / 60) || born > Math.fround(a.tick / 60)) continue;
+      if ([-1, 1].some(side =>
+        Math.fround(a.x - fx * 1.75 - fy * side * .66) === x &&
+        Math.fround(-(a.y - fy * 1.75 + fx * side * .66)) === z)) observed.push(a.tick);
+    }
+  }
+  assert(expected.length > 0);
+  assert.notDeepEqual(expected, alternate);
+  assert.deepEqual(observed, expected);
+  return {detail, steps: frames.length, expected, observed, alternate};
+}
+
+// Replay the wet estate route from the observer's one-step poses and native
+// capture sidecars. This checks emission timing and the initial Clear transition,
+// not elapsed wall time, all traffic emissions or a complete road dry-out.
+export function checkWetEstateTransition(frames, read) {
+  const prior = read('wet-moving-third');
+  const launches = checkEstateSpray(frames, prior, false);
+  for (const label of ['wet-moving-eye','wet-moving-top','wet-before-centre','wet-recovered-third','wet-look-restored']) {
+    const shot = read(label);
+    assert(shot.weather_fx.spray.current_owner && !shot.weather_fx.spray.error);
+    assert.equal(shot.physics.epoch, prior.physics.epoch);
+    assert.deepEqual(shot.spray_sample, prior.spray_sample);
+    assert.equal(shot.weather_fx.spray.rows_hash, prior.weather_fx.spray.rows_hash);
+    assert.equal(shot.weather_fx.weather_detail, label === 'wet-look-restored');
+    assert.equal(shot.physics.scene.steps, prior.physics.scene.steps);
+  }
+  const transition = [];
+  for (const label of ['weather-selector-clear','walk-third','walk-eye','walk-overhead']) {
+    const shot = read(label), w = shot.weather_fx, d = shot.capture_draw;
+    const steps = shot.physics.scene.steps - prior.physics.scene.steps;
+    assert.equal(w.kind, 'clear');
+    assert(w.fixed && w.weather_detail && w.mist_source_view_ready);
+    assert(transition.length ? steps > transition.at(-1).steps : steps === 0);
+    // src/weather.ts uses 1/25 per simulated second, scaled by .6 for mist.
+    const rain = 1 - steps / 1500, mist = Math.max(0, .12 - steps * .6 / 1500);
+    assert(rain > .3 && near(w.conditions.rain, rain) && near(w.conditions.mist, mist));
+    assert.equal(w.conditions.wet, 1);
+    assert.equal(d.rain_instances, shot.game.view === 'overhead' ? 13000 : 3500);
+    assert.equal(d.mist_sheets, mist > .01 ? 3 : 0);
+    transition.push({steps, rain, mist, sheets: d.mist_sheets});
+  }
+  assert.equal(transition.at(-1).mist, 0);
+  const fresh = read('r1-fresh-third');
+  assert(fresh.weather_fx.fixed && fresh.weather_fx.kind === 'clear');
+  for (const key of ['rain','mist','wet']) assert.equal(fresh.weather_fx.conditions[key], 0);
+  assert.equal(fresh.weather_fx.spray.live, 0);
+  assert.equal(fresh.capture_draw.spray_draws, 0);
+  return {launches, transition};
+}
