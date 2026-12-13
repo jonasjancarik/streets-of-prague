@@ -327,6 +327,7 @@ mod native_tram_environment;
 mod native_tram_assets;
 mod native_tram_main;
 mod native_transit_input;
+mod native_ticket_notice;
 mod native_tram_driver_main;
 mod native_tram_exit;
 mod native_bus_assets;
@@ -1018,6 +1019,7 @@ struct App {
     live_weather:native_live_weather::State,
     game_hud: native_game_hud::State,
     hud_heading: native_game_hud::Heading,
+    ticket_notice: native_ticket_notice::TicketNotice,
     saved_games: native_saved_games::Panel,
     transfer: native_save_transfer_host::State,
     saved_io: Option<(u64, native_saved_games::Operation)>,
@@ -2646,6 +2648,7 @@ impl App {
         if let Some(gpu)=&mut self.gpu{if gpu.renderer.simple_people_ready()&&let Some(mvp)=&self.mvp{gpu.renderer.update_simple_people(&mvp.avatar,&[])?;}gpu.renderer.reset_city_car_scene();gpu.renderer.clear_police_cars();gpu.renderer.clear_police_people();gpu.renderer.clear_trams();gpu.renderer.clear_buses();gpu.renderer.clear_heavy_roads();gpu.renderer.clear_ambulances();gpu.renderer.clear_medical_people();gpu.renderer.clear_refuse_people();gpu.renderer.clear_refuse_bins();}
         self.police.reset_scene(police_heat);self.player_air=Default::default();
         self.progress = progress;
+        self.ticket_notice = Default::default();
         self.poses = Some(poses);
         self.photo.reset_on_commit();
         self.tram_service.replace_scene(epoch);
@@ -3785,6 +3788,7 @@ impl App {
         // Wallet's real-frame clock stays distinct from the simulation prefix.
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
+        self.ticket_notice.advance(dt);
         }
         if self.recovery.state.wasted_t>0.||self.police.active(){self.tram_interrupt();}
         self.police.on_wasted(self.recovery.wasted);
@@ -8748,6 +8752,9 @@ impl App {
             g.driving.then(|| (c.logical_key(), c.four_wheel().and_then(|v| v.variant.as_ref()).map(|v| v.name.as_str()))),
             self.pause_menu.status().language,
         );
+        // The prepaid gameplay heading can show a transient receipt without
+        // displacing controls, changing panel hits or borrowing another HUD.
+        let heading = self.ticket_notice.message().unwrap_or(heading);
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
@@ -12430,6 +12437,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         live_weather:native_live_weather::State::default(),
         game_hud: Default::default(),
         hud_heading: Default::default(),
+        ticket_notice: Default::default(),
         saved_games: Default::default(),
         transfer: Default::default(),
         saved_io: None,

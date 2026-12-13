@@ -823,14 +823,12 @@ impl App {
                     KeyCode::Digit4 => 3,
                     _ => 1,
                 };
-                if self.ferries.pid.buy(
-                    &mut self.progress.wallet,
-                    self.progress.clock.t,
+                self.ticket_notice.buy(
+                    &mut self.ferries.pid,
+                    &mut self.progress,
                     sop_core::money::TICKETS[n],
-                ) {
-                    self.progress.ticket_capture =
-                        sop_app::persistence::live::TicketCapture::Purchased;
-                }
+                    self.pause_menu.status().language,
+                );
             }
             KeyCode::KeyR | KeyCode::Space => {}
             _ => return Ok(false),

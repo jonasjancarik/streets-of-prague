@@ -5,7 +5,7 @@ use sop_app::sound::tram_actor::{Actor as TramActor,Part as TramPart};
 use anyhow::{Context,Result, ensure};
 use sop_core::{
     clock::Clock,
-    money::{PidRide, TicketKind, Wallet},
+    money::{PidRide, Wallet},
     network::{GraphBudget, GraphMemory, NetworkError},
     play::Game,
     trams::{MAX_TRAMS, Part, Ride, Scene, Service, TramId, WorldSteps},
@@ -489,9 +489,6 @@ impl State {
         self.pid.board(wallet, now);
         self.boardings += 1;
         Ok(())
-    }
-    pub fn buy(&mut self, wallet: &mut Wallet, now: f64, kind: TicketKind) -> bool {
-        self.pid.buy(wallet, now, kind)
     }
     pub fn pick(&mut self, step: i32) -> Result<()> {
         self.ride.pick(&self.service, step)?;

@@ -651,7 +651,12 @@ impl App {
                     KeyCode::Digit4 => 3,
                     _ => 1,
                 };
-                crate::native_bus_passenger::buy_ticket(&mut self.bus_service.pid,&mut self.progress,n)?;
+                self.ticket_notice.buy(
+                    &mut self.bus_service.pid,
+                    &mut self.progress,
+                    sop_core::money::TICKETS[n],
+                    self.pause_menu.status().language,
+                );
             }
             KeyCode::Space | KeyCode::KeyR => {}
             _ => return Ok(false),

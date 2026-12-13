@@ -498,6 +498,7 @@ impl App {
             let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps)?}else{steps};
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
             self.progress.wallet.update(steps.real_dt);
+            self.ticket_notice.advance(steps.real_dt);
             if let Some(owner)=&mut self.tram_service.owner{owner.begin_real_frame(steps.real_dt)?;}
             if self.saves.enabled() {
                 self.saves.interval += steps.real_dt;
@@ -816,14 +817,12 @@ impl App {
             KeyCode::KeyB => {
                 if !self.inspector_pay()? {
                     let owner = self.tram_service.owner.as_mut().unwrap();
-                    if owner.buy(
-                        &mut self.progress.wallet,
-                        self.progress.clock.t,
+                    self.ticket_notice.buy(
+                        &mut owner.pid,
+                        &mut self.progress,
                         sop_core::money::TICKET,
-                    ) {
-                        self.progress.ticket_capture =
-                            sop_app::persistence::live::TicketCapture::Purchased;
-                    }
+                        self.pause_menu.status().language,
+                    );
                 }
             }
             KeyCode::Digit1 | KeyCode::Digit2 | KeyCode::Digit3 | KeyCode::Digit4
@@ -840,14 +839,12 @@ impl App {
                     KeyCode::Digit3 => 2,
                     _ => 3,
                 };
-                if self.tram_service.owner.as_mut().unwrap().buy(
-                    &mut self.progress.wallet,
-                    self.progress.clock.t,
+                self.ticket_notice.buy(
+                    &mut self.tram_service.owner.as_mut().unwrap().pid,
+                    &mut self.progress,
                     sop_core::money::TICKETS[n],
-                ) {
-                    self.progress.ticket_capture =
-                        sop_app::persistence::live::TicketCapture::Purchased;
-                }
+                    self.pause_menu.status().language,
+                );
             }
             KeyCode::Space | KeyCode::KeyR => {}
             _ => return Ok(false),

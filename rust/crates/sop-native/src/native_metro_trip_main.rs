@@ -276,6 +276,7 @@ impl App {
         let result = (|| -> Result<bool> {
             // Main applies the one weather tail after Metro changes the clock.
             self.metro_trip.tick(&mut self.progress, &world, dt)?;
+            self.ticket_notice.advance(dt);
             if self.metro_trip.phase() != Some(Phase::Arriving) {
                 return Ok(false);
             }
