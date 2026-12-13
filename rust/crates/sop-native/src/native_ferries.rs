@@ -303,7 +303,7 @@ impl State {
         }
         r.update_ferry_service(p, &self.instances)
     }
-    pub fn rows(&mut self, point: [f64; 2], day: f64, balance: f64) -> Option<&[String]> {
+    pub fn rows(&mut self, point: [f64; 2], day: f64, balance: f64, hud: crate::native_passenger_hud::PassengerHud) -> Option<&[String]> {
         use std::fmt::Write;
         let owner = self.owner.as_ref()?;
         let id = owner.me.or_else(|| owner.near(point, true))?;
@@ -312,40 +312,10 @@ impl State {
         for row in &mut self.rows {
             row.clear();
         }
-        let _ = write!(self.rows[0], "FERRY {}", line.r#ref);
-        if self.active() {
-            if let Some(stop) = pose.stop {
-                let _ = write!(self.rows[1], "AT {}   E GET OFF", line.stops[stop].name);
-            } else {
-                let _ = write!(self.rows[1], "TO {}", line.stops[pose.to].name);
-                self.rows[2].push_str("HOLD SHIFT TO SPEED UP");
-            }
-            if self.pid.on() {
-                self.rows[4].push_str("1 30MIN 36KC  2/B 90MIN 46KC");
-                self.rows[5].push_str("3 24H 140KC  4 72H 340KC");
-                let _ = write!(self.rows[6], "{:.0} S", self.pid.left.max(0.));
-            } else {
-                self.rows[4].push_str("VALID PID TICKET");
-            }
-        } else if pose.open {
-            let _ = write!(self.rows[1], "E TAKE FERRY TO {}", line.stops[pose.to].name);
-        } else {
-            self.rows[1].push_str("FERRY CLOSED");
-            if !line.all_year && !(91. ..=304.).contains(&day) {
-                self.rows[2].push_str("SAILS APRIL TO OCTOBER");
-            } else {
-                let minutes = line.hours.map(|h| (h * 60.).floor() as usize);
-                let _ = write!(
-                    self.rows[2],
-                    "SAILS {:02}:{:02}-{:02}:{:02}",
-                    minutes[0] / 60,
-                    minutes[0] % 60,
-                    minutes[1] / 60,
-                    minutes[1] % 60
-                );
-            }
-        }
-        let _ = write!(self.rows[8], "MONEY {:.0} KC", balance);
+        let rider = owner.me.map(|_| &self.pid);
+        hud.ferry(&mut self.rows, line, pose, day, owner.scale, rider);
+        let money = if hud.lang == sop_app::persistence::preferences::Lang::Cs { "Peníze" } else { "Money" };
+        let _ = write!(self.rows[8], "{money} {balance:.0} Kč");
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {

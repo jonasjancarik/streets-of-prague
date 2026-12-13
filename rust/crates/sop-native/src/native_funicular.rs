@@ -252,7 +252,7 @@ impl State {
         }
         r.update_funicular(p, &self.instances)
     }
-    pub fn rows(&mut self, point: [f64; 2], balance: f64) -> Option<&[String]> {
+    pub fn rows(&mut self, point: [f64; 2], balance: f64, hud: crate::native_passenger_hud::PassengerHud) -> Option<&[String]> {
         use std::fmt::Write;
         let id = self.owner.rider.or_else(|| self.boardable(point, true))?;
         let p = self.prepared.as_ref()?;
@@ -265,43 +265,11 @@ impl State {
         self.rows[0].push_str(&line.spec.name);
         let _ = write!(
             self.rows[1],
-            "{balance:.0} KC   {:.0} KM/H",
+            "{balance:.0} Kč   {:.0} KM/H",
             pose.velocity[0].hypot(pose.velocity[1]) * 3.6
         );
-        if self.active() {
-            if let Some(st) = pose.stop {
-                let _ = write!(self.rows[2], "AT {}   E GET OFF", line.stops[st].name);
-            } else {
-                let _ = write!(
-                    self.rows[2],
-                    "{}   HOLD SHIFT TO SPEED UP",
-                    if pose.up { "GOING UP" } else { "GOING DOWN" }
-                );
-            }
-            if self.pid.on() {
-                self.rows[4].push_str("1 30MIN 36KC  2/B 90MIN 46KC");
-                self.rows[5].push_str("3 24H 140KC  4 72H 340KC");
-                let _ = write!(self.rows[6], "{:.0} S", self.pid.left.max(0.));
-            } else if line.spec.ticket {
-                self.rows[4].push_str("VALID PID TICKET");
-            } else {
-                self.rows[4].push_str("FREE RIDE");
-            }
-        } else if pose.open {
-            self.rows[2].push_str("E RIDE THE FUNICULAR");
-        } else {
-            self.rows[2].push_str("FUNICULAR CLOSED");
-            for h in &line.spec.hours {
-                let _ = write!(
-                    self.rows[3],
-                    "{:02}:{:02}-{:02}:{:02} ",
-                    h[0].floor() as u8,
-                    ((h[0] % 1.) * 60.).round() as u8,
-                    h[1].floor() as u8,
-                    ((h[1] % 1.) * 60.).round() as u8
-                );
-            }
-        }
+        let rider = self.owner.rider.map(|_| &self.pid);
+        hud.funicular(&mut self.rows, line, pose, car.path.length, self.owner.scale, rider);
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {

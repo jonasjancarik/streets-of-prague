@@ -328,6 +328,7 @@ mod native_tram_assets;
 mod native_tram_main;
 mod native_transit_input;
 mod native_ticket_notice;
+mod native_passenger_hud;
 mod native_tram_driver_main;
 mod native_tram_exit;
 mod native_bus_assets;
@@ -8755,6 +8756,13 @@ impl App {
         // The prepaid gameplay heading can show a transient receipt without
         // displacing controls, changing panel hits or borrowing another HUD.
         let heading = self.ticket_notice.message().unwrap_or(heading);
+        let passenger_hud = native_passenger_hud::PassengerHud {
+            lang: self.pause_menu.status().language,
+            pad: self.pad.using_pad(),
+            decision: self.police.inspector.as_ref()
+                .filter(|i| i.core.phase == sop_core::inspector::Phase::Decide)
+                .map(|i| i.core.left),
+        };
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
@@ -8838,8 +8846,8 @@ impl App {
             }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);}
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if (g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car))||self.bus_service.active() || (!self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some())&&self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some())) {
             let driven=self.player_vehicle.city_id().filter(|_|g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car)).map(|id|(id,g.car.speed(),self.stop_waiting.driven_doors_open(id)));
             let mission=if driven.is_some() {
@@ -8849,7 +8857,7 @@ impl App {
                 }
             }else{None};
             let riding=self.bus_service.active();
-            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,self.pause_menu.status().language,self.progress.wallet.balance,driven,mission){
+            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,passenger_hud,self.progress.wallet.balance,driven,mission){
                 gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
@@ -8861,7 +8869,7 @@ impl App {
             } else { None };
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
-            if let Some(rows)=self.tram_service.rows(self.pause_menu.status().language,self.progress.wallet.balance,mission){
+            if let Some(rows)=self.tram_service.rows(passenger_hud,self.progress.wallet.balance,mission){
                 gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding),gpu.config.width,gpu.config.height);
             }
         } else if !self.departures_hud.is_empty() {

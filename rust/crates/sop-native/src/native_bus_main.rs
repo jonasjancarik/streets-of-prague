@@ -186,12 +186,19 @@ impl State {
     pub fn rows(
         &mut self,
         traffic: &native_traffic::NativeTraffic,
-        lang: sop_app::persistence::preferences::Lang,
+        hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
         mission:Option<&[String;crate::native_mission_hud::ROWS]>,
     ) -> Option<&[String]> {
-        crate::native_bus_hud::rows(self.owner.as_ref()?,traffic,lang,balance,driven,&self.pid,&mut self.rows)?;
+        crate::native_bus_hud::rows(self.owner.as_ref()?,traffic,hud.lang,balance,driven,&self.pid,&mut self.rows)?;
+        if driven.is_none() && self.active() {
+            hud.fare(&mut self.rows[10..12], &self.pid, true);
+            if hud.decision.is_some() {
+                self.rows[2].clear();
+                self.rows[9].clear();
+            }
+        }
         if driven.is_some() && let Some(mission)=mission {
             // Driven Bus uses rows 0..4; these eight existing 256-byte buffers
             // fit the actual mission card's 64-cell bounded UTF-8 rows.

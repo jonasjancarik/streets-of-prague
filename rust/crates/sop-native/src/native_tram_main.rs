@@ -279,12 +279,12 @@ impl State {
     }
     pub fn rows(
         &mut self,
-        lang: sop_app::persistence::preferences::Lang,
+        hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         mission: Option<&[String; crate::native_mission_hud::ROWS]>,
     ) -> Option<&[String]> {
         use std::fmt::Write;
-        let cs = lang == sop_app::persistence::preferences::Lang::Cs;
+        let cs = hud.lang == sop_app::persistence::preferences::Lang::Cs;
         let o = self.owner.as_ref()?;
         if !o.active() && o.board.selected().is_none() {
             return None;
@@ -354,17 +354,11 @@ impl State {
                     self.rows[3 + i].push(c)
                 }
             }
-            if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[10].push_str(if cs{"CEKANI NA RIDICE"}else{"WAITING FOR THE DRIVER"});}
-            if o.pid.on() {
-                self.rows[9].push_str(if cs {
-                    "JIZDENKA: 1 30MIN 36KC   2 90MIN 46KC"
-                } else {
-                    "TICKET: 1 30MIN 36KC   2 90MIN 46KC"
-                });
-                let _ = write!(self.rows[10], "B 90MIN 46KC   3 24H 140KC   4 72H 340KC");
-                let _ = write!(self.rows[11], "{:.0} S", o.pid.left.max(0.).ceil());
-            } else {
-                self.rows[9].push_str(if cs { "JIZDENKA PLATI" } else { "VALID TICKET" });
+            if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].push_str(if cs{"CEKANI NA RIDICE"}else{"WAITING FOR THE DRIVER"});}
+            hud.fare(&mut self.rows[9..11], &o.pid, true);
+            if hud.decision.is_some() {
+                self.rows[1].clear();
+                self.rows[2].clear();
             }
         } else {
             let (_, h) = o.board.selected()?;
