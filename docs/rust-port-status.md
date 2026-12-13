@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R428 · Independent ground heights on 51_53
+
+R428 resolved the 51_53 terrain discrepancy. The Source kerb raster and tunnel fade matched byte for byte. All 30 building corners and six wall posts matched native heights exactly before rounding.
+
+The [terrain receipt](evidence/rust-road-signs/r428-ground/result.json) uses the original tiles.ts worker recipe, CPU Canvas, TIN and lattice on the full tile. Native supplied the post coordinates. Both ray distances and all 960 mounted positions retained the R427 results. The earlier offline run omitted the kerbs. Both mixed-tile regressions passed. Broader terrain and moving-view qualification remain open. R385 remains the preview.
+
 ## 13 December 2026 — R427 · Standing road signs
 
 R427 closes standing road signs. On 51_53 both arms of sign 19702 missed the survey and hit OSM triangle 44. Source and native matched all 960 positions across six mounts at the same ground heights. Both mixed-tile regressions passed.
