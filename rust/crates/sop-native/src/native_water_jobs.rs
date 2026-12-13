@@ -322,6 +322,7 @@ impl State {
         &mut self,
         cache: &Cache<PreparedTile>,
         other_jobs: usize,
+        only: Option<Ticket>,
     ) -> Result<Option<Work<TemporaryCpu>>> {
         self.backpressure = None;
         if self.pending.is_some() || other_jobs != 0 || cache.counts().pending_jobs != 0 {
@@ -330,7 +331,7 @@ impl State {
         let Some(r) = self
             .rows
             .iter_mut()
-            .find(|r| !r.attempted && r.seen.current(cache))
+            .find(|r| !r.attempted && only.is_none_or(|t| t == r.seen.ticket) && r.seen.current(cache))
         else {
             return Ok(None);
         };

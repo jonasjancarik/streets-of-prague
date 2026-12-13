@@ -1,7 +1,8 @@
 use super::super::*;
 mod physics;
 mod render_fallback;
-pub(crate) use render_fallback::CPU_BYTES as FALLBACK_CPU_BYTES;
+pub(crate) const UPGRADE_CPU_BYTES:usize=render_fallback::CPU_BYTES
+    +std::mem::size_of::<[Option<PublishedOpening>;8]>()+std::mem::size_of::<usize>();
 use physics::Cooked;
 use crate::native_physics_main::State as Physics;
 use anyhow::{Context, ensure};

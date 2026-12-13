@@ -34,6 +34,7 @@ impl Streaming {
         runtime: &tokio::runtime::Runtime,
         proxy: &winit::event_loop::EventLoopProxy<Event>,
         other: usize,
+        only: Option<sop_world::streaming::Ticket>,
     ) -> Result<()> {
         if !renderer.mapped_water_ready() {
             return Ok(());
@@ -43,7 +44,7 @@ impl Streaming {
             + self.shades.pending_jobs()
             + self.tram_rails.pending_jobs()
             + self.tram_bed.pending_jobs();
-        let Some(work) = self.water.next_work(&self.cache, other)? else {
+        let Some(work) = self.water.next_work(&self.cache, other, only)? else {
             return Ok(());
         };
         let key = work.key();
