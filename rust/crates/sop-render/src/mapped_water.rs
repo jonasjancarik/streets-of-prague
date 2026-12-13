@@ -574,14 +574,18 @@ impl crate::Renderer {
         }
         ensure!(
             bank.parts.len() <= 6
-                && bank.retained_bytes() <= sop_world::mapped_water::OUTPUT_BYTES
+                && bank.retained_bytes() <= sop_world::mapped_water::PAIR_LIMIT
                 && !r.overlays.iter().any(|o| o.ticket == ticket),
             "water complete bounded tile/unique upload"
         );
         for p in &bank.parts {
             validate(p)?;
         }
-        Ok(bank.gpu_bytes() + bank.parts.len() * 16 + usize::from(bank.pair().is_some()) * 16)
+        let bytes = bank.gpu_bytes()
+            .checked_add((bank.parts.len() + usize::from(bank.pair().is_some())) * 16)
+            .context("water GPU accounting")?;
+        ensure!(bytes <= sop_world::mapped_water::PAIR_LIMIT, "water GPU packet limit");
+        Ok(bytes)
     }
     pub fn install_mapped_water(&mut self, ticket: Ticket, bank: &Arc<Prepared>) -> Result<Upload> {
         let expected = self.can_install_mapped_water(ticket, bank)?;

@@ -117,7 +117,7 @@ impl<R> Work<R> {
                 seen.digest,
                 mapped_water::Budget {
                     preparation_bytes: mapped_water::PREPARATION_BYTES,
-                    retained_bytes: mapped_water::OUTPUT_BYTES,
+                    retained_bytes: mapped_water::PAIR_LIMIT,
                 },
                 &|| cancel.load(Ordering::Acquire),
             )
@@ -400,12 +400,18 @@ impl State {
         match done.result {
             Ok(p) => {
                 let meta=Renderer::mapped_water_upload_cpu_requirement(&p);
-                let bytes=p.retained_bytes().checked_add(2*std::mem::size_of::<usize>()).and_then(|b|b.checked_add(meta)).context("water complete retained and uploader reservation")?;
+                // Prepared::retained_bytes includes the Arc header. Transfer this
+                // packet and its upload metadata once from the paid worker.
+                let bytes = p.retained_bytes().checked_add(meta)
+                    .context("water complete retained and uploader reservation")?;
                 ensure!(
-                    bytes <= mapped_water::OUTPUT_BYTES
-                        && p.pair().is_some_and(|pair| pair.matches(&r.seen.chunks)),
-                    "water SourceAux output bound"
+                    p.pair().is_some_and(|pair| pair.matches(&r.seen.chunks)),
+                    "water SourceAux output owner"
                 );
+                if bytes > mapped_water::PAIR_LIMIT {
+                    r.error = Some("water CPU packet and upload metadata exceed hard limit".into());
+                    return Ok(false);
+                }
                 if !cache.add_fine_cpu_from_permit(r.seen.ticket, bytes, done.permit.as_mut().context("water missing worker reservation")?) {
                     r.error = Some("shared CPU admission unavailable".into());
                     return Ok(false);
@@ -494,7 +500,7 @@ impl State {
         Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"aux_limit":mapped_water::OUTPUT_BYTES,"cpu_bytes":self.rows.iter().map(|r|r.cpu).sum::<usize>(),"backpressure":self.backpressure,"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.seen.ticket,"source_digest":r.seen.digest,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"cpu_bytes":r.cpu,"gpu_cpu_metadata_reserved":r.cpu_meta,"pair":r.ready.as_ref().and_then(|p|p.pair()).map(|p|p.stats),"gpu_bytes":r.gpu.as_ref().map_or(0,Upload::bytes),"stats":r.ready.as_ref().map(|p|p.stats),"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>()})
+        serde_json::json!({"pending_jobs":self.pending_jobs(),"source_tiles":self.rows.len(),"ready_tiles":self.rows.iter().filter(|r|r.ready.is_some()).count(),"uploaded_tiles":self.rows.iter().filter(|r|r.gpu.is_some()).count(),"aux_target":mapped_water::OUTPUT_BYTES,"aux_limit":mapped_water::PAIR_LIMIT,"cpu_bytes":self.rows.iter().map(|r|r.cpu).sum::<usize>(),"backpressure":self.backpressure,"tiles":self.rows.iter().map(|r|serde_json::json!({"ticket":r.seen.ticket,"source_digest":r.seen.digest,"ready":r.ready.is_some(),"uploaded":r.gpu.is_some(),"cpu_bytes":r.cpu,"cpu_borrowed_bytes":r.cpu.saturating_sub(mapped_water::OUTPUT_BYTES),"gpu_borrowed_bytes":r.gpu.as_ref().map_or(0,Upload::bytes).saturating_sub(mapped_water::OUTPUT_BYTES),"gpu_cpu_metadata_reserved":r.cpu_meta,"pair":r.ready.as_ref().and_then(|p|p.pair()).map(|p|p.stats),"gpu_bytes":r.gpu.as_ref().map_or(0,Upload::bytes),"stats":r.ready.as_ref().map(|p|p.stats),"error":r.error.as_ref().or(r.gpu_error.as_ref())})).collect::<Vec<_>>()})
     }
 }
 impl Drop for State {

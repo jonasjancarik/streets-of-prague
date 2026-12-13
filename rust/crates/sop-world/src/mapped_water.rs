@@ -122,7 +122,15 @@ impl Prepared {
     }
 }
 pub const PREPARATION_BYTES: usize = 32 * 1024 * 1024;
+/// Ordinary output target. Native paired cooks may draw on the already
+/// reserved 32 MiB worker envelope up to 1/16 of it per retained packet.
+/// This leaves room for indexing scratch and fits a single 4 MiB upload frame.
 pub const OUTPUT_BYTES: usize = 1024 * 1024;
+pub const PAIR_LIMIT: usize = if cfg!(target_arch = "wasm32") {
+    OUTPUT_BYTES
+} else {
+    2 * OUTPUT_BYTES
+};
 pub const WORK: u64 = 10_000_000;
 #[derive(Clone, Copy)]
 pub struct Budget {
@@ -375,7 +383,7 @@ fn prepare_profile(
     ensure!(
         world.tiles.len() == 1
             && budget.preparation_bytes <= PREPARATION_BYTES
-            && budget.retained_bytes <= OUTPUT_BYTES,
+            && budget.retained_bytes <= if worker_recipe { PAIR_LIMIT } else { OUTPUT_BYTES },
         "water actual tile/preparation"
     );
     let d = &world.tiles[0].metadata;

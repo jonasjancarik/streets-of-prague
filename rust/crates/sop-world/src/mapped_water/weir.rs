@@ -326,6 +326,9 @@ fn slice(
     // Classify immutable cutter faces once, then reserve their EXACT raw
     // boundary capacities. Geometric Vec growth must not consume the retained
     // output envelope before the existing lossless indexer can run.
+    // Raw faces are transient and may be larger than the indexed packet.
+    // Charge their exact capacity below before each allocation.
+    let raw_limit = m.budget.retained_bytes.clamp(OUTPUT_BYTES, PAIR_LIMIT);
     let face_count=geometry.indices.len()/3;
     m.phase(external+fixed+geometry.retained_bytes()+2*OUTPUT_BYTES+face_count+chunks.len()*size_of::<usize>())?;
     let mut classes=Vec::<u8>::new();classes.try_reserve_exact(face_count)?;
@@ -370,11 +373,11 @@ fn slice(
         let count=raw_counts[out.boundary[i].chunk];
         let bytes=count.checked_mul(size_of::<GeneralVertex>()).context("water exact boundary bytes")?;
         let planned=out.bytes().checked_add(bytes).context("water exact output bytes")?;
-        ensure!(planned<=OUTPUT_BYTES,"water base boundary/index output: exact raw {planned} > {OUTPUT_BYTES}");
+        check_raw_capacity(planned, raw_limit)?;
         m.phase(external+fixed+geometry.retained_bytes()+a.sides.capacity()*2+planned)?;
         out.boundary[i].vertices.try_reserve_exact(count)?;
         m.phase(external+fixed+geometry.retained_bytes()+a.sides.capacity()*2+out.bytes())?;
-        ensure!(out.bytes()<=OUTPUT_BYTES,"water actual boundary capacity");
+        ensure!(out.bytes()<=raw_limit,"water actual boundary capacity");
     }
     for (ids,&class) in geometry.indices.as_chunks::<3>().0.iter().zip(&classes) {
         if class!=2 {continue;}
@@ -412,7 +415,7 @@ fn slice(
             }
     }
     ensure!(out.boundary.iter().all(|p|p.vertices.len()==raw_counts[p.chunk]),"water counted boundary cardinality");
-    ensure!(out.bytes()<=OUTPUT_BYTES,"water emitted boundary capacity");
+    ensure!(out.bytes()<=raw_limit,"water emitted boundary capacity");
     drop(classes);drop(raw_counts);
     let fixed=fixed.checked_sub(scratch).context("water classification release")?;
     // The census visits every original triangle once in chunk/index order.
@@ -464,6 +467,10 @@ fn slice(
     out.boundary=std::mem::take(&mut out.boundary).into_boxed_slice().into_vec();
     Ok(out)
 }
+fn check_raw_capacity(planned: usize, limit: usize) -> Result<()> {
+    ensure!(planned <= limit, "water base boundary/index output: exact raw {planned} > {limit}");
+    Ok(())
+}
 /// Lossless indexing of the complete original 44-byte attributes. Triangle order,
 /// winding, signed zero, normals, colour and UV seams all remain bit-identical.
 fn index_boundary(p: &mut Boundary, live: usize, m: &mut Meter<'_>) -> Result<()> {
@@ -473,7 +480,7 @@ fn index_boundary(p: &mut Boundary, live: usize, m: &mut Meter<'_>) -> Result<()
         p.indices.is_empty() && n.is_multiple_of(3),
         "water raw boundary triangles"
     );
-    // Raw output is already bounded by OUTPUT_BYTES. Quote old + worst-case new
+    // Raw output is already bounded by the paired raw limit. Quote old + worst-case new
     // vertices/indices, sorted lookup entries and all three Vec headers BEFORE
     // allocating; the old raw row is released only after the new row is complete.
     let temporary = n
@@ -834,6 +841,59 @@ mod boundary_tests {
         let mut wide=Indices::new(vec![0,65535,65536]);
         wide.seal(1024,&mut meter(PREPARATION_BYTES))?;
         assert!(!wide.is_u16());assert_eq!(wide.iter().collect::<Vec<_>>(),[0,65535,65536]);
+        Ok(())
+    }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn large_boundary_keeps_every_corner_and_retires_its_loan() -> Result<()> {
+        use crate::streaming::{Budget as Limits, Cache, Demand};
+        // Distinct corners force the lossless raw path above the ordinary target.
+        let make = |i: usize| GeneralVertex {
+            position: [(i / 3) as f32 + (i % 3 == 1) as u8 as f32, 0., (i % 3 == 2) as u8 as f32],
+            normal: [0., 1., 0.],
+            color: [0.2, 0.4, 0.6],
+            uv: [i as f32, 0.5],
+        };
+        let n = 30_000;
+        let bytes = n * size_of::<GeneralVertex>();
+        assert!(bytes > OUTPUT_BYTES);
+        check_raw_capacity(bytes, PAIR_LIMIT)?;
+        assert!(check_raw_capacity(PAIR_LIMIT + 1, PAIR_LIMIT).is_err());
+        let mut cache = Cache::new(Limits {
+            tiles: 1, jobs: 1, cpu_bytes: PREPARATION_BYTES + 1, gpu_bytes: bytes + 1,
+        })?;
+        cache.reconcile([Demand {
+            tile: TileId(53, 61), required: true, cpu_required: true,
+            gpu_requested: true, priority: 0,
+        }])?;
+        let t = cache.requests()[0];
+        assert!(cache.finish(t, Ok(((), 1))));
+        assert!(cache.coarse_ready(t, 1));
+        assert!(cache.reserve_temporary_cpu(PREPARATION_BYTES + 1).is_none());
+        let mut permit = cache.reserve_temporary_cpu(PREPARATION_BYTES).unwrap();
+        let mut row = Boundary {
+            chunk: 0, vertices: (0..n).map(make).collect(), indices: Indices::new(Vec::new()),
+        };
+        assert!(index_boundary(&mut row, bytes, &mut meter(bytes)).is_err());
+        index_boundary(&mut row, bytes, &mut meter(PREPARATION_BYTES))?;
+        assert!(row.indices.is_empty());
+        assert_eq!(row.vertices.len(), n);
+        for (i, v) in row.vertices.iter().enumerate() {
+            assert_eq!(bytemuck::bytes_of(v), bytemuck::bytes_of(&make(i)));
+        }
+        assert!(cache.add_fine_cpu_from_permit(t, bytes, &mut permit));
+        drop(permit);
+        assert_eq!(cache.counts().cpu_bytes, bytes + 1);
+        assert!(cache.add_fine_gpu_bytes(t, bytes));
+        let queued = cache.retire_fine_gpu_bytes(t, bytes)?;
+        assert!(!cache.add_fine_gpu_bytes(t, 1));
+        drop(queued);
+        assert!(cache.add_fine_gpu_bytes(t, bytes));
+        assert!(cache.release_fine_gpu_bytes(t, bytes));
+        drop(row);
+        assert!(cache.release_fine_cpu_bytes(t, bytes));
+        assert_eq!(cache.counts().cpu_bytes, 1);
+        assert_eq!(cache.counts().gpu_bytes, 1);
         Ok(())
     }
     #[test]
