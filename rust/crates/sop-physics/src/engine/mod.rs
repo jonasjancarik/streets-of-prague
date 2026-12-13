@@ -720,11 +720,7 @@ impl Scene {
             if backing.next() != ticket {
                 return Err(Error::StaleTicket);
             }
-            let needed = cooked
-                .stats
-                .converted_input_bytes
-                .checked_add(CookLimits::default().reservation_bytes)
-                .ok_or(Error::Limit)?;
+            let needed = cooked.staging_floor().ok_or(Error::Limit)?;
             if needed > backing.remaining_bytes() {
                 tracing::error!(target:"sop_physics::install",?ticket,needed,remaining=backing.remaining_bytes(),converted=cooked.stats.converted_input_bytes,"Source install staging capacity refused");
                 return Err(Error::Limit);

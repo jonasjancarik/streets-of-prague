@@ -606,6 +606,11 @@ impl App {
             if let (Some(owner),Some(view),Some(gpu),Some(camera),Some(mvp))=(&self.police.owner,&self.police.view,&mut self.gpu,self.camera,&self.mvp)
                 && gpu.renderer.police_cars_ready(&owner.assets().bodies)
             {
+                let stream = self.streaming.as_ref().context("held Police picture cache")?;
+                let _packet = if owner.full_source() {
+                    let credit = gpu.police_credit.as_ref().context("missing full Police queue credit")?;
+                    Some(credit.begin_packet(&gpu.renderer, &stream.cache, gpu.police_air_credit.as_ref(), &self.runtime)?)
+                } else { None };
                 view.refresh_camera(owner.assets(),&mut gpu.renderer,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,&mvp.avatar,&mvp.world.index,self.scene_epoch)?;
             }
             return Ok(());
@@ -645,6 +650,10 @@ impl App {
         }
         let world = GroundView::new(&mvp.world, Some(stream));
         let night = self.progress.clock.night();
+        let _packet = if owner.full_source() {
+            let credit = gpu.police_credit.as_ref().context("missing full Police queue credit")?;
+            Some(credit.begin_packet(&gpu.renderer, &stream.cache, gpu.police_air_credit.as_ref(), &self.runtime)?)
+        } else { None };
         let door_dt = if self.game.paused { 0. } else { dt };
         for c in owner.cars_mut() {
             let n = c.vehicle.car.swing_doors_with_crew(door_dt, c.crew);
@@ -686,7 +695,6 @@ impl App {
         }
         if gpu.renderer.police_air_ready(&owner.assets().air,1){gpu.renderer.update_police_effects(&owner.assets().air,&owner.tracers,spot)?;}
         self.police.air_spot=spot;
-        if owner.full_source(){self.runtime.block_on(gpu.renderer.wait_source_preparation())?;}
         Ok(())
     }
     pub(super) fn prepare_police_air(&mut self){

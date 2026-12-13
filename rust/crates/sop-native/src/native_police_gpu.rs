@@ -2,10 +2,12 @@
 //! Gpu declares these loans after Renderer: dead resources retire first.
 use anyhow::{Context,Result,ensure};
 use sop_render::Renderer;
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
 use sop_world::streaming::{Cache,TemporaryCpu,TemporaryGpu};
 use crate::native_police_assets::Assets;
 const PRIMARY:usize=sop_render::police_cars::MAX_INSTANCES;
 pub struct Credit{
+    pending:Arc<AtomicUsize>,
     cpu:TemporaryCpu,
     resident:TemporaryGpu,
     recurring:TemporaryGpu,
@@ -14,7 +16,7 @@ pub struct Credit{
 impl Credit{
  pub fn reserve(funding:&mut crate::streaming::ActorFunding<'_>,r:&Renderer,assets:&Assets)->Result<Option<Self>>{
     let cache=funding.cache;
-    let mut cpu=sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)+std::mem::size_of::<Self>();
+    let mut cpu=sop_render::police_cars::cpu_preparation_bytes(&assets.bodies)+std::mem::size_of::<Self>()+std::mem::size_of::<AtomicUsize>()+2*std::mem::size_of::<usize>();
     let mut roles=0u64;
     for role in assets.roles(){cpu=cpu.checked_add(sop_render::city_avatars::source_police_people_cpu_capacity_bytes(role,PRIMARY)?).context("Native Police coordinator CPU")?;roles=roles.checked_add(r.source_police_people_gpu_bytes(role,PRIMARY)?.total()).context("Native Police roles GPU")?;}
     let poses=(2*PRIMARY*sop_render::city_avatars::PACKED_POSE_BYTES)as u64;
@@ -26,7 +28,7 @@ impl Credit{
     let total=usize::try_from(resident)?.checked_add(recurring_bytes).context("Native full Police actual total GPU")?;
     let Some(mut resident)=funding.reserve(total)else{return Ok(None);};
     let recurring=resident.split_owned(recurring_bytes)?;
-    Ok(Some(Self{cpu,resident,recurring,failed_upload:None}))
+    Ok(Some(Self{cpu,resident,recurring,pending:Arc::default(),failed_upload:None}))
  }
  pub async fn prepare(&mut self,funding:&mut crate::streaming::ActorFunding<'_>,r:&mut Renderer,assets:&Assets)->Result<bool>{
     ensure!(self.failed_upload.is_none(),"failed Police upload remains owned until device retirement");
@@ -49,6 +51,60 @@ impl Credit{
  }
  pub fn bytes(&self)->(usize,usize,usize,usize){(self.cpu.bytes(),self.resident.bytes(),self.recurring.bytes(),self.failed_upload.as_ref().map_or(0,TemporaryGpu::bytes))}
 }
+
+// The regular packet is prepaid for the lifetime of this renderer. A later
+// picture can overlap it only while holding its own full Cache loan. Flush
+// writes before registering the fence, including errors and held-camera replay.
+pub(super) struct Packet {
+    queue: wgpu::Queue,
+    pending: Arc<AtomicUsize>,
+    extra: Option<TemporaryGpu>,
+}
+
+impl Credit {
+    pub(super) fn begin_packet<T>(
+        &self,
+        renderer: &Renderer,
+        cache: &Cache<T>,
+        air: Option<&AirCredit>,
+        runtime: &tokio::runtime::Runtime,
+    ) -> Result<Packet> {
+        let bytes = self.recurring.bytes()
+            .checked_add(air.map_or(0, |a| a.recurring.bytes()))
+            .context("police packet size")?;
+        let count = self.pending.load(Ordering::Acquire);
+        let mut extra = None;
+        if count != 0 {
+            if count < 3 {
+                extra = cache.reserve_temporary_gpu(bytes);
+            }
+            if extra.is_none() {
+                let _wait = crate::native_cpu_phase("police_packet_wait");
+                runtime.block_on(renderer.wait_source_preparation())?;
+                ensure!(self.pending.load(Ordering::Acquire) == 0, "police writes still pending");
+            }
+        }
+        self.pending.fetch_add(1, Ordering::AcqRel);
+        Ok(Packet {
+            queue: renderer.queue.clone(),
+            pending: self.pending.clone(),
+            extra,
+        })
+    }
+}
+
+impl Drop for Packet {
+    fn drop(&mut self) {
+        let pending = self.pending.clone();
+        let extra = self.extra.take();
+        self.queue.submit([]);
+        self.queue.on_submitted_work_done(move || {
+            drop(extra);
+            pending.fetch_sub(1, Ordering::AcqRel);
+        });
+    }
+}
+
 /// A replacement Air bank retains old+candidate residents and both real packet
 /// envelopes until publication/ACK. The caller's existing CPU loan stays live.
 pub struct AirCredit{resident:TemporaryGpu,recurring:TemporaryGpu,pub failed_upload:Option<TemporaryGpu>}

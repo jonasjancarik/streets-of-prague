@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R455 · 13 December 2026 · Taxi pointer and repeatable road contact
+
+The live HUD now routes firm and destination clicks through the same commands as keys. The nighttime menu was readable overhead and at eye height. A Zipp click dispatched a physical cab (1797190170882-9512). It struck the same Hořejší nábřeží road edge as R454 within centimetres at 17.25 m/s. Pickup, destination click and arrival remain open.
+
+A busy worker can retain charged partial GPU pages. The Immediate observer stopped at its 96 MiB CPU trace limit. No performance or retention claim. R454 stays delivered. No cards closed.
+
 ## R454 · 13 December 2026 · Delivered native preview
 
 Promoted opt3 `137bc647` from `5043ca4ea` after wet Prague walking, driving, GPU recovery, reload and fresh-process restore (1797189535022-21140). Ordinary FIFO showed the taxi menu and saved notice. Both private saves validated and exit returned zero. R452 remains archived. All 18 content families and eight banks retained.

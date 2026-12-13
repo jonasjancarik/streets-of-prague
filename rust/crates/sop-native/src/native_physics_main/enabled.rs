@@ -37,7 +37,7 @@ fn cook_worker_bytes(
     let bytes = tile
         .cpu_budget_bytes
         .checked_add(conversion)
-        .and_then(|n| n.checked_add(CookLimits::default().reservation_bytes))
+        .and_then(|n| n.checked_add(CookLimits::for_source(source).reservation_bytes))
         .context("R1 source/conversion/construction pin overflow")?;
     ensure!(
         bytes <= sop_world::tile_job::physics_budget::WORKER_BYTES,

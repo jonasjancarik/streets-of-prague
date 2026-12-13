@@ -97,7 +97,7 @@ pub(super) fn staging_spare(cooked:Option<&Cooked>,backing:&sop_world::streaming
         // Same complete converted-input + cold construction floor checked by
         // Scene installation. Candidate and OLD retained pages are already
         // excluded by this authentic backing, before any private transfer.
-        let floor=cooked.stats().converted_input_bytes.checked_add(crate::native_physics::CookLimits::default().reservation_bytes).context("R1 staged construction invoice overflow")?;
+        let floor=cooked.staging_floor().context("R1 staged construction invoice overflow")?;
         return backing.remaining_bytes().checked_sub(floor).context("R1 staged construction invoice exceeds backing");
     }
     let _=(cooked,backing);Ok(0)

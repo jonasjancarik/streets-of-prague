@@ -9095,7 +9095,11 @@ impl App {
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
         }
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_police");
         if let Err(error)=self.refresh_police_view(camera_dt){self.police.gpu_error=Some(format!("{error:#}"));}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_vehicles");
         if let Err(error)=self.refresh_aircraft_view(){self.police.gpu_error=Some(format!("{error:#}"));}
         if let Err(error)=self.refresh_heavy_road_view(){self.heavy_roads.gpu_error=Some(format!("{error:#}"));return;}
         if let Err(error)=self.refresh_medical_view(){self.medical.gpu_error=Some(format!("{error:#}"));}

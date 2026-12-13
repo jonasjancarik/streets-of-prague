@@ -46,13 +46,19 @@ pub(super) fn layer_construction_bytes(vertices: usize, triangles: usize) -> Res
         .checked_add(STATIC_LAYER_OVERHEAD)
         .ok_or(CookError::Limit)
 }
-// Kerbs are isolated so Parry cannot weld vertices across Source layers.
+// A draped road and a kerb can both put the chassis across a shared
+// triangle edge. Keep these layers isolated and use the mesh surface
+// normal at that edge, never a spurious face opposing forward motion.
+fn surface_normals(kind: Kind) -> bool {
+    matches!(kind, Kind::Kerb | Kind::Road)
+}
+// Road and kerb meshes are isolated so Parry cannot weld vertices across Source layers.
 // During construction the two-sided normal builder may hold a vertex remap,
 // two edge tables (at most three keys per face, including bucket slack and
 // growth), and the dense pseudo-normal arrays. The BVH is built afterwards.
 // Keep scratch inside the existing sequential cold ceiling, never in the
 // permanent Scene invoice. All arithmetic precedes allocation.
-fn kerb_construction_bytes(vertices: usize, triangles: usize) -> Result<usize, CookError> {
+fn surface_construction_bytes(vertices: usize, triangles: usize) -> Result<usize, CookError> {
     vertices.checked_mul(192)
         .and_then(|v| triangles.checked_mul(896)?.checked_add(v))
         .and_then(|b| b.checked_add(STATIC_LAYER_OVERHEAD + MIN_STATIC_TOPOLOGY))
@@ -87,10 +93,52 @@ impl Default for CookLimits {
         }
     }
 }
+#[derive(Clone,Copy,Default)]
+struct LayerPlan {
+    source: usize,
+    end: usize,
+    ordinal: usize,
+    vertices: usize,
+    triangles: usize,
+    construction: usize,
+}
 impl CookLimits {
-    /// The sealed producer carries its authenticated cold policy. No byte,
-    /// construction, layer or vertex allowance changes with this item ceiling.
-    pub fn for_source(source:&Prepared)->Self {
+    pub fn for_source(source: &Prepared) -> Self {
+        let limits = Self::item_limits(source);
+        #[cfg(not(target_arch="wasm32"))]
+        if source.capture_profile() == sop_world::ground_work::Profile::NativeFullCityCache49 {
+            // Largest scratch is built first. Quote only its simultaneous
+            // conversion, shelter and owner headers above the normal target.
+            // Both native workers must secure the full loan before cooking.
+            let quote = || -> Option<usize> {
+                let peak = source.layers().iter()
+                    .filter(|l| l.role() == Role::Solid && surface_normals(l.kind()))
+                    .map(|l| surface_construction_bytes(l.positions().len(), l.triangles().len()))
+                    .try_fold(0usize, |n, b| Some(n.max(b.ok()?)))?;
+                let shelter = super::shelters::invoice(source.world()).ok()?;
+                let header = std::mem::size_of::<Cooked>() + limits.layers *
+                    (std::mem::size_of::<rapier3d_f64::prelude::Collider>() +
+                     std::mem::size_of::<LayerPlan>() + std::mem::size_of::<usize>());
+                let first = peak.checked_add(header)?.checked_add(shelter.metadata)?
+                    .checked_add(shelter.construction)?.checked_add(Cooked::conversion_bytes(source).ok()?)?;
+                // Later groups coexist with retained road normals. Pay for
+                // one vector per vertex and three vectors per triangle in
+                // addition to the prior construction allowance. Never reuse
+                // scratch as permanent Scene capacity.
+                let later = source.layers().iter()
+                    .filter(|l| l.role() == Role::Solid && l.kind() == Kind::Road)
+                    .try_fold(limits.reservation_bytes, |total, l| {
+                        let count = l.triangles().len().checked_mul(3)?.checked_add(l.positions().len())?;
+                        total.checked_add(count.checked_mul(std::mem::size_of::<Vector>())?)
+                    })?;
+                Some(first.max(later))
+            };
+            let max = sop_world::tile_job::physics_budget::WORKER_BYTES;
+            return Self { reservation_bytes: quote().unwrap_or(max).clamp(limits.reservation_bytes, max), ..limits };
+        }
+        limits
+    }
+    fn item_limits(source:&Prepared)->Self {
         Self {triangles:sop_world::physics_source::Limits::tile_capture(source.capture_profile()).triangles,..Self::default()}
     }
 }
@@ -121,7 +169,7 @@ impl Cooked {
     /// Actual converted arrays, before their ownership is consumed by Parry.
     /// Sealed-source workers reserve this overlap beside the escaping tile pin.
     pub fn conversion_bytes(source: &Prepared) -> Result<usize, CookError> {
-        let hard = CookLimits::for_source(source);
+        let hard = CookLimits::item_limits(source);
         let (mut vertices, mut triangles) = (0usize, 0usize);
         for l in source.layers().iter().filter(|l| l.role() == Role::Solid) {
             vertices = vertices
@@ -264,21 +312,12 @@ impl Cooked {
         }else{stats.converted_input_bytes};
         // Native cold construction is private. Build largest scratch first,
         // then restore the exact original Source order before any publication.
-        #[derive(Clone,Copy,Default)]
-        struct LayerPlan {
-            source: usize,
-            end: usize,
-            ordinal: usize,
-            vertices: usize,
-            triangles: usize,
-            construction: usize,
-        }
         let mut plans=[LayerPlan::default();64];let mut planned=0usize;
         for (i,layer) in source.layers().iter().enumerate().filter(|(_,l)|l.role()==Role::Solid){
             // Source provenance layers need not be distinct rigid owners.
             // Native small groups retain every original vertex/index in order
             // at their identical exact origin: no welding or coordinate change.
-            // The original 64MiB cold envelope still decides admission.
+            // The prepaid per-source cold envelope decides admission.
             // Parapet hooks and later mutable shelter glass remain separate.
             let previous = planned.checked_sub(1).map(|p| plans[p]);
             if sequential && let Some(previous) = previous {
@@ -286,7 +325,7 @@ impl Cooked {
                 let vertices = previous.vertices.checked_add(layer.positions().len()).ok_or(CookError::Limit)?;
                 let triangles = previous.triangles.checked_add(layer.triangles().len()).ok_or(CookError::Limit)?;
                 let construction = layer_construction_bytes(vertices, triangles)?;
-                if first.kind() != Kind::Kerb && layer.kind() != Kind::Kerb
+                if !surface_normals(first.kind()) && !surface_normals(layer.kind())
                     && first.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
                     && layer.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
                     && first.origin().map(f64::to_bits) == layer.origin().map(f64::to_bits)
@@ -304,8 +343,8 @@ impl Cooked {
         }
         if sequential {
             for plan in &mut plans[..planned] {
-                if source.layers()[plan.source].kind() == Kind::Kerb {
-                    plan.construction = kerb_construction_bytes(plan.vertices, plan.triangles)?;
+                if surface_normals(source.layers()[plan.source].kind()) {
+                    plan.construction = surface_construction_bytes(plan.vertices, plan.triangles)?;
                 }
             }
         }
@@ -367,8 +406,8 @@ impl Cooked {
             // Preserve degenerates for the actual shape builder; errors refuse
             // the candidate instead of silently rewriting source geometry.
             let [e, n, h] = layer.origin();
-            let kerb = sequential && layer.kind() == Kind::Kerb;
-            let flags = if kerb { TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED } else { TriMeshFlags::empty() };
+            let smooth = sequential && surface_normals(layer.kind());
+            let flags = if smooth { TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED } else { TriMeshFlags::empty() };
             let mut collider = ColliderBuilder::trimesh_with_flags(vertices, triangles, flags)
                 .map_err(|_| CookError::Shape)?
                 .translation(Vector::new(e, h, -n))
@@ -382,7 +421,7 @@ impl Cooked {
             // Static Source shapes are immutable after construction. Pinned
             // Parry reports every owned Vec capacity (including its BVH), not
             // allocator/RSS usage. The old48V+256T invoice remains the cold
-            // quote covers ordinary groups. Native kerbs use the separate
+            // quote covers ordinary groups. Roads and kerbs use the separate
             // scratch quote above. Only retained capacities survive publication.
             let mesh = collider.shape().as_trimesh().ok_or(CookError::Shape)?;
             if mesh.flags() != flags {
@@ -391,14 +430,14 @@ impl Cooked {
             // FIX_INTERNAL_EDGES implies duplicate merging. The indexed native
             // capture already uses first occurrence order. Never admit a weld,
             // reindexing or lost triangle, even on a malformed candidate.
-            if kerb && (mesh.indices() != layer.triangles()
+            if smooth && (mesh.indices() != layer.triangles()
                 || mesh.vertices().len() != layer.positions().len()
                 || mesh.vertices().iter().zip(layer.positions()).any(|(actual, &[e,n,h])|
                     actual.to_array().map(f64::to_bits) != [e,h,-n].map(f64::to_bits))) {
                 return Err(CookError::Shape);
             }
             let retained = retained_mesh_bytes(mesh)?;
-            if kerb && retained > plan.construction { return Err(CookError::Limit); }
+            if smooth && retained > plan.construction { return Err(CookError::Limit); }
             stats.shape_reservation_bytes = stats
                 .shape_reservation_bytes
                 .checked_add(retained)
@@ -432,6 +471,14 @@ impl Cooked {
             shape_bytes: stats.shape_reservation_bytes,
             stats,
         })
+    }
+    /// Keep the nominal staging floor and cover any larger, authenticated
+    /// simultaneous peak until the Scene accepts the replacement.
+    pub fn staging_floor(&self) -> Option<usize> {
+        let bytes = self.stats.construction_live_peak_bytes
+            .max(self.stats.shape_reservation_bytes)
+            .max(CookLimits::default().reservation_bytes);
+        self.stats.converted_input_bytes.checked_add(bytes)
     }
     pub fn stats(&self) -> CookStats {
         self.stats

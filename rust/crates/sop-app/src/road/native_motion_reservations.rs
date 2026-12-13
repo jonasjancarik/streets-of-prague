@@ -3,6 +3,53 @@
 //! envelope; dropping this private slot permit only cancels reserved capacity.
 use super::*;
 
+// After a full miss the immutable roster has passed every owner, epoch
+// and floor check. Index by X for this pass only. Walking set bits from
+// low to high preserves the original first hit and first error even when
+// the sorted X order differs. Larger or invalid rosters use the full scan.
+const PARKED_WORDS: usize = 8;
+struct ParkedWindow {
+    by_x: [u16; PARKED_WORDS * 64],
+    len: usize,
+}
+
+impl ParkedWindow {
+    fn build(loose: &[LooseVehicle]) -> Option<Self> {
+        if loose.len() > PARKED_WORDS * 64 { return None; }
+        let mut window = Self { by_x: [0; PARKED_WORDS * 64], len: 0 };
+        for (i, v) in loose.iter().enumerate() {
+            let car = &v.vehicle.car;
+            if !v.vehicle.source_parked_origin() || car.requires_external_import() {
+                continue;
+            }
+            if car.external_motion.is_some_and(|m| {
+                m.sleeping && m.linear_velocity == [0.; 3] && m.angular_velocity == [0.; 3]
+            }) {
+                if !car.x.is_finite() {
+                    return None;
+                }
+                window.by_x[window.len] = i as u16;
+                window.len += 1;
+            }
+        }
+        let x = |&i: &u16| loose[usize::from(i)].vehicle.car.x;
+        window.by_x[..window.len].sort_unstable_by(|a, b| x(a).total_cmp(&x(b)));
+        Some(window)
+    }
+
+    fn candidates(&self, loose: &[LooseVehicle], x: f64) -> [u64; PARKED_WORDS] {
+        let mut words = [0; PARKED_WORDS];
+        let rows = &self.by_x[..self.len];
+        let dx = |&i: &u16| loose[usize::from(i)].vehicle.car.x - x;
+        let start = rows.partition_point(|i| dx(i) <= -7.);
+        for &i in rows[start..].iter().take_while(|i| dx(i) < 7.) {
+            let i = usize::from(i);
+            words[i / 64] |= 1 << (i % 64);
+        }
+        words
+    }
+}
+
 #[derive(Debug)]
 pub struct ReturnReservation {
     pub(super) owner: Arc<AtomicU64>,
@@ -166,19 +213,38 @@ impl NativeMotion {
         ids: &'a sop_core::city_identity::CityIds,
     ) -> impl FnMut(&sop_core::traffic::ParkedCar) -> Result<bool, Error> + 'a {
         let mut checked = false;
+        let mut window = None;
         move |parked| {
-            let hit = self.sleeping_parked_scan(epoch, parked, ids, checked)?;
-            checked |= !hit;
+            let hit = self.sleeping_parked_scan(epoch, parked, ids, checked, window.as_ref())?;
+            if !hit && !checked {
+                checked = true;
+                window = ParkedWindow::build(&self.loose);
+            }
             Ok(hit)
         }
     }
 
-    fn sleeping_parked_scan(&self,epoch:u32,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,checked:bool)->Result<bool,Error>{
+    fn sleeping_parked_scan(&self,epoch:u32,parked:&sop_core::traffic::ParkedCar,ids:&sop_core::city_identity::CityIds,checked:bool,window:Option<&ParkedWindow>)->Result<bool,Error>{
         if let Some(error)=self.fatal{return Err(error);}
         if epoch==0||!ids.is_parked_pool()||!parked.has_city_owner(ids)||self.indices.contains_key(&parked.id()){return Err(Error::Provider);}
         let target=parked.car();let height=parked.support().height.filter(|h|h.is_finite()).ok_or(Error::MissingBody)?;
         body_contact::validate(target).map_err(Error::Contact)?;
-        for v in &self.loose{
+        let mut bits = window.map(|w| w.candidates(&self.loose, target.x));
+        let mut all = self.loose.iter();
+        let mut word = 0;
+        let rows = std::iter::from_fn(|| {
+            let Some(words) = &mut bits else { return all.next(); };
+            while let Some(mask) = words.get_mut(word) {
+                if *mask != 0 {
+                    let i = word * 64 + mask.trailing_zeros() as usize;
+                    *mask &= *mask - 1;
+                    return Some(&self.loose[i]);
+                }
+                word += 1;
+            }
+            None
+        });
+        for v in rows {
             let source=&v.vehicle;let car=&source.car;
             // Same strict Source footprint as below. Nearby pairs still use
             // the original ordered lease, readback, floor and circle checks.

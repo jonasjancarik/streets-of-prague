@@ -734,18 +734,29 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
 
 #[cfg(not(target_arch="wasm32"))]
 #[test]
-fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
+fn actual_praha_47_60_native_capture_cooks_inside_charged_worker() {
     check_native_dense_tile(TileId(47,60));
 }
 
 #[cfg(not(target_arch="wasm32"))]
 #[test]
-fn actual_praha_49_58_native_capture_cooks_inside_unchanged_byte_budgets() {
+fn actual_praha_49_58_native_capture_cooks_inside_charged_worker() {
     check_native_dense_tile(TileId(49,58));
 }
 
 #[cfg(not(target_arch="wasm32"))]
+#[test]
+fn actual_praha_horejsi_road_contact() {
+    check_native_tile(TileId(53,58), false);
+}
+
+#[cfg(not(target_arch="wasm32"))]
 fn check_native_dense_tile(tile_id: TileId) {
+    check_native_tile(tile_id, true);
+}
+
+#[cfg(not(target_arch="wasm32"))]
+fn check_native_tile(tile_id: TileId, dense: bool) {
     use sop_world::{AssetSource,tile_job::TileBytes,ground_work::Profile,streaming::{Budget,Cache}};
     use std::{future::Future,path::PathBuf,task::{Context,Poll,Waker}};
     struct Files(PathBuf);
@@ -770,11 +781,17 @@ fn check_native_dense_tile(tile_id: TileId) {
     let source=Arc::clone(tile.physics.as_ref().unwrap().as_ref().unwrap());
     let stats=source.stats();eprintln!("{tile_id:?} capture {stats:?}; tile_cpu={}",tile.cpu_budget_bytes);
     assert_eq!(source.capture_profile(),Profile::NativeFullCityCache49);
-    assert!(stats.triangles>262_144 && stats.triangles<=1_000_000);
+    if dense { assert!(stats.triangles>262_144); }
+    assert!(stats.triangles<=1_000_000);
     assert!(stats.vertices<=262_144 && stats.peak_bytes<=32*1024*1024 && stats.work<=32_000_000);
     for layer in source.layers(){eprintln!("{tile_id:?} layer {:?}/{:?} {:?}: vertices={} triangles={} construction={}",layer.kind(),layer.provenance(),layer.role(),layer.positions().len(),layer.triangles().len(),cook::layer_construction_bytes(layer.positions().len(),layer.triangles().len()).unwrap());}
     let limits=CookLimits::for_source(&source);
-    assert_eq!((limits.vertices,limits.layers,limits.source_bytes,limits.reservation_bytes),(262_144,64,32*1024*1024,64*1024*1024));
+    let road_bytes:usize=source.layers().iter()
+        .filter(|l| l.kind()==sop_world::physics_source::Kind::Road && l.role()==sop_world::physics_source::Role::Solid)
+        .map(|l| 24*l.positions().len()+72*l.triangles().len()).sum();
+    let ordinary=CookLimits::default().reservation_bytes;
+    assert_eq!((limits.vertices,limits.layers,limits.source_bytes,ordinary),(262_144,64,32*1024*1024,64*1024*1024));
+    assert_eq!(limits.reservation_bytes,ordinary+road_bytes);
     let conversion=Cooked::conversion_bytes(&source).unwrap();
     assert!(tile.cpu_budget_bytes+conversion+limits.reservation_bytes<=worker.bytes());
     assert!(matches!(Cooked::prepare_with_conversion(&source,limits,conversion,||true),Err(CookError::Cancelled)));
@@ -783,7 +800,13 @@ fn check_native_dense_tile(tile_id: TileId) {
     let cooked=Cooked::prepare_with_conversion(&source,limits,conversion,||false).unwrap();
     eprintln!("{tile_id:?} cooked {:?}; conversion={conversion}",cooked.stats());
     assert_exact_source_groups(&source,&cooked);
-    assert!(cooked.stats().construction_live_peak_bytes<=64*1024*1024);
+    let peak = cooked.stats().construction_live_peak_bytes;
+    assert!(peak.saturating_sub(road_bytes) <= ordinary);
+    assert!(cooked.staging_floor().unwrap() >= peak + conversion);
+    if dense {
+        assert!(matches!(Cooked::prepare_with_conversion(&source,
+            CookLimits {reservation_bytes:peak-1,..limits},conversion,||false),Err(CookError::Limit)));
+    }
     assert!(Arc::ptr_eq(&cooked.world,&tile.world));
     let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
     let mut scene=Scene::new_with_memory_profile(1,index,assets,Limits{chunks:49,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();
@@ -800,6 +823,31 @@ fn check_native_dense_tile(tile_id: TileId) {
     drop(worker);drop(scene_credit);assert_eq!(cache.cpu_headroom(),baseline);
 }
 
+
+#[cfg(not(target_arch="wasm32"))]
+fn assert_horejsi_road(mesh: &rapier3d_f64::parry::shape::TriMesh, origin: [f64; 3]) {
+    use rapier3d_f64::{math::{Pose, Rotation, Vector}, parry::{
+        query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher},
+        shape::{Cuboid, TriMesh},
+    }};
+    // Narrow contact query across the surveyed dip on the Zipp approach.
+    // These are chassis extents and a test volume, never a Scene transform.
+    let yaw = Rotation::from_rotation_y(1.885189857422555);
+    let forward = yaw * Vector::X;
+    let rot = yaw * Rotation::from_rotation_x(-0.16);
+    let point = Vector::new(-3997.88, 12.29, -1581.) - forward * 0.3;
+    let pose = Pose::from_parts(point - Vector::from_array(origin) + rot * Vector::Y * 0.84, rot);
+    let body = Cuboid::new(Vector::new(2.32, 0.66, 0.91));
+    let opposing = |surface: &TriMesh| {
+        let mut contacts: Vec<ContactManifold<(), ()>> = Vec::new();
+        DefaultQueryDispatcher.contact_manifolds(&pose, surface, &body, 0.046, &mut contacts, &mut None).unwrap();
+        contacts.iter().filter(|c| !c.points.is_empty())
+            .map(|c| -forward.dot(c.local_n1)).reduce(f64::max).expect("road support retained")
+    };
+    let raw = TriMesh::new(mesh.vertices().to_vec(), mesh.indices().to_vec()).unwrap();
+    assert!(opposing(&raw) > 0.99999);
+    assert!(opposing(mesh) < 0.5);
+}
 
 #[cfg(not(target_arch="wasm32"))]
 fn assert_lidicka_kerb(mesh: &rapier3d_f64::parry::shape::TriMesh, origin: [f64; 3]) {
@@ -844,9 +892,10 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
     for collider in &cooked.colliders {
         if layers.peek().is_none(){break;}
         let mesh=collider.shape().as_trimesh().unwrap();
-        let kerb=layers.peek().unwrap().kind()==sop_world::physics_source::Kind::Kerb;
+        let kind=layers.peek().unwrap().kind();
+        let smooth=matches!(kind,sop_world::physics_source::Kind::Kerb|sop_world::physics_source::Kind::Road);
         use rapier3d_f64::parry::shape::TriMeshFlags;
-        assert_eq!(mesh.flags(),if kerb{TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED}else{TriMeshFlags::empty()});
+        assert_eq!(mesh.flags(),if smooth{TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED}else{TriMeshFlags::empty()});
         let mut v=0;let mut t=0;let mut count=0;let mut parapet=false;
         while v<mesh.vertices().len(){
             let layer=layers.next().expect("group must not add geometry");count+=1;
@@ -860,9 +909,12 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
             parapet|=layer.provenance()==Provenance::BridgeGroundParapet;
             v+=layer.positions().len();t+=layer.triangles().len();
         }
-        assert_eq!(v,mesh.vertices().len());assert_eq!(t,mesh.indices().len());if kerb{
+        assert_eq!(v,mesh.vertices().len());assert_eq!(t,mesh.indices().len());if smooth{
             assert_eq!(count,1);
-            if source.tile()==TileId(52,58){assert_lidicka_kerb(mesh,collider.translation().to_array());}
+            if kind==sop_world::physics_source::Kind::Road && source.tile()==TileId(53,58){
+                assert_horejsi_road(mesh,collider.translation().to_array());
+            }
+            if kind==sop_world::physics_source::Kind::Kerb && source.tile()==TileId(52,58){assert_lidicka_kerb(mesh,collider.translation().to_array());}
         }
         if parapet{assert_eq!(count,1);assert_eq!(collider.user_data,super::bridge_opening::parapet_tag(source.tile()));assert_eq!(collider.active_hooks(),rapier3d_f64::prelude::ActiveHooks::MODIFY_SOLVER_CONTACTS);}
         else{assert_eq!(collider.user_data,0);assert!(collider.active_hooks().is_empty());}

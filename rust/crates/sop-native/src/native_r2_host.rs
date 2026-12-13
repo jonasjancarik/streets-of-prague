@@ -917,6 +917,11 @@ impl App {
         for row in 0..registry.home_count(home){
             let Some(id)=registry.home_active_at(home,row)else{continue;};
             let Some(v)=motion.vehicle(id)else{continue;};
+            // Handback requires an acknowledged sleeping body at exact rest.
+            // A moving car remains active regardless of any nearby query.
+            if !v.car.external_motion.is_some_and(|m|
+                m.sleeping && m.linear_velocity == [0.;3] && m.angular_velocity == [0.;3]
+            ){continue;}
             let key=sop_core::fire::Key::City(id);
             if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?||relevant(id,&v.car,&v.support,motion,traffic,&|c,h|self.physics.r2_parked_prop_relevant(u64::from(self.scene_epoch),c,h),None)?{continue;}
             match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
