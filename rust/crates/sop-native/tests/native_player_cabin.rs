@@ -804,3 +804,43 @@ fn external_cabin_return(class:FourWheelClass){
     assert!(game.driving);assert_eq!(player.city_id(),Some(id));assert_eq!(game.car.external_motion,Some(readback));
     assert!(game.car.physical.is_none()&&motion.loose().is_empty()&&ids.is_live(id));assert_eq!(motion.reserved_returns(),1);
 }
+
+#[test]
+fn one_e_choice_keeps_source_service_order_bag_priority_and_live_ids() {
+    use native_player_vehicle::{BagAction, InteractionChoice};
+    use sop_core::driving::{CourierColour,cycle::bags::Bag};
+    let budget = GraphBudget::new(GraphLimits::default());
+    let ids = CityIds::new(&budget, 4).unwrap();
+    let service = |class| {
+        let profile = vehicle::profile(class,None).unwrap();
+        let car = Car::from_profile(profile,0.,0.,0.).unwrap();
+        let paint=if class==FourWheelClass::Fire{CityVehicle::SOURCE_FIRE_PAINT}else{CityVehicle::SOURCE_AMBULANCE_PAINT};
+        CityVehicle::from_restored_four_wheel(&budget,&ids,car,Support::default(),paint).unwrap()
+    };
+    let mut engine = service(FourWheelClass::Fire);
+    let ambulance = service(FourWheelClass::Ambulance);
+    let mut game = Game::default();
+    game.car.x = 100.;
+    game.walker.x = 0.;
+    game.walker.y = 3.;
+    game.walker_support.track(&Flat,0.,3.);
+    let mut player = NativePlayerVehicle::default();
+    player.prepare_original(&mut game,&Flat).unwrap();
+    let motion = NativeMotion::with_graph(Default::default(),&budget).unwrap();
+    let agents:&[sop_core::traffic::Agent]=&[];
+    let bag=Bag { id:71, x:0., y:3., heading:0.,height:2.,colour:CourierColour::Green.into(), age:0. };
+    let before=serde_json::to_value(&game).unwrap();
+    let choose = |a:&CityVehicle,b:&CityVehicle,bags:&[Bag]| {
+        player.interaction_choice_with_external(&game,&motion,agents,&Flat,bags,
+            &Default::default(),[a,b].into_iter()).unwrap()
+    };
+    let seat=|v:&CityVehicle|InteractionChoice::Vehicle(Some(Key::City(v.id())));
+    assert_eq!(choose(&engine,&ambulance,&[]),seat(&engine));
+    assert_eq!(choose(&ambulance,&engine,&[]),seat(&ambulance));
+    assert_eq!(choose(&engine,&ambulance,&[bag]),InteractionChoice::Bag(BagAction::Take(bag.id)));
+    engine.car.burnt=Some(true);
+    assert_eq!(choose(&engine,&ambulance,&[]),seat(&ambulance));
+    assert_eq!(serde_json::to_value(&game).unwrap(),before);
+    assert!(ids.is_live(engine.id()) && ids.is_live(ambulance.id()));
+    assert_eq!(ids.available(),2);
+}

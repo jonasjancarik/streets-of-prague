@@ -95,19 +95,7 @@ impl Page {
     }
 }
 pub fn shader() -> Result<String> {
-    let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
-    let end = s
-        .find("@vertex fn vs_main")
-        .context("chimney Source prefix")?;
-    ensure!(
-        s.len() + include_str!("chimney_smoke.wgsl").len() < 64 * 1024,
-        "chimney shader assembly guard"
-    );
-    Ok(format!(
-        "{}\n{}",
-        &s[..end],
-        include_str!("chimney_smoke.wgsl")
-    ))
+    crate::source_shaders::weather_billboard(include_str!("chimney_smoke.wgsl"))
 }
 impl Renderer {
     pub async fn prepare_chimney_smoke(&mut self, samples: u32) -> Result<()> {

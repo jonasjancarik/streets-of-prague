@@ -136,6 +136,37 @@ pub struct Rental<'a> {
     pub paid: f64,
     pub parked: bool,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FootPrompt {
+    Car,
+    Cycle,
+    Helicopter,
+    TakeBag,
+    PutBag,
+    Metro(Text<22>),
+}
+
+impl FootPrompt {
+    pub fn metro(station: &str) -> Self {
+        Self::Metro(Text::new(station))
+    }
+
+    fn write(self, row: &mut String, lang: Lang) {
+        let cs = lang == Lang::Cs;
+        let t = |en, cz| if cs { cz } else { en };
+        row.push_str(match self {
+            Self::Car => t("E GET IN", "E NASTOUPIT"),
+            Self::Cycle => t("E GET ON", "E NASEDNOUT"),
+            Self::Helicopter => t("E BOARD HELICOPTER", "E DO VRTULNÍKU"),
+            Self::TakeBag => t("E PICK UP BAG", "E ZVEDNOUT TAŠKU"),
+            Self::PutBag => t("E PUT DOWN BAG", "E POLOŽIT TAŠKU"),
+            Self::Metro(station) => {
+                write!(row,"E METRO {station}").unwrap();
+                return;
+            }
+        });
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub struct Input<'a> {
     pub lang: Lang,
@@ -149,6 +180,7 @@ pub struct Input<'a> {
     pub lane_assist: Option<(f64, i8)>,
     pub beacon:Option<sop_core::driving::Beacon>,
     pub enter_vehicle: bool,
+    pub offer: Option<FootPrompt>,
     /// Actual host readiness for ordinary J jobs. False preserves the base HUD.
     pub jobs_available: bool,
     pub map_available: bool,
@@ -165,8 +197,8 @@ pub struct Input<'a> {
     pub rental: Option<Rental<'a>>,
     pub notice: Option<&'a str>,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Text<const N: usize> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Text<const N: usize> {
     chars: [char; N],
     len: usize,
 }
@@ -240,6 +272,7 @@ struct Key {
     lane_assist: Option<(Number, i8)>,
     beacon:Option<sop_core::driving::Beacon>,
     enter_vehicle: bool,
+    offer: Option<FootPrompt>,
     jobs_available: bool,
     map_available: bool,
     streaming: bool,
@@ -310,6 +343,8 @@ impl State {
         }
         if k.flight.is_some() {
             self.picture[1].push_str(&self.lines[1]);
+        } else if let Some(offer)=k.offer {
+            offer.write(&mut self.picture[1], k.lang);
         } else {
             self.picture[1].push_str(match k.actor {
                 Actor::Foot => t("E INTERACT", "E AKCE"),
@@ -317,7 +352,12 @@ impl State {
                 Actor::Bike | Actor::Moto => t("E DISMOUNT", "E SESEDNOUT"),
             });
         }
-        self.picture[1].push_str(t("   P PAUSE   F1 HELP", "   P PAUZA   F1 NÁPOVĚDA"));
+        self.picture[1].push_str(match (pad,cs) {
+            (false,false)=>"   P PAUSE   F1 HELP",
+            (false,true)=>"   P PAUZA   F1 NÁPOVĚDA",
+            (true,false)=>"   MENU PAUSE   F1 HELP",
+            (true,true)=>"   MENU PAUZA   F1 NÁPOVĚDA",
+        });
         if let Some(beacon)=k.beacon {
             self.picture[1].clear();
             self.picture[1].push_str(t("E EXIT  X BLUE LIGHTS: ","E VYSTOUPIT  X MAJÁKY: "));
@@ -339,7 +379,6 @@ impl State {
                     replace_hint(action, "A/D ", "LS ");
                     replace_hint(action, " SPACE ", " A ");
                 }
-                replace_hint(action, "   P ", "   MENU ");
             }
         }
         self.picture[2].push_str(&self.lines[6]);
@@ -423,6 +462,7 @@ impl State {
                 .map(|(limit, intent)| (Number::new(limit), intent)),
             beacon:input.beacon,
             enter_vehicle: input.enter_vehicle,
+            offer: input.offer.filter(|_| input.actor==Actor::Foot && input.phase==Phase::Active && input.flight.is_none()),
             jobs_available: input.jobs_available,
             map_available: input.map_available,
             streaming: input.streaming,

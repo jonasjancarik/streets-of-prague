@@ -547,6 +547,9 @@ impl Snapshot {
             .sort_unstable_by_key(|c| (c.resting, c.cell, c.order));
     }
     fn visit_combined(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
+        self.visit_indexed(parked,p,radius,&mut |circle,_|visit(circle))
+    }
+    fn query_cells(&self,p:[f64;2],radius:f64)->Result<[[i32;2];2],NetworkError>{
         if !radius.is_finite() || radius < 0. {
             return Err(NetworkError::Invalid("native traffic radius"));
         }
@@ -557,6 +560,11 @@ impl Snapshot {
             .filter(|n| *n >= 0 && *n as u64 <= self.query_cap as u64)
             .ok_or(NetworkError::Limit("native traffic query cells"))?;
         let _ = count;
+        Ok([lo,hi])
+    }
+    fn visit_indexed(&self,parked:&[parked_queries::Frame],p:[f64;2],radius:f64,
+        visit:&mut impl FnMut(&Circle,Option<&sop_core::person_contact::Capsule>)->Result<(),NetworkError>)->Result<(),NetworkError>{
+        let [lo,hi]=self.query_cells(p,radius)?;
         // One mask for this query's 49 immutable homes. It can only omit
         // banks with no circle in the entire cell range. Bits follow the
         // original home order, and larger inputs retain the scalar walk.
@@ -594,7 +602,7 @@ impl Snapshot {
                         if c.resting != resting || c.cell != key {
                             break;
                         }
-                        visit(c)?;
+                        visit(c,None)?;
                         at += 1;
                     }
                 }
@@ -1235,7 +1243,16 @@ impl NativeTraffic {
         radius: f64,
         visit: &mut dyn FnMut(BodyKey, Obstacle) -> Result<(), NetworkError>,
     ) -> Result<(), NetworkError> {
-        self.snapshot.visit_combined(&self.parking_frozen,p, radius, &mut |circle| {
+        self.visit_person_circles(p,radius,&mut |key,obstacle,_|visit(key,obstacle))
+    }
+    // A logical capsule is available at the same authenticated row as
+    // its frozen circles. Active velocities still come from their real
+    // current owners, including promotions since the frozen snapshot.
+    pub(crate) fn visit_person_circles(
+        &self,p:[f64;2],radius:f64,
+        visit:&mut impl FnMut(BodyKey,Obstacle,Option<&sop_core::person_contact::Capsule>)->Result<(),NetworkError>,
+    )->Result<(),NetworkError>{
+        self.snapshot.visit_indexed(&self.parking_frozen,p, radius, &mut |circle, parked| {
             let Some(key) = circle.body else {
                 return Ok(());
             };
@@ -1244,7 +1261,7 @@ impl NativeTraffic {
             {
                 return Ok(());
             }
-            visit(key, circle.value)
+            visit(key, circle.value, parked)
         })
     }
     pub fn fault(&self) -> Option<NetworkError> {

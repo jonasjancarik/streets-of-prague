@@ -1,5 +1,17 @@
 # Rust engine port: remaining-stage ledger
 
+## R462 street interactions, streaming and frame pacing (14 Dec)
+
+Walking prompts and E share the Source target choice across bags, cycles, vehicles and responders. Localized metro hints include the station and roof entry is blocked. DX12 FIFO overlaps one acquisition with the next frame and measures the residual wait. Physical membership is unchanged. Contact queries reuse exact parked capsules and reject disjoint banks. CPU-only passage neighbors can supply World samples without requesting unused images. Spray and chimney smoke use Source fog before color conversion.
+
+Focused HUD, cabin and shader checks passed. Host group 63 passed, one ignored, one failed. Both R461 and R462 bill tile 54_58 at 21,453,210 B against 21,412,026 expected. Running that same assertion last exposed successful zero-headroom shape, queue and cancellation checks with 126,980,577 B staging spare. The exact-byte failure remains open. No tracker closure.
+
+## R461 playable preview promoted (14 Dec)
+
+Opt3 f0ee37a3 from 39dd35a2f passed the 18-family, eight-bank wet estate drive, brake, exit, walking, save, menu and fresh reload (1797203361104-32012). GPU recovery kept 311 spray drops and the same 14 held umbrellas. Third, Eye and overhead held/shadow counts matched at 14, 12 and 0. Hard spray edges remain. The extra daylight guide check timed out at two pending passage openings (1797203522561-11840). Auto attempt 2 timed out on a status command at shutdown despite exit 0. Independent attempt 4 passed ordinary Continue, F5, three taxi choices, close and both Source save validations with less frequent status polling after save. Auto recorded 46.48 ticks/s, 23.53 FPS and 69.70 ms frame p95. Maximum live civilian preparation span was 5.87 ms.
+
+Same fixed High rainy Lidická DX12 FIFO 960×640, 10 s warmup and 30 s sample, R460 → R461. Completed ticks/s 47.12 → 48.23, simulation ms/tick 8.70 → 9.12, comparable CPU work ms/tick 13.04 → 13.13 (15.26 including paint and unpresented work on R461), FPS 24.63 → 23.57, frame p95 ms 62.61 → 63.98. Mean acquire 10.28 ms and GPU encoder 9.00 ms. Four-wheelers 18 → 67 across R461 observations, parking range 9 → 29, 2 changed handles in 655 adjacent shared identities. No Motion or Scene fault. Performance and full qualification remain open.
+
 ## R461 civilian preparation and vehicle controls (14 Dec)
 
 The native host now decodes one fully charged civilian model off the presentation thread. Immutable model uploads retire on actual queue completion, including partial batches. The 13 additional models reuse the current device’s civilian pipelines and pose bank. Recovery still requires the complete accepted roster. Before a playable actor exists, idle cold redraws wait up to 4 ms between polls. The interactive report now includes picture preparation and work on redraws that did not present.

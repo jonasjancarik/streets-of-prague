@@ -578,7 +578,7 @@ impl App {
 impl App {
     /// Ordinary E uses the same Source nearest-body/bag order. No special
     /// responder hotkey, fabricated driver or forced seat is introduced.
-    pub(crate) fn medical_interact(&mut self) -> Result<bool> {
+    pub(crate) fn medical_interact(&mut self,id:sop_core::city_identity::CityActorId) -> Result<bool> {
         if !self.options.ambulances
             || self.game.paused
             || self.game.driving
@@ -618,74 +618,7 @@ impl App {
             return Ok(false);
         };
         let world = GroundView::new(&mvp.world, Some(stream));
-        let foot = &self.game.walker_support;
         let at = [self.game.walker.x, self.game.walker.y];
-        let mut best = f64::INFINITY;
-        let mut selected = None;
-        let mut inspect = |id: Option<sop_core::city_identity::CityActorId>,
-                           car: &sop_core::driving::Car,
-                           support: &sop_core::support::Support,
-                           medical: bool|
-         -> Result<()> {
-            if car.overturned() {
-                return Ok(());
-            }
-            let gap = car.interaction_vehicle().gap(at);
-            if gap > 1.8 || gap >= best {
-                return Ok(());
-            }
-            anyhow::ensure!(
-                world.ready(car.x, car.y),
-                "ordinary ambulance selection support preparing"
-            );
-            if sop_core::driving::body_contact::apart(foot.height, support.height) {
-                return Ok(());
-            }
-            best = gap;
-            selected = if medical { id } else { None };
-            Ok(())
-        };
-        if self.player_vehicle.original_present() {
-            inspect(None, &self.game.car, &self.game.car_support, false)?;
-        }
-        for v in motion.loose() {
-            let v = v.vehicle();
-            inspect(Some(v.id()), &v.car, &v.support, false)?;
-        }
-        for a in traffic.agents() {
-            let v = a.vehicle();
-            inspect(Some(v.id()), &v.car, &v.support, false)?;
-        }
-        for c in police.cars() {
-            inspect(
-                Some(c.vehicle.id()),
-                &c.vehicle.car,
-                &c.vehicle.support,
-                false,
-            )?;
-        }
-        if let Some(other)=&self.fire.owner { for r in other.rigs() { inspect(Some(r.vehicle.id()),&r.vehicle.car,&r.vehicle.support,false)?; } }
-        for r in owner.rigs() {
-            inspect(
-                Some(r.vehicle.id()),
-                &r.vehicle.car,
-                &r.vehicle.support,
-                true,
-            )?;
-        }
-        let Some(id) = selected else {
-            return Ok(false);
-        };
-        if self.carried_bag.carried().is_none()
-            && self.cycle_contacts.as_ref().is_some_and(|c| {
-                c.bags().iter().any(|b| {
-                    (b.x - at[0]).hypot(b.y - at[1]) < 2.
-                        && (b.x - at[0]).hypot(b.y - at[1]) <= best
-                })
-            })
-        {
-            return Ok(false);
-        }
         let rig = owner.vehicle(id).context("actual selected medical rig")?;
         anyhow::ensure!(
             self.game

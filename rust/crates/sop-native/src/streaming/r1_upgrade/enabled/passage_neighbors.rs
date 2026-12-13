@@ -1,17 +1,26 @@
 use super::*;
 use sop_world::streaming::Demand;
 use sop_world::native_wires::Coverage as GroundPin;
+// A CPU-only passage job samples immutable heights. Its donor has
+// already paid for the complete current World, even before a GPU upload.
+// Keep the original Coarse/Fine contract for every render or Scene job.
+fn usable(row: &sop_world::streaming::Resident<PreparedTile>, world_only: bool) -> bool {
+    matches!(row.readiness,Readiness::Coarse|Readiness::Fine)
+        || world_only && row.readiness==Readiness::Collision && row.cpu_required()
+            && !row.gpu_requested() && row.gpu_bytes==0
+}
+
 #[derive(Clone)]
-pub(super) struct GroundNeighbor{ticket:Ticket,digest:[u8;32],world:Weak<World>,index:Weak<MapIndex>}
+pub(super) struct GroundNeighbor{ticket:Ticket,world_only:bool,digest:[u8;32],world:Weak<World>,index:Weak<MapIndex>}
 impl GroundNeighbor{
     pub(super) fn covers(&self,id:TileId)->bool{self.ticket.tile==id}
-    pub(super) fn from_prepared(ticket:Ticket,p:&PreparedTile)->Result<Self>{
+    pub(super) fn from_prepared(ticket:Ticket,p:&PreparedTile,world_only:bool)->Result<Self>{
         ensure!(p.world.source_ground&&p.world.tiles.len()==1&&[p.world.tiles[0].metadata.i,p.world.tiles[0].metadata.j]==[ticket.tile.0,ticket.tile.1],"actual Source ground donor ticket/profile");
-        Ok(Self{ticket,digest:p.source_digest,world:Arc::downgrade(&p.world),index:Arc::downgrade(&p.world.index)})
+        Ok(Self{ticket,world_only,digest:p.source_digest,world:Arc::downgrade(&p.world),index:Arc::downgrade(&p.world.index)})
     }
     pub(super) fn status(&self,cache:&Cache<PreparedTile>)->serde_json::Value{serde_json::json!({"ticket":self.ticket,"source_digest":self.digest,"current_ground_owner":self.current(cache)})}
     pub(super) fn current(&self,cache:&Cache<PreparedTile>)->bool{
-        cache.resident(self.ticket.tile).filter(|r|r.ticket==self.ticket&&matches!(r.readiness,Readiness::Coarse|Readiness::Fine)).and_then(|r|r.payload.as_ref()).is_some_and(|p|
+        cache.resident(self.ticket.tile).filter(|r|r.ticket==self.ticket&&usable(r,self.world_only)).and_then(|r|r.payload.as_ref()).is_some_and(|p|
             p.world.source_ground&&p.source_digest==self.digest&&self.world.as_ptr()==Arc::as_ptr(&p.world)&&self.index.as_ptr()==Arc::as_ptr(&p.world.index))
     }
 }
@@ -27,8 +36,8 @@ pub(super) fn uses_ground_neighbors(home:&PreparedTile,landmarks:bool)->Result<b
     }
     Ok(false)
 }
-pub(super) fn ground_neighbors_ready(cache:&Cache<PreparedTile>,home:&PreparedTile,landmarks:bool)->Result<bool>{
-    let current=|id|cache.resident(id).filter(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine)).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.source_ground&&Arc::ptr_eq(&home.world.index,&p.world.index));
+pub(super) fn ground_neighbors_ready(cache:&Cache<PreparedTile>,home:&PreparedTile,landmarks:bool,world_only:bool)->Result<bool>{
+    let current=|id|cache.resident(id).filter(|r|usable(r,world_only)).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.source_ground&&Arc::ptr_eq(&home.world.index,&p.world.index));
     if !home.world.passages.required_ground_neighbors().iter().copied().all(current){return Ok(false);}
     if landmarks&&let Some(source)=home.source_context.as_ref(){
         let id=TileId(home.world.tiles[0].metadata.i,home.world.tiles[0].metadata.j);
@@ -46,7 +55,7 @@ pub(super) fn ground_neighbors_ready(cache:&Cache<PreparedTile>,home:&PreparedTi
     }
     Ok(true)
 }
-pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,landmarks:bool)->Result<Option<(Vec<GroundPin>,Vec<GroundNeighbor>)>>{
+pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,landmarks:bool,world_only:bool)->Result<Option<(Vec<GroundPin>,Vec<GroundNeighbor>)>>{
     let mut needed=home.world.passages.required_ground_neighbors().to_vec();
     if landmarks && let Some(source)=home.source_context.as_ref(){
         let id=TileId(home.world.tiles[0].metadata.i,home.world.tiles[0].metadata.j);
@@ -68,11 +77,11 @@ pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,lan
     ensure!(needed.len()<=8,"actual Source neighbor bound");
     let mut pins=Vec::new();let mut stamps=Vec::new();pins.try_reserve_exact(needed.len())?;stamps.try_reserve_exact(needed.len())?;
     for id in needed{
-        let Some(row)=cache.resident(id).filter(|r|r.payload.is_some()&&matches!(r.readiness,Readiness::Coarse|Readiness::Fine))else{return Ok(None);};let p=row.payload.as_ref().unwrap();
+        let Some(row)=cache.resident(id).filter(|r|r.payload.is_some()&&usable(r,world_only))else{return Ok(None);};let p=row.payload.as_ref().unwrap();
         if !p.world.source_ground{return Ok(None);}
         ensure!(Arc::ptr_eq(&home.world.index,&p.world.index),"actual passage neighbor map scope changed");
         pins.push(GroundPin::from_prepared_ground(row.ticket,p)?);
-        stamps.push(GroundNeighbor::from_prepared(row.ticket,p)?);
+        stamps.push(GroundNeighbor::from_prepared(row.ticket,p,world_only)?);
     }
     Ok(Some((pins,stamps)))
 }
@@ -80,6 +89,14 @@ pub(super) fn ground_neighbors(cache:&Cache<PreparedTile>,home:&PreparedTile,lan
 mod demand;
 
 impl Streaming {
+    pub(super) fn passage_world_only(&self, id:TileId, physics:Option<&Physics>) -> bool {
+        self.cache.resident(id).is_some_and(|row| row.readiness==Readiness::Collision
+            && row.cpu_required() && !row.gpu_requested() && row.gpu_bytes==0
+            && !self.required_gpu.protected(row.ticket) && !physics.is_some_and(|p|p.capture_required(id))
+            && row.payload.as_ref().is_some_and(|p|p.world.source_ground && !p.world.landmarks.attempted
+                && matches!(p.physics,Ok(None)) && !p.world.passages.required_ground_neighbors().is_empty()))
+    }
+
     pub(crate) fn retain_openings(&self, demand: &mut Vec<Demand>) {
         // Only after the complete real view/support union. These optional
         // CPU tickets cannot start a fetch or displace another page.
@@ -117,7 +134,8 @@ impl Streaming {
             !self.required_gpu.protected(r.ticket)
             && !renderer.source_view_page_drawn(self.upgrades.fallback_ticket(&self.cache,r.ticket).unwrap_or(r.ticket))
             && !physics.is_some_and(|p|p.capture_required(id))
-            && !self.upgrades.pending.as_ref().is_some_and(|job|job.key.replacement.old()==r.ticket)))?;
+            && !self.upgrades.pending.as_ref().is_some_and(|job|job.key.replacement.old()==r.ticket)),
+            |id| self.passage_world_only(id, physics))?;
         if refused {
             self.upgrades.ground_demand_refusals=self.upgrades.ground_demand_refusals.saturating_add(1);
             self.upgrades.wait=Some("actual_passage_neighbor_cache_demand_limit");
@@ -142,15 +160,20 @@ mod tests {
         let mut old=None;
         let mut digest=None;
         for _ in 0..2 {
-            cache.reconcile([Demand{ cpu_required: false, gpu_requested: true,tile:id,priority:0,required:true}]).unwrap();
+            cache.reconcile([Demand{cpu_required:true,gpu_requested:false,tile:id,priority:0,required:false}]).unwrap();
             let ticket=cache.requests()[0];
             let tile=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
                 .build_with_sources(index.clone(),Some(sources.clone())).unwrap();
             assert!(tile.world.source_ground&&matches!(tile.physics,Ok(None)));
-            let stamp=GroundNeighbor::from_prepared(ticket,&tile).unwrap();
+            let stamp=GroundNeighbor::from_prepared(ticket,&tile,false).unwrap();
+            let cpu_stamp=GroundNeighbor::from_prepared(ticket,&tile,true).unwrap();
             if let Some(expected)=digest{assert_eq!(tile.source_digest,expected);}else{digest=Some(tile.source_digest);}
             let bytes=tile.cpu_budget_bytes;
             assert!(cache.finish(ticket,Ok((tile,bytes))));
+            assert!(cpu_stamp.current(&cache));
+            assert!(!stamp.current(&cache));
+            cache.reconcile([Demand{cpu_required:true,gpu_requested:true,tile:id,priority:0,required:true}]).unwrap();
+            assert!(!cpu_stamp.current(&cache));
             // CPU cache-owner fixture only; no GPU or appearance qualification.
             assert!(cache.coarse_ready(ticket,0));
             assert!(stamp.current(&cache));

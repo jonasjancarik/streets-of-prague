@@ -95,15 +95,7 @@ pub struct Status {
     pub vertex_instances: bool,
 }
 pub fn shader() -> Result<String> {
-    let s = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World)?;
-    let end = s
-        .find("@vertex fn vs_main")
-        .context("spray Source prefix")?;
-    ensure!(
-        s.len() + include_str!("spray.wgsl").len() < 64 * 1024,
-        "spray shader assembly guard"
-    );
-    Ok(format!("{}\n{}", &s[..end], include_str!("spray.wgsl")))
+    crate::source_shaders::weather_billboard(include_str!("spray.wgsl"))
 }
 /// Exact Drop bytes through instance attributes on a storage-less adapter.
 /// Storage and vertex variants share every ballistic, pixel and colour expression.

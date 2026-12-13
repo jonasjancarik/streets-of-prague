@@ -8,34 +8,25 @@ impl App {
   if self.city_continuation.is_some()||self.game.paused||self.game.boarding.active(){return true}
   use sop_core::driving::Beacon;self.game.car.beacon=Some(match self.game.car.beacon.unwrap_or(Beacon::Lights){Beacon::Lights=>Beacon::Siren,Beacon::Siren=>Beacon::Off,Beacon::Off=>Beacon::Lights});true
  }
- pub(crate) fn police_interact(&mut self)->Result<bool>{self.police_interact_choice(None)}
  pub(crate) fn prepare_police_take(&mut self)->Result<bool>{
   let Some(pending)=self.police.pending_take.as_ref()else{return Ok(true)};let q=&pending.choice;
   if q.epoch!=u64::from(self.scene_epoch)||q.walker!=[self.game.walker.x,self.game.walker.y,self.game.walker.h]||self.game.driving||self.game.boarding.active(){self.police.cancel_take();return Ok(true);}
   let id=q.id;let car=q.car;
   let actual=self.police.owner.as_ref().and_then(|p|p.vehicle(id)).or_else(||self.city_traffic.as_ref().and_then(|t|t.vehicle(id))).or_else(||self.city_motion.as_ref().and_then(|m|m.0.vehicle(id)));
   if actual.is_none_or(|v|[v.car.x,v.car.y,v.car.h]!=car){self.police.cancel_take();return Ok(true);}
-  self.police_interact_choice(Some(id))?;Ok(self.police.pending_take.is_none())
+  let mvp=self.mvp.as_ref().context("police entry world preparing")?;
+  let world=GroundView::new(&mvp.world,self.streaming.as_ref());
+  if self.street_choice(&world)?!=native_player_vehicle::InteractionChoice::Vehicle(Some(native_motion::Key::City(id))){
+   self.police.cancel_take();return Ok(true)
+  }
+  self.police_interact(id)?;Ok(self.police.pending_take.is_none())
  }
- fn police_interact_choice(&mut self,chosen:Option<sop_core::city_identity::CityActorId>)->Result<bool>{
+ pub(crate) fn police_interact(&mut self,id:sop_core::city_identity::CityActorId)->Result<bool>{
   if !self.options.police||self.game.paused||self.game.driving||self.game.boarding.active()||self.game.walker.flight.is_some()||self.player_vehicle.city_id().is_some(){return Ok(false)}
   let (Some(police),Some(stream),Some(mvp),Some(gpu),Some(traffic),Some((motion,_)),Some(crowd),Some(camera),Some(window))=(&mut self.police.owner,&self.streaming,&self.mvp,&self.gpu,&mut self.city_traffic,&mut self.city_motion,&self.city_crowd,self.camera,&self.window)else{return Ok(false)};
-  let world=GroundView::new(&mvp.world,Some(stream));let at=[self.game.walker.x,self.game.walker.y];let foot=&self.game.walker_support;let mut best=f64::INFINITY;let mut selected=None;
-  let mut inspect=|id:Option<sop_core::city_identity::CityActorId>,car:&sop_core::driving::Car,support:&sop_core::support::Support|->Result<()>{
-   if car.burnt==Some(true)||car.overturned(){return Ok(())}let gap=car.interaction_vehicle().gap(at);if gap>1.8||gap>=best{return Ok(())}
-   anyhow::ensure!(world.ready(car.x,car.y),"ordinary Police selection support preparing");if sop_core::driving::body_contact::apart(foot.height,support.height){return Ok(())}best=gap;selected=id.filter(|_|sop_core::traffic::CityVehicle::supported_police_body(car));Ok(())
-  };
-  if self.player_vehicle.original_present(){inspect(None,&self.game.car,&self.game.car_support)?;}
-  for v in motion.loose(){let v=v.vehicle();inspect(Some(v.id()),&v.car,&v.support)?;}
-  for a in traffic.agents(){let v=a.vehicle();inspect(Some(v.id()),&v.car,&v.support)?;}
-  for c in police.cars(){inspect(Some(c.vehicle.id()),&c.vehicle.car,&c.vehicle.support)?;}
-  if let Some(owner)=&self.medical.owner{for r in owner.rigs(){inspect(Some(r.vehicle.id()),&r.vehicle.car,&r.vehicle.support)?;}}
-  if let Some(owner)=&self.fire.owner{for r in owner.rigs(){inspect(Some(r.vehicle.id()),&r.vehicle.car,&r.vehicle.support)?;}}
-  let Some(id)=selected else{if chosen.is_some(){self.police.cancel_take();}return Ok(false)};
-  if chosen.is_some_and(|p|p!=id){self.police.cancel_take();return Ok(false)}
+  let world=GroundView::new(&mvp.world,Some(stream));
   #[cfg(feature="rapier-physics")]
   if self.r2_prefix.is_some(){return Ok(true)}
-  if self.carried_bag.carried().is_none()&&self.cycle_contacts.as_ref().is_some_and(|c|c.bags().iter().any(|b|(b.x-at[0]).hypot(b.y-at[1])<2.&&(b.x-at[0]).hypot(b.y-at[1])<=best)){return Ok(false)}
   anyhow::ensure!(self.options.rapier_r2&&gpu.renderer.police_cars_ready(&police.assets().bodies),"actual Police finite body/cabin preparing");
   if self.player_vehicle.original_present()&&self.player_vehicle.retained_transform(native_motion::Key::Foreground).is_none(){self.player_vehicle.prepare_original(&mut self.game,&world).map_err(|e|anyhow::anyhow!("Police Original: {e:?}"))?;}
   let vehicle=police.vehicle(id).or_else(||traffic.vehicle(id)).or_else(||motion.vehicle(id)).context("actual selected Police owner")?;

@@ -14,6 +14,7 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     coupled: impl Fn(TileId) -> bool,
     rebuilding: impl Fn(TileId) -> bool,
     defer_unshown: impl Fn(TileId) -> bool,
+    world_only: impl Fn(TileId) -> bool,
 ) -> anyhow::Result<bool> {
     // Freeze original roles before merging any donor. An image requested
     // for a primary opening retains its projection receivers. It cannot
@@ -53,10 +54,11 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
             }
             let priority = demand.iter().find(|d| d.tile == home)
                 .map_or(u64::MAX, |d| d.priority.saturating_add(1));
-            // Opening preparation and replacement validate Coarse/Fine donors.
-            // A completed lining only retains their World. Never clear a
-            // separate view, probe, Scene or second opening's image request.
-            let image = primary_image || pending || rebuilding(home);
+            // An unshown World can verify passage heights against another
+            // paid World. Making it a draw would pull in that tile's rail
+            // receivers and coupled models. Never demote an independent
+            // view, probe, Scene or second opening's image request.
+            let image = primary_image || (!world_only(home) && (pending || rebuilding(home)));
             for &tile in neighbors {
                 if let Some(old) = demand.iter_mut().find(|d| d.tile == tile) {
                     old.required |= image;
@@ -107,7 +109,7 @@ mod tests {
         demand: &mut Vec<Demand>, residents: impl Fn() -> I,
         coupled: impl Fn(TileId) -> bool, rebuilding: impl Fn(TileId) -> bool,
     ) -> anyhow::Result<bool> {
-        super::extend(demand,residents,coupled,rebuilding,|_|false)
+        super::extend(demand,residents,coupled,rebuilding,|_|false,|_|false)
     }
 
     #[test]
@@ -117,12 +119,38 @@ mod tests {
         let mut rows=vec![row(query),Demand{required:true,..row(visible)},row(pinned),row(idle)];
         let requests=[(idle,&[donor][..],true),(visible,&[TileId(54,64)][..],true),
             (pinned,&[TileId(51,64)][..],true)];
-        super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,|id|id!=pinned).unwrap();
+        super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,|id|id!=pinned,|_|false).unwrap();
         assert_eq!(rows.len(),6);
         assert!(rows[0].cpu_required && rows[0].tile==query);
         assert!(rows[4..].iter().all(|d|d.required && d.tile!=donor));
         extend(&mut rows,||requests.into_iter(),|_|false,|_|true).unwrap();
         assert!(rows.iter().any(|d|d.tile==donor && d.required));
+    }
+
+    #[test]
+    fn kampa_cpu_openings_fit_with_the_existing_projected_receiver() {
+        let homes = [TileId(55,63), TileId(55,64)];
+        let donors = [TileId(56,63), TileId(56,64)];
+        let requests = [
+            (homes[0], &donors[..1], true),
+            (homes[1], &donors[1..], true),
+            (donors[1], &[homes[1],donors[0]][..], true),
+        ];
+        let mut rows: Vec<_> = (0..44).map(|i|row(TileId(49+i/8,59+i%8))).collect();
+        rows.extend(homes.map(row));
+        rows.push(row(TileId(55,66)));
+        for _ in 0..2 {
+            assert!(!super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,
+                |_|false,|_|true).unwrap());
+            assert_eq!(rows.len(),49);
+            assert!(rows.iter().all(|d|d.cpu_required && !d.gpu_requested && !d.required));
+        }
+        // A live image must still request the full donor, even though a
+        // different CPU opening is also reading it.
+        rows[45].gpu_requested=true;
+        super::extend(&mut rows,||requests.into_iter(),|_|false,|_|true,|_|false,|_|true).unwrap();
+        assert!(rows.iter().any(|d|d.tile==donors[1] && d.required && d.cpu_required));
+        assert!(rows.iter().any(|d|d.tile==donors[0] && !d.required && d.cpu_required));
     }
 
     fn row(tile: TileId) -> Demand {

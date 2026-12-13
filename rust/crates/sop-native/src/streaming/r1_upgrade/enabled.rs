@@ -29,6 +29,7 @@ struct Key {
     capture:bool,
     scene:bool,
     passage_admitted:bool,
+    world_only:bool,
     neighbors:Vec<GroundNeighbor>,
     epoch: u64,
     replacement: Replacement,
@@ -47,6 +48,10 @@ impl Key {
             && cache.replacement_current(&self.replacement)
             && cache
                 .resident(self.replacement.old().tile)
+                // Never promote an unpublished, ground-only preparation
+                // into a render job when the camera moves during the cook.
+                .filter(|r|!self.world_only || (r.cpu_required() && !r.gpu_requested()
+                    && r.readiness==Readiness::Collision && r.gpu_bytes==0))
                 .and_then(|r| r.payload.as_ref())
                 .is_some_and(|p| {
                     p.source_digest == self.digest
@@ -946,6 +951,7 @@ impl Streaming {
         let source_cpu_priority=scene_cpu||required_coarse||self.actor_gpu_waiting();
         let mut selected = None;
         let mut selected_passage = false;
+        let mut world_only = false;
         let mut cold_landmark = false;
         let mut landmark_only = false;
         let distance=|tile:TileId| {
@@ -987,17 +993,21 @@ impl Streaming {
             if !self.constructor_required && !scene && !r.required() && !quality_needed && !pending{continue;}
             if (scene||quality_needed&&self.required_gpu.protected(r.ticket))!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
-            let landmark_needed=self.needs_landmark_upgrade(renderer, r.ticket.tile, p);
+            let ground_only=self.passage_world_only(r.ticket.tile,Some(physics));
+            // Never install a partial coupled model. For an unshown
+            // ground donor finish its passage now, then admit landmarks
+            // with their complete draw/Scene neighborhood on promotion.
+            let landmark_needed=!ground_only && self.needs_landmark_upgrade(renderer, r.ticket.tile, p);
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
                 ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
             let usable=matches!(r.readiness,Readiness::Coarse|Readiness::Fine)
                 ||r.readiness==Readiness::Collision&&!r.gpu_requested()&&r.gpu_bytes==0;
             if !usable||!(quality_needed||needs_ir||pending||landmark_needed||ground_needed&&!p.world.source_ground)||self.upgrades.failed.contains(&(physics::epoch(physics,self.source_epoch),r.ticket,self.ground_spacing,self.roof_clutter)){continue;}
-            let landmark_coupled=renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
+            let landmark_coupled=!ground_only&&renderer.native_landmarks_ready()&&self.landmark_assets.is_some();
             // Even a single-tile landmark must retain the old page's
             // passage support. A donor-only page can still supply its
             // current ground while its own opening waits for a new demand.
-            if !ground_neighbors_ready(&self.cache, p, landmark_coupled)? {
+            if !ground_neighbors_ready(&self.cache, p, landmark_coupled,ground_only)? {
                 self.upgrades.wait = Some("actual_source_neighbor_ground");
                 continue;
             }
@@ -1010,6 +1020,7 @@ impl Streaming {
                 else { distance(r.ticket.tile) < distance(old.tile) }
             }) {
                 selected_passage = passage;
+                world_only = ground_only;
                 cold_landmark = landmark_needed && !p.world.landmarks.attempted;
                 landmark_only = source_priority::landmark_only(cold_landmark, scene, capture,
                     quality_needed, pending, ground_needed && !p.world.source_ground);
@@ -1029,7 +1040,7 @@ impl Streaming {
         let physical=selected_tile.physics.as_ref().ok().and_then(Option::as_ref).map(Arc::downgrade);
         let Some((pins, neighbors)) = ground_neighbors(
             &self.cache, selected_tile,
-            renderer.native_landmarks_ready() && self.landmark_assets.is_some(),
+            !world_only && renderer.native_landmarks_ready() && self.landmark_assets.is_some(),world_only,
         )? else {
             self.upgrades.wait = Some("actual_source_neighbor_ground");
             return Ok(());
@@ -1166,6 +1177,7 @@ impl Streaming {
             spacing:self.ground_spacing,roof_clutter:self.roof_clutter,
             physical,
             capture,scene,
+            world_only,
             passage_admitted:self.cache.resident(old.tile).and_then(|r|r.payload.as_ref()).is_some_and(|p|p.world.passages.prepared.is_some()||!p.world.passages.required_ground_neighbors().is_empty()),
             neighbors,
             epoch: physics::epoch(physics,self.source_epoch),
@@ -1207,7 +1219,7 @@ impl Streaming {
         let sources = self.sources.clone();
         let catalogue = self.bin_catalogue.clone();
         let facades = self.facades.clone();let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;
-        let landmark_assets=self.landmark_assets.clone().filter(|_|renderer.native_landmarks_ready());
+        let landmark_assets=self.landmark_assets.clone().filter(|_|!world_only&&renderer.native_landmarks_ready());
         let proxy = proxy.clone();
         runtime.spawn(async move {
             let load = async {

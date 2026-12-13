@@ -54,7 +54,7 @@ impl App {
     /// A suspended/retired actual device cannot leave borrowed current images
     /// alive in a worker after their installed ledger receipts are refunded.
     pub(crate) fn cancel_auto_quality_for_exit(&mut self){self.graphics_settings.automatic.cancel();}
-    pub(crate) fn retire_auto_quality_device(&mut self){if self.auto_quality_pending(){self.graphics_settings.automatic.cancel();if let Some(gpu)=&self.gpu{gpu.renderer.device.destroy();}}}
+    pub(crate) fn retire_auto_quality_device(&mut self){if self.auto_quality_pending(){self.graphics_settings.automatic.cancel();if let Some(gpu)=&mut self.gpu{gpu.destroy_device();}}}
     pub(crate) fn hold_auto_cold_recovery(&mut self)->bool{if self.auto_quality_pending(){self.graphics_settings.automatic.cancel();if let Some(window)=&self.window{window.request_redraw();}true}else{false}}
     pub(crate) fn auto_quality_pending(&self)->bool{self.graphics_settings.automatic.pending()}
     pub(crate) fn auto_quality_target(&self)->Option<Effective>{self.graphics_settings.automatic.target()}

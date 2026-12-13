@@ -70,12 +70,18 @@ impl Bank{
     }
     #[cfg(feature="rapier-physics")]
     pub fn visit_near(&self,point:[f64;2],radius:f64,visit:&mut impl FnMut(usize)->anyhow::Result<()>)->anyhow::Result<()>{
+        let [lo,hi]=self.snapshot.query_cells(point,radius)?;
+        if !self.overlaps(lo,hi) {return Ok(());}
         let mut failure=None;
         self.snapshot.visit_combined(&[],point,radius,&mut |circle|{
             let (_, row) = self.circle_row(circle)?;
             if failure.is_none()&&let Err(error)=visit(row.source_row){failure=Some(error);}Ok(())
         })?;
         if let Some(error)=failure{return Err(error);}Ok(())
+    }
+    fn overlaps(&self,lo:[i32;2],hi:[i32;2])->bool{
+        let [min,max]=self.cells;
+        min[0]<=hi[0] && min[1]<=hi[1] && max[0]>=lo[0] && max[1]>=lo[1]
     }
     pub fn count(&self)->usize{self.rows.len()}
     /// One ordered walk of a home, including holes left by promotion. Check the
@@ -108,8 +114,7 @@ impl Bank{
 }
 impl Frame{
     pub(super) fn overlaps(&self, lo: [i32; 2], hi: [i32; 2]) -> bool {
-        let [min, max] = self.bank.cells;
-        min[0] <= hi[0] && min[1] <= hi[1] && max[0] >= lo[0] && max[1] >= lo[1]
+        self.bank.overlaps(lo,hi)
     }
     fn lookup(&self, key: u64) -> Option<usize> {
         let table = &self.bank.lookup;
@@ -133,12 +138,12 @@ impl Frame{
         let id=self.bank.rows[row].id;
         Ok(self.live_row(row,id)?.map(|r|r.capsule.position))
     }
-    pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle)->Result<(),NetworkError>)->Result<(),NetworkError>{
+    pub(super) fn visit_cell(&self,key:[i32;2],visit:&mut impl FnMut(&Circle,Option<&Capsule>)->Result<(),NetworkError>)->Result<(),NetworkError>{
         let at=self.bank.snapshot.circles.partition_point(|c|c.cell<key);
         for c in &self.bank.snapshot.circles[at..] {
             if c.cell != key { break; }
             let (index, row) = self.bank.circle_row(c)?;
-            if self.live_row(index, row.id)?.is_some() { visit(c)?; }
+            if self.live_row(index, row.id)?.is_some() { visit(c,Some(&row.capsule))?; }
         }
         Ok(())
     }
@@ -237,6 +242,8 @@ mod tests {
                 let mut rows = Vec::new();
                 bank.visit_near([-35., 0.], 5., &mut |i| { rows.push(i); Ok(()) }).unwrap();
                 assert_eq!(rows, vec![7; Builder::circle_count(&cars[1]).unwrap()]);
+                bank.visit_near([990.,-230.],1.,&mut |_|panic!("distant cell")).unwrap();
+                assert!(bank.visit_near([990.,-230.],f64::INFINITY,&mut |_|Ok(())).is_err());
             }
         }
         for i in 0..65 {
@@ -266,6 +273,16 @@ mod tests {
             for (p,r) in [([-10.,-0.01],0.),([0.,0.],5.),([9.99,10.],10.),([350.,-4.],24.),([100.,30.],63.)] {
                 let mut actual=Vec::new();
                 live.visit_combined(banks,p,r,&mut |c|{actual.push(tag(c));Ok(())}).unwrap();
+                let mut direct=Vec::new();
+                live.visit_indexed(banks,p,r,&mut |c,capsule|{
+                    let expected=match c.body {
+                        Some(BodyKey::City(id))=>banks.iter().find_map(|b|b.capsule(id).unwrap()),
+                        _=>None,
+                    };
+                    assert_eq!(capsule.map(|c|c.position),expected.map(|c|c.position));
+                    direct.push(tag(c)); Ok(())
+                }).unwrap();
+                assert_eq!(direct,actual);
                 let mut expected=Vec::new();
                 let lo=super::super::cell(p[0]-r,p[1]-r).unwrap();
                 let hi=super::super::cell(p[0]+r,p[1]+r).unwrap();
@@ -273,7 +290,7 @@ mod tests {
                     for i in lo[0]..=hi[0] { for j in lo[1]..=hi[1] {
                         if resting {
                             for frame in banks {
-                                frame.visit_cell([i,j],&mut |c|{expected.push(tag(c));Ok(())}).unwrap();
+                                frame.visit_cell([i,j],&mut |c,_|{expected.push(tag(c));Ok(())}).unwrap();
                             }
                         }
                         expected.extend(live.circles.iter().filter(|c|c.resting==resting&&c.cell==[i,j]).map(tag));

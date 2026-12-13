@@ -80,6 +80,22 @@ pub(crate) struct State {
     flight: Option<Box<flight::Frame>>,
 }
 impl State {
+    pub(super) fn nearby(
+        owner: &native_player_air::State, game: &sop_core::play::Game, world: &impl sop_core::play::Ground,
+    ) -> Result<Option<Key>, sop_core::helicopter::Error> {
+        use sop_core::play::Ground;
+        let walker=&game.walker;
+        if walker.flight.is_some() {return Ok(None);}
+        let height=game.walker_support.view(world).height(walker.x,walker.y)+walker.z+walker.perch;
+        for entry in owner.entries(){
+            let state=entry.aircraft.snapshot();
+            if (state.point[0]-walker.x).hypot(state.point[1]-walker.y)<4.
+                && (state.z-height).abs()<2.5 && sop_core::helicopter::landed(world,state)? {
+                return Ok(Some(entry.key));
+            }
+        }
+        Ok(None)
+    }
     pub fn current(&self) -> Option<(Key, Snapshot)> {
         let owner = self.owner.as_deref()?;
         let key = owner.occupied()?;
@@ -470,7 +486,7 @@ impl App {
         self.player_air.anchor()
     }
     pub(super) fn player_air_interact(&mut self) -> Result<bool> {
-        use sop_core::{helicopter as air, play::Ground};
+        use sop_core::helicopter as air;
         if !self.options.player_helicopters
             || self.game.paused
             || self.game.driving
@@ -511,12 +527,7 @@ impl App {
                 (walker,support)=landed_exit(&world,state,walker)?;
                 return Ok(Some((None,walker,support)));
             }
-            if walker.flight.is_some(){return Ok(None);}
-            let height=support.view(&world).height(walker.x,walker.y)+walker.z+walker.perch;
-            for entry in owner.entries(){let state=entry.aircraft.snapshot();
-                if (state.point[0]-walker.x).hypot(state.point[1]-walker.y)<4.&&(state.z-height).abs()<2.5&&air::landed(&world,state)?{return Ok(Some((Some(entry.key),walker,support)));}
-            }
-            Ok(None)
+            Ok(State::nearby(owner,&self.game,&world)?.map(|key|(Some(key),walker,support)))
         })();
         match query {
             Ok(Some((occupied, walker, support))) => {

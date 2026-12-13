@@ -95,7 +95,10 @@ pub struct Frame {
     pub simulation_ms: f64,
     pub extraction_ms: f64,
     pub audio_ms: f64,
+    /// Time actually blocked on the host. A concurrent FIFO wait is
+    /// reported separately and never added to CPU work or frame time.
     pub acquire_ms: f64,
+    pub fifo_worker_ms: Option<f64>,
     pub picture_ms: f64,
     pub redraw_work_ms: Option<f64>,
     pub unpresented_work_ms: f64,

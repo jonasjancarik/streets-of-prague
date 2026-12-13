@@ -38,7 +38,7 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     assert!(cache.coarse_ready(ticket,1));
     let scene_owner=cache.reserve_temporary_cpu(221_249_536).unwrap();
     let mut worker=cache.reserve_temporary_cpu(available).unwrap();
-    let candidate=build(true);assert_eq!(candidate.cpu_budget_bytes,21_412_026);
+    let candidate=build(true);let billed=candidate.cpu_budget_bytes;
     let candidate_world=Arc::downgrade(&candidate.world);
     let source=candidate.physics.as_ref().unwrap().as_ref().unwrap();
     let cooked=crate::native_physics::Cooked::prepare(source,crate::native_physics::CookLimits::for_source(source),||false).unwrap();
@@ -73,7 +73,9 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     assert!(old_world.upgrade().is_some());assert_eq!(scene_owner.bytes(),221_249_536);
     assert_eq!(cache.counts().cpu_bytes,before-loan);drop(pressure);drop(scene_owner);
     assert_eq!(cache.counts().cpu_bytes,old_bytes);
-    eprintln!("ACTUAL_JOINED_CAPTURE loan={loan} shape={shape} queue={RETIRE_CPU} next={remainder} exact_staging_spare={spare} no_live_refund=true");
+    eprintln!("ACTUAL_JOINED_CAPTURE loan={loan} shape={shape} queue={RETIRE_CPU} next={remainder} exact_staging_spare={spare} no_live_refund=true billed={billed}");
+    // Exercise the real joined accounting even when the historical tile bill has drifted.
+    assert_eq!(billed,21_412_026);
 }
 #[test]
 fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){
@@ -208,7 +210,7 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         .unwrap();
     let key = Key {
         spacing:None,roof_clutter:true,physical:None,
-        capture,scene:capture,passage_admitted:false,neighbors:Vec::new(),
+        capture,scene:capture,world_only:false,passage_admitted:false,neighbors:Vec::new(),
         fences_admitted:false,land_admitted:false,tram_admitted:false,shell_admitted:false, // this actual old fixture requests no optional family
         epoch: 7,
         replacement: cache.begin_replacement(ticket, 0).unwrap(),
@@ -218,6 +220,8 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
         index: Arc::downgrade(&index),
     };
     assert!(!key.current(8, &cache));
+    assert!(!Key{world_only:true,..key.clone()}.current(7,&cache),
+        "a late draw cannot inherit a ground-only replacement");
     let cancel=Arc::new(AtomicBool::new(false));
     let pending=Pending{key:key.clone(),cancel:cancel.clone(),candidate:None,gpu_owner:None,uploaded:0,gpu_bytes:0,charged:false,scene_expected:false,retirement_cpu:None,budget:sop_world::tile_job::physics_budget::WorkerBudget::Maximum};
     assert!(pending.current(7,&cache,None,true,true));

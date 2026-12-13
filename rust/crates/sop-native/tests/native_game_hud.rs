@@ -65,6 +65,7 @@ fn input() -> Input<'static> {
         lane_assist: None,
         beacon:None,
         enter_vehicle: true,
+        offer: None,
         jobs_available: false,
         map_available:false,
         streaming: true,
@@ -346,4 +347,41 @@ fn actual_assist_limit_intent_release_and_cached_rows_keep_player_keys() {
     i.actor = Actor::Foot;
     assert!(!hud.rows(i)[1].contains("LANE ASSIST"));
     assert!(hud.rows(i).iter().all(|r| r.chars().count() <= WIDTH));
+}
+
+#[test]
+fn live_foot_actions_follow_the_selected_target_and_preserve_station_text() {
+    let mut hud = State::default();
+    let mut current = input();
+    let station = FootPrompt::metro("Náměstí   P Holeš.");
+    let names = [
+        (FootPrompt::Car, "GET IN", "NASTOUPIT"),
+        (FootPrompt::Cycle, "GET ON", "NASEDNOUT"),
+        (FootPrompt::Helicopter, "BOARD HELICOPTER", "DO VRTULNÍKU"),
+        (FootPrompt::TakeBag, "PICK UP BAG", "ZVEDNOUT TAŠKU"),
+        (FootPrompt::PutBag, "PUT DOWN BAG", "POLOŽIT TAŠKU"),
+        (station, "METRO NÁMĚSTÍ   P HOLEŠ.", "METRO NÁMĚSTÍ   P HOLEŠ."),
+    ];
+    for (offer,en,cs) in names {
+        current.offer = Some(offer);
+        for (lang,name) in [(Lang::En,en),(Lang::Cs,cs)] {
+            current.lang = lang;
+            for (pad,key,menu) in [(false,"E","P"),(true,"X","MENU")] {
+                let prefix = format!("{key} {name}   {menu} ");
+                ALLOCS.with(|v| v.set(Some(0)));
+                let line = &hud.picture_rows(current,pad)[1];
+                assert_eq!(ALLOCS.with(|v| v.replace(None)), Some(0));
+                assert!(line.starts_with(&prefix),"{line}");
+                assert!(line.chars().count()<=WIDTH);
+            }
+        }
+    }
+    current.phase=Phase::Loading;
+    assert!(!hud.picture_rows(current,true)[1].contains("METRO"));
+    current.phase=Phase::Active;
+    current.offer=None;
+    assert!(hud.picture_rows(current,false)[1].starts_with("E AKCE"));
+    current.flight=Some(false);
+    current.offer=Some(station);
+    assert!(!hud.picture_rows(current,false)[1].contains("METRO"));
 }

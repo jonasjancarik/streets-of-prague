@@ -129,31 +129,37 @@ impl App {
         }
         Ok(())
     }
-    pub(super) fn try_metro_entry(&mut self) -> Result<bool> {
+    pub(super) fn nearby_metro_station(&self) -> Option<usize> {
         if self.metro_trip.active()
             || self.tram_service.active()
             || self.game.driving
             || self.game.boarding.active()
             || self.game.walker.flight.is_some()
+            || self.game.walker_support.level == Some(sop_core::support::ROOFTOP)
         {
-            return Ok(false);
+            return None;
         }
-        let Some(metro) = &self.metro else {
-            return Ok(false);
-        };
+        let metro = self.metro.as_ref()?;
         let mut station = None;
         let mut gap = 5.;
         for (i, p) in metro.placements().rows().iter().enumerate() {
             if p.gone {
                 continue;
             }
-            let d = (p.point[0] - self.game.walker.x).hypot(p.point[1] - self.game.walker.y);
+            let dx = p.point[0] - self.game.walker.x;
+            let dy = p.point[1] - self.game.walker.y;
+            if dx.abs() >= gap || dy.abs() >= gap { continue; }
+            let d = dx.hypot(dy);
             if d < gap {
                 gap = d;
                 station = Some(metro.prepared().catalogue.entrances()[i].station);
             }
         }
-        let Some(station) = station else {
+        station
+    }
+
+    pub(super) fn try_metro_entry(&mut self) -> Result<bool> {
+        let Some(station) = self.nearby_metro_station() else {
             return Ok(false);
         };
         if !self.metro_trip_ready() {

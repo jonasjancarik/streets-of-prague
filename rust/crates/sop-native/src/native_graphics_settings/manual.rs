@@ -273,7 +273,7 @@ impl App {
     /// An uncertain standing-picture upload cannot be retried into the SAME
     /// one-prefix Queue allowance. Actual device retirement precedes refunds.
     pub(crate) fn mark_manual_picture_unacknowledged(&mut self){
-        if let Some(gpu)=&self.gpu{gpu.renderer.device.destroy();}
+        if let Some(gpu)=&mut self.gpu{gpu.destroy_device();}
         self.graphics_settings.manual.device_failed=true;
     }
     pub(crate) fn publish_manual_quality_gpu(&mut self,q:manual_quality::Request,resolution:Resolution)->Result<()> {
@@ -294,7 +294,7 @@ impl App {
             Err(error)=>{
                 // Every uncertain submitted owner is retired with its actual
                 // device BEFORE any loan is refunded; accepted prefs survive.
-                gpu.renderer.device.destroy();
+                gpu.destroy_device();
                 self.graphics_settings.manual.device_failed=true;
                 return Err(error);
             }

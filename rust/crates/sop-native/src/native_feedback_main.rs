@@ -117,10 +117,10 @@ impl App {
         if let Err(error) = self.capture_frame_sink(Path::new(""), true, Some(&mut png)) {
             // A timed-out readback may still retain the duplicate GPU kit.
             // Stop that actual device before its paid region can be refunded.
-            if let Some((_, gpu)) = native_gpu_retirement::take(&mut self.gpu, &mut self.generation)
+            if let Some((_, mut gpu)) = native_gpu_retirement::take(&mut self.gpu, &mut self.generation)
                 .map_err(anyhow::Error::msg)?
             {
-                gpu.renderer.device.destroy();
+                gpu.destroy_device();
                 self.retire_car_picture(gpu);
             }
             return Err(error.context("Native feedback clean capture"));

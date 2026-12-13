@@ -101,7 +101,7 @@ impl App{
     // Queue timeout must not escape through a dropped permit/map. Retire this
     // actual device while Streaming still owns the prepaid region. Body/Scene
     // authority is not modified; the normal error path reports the real cause.
-    if let Some((_,gpu))=crate::native_gpu_retirement::take(&mut self.gpu,&mut self.generation).map_err(anyhow::Error::msg)?{gpu.renderer.device.destroy();drop(gpu);}
+    if let Some((_,mut gpu))=crate::native_gpu_retirement::take(&mut self.gpu,&mut self.generation).map_err(anyhow::Error::msg)?{gpu.destroy_device();drop(gpu);}
     return Err(error.context("required Source under-car bank"));
   }
   let map=stream.index();let rows=self.street_lamps.vehicles.shade_picture();

@@ -397,7 +397,7 @@ impl NativePersonContacts {
             1
         });
         let stamp = self.query_stamp;
-        traffic.frozen_body_circles(at, 5., &mut |key, _| {
+        traffic.visit_person_circles(at, 5., &mut |key, _, parked| {
             self.charge()?;
             let key = match key {
                 BodyKey::Foreground => Key::Foreground,
@@ -411,6 +411,14 @@ impl NativePersonContacts {
             if self.marks.len() == self.candidates.capacity() && !self.marks.contains_key(&key) {
                 self.marks.clear();
                 self.marks.extend(self.candidates.iter().map(|k| (*k, stamp)));
+            }
+            // The complete active owner map was installed first. Reuse
+            // only spare, prepaid entries for this pass's immutable logical
+            // capsules. An active owner always wins over a prior frozen row.
+            if let Some(capsule)=parked && self.bodies.len()<1025 {
+                self.bodies.entry(key).or_insert_with(||Body{
+                    key,capsule:*capsule,role:Role::Loose,external:false,
+                });
             }
             // SELF and Crowd still need the Source outline for clearance.
             // Service owners already project through rigid_external.

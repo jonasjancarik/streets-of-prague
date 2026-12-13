@@ -66,6 +66,7 @@ mod native_r2_police;
 mod native_ridden_host;
 mod native_physics_io;
 mod native_gpu_retirement;
+mod native_surface;
 mod native_police_gpu;
 mod native_contact_audio;
 mod native_controlled_view;
@@ -790,8 +791,9 @@ struct CityView<'a> {
     player: Option<&'a sop_render::near_city_cars::player::DrivenInstance>,
 }
 struct Gpu {
+    // Drain the single pending presentation wait before renderer teardown.
+    surface: native_surface::Surface,
     renderer: Renderer,
-    surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     depth: Option<wgpu::TextureView>,
     source_target: Option<ReadySourceTarget>,
@@ -859,6 +861,10 @@ struct Gpu {
     parking_picture_gpu:Option<sop_world::streaming::TemporaryGpu>,
 }
 impl Gpu {
+    fn destroy_device(&mut self) {
+        self.surface.retire();
+        self.renderer.device.destroy();
+    }
     fn resize<T>(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime,cache:Option<&sop_world::streaming::Cache<T>>,device_ratio:f64) -> Result<()> {
         self.resize_resolution(size,runtime,cache,device_ratio,self.resolution)
     }
@@ -872,7 +878,7 @@ impl Gpu {
         }
         // Surface mutation follows successful complete target preparation.
         self.config.width=size.width;self.config.height=size.height;self.device_ratio=device_ratio;self.resolution=resolution;
-        self.surface.configure(&self.renderer.device,&self.config);
+        self.surface.configure(&self.renderer.device,&self.config)?;
         self.depth = if self.source_target.is_some() {
             None
         } else {
@@ -1437,6 +1443,85 @@ impl App {
             options
         }
     }
+    // src/main.ts allCars() resolves one nearest body, including ties,
+    // before comparing the lying bag. Use that same choice for prompts
+    // and entry. The owning service alone can attempt the transfer.
+    fn street_choice(&self,world:&impl sop_core::play::Ground)->Result<native_player_vehicle::InteractionChoice> {
+        let ((motion,_),traffic)=self.city_motion.as_ref().zip(self.city_traffic.as_ref())
+            .context("actual car interaction owners preparing")?;
+        let bags=self.cycle_contacts.as_ref().map_or(&[][..],|c|c.bags());
+        let police=self.police.owner.as_ref().map_or(&[][..],|o|o.cars());
+        let fire=self.fire.owner.as_ref().map_or(&[][..],|o|o.rigs());
+        let medical=self.medical.owner.as_ref().map_or(&[][..],|o|o.rigs());
+        let external=(0..police.len()+fire.len()+medical.len()).map(|i|{
+            if i<police.len(){return &police[i].vehicle;}
+            let i=i-police.len();
+            if i<fire.len(){return &fire[i].vehicle;}
+            &medical[i-fire.len()].vehicle
+        });
+        self.player_vehicle.interaction_choice_with_external(&self.game,motion,traffic,world,bags,
+            &self.carried_bag,external).map_err(|e|anyhow::anyhow!("ordinary Source selection: {e:?}"))
+    }
+
+    fn street_vehicle(&self,id:sop_core::city_identity::CityActorId)->Option<&sop_core::traffic::CityVehicle>{
+        self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(id))
+            .or_else(||self.city_traffic.as_ref()?.vehicle(id))
+            .or_else(||self.police.owner.as_ref()?.vehicle(id))
+            .or_else(||self.fire.owner.as_ref()?.vehicle(id))
+            .or_else(||self.medical.owner.as_ref()?.vehicle(id))
+    }
+
+    fn ordinary_vehicles(&self)->bool {
+        self.options.cycles || self.options.stream && !self.options.foundation
+            || self.options.traffic && self.near_traffic_source.is_some()
+    }
+
+    fn street_services(&self)->bool {
+        self.city_motion.is_some() && self.city_traffic.is_some()
+            && (self.police.owner.is_some() || self.fire.owner.is_some()
+                || self.medical.owner.is_some() || self.refuse.owner.is_some())
+    }
+
+    /// Read the live E targets without taking a seat, resolving a transfer,
+    /// advancing a contact phase or publishing a speculative parked owner.
+    fn foot_prompt(&self, world: &impl sop_core::play::Ground) -> Option<native_game_hud::FootPrompt> {
+        use native_game_hud::FootPrompt as Prompt;
+        use native_player_vehicle::{BagAction, InteractionChoice};
+        let game=&self.game;
+        if game.driving || game.paused || game.boarding.active() || game.walker.flight.is_some()
+            || self.progress.health.dead() || self.recovery.state.frozen>0. || self.city_continuation.is_some()
+            || self.player_air.active() || self.metro_trip.active() || self.tram_service.active()
+            || self.bus_service.active() || self.ferries.active() || self.boats.active() || self.funicular.active()
+            || self.cycle_take.active() || self.traffic_take.active() || self.police.pending_take.is_some() {
+            return None;
+        }
+        // main.ts checks landed aircraft before the roof return. Street
+        // offers must never come from the road below the player.
+        if self.options.player_helicopters && !self.player_air.pending() && !self.police.active()
+            && let Some(owner)=self.player_air.owner.as_deref()
+            && native_player_air_main::State::nearby(owner,game,world).ok()?.is_some() {
+            return Some(Prompt::Helicopter);
+        }
+        if game.walker_support.level==Some(sop_core::support::ROOFTOP){return None;}
+        if let Some(i)=self.nearby_metro_station() {
+            let name=&self.metro.as_ref()?.prepared().catalogue.stations().get(i)?.name;
+            return self.metro_trip_ready().then(|| Prompt::metro(name));
+        }
+        if !self.ordinary_vehicles() && !self.street_services(){return None;}
+        let bag_ready=||self.cycle_contacts.as_ref().is_some_and(|c|c.bag_interaction_ready())
+            && self.gpu.as_ref().is_some_and(|gpu|gpu.renderer.ground_bags_ready());
+        let choice=self.street_choice(world).ok()?;
+        let car=match choice {
+            InteractionChoice::Bag(BagAction::Take(_))=>return bag_ready().then_some(Prompt::TakeBag),
+            InteractionChoice::Bag(BagAction::PutDown)=>return bag_ready().then_some(Prompt::PutBag),
+            InteractionChoice::Vehicle(None)=>return None,
+            InteractionChoice::Vehicle(Some(native_motion::Key::Foreground))=>&game.car,
+            InteractionChoice::Vehicle(Some(native_motion::Key::City(id)))=>
+                &self.street_vehicle(id)?.car,
+        };
+        Some(if car.two_wheel().is_some(){Prompt::Cycle}else{Prompt::Car})
+    }
+
     fn interact_native(&mut self) -> Result<bool> {
         if self.police.cancel_take(){return Ok(true);}
         if self.scene_stop.picture_held(self.scene_epoch,self.city_ids.as_ref(),self.streaming.as_ref().map(|s|s.index()).or_else(||self.mvp.as_ref().map(|m|&m.world.index)))?{return Ok(true);}
@@ -1464,7 +1549,6 @@ impl App {
             return Ok(true);
         }
         if self.try_metro_entry()? { return Ok(true); }
-        if self.police_interact()?||self.medical_interact()?||self.fire_interact()?||self.refuse_interact()?{return Ok(true);}
         if self.player_vehicle.city_id().is_some() && self.game.car.four_wheel().is_some() {
             let mvp = self.mvp.as_ref().context("world is preparing")?;
             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -1500,17 +1584,19 @@ impl App {
             self.exit_controlled(native_player_vehicle::ExitCause::Exit)?;
             return Ok(true);
         }
-        let selected=if ((self.options.cycles||self.options.stream&&!self.options.foundation)||self.options.traffic&&self.near_traffic_source.is_some())&&!self.game.driving&&!self.game.boarding.active(){
+        // Street services also use this path in focused service scenes
+        // without the ordinary car kit. Held motion remains authoritative.
+        let selected=if (self.ordinary_vehicles() || self.street_services()) && !self.game.driving
+            && !self.game.boarding.active() && !self.game.paused && self.game.walker.flight.is_none()
+            && self.game.walker_support.level!=Some(sop_core::support::ROOFTOP) {
             #[cfg(feature="rapier-physics")]
             if self.r2_prefix.is_some(){return Ok(true)}
             #[cfg(feature="rapier-physics")]
-            if self.parking.live.is_some()&&!self.game.paused&&!self.prepare_parked_r2()?{return Ok(true);}
-
-            let mvp=self.mvp.as_ref().context("world is preparing")?;let world=GroundView::new(&mvp.world,self.streaming.as_ref());
-            let ((motion,_),traffic)=self.city_motion.as_ref().zip(self.city_traffic.as_ref()).context("actual car interaction owners preparing")?;
+            if self.parking.live.is_some() && !self.prepare_parked_r2()?{return Ok(true);}
+            let mvp=self.mvp.as_ref().context("world is preparing")?;
+            let world=GroundView::new(&mvp.world,self.streaming.as_ref());
             if self.options.cycles||self.options.stream&&!self.options.foundation||self.cycle_contacts.is_some()||self.carried_bag.back().is_some(){anyhow::ensure!(self.cycle_contacts.is_some(),"actual bag owner preparing");}
-            let bags=if self.carried_bag.carried().is_some(){&[][..]}else{self.cycle_contacts.as_ref().map_or(&[][..],|c|c.bags())};
-            self.player_vehicle.interaction_choice(&self.game,motion,traffic,&world,bags,&self.carried_bag).map_err(|e|anyhow::anyhow!("ordinary Source selection: {e:?}"))?
+            self.street_choice(&world)?
         }else{native_player_vehicle::InteractionChoice::Vehicle(None)};
         let selected=match selected{
             native_player_vehicle::InteractionChoice::Bag(action)=>{
@@ -1521,6 +1607,22 @@ impl App {
                 return Ok(true);
             },native_player_vehicle::InteractionChoice::Vehicle(key)=>key,
         };
+        if let Some(native_motion::Key::City(id))=selected {
+            let v=self.street_vehicle(id).context("selected street vehicle lost its owner")?;
+            if self.options.police && sop_core::traffic::CityVehicle::supported_police_body(&v.car) {
+                return self.police_interact(id);
+            }
+            if self.fire.owner.as_ref().is_some_and(|o|o.vehicle(id).is_some()){
+                return self.fire_interact(id);
+            }
+            if self.medical.owner.as_ref().is_some_and(|o|o.vehicle(id).is_some()){
+                return self.medical_interact(id);
+            }
+            if v.car.four_wheel().is_some_and(|p|p.class==sop_core::vehicle::FourWheelClass::Garbage)
+                && self.refuse.owner.as_ref().is_some_and(|o|o.references(id)) {
+                return self.refuse_interact(id);
+            }
+        }
         if self.occupied_cycle_interact(selected)?{return Ok(true);}
         if self.ordinary_traffic_interact(selected)?{return Ok(true);}
         let mvp = self.mvp.as_ref().context("world is preparing")?;
@@ -6432,6 +6534,7 @@ impl App {
                 };
                 renderer.set_profiling(profiling, repeat);
                 surface.configure(&renderer.device, &config);
+                let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode)?;
                 let depth = if source_target.is_some() {
                     None
                 } else {
@@ -8702,6 +8805,7 @@ impl App {
         let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_hud");
+        let foot_prompt=self.foot_prompt(&world);
         let pointer_panel=self.pointer_panel();
         let mut pointer_layout=None;
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
@@ -8965,9 +9069,9 @@ impl App {
                 pointer_layout = gpu.renderer.hud_layout();
             }
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&g.walker_support.level==Some(0)&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&g.walker_support.level==Some(0)&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&g.walker_support.level==Some(0)&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if (g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car))||self.bus_service.active() || (!self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some())&&self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some())) {
             let driven=self.player_vehicle.city_id().filter(|_|g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car)).map(|id|(id,g.car.speed(),self.stop_waiting.driven_doors_open(id)));
             let mission=if driven.is_some() {
@@ -9081,6 +9185,7 @@ impl App {
                 lane_assist: self.lane_assist.hint(),
                 beacon:(g.driving&&(sop_core::traffic::CityVehicle::supported_police_body(&g.car)||sop_core::traffic::CityVehicle::supported_ambulance_body(&g.car)||sop_core::traffic::CityVehicle::supported_fire_body(&g.car))).then(||g.car.beacon.unwrap_or(sop_core::driving::Beacon::Lights)),
                 enter_vehicle: self.options.cycles,
+                offer: foot_prompt,
                 streaming: self.streaming.is_some(),
                 view: g.view,
                 audio,
@@ -9970,13 +10075,13 @@ impl App {
             if self.retired_device_loss.is_some(){
                 return serde_json::json!({"error":"previous destroyed device callback is still pending"});
             }
-            let Some((generation,gpu))=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted") else {
+            let Some((generation,mut gpu))=native_gpu_retirement::take(&mut self.gpu,&mut self.generation).expect("GPU generation exhausted") else {
                 return serde_json::json!({"error":"no ready device to destroy"});
             };
             // Detach BEFORE actual destruction: no queued event/redraw can
             // borrow this known-dead renderer while its callback is pending.
             let observer=gpu.renderer.device_loss().clone();
-            gpu.renderer.device.destroy();
+            gpu.destroy_device();
             let _=observer.observe_retired();
             let loss=observer.snapshot();
             self.last_device_fault=Some(serde_json::json!({"generation":generation,"source":"explicit_device_destroy","error":null,
@@ -11865,7 +11970,14 @@ impl ApplicationHandler<Event> for App {
                 drop(packets);
                 sample.picture_ms = elapsed(paint_clock);
                 let acquire_clock = self.profiler.clock();
-                let texture = gpu.surface.get_current_texture();
+                let (texture, worker_ms) = match gpu.surface.acquire() {
+                    Ok(value) => value,
+                    Err(error) => {
+                        self.fail(event_loop, format!("surface acquisition: {error:#}"));
+                        return;
+                    }
+                };
+                sample.fifo_worker_ms = worker_ms;
                 sample.acquire_ms = elapsed(acquire_clock);
                 if let Some(r) = &mut redraw { r.acquire_ms = sample.acquire_ms; }
                 match texture {
@@ -11922,6 +12034,10 @@ impl ApplicationHandler<Event> for App {
                         let present_clock = self.profiler.clock();
                         gpu.renderer.queue.present(frame);
                         sample.present_ms = elapsed(present_clock);
+                        if let Err(error) = gpu.surface.presented() {
+                            self.fail(event_loop, format!("surface successor: {error:#}"));
+                            return;
+                        }
                         if self.profiler.trace.enabled {
                             sample.scene_epoch = self.scene_epoch;
                             #[cfg(feature="rapier-physics")]

@@ -179,6 +179,19 @@ struct Grade {control:vec4<f32>,shadow:vec4<f32>,light:vec4<f32>};
     }
     Ok(prefix(&s))
 }
+// Both weather effects use the same exposure and fog mapping in
+// src/webgpu/glows.ts. Share it across the storage and vertex variants.
+pub(crate) fn weather_billboard(body: &str) -> Result<String> {
+    let source = atmosphere_shader(Family::World)?;
+    let end = source.find("@vertex fn vs_main").context("weather Source prefix")?;
+    let grade = include_str!("weather_effect.wgsl");
+    ensure!(
+        source.len() + grade.len() + body.len() + 2 < 64 * 1024,
+        "weather billboard shader assembly guard"
+    );
+    Ok(format!("{}\n{grade}\n{body}", &source[..end]))
+}
+
 const ATMOSPHERE_BINDINGS: &str = r#"
 struct SharedAtmosphere {
  zenith:vec4<f32>,horizon:vec4<f32>,lit:vec4<f32>,base:vec4<f32>,disc:vec4<f32>,glow:vec4<f32>,dusk:vec4<f32>,
@@ -528,6 +541,8 @@ mod tests {
             ("UmbrellasVertex",crate::umbrellas::shader(true)),
             ("Spray",crate::spray::shader()),
             ("SprayVertex",crate::spray::vertex_shader()),
+            #[cfg(not(target_arch="wasm32"))]
+            ("ChimneySmoke",crate::chimney_smoke::shader()),
             ("PostAmbientHigh",crate::source_post::module_source(crate::source_post::Module::HighAmbient,1,crate::grade::WGSL)),
             ("PostAmbientOutput",crate::source_post::module_source(crate::source_post::Module::OutputAmbient,1,crate::grade::WGSL)),
             ("PostGtao",crate::source_post::module_source(crate::source_post::Module::Gtao,1,crate::grade::WGSL)),
