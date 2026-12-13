@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R419 · Fixed gantries and bicycle sign impacts
+
+R419 fixed double damage from fixed sign gantries and restored wall-only impact reporting. A bicycle knocked down sign 12 on tile 52_58. The falling sign kept its identity and pose through graphics recovery. Fresh processes restored Foot and the occupied bicycle with 0.12 damage. The paused camera moved 1.19 m closer during recovery.
+
+The real 49_57 gantry regression reproduced 2.733509 damage at 4.607947 m/s with an empty impact report. The post handler now returns the fixed wall contact to the existing strongest-wall resolver before applying any local dent or damage. The impact report checks both landing and wall slots. With the same incoming speed and contact distance, damage was 1.366755 and the report was populated. The fixed body stayed in place. Home group 15 knockdown, grid release and retirement also passed. Local logs are `.codex-attachments/r419signa.log` (failure), `r419signb.log` and `r419-home.log` (passes).
+
+The [first observer](evidence/rust-rapier-r2-smoke/1797155702539-3920/result.json) assumed the nearby post was active at mount. The [second observer](evidence/rust-rapier-r2-smoke/1797155800130-15736/result.json) expected an impact before pedaling ended. Both failed. The [straight damage-free ride](evidence/rust-rapier-r2-smoke/1797155894247-23740/result.json) also failed. During coasting the controlled bicycle struck standing group 12 at steps 369 and 370. Closing speeds of 1.655051 and 0.757209 m/s produced 0.155051 damage under the Source threshold of 1.5. The sign stayed up. The earlier R414 geometry is consistent with a strike but lacks this direct trace. All three processes exited 0.
+
+A separate [deliberate knockdown](evidence/rust-rapier-r2-smoke/1797156019070-30364/result.json) used reverse and steering inputs. The post became active at 693 and detached at 720 with the same body handle. The bicycle braked to 0.036 m/s by 786. Third-person, bicycle eye fallback and overhead captures cover the impact. Paused graphics destruction and recovery advanced generation 1 to 2 with unchanged simulation step, sign rotation and position. The falling arrow remains visible in both captures. Chase distance changed from 6.65 to 5.459 m with the same target. The cause remains open. This check covers in-session recovery only.
+
+The rider saved hand:2, dismounted, walked, saved hand:1 and returned to the menu. Fresh Foot restoration and a [separate occupied reload](evidence/rust-rapier-r2-smoke/1797156236592-32460/result.json) passed. The latter used the exact Source-validated hand:2 bytes, SHA-256 18ae1787d11a6e1076712b8426966f1d606ea25e388ce019334f7eb701147be5. PIDs 2488, 32308 and 11808 exited 0 without fatal errors. Local checks are `.codex-attachments/r419-contact-compare.log` and `r419-knock-compare.log`.
+
+Source 9e87b0918, opt3 binary 783d552d, native strict 38.59 s, production 256.27 s, shared Wasm compile only 44.82 s. Canonical knockdown and reload took 140.61 and 54.42 s. These were scripted full-city High checks with immediate presentation and muted audio. Ordinary Home views, broader vehicle coverage and performance remain open. R385 remains the preview.
+
 ## 13 December 2026 — R415–R418 · Lidická kerb descent and bicycle contacts
 
 R418 completed the Lidická bicycle turn without damage. The 66 consecutive bicycle readbacks at ticks 289–354 matched R417 exactly. At tick 355 the tapered frame avoided the earlier false strike. The rider stopped 8.74 m from the start, saved, dismounted and walked. Fresh processes restored both Foot and the occupied bicycle.
