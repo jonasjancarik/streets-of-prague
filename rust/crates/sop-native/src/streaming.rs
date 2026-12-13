@@ -1381,10 +1381,18 @@ impl Streaming {
             && let Some(page) = home.and_then(|tile| self.cache.resident(tile))
             && page.gpu_requested() && matches!(page.readiness, Readiness::Coarse | Readiness::Fine)
         {
-            let only = Some(page.ticket);
+            let home_ticket = page.ticket;
+            let only = Some(home_ticket);
             self.water.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
             self.tram_rails.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
             self.tram_bed.upload(&mut self.cache, renderer, &mut bytes_left, only)?;
+            for bank in [&mut self.tram_rails, &mut self.tram_bed] {
+                if bytes_left != 0 && let Some(ticket) = bank.crossing(
+                    &self.cache, home_ticket, point, |t| renderer.static_tram_page_ready(t),
+                ) {
+                    bank.upload(&mut self.cache, renderer, &mut bytes_left, Some(ticket))?;
+                }
+            }
         }
         let mut ready: Vec<_> = self
             .cache

@@ -661,6 +661,46 @@ impl State {
         }
         Ok(())
     }
+    /// After the player's own overlay, prefer a committed neighbor whose
+    /// projection actually uses the player's ground. Never request a page or
+    /// reorder the worker queue here. Upload still owns all budget checks.
+    pub fn crossing(
+        &self,
+        cache: &Cache<PreparedTile>,
+        home: Ticket,
+        point: [f64; 2],
+        drawable: impl Fn(Ticket) -> bool,
+    ) -> Option<Ticket> {
+        self.rows.iter().filter_map(|row| {
+            let ticket = row.home.ticket;
+            if ticket == home || row.gpu.is_some() || row.ready.is_none()
+                || row.gpu_error.is_some() || !row.needed.contains(&home.tile)
+            {
+                return None;
+            }
+            let signature = row.signature.as_ref()?;
+            if !signature.grounds.iter().any(|g| g.ticket == home)
+                || !signature.current(cache) || !drawable(ticket)
+            {
+                return None;
+            }
+            let page = cache.resident(ticket.tile)?;
+            if !page.gpu_requested() { return None; }
+            let bank = page.payload.as_ref()?.static_tram.as_ref().ok()?.as_ref()?;
+            let distance = bank.parts.iter()
+                .filter(|part| part.level == 0 && part.kind == self.kind && !part.indices.is_empty())
+                .map(|part| {
+                    let [lo, hi] = part.bounds;
+                    let gap = |v: f64, axis: usize| {
+                        (f64::from(lo[axis]) - v).max(v - f64::from(hi[axis])).max(0.)
+                    };
+                    gap(point[0], 0).hypot(gap(-point[1], 2))
+                })
+                .min_by(f64::total_cmp)?;
+            Some((distance, ticket))
+        }).min_by(|a,b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+          .map(|(_,ticket)| ticket)
+    }
     pub fn upload(
         &mut self,
         cache: &mut Cache<PreparedTile>,

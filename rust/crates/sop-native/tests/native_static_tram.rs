@@ -10,6 +10,54 @@ use sop_world::{
     tile_job::TileBytes,
 };
 use std::{path::PathBuf, sync::Arc};
+#[test]
+#[ignore = "actual Prague Lidicka crossing projection and recovery priority"]
+fn actual_lidicka_crossing_priority() -> Result<()> {
+    use sop_world::static_tram::Kind;
+    let data = Files(std::env::var_os("SOP_ACTUAL_PRAHA").context("Prague bank")?.into());
+    let index = Arc::new(MapIndex::decode(&ready(data.read("index.json"))?)?);
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&data))?);
+    let mut cache = Cache::new(Budget {
+        tiles: 49, jobs: 2, cpu_bytes: 768 * 1024 * 1024, gpu_bytes: 512 * 1024 * 1024,
+    })?;
+    let mut demands = Vec::new();
+    for tile in [TileId(51,57),TileId(52,57),TileId(52,58)] {
+        demands.push(Demand { tile, priority: 0, required: true, cpu_required: true, gpu_requested: true });
+        cache.reconcile(demands.iter().copied())?;
+        let ticket = cache.requests()[0];
+        let packet = ready(TileBytes::fetch(&data,&index,tile))?
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .with_static_tram_request(sop_world::static_tram::Request::Requested)
+            .build_r1(index.clone(),Some(sources.clone()),None,||false)?;
+        let bytes = packet.cpu_budget_bytes;
+        assert!(cache.finish(ticket,Ok((packet,bytes))));
+    }
+    let home = cache.resident(TileId(52,58)).unwrap().ticket;
+    let crossing = cache.resident(TileId(52,57)).unwrap().ticket;
+    let point = [-4086.8050852289634,1436.6780766756751];
+    let mut rails = native_static_tram_jobs::State::new(Kind::Rail)?;
+    rails.reconcile(&mut cache,None)?;
+    assert_eq!(rails.crossing(&cache,home,point, |_| true),None);
+    while let Some(work) = rails.next_work(&cache,0)? {
+        assert!(rails.complete(work.run(),&mut cache,0)?, "{}",rails.status());
+    }
+    let before = cache.counts();
+    assert_eq!(rails.crossing(&cache,home,point, |_| true),Some(crossing));
+    assert_eq!(rails.crossing(&cache,home,point, |_| false),None);
+    let mut stale = home;
+    stale.generation += 1;
+    assert_eq!(rails.crossing(&cache,stale,point, |_| true),None);
+    assert_eq!(cache.counts().gpu_bytes,before.gpu_bytes);
+    assert_eq!(cache.counts().cpu_bytes,before.cpu_bytes);
+    cache.reconcile(demands.into_iter().filter(|d| d.tile != TileId(51,57)))?;
+    assert_eq!(rails.crossing(&cache,home,point, |_| true),None);
+    rails.reconcile(&mut cache,None)?;
+    cache.reconcile([])?;
+    rails.reconcile(&mut cache,None)?;
+    assert_eq!(cache.counts().cpu_bytes,0);
+    Ok(())
+}
+
 struct Files(PathBuf);
 impl AssetSource for Files {
     async fn read(&self, p: &str) -> Result<Vec<u8>> {
