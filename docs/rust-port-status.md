@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R444 · Passenger taxi routes and physical refits
+
+R444 added passenger taxi pickup search, planned stops, street and app driving policies and fare calculations. On Drtinova, Street, Zipp and Hopla each stopped and restarted the same Rapier body on dry and wet roads. Native ordering, boarding, ride presentation and settlement remain open.
+
+[Focused receipt](evidence/rust-taxi-passenger/c7a9bf5f5/result.json) · [Core](evidence/rust-taxi-passenger/c7a9bf5f5/core.log) · [Physics](evidence/rust-taxi-passenger/c7a9bf5f5/physics.log). Source taxi routing passed. Eleven Core tests cover directed reachability, one-way loops, a junction in progress, disconnected and stopped candidates, distance and height limits, partial routes, graph budget release, controller order and fare rounding. Six physics tests passed. Each of the six taxi cases ran 960 fixed steps on tile 51_60, with controlled signals and empty nearby traffic. All checked pose, model-origin velocity, wheel state, actor identity, mass and body handle across the pickup. The street taxi retained 1,700 kg. Selected Zipp and Hopla variants changed to 1,850 and 1,300 kg. These cases do not establish full-city hailing, wallet deductions, crash handling, passenger saves or destination arrival.
+
+The heavy motorway test still expected a second rear offset after the constructor changed in 25db32b7a. The preserved R442 harness reproduced the same refusal. R444 now verifies the initial wheelbase-based centre and the first actual rear projection independently. All three heavy profiles completed 960 steps. Earlier failed checks remain in .codex-attachments/r444d-regression.log and r444d-heavy-baseline.log. Strict native 42.916 s and shared Wasm compilation only 45.839 s passed. No player promotion. R385 remains the preview. The route 176 obstruction is still open.
+
 ## 13 December 2026 — R443 · Route 176 traffic contact
 
 R443 recorded zero aircraft geometry waits after R442 reported 752. Both onward trips timed out before Kobrova. Eleven samples over 50 simulated seconds show the same braking bus and hatchback in solved R2 contact. R442 voluntary same-stop exit and ticket restoration remain accepted. No full-trip, performance or player promotion claim.
