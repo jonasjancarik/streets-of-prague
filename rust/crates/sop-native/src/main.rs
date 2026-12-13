@@ -8864,7 +8864,7 @@ impl App {
                 // Interaction still runs its own fallible boarding and ownership checks.
                 owner.boardable(g, traffic, &gpu.renderer).ok().flatten()
             } else { None };
-            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,door,passenger_hud,self.progress.wallet.balance,driven,mission){
+            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{departures:&self.departures,door},passenger_hud,self.progress.wallet.balance,driven,mission){
                 gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {

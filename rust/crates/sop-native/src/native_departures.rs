@@ -1,4 +1,4 @@
-//! Cached scheduled-only stop HUD input. Main owns worker generation, ground
+//! Cached scheduled departures for the live board and timetable-only HUD. Main owns worker generation, ground
 //! placement, actual on-foot eligibility and drawing. No live transit claims.
 use sop_core::clock::Clock;
 use sop_world::timetables::{
@@ -70,6 +70,7 @@ pub struct State {
     pub availability: Availability,
     pub error: Option<String>,
     selected: Option<usize>,
+    page: usize,
     timer: f64,
     pub name: Option<String>,
     pub platform: Option<String>,
@@ -84,6 +85,7 @@ impl Default for State {
             availability: Availability::Pending,
             error: None,
             selected: None,
+            page: 0,
             timer: 0.,
             name: None,
             platform: None,
@@ -128,6 +130,7 @@ impl State {
     }
     fn clear(&mut self) {
         self.selected = None;
+        self.page = 0;
         self.name = None;
         self.platform = None;
         self.rows.clear();
@@ -184,6 +187,25 @@ impl State {
         } else {
             0
         };
+        // ETA changes every frame. Reuse the board when the actual next calls
+        // and their displayed calendar days are unchanged.
+        if self.selected == Some(id)
+            && self.rows.len() == count
+            && self.rows.iter().zip(&scratch[..count]).all(|(old, item)| {
+                item.is_some_and(|r| {
+                    old.reference == r.reference
+                        && old.headsign == r.headsign
+                        && old.trip == r.trip
+                        && old.departure == r.departure
+                        && old.day == r.day
+                        && old.hour == r.hour
+                        && old.minute == r.minute
+                })
+            })
+        {
+            return Ok(true);
+        }
+        self.page = 0;
         let rows: Vec<_> = scratch[..count]
             .iter()
             .flatten()
@@ -237,6 +259,80 @@ impl State {
         };
         Ok(true)
     }
+    // A nearby sign across the street can have the same name. Never attach
+    // calls unless both readers selected this exact placed sign.
+    fn calls(&self, sign: usize) -> &[Row] {
+        if self.selected == Some(sign) && self.availability == Availability::Ready {
+            &self.rows
+        } else {
+            &[]
+        }
+    }
+
+    pub fn turn_page(&mut self, sign: usize, live: usize, forward: bool) -> bool {
+        let pages = self.calls(sign).len().div_ceil(9 - live.min(6));
+        if pages < 2 {
+            return false;
+        }
+        let current = self.page.min(pages - 1);
+        self.page = if forward {
+            (current + 1).min(pages - 1)
+        } else {
+            current.saturating_sub(1)
+        };
+        true
+    }
+
+    /// Keep all six Source live slots. An ambient run has no timetable trip
+    /// identity, so a matching route number alone must never hide a call.
+    pub fn fill_board(&self, sign: usize, live: usize, cs: bool, rows: &mut [String; 12]) {
+        use std::fmt::Write;
+        let Some(stop) = self.prepared.as_ref().and_then(|p| p.stops.stops.get(sign)) else {
+            return;
+        };
+        let calls = self.calls(sign);
+        let start = 3 + live.min(6);
+        let size = rows.len() - start;
+        let pages = calls.len().div_ceil(size);
+        let page = self.page.min(pages.saturating_sub(1));
+        rows[2].push_str(if cs {
+            "AUTOBUSY ZE ZASTÁVKY "
+        } else {
+            "BUSES FROM "
+        });
+        rows[2].extend(stop.name.chars().take(40));
+        if pages > 1 {
+            let _ = write!(rows[2], "  PGUP/PGDN {}/{pages}", page + 1);
+        }
+        if calls.is_empty() && live == 0 {
+            rows[3].push_str(if cs {
+                "ZATÍM NEJEDE ŽÁDNÝ AUTOBUS"
+            } else {
+                "NO BUS DUE YET"
+            });
+        }
+        let days = if cs {
+            ["PO", "ÚT", "ST", "ČT", "PÁ", "SO", "NE"]
+        } else {
+            ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"]
+        };
+        for (row, call) in rows[start..].iter_mut().zip(calls.iter().skip(page * size)) {
+            row.extend(call.reference.chars().take(8));
+            row.push(' ');
+            if let Some(day) = call.day {
+                row.push_str(days[usize::from(day)]);
+                row.push(' ');
+            }
+            let _ = write!(row, "{:02}:{:02} ", call.hour, call.minute);
+            row.extend(call.headsign.chars().take(32));
+            row.push_str(if cs {
+                " · DLE JÍZDNÍHO ŘÁDU"
+            } else {
+                " · SCHEDULED"
+            });
+        }
+    }
+
     /// Full UTF-8 data stays in rows/status. The existing native bitmap font's
     /// Czech coverage and a procedural StopSign renderer are host release gates.
     pub fn lines(&self) -> &[String] {
@@ -244,5 +340,111 @@ impl State {
     }
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn station() -> State {
+        let routes = serde_json::json!({"lines":[{"ref":"176","to":"Centrum","pts":[[0,0],[500,0]],
+            "stops":[[100,"Švandovo divadlo","A"],[200,"Švandovo divadlo","B"]]}],"timetables":[buses::shard("A")]});
+        let mut data = serde_json::json!({"A":{}});
+        for id in 176..183 {
+            data["A"][id.to_string()] =
+                serde_json::json!({"weekday":[[300,"Centrum",format!("run-{id}")]]});
+        }
+        let mut p = Prepared::decode(
+            &serde_json::to_vec(&routes).unwrap(),
+            [(
+                buses::shard("A"),
+                serde_json::to_vec(&data).unwrap().as_slice(),
+            )],
+        )
+        .unwrap();
+        for stop in &mut p.stops.stops {
+            stop.placed = true;
+        }
+        let mut state = State::default();
+        state.install(p);
+        state
+    }
+
+    fn sample(state: &mut State, sign: usize, t: f64) {
+        let stop = &state.prepared.as_ref().unwrap().stops.stops[sign];
+        let (x, y) = (stop.x, stop.y);
+        assert!(
+            state
+                .update(
+                    0.25,
+                    &Clock {
+                        t,
+                        linked_time: false
+                    },
+                    x,
+                    y,
+                    true
+                )
+                .unwrap()
+        );
+        assert_eq!(state.selected, Some(sign));
+    }
+
+    #[test]
+    fn actual_book_keeps_live_rows_and_pages_all_distinct_calls() {
+        let mut state = station();
+        sample(&mut state, 0, 604799.);
+        let mut rows: [String; 12] = std::array::from_fn(|_| String::with_capacity(256));
+        for row in &mut rows[3..9] {
+            row.push_str("176 NOW");
+        }
+        let address = state.rows[0].headsign.as_ptr();
+        let revision = state.revision();
+        for (page, first) in [(1, 176), (2, 179), (3, 182)] {
+            for row in &mut rows[9..] {
+                row.clear();
+            }
+            rows[2].clear();
+            state.fill_board(0, 8, true, &mut rows);
+            assert!(rows[2].ends_with(&format!("PGUP/PGDN {page}/3")));
+            assert!(rows[3..9].iter().all(|r| r == "176 NOW"));
+            assert_eq!(
+                rows[9],
+                format!("{first} PO 00:05 Centrum · DLE JÍZDNÍHO ŘÁDU")
+            );
+            assert!(state.turn_page(0, 8, true));
+            sample(&mut state, 0, 604799.5);
+            assert_eq!(state.rows[0].headsign.as_ptr(), address);
+            assert_eq!(state.revision(), revision);
+        }
+        assert!(rows[10].is_empty() && rows[11].is_empty());
+        assert!(state.turn_page(0, 8, false));
+        assert_eq!(state.page, 1);
+        sample(&mut state, 0, 0.);
+        assert_eq!(state.page, 0);
+        for r in &mut rows {
+            r.clear();
+        }
+        state.fill_board(0, 0, false, &mut rows);
+        assert_eq!(rows[3], "176 00:05 Centrum · SCHEDULED");
+        assert_eq!(rows[9], "182 00:05 Centrum · SCHEDULED");
+        assert!(!state.turn_page(0, 0, true));
+    }
+
+    #[test]
+    fn same_name_across_the_street_cannot_inherit_departures() {
+        let mut state = station();
+        sample(&mut state, 0, 0.);
+        let mut rows = std::array::from_fn(|_| String::new());
+        state.fill_board(1, 0, true, &mut rows);
+        assert_eq!(rows[2], "AUTOBUSY ZE ZASTÁVKY Švandovo divadlo");
+        assert_eq!(rows[3], "ZATÍM NEJEDE ŽÁDNÝ AUTOBUS");
+        assert!(!state.turn_page(1, 6, true));
+        sample(&mut state, 1, 1.);
+        assert!(state.rows.is_empty());
+        assert_eq!(state.availability, Availability::ScheduleAbsent);
+        state.reset_scene();
+        assert!(state.selected.is_none() && state.rows.is_empty());
     }
 }

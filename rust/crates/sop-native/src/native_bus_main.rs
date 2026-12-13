@@ -74,6 +74,10 @@ pub struct Completed {
     epoch: u32,
     result: Result<(Arc<native_bus_assets::Prepared>, Arc<std::sync::Mutex<TemporaryCpu>>), String>,
 }
+pub struct Platform<'a> {
+    pub departures: &'a crate::native_departures::State,
+    pub door: Option<sop_core::city_identity::CityActorId>,
+}
 pub struct State {
     pub owner: Option<native_buses::State>,
     pub(crate) driver:Option<(sop_core::traffic::BusDriver,native_crowd::Driver)>,
@@ -186,7 +190,7 @@ impl State {
     pub fn rows(
         &mut self,
         traffic: &native_traffic::NativeTraffic,
-        door: Option<sop_core::city_identity::CityActorId>,
+        platform: Platform<'_>,
         hud: crate::native_passenger_hud::PassengerHud,
         balance: f64,
         driven:Option<(sop_core::city_identity::CityActorId,f64,bool)>,
@@ -196,7 +200,7 @@ impl State {
         crate::native_bus_hud::rows(owner,traffic,hud.lang,balance,driven,&self.pid,&mut self.rows)?;
         if driven.is_none() && !owner.active() {
             let cs = hud.lang == sop_app::persistence::preferences::Lang::Cs;
-            let destination = door.and_then(|id| owner.route_of(id)).map(|route| {
+            let destination = platform.door.and_then(|id| owner.route_of(id)).map(|route| {
                 let line = &owner.assets.service.lines[route];
                 (line.reference.as_str(), line.destination.as_str())
             });
@@ -204,8 +208,8 @@ impl State {
                 self.rows[1].clear();
                 crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, self.wait_scale, destination);
             }
-            if owner.board.due.is_empty() {
-                self.rows[3].push_str(if cs { "ZATÍM NEJEDE ŽÁDNÝ AUTOBUS" } else { "NO BUS DUE YET" });
+            if let Some(sign) = owner.board.selected {
+                platform.departures.fill_board(sign, owner.board.due.len(), cs, &mut self.rows);
             }
         }
         if driven.is_none() && self.active() {
@@ -638,6 +642,14 @@ impl App {
         if key==KeyCode::KeyF && self.bus_active(){self.bus_takeover()?;return Ok(true);}
         if key==KeyCode::KeyE && self.bus_service.driver.is_some() && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}
         if !self.bus_active() {
+            if matches!(key, KeyCode::PageUp | KeyCode::PageDown)
+                && !self.game.driving && !self.game.paused && self.game.walker.flight.is_none()
+                && !self.tram_service.owner.as_ref().is_some_and(|o| o.active() || o.board.selected().is_some())
+                && let Some(owner) = &self.bus_service.owner
+                && let Some(sign) = owner.board.selected
+            {
+                return Ok(self.departures.turn_page(sign, owner.board.due.len(), key == KeyCode::PageDown));
+            }
             // A shown board owns Space even inside eight seconds. Only the
             // speed-up policy depends on ETA, and flight keeps parachute input.
             return Ok(key == KeyCode::Space && self.game.walker.flight.is_none()
@@ -748,6 +760,7 @@ impl App {
             .and_then(|id| self.gpu.as_ref().and_then(|g| g.renderer.bus_draw_dents(id.encoded()))).map(serde_json::to_value).transpose().expect("finite validated bus dents").unwrap_or(serde_json::Value::Null);
         status["driver_pending"]=self.bus_service.driver.is_some().into();
         status["last_driver"]=serde_json::json!(self.bus_service.last_driver);
+        status["wait_scale"]=self.bus_service.wait_scale.into();
         status["takeovers"]=self.bus_service.takeovers.into();
         status["requested"] = self.options.buses.into();
         status["boardable"] = match (&self.bus_service.owner, &self.city_traffic, &self.gpu) {
