@@ -11328,7 +11328,10 @@ impl ApplicationHandler<Event> for App {
                 self.sync_car_probe_interest();
                 self.sync_stored_ground_spacing();
                 let stream_clock = self.profiler.clock();
+                let sync_phase=native_cpu_phase("physics_sync");
                 if let Err(e)=self.synchronize_r1(){self.fail(event_loop,format!("R1 source admission: {e:#}"));return;}
+                drop(sync_phase);
+                let city_phase=native_cpu_phase("stream_city");
                 let play_options = self.play_options();
                 if let Some(stream) = &mut self.streaming {
                     let target = (!self.exit_requested)
@@ -11405,6 +11408,8 @@ impl ApplicationHandler<Event> for App {
                     let ready=match self.retire_parking_tiles(){Ok(ready)=>ready,Err(error)=>{self.fail(event_loop,format!("Source parking semantic lifetime: {error:#}"));return;}};
                     if let Some(stream)=&mut self.streaming{stream.set_source_retirement_ready(ready);}
                 }
+                drop(city_phase);
+                let world_phase=native_cpu_phase("stream_world");
                 let overhead_load=match self.source_overhead_load(){Ok(v)=>v,Err(e)=>{self.fail(event_loop,format!("Source overhead keep: {e:#}"));return;}};
                 if let (Some(stream), Some(gpu)) = (&mut self.streaming, &mut self.gpu) {
                     let eye = photo_interest.map(|p|p.eye).or_else(||self
@@ -11512,12 +11517,17 @@ impl ApplicationHandler<Event> for App {
                     // fixed prefix or semantic onDrop can inspect these homes.
                     if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking published Source transfer: {error:#}"));return;}
                 }
+                drop(world_phase);
+                let close_phase=native_cpu_phase("stream_close");
                 if let(Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){let walker=(!self.game.driving&&self.game.boarding.play.is_none()&&self.game.walker_support.level.unwrap_or(0)==0&&self.game.walker.flight.is_none()&&!self.tram_service.active()&&!self.bus_service.active()&&!self.taxi.riding()&&!(self.funicular.active()||self.ferries.active()||self.boats.active())&&!self.metro_trip.active()&&!self.player_air.active()).then_some([self.game.walker.x,self.game.walker.y]);if let Err(error)=stream.update_close(u64::from(self.scene_epoch),camera.eye,self.graphics_settings.inputs().street,self.game.view!=sop_core::play::View::Overhead,walker,&mut self.physics,&mut gpu.renderer,&self.runtime,&self.proxy){self.fail(event_loop,format!("complete close facade publication: {error:#}"));return;}}
+                drop(close_phase);
+                let graphics_phase=native_cpu_phase("stream_quality");
                 self.poll_manual_quality();
                 self.poll_ground_spacing();
                 self.poll_shadow_edit();
                 self.poll_view_distance();
                 self.poll_car_probe();
+                drop(graphics_phase);
                 sample.stream_install_ms = elapsed(stream_clock);
                 self.maybe_prepare_restore();
                 self.start_screen_frame();

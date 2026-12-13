@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R445–446 · Windows preview and passenger taxis
+
+R446 aedf5d1ef, opt3 192abbc2, replaces R385 in the local preview manifest. The [wet estate run](evidence/rust-rapier-r2-smoke/1797180599619-12060/result.json) passed driving at 24 km/h, paused GPU recovery with matching spray, rail and water, owned save, exit, walking, menu reload and fresh restoration. Both runs exited 0. Ordinary unmuted FIFO Continue, T, F5 and close passed with Source-valid manual and exit records in `.codex-attachments/r446-playable-batch/normal-oldlink-1`. R385 and the player profile are preserved. Strict native and shared Wasm compilation passed.
+
+R445 added passenger taxi controls, ordering, seat, route, meter and settlement. R446 fixed cold taxi support, retained passage completion and the Auto mist sample mismatch behind R445's black output. [Zipp spawn](evidence/rust-rapier-r2-smoke/1797180476761-22792/result.json) reached real driving then lost the taxi to an accident. A clear-only seed check rejected the wet save before launch. The [new-game booking](evidence/rust-rapier-r2-smoke/1797180920496-8232/result.json) queued behind hatch 8 through step 5532. Boarding and payment remain open.
+
+Diagnostic Lidická, RTX 5060 Ti, 960×640 Auto. FIFO averaged 83.50 ms across 716 frames, p95 115.86 ms. Acquisition averaged 39.76 ms, simulation 17.11 ms, streaming 8.85 ms and HDR scene 7.74 ms. A temporary 49-owner refusal and long stationary stalls remain. Immediate averaged 52.21 ms across 1019 frames with 0.034 ms acquisition but the window capture stayed white. No performance or Immediate visual acceptance. See `.codex-attachments/r446-{measurements,immediate-measurements}.json`.
+
 ## 13 December 2026 — R444 · Passenger taxi routes and physical refits
 
 R444 added passenger taxi pickup search, planned stops, street and app driving policies and fare calculations. On Drtinova, Street, Zipp and Hopla each stopped and restarted the same Rapier body on dry and wet roads. Native ordering, boarding, ride presentation and settlement remain open.

@@ -280,21 +280,40 @@ impl State {
     /// Conservative pre-solve activation over the SAME real Source service
     /// poses; no visibility, route/RNG advancement or body installation.
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn road_contact_relevant(&self,car:&sop_core::driving::Car,height:Option<f64>,at:[f64;2])->bool {
-        let car_radius=crate::native_physics::driver::contact_radius(car);
-        self.service.actors().iter().any(|v|{
-            // Exactly freeze_bodies(at,430)'s Source cohort, including its
-            // already-retained rail bodies; never wake the whole city.
-            let p=v.parts[1];
-            if (p.x-at[0]).hypot(p.y-at[1])>430.&&!self.physics.contains(v.id){return false;}
-            let radius=car_radius+ALONG[ALONG.len()-1]+crate::native_motion::trams::BODY_RADIUS+2.5*v.speed.abs()/60.+0.05;
-            v.parts.iter().enumerate().any(|(i,p)|{
-                let dx=(car.x-p.x).abs();let dy=(car.y-p.y).abs();
-                // Reject distant service parts before support lookup or sqrt.
-                dx<=radius&&dy<=radius&&dx*dx+dy*dy<=radius*radius
-                    && parked_part_relevant(height, i, |part| self.body_height(v.id, part))
-            })
-        })
+    pub(crate) fn road_contacts(&self, at: [f64; 2]) -> impl Fn(&sop_core::driving::Car, Option<f64>) -> bool + '_ {
+        // The schedule and retained body set are immutable for this entire
+        // admission pass. Select freeze_bodies(at, 430)'s cohort only once.
+        let actors = self.service.actors();
+        let eligible = move |v: &sop_core::trams::Actor| {
+            let p = v.parts[1];
+            !((p.x - at[0]).hypot(p.y - at[1]) > 430. && !self.physics.contains(v.id))
+        };
+        let mut local = [None; MAX_TRAMS];
+        let mut count = 0;
+        if actors.len() <= local.len() {
+            for v in actors.iter().filter(|v| eligible(v)) {
+                local[count] = Some(v);
+                count += 1;
+            }
+        }
+        move |car, height| {
+            let car_radius = crate::native_physics::driver::contact_radius(car);
+            let touches = |v: &sop_core::trams::Actor| {
+                let radius = car_radius + ALONG[ALONG.len()-1] + crate::native_motion::trams::BODY_RADIUS
+                    + 2.5 * v.speed.abs() / 60. + 0.05;
+                v.parts.iter().enumerate().any(|(i, p)| {
+                    let dx = (car.x - p.x).abs();
+                    let dy = (car.y - p.y).abs();
+                    dx <= radius && dy <= radius && dx*dx + dy*dy <= radius*radius
+                        && parked_part_relevant(height, i, |part| self.body_height(v.id, part))
+                })
+            };
+            if actors.len() > local.len() {
+                actors.iter().any(|v| eligible(v) && touches(v))
+            } else {
+                local[..count].iter().flatten().copied().any(touches)
+            }
+        }
     }
     pub fn bodies(&self) -> &[Body] {
         &self.bodies

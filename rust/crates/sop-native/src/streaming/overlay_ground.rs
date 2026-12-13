@@ -7,6 +7,54 @@ use sop_world::{
     tile_job::PreparedTile,
 };
 
+#[derive(Debug)]
+struct Capacity;
+impl std::fmt::Display for Capacity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("complete overlay ground dependency union exceeds49 owners")
+    }
+}
+impl std::error::Error for Capacity {}
+pub(super) fn capacity_error(e: &anyhow::Error) -> bool {
+    e.is::<Capacity>()
+}
+fn projected(p: &PreparedTile) -> bool {
+    p.static_tram
+        .as_ref()
+        .ok()
+        .and_then(|b| b.as_deref())
+        .is_some_and(|b| {
+            b.parts.iter().any(|p| {
+                p.level == 0
+                    && !p.indices.is_empty()
+                    && matches!(
+                        p.kind,
+                        sop_world::static_tram::Kind::Rail | sop_world::static_tram::Kind::Trambed
+                    )
+            })
+        })
+}
+pub(super) fn defer_unallocated(
+    cache: &Cache<PreparedTile>,
+    demand: &mut [Demand],
+    render: &[TileId],
+) -> usize {
+    let mut count = 0;
+    for d in demand {
+        if d.gpu_requested
+            && !d.required
+            && !render.contains(&d.tile)
+            && cache
+                .resident(d.tile)
+                .is_some_and(|r| r.payload.as_ref().is_some_and(projected) && r.gpu_bytes == 0)
+        {
+            d.gpu_requested = false;
+            count += 1;
+        }
+    }
+    count
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Tiles {
     rows: [TileId; 49],
@@ -23,10 +71,7 @@ impl Default for Tiles {
 impl Tiles {
     pub fn add(&mut self, id: TileId) -> Result<()> {
         if !self.contains(id) {
-            ensure!(
-                self.len < 49,
-                "complete overlay ground dependency union exceeds49 owners"
-            );
+            ensure!(self.len < self.rows.len(), Capacity);
             self.rows[self.len] = id;
             self.len += 1;
         }
@@ -66,22 +111,7 @@ impl Plan {
             let draw = demand.iter().any(|d| d.tile == r.ticket.tile && (d.required || d.gpu_requested))
                 || render.contains(&r.ticket.tile)
                 || r.gpu_bytes != 0;
-            let source = p
-                .static_tram
-                .as_ref()
-                .ok()
-                .and_then(|b| b.as_deref())
-                .is_some_and(|b| {
-                    b.parts.iter().any(|p| {
-                        p.level == 0
-                            && !p.indices.is_empty()
-                            && matches!(
-                                p.kind,
-                                sop_world::static_tram::Kind::Rail
-                                    | sop_world::static_tram::Kind::Trambed
-                            )
-                    })
-                });
+            let source = projected(p);
             if source {
                 if draw {
                     out.sources.add(r.ticket.tile)?;
@@ -249,6 +279,13 @@ mod tests {
         // Exact R281 retained independent render union and its nine floor donors.
         let mut render=Vec::new();for i in 50..=54{for j in 56..=63{if (i,j)!=(53,56){render.push(TileId(i,j));}}}
         assert_eq!(render.len(),39);
+        let mut optional=[Demand{tile:home,gpu_requested:true,required:false,cpu_required:true,priority:99}];
+        assert_eq!(defer_unallocated(&cache,&mut optional,&[home]),0);
+        optional[0].required=true;
+        assert_eq!(defer_unallocated(&cache,&mut optional,&[]),0);
+        optional[0].required=false;
+        assert_eq!(defer_unallocated(&cache,&mut optional,&[]),1);
+        assert!(optional[0].cpu_required&&!optional[0].gpu_requested);
         let floors=[TileId(49,57),TileId(51,55),TileId(51,64),TileId(52,55),TileId(54,55),TileId(54,64),TileId(55,58),home,TileId(55,62)];
         let mut rows:Vec<_>=render.iter().map(|&tile|Demand{tile,gpu_requested:true,..demand(tile)}).collect();
         rows.extend(floors.map(demand));rows.push(demand(chosen));assert_eq!(rows.len(),49);

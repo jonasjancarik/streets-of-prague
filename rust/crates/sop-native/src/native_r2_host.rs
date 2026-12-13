@@ -604,10 +604,11 @@ impl App {
             // roster. Fund the same rider and bag before the solve even if
             // no other road vehicle reaches this section of track.
             let rail_at=self.player_air.effects.as_ref().map_or(me,|c|c.me);
+            let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts(rail_at));
             let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
                 .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
                 .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
-                    ||self.tram_service.owner.as_ref().is_some_and(|t|t.road_contact_relevant(&v.car,v.support.height,rail_at))
+                    ||rail.as_ref().is_some_and(|test|test(&v.car,v.support.height))
                     ||original.into_iter().chain(owned.map(|(_,c,m)|(c,m))).any(|(c,m)|crate::native_physics::driver::contact_reachable(&v.car,v.support.height,c,Some(m[3][1])))
                     ||traffic.into_iter().flat_map(|t|t.agents()).map(|a|a.vehicle()).chain(motion.into_iter().flat_map(|m|m.loose()).map(|a|a.vehicle()))
                         .any(|other|other.id()!=v.id()&&crate::native_physics::driver::contact_reachable(&v.car,v.support.height,&other.car,other.support.height))))
@@ -836,6 +837,8 @@ impl App {
         let owned=owned_id.and_then(|id|self.player_vehicle.body(&self.game,Key::City(id)));
         let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
         let rail_at=self.player_air.effects.as_ref().map(|c|c.me).or_else(||self.player_air.current().map(|(_,s)|s.point)).unwrap_or(if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]});
+        let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts(rail_at));
+        let funicular=self.funicular.contact_frame();
         let fire_relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,registry:&crate::native_parking_registry::Registry|->Result<bool>{
             let height=support.height;
             // Actual current owners, not last-frame DTO positions. A long
@@ -885,8 +888,8 @@ impl App {
                 let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if delta.length_squared()>0.{((c-a).dot(delta)/delta.length_squared()).clamp(0.,1.)}else{0.};
                 if c.distance_squared(a+delta*t)<=crate::native_physics::driver::contact_radius(car).powi(2){return Ok(true);}
             }
-            if self.tram_service.owner.as_ref().is_some_and(|t|t.road_contact_relevant(car,height,rail_at)){return Ok(true);}
-            if self.funicular.contact_frame().is_some_and(|f|f.bodies.into_iter().flatten().any(|b|{
+            if rail.as_ref().is_some_and(|test|test(car,height)){return Ok(true);}
+            if funicular.as_ref().is_some_and(|f|f.bodies.iter().flatten().any(|b|{
                 let radius=crate::native_physics::driver::contact_radius(car)+b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05;
                 !sop_core::driving::body_contact::apart(height,Some(b.height))&&(car.x-b.point[0]).hypot(car.y-b.point[1])<=radius
             })){return Ok(true);}

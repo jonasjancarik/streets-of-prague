@@ -1166,6 +1166,9 @@ impl Streaming {
                 self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
             if !cold_support && render_union.is_some() && !needs_room && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
                 self.retain_openings(&mut demand);
+                if matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_)) {
+                    support_residency::reuse_support(&self.cache, &mut demand);
+                }
             }
             let retired=if let Some((union,_ground,_credit))=&render_union{self.cache.reconcile_render_union(demand,union.slice())?}else{drop(demand);Vec::new()};
             for ticket in retired {

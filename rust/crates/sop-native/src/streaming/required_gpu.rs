@@ -265,7 +265,25 @@ impl Streaming {
         overhead: Option<([f64;2],f64)>,
     ) -> Result<(Tiles, overlay_ground::Plan, Option<TemporaryCpu>)> {
         let tiles = self.collect_render_union(renderer, Some(demand),overhead)?;
-        let ground=overlay_ground::Plan::prepare(&self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice())?;
+        let ground = match overlay_ground::Plan::prepare(
+            &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
+        ) {
+            Ok(plan) => plan,
+            // A speculative image can have its own rail receivers. Defer
+            // only unallocated, unprotected images and recompute the entire
+            // union. Retained pages still require their original receivers.
+            Err(error) if overlay_ground::capacity_error(&error) => {
+                let deferred = overlay_ground::defer_unallocated(
+                    &self.cache, demand, tiles.slice(),
+                );
+                if deferred == 0 { return Err(error); }
+                self.view_distance.deferred += deferred;
+                overlay_ground::Plan::prepare(
+                    &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
+                )?
+            }
+            Err(error) => return Err(error),
+        };
         let mut complete = tiles;
         for &id in ground.cpu.slice(){complete.add(id).with_context(||format!("projected ground receiver {id:?}"))?;}
         for row in demand.iter().filter(|d| d.required || d.cpu_required) {

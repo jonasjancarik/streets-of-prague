@@ -44,10 +44,102 @@ pub(super) fn retain<T>(
     });
 }
 
+/// Keep already-paid collision worlds when a transient support request ends.
+/// This runs only after the actual rendering, ground and actor union is final.
+/// No new job, render page, slot reservation or physics obligation is created.
+/// A subsequent request for the tile reinstates its ordinary priority.
+pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>) {
+    const IDLE: u64 = u64::MAX - 1;
+    let limit = demand.capacity().min(cache.tile_limit());
+    if demand.len() >= limit
+        || cache.cpu_headroom() < WORKER_BYTES
+        || cache.residents().any(|r| r.cpu_rejection.is_some())
+    {
+        return;
+    }
+    // Prefer support used in this interval to older idle rows.
+    for idle in [false, true] {
+        for r in cache.residents() {
+            if demand.len() >= limit {
+                return;
+            }
+            if r.readiness != Readiness::Collision
+                || r.payload.is_none()
+                || r.gpu_bytes != 0
+                || r.gpu_requested()
+                || !(if idle {
+                    r.priority() == IDLE
+                } else {
+                    r.cpu_required()
+                })
+                || demand.iter().any(|d| d.tile == r.ticket.tile)
+            {
+                continue;
+            }
+            demand.push(Demand {
+                tile: r.ticket.tile,
+                priority: IDLE,
+                required: false,
+                cpu_required: false,
+                gpu_requested: false,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use sop_world::streaming::Budget;
+
+    #[test]
+    fn idle_support_reuses_only_paid_spare_rows_and_yields_to_pressure() {
+        let mut cache = Cache::new(Budget {
+            tiles: 3,
+            jobs: 2,
+            cpu_bytes: WORKER_BYTES + 20,
+            gpu_bytes: 100,
+        })
+        .unwrap();
+        let support = |x| Demand {
+            tile: TileId(x, 0),
+            priority: 1,
+            required: false,
+            cpu_required: true,
+            gpu_requested: false,
+        };
+        cache.reconcile([support(1), support(2)]).unwrap();
+        let jobs = cache.requests();
+        assert_eq!(jobs.len(), 2);
+        for &ticket in &jobs {
+            assert!(cache.finish(ticket, Ok(((), 10))));
+        }
+        let mut d = Vec::with_capacity(3);
+        d.push(support(3));
+        reuse_support(&cache, &mut d);
+        assert_eq!(d.len(), 3);
+        assert!(
+            d[1..]
+                .iter()
+                .all(|r| !r.required && !r.cpu_required && !r.gpu_requested)
+        );
+        assert!(cache.reconcile(d).unwrap().is_empty());
+        let next = cache.requests();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].tile, TileId(3, 0));
+        let mut d = Vec::with_capacity(3);
+        d.extend([support(3), support(2)]);
+        reuse_support(&cache, &mut d);
+        assert_eq!(d.len(), 3);
+        assert_eq!(d[2].tile, TileId(1, 0));
+        assert!(cache.reconcile(d).unwrap().is_empty());
+        assert_eq!(cache.resident(TileId(2, 0)).unwrap().ticket, jobs[1]);
+        let _pressure = cache.reserve_temporary_cpu(1).unwrap();
+        let mut d = Vec::with_capacity(3);
+        d.push(support(2));
+        reuse_support(&cache, &mut d);
+        assert_eq!(d.len(), 1);
+    }
 
     #[test]
     fn support_keeps_paid_neighbors_only_while_a_complete_worker_fits() {
