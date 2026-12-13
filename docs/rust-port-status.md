@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R405 · Current street in native saves
+
+R405 captured Jiráskův most from the live graph on the lower quay, matching the original StreetNames query. The Czech catalog showed the corrected manual slot alongside the unchanged Stará ulice import. Three processes exited 0. Unknown weather, job, reputation and root fields survived.
+
+0cc02ce50 replaces unconditional null on new saves and stale imported labels on resave. The bounded query visits live named drive and walk segments, filters by actual batch extents, and resolves distance ties by Source cell and graph order. The last label survives unnamed gaps. A graph reservation keeps just the label alive during writes. Three focused tests passed in .codex-attachments/r405streetsb.log, including the original Újezd fixtures and reversed receipt order. Native strict 53.895s, opt3 304.811s, frozen 7bc884f8, shared Wasm compilation 45.725s.
+
+[Attempt 1](evidence/rust-save-transfer/1797142824870-3364/result.json) failed after 60.112s with one streaming job pending at the first preview, PID28472 exit0. [Attempt 2](evidence/rust-save-transfer/1797142908111-24164/result.json) failed after 177.225s. The original 15s support wait covered preview readiness but the observer still expected two processes after adding a third launch. All three exited 0. [Attempt 3](evidence/rust-save-transfer/1797143122383-33176/result.json) passed in 181.975s with exactly three clean exits (29448, 19164, 12736), wrong-area and duplicate refusals, English and Czech previews, exact accented-path transfer, one actual tick per launch and fresh restoration of the new slot. Reviewed all five captures including the [corrected Czech catalog](evidence/rust-save-transfer/1797143122383-33176/corrected-street-cs.png). This covers a resumed Foot save. New-game, moving vehicle, Metro and funicular street labels need live verification. OS drop, real quota exhaustion and cross-platform coverage remain open. R385 stays the preview.
+
 ## 13 December 2026 — R403–R404 · Hatch door depth
 
 R404 restored the painted Hatch doors at Újezd B in two third-person captures. A fixed-pose Vulkan comparison reproduced the lining on both cars without invariant position. Both integrated checks failed the separate requirement to observe a civilian correction. Both returned to pavement and exited cleanly.
