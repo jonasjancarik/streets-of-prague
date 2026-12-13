@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R396 · Standing queries and projected headings
+
+R395 replayed all 164 swept bounds and 3,741 Source trees at Újezd. The old search stopped at row 438. Metered occupied-row lookup finished at 58,677/65,536 with six required colliders. R396 covers heading changes after near-vertical rotation. Daytime reached 10,289 observed ticks before a control reset. No T15 boarding or shift acceptance.
+
+R395 de3ec27b7 used the [R394 refusal log](evidence/rust-tram-passenger-smoke/1797134958666-1312/native-0.log). The first reader rejected a nine-home poll against ten at refusal. The revised reader verifies the nine tickets and the newly logged 51_63 generation 68 with 537 rows. The old query reproduced work 65,541 exactly. Three focused checks passed with the new lookup, including wide spans and exact candidate order. See .codex-attachments/r395{base,before,rank}.log. This replays selection only. [R395 daytime](evidence/rust-tram-passenger-smoke/1797135473083-25580/result.json) passed step 593 but stopped on dormant car contact 3907/3908 at stamp 2/2294. Last poll 2290, owned 9028 exit 0.
+
+R396 e86ada97a keeps existing 3D response, floor and ownership checks. A small rotation exiting the heading hold could change the projected circle footprint sharply. The focused case failed on the old check and passed alongside the existing separation test (.codex-attachments/r396old.log and r396tip.log). Car 3907 was airborne at the last poll. The exact failed pre-step poses are unknown. [R396 daytime](evidence/rust-tram-passenger-smoke/1797135893716-11236/result.json) passed the previous stops with the same Foot record, full High R2 and immediate presentation. Control read ECONNRESET after the last successful poll, Scene fault false, PID 32256 SIGTERM cleanup. Cause unknown. Shared Wasm compilation passed in 13.808 s. R385 remains the preview.
+
 ## 13 December 2026 — R394 · Újezd contact checks
 
 R393 uses Source deck queries for untracked bus, tram, funicular and fallback aircraft exits. R394 covers the shared middle cab height in parked contact promotion. Újezd B still blocks the shift. Night hit DormantContact and two daytime waits stopped at 593 observed ticks. The second captured 164 swept bounds and 65,541 work units at 51_63 row 438.
