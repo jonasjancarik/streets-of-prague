@@ -51,12 +51,19 @@ impl Physics{
         ensure!(epoch>0&&clock.is_finite(),"actual tram physics epoch/clock");
         self.needed.clear();self.staged.clear();self.hold=None;
         let selected=|v:&sop_core::trams::Actor|rider==Some(v.id)||v.parts.iter().any(|p|near(p.x,p.y,v.speed));
-        let count=service.actors().iter().filter(|v|selected(v)).count();
+        // Immutable centres and service poses stay fixed through preparation.
+        // Query them once, then use the same cohort for bounds and all bogies.
+        let actors=service.actors();
+        let mut included=[false;sop_core::trams::MAX_TRAMS];
+        ensure!(actors.len()<=included.len(),"tram service roster capacity");
+        for (flag,v) in included.iter_mut().zip(actors.iter()){*flag=selected(v);}
+        let cohort=||actors.iter().zip(included.iter()).filter_map(|(v,on)|on.then_some(v));
+        let count=cohort().count();
         self.peak_trams=self.peak_trams.max(count);
         // Check the whole union before terrain work or any partial group append.
         if count>MAX_TRAMS||count*3>input.remaining().saturating_sub(reserved){self.hold=Some("actual_tram_whole_group_capacity");return Ok(self.hold);}
-        for v in service.actors().iter().filter(|v|selected(v)){for p in v.parts{let extent=SECTION/2.+2.+v.speed.abs()/60.;self.needed.push([p.x-extent,p.y-extent,p.x+extent,p.y+extent]);}}
-        for v in service.actors().iter().filter(|v|selected(v)){
+        for v in cohort(){for p in v.parts{let extent=SECTION/2.+2.+v.speed.abs()/60.;self.needed.push([p.x-extent,p.y-extent,p.x+extent,p.y+extent]);}}
+        for v in cohort(){
             let mut supports=self.retained.iter().find(|r|r.id==v.id).map_or_else(||std::array::from_fn(|_|Support::default()),|r|r.support.clone());
             let profiles=self.profiles[kind(v.kind)];
             let velocity=[v.parts[1].angle.cos()*v.speed,0.,-v.parts[1].angle.sin()*v.speed];

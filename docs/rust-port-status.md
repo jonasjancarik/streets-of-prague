@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R452 · Playable preview, retained save and frame costs
+
+Delivered 98873f780, opt3 a03fa01a. A captured refresh now yields to required Scene preparation before it can own the lane. F5 survives a retained resume and exit reports the wait. The ordinary FIFO run passed step 698, reached 1,229 observed steps and validated manual and exit saves. [Wet driving, recovery, walking, menu and fresh restore](evidence/rust-rapier-r2-smoke/1797187378818-25880/result.json) passed with both exits 0. Previous players preserved. Batched page uploads retain per-chunk accounting. The phase budget admitted wall 2821 with 182,502 vertices in the frontage replay. Missing wall sources remain open.
+
+Lidická on Auto averaged 84.55 ms per frame with FIFO, including 40.41 ms acquisition. Mailbox averaged 38.59 ms including 0.034 ms acquisition across 1,405 frames. Both Mailbox saves validated, exit 0. Windows capture showed a white client area, so FIFO remains the default. See `.codex-attachments/r452-{,mailbox-}measurements.json`. [Zipp to Anděl](evidence/rust-rapier-r2-smoke/1797187541955-27100/result.json) stopped behind motorcycle 16 before the hatch. The 75.44 m progress timeout failed. No full arrival, frame rate or parity claim.
+
 ## 13 December 2026 — R451 · City CPU cost and taxi turning
 
 R451 28e777e12, opt3 37b51966, withheld. On Lidická, the sampled step 30–660 window reduced mean city work 9.58 → 6.65 ms and R2 preparation 6.68 → 5.61 ms (`.codex-attachments/r451-steps-30-660.json`). Proxy holes keep their order and handles. The ordinary Vulkan run then held step 698 for 137 samples. An uncharged 54_57 replacement waited for required Scene preparation while owning the shared lane. Manual save released. Exit timed out and the private observer terminated the process. No frame-rate or clean exit pass.

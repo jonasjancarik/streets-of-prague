@@ -347,6 +347,10 @@ impl State {
     pub fn r2_parked_prop_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
         self.scene.as_deref().map_or(Ok(false),|s|s.r2_parked_prop_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("parked actual dynamic prop query: {e:?}")))
     }
+    pub fn parked_prop_queries(&self,epoch:u64)->impl Fn(&Car,Option<f64>)->Result<bool>+'_ {
+        let queries=self.scene.as_deref().map(|s|s.parked_prop_queries(epoch));
+        move |car,h|queries.as_ref().map_or(Ok(false),|q|q(car,h).map_err(|e|anyhow::anyhow!("parked actual dynamic prop query: {e:?}")))
+    }
     pub fn r2_prop_proxy_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
         self.scene.as_deref().map_or(Ok(false),|scene|scene.r2_prop_proxy_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("R2 actual prop query envelope: {e:?}")))
     }
@@ -488,10 +492,12 @@ impl State {
     #[allow(clippy::too_many_arguments,reason="Explicit same-Scene source owners, immutable preflight and borrowed full-ID roster")]
     pub fn run_r2_pair_ridden(&mut self,epoch:u64,car:&mut Car,controls:Option<sop_core::driving::Controls>,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut crate::native_physics::ridden::Inputs<'_>)->Result<(sop_core::play::native_car::Step,Option<sop_core::play::native_car::Step>)>{
         ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 fixed boundary absent");
+        let _solve=crate::native_cpu_phase("r2_solve");
         self.scene.as_deref_mut().context("R2 Scene absent")?.run_r2_pair_ridden(epoch,car,controls,owned,input,road,ridden).map_err(|e|anyhow::anyhow!("R2 one keyed world step: {e:?}"))
     }
     pub fn run_r2_without_original(&mut self,epoch:u64,owned:Option<(sop_core::city_identity::CityActorId,&mut Car,Option<sop_core::driving::Controls>)>,input:&crate::native_physics::actors::Inputs,road:sop_core::vehicle::RoadConditions,ridden:&mut crate::native_physics::ridden::Inputs<'_>)->Result<Option<sop_core::play::native_car::Step>>{
         ensure!(self.r2_requested&&self.before.is_some()&&epoch==self.epoch,"R2 no-Original fixed boundary absent");
+        let _solve=crate::native_cpu_phase("r2_solve");
         self.scene.as_deref_mut().context("R2 Scene absent")?.run_r2_without_original(epoch,owned,input,road,ridden).map_err(|e|anyhow::anyhow!("R2 actual body world step: {e:?}"))
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}

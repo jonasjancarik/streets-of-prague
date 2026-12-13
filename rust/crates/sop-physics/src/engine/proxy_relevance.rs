@@ -9,6 +9,10 @@ fn prop_relevant(
     centre: Vector,
     radius: f64,
 ) -> Result<bool, Error> {
+    let (min,max)=prop_bounds(backend,collider)?;
+    Ok((centre - centre.clamp(min,max)).length_squared() <= radius * radius)
+}
+fn prop_bounds(backend:&Backend, collider:ColliderHandle) -> Result<(Vector,Vector),Error> {
     let collider = &backend.world.colliders[collider];
     let body = &backend.world.bodies[collider.parent().ok_or(Error::Backend)?];
     // Compose current transforms, including a just-detached/sleeping prop.
@@ -22,11 +26,32 @@ fn prop_relevant(
     if !sweep.is_finite() {
         return Err(Error::Invalid);
     }
-    let closest = centre.clamp(
-        bounds.mins - Vector::splat(sweep),
-        bounds.maxs + Vector::splat(sweep),
-    );
-    Ok((centre - closest).length_squared() <= radius * radius)
+    Ok((bounds.mins - Vector::splat(sweep),bounds.maxs + Vector::splat(sweep)))
+}
+
+struct ParkedSweeps {
+    bounds: [Result<(Vector,Vector),Error>;64],
+    len: usize,
+}
+
+impl ParkedSweeps {
+    fn capture(backend:&Backend, bodies:impl Iterator<Item=super::backend::Body>)->Option<Self>{
+        let mut out=Self{bounds:[Err(Error::Invalid);64],len:0};
+        for body in bodies {
+            if backend.world.bodies[body.body].is_fixed(){continue;}
+            *out.bounds.get_mut(out.len)?=prop_bounds(backend,body.collider);
+            out.len+=1;
+        }
+        Some(out)
+    }
+
+    fn relevant(&self,centre:Vector,radius:f64)->Result<bool,Error>{
+        for &bounds in &self.bounds[..self.len]{
+            let(min,max)=bounds?;
+            if (centre-centre.clamp(min,max)).length_squared()<=radius*radius{return Ok(true);}
+        }
+        Ok(false)
+    }
 }
 
 impl Scene {
@@ -38,6 +63,21 @@ impl Scene {
         if !radius.is_finite()||!height.is_finite(){return Err(Error::Invalid);}
         let centre=Vector::new(car.x,height,-car.y);
         for p in &self.props{if !self.backend.world.bodies[p.body.body].is_fixed()&&prop_relevant(&self.backend,p.body.collider,centre,radius)?{return Ok(true);}}Ok(false)
+    }
+    /// One immutable Scene borrow for a whole parked roster. Store actual
+    /// dynamic sweeps in traversal order. Larger scenes use the full scalar
+    /// query, never a clipped subset. No reference survives the next solve.
+    pub fn parked_prop_queries(&self,epoch:u64)->impl Fn(&Car,Option<f64>)->Result<bool,Error>+'_ {
+        let sweeps=ParkedSweeps::capture(&self.backend,self.props.iter().map(|p|p.body));
+        move |car,height|{
+            let Some(sweeps)=&sweeps else{return self.r2_parked_prop_relevant(epoch,car,height);};
+            self.check_epoch(epoch)?;
+            let Some(h)=car.external_motion.map(|_|car.origin[2]).or(height)else{return Ok(true);};
+            let radius=driver::contact_radius(car);
+            if !radius.is_finite()||!h.is_finite(){return Err(Error::Invalid);}
+            let centre=Vector::new(car.x,h,-car.y);
+            sweeps.relevant(centre,radius)
+        }
     }
     pub fn r2_prop_proxy_relevant(
         &self,
@@ -355,9 +395,18 @@ mod tests {
         let centre = Vector::new(estate.x, 12.300460835533732, -estate.y);
         let radius = driver::contact_radius(&estate);
         assert!(prop_relevant(&backend, prop.collider, centre, radius).unwrap());
+        let fixed=ParkedSweeps::capture(&backend,std::iter::once(prop)).unwrap();
+        assert!(!fixed.relevant(centre,radius).unwrap());
         backend.world.bodies[prop.body]
             .set_body_type(rapier3d_f64::prelude::RigidBodyType::Dynamic, true);
         backend.world.bodies[prop.body].sleep();
+        let sleeping=ParkedSweeps::capture(&backend,std::iter::once(prop)).unwrap();
+        for offset in 0..80{
+            let at=centre+Vector::X*(offset as f64/10.);
+            assert_eq!(sleeping.relevant(at,radius),prop_relevant(&backend,prop.collider,at,radius));
+        }
+        assert!(ParkedSweeps::capture(&backend,std::iter::repeat_n(prop,64)).is_some());
+        assert!(ParkedSweeps::capture(&backend,std::iter::repeat_n(prop,65)).is_none());
         assert!(prop_relevant(&backend, prop.collider, centre, radius).unwrap());
         assert!(!prop_relevant(&backend, prop.collider, centre + Vector::X * 16., radius).unwrap());
     }

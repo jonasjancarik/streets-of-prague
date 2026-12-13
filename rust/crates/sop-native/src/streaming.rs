@@ -1383,6 +1383,7 @@ impl Streaming {
         }
         drop(request_phase);
         let projection_phase = phase("world_projection");
+        let _project_jobs=phase("project_jobs");
         // Give the player's actual water page the first idle optional cook.
         // Subsequent planners see the normal pending job and worker credit.
         let point = if game.driving { [game.car.x, game.car.y] } else { [game.walker.x, game.walker.y] };
@@ -1423,6 +1424,8 @@ impl Streaming {
                 }
             }
         }
+        drop(_project_jobs);
+        let _project_primary=phase("project_primary");
         let mut ready: Vec<_> = self
             .cache
             .residents()
@@ -1525,6 +1528,8 @@ impl Streaming {
                 break;
             }
         }
+        drop(_project_primary);
+        let _project_extras=phase("project_extras");
         self.retire_render_fallbacks(renderer)?;
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
         // The exact mandatory actor claim is retried at the start of this
@@ -1537,6 +1542,7 @@ impl Streaming {
         self.tram_rails.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
         self.tram_bed.upload(&mut self.cache,renderer,&mut bytes_left,None)?;
         }
+        drop(_project_extras);
         drop(projection_phase);
         let ready = self.can_tick_with_options(game, options);
         if ready && !self.ready {

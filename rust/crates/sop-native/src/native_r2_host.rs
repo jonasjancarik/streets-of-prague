@@ -260,10 +260,13 @@ impl App {
             }
             self.physics.r2_prop_proxy_relevant(u64::from(self.scene_epoch),car,height)
         };
-        let mut peer_centres=[None;crate::native_ridden_host::CAPACITY];
-        for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref()).enumerate(){peer_centres[i]=Some(p);}
+        // Select from the resolved centres only. Keep the same owner order,
+        // including the current finite roster's missing-owner checks.
+        let mut peer_centres=[[0.;2];crate::native_ridden_host::CAPACITY];
+        let mut peer_count=0;
+        for (i,p) in ridden_plan.centres(self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref()).enumerate(){peer_centres[i]=p;peer_count=i+1;}
         let near = |x: f64, y: f64, v: f64| -> bool {
-            centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres.into_iter().flatten()).any(|at|
+            centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres[..peer_count].iter().copied()).any(|at|
                 (x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt())
         };
         // Source throws use the OTHER presolve contact-point velocity. Include
@@ -422,6 +425,7 @@ impl App {
         if let Some(m)=self.medical.owner.as_deref_mut()&&let Some(reason)=m.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(f)=self.fire.owner.as_deref_mut()&&let Some(reason)=f.append_r2(&mut input,&ridden_plan,&near,&world,&mut admission_support)?{if let Some(prefix)=self.r2_prefix.as_mut(){prefix.support=admission_support;}hold!(reason);}
         if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
+        let _r2_people=crate::native_cpu_phase("r2_people");
         if let Some(crowd) = &self.city_crowd {
             let mut civilian_proxies=0;
             for (id,p,held) in crowd.contact_people() {
@@ -459,6 +463,7 @@ impl App {
             let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||self.physics.r2_prop_centres().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
             if let Some(reason)=trams.prepare_physics(self.progress.clock.t,&world,&rail_near,&mut input,ridden_plan.len())?{hold!(reason);}
         }
+        drop(_r2_people);
         drop(subphase);
         let subphase = crate::native_cpu_phase("r2_pairs");
         let cars = input
@@ -592,7 +597,7 @@ impl App {
             let Some(stream)=self.streaming.as_ref()else{hold!("actual_rider_graph");};
             let Some(view)=self.cycle_visuals.as_ref()else{hold!("actual_rider_picture");};
             anyhow::ensure!(view.assets.owns(&mvp.avatar),"actual rider FigureKit owner");
-            let near=|x:f64,y:f64,v:f64|centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres.into_iter().flatten()).any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
+            let near=|x:f64,y:f64,v:f64|centres.into_iter().chain(self.player_air.flight_target()).chain(self.player_air.owner.iter().flat_map(|o|o.contact_centres(me))).chain(peer_centres[..peer_count].iter().copied()).any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
             let Some(gpu)=self.gpu.as_ref()else{hold!("actual_rider_picture");};
             if !crate::native_cycle_view::Ready::from_renderer(&gpu.renderer).basic()
                 ||!gpu.renderer.simple_people_owns(&mvp.avatar)
@@ -846,6 +851,7 @@ impl App {
         let owned=owned_id.and_then(|id|self.player_vehicle.body(&self.game,Key::City(id)));
         let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
         let rail_at=self.player_air.effects.as_ref().map(|c|c.me).or_else(||self.player_air.current().map(|(_,s)|s.point)).unwrap_or(if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]});
+        let walker_query=walker.as_ref().map(Snapshot::car_query);
         let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts(rail_at));
         let funicular=self.funicular.contact_frame();
         let fire_relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,registry:&crate::native_parking_registry::Registry|->Result<bool>{
@@ -877,7 +883,7 @@ impl App {
         let arriving_bus = self.bus_service.owner.as_ref()
             .filter(|bus| bus.pending_origin() != Some(crate::native_buses::Origin::Refill))
             .and_then(|bus| bus.spawn_point());
-        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
+        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(&Car,Option<f64>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
             let height=support.height;
             if arriving_bus.is_some_and(|[x, y]| (car.x-x).hypot(car.y-y) <= 16. + car.dimensions().length) {
                 return Ok(true);
@@ -890,7 +896,7 @@ impl App {
             // Same actual interaction catchment used by finite nearby ownership;
             // no nearest-N filter, and no removal while a door/approach is active.
             if !self.game.driving&&!external_walker&&(car.x-me[0]).hypot(car.y-me[1])<=16.+car.dimensions().length{return Ok(true);}
-            if walker.as_ref().map(|w|w.car_query_relevant(car,height)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
+            if walker_query.as_ref().map(|query|query(car,height)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
             if self.player_air.owner.iter().flat_map(|o|o.contact_centres(me)).any(|p|(car.x-p[0]).abs()<=8.+car.dimensions().length&&(car.y-p[1]).abs()<=8.+car.dimensions().length){return Ok(true);}
             if let Some(camera)=self.camera{
                 let a=glam::DVec3::from_array(camera.eye);let b=glam::DVec3::from_array(camera.target);let delta=b-a;
@@ -902,16 +908,17 @@ impl App {
                 let radius=crate::native_physics::driver::contact_radius(car)+b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05;
                 !sop_core::driving::body_contact::apart(height,Some(b.height))&&(car.x-b.point[0]).hypot(car.y-b.point[1])<=radius
             })){return Ok(true);}
-            physics.r2_parked_prop_relevant(u64::from(self.scene_epoch),car,height)
+            props(car,height)
         };
         // A taken car loses its Source tileCars association only at takeSeat;
         // an approach/cancellation retains it and the same reserved Motion owner.
         if self.game.driving&&let Some(id)=owned_id&&registry.linked(id){registry.taken(id)?;}
-        for row in 0..registry.count(){
-            let Some(id)=registry.active_at(row)else{continue;};
+        for home in 0..registry.home_len(){
+        for row in 0..registry.home_count(home){
+            let Some(id)=registry.home_active_at(home,row)else{continue;};
             let Some(v)=motion.vehicle(id)else{continue;};
             let key=sop_core::fire::Key::City(id);
-            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?||relevant(id,&v.car,&v.support,motion,traffic,&self.physics,None)?{continue;}
+            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?||relevant(id,&v.car,&v.support,motion,traffic,&|c,h|self.physics.r2_parked_prop_relevant(u64::from(self.scene_epoch),c,h),None)?{continue;}
             match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
             if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
             traffic.parked_handback_ready()?;
@@ -924,11 +931,12 @@ impl App {
             registry.commit_handback(plan,witness,vehicle)?;
             traffic.forget_parked_active_snapshot(id);
             traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
-        }
+        }}
         // A genuine zero-census Registry may still use the primary pool. Only
         // an actual logical target requires its separately funded parked pool.
         let parked_ids=traffic.police_ids().parked_pool();
         let planned = {
+            let props=self.physics.parked_prop_queries(u64::from(self.scene_epoch));
             let index=parked_contacts::Index::build(traffic,motion);
             let mut wake_queries = parked_ids.as_ref()
                 .map(|ids| motion.sleeping_parked_contacts(self.scene_epoch, ids));
@@ -936,7 +944,7 @@ impl App {
                 let scan = wake_queries.as_mut().context("actual parked wake issuer")?;
                 scan(p).map_err(|e| anyhow::anyhow!("actual sleeping parked contact preflight: {e:?}"))
             };
-            if self.fire.fires.is_some(){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics,index.as_ref())})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics,index.as_ref())})?}
+            if self.fire.fires.is_some(){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&props,index.as_ref())})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&props,index.as_ref())})?}
         };
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
         if !registry.publish_promotions(motion,bridge,&world)?{self.physics.r2_consumer_wait(Some("actual_parked_picture_capacity"));return Ok(false);}

@@ -275,7 +275,7 @@ impl Registry {
         self.epoch=plan.next;self.demand=None;self.promotions.clear();Ok(())
     }
     #[cfg(feature="rapier-physics")]
-    pub fn active_at(&self,index:usize)->Option<CityActorId>{self.homes.iter().flat_map(|h|&h.cars).nth(index).and_then(|e|e.active)}
+    pub fn home_len(&self)->usize{self.homes.len()}
     #[cfg(feature="rapier-physics")]
     pub fn prepare_handback(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,vehicle:&sop_core::traffic::CityVehicle,sequence:u64,world:&impl Ground)->Result<Option<Handback>>{
         ensure!(self.owns(index,self.epoch)&&ParkedCar::settled_ready(vehicle,&self.ids,u64::from(self.epoch),sequence),"parked same-lease settled handback");

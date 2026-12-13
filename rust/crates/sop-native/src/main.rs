@@ -11700,6 +11700,7 @@ impl ApplicationHandler<Event> for App {
                     .expect("checked GPU");
                 let photo_detail=self.render_detail();
                 let ground = self.mvp.as_ref().map(|m| GroundView::new(&m.world, self.streaming.as_ref()));
+                let _paint_city=stream_phase("paint_city");
                 let city_held=match self.population_picture_held(){Ok(held)=>held,Err(error)=>{self.fail(event_loop,format!("city accepted picture: {error:#}"));return;}};
                 if let Err(error) = Self::update_city_view(
                     self.gpu.as_deref_mut(),
@@ -11729,6 +11730,8 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("city render extraction: {error:#}"));
                     return;
                 }
+                drop(_paint_city);
+                let _paint_people=stream_phase("paint_people");
                 if let Err(error) = Self::render_city_people(
                     self.gpu.as_deref_mut(),
                     self.crowd_visuals.as_ref(),
@@ -11745,6 +11748,8 @@ impl ApplicationHandler<Event> for App {
                     self.fail(event_loop, format!("civilian render extraction: {error:#}"));
                     return;
                 }
+                drop(_paint_people);
+                let _paint_surfaces=stream_phase("paint_surfaces");
                 if let Err(error)=self.refresh_umbrella_picture(){self.fail(event_loop,format!("umbrella render extraction: {error:#}"));return;}
                 if let Err(error)=self.refresh_vehicle_light_picture(){self.fail(event_loop,format!("vehicle light extraction: {error:#}"));return;}
                 if let Err(error)=self.refresh_car_shade_picture(){self.fail(event_loop,format!("Source under-car picture: {error:#}"));return;}
@@ -11757,6 +11762,7 @@ impl ApplicationHandler<Event> for App {
                 self.refresh_car_environment();
                 }
                 if self.manual_quality_pending()&&!self.manual_quality_canvas_current(){return;}
+                let packets=stream_phase("paint_packets");
                 let source_packet = if self.options.source_lighting&&!self.manual_quality_pending() {
                     let packet = if self.options.source_atmosphere {
                         let gpu = self.gpu.as_ref().expect("checked GPU");
@@ -11790,6 +11796,7 @@ impl ApplicationHandler<Event> for App {
                 let (Some(gpu), Some(camera)) = (&mut self.gpu, self.camera) else {
                     return;
                 };
+                drop(packets);
                 let acquire_clock = self.profiler.clock();
                 match gpu.surface.get_current_texture() {
                     wgpu::CurrentSurfaceTexture::Success(frame)
