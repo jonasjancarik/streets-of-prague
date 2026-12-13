@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R427 · Standing road signs
+
+R427 closes standing road signs. On 51_53 both arms of sign 19702 missed the survey and hit OSM triangle 44. Source and native matched all 960 positions across six mounts at the same ground heights. Both mixed-tile regressions passed.
+
+The [mixed-tile receipt](evidence/rust-road-signs/r427-mixed-mount/result.json) records each ray, offset and position hash. The [sign checks](rust-native-road-signs.md) combine this positive OSM hit with R423 survey placement and R426 Home views, impact and GPU recovery. The offline terrain run lacked the kerb layer and differed by one floating-point step. Independent terrain parity remains open. Tests and documentation only. R385 remains the preview.
+
 ## 13 December 2026 — R426 · Home route, sign impact and recovery
 
 R426 completed all 18 Home waypoints and restored Foot and the Engine setting in a fresh process. A separate hatch impact detached crossing sign 935 at tick 699. Its pose, body and pixels survived device recreation at tick 751. The combined World, Physics and shader checks passed.
