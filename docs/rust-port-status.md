@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R407 · Wet-road visibility and road intersections
+
+R407 retained the controlled car in the spray pass and shared peer visibility with car shadows. At tick 363 on Lidická, all 39 sampled drops and the full 378-live-drop ring hash survived view changes and GPU recovery. Six abrupt lower edges were consistent with road depth clipping.
+
+[High rain run](evidence/rust-rapier-r2-smoke/1797144540362-20112/result.json) on 91aad7201, frozen 738d00ec, passed in 157.493 s. Both native processes exited cleanly after occupied and Foot saves, menu reload and fresh Foot restoration. Scripted immediate presentation with muted audio measures correctness only. Seven focused visibility and ownership tests passed.
+
+In [third person](evidence/rust-rapier-r2-smoke/1797144540362-20112/wet-moving-third.png), edges at y = 527, 537, 562, 590, 612 and 621 px fell within 4.5 px of intersections estimated from ballistic centres, constant billboard depth and launch support height. At sampled columns, estimated opacity five pixels below exceeded 0.02 versus the 0.004 discard threshold. The same edges persisted after recovery. See local r407-projectb.cjs and r407-edge-results.json. Launch support approximates the road and samples include peers. This does not establish exact depth or browser image equivalence. The forward eye view hides rear spray. Overhead shows both trails. Further checks include weather detail, transitions, other vehicles and cost.
+
 ## 13 December 2026 — R406 · Live gameplay heading
 
 R406 showed Lidická and Prairie Orla Kombi 1.5 D while driving, then Lidická alone on foot. The original StreetNames lookup agreed across three camera modes and GPU recovery. Manual vehicle and Foot saves retained the street and the occupied slot kept its exact variant key. Menu and fresh Foot reloads passed.
