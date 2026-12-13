@@ -4,6 +4,71 @@ use sop_core::play::View;
 use std::fmt::{self, Write};
 pub const ROWS: usize = 8;
 pub const WIDTH: usize = 64;
+/// Source main.ts uses the authored make/model/engine where available.
+/// Fixed service bodies and two-wheelers use the localized type instead.
+fn vehicle_label<'a>(lang: Lang, kind: &'a str, variant: Option<&'a str>) -> &'a str {
+    if let Some(name) = variant.filter(|s| !s.is_empty()) {
+        return name;
+    }
+    let (en, cs) = match kind {
+        "van" => ("Van", "Dodávka"),
+        "taxi" => ("Taxi", "Taxi"),
+        "police" => ("Police car", "Policejní auto"),
+        "bike" => ("Bicycle", "Kolo"),
+        "moto" => ("Motorbike", "Motorka"),
+        "truck" => ("Lorry", "Nákladní auto"),
+        "artic" => ("Articulated lorry", "Kamion"),
+        "bus" => ("Bus", "Autobus"),
+        "minibus" => ("Minibus", "Minibus"),
+        "fire" => ("Fire engine", "Hasičské auto"),
+        "garbage" => ("Dustcart", "Popelářské auto"),
+        _ => return kind,
+    };
+    if lang == Lang::Cs { cs } else { en }
+}
+
+pub struct Heading(String);
+impl Default for Heading {
+    fn default() -> Self {
+        Self(String::with_capacity(WIDTH * 4))
+    }
+}
+impl Heading {
+    pub fn published<'a>(&self, lines: &'a [String]) -> Option<&'a str> {
+        lines.first().filter(|s| !s.is_empty() && **s == self.0).map(String::as_str)
+    }
+    pub fn format(&mut self, width: u32, street: &str, vehicle: Option<(&str, Option<&str>)>, lang: Lang) -> &str {
+        // Leave the right side for the minimap. Shorten on Unicode cell
+        // boundaries and never let a map label create another control row.
+        let cols = (width.saturating_sub(32) as usize / 18).min(WIDTH);
+        self.0.clear();
+        if cols < 4 { return ""; }
+        let car = vehicle.map(|(kind, name)| vehicle_label(lang, kind, name));
+        let car_cols = car.filter(|_| cols >= 16).map_or(0, |name| {
+            name.chars().flat_map(char::to_uppercase).take(cols - 11).count()
+                .min((cols / 2).max(cols.saturating_sub(3 + street.chars().take(cols).count())))
+        });
+        let street_cols = if car_cols == 0 { cols } else { cols - car_cols - 3 };
+        let mut append = |text: &str, limit: usize, variant: bool| {
+            let mut chars = text.chars().flat_map(char::to_uppercase);
+            for c in chars.by_ref().take(limit) {
+                self.0.push(if c.is_control() || (variant && c == '|') { ' ' } else { c });
+            }
+            if chars.next().is_some() {
+                self.0.pop();
+                self.0.push('.');
+            }
+        };
+        append(street, street_cols, false);
+        if let Some(name) = car.filter(|_| car_cols > 0) {
+            append(" - ", 3, false);
+            // Catalogue identity stores make|model|engine. Keep the saved key intact.
+            append(name, car_cols, true);
+        }
+        &self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
     Active,

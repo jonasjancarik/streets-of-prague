@@ -77,7 +77,7 @@ struct Plan {
     columns: usize,
     vertices: usize,
 }
-fn plan(lines: &[String], width: u32, height: u32) -> Result<Plan, HudRejection> {
+fn plan(lines: &[impl AsRef<str>], width: u32, height: u32) -> Result<Plan, HudRejection> {
     if width == 0 || height == 0 {
         return Err(HudRejection::Extent);
     }
@@ -88,7 +88,7 @@ fn plan(lines: &[String], width: u32, height: u32) -> Result<Plan, HudRejection>
     let mut vertices = 6;
     for line in lines {
         let mut cells = 0;
-        for ch in line.chars().take(MAX_COLUMNS + 1) {
+        for ch in line.as_ref().chars().take(MAX_COLUMNS + 1) {
             cells += 1;
             if cells > MAX_COLUMNS {
                 return Err(HudRejection::Columns);
@@ -145,12 +145,35 @@ impl State {
         self.update_at(lines,width,height,None)
     }
     pub fn update_at(&mut self,lines:&[String],width:u32,height:u32,placement:Option<HudPlacement>)->Result<bool,HudRejection>{
+        self.update_text(lines, width, height, placement)
+    }
+
+    /// Live gameplay only. Keep the underlying controls intact if the extra
+    /// row would overflow the viewport or the prepaid text geometry.
+    pub fn update_gameplay(&mut self, heading: &str, lines: &[String], width: u32, height: u32) -> Result<bool, HudRejection> {
+        if heading.is_empty() || lines.len() >= MAX_ROWS
+            || height < 16 + 20 * (lines.len() as u32 + 1)
+        {
+            return self.update(lines, width, height);
+        }
+        let mut rows = [""; MAX_ROWS];
+        rows[0] = heading;
+        for (row, line) in rows[1..].iter_mut().zip(lines) {
+            *row = line;
+        }
+        match self.update_text(&rows[..=lines.len()], width, height, None) {
+            Err(HudRejection::VertexBudget | HudRejection::Columns) => self.update(lines, width, height),
+            result => result,
+        }
+    }
+
+    fn update_text(&mut self, lines: &[impl AsRef<str>], width: u32, height: u32, placement: Option<HudPlacement>) -> Result<bool, HudRejection> {
         if placement.is_some_and(|p|!p.origin.iter().all(|v|v.is_finite()&&*v>=0.)||!p.scale.is_finite()||p.scale<=0.){return Err(HudRejection::Extent);}
         if self.valid
             &&self.placement==placement
             && self.count == lines.len()
             && self.extent == (width, height)
-            && self.lines[..self.count] == *lines
+            && self.lines[..self.count].iter().map(String::as_str).eq(lines.iter().map(AsRef::as_ref))
         {
             return Ok(false);
         }
@@ -175,7 +198,7 @@ impl State {
         self.placement=placement;
         for (cached, line) in self.lines.iter_mut().zip(lines) {
             cached.clear();
-            cached.push_str(line);
+            cached.push_str(line.as_ref());
         }
         self.count = lines.len();
         self.extent = (width, height);
@@ -202,7 +225,7 @@ impl State {
             + self.lines.iter().map(String::capacity).sum::<usize>()
     }
 }
-fn build(out: &mut Vec<Vertex>, lines: &[String], width: u32, height: u32, plan: &Plan) {
+fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u32, plan: &Plan) {
     debug_assert!(plan.vertices <= out.capacity());
     out.clear();
     let scale = SCALE;
@@ -233,7 +256,7 @@ fn build(out: &mut Vec<Vertex>, lines: &[String], width: u32, height: u32, plan:
         [0.012, 0.018, 0.024],
     );
     for (row, line) in lines.iter().enumerate() {
-        for (col, ch) in line.chars().enumerate() {
+        for (col, ch) in line.as_ref().chars().enumerate() {
             for (y, bits) in glyph(ch).rows().iter().enumerate() {
                 for x in 0..5 {
                     if bits & (1 << (4 - x)) != 0 {
@@ -548,6 +571,27 @@ mod tests {
         assert_eq!(allocations, 0);
         assert_eq!(state.retained_bytes(), cpu);
         assert_eq!(state.status().rebuilds, 64);
+    }
+    #[test]
+    fn gameplay_heading_reuses_storage_and_does_not_shift_menu_hits() {
+        let mut state = State::new();
+        let lines = ["E VYSTOUPIT".to_owned(), "F5 ULOŽIT".to_owned()];
+        let cpu = state.retained_bytes();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        for (n, name) in ["ÚJEZD", "JIRÁSKŮV MOST"].into_iter().enumerate() {
+            assert_eq!(state.update_gameplay(name, &lines, 960, 640), Ok(true));
+            assert_eq!(state.update_gameplay(name, &lines, 960, 640), Ok(false));
+            assert_eq!(state.status().rebuilds, n as u64 + 1);
+            let rows = state.lines().unwrap();
+            assert_eq!(rows[0], name);
+            assert_eq!(rows[1..], lines);
+        }
+        assert_eq!(state.update_gameplay("ÚJEZD", &lines, 960, 60), Ok(true));
+        assert_eq!(state.lines().unwrap(), lines);
+        assert_eq!(state.update(&lines, 960, 640), Ok(true));
+        assert_eq!(state.layout().unwrap().cell_at(16., 12.), Some((0,0)));
+        assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
+        assert_eq!(state.retained_bytes(), cpu);
     }
     #[test]
     fn published_cells_match_glyphs_clipping_and_rejected_updates(){

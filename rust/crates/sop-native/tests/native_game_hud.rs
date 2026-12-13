@@ -35,6 +35,25 @@ unsafe impl GlobalAlloc for Alloc {
 }
 #[global_allocator]
 static ALLOC: Alloc = Alloc;
+#[test]
+fn live_heading_uses_actual_variant_and_bounded_localized_cells_without_allocations() {
+    let mut heading = Heading::default();
+    let long = "Říční ".repeat(100);
+    let lines = ["ÚJEZD - PRAIRIE ORLA KOMBI 1.5 D".to_string()];
+    ALLOCS.with(|v| v.set(Some(0)));
+    assert_eq!(heading.format(960, "Jiráskův most", None, Lang::Cs), "JIRÁSKŮV MOST");
+    assert_eq!(heading.format(960, "Újezd", Some(("bike", None)), Lang::Cs), "ÚJEZD - KOLO");
+    assert_eq!(heading.format(960, "Újezd", Some(("artic", None)), Lang::En), "ÚJEZD - ARTICULATED LORRY");
+    assert_eq!(heading.format(960, "Újezd", Some(("van", Some("Model 1.6"))), Lang::Cs), "ÚJEZD - MODEL 1.6");
+    assert_eq!(heading.format(960, "Újezd", Some(("estate", Some("Prairie|Orla Kombi|1.5 D"))), Lang::Cs), lines[0]);
+    assert_eq!(heading.published(&lines), Some(lines[0].as_str()));
+    assert_eq!(heading.format(960, "A\nB", None, Lang::Cs), "A B");
+    for width in [0, 100, 320, 640, 960, 3840] {
+        let line = heading.format(width, &long, Some(("hatch", Some(&long))), Lang::Cs);
+        assert!(line.chars().count() <= WIDTH.min(width.saturating_sub(32) as usize / 18));
+    }
+    assert_eq!(ALLOCS.with(|v| v.replace(None)), Some(0));
+}
 fn input() -> Input<'static> {
     Input {
         lang: Lang::Cs,

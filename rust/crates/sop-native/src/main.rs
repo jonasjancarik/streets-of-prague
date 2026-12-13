@@ -1016,6 +1016,7 @@ struct App {
     weather:std::cell::RefCell<native_weather::State>,
     live_weather:native_live_weather::State,
     game_hud: native_game_hud::State,
+    hud_heading: native_game_hud::Heading,
     saved_games: native_saved_games::Panel,
     transfer: native_save_transfer_host::State,
     saved_io: Option<(u64, native_saved_games::Operation)>,
@@ -7153,6 +7154,7 @@ impl App {
     }
     fn game_hud_status(&self) -> serde_json::Value {
         serde_json::json!({"language":self.pause_menu.status().language,
+            "published_heading":self.gpu.as_ref().and_then(|g|g.renderer.hud_lines()).and_then(|lines|self.hud_heading.published(lines)),
             "revision":self.game_hud.revision(),"rows":native_game_hud::ROWS,"visible_rows":self.game_hud.visible_rows(),"columns":native_game_hud::WIDTH,
             "visible":self.mvp.is_some() && !self.controls_help.is_open() && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.saved_games.is_open()
                 && !self.pause_menu.is_open() && self.departures_hud.is_empty()})
@@ -8735,6 +8737,12 @@ impl App {
         if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.boats.gpu_error=Some(format!("{e:#}"));}
         if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
+        let heading = self.hud_heading.format(
+            gpu.config.width,
+            self.street.as_ref().map_or(mvp.world.index.area.as_str(), |s| s.name.as_ref()),
+            g.driving.then(|| (c.logical_key(), c.four_wheel().and_then(|v| v.variant.as_ref()).map(|v| v.name.as_str()))),
+            self.pause_menu.status().language,
+        );
         gpu.renderer.hide_mission_portraits();self.mission_portraits.published=false;
         if self.start.screen.is_open() && self.start.place.map_up() {
             // Source startmap.ts over the screen: the map picture is drawn by
@@ -8798,7 +8806,9 @@ impl App {
             let rows = self.pause_menu.rows(pause_snapshot);
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), gpu.config.width, gpu.config.height);
         } else if self.metro_trip.active() {
+            let riding = self.metro_trip.phase() == Some(native_metro_trip::Phase::Ride);
             match self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad()) {
+                Ok(rows) if riding => gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height),
                 Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
                 Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
             }
@@ -8814,10 +8824,10 @@ impl App {
                     tracing::warn!(%error,"mission portrait layout retained text fallback");
                 }
             }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);}
-        } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
-        } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
-        } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
-        } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance){gpu.renderer.hud(rows,gpu.config.width,gpu.config.height);}
+        } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if (g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car))||self.bus_service.active() || (!self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some())&&self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some())) {
             let driven=self.player_vehicle.city_id().filter(|_|g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car)).map(|id|(id,g.car.speed(),self.stop_waiting.driven_doors_open(id)));
             let mission=if driven.is_some() {
@@ -8828,7 +8838,7 @@ impl App {
             }else{None};
             let riding=self.bus_service.active();
             if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,self.pause_menu.status().language,self.progress.wallet.balance,driven,mission){
-                gpu.renderer.hud(self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
+                gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
             let mission = if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()) {
@@ -8840,10 +8850,10 @@ impl App {
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             if let Some(rows)=self.tram_service.rows(self.pause_menu.status().language,self.progress.wallet.balance,mission){
-                gpu.renderer.hud(self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding),gpu.config.width,gpu.config.height);
+                gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding),gpu.config.width,gpu.config.height);
             }
         } else if !self.departures_hud.is_empty() {
-            gpu.renderer.hud(self.pad_hints.rows(&self.departures_hud,self.pad.using_pad()), gpu.config.width, gpu.config.height);
+            gpu.renderer.gameplay_hud(heading, self.pad_hints.rows(&self.departures_hud,self.pad.using_pad()), gpu.config.width, gpu.config.height);
         } else if let Some(runtime) = self.missions.as_mut().filter(|m| {
             let s=m.snapshot();
             !self.progress.health.dead() && self.recovery.pending.is_none()
@@ -8853,7 +8863,7 @@ impl App {
                 Ok(rows)=>{
                     let rows=self.pad_hints.job(rows,self.pad.using_pad());
                     let rows=self.satnav.rows(rows,self.pause_menu.status().language);
-                    gpu.renderer.hud(rows,gpu.config.width,gpu.config.height)
+                    gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height)
                 },
                 Err(error)=> { self.failure=Some(format!("mission card: {error}")); return; }
             }
@@ -8940,7 +8950,7 @@ impl App {
                 rental:self.shared_bikes.as_ref().zip(self.city_motion.as_ref()).and_then(|(book,(motion,_))|book.hint(motion,&self.player_vehicle,g)).map(|h|native_game_hud::Rental{name:h.name,seconds:h.seconds,paid:h.paid,parked:h.parked}),
                 notice,
             }, self.pad.using_pad());
-            let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language,self.progress.weather.conditions());let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
+            let rows=self.satnav.rows(rows,self.pause_menu.status().language);let mut weather=self.weather.borrow_mut();let rows=weather.hud(rows,self.pause_menu.status().language,self.progress.weather.conditions());let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows, gpu.config.width, gpu.config.height);
         }
         let inspector_life_size=self.render_life_size();let inspector_detail=self.render_detail();
         self.pointer.publish(pointer_panel,pointer_layout);
@@ -12415,6 +12425,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         weather:std::cell::RefCell::new(native_weather::State::default()),
         live_weather:native_live_weather::State::default(),
         game_hud: Default::default(),
+        hud_heading: Default::default(),
         saved_games: Default::default(),
         transfer: Default::default(),
         saved_io: None,
