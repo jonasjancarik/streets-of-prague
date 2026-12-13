@@ -1,3 +1,4 @@
+import {routePagesReady} from './rust-route-pages.mjs';
 import{auditRoadSigns,checkRoadSigns,roadSignStatus,roadSignCapture}from'./rust-standing-signs-check.mjs';
 import{auditRoadPaint,checkRoadPaint,roadPaintStatus,roadPaintCapture}from'./rust-road-paint-check.mjs';
 import{auditZebras,checkZebras,zebraStatus,zebraCapture}from'./rust-zebra-check.mjs';
@@ -196,6 +197,13 @@ const binReference = binsCheck||rapierCheck ? readBinReference() : null;
 const r1Inputs=rapierCheck?auditR1(root,facadeCache?resolve(root,facadeCache):null):null;
 const binCaptures = [];
 const expectedSamples = Number(option('samples') ?? 4);
+const liveSamples = new Set();
+function routeSamples(s) {
+  const auto = s.settings?.graphics?.view?.choice === 'auto';
+  const samples = auto || radioTrafficCheck ? acceptedRenderSamples(s) : expectedSamples;
+  if (option('samples') !== undefined) assert.equal(samples, expectedSamples, 'explicit sample count');
+  return samples;
+}
 const out = join(root, 'docs/evidence/rust-playable-route', `${Date.now()}-${process.pid}`);
 assert(!existsSync(out), 'fresh evidence only');
 mkdirSync(out, {recursive: true});
@@ -250,7 +258,8 @@ const speed = s => Math.hypot(s.game.car.vx, s.game.car.vy);
 function valid(s) {
   if(radioTrafficCheck)validateReadinessFaults(s);
   assert.equal(s.handling, 'physical');
-  assert.equal(s.shared_lighting.hdr_samples, radioTrafficCheck?acceptedRenderSamples(s):expectedSamples, 'unexpected live HDR sample count');
+  assert.equal(s.shared_lighting.hdr_samples, routeSamples(s), 'unexpected live HDR sample count');
+  liveSamples.add(s.shared_lighting.hdr_samples);
   assert(s.ground_ready, 'active actor ground became unavailable');
   assert(!s.blocked && Number.isFinite(s.ground), 'active actor entered blocked/invalid ground');
   assert(s.follow_camera, 'current native follow-camera diagnostics are required');
@@ -282,7 +291,7 @@ async function ready(label) {
     assert(!active.exited, active.log);
     const s = await call({op: 'status'});
     if (s.ready && s.graphics?.ready && !s.graphics.initializing && !s.restoring && s.ground_ready
-      && (rapierCheck?s.physics?.ready:!s.streaming.pending_jobs && s.streaming.coarse_ready === s.streaming.wanted) && !s.save.busy
+      && (rapierCheck?s.physics?.ready:routePagesReady(s)) && !s.save.busy
       && (!wireCheck || wireReady(s)) && (!binsCheck || binsReady(s))) {
       valid(s); record(label, s); return s;
     }
@@ -580,8 +589,7 @@ async function capture(name, view) {
     let ready=false;
     while(Date.now()<until) {
       const current=await call({op:'status'});
-      if(wireReady(current)&&!current.streaming.pending_jobs
-        &&current.streaming.coarse_ready===current.streaming.wanted){ready=true;break;}
+      if(wireReady(current)&&routePagesReady(current)){ready=true;break;}
       await sleep(30);
     }
     assert(ready,'standing wire capture readiness did not converge');
@@ -1183,7 +1191,7 @@ try {
   writeFileSync(join(out, 'result.json'), JSON.stringify({correctness_only: true, performance_qualified: false,weather_check:weatherEvidence(),land_use_check:landUseEvidence(),standing_trees_check:standingEvidence(),mapped_fences_check:fencesEvidence(),static_tram_check:staticTramEvidence(),standing_signs_check:roadSignsEvidence(),road_paint_check:roadPaintEvidence(),zebra_check:zebraEvidence(),sports_ground_check:sportsEvidence(),utility_covers_check:utilityEvidence(),paved_ground_check:pavedGroundEvidence(),pavement_check:pavementEvidence(),asphalt_check:asphaltEvidence(),foot_shade_check:footShadeEvidence(),masonry_check:masonryEvidence(),metalwork_check:metalworkEvidence(),finish_check:finishEvidence(),paint_check:paintEvidence(),shop_sign_check:shopSignsEvidence(),
     fast_correctness:fast,audio_output_checked:!fast,fixed_steps:fixed.stats,cruise_control:cruiseStats,control_sampling:fastControlBatch>1?"held cruise input up to0.1s; per-source-step physics/camera; trajectory equivalence not claimed":"per-step pursuit feedback",peak_speed_sampling:"controller status snapshots",audio_range_check:audioRangeCheck,
     scope: 'default cold TPV walk, timed hatch entry/exit, streamed Physical route, shared F10 action, persisted Engine edit and save/resume; no audible or OS-key injection claim',
-    binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:expectedSamples,
+    binary, binary_sha256: binaryHash, viewport, driving_controls_sha256:createHash('sha256').update(readFileSync(new URL('./rust-driving-controls.mjs',import.meta.url))).digest('hex'), route, source_seed_sha256:seedHash, device_loss:deviceLoss, wire_check:wireCheck, cockpit_check:cockpitCheck, menu_lang:menuLang, hdr_samples:liveSamples.size===1?[...liveSamples][0]:null, observed_hdr_samples:[...liveSamples],
     photo_check:photoCheck?{...photoReceipt,observer_sha256:createHash('sha256').update(readFileSync(new URL('./rust-photo-check.mjs',import.meta.url))).digest('hex')}:undefined,
     first_person_check:firstPersonReceipt,ground_spacing:groundSpacingEvidence(),street_distance:streetDistanceEvidence(),manual_quality:manualQualityReceipt,
     start_screen_check:startScreenReceipt,
