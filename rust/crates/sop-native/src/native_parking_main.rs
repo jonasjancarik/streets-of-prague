@@ -319,7 +319,13 @@ impl App {
         if !live&&self.parking.candidate_ids(epoch, target).is_some() { return self.prepare_parking_picture_capacity(); }
         let Some(signals)=self.traffic_signals.source().cloned()else{self.parking.wait=Some("actual parking signal catalogue");return Ok(false);};
         if !self.prepare_parking_lamp_source()? { return Ok(false); }
-        let keep=self.parking_semantic_keep(Some(target))?;
+        // Continue has released the start choice, but the menu camera still
+        // belongs to the old picture. Its render pins are not parking births
+        // for the pending scene. Use the same loadNow cohort as menu restore.
+        // Live additions and retirements still use the full semantic view.
+        let continuing = !live && self.start.screen.is_open() && self.start.released
+            && self.pending_restore.as_ref().is_some_and(|r| r.target == target);
+        let keep=if continuing { None } else { self.parking_semantic_keep(Some(target))? };
         if keep.is_none()&&live {self.parking.wait=Some("Source parking semantic view pending");return Ok(false);}
         let (Some(stream), Some(mvp)) = (&mut self.streaming, &self.mvp) else { return Ok(false); };
         let keep=if let Some(keep)=keep{keep}else{
