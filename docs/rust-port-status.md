@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R437 · Platform directions and waiting speed
+
+R437 `731e457e3` uses each scheduled halt for the board destination and the actual tram front for a usable door. Both native boards read the current wait speed and give boarding priority. The tram board includes platform letters and delays from 60 s. Seven focused formatter and controller tests passed in 1.255 s including compilation before the Wasm guard. Strict 9.974 s, opt3 152.159 s, frozen 92bd2933. Shared Wasm compilation only passed in 10.565 s.
+
+[Full-service High R2](evidence/rust-tram-passenger-smoke/1797170667710-28592/result.json) used a copied daytime Foot save, 37 tram routes and the software standard pad. [Eye](evidence/rust-tram-passenger-smoke/1797170667710-28592/platform-eye.png) 3.882×, [overhead](evidence/rust-tram-passenger-smoke/1797170667710-28592/platform-top.png) 5.370× and [release](evidence/rust-tram-passenger-smoke/1797170667710-28592/platform-release.png) 3.517× rendered as 4×, 5× and 4× with zero HUD rejections. All 18 displayed rows matched the hashed lines.json and recorded arrivals. Initial visual transcription read line 22 as platform A. Pixel checks against the HUD font confirmed D and all 17 other letters. See .codex-attachments/r437-glyphs.txt and r437-board-proof.json. PID 30052 exited 0 after Scene 179. No live boarding prompt, late tram, empty board, bus, physical pad, five-stop completion, audio or performance acceptance inferred. R385 remains the preview.
+
 ## 13 December 2026 — R434–R436 · T3 boarding, Czech shift briefing and live departures
 
 R434 `15fabd64a` adds an opt-in T3 shift check. T15 remains the default. Observer self-tests passed and four invalid option combinations were rejected. The [first approach](evidence/rust-tram-passenger-smoke/1797168566897-23476/result.json) on R433 fa9f570c failed after 10,006 ticks. A parked hatch blocked the walk to the door for 240 steps. PID 27252 exited 0. The resulting unedited Source auto save cfddca8a became the next starting point.
