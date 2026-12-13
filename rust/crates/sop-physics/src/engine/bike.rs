@@ -13,7 +13,9 @@ use sop_core::{
 const COM_Y: f64 = 0.70;
 const REST: f64 = 0.045;
 const TRAVEL: f64 = 0.02;
-const HZ: f64 = 10.;
+// The bicycle should sit halfway into its 20 mm stroke at rest.
+// A 10 Hz spring left only 2.5 mm of extension before a ray lost support.
+const BIKE_SAG: f64 = TRAVEL / 2.;
 pub(super) struct Bike {
     vehicle: RaycastVehicle,
     profile: Profile,
@@ -93,7 +95,8 @@ impl Bike {
             } else {
                 geometry.front / (geometry.front - geometry.rear)
             };
-            let stiffness = load * (2. * std::f64::consts::PI * HZ).powi(2);
+            let stiffness = load * if kind == Kind::Bike { 9.81 / BIKE_SAG }
+                else { (2. * std::f64::consts::PI * 10.).powi(2) };
             let critical = 2. * (stiffness * load).sqrt();
             WheelTuning {
                 suspension_stiffness: stiffness,
@@ -115,10 +118,14 @@ impl Bike {
         });
         let m = glam::DMat4::from_cols_array_2d(&matrix);
         let (_, q, t) = m.to_scale_rotation_translation();
+        // Source cycleCranks.ts and driving_cycle::crank_matrices: bottom
+        // bracket minus crank reach and half the pedal thickness. The wheel
+        // rays carry the tyres below this rigid envelope.
+        let clearance = if kind == Kind::Bike { 0.30 - 0.17 - 0.020 / 2. } else { 0.08 };
         let config = VehicleConfig {
             wheel_count: 2,
-            half_extents: Vector::new(d.length / 2., (d.height - 0.08) / 2., d.width / 2.),
-            collider_offset: Vector::new(0., (d.height + 0.08) / 2., 0.),
+            half_extents: Vector::new(d.length / 2., (d.height - clearance) / 2., d.width / 2.),
+            collider_offset: Vector::new(0., (d.height + clearance) / 2., 0.),
             mass,
             centre_of_mass: cg,
             inertia,
@@ -528,11 +535,16 @@ mod tests {
             let rounded = shape.as_round_cuboid().unwrap();
             let d = car.dimensions();
             assert_eq!(rounded.border_radius, sop_world::models::cycles::wheel_geometry(kind).radius);
+            let clearance = if kind == Kind::Bike {
+                let parts = sop_core::driving::cycle::crank_matrices(glam::DMat4::IDENTITY, 0., 1.).unwrap();
+                let pedal = parts[3];
+                f64::from(pedal[13] - pedal[5] / 2.)
+            } else { 0.08 };
             let full = shape.compute_local_aabb().half_extents() * 2.;
-            assert!((full - Vector::new(d.length, d.height - 0.08, d.width)).length() < 1e-12);
+            assert!((full - Vector::new(d.length, d.height - clearance, d.width)).length() < 1e-7);
             let body = super::super::Body { body: v.body(), collider: v.collider() };
             let bound = super::super::sparse_contacts::collider_aabb(&b, body, None, true).unwrap();
-            assert!(bound.mins.y <= 0.08 && bound.maxs.y >= d.height);
+            assert!(bound.mins.y <= clearance && bound.maxs.y >= d.height);
         }
     }
 
@@ -879,5 +891,155 @@ mod tests {
         bad.friction_slip[2] = 0.1;
         assert!(v.tires.apply(v.vehicle.controller_mut(), bad).is_err());
         assert_eq!(v.vehicle.snapshot_after_step(&b.world).unwrap(), before);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn actual_lidicka_cycle_descent() {
+        use super::super::{CookLimits, Cooked};
+        use sop_world::{AssetSource, ground_work::Profile, tile_job::TileBytes};
+        use sop_world::{MapIndex, streaming::TileId};
+        use std::sync::Arc;
+        use std::{
+            future::Future,
+            path::PathBuf,
+            task::{Context, Poll, Waker},
+        };
+        struct Files(PathBuf);
+        impl AssetSource for Files {
+            async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+                Ok(std::fs::read(self.0.join(p))?)
+            }
+            async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+                match std::fs::read(self.0.join(p)) {
+                    Ok(v) => Ok(Some(v)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                    Err(e) => Err(e.into()),
+                }
+            }
+        }
+        fn ready<F: Future>(f: F) -> F::Output {
+            let mut f = std::pin::pin!(f);
+            match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                Poll::Ready(v) => v,
+                _ => panic!("immediate actual Source"),
+            }
+        }
+        let public = std::env::var_os("SOP_NATIVE_PUBLIC_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));
+        let files = Files(public.join("data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let mut bytes = ready(TileBytes::fetch(&files, &index, TileId(52, 58)))
+            .unwrap()
+            .with_ground_work(Profile::NativeFullCityCache49);
+        ready(bytes.fetch_shell(&files, &index, sop_world::building_shell::Request::Requested));
+        let tile = bytes
+            .build_r1(index.clone(), Some(context), None, || false)
+            .unwrap();
+        let source = Arc::clone(tile.physics.as_ref().unwrap().as_ref().unwrap());
+        let cooked = Cooked::prepare(&source, CookLimits::for_source(&source), || false).unwrap();
+        let mut b = Backend::new();
+        // Start from the measured stationary Lidicka location. Query actual
+        // support and settle on the brakes before replaying the turn inputs.
+        let (x, y, h) = (-4080.2358075311363, 1438.7389449943064, -2.9893086732471863);
+        let ray = rapier3d_f64::prelude::Ray::new(Vector::new(x, 18., -y), Vector::NEG_Y);
+        let mut height = f64::NEG_INFINITY;
+        for c in cooked.colliders {
+            if let Some(t) = c.shape().cast_ray(c.position(), &ray, 6., false) {
+                height = height.max(18. - t);
+            }
+            let handle = b.insert_static(c);
+            let a = b.world.colliders[handle].compute_aabb();
+            b.world
+                .broad_phase
+                .set_aabb(&b.world.integration_parameters, handle, a);
+        }
+        assert!(height.is_finite());
+        let mut car = Car::from_two_wheel(Kind::Bike, x, y, h).unwrap();
+        let model = glam::DMat4::from_rotation_translation(
+            glam::DQuat::from_rotation_y(h),
+            glam::DVec3::new(x, height, -y),
+        );
+        let mut bike = Bike::insert(&mut b, &car, model.to_cols_array_2d(), 0).unwrap();
+        bike.prepare_queries(&mut b).unwrap();
+        let mut steer = 0.;
+        let mut worst = 0f64;
+        let mut top = 0f64;
+        for i in 0..300 {
+            if (24..168).contains(&i) && i % 6 == 0 {
+                let delta = (car.h - h).sin().atan2((car.h - h).cos());
+                steer = if car.y > y - 1.6 {
+                    if delta < 0.84 { 0.8 } else { 0. }
+                } else if delta > 0.12 {
+                    -0.85
+                } else {
+                    0.
+                };
+            }
+            let ctl = match i {
+                24..168 => Controls {
+                    throttle: 1.,
+                    steer,
+                    ..Default::default()
+                },
+                168..198 => Controls::default(),
+                _ => Controls {
+                    handbrake: true,
+                    ..Default::default()
+                },
+            };
+            let rb = &b.world.bodies[bike.body()];
+            let (v, w) = (rb.linvel(), rb.angvel());
+            step(&mut b, &mut bike, &mut car, Some(ctl));
+            // Measure both wheel recontact and positive solver impulses,
+            // matching the R2 closing-speed convention.
+            let mut speed = bike.take_landing().map_or(0., |l| l.speed);
+
+            for pair in b.world.contact_pairs_with(bike.collider()) {
+                let first = pair.collider1 == bike.collider();
+                for m in pair.solver_manifolds() {
+                    let normal = m.data.normal * if first { 1. } else { -1. };
+                    for sc in &m.data.solver_contacts {
+                        let p = &m.points[(sc.contact_id[0] & 0x7fff_ffff) as usize];
+                        if p.data.impulse <= 0. {
+                            continue;
+                        }
+                        let lever = if first {
+                            p.data.solver_dp1
+                        } else {
+                            p.data.solver_dp2
+                        };
+                        let closing = (v + w.cross(lever)).dot(normal);
+                        if normal.y.abs() > 0.7 {
+                            speed = speed.max(closing);
+                        } else {
+                            assert!(closing <= 1.5, "lateral {i} {closing}");
+                        }
+                    }
+                }
+            }
+            if i >= 24 {
+                worst = worst.max(speed);
+                top = top.max(car.speed());
+            }
+            if i % 24 == 23 || speed > 0.8 {
+                eprintln!(
+                    "Lidicka i={i} x={} y={} v={} pitch={} hit={speed}",
+                    car.x,
+                    car.y,
+                    car.speed(),
+                    car.pitch
+                );
+            }
+            assert!(!bike.fallen());
+        }
+        eprintln!(
+            "Lidicka peak speed={top} peak landing={worst} end speed={}",
+            car.speed()
+        );
+        assert!(top > 2. && car.y < y - 1.6 && car.speed() < 0.2);
+        assert!(worst <= 0.8, "hard landing {worst}");
     }
 }
