@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R409 · Spray timing through drying and renewed rain
+
+R409 preserves accepted weather durations for spray. Two 36,000-tick CPU cycles matched Source emission counts and visibility at every tick with Look on and off. The full-city estate run verified reduced emission, GPU recovery, gradual clearing and fresh Foot restoration.
+
+Subtracting absolute clocks shifted the cumulative emission count on one full-detail tick and 226 reduced-detail ticks. The first reduced-detail divergence occurred on tick 6. Native now retains accepted weather durations across held pictures and consumes them once on successful ring update. A reset discards prior scene credit. The live counter now uses the shader's f32 lifetime boundary.
+
+The original Weather and Spray classes drove the independent CPU reference at 60 Hz with a 12 m/s estate, Rain to Clear and back to Rain after 500 s. Eligibility ended at 27,010. Visibility ended at 27,052 with Look on and 27,044 with Look off. The road dried at 29,890. Eligibility returned at 32,016 and 32,159 respectively. Counts ended at 10,836 and 9,066. Local r409-cyclec.mjs, r409-drift.mjs and r409cycle.log retain the reference and baseline mismatch. The first reference harness and r409cycleb compile failed during setup. Eight focused tests passed in r409cyclec, followed by five native weather cases against the production dependencies in r409cycled, including overlapping tests.
+
+[Full-city wet drive](evidence/rust-rapier-r2-smoke/1797146464205-31660/result.json) on e104e59d3, opt3 3489581b, passed in 167.187 s. Processes 5876 and 19564 exited 0. At tick 365, the estate launches matched 347, 356 and 364. All 20 nearby drops held across camera changes and GPU recovery. Clear weather eased over 304 live ticks, both manual saves recorded the selection and fresh Foot restored dry. Third, overhead, driver and pedestrian eye views reviewed. Replay via `node .codex-attachments/r409-transition.mjs` passed five negative controls. Strict 48.281 s, optimized 289.096 s, shared Wasm compile only 40.130 s. Full-city drying to completion, other vehicles and cost remain open. Scripted immediate presentation and muted audio cover correctness only.
+
 ## 13 December 2026 — R408 follow-up · Live spray and gradual clearing
 
 R408 live estate on Lidická emitted at exactly ticks 347, 356 and 364 with Look off. The full-detail formula predicts six launches. After selecting Clear, mist fell from 0.12 to zero over 304 ticks while the road stayed wet. Both manual saves kept Clear and the fresh Foot process restored dry conditions.
