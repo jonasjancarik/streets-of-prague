@@ -1427,7 +1427,8 @@ mod tests {
         const {
             assert!(65_990_496 + SHAPE_CAPACITY_BYTES <= 64 * 1024 * 1024);
         }
-        use rapier3d_f64::parry::shape::{Capsule, Cuboid};
+        use rapier3d_f64::parry::shape::{Capsule, Cuboid, RoundCuboid};
+        assert!(std::mem::size_of::<RoundCuboid>() + 2 * std::mem::size_of::<usize>() <= 128);
         assert!(std::mem::size_of::<Cuboid>() + 2 * std::mem::size_of::<usize>() <= 128);
         assert!(std::mem::size_of::<Capsule>() + 2 * std::mem::size_of::<usize>() <= 128);
         eprintln!(

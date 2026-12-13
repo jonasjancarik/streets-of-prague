@@ -75,7 +75,7 @@ pub(super) fn collider_aabb(b: &Backend, body: Body, pose: Option<Pose>, primiti
     let rb = &b.world.bodies[body.body];
     let body_pose = pose.unwrap_or(*rb.position());
     let position = body_pose * *c.position_wrt_parent().ok_or(Error::Backend)?;
-    if primitive_only && c.shape().as_cuboid().is_none() && c.shape().as_capsule().is_none() && c.shape().as_cylinder().is_none() {
+    if primitive_only && c.shape().as_cuboid().is_none() && c.shape().as_round_cuboid().is_none() && c.shape().as_capsule().is_none() && c.shape().as_cylinder().is_none() {
         return Err(Error::ForeignSource);
     }
     let mut aabb = c

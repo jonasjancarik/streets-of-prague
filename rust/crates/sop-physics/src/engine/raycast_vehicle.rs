@@ -1,5 +1,5 @@
 // Reused checked public prototype; provenance recorded in R2 documentation.
-//! Thin owner of one dynamic cuboid chassis driven by Rapier's
+//! Thin owner of one dynamic chassis driven by Rapier's
 //! `DynamicRayCastVehicleController`, inserted into a caller-provided, already
 //! existing `rapier3d_f64` 0.36.1 `PhysicsWorld`.
 //!
@@ -113,7 +113,7 @@ impl std::error::Error for VehicleError {}
 #[derive(Clone, Copy, Debug)]
 pub struct VehicleConfig {
     pub wheel_count: u8,
-    /// Actual cuboid half-extents of the chassis collider.
+    /// Outer half-extents, including the two-wheeler's rounded border.
     pub half_extents: Vector,
     /// Total chassis mass, assigned to its single collider.
     pub mass: f64,
@@ -404,7 +404,19 @@ impl RaycastVehicle {
             .pose(config.initial_pose)
             .ccd_enabled(true)
             .build();
-        let collider = ColliderBuilder::cuboid(h.x, h.y, h.z)
+        // A leaning cycle has no square sill across the full handlebar
+        // width. Round its edges by the authored wheel radius, retaining
+        // the complete outer envelope, clearance and explicit mass tensor.
+        let shape = if config.wheel_count == 2 {
+            let r = config.wheel_radius;
+            if r >= h.min_element() {
+                return Err(VehicleError::InvalidConfig("cycle border radius"));
+            }
+            ColliderBuilder::round_cuboid(h.x - r, h.y - r, h.z - r, r)
+        } else {
+            ColliderBuilder::cuboid(h.x, h.y, h.z)
+        };
+        let collider = shape
             .translation(config.collider_offset)
             .mass_properties(rapier3d_f64::prelude::MassProperties::new(
                 config.centre_of_mass - config.collider_offset,

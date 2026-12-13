@@ -521,6 +521,22 @@ mod tests {
         v.publish(b, 7, c).unwrap();
     }
     #[test]
+    fn rounded_cycle_preserves_source_envelope_and_sparse_admission() {
+        for kind in [Kind::Bike, Kind::Moto] {
+            let (b, v, car) = fixture(kind);
+            let shape = b.world.colliders[v.collider()].shape();
+            let rounded = shape.as_round_cuboid().unwrap();
+            let d = car.dimensions();
+            assert_eq!(rounded.border_radius, sop_world::models::cycles::wheel_geometry(kind).radius);
+            let full = shape.compute_local_aabb().half_extents() * 2.;
+            assert!((full - Vector::new(d.length, d.height - 0.08, d.width)).length() < 1e-12);
+            let body = super::super::Body { body: v.body(), collider: v.collider() };
+            let bound = super::super::sparse_contacts::collider_aabb(&b, body, None, true).unwrap();
+            assert!(bound.mins.y <= 0.08 && bound.maxs.y >= d.height);
+        }
+    }
+
+    #[test]
     fn rider_walks_both_cycles_backwards_then_pulls_away_on_same_body() {
         for kind in [Kind::Moto, Kind::Bike] {
             let (mut b, mut v, mut c) = fixture(kind);
