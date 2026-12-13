@@ -10,7 +10,7 @@ impl App {
             || self.metro_trip.active()
             || self.game.paused
             || self.menu_loading
-            || self.pending_restore.is_some()
+            || self.startup_pending()
             || self.photo.active()
             || self.navigation_map.active()
             || self.controls_help.is_open()

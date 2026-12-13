@@ -63,7 +63,11 @@ impl App {
         self.options.cycles || self.options.stream && !self.options.foundation
     }
     pub(super) fn startup_pending(&self) -> bool {
-        self.cold_startup.is_some() || self.pending_restore.is_some()
+        // Taking pending_restore only transfers ownership. The placeholder
+        // remains unpublished until population and the auto write commit.
+        self.cold_startup.is_some()
+            || self.pending_restore.is_some()
+            || self.menu_candidate.as_ref().is_some_and(|candidate| candidate.startup)
     }
     /// Publish only a complete fresh, unpublished Source scene. No synthetic
     /// Resume, save document, world tick or population constructor is involved.

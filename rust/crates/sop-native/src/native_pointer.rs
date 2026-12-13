@@ -128,7 +128,7 @@ impl App {
                 Panel::Start
             };
         }
-        if self.menu_loading || self.pending_restore.is_some() || self.cold_startup.is_some() {
+        if self.menu_loading || self.startup_pending() {
             return Panel::Busy;
         }
         if self.navigation_map.search_active() {

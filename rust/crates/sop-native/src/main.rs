@@ -1301,7 +1301,7 @@ impl App {
         // Source minimap.update(dt, minimapOn() && ...): the saved Settings row.
         let show = self.started.is_some()
             && self.streaming.is_some()
-            && !(self.pending_restore.is_some() || self.cold_startup.is_some())
+            && !self.startup_pending()
             && !self.menu_loading
             && self.audio_preferences.minimap();
         let actor = if let Some((_,s))=self.player_air.current(){native_minimap::Actor{x:s.point[0],y:s.point[1],h:s.heading}}else if self.game.driving {
@@ -1807,7 +1807,7 @@ impl App {
     fn pause_snapshot(&self) -> native_pause_menu::Snapshot {
         use native_pause_menu::{Gate, Operation, Snapshot};
         let operation = if self.menu_loading
-            || (self.pending_restore.is_some() || self.cold_startup.is_some())
+            || self.startup_pending()
             || self.saved_io.is_some()
             || self.transfer.busy()
         {
@@ -2000,7 +2000,7 @@ impl App {
         Snapshot {
             enabled: self.saves.enabled() && self.started.is_some() && !self.exit_requested,
             operation: if self.menu_loading
-                || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                || self.startup_pending()
                 || self.transfer.busy()
             {
                 Operation::Loading
@@ -2104,7 +2104,7 @@ impl App {
         );
         anyhow::ensure!(
             !self.menu_loading
-                && !(self.pending_restore.is_some() || self.cold_startup.is_some())
+                && !self.startup_pending()
                 && !self.saves.busy()
                 && self.saved_io.is_none(),
             "profile operation is busy"
@@ -2811,7 +2811,7 @@ impl App {
             running,
             on: self.audio_clock.on() && !self.options.mute,
             playing: self.started.is_some()
-                && !(self.pending_restore.is_some() || self.cold_startup.is_some())
+                && !self.startup_pending()
                 && !self.menu_loading
                 && self.recovery.pending.is_none()
                 && !self.exit_requested,
@@ -3054,7 +3054,7 @@ impl App {
             "save transfer is pending"
         );
         use native_audio_settings::{Action, Key, Transition};
-        if self.exit_requested || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading {
+        if self.exit_requested || self.startup_pending() || self.menu_loading {
             anyhow::bail!("settings unavailable during scene transition");
         }
         let transition = match action {
@@ -3111,7 +3111,7 @@ impl App {
         anyhow::ensure!(!self.weather.borrow().open,"weather selector is open");
         use native_first_person_settings::{Action, Key, Transition};
         anyhow::ensure!(
-            !self.exit_requested && !(self.pending_restore.is_some() || self.cold_startup.is_some()) && !self.menu_loading
+            !self.exit_requested && !self.startup_pending() && !self.menu_loading
                 && !self.transfer.is_open() && !self.transfer.busy()
                 && !self.saved_games.is_open() && !self.audio_settings.is_open(),
             "camera settings unavailable during another operation"
@@ -3929,6 +3929,7 @@ impl App {
     fn update_city_traffic(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,false)}
     fn update_city_traffic_initial(&mut self, dt: f64) -> Result<()> {self.update_city_traffic_mode(dt,true)}
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
+        let startup_pending = self.startup_pending();
         let _cpu_phase = native_cpu_phase("city_traffic");
         if !initial_only&&dt>0.{self.prepare_signal_queries()?;}
         let player_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PlayerAir);
@@ -4683,7 +4684,7 @@ impl App {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
-                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || startup_pending
                         || self.recovery.pending.is_some() || self.progress.health.dead()
                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -4729,7 +4730,7 @@ impl App {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
-                                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || startup_pending
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
                                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
                                         || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
@@ -5122,7 +5123,7 @@ impl App {
         // An unplayed scene under the start screen never replaces the auto slot.
         anyhow::ensure!(!self.start.holds(), "the start screen holds an unplayed scene");
         anyhow::ensure!(
-            self.started.is_some() && !(self.pending_restore.is_some() || self.cold_startup.is_some()),
+            self.started.is_some() && !self.startup_pending(),
             "game is preparing or restoring"
         );
         self.refresh_street()?;
@@ -5278,7 +5279,7 @@ impl App {
             || !self.saves.enabled()
             || self.options.foundation
             || self.started.is_none()
-            || (self.pending_restore.is_some() || self.cold_startup.is_some())
+            || self.startup_pending()
             || self.start.holds()
         {
             event_loop.exit();
@@ -7377,6 +7378,7 @@ impl App {
         self.mission_request(MissionRequest::Run(action))
     }
     fn mission_request(&mut self, request:MissionRequest) -> Result<bool> {
+        let startup_pending = self.startup_pending();
         let mvp = self.mvp.as_ref().context("mission world is preparing")?;
         let stream = self.streaming.as_ref().context("missions need streamed streets")?;
         let gpu = self.gpu.as_ref();
@@ -7390,7 +7392,7 @@ impl App {
             .or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))
             .context("all passenger appearances are preparing")?;
         let season = sop_core::season::Season::at(self.progress.season_day).context("mission season")?;
-        let busy = self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || self.game.paused || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading
+        let busy = self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || self.game.paused || startup_pending || self.menu_loading
             || self.recovery.pending.is_some() || self.progress.health.dead() || self.police.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide)
             || self.transfer.is_open() || self.audio_settings.is_open() || self.first_person_settings.is_open() || self.pause_menu.is_open();
         let ground = GroundView::new(&mvp.world,Some(stream));
@@ -7803,7 +7805,7 @@ impl App {
     // own scrolling. The factor is App-local, so R/view/GPU/load do not reset it.
     fn overhead_input_available(&self) -> bool {
         self.input_focused && !self.occluded && !self.suspended && !self.exit_requested
-            && !self.menu_loading && !(self.pending_restore.is_some() || self.cold_startup.is_some()) && self.mvp.is_some()
+            && !self.menu_loading && !self.startup_pending() && self.mvp.is_some()
             && !self.pause_menu.is_open() && !self.audio_settings.is_open()
             && !self.controls_help.is_open()
             && !self.first_person_settings.is_open() && !self.saved_games.is_open() && !self.transfer.is_open()
@@ -7854,7 +7856,7 @@ impl App {
                 && (start
                     || (self.mvp.is_some()
                         && !self.menu_loading
-                        && !(self.pending_restore.is_some() || self.cold_startup.is_some()))),
+                        && !self.startup_pending())),
             context,
             self.game.view != View::Overhead,
             dt,
@@ -7934,7 +7936,7 @@ impl App {
     }
     fn mission_input(&mut self, action:sop_app::mvp::MissionAction) -> Result<bool> {
         anyhow::ensure!(!self.police.active() && !self.metro_trip.active() && !self.game.paused && !self.suspended && !self.occluded
-            && !self.menu_loading && !(self.pending_restore.is_some() || self.cold_startup.is_some()) && !self.pause_menu.is_open()
+            && !self.menu_loading && !self.startup_pending() && !self.pause_menu.is_open()
             && !self.audio_settings.is_open() && !self.first_person_settings.is_open() && !self.transfer.is_open(), "job input is currently held");
         if matches!(action,sop_app::mvp::MissionAction::Next) {
             return self.mission_dialog_key(native_mission_dialog::Key::Enter);
@@ -8153,8 +8155,8 @@ impl App {
         // pose/history and render clocks until its resources are installed.
         // Cold Game.car storage is not a world actor until real stock/restore
         // commits. Keep its GPU bank unposed while streaming resolves readiness.
-        if self.gpu.is_none() || self.initializing || self.pending_restore.is_some()
-            || self.cold_startup.is_some() && !self.held_start_preview() {
+        if self.gpu.is_none() || self.initializing
+            || self.startup_pending() && !self.held_start_preview() {
             return;
         }
         let tram_detail=self.render_detail();
@@ -9329,7 +9331,7 @@ impl App {
                 });
             value["pause_menu"] = serde_json::json!({"state":self.pause_menu.status(),"operation":self.pause_snapshot().operation,"loading":self.menu_loading,"load_serial":self.menu_load_serial,"scene_epoch":self.scene_epoch,"semantic_candidate":semantic_candidate});
             value["saved_games"] = serde_json::json!({"state":self.saved_games.status(),"operation":self.saved_snapshot().operation});
-            value["restoring"] = (self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some())).into();
+            value["restoring"] = (self.menu_loading || self.startup_pending()).into();
             value["countryside"] = self.streaming.as_ref().map(Streaming::countryside_status).into();
             let density_point=if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]};
             value["road_markings"]=self.streaming.as_ref().map(Streaming::road_marking_status).into();
@@ -9496,7 +9498,7 @@ impl App {
                     if let Some((raw, focused)) = pad {
                         self.apply_gamepad(event_loop, raw, focused, dt);
                     }
-                    if self.exit_requested || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some()) {
+                    if self.exit_requested || self.menu_loading || self.startup_pending() {
                         reason = "lifecycle";
                         break;
                     }
@@ -9625,7 +9627,7 @@ impl App {
             if !self.options.scripted || !(1..=120).contains(&count) || (count>1 && !self.options.mute) || !raw.valid() {
                 return serde_json::json!({"error":"pad_step needs scripted mode, valid standard axes/triggers and1..120 steps (batch requires mute)"});
             }
-            if self.exit_requested || self.menu_loading || (self.pending_restore.is_some() || self.cold_startup.is_some()) || self.suspended || self.occluded {
+            if self.exit_requested || self.menu_loading || self.startup_pending() || self.suspended || self.occluded {
                 return serde_json::json!({"error":"pad input/simulation lifecycle is held"});
             }
             return self.scripted_steps(1./60.,self.input,Some(count as u16),event_loop,Some((connected.then_some(raw),focused)),None);
@@ -9645,7 +9647,7 @@ impl App {
         {
             return serde_json::json!({"error":"final save is in progress"});
         }
-        if ((self.pending_restore.is_some() || self.cold_startup.is_some()) || self.menu_loading)
+        if (self.startup_pending() || self.menu_loading)
             && !self.start.place.owns_map_command(&self.start.screen,self.start.holds(),self.game.paused,self.navigation_map.active(),self.cold_startup.is_some()&&self.pending_restore.is_none()&&!self.menu_loading&&self.start.reading.is_none(),&command)
             && !matches!(
                 command,
@@ -10159,7 +10161,7 @@ impl App {
             };
             native_follow::overhead_eye_blocked(c,top)
         });
-        let value = serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":(self.pending_restore.is_some() || self.cold_startup.is_some()),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))});
+        let value = serde_json::json!({"ready":self.gpu.is_some(),"handling":"physical","game":self.game,"progress":self.progress.snapshot(),"audio":self.audio_events.status(self.sound.as_ref()),"horn_gameplay":self.horn_gameplay.status(),"ambience":self.ambience.status(self.sound.as_ref()),"tram_audio":self.tram_audio.status(self.sound.as_ref()),"audio_on":self.audio_clock.on(),"audio_preferences":self.audio_preferences_status(),"audio_context":serde_json::json!({"present":self.audio_clock.context().is_some(),"running":self.audio_clock.running(),"held":self.audio_clock.last_game_pause(),"hidden":self.audio_hidden,"start_listener":self.audio_start_listener,"pending_device":self.audio_pending.is_some(),"clock_frames":self.sound.as_ref().map(|s|s.clock_frames()),"error":self.audio_error}),"save":self.saves.status(),"restoring":self.startup_pending(),"exit_pending":self.exit_requested,"wall_time_ms":self.civil_clock.now().ok().map(|n|n.at_millis),"player_outcomes":self.game.player_outcomes,"source_hatch":serde_json::json!({"id":self.source_hatch.as_ref().map(|v|v.id()),"picture_id":self.gpu.as_ref().and_then(|g|g.renderer.source_hatch_id()),"car":self.source_hatch.as_ref().and_then(|v|if self.player_vehicle.city_id()==Some(v.id()){Some(&self.game.car)}else{self.city_motion.as_ref().and_then(|(m,_)|m.vehicle(v.id())).map(|v|&v.car)}),"binding_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.source_hatch_ready())}),"hatch_active":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_active()),"hatch_pose_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.hatch_pose_ready()),"hatch_gpu_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_hatch_bytes()),"hatch_registration":self.poses.as_ref().and_then(|p|p.hatch_registration()),"hatch_pose":self.poses.as_ref().and_then(|p|p.hatch_pose_status()),"detailed_avatar":self.detailed_avatar_status(),"shared_lighting":self.lighting_status(),"follow_camera":serde_json::json!({"profile":"native_collision","error":self.follow_error.map(|e|format!("{e:?}")),"state":self.native_follow.snapshot()}),"eye_camera":serde_json::json!({"height":self.eye_camera.height(),"ahead":self.eye_camera.ahead(),"error":self.eye_error}),"canopy_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared()),"canopy_buffer_bytes":self.gpu.as_ref().map(|g|g.renderer.retained_canopy_buffer_bytes()),"terrain":world.ground(x,y),"level":support.level,"ground":support.height(x,y),"blocked":support.solid(x,y),"camera_blocked":camera_blocked,"camera":self.camera.map(|c|serde_json::json!({"eye":c.eye,"target":c.target,"fov":c.fov,"near":c.near})),"frames":self.frames,"streaming":self.streaming.as_ref().map(|s|s.cache.counts()),"navigation":self.streaming.as_ref().map(|s|s.navigation.status()),"tile_errors":self.streaming.as_ref().map(|s|s.errors()),"ground_ready":self.streaming.as_ref().is_none_or(|s|s.can_tick_with_options(&self.game, self.play_options()))});
         if let (Some(timing),Some(started))=(status_timing,status_projection_at){timing.projection=Some(started.elapsed());}
         value
     }
@@ -11110,7 +11112,7 @@ impl ApplicationHandler<Event> for App {
             } => {
                 if self.exit_requested
                     || self.controls_help.is_open()
-                    || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                    || self.startup_pending()
                     || self.audio_settings.is_open()
                     || self.first_person_settings.is_open()
                     || self.pause_menu.is_open()
@@ -11123,7 +11125,7 @@ impl ApplicationHandler<Event> for App {
             WindowEvent::CursorMoved { position, .. } => {
                 if self.exit_requested
                     || self.controls_help.is_open()
-                    || (self.pending_restore.is_some() || self.cold_startup.is_some())
+                    || self.startup_pending()
                     || self.audio_settings.is_open()
                     || self.first_person_settings.is_open()
                     || self.pause_menu.is_open()
@@ -11207,7 +11209,7 @@ impl ApplicationHandler<Event> for App {
                 self.last_frame = now;
                 let timing_block=if self.suspended||self.occluded{native_auto_metrics::Blocked::Hidden}
                     else if self.manual_quality_pending(){native_auto_metrics::Blocked::ManualQuality}
-                    else if self.started.is_none()||self.menu_loading||self.pending_restore.is_some()||self.cold_startup.is_some(){native_auto_metrics::Blocked::Loading}
+                    else if self.started.is_none()||self.menu_loading||self.startup_pending(){native_auto_metrics::Blocked::Loading}
                     else{native_auto_metrics::Blocked::Ready};
                 let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin_source(
                     native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0))));
@@ -11906,8 +11908,7 @@ impl ApplicationHandler<Event> for App {
                 // Source simple Queue ACK poll above remain independent.
                 let settled = native_scripted_batch::presentation_settled(
                     self.started.is_some(),
-                    self.initializing || self.menu_loading || self.pending_restore.is_some()
-                        || self.cold_startup.is_some()
+                    self.initializing || self.menu_loading || self.startup_pending()
                         // A retained real fixed credit still needs required
                         // preparation even after the menu/Cache gates clear.
                         || self.r2_prefix.is_some() || self.city_continuation.is_some(),

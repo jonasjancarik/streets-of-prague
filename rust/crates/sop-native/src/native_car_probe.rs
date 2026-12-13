@@ -185,8 +185,7 @@ impl App {
             self.sync_car_probe_interest();
             return;
         }
-        if self.pending_restore.is_some()
-            || self.cold_startup.is_some()
+        if self.startup_pending()
             || self.menu_loading
             || self.menu_candidate.is_some()
         {

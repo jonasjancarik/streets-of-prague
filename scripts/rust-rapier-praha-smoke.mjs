@@ -735,7 +735,17 @@ export async function main(argv,scenario=null){
     validateProductFootReply(s,command);
     if(command.product_foot_guard){const record=s.batch.product_foot_guard;assert(record.first_sequence>=activeProductFootSequence,'Foot Scene regressed between commands');activeProductFootSequence=record.last_sequence;productFootObservations.requests++;productFootObservations.final_status_checks++;for(const key of ['attempts','before_attempt_checks','after_tick_checks','completed','after_refresh_checks','wall_ms'])productFootObservations[key]+=record[key];}
     if(command.op==='step'&&command.brief_product_step===true){productStepReplies.requested++;if(s.brief_product_step){productStepReplies.projected++;lastProductStep=s;}else if(s.brief_wait)productStepReplies.waiting++;else productStepReplies.full++;}
-    if(fullProductProfile&&s.game)validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&!s.brief_product_step&&(command.op==='status'||s.game))last=s;return s;}
+    if(fullProductProfile&&s.game){
+      try{validatePrahaReply(s,null,briefWhenWaiting,briefOwnedDrive,command);}
+      catch(error){
+        // A later capture can already belong to a different startup owner.
+        const path=join(out,'first-invalid-reply.json');
+        try{if(!existsSync(path))json(path,{command,reply:s});}
+        catch(saveError){console.error('Could not retain rejected reply:',saveError);}
+        throw error;
+      }
+    }
+    if(s.brief_owned_drive)assert(command.op==='step'&&command.brief_owned_drive===true,'unexpected owned-drive projection');if(!s.brief_wait&&!s.brief_owned_drive&&!s.brief_product_step&&(command.op==='status'||s.game))last=s;return s;}
   function valid(s){return validatePrahaReply(s,scenario?.validate,briefWhenWaiting,briefOwnedDrive);}
   // Main owns desktop UI automation. Retain one authenticated child identity,
   // notifying each blocked admission while actual WindowEvent focus is awaited.
