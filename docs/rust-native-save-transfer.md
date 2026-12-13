@@ -6,8 +6,9 @@ provide localStorage Save/Load/Delete, **not** JSON download, clipboard or file
 import UI. No claim is made that these native controls reproduce an existing
 browser transfer dialog.
 
-The child modules are ready for integration-owner Main/winit wiring. This
-checkpoint does not claim an observed OS dialog or live ordinary-UI pass.
+Main connects the Saved Games panel to the serialized transfer worker. The
+Windows Save As dialog and explicit-path checks have separate evidence below.
+A real OS file drop still needs verification.
 
 ## Ordinary flow and unchanged behavior
 
@@ -62,23 +63,26 @@ paths or hidden retry is provided.
 Import names the new slot with existing source `new_slot(at_millis)` using the
 host's Date.now-style time at the accepted confirmation. A timestamp collision
 refuses visibly rather than replacing or quietly choosing another slot.
-`FileStorage::insert_item` writes/syncs a private staging file inside the profile,
-then atomically publishes a **new hard link** to the canonical key. Existing
-keys are never removed or replaced. Unsupported filesystems refuse; there is no
-racy get-then-set or partially visible create-new canonical-file fallback.
-Only the owned temporary link is cleaned up. A rare temporary cleanup failure
-after publication does not turn a successfully published save into a false
-failure receipt. Existing `Storage::set_item` behavior is unchanged.
+Import and export write and sync a private sibling file before publishing the
+chosen name. Windows uses a same-directory move without replacement or copy.
+Other native targets publish a new hard link and remove the temporary link.
+The filesystem resolves concurrent attempts. A collision reports AlreadyExists
+and leaves the winner unchanged. A failed write or sync leaves the chosen name
+unpublished. A crash or cleanup failure can leave an orphan temporary file.
+Storage-full and quota errors have a separate English and Czech message.
 
-Export uses only the explicit absolute OS-selected pathname. Its existing parent
-must resolve successfully; the canonical profile subtree, including a directory
-alias into it, is refused. The destination is opened with `create_new`, written
-and synced. Existing files are never opened for writing, replaced or deleted.
-On a write failure the adapter closes and removes only its newly created
-incomplete export; cleanup failure remains an error and may leave that partial
-new file. No staging sibling, directory creation, automatic export or overwrite
-confirmation is implemented. An existing chosen filename produces an explicit
-AlreadyExists receipt; choose a different filename.
+Export requires an explicit absolute path with an existing parent. The worker
+resolves the destination directory and rejects the canonical profile subtree,
+including aliases into it. Windows alternate data streams are refused. Export
+creates no directories and offers no overwrite option.
+
+When a normal game write or New Game would retire an unreadable save, the
+profile first preserves its original bytes outside the slot catalogue. Hard
+links preserve even oversized files. On Windows, if the filesystem reports
+that links are unsupported, the worker can instead copy and sync a regular
+file within both the configured limit and 16 MiB. Permission failures and
+oversized records without link support stop the operation and retain the
+original.
 
 ## Integration ABI
 
@@ -154,10 +158,23 @@ selections without opening any real window.
 ./scripts/rust.ps1 clippy -p sop-native --test native_save_transfer --locked --offline --features windows-sys/Win32_UI_Controls_Dialogs -- -D warnings
 ```
 
-Windows sandbox restrictions can deny the hard-link test even on NTFS; the
-permitted local CPU run tests actual publication and retains the original
-denied result. No permission failure is reported as successful source import.
-Root owns the later ordinary E/Save As/drop/confirm/catalog/Load/device check.
+## 13 December 2026 verification
+
+[Full Praha R392 transfer](evidence/rust-save-transfer/1797133360806-8720/result.json)
+used an isolated copy of the R382 quay autosave. The import document added
+opaque fields including unpaired UTF-16 code units. Wrong-map refusal,
+English preview and cancellation, Czech confirmation, one new manual slot,
+exact accented-path export and duplicate refusal passed. A fresh process
+restored that slot and resaved the unknown root and job fields. Both
+processes exited normally. This used explicit paths.
+
+Three storage tests exercised staging failures, a competing publisher and
+the bounded Windows recovery copy directly. Nine host and transfer checks
+passed. Two of six file tests hit sandbox access denial during recovery.
+All six passed with the identical executable outside the sandbox. The failure
+logs remain in .codex-attachments/r392files.log. The copy path needs a real
+filesystem without link support, and injected failures leave actual volume
+exhaustion unqualified.
 
 ## Connected native checks, 1 December
 

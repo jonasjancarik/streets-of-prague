@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R392 · Save publication and recovery
+
+R392 stages and syncs exports before publishing the chosen name. Windows imports and exports use no-replace moves. Full Praha transfer passed English and Czech previews, exact accented-path export, duplicate refusal and fresh resave of unknown root and job fields.
+
+The Windows worker can now preserve bounded unreadable records by a synced copy when hard links are unsupported. Oversized records still require links. Permission, quota and other failures retain the previous file. Storage-full and quota errors have localized transfer messages. The Windows dependency uses the already locked windows-sys 0.61.2.
+
+[Full18 High native R2 transfer](evidence/rust-save-transfer/1797133360806-8720/result.json) passed in 120.880 s on 877298ebb, opt3 9dd65d1f. Strict 33.956 s, production 205.184 s and shared Wasm compile only 20.740 s. An isolated R382 autosave supplied the original position. The transfer document added opaque metadata including unpaired UTF-16. Wrong-area refusal, preview cancellation, single manual publication, preserved profile and live state, selected export SHA 6e7b78f87cd1e73a9e30573054011b2866229e64a8b819cd95bb190f563f2820, no replacement, fresh load and Source-validated resave passed. Reviewed all four captures. Owned 12316/1560 exit 0. Explicit paths only. OS drop, ordinary dialog on this revision, audio and performance were outside this check.
+
+Three storage cases (.codex-attachments/r392c.log) and nine transfer and owner cases (r392host.log) passed. Two recovery cases hit Windows access denial in r392files.log. The same executable passed all six outside the sandbox (r392files-local.log). Storage exhaustion was injected. The bounded fallback was exercised directly. Actual full volumes, filesystems without links, cross-platform coverage and lifecycle remain open. R385 stays the preview.
+
 ## 13 December 2026 — R391 · Bridge-aware foot placement and fresh save restoration
 
 R391 restored a real Jiráskův most autosave and the resulting manual save on the lower quay, level 0. The previous cold search shifted the walker one metre west because it ignored the deck over the eastern probe. Teleport, metro marker and restore searches now use the global bridge-aware cell before actor tracking.
