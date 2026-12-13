@@ -271,7 +271,7 @@ impl Source {
             return Err(Error::Foreign);
         }
         let (needed, work) =
-            needed_geometry_work(&p.world.index, tram_triangles(bank, kind), limits)?;
+            needed_tram_work(&p.world.index, bank, kind, limits)?;
         let n = tram_triangles(bank, kind).count();
         if n > limits.source_triangles {
             return Err(Error::Limit);
@@ -348,10 +348,29 @@ fn needed_tiles_work(
 ) -> Result<(Vec<TileId>, u64)> {
     needed_geometry_work(index, source_triangles(f).copied(), limits)
 }
+fn needed_tram_work(
+    index: &MapIndex,
+    bank: &crate::static_tram::Prepared,
+    kind: crate::static_tram::Kind,
+    limits: Limits,
+) -> Result<(Vec<TileId>, u64)> {
+    let edge = kind == crate::static_tram::Kind::Rail && index.countryside.is_none();
+    footprint(index, tram_triangles(bank, kind), limits, edge)
+}
+
 fn needed_geometry_work(
     index: &MapIndex,
     triangles: impl IntoIterator<Item = [[f32; 4]; 3]>,
     limits: Limits,
+) -> Result<(Vec<TileId>, u64)> {
+    footprint(index, triangles, limits, false)
+}
+
+fn footprint(
+    index: &MapIndex,
+    triangles: impl IntoIterator<Item = [[f32; 4]; 3]>,
+    limits: Limits,
+    finite_rail: bool,
 ) -> Result<(Vec<TileId>, u64)> {
     limits.validate()?;
     if limits.bytes < size_of::<Vec<TileId>>() + 9 * size_of::<TileId>() {
@@ -393,7 +412,19 @@ fn needed_geometry_work(
             || bounds[2] > map_bounds[2]
             || bounds[3] > map_bounds[3]
         {
-            return Err(Error::MissingGround);
+            // The authored rail ribbon extends 0.792 m on either side of a
+            // line ending on the map border. This is not a gap tolerance.
+            // Only the exterior has no ground owner. The projection preserves
+            // that portion on its original Source plane.
+            const OUTER_RAIL: f64 = 0.792;
+            if !finite_rail
+                || bounds[0] < map_bounds[0] - OUTER_RAIL
+                || bounds[1] < map_bounds[1] - OUTER_RAIL
+                || bounds[2] > map_bounds[2] + OUTER_RAIL
+                || bounds[3] > map_bounds[3] + OUTER_RAIL
+            {
+                return Err(Error::MissingGround);
+            }
         }
         let x0 = ((bounds[0] + index.origin[0]) / index.tile).floor() as i32;
         let y0 = ((bounds[1] + index.origin[1]) / index.tile).floor() as i32;
@@ -421,10 +452,15 @@ fn needed_geometry_work(
                     f64::from(x) * index.tile - index.origin[0],
                     f64::from(y) * index.tile - index.origin[1],
                 ];
-                if !intersects_rect(
-                    p,
-                    [min[0], min[1], min[0] + index.tile, min[1] + index.tile],
-                ) {
+                let mut rect = [min[0], min[1], min[0] + index.tile, min[1] + index.tile];
+                if finite_rail {
+                    for axis in 0..2 {
+                        rect[axis] = rect[axis].max(map_bounds[axis]);
+                        rect[axis + 2] = rect[axis + 2].min(map_bounds[axis + 2]);
+                    }
+                    if rect[0] >= rect[2] || rect[1] >= rect[3] { continue; }
+                }
+                if !intersects_rect(p, rect) {
                     continue;
                 }
                 if ids.len() == 9 {
@@ -433,6 +469,9 @@ fn needed_geometry_work(
                 ids.push(id)
             }
         }
+    }
+    if finite_rail && count != 0 && ids.is_empty() {
+        return Err(Error::MissingGround);
     }
     for id in &ids {
         let mut found = index.countryside.as_ref().is_some_and(|c|c.contains_tile(*id));
@@ -487,6 +526,18 @@ mod needed_union_tests {
         assert!(matches!(needed_geometry_work(&index, faces.iter().copied(), Limits::default()), Err(Error::Invalid)));
         faces.pop(); let mut outside = a; outside[0][0] = -1.; faces.push(outside);
         assert!(matches!(needed_geometry_work(&index, faces.iter().copied(), Limits::default()), Err(Error::MissingGround)));
+        let rail = |map: &MapIndex, t| footprint(map, [t], Limits::default(), true);
+        assert!(matches!(rail(&index, outside), Err(Error::MissingGround)));
+        outside[0][0] = -0.5;
+        assert_eq!(rail(&index, outside).unwrap().0, [TileId(0, 0)]);
+        assert!(matches!(rail(&missing, b), Err(Error::MissingGround)));
+        assert!(matches!(
+            needed_geometry_work(&index, [outside], Limits::default()),
+            Err(Error::MissingGround)
+        ));
+        outside[1][0] = -0.1;
+        outside[2][0] = -0.4;
+        assert!(matches!(rail(&index, outside), Err(Error::MissingGround)));
     }
 }
 pub(crate) fn area(p: &[[f64; 2]]) -> f64 {
@@ -558,5 +609,5 @@ pub fn needed_tram_tiles(
         .ok_or(Error::MissingGround)?;
     bank.check(&p.world, p.source_digest)
         .map_err(|_| Error::Foreign)?;
-    needed_geometry_work(&p.world.index, tram_triangles(bank, kind), limits).map(|p| p.0)
+    needed_tram_work(&p.world.index, bank, kind, limits).map(|p| p.0)
 }

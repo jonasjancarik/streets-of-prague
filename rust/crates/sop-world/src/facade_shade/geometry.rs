@@ -436,7 +436,9 @@ fn diagnose(index: &GroundIndex<'_>, source: [[f64; 4]; 3], current: &[Cell], er
     }
 }
 fn plane(t: &GroundTriangle, p: [f64; 3]) -> f64 {
-    let [a, b, c] = t.points;
+    plane_height(t.points, p)
+}
+fn plane_height([a, b, c]: [[f64; 3]; 3], p: [f64; 3]) -> f64 {
     let u = [b[0] - a[0], b[2] - a[2]];
     let v = [c[0] - a[0], c[2] - a[2]];
     let q = [p[0] - a[0], p[1] - a[2]];
@@ -1136,11 +1138,17 @@ fn emit_cells(
     )
 }
 fn projection_vertex(ground: &GroundTriangle, p: [f64; 3]) -> Result<Vertex> {
-    let position = [p[0] as f32, plane(ground, p) as f32, p[1] as f32];
+    vertex_on_plane(ground.points, p)
+}
+fn vertex_on_plane(surface: [[f64; 3]; 3], p: [f64; 3]) -> Result<Vertex> {
+    let position = [p[0] as f32, plane_height(surface, p) as f32, p[1] as f32];
     if position.iter().any(|v| !v.is_finite()) {
         return Err(Error::Invalid);
     }
-    Ok(Vertex { position, alpha: p[2] as f32 })
+    Ok(Vertex {
+        position,
+        alpha: p[2] as f32,
+    })
 }
 /// Preserve the original scalar/f32 checks on CPU coverage witnesses. The native
 /// draw uses finite original receiver vertices and resolves visibility itself.
@@ -1165,10 +1173,32 @@ fn emit_cells_indexed(
     indices: &mut Vec<u32>,
     bounds: &mut [[f32; 3]; 2],
     output_peak: &mut usize,
-    mut output_index: Option<&mut OutputIndex>,
+    output_index: Option<&mut OutputIndex>,
 ) -> Result<()> {
-    for cell in current.iter() {
-        let ground = &candidates[cell.winner.ok_or(Error::MissingGround)?];
+    emit_on_planes(
+        current,
+        meter,
+        vertices,
+        indices,
+        bounds,
+        output_peak,
+        output_index,
+        |cell| Ok(candidates[cell.winner.ok_or(Error::MissingGround)?].points),
+    )
+}
+#[allow(clippy::too_many_arguments)]
+fn emit_on_planes(
+    current: &[Cell],
+    meter: &mut Meter<'_>,
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+    bounds: &mut [[f32; 3]; 2],
+    output_peak: &mut usize,
+    mut output_index: Option<&mut OutputIndex>,
+    plane_for: impl Fn(&Cell) -> Result<[[f64; 3]; 3]>,
+) -> Result<()> {
+    for cell in current {
+        let surface = plane_for(cell)?;
         let triangles = cell
             .len
             .checked_sub(2)
@@ -1239,7 +1269,7 @@ fn emit_cells_indexed(
         }
         let mut corner_ids = [0u32; MAX_POINTS];
         for (corner, &p) in cell.points[..cell.len].iter().enumerate() {
-            let vertex = projection_vertex(ground, p)?;
+            let vertex = vertex_on_plane(surface, p)?;
             let position = vertex.position;
             for k in 0..3 {
                 bounds[0][k] = bounds[0][k].min(position[k]);
@@ -1919,6 +1949,17 @@ fn prepare_internal(
             stats.output_peak=stats.output_peak.max(meter.bytes);
         }
     }
+    let rail_domain = if source.tram == Some(crate::static_tram::Kind::Rail) {
+        let map = source.index.upgrade().ok_or(Error::Foreign)?;
+        map.countryside.is_none().then_some([
+            -map.origin[0],
+            map.origin[1] - map.size[1],
+            map.size[0] - map.origin[0],
+            map.origin[1],
+        ])
+    } else {
+        None
+    };
     let mut source_area = 0.;
     for &t in &source.triangles {
         meter.tick(1)?;
@@ -1934,72 +1975,135 @@ fn prepare_internal(
         }
         let flat = t.map(|p| [f64::from(p[0]), f64::from(p[2])]);
         source_area += super::area(&flat).abs();
-        project_piece(
-            &index,
-            t.map(|p| p.map(f64::from)),
-            0,
-            0,
-            false,
-            true,
-            close_projection,
-            t.iter()
-                .flat_map(|p| [p[0], p[2]])
-                .map(ulp)
-                .fold(0., f64::max),
-            &mut candidates,
-            &mut winners,
-            &mut current,
-            &mut next,
-            &mut meter,
-            &mut vertices,
-            &mut indices,
-            &mut bounds,
-            &mut stats,
-        )
-        .map_err(|e| {
-            #[cfg(test)]
-            work_probe::report(index.work(), meter.work);
-            #[cfg(test)]
-            if std::env::var_os("SOP_RAIL_INDEX_PROBE").is_some() {
-                eprintln!("PROJECTION_OUTPUT attempts={} subfaces={} lookups={} unique={} indices={} max_candidates={}",stats.attempts,stats.subfaces,stats.output_index.as_ref().map_or(0,|i|i.lookups),vertices.len(),indices.len(),stats.max_candidates);
+        let triangle = t.map(|p| p.map(f64::from));
+        let mut interior = Cell::empty(None);
+        let mut edge = false;
+        if let Some([west, north, east, south]) = rail_domain
+            && flat
+                .iter()
+                .any(|&[x, z]| x < west || x > east || z < north || z > south)
+            && super::area(&flat).abs() >= AREA_EPS
+        {
+            // The final finite-map rail ribbon can overhang the last terrain
+            // triangle. Preserve its authored plane and scalar outside only.
+            // Every interior piece still goes through the real receiver proof.
+            edge = true;
+            for [x, _, z, a] in triangle {
+                interior.push([x, z, a])?;
             }
-            if let Error::AmbiguousDetail {
-                stage,
-                orders,
-                range,
-                ..
-            } = e
-            {
-                return Error::AmbiguousDetail {
+            let corners = [
+                [west, 0., north],
+                [east, 0., north],
+                [east, 0., south],
+                [west, 0., south],
+            ];
+            for i in 0..4 {
+                let (inside, outside) =
+                    split(interior, corners[i], corners[(i + 1) % 4], 1., &mut meter)?;
+                interior = inside;
+                if outside.area().abs() > 0. {
+                    emit_on_planes(
+                        &[outside],
+                        &mut meter,
+                        &mut vertices,
+                        &mut indices,
+                        &mut bounds,
+                        &mut stats.output_peak,
+                        stats.output_index.as_mut(),
+                        |_| Ok(triangle.map(|[x, y, z, _]| [x, y, z])),
+                    )?;
+                    stats.covered_area += outside.area().abs();
+                }
+            }
+        }
+        // A clipped fan has no dyadic path in the original GPU triangle.
+        // Emit those few faces through the paid indexed patch path instead.
+        let saved_raster = if edge { stats.raster.take() } else { None };
+        let pieces = if edge {
+            interior.len.saturating_sub(2)
+        } else {
+            1
+        };
+        for part in 0..pieces {
+            let piece = if edge {
+                let surface = triangle.map(|[x, y, z, _]| [x, y, z]);
+                [0, part + 1, part + 2].map(|i| {
+                    let p = interior.points[i];
+                    [p[0], plane_height(surface, p), p[1], p[2]]
+                })
+            } else {
+                triangle
+            };
+            project_piece(
+                &index,
+                piece,
+                0,
+                0,
+                false,
+                true,
+                close_projection,
+                t.iter()
+                    .flat_map(|p| [p[0], p[2]])
+                    .map(ulp)
+                    .fold(0., f64::max),
+                &mut candidates,
+                &mut winners,
+                &mut current,
+                &mut next,
+                &mut meter,
+                &mut vertices,
+                &mut indices,
+                &mut bounds,
+                &mut stats,
+            )
+            .map_err(|e| {
+                #[cfg(test)]
+                work_probe::report(index.work(), meter.work);
+                #[cfg(test)]
+                if std::env::var_os("SOP_RAIL_INDEX_PROBE").is_some() {
+                    eprintln!("PROJECTION_OUTPUT attempts={} subfaces={} lookups={} unique={} indices={} max_candidates={}",stats.attempts,stats.subfaces,stats.output_index.as_ref().map_or(0,|i|i.lookups),vertices.len(),indices.len(),stats.max_candidates);
+                }
+                if let Error::AmbiguousDetail {
                     stage,
-                    face: count,
                     orders,
                     range,
-                };
-            }
-            if let Error::ProjectionLimit { stage, .. } = e {
-                return Error::ProjectionLimit {
-                    stage,
-                    work: meter.work,
-                    bytes: meter.bytes,
-                    face: count,
-                };
-            }
-            if e == Error::Limit {
-                Error::ProjectionLimit {
-                    stage: if meter.work > meter.limits.work {
-                        "projection work"
-                    } else {
-                        "project face"
-                    },
-                    work: meter.work,
-                    bytes: meter.bytes,
-                    face: count,
+                    ..
+                } = e
+                {
+                    return Error::AmbiguousDetail {
+                        stage,
+                        face: count,
+                        orders,
+                        range,
+                    };
                 }
-            } else {
-                e
-            }
-        })?;
+                if let Error::ProjectionLimit { stage, .. } = e {
+                    return Error::ProjectionLimit {
+                        stage,
+                        work: meter.work,
+                        bytes: meter.bytes,
+                        face: count,
+                    };
+                }
+                if e == Error::Limit {
+                    Error::ProjectionLimit {
+                        stage: if meter.work > meter.limits.work {
+                            "projection work"
+                        } else {
+                            "project face"
+                        },
+                        work: meter.work,
+                        bytes: meter.bytes,
+                        face: count,
+                    }
+                } else {
+                    e
+                }
+            })?;
+        }
+        if edge {
+            stats.raster = saved_raster;
+        }
         if let Some(raster) = &stats.raster {
             raster.check_output(vertices.len(), indices.len(), limits)?;
         }
