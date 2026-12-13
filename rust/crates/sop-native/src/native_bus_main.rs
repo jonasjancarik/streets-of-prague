@@ -434,7 +434,7 @@ impl App {
             return Ok(None);
         };
         let world = GroundView::new(&mvp.world, Some(stream));
-        let eligible = !was_active
+        let eligible = !self.taxi.riding() && !was_active
             && !self.game.driving
             && !self.game.boarding.active()
             && !owner.active()

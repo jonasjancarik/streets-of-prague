@@ -153,6 +153,11 @@ fn firm_ranges_weighted_refit_and_fares() {
             .unwrap()
             .is_some()
     );
+    let id = t.agents()[0].vehicle().id();
+    let booked = p.spawned(&t, Firm::Hopla, id, [200., 0.], None).unwrap().unwrap();
+    assert_eq!(booked.id(), id);
+    assert_eq!(booked.firm(), Firm::Hopla);
+    assert!(p.spawned(&t, Firm::Street, id, [200., 0.], None).is_err());
     for i in 0..1100 {
         assert!(app_profile(&mut || f64::from(i) / 1100.).unwrap().valid());
     }

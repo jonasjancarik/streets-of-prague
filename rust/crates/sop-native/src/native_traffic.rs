@@ -673,6 +673,7 @@ pub struct NativeTraffic {
     funicular_obstacles:Vec<Obstacle>,
     funicular_memory:Option<sop_core::network::GraphMemory>,
     funicular_passenger:bool,
+    pub(crate) taxi_passenger:bool,
     bus_passenger:Option<CityActorId>,
     events: Vec<Event>,
     honk_origins: Vec<HonkOrigin>,
@@ -824,6 +825,7 @@ impl NativeTraffic {
             funicular_obstacles:Vec::new(),
             funicular_memory:None,
             funicular_passenger:false,
+            taxi_passenger:false,
             bus_passenger:None,
             events: Vec::with_capacity(limits.events),
             honk_origins: Vec::with_capacity(limits.agents),
@@ -899,6 +901,11 @@ impl NativeTraffic {
             cell(v.x,v.y)?;
         }
         self.tram_obstacles.clear();self.tram_obstacles.extend_from_slice(values);self.tram_passenger=ride.vehicle.is_some();Ok(())
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn taxi_boundary(&mut self) -> Result<&mut Traffic,NetworkError> {
+        if !self.population_edit_ready(){return Err(NetworkError::Invalid("taxi population boundary"));}
+        Ok(&mut self.traffic)
     }
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
@@ -1705,7 +1712,7 @@ impl NativeTraffic {
                 !g.driving && !sop_core::driving::native_coast::moving(&g.car),
             )?;
         }
-        if !g.driving && !self.tram_passenger && !self.funicular_passenger && self.bus_passenger.is_none() {
+        if !g.driving && !self.tram_passenger && !self.funicular_passenger && !self.taxi_passenger && self.bus_passenger.is_none() {
             self.snapshot.push(Obstacle {
                 x: g.walker.x,
                 y: g.walker.y,

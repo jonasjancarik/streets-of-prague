@@ -462,11 +462,10 @@ impl App {
                 self.tram_service.completed_frames < u64::MAX,
                 "tram real frame counter"
             );
-            let (Some(mvp), Some(stream)) = (&self.mvp, &self.streaming) else {
-                return Ok(false);
-            };
-            let world = GroundView::new(&mvp.world, Some(stream));
-            let eligible = !self.game.driving
+            let taxi_scale=self.taxi_frame(if self.game.paused{0.}else{real_dt})?;
+            let stream=self.streaming.as_ref().unwrap();
+            let world=GroundView::new(&self.mvp.as_ref().unwrap().world,Some(stream));
+            let eligible = !self.taxi.riding() && !self.game.driving
                 && !self.game.boarding.active()
                 && !self.tram_service.active() && !self.bus_service.active() && !(self.funicular.active()||self.ferries.active()||self.boats.active())
                 && self.game.walker.flight.is_none()
@@ -496,6 +495,7 @@ impl App {
             let steps=if tram_priority{tram_steps}else{bus_steps.unwrap_or(tram_steps)};
             let steps=self.funicular_frame_steps(real_dt,steps)?;
             let steps=self.ferry_frame_steps(real_dt,steps)?;
+            let steps=if let Some(scale)=taxi_scale{sop_core::trams::WorldSteps::new(real_dt,scale,false)?}else{steps};
             #[cfg(feature="rapier-physics")]
             let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps)?}else{steps};
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
@@ -591,7 +591,7 @@ impl App {
             || self.game.paused
             || self.game.driving
             || self.game.boarding.active()
-            || self.police.active() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active())
+            || self.police.active() || self.taxi.riding() || self.bus_service.active() || (self.funicular.active()||self.ferries.active()||self.boats.active())
         {
             return Ok(false);
         }

@@ -71,6 +71,18 @@ impl Booking {
 }
 
 impl Pickup<'_> {
+    /// A valid explicit spawn can be farther than 500 m on a long edge.
+    /// Keep its actual identity instead of repeating the nearest-car search.
+    pub fn spawned(
+        &self, traffic: &Traffic, firm: Firm, id: CityActorId, walker: Point, height: Option<f64>,
+    ) -> Result<Option<Booking>, NetworkError> {
+        let a = traffic.agents().last().filter(|a| a.vehicle().id() == id && firm.app())
+            .ok_or(NetworkError::Invalid("taxi spawn identity"))?;
+        Ok(self.for_agent(a, walker, height)?.map(|pickup| Booking {
+            issuer: traffic.ids.clone(), id, firm, pickup,
+        }))
+    }
+
     /// Match in Traffic insertion order. Equal-distance candidates keep the first ID.
     pub fn nearest_free(
         &self,

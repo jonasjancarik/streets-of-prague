@@ -204,6 +204,10 @@ mod lamp_posts;
 #[path="sign_posts.rs"]
 mod sign_posts;
 impl State {
+    pub fn hire_taxi(&mut self, epoch:u64, graph:&sop_core::network::DriveGraph, traffic:&mut sop_core::traffic::Traffic, booking:sop_core::traffic::taxi::Booking, draw:&mut dyn FnMut()->f64)->Result<bool>{
+        ensure!(self.r2_requested && self.epoch==epoch,"taxi R2 epoch");
+        self.scene.as_deref_mut().context("taxi R2 scene")?.hire_taxi(epoch,graph,traffic,booking,draw).map_err(|e|anyhow::anyhow!("taxi refit: {e:?}"))
+    }
     pub fn has_scene(&self)->bool{self.scene.is_some()}
 
     pub fn plan_player_air_source(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<()> {

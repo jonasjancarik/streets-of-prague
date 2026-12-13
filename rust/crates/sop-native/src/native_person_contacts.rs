@@ -561,7 +561,7 @@ impl NativePersonContacts {
         random: &mut dyn FnMut() -> f64,
         tram_frame:Option<crate::native_motion::trams::Frame<'_>>,
     ) -> Result<Receipt, NetworkError> {
-        let riding=self.funicular_passenger.is_some() || tram_frame.is_some_and(|f|f.riding()) || self.bus_passenger.is_some_and(|id|traffic.vehicle(id).or_else(||motion.vehicle(id)).is_some_and(|v|matches!(v.car.body_key(),"bus"|"minibus")));
+        let riding=traffic.taxi_passenger || self.funicular_passenger.is_some() || tram_frame.is_some_and(|f|f.riding()) || self.bus_passenger.is_some_and(|id|traffic.vehicle(id).or_else(||motion.vehicle(id)).is_some_and(|v|matches!(v.car.body_key(),"bus"|"minibus")));
         let trams=tram_frame.map(|f|f.bodies()).unwrap_or_default();
         let funicular=self.funicular_frame;
         if let Some(e) = self.fault {

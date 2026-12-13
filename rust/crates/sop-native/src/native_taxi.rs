@@ -1,0 +1,738 @@
+//! Passenger taxi. The order lives on Traffic's original agent. Only the
+//! passenger's choices, meter and real-frame timers belong to this host.
+use crate::*;
+use native_traffic::NativeTraffic;
+use sop_core::{
+    city_identity::CityActorId,
+    network::DriveEdge,
+    routing::{
+        SearchLimits,
+        taxi::{Pickup, Stop},
+    },
+    traffic::{Agent, SpawnKind, SpawnOutcome, SpawnSampler, taxi::Firm},
+};
+
+const PLACES: [(&str, f64, f64); 10] = [
+    ("Old Town Square", 14.4196, 50.0880),
+    ("Wenceslas Square", 14.4282, 50.0802),
+    ("Main Station", 14.4350, 50.0835),
+    ("Charles Square", 14.4185, 50.0760),
+    ("Náměstí Míru", 14.4378, 50.0754),
+    ("Anděl", 14.4036, 50.0712),
+    ("Újezd", 14.4052, 50.0808),
+    ("Prague Castle", 14.3975, 50.0898),
+    ("Letná", 14.4250, 50.0975),
+    ("Vyšehrad", 14.4200, 50.0650),
+];
+const FIRMS: [Firm; 3] = [Firm::Street, Firm::Zipp, Firm::Hopla];
+const DIGITS: [KeyCode; 10] = [
+    KeyCode::Digit1,
+    KeyCode::Digit2,
+    KeyCode::Digit3,
+    KeyCode::Digit4,
+    KeyCode::Digit5,
+    KeyCode::Digit6,
+    KeyCode::Digit7,
+    KeyCode::Digit8,
+    KeyCode::Digit9,
+    KeyCode::Digit0,
+];
+#[derive(Default, Debug, Clone, Copy, PartialEq)]
+enum Phase {
+    #[default]
+    Off,
+    Menu,
+    Coming,
+    Waiting,
+    Riding,
+}
+#[derive(Clone, Copy)]
+enum Action {
+    Call(Firm),
+    Cancel,
+    Board,
+    Leave,
+    Go(usize),
+}
+#[derive(Default)]
+pub(super) struct State {
+    phase: Phase,
+    id: Option<CityActorId>,
+    pending: Option<Action>,
+    selected: usize,
+    dest: Option<usize>,
+    wait: f64,
+    replan: f64,
+    metres: f64,
+    scale: f64,
+    wait_scale: f64,
+    loading: bool,
+    landing_needed: Option<[f64; 2]>,
+    note: String,
+    note_t: f64,
+    rows: [String; 12],
+}
+fn edges(stream: &Streaming, at: [f64; 2], radius: f64) -> Result<Vec<Arc<DriveEdge>>> {
+    let mut nearby = sop_world::streaming::NearbyTiles::new(128)?;
+    let max = stream.navigation.drive.budget().limits().candidates;
+    let mut edges = Vec::new();
+    stream.navigation.learned_drive_shared(
+        &stream.coverage,
+        at,
+        radius,
+        &mut nearby,
+        &mut |e| {
+            if edges.len() <= max {
+                edges.push(e.clone());
+            }
+        },
+    )?;
+    anyhow::ensure!(edges.len() <= max, "taxi candidate limit");
+    Ok(edges)
+}
+fn stop(stream: &Streaming, at: [f64; 2], destination: bool) -> Result<Option<Stop>> {
+    let radius = if destination { 100. } else { 30. };
+    Ok(Stop::nearest(
+        &stream.navigation.drive,
+        &edges(stream, at, radius + 60.)?,
+        at,
+        radius,
+        destination,
+    )?)
+}
+fn ease(scale: &mut f64, target: f64, dt: f64) {
+    *scale += (target - *scale) * (dt * if target > *scale { 1.5 } else { 4. }).min(1.);
+    if (*scale - target).abs() < 0.02 {
+        *scale = target;
+    }
+}
+impl State {
+    pub(super) fn riding(&self) -> bool {
+        self.phase == Phase::Riding
+    }
+    pub(super) fn busy(&self) -> bool {
+        self.phase != Phase::Off
+    }
+    pub(super) fn coming(&self) -> bool {
+        self.phase == Phase::Coming
+    }
+    pub(super) fn agent<'a>(&self, t: &'a NativeTraffic) -> Option<&'a Agent> {
+        let id = self.id?;
+        t.agents()
+            .iter()
+            .find(|a| a.vehicle().id() == id && a.taxi_order().is_some())
+    }
+    pub(super) fn interests(
+        &self,
+        traffic: Option<&NativeTraffic>,
+    ) -> impl Iterator<Item = ([f64; 2], [f64; 2])> {
+        let agent = traffic.and_then(|t| self.agent(t));
+        let landing = self.landing_needed.map(|p| (p, p));
+        landing.into_iter().chain((1..=4).filter_map(move |i| {
+            let a = agent?;
+            let p = a.route().lookahead(f64::from(i) * 60.).p;
+            Some(([p.x, p.y], [p.x, p.y]))
+        }))
+    }
+    fn close(&mut self, note: impl Into<String>) {
+        *self = Self {
+            note: note.into(),
+            note_t: 5.,
+            wait_scale: self.wait_scale,
+            ..Default::default()
+        };
+    }
+    pub(super) fn seat(&self, t: &NativeTraffic, game: &mut Game, world: &impl Ground) {
+        if self.riding()
+            && let Some(a) = self.agent(t)
+        {
+            let c = &a.vehicle().car;
+            let w = &mut game.walker;
+            w.x = c.x;
+            w.y = c.y;
+            w.h = c.h;
+            w.vx = c.vx * self.scale;
+            w.vy = c.vy * self.scale;
+            game.walker_support.track(world, c.x, c.y);
+        }
+    }
+    fn choice(&mut self, key: KeyCode) -> bool {
+        let n = match self.phase {
+            Phase::Menu => 3,
+            Phase::Riding => 10,
+            _ => return false,
+        };
+        let index = match key {
+            KeyCode::ArrowUp => {
+                self.selected = (self.selected + n - 1) % n;
+                return true;
+            }
+            KeyCode::ArrowDown => {
+                self.selected = (self.selected + 1) % n;
+                return true;
+            }
+            KeyCode::Space => self.selected,
+            _ => match DIGITS.iter().position(|k| *k == key) {
+                Some(i) => i,
+                None => return false,
+            },
+        };
+        if index < n {
+            self.pending = Some(if self.riding() {
+                Action::Go(index)
+            } else {
+                Action::Call(FIRMS[index])
+            });
+        }
+        true
+    }
+    pub(super) fn status(&self, t: Option<&NativeTraffic>) -> serde_json::Value {
+        let agent = t.and_then(|t| self.agent(t));
+        serde_json::json!({"state":format!("{:?}",self.phase),"selected":self.selected,"destination":self.dest,"metres":self.metres,"scale":self.scale,"loading":self.loading,"wait":self.wait,"note":self.note,
+ "agent":agent.map(|a|{let c=&a.vehicle().car;let order=a.taxi_order().unwrap();let left=order.stop.left(a.route());serde_json::json!({"id":a.vehicle().id(),"external_motion":c.external_motion,"x":c.x,"y":c.y,"speed":c.speed(),"left":left,"final":order.final_stop,"firm":format!("{:?}",order.firm),"fare":order.firm.fare(self.metres).ok()})})})
+    }
+}
+impl App {
+    pub(super) fn taxi_key(&mut self, key: KeyCode) -> bool {
+        if self.game.paused
+            || !self.options.rapier_r2
+            || !(self.options.buses
+                || self.options.trams
+                || self.options.funiculars
+                || self.options.ferries)
+            || self.city_traffic.is_none()
+        {
+            return false;
+        }
+        if key == KeyCode::KeyT {
+            match self.taxi.phase {
+                Phase::Off
+                    if !self.game.driving
+                        && !self.game.boarding.active()
+                        && !self.player_air.active()
+                        && !self.tram_service.active()
+                        && !self.bus_service.active()
+                        && !self.boats.active()
+                        && !self.funicular.active()
+                        && !self.ferries.active()
+                        && !self.police.scripted()
+                        && self.recovery.state.frozen <= 0. =>
+                {
+                    self.taxi = State {
+                        phase: Phase::Menu,
+                        scale: 1.,
+                        wait_scale: 1.,
+                        ..Default::default()
+                    };
+                }
+                Phase::Off => return false,
+                Phase::Menu => self.taxi = Default::default(),
+                Phase::Riding => {}
+                _ => self.taxi.pending = Some(Action::Cancel),
+            }
+            return true;
+        }
+        if self.taxi.landing_needed.is_some() {
+            return matches!(
+                key,
+                KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyR | KeyCode::Space
+            );
+        }
+        if self.taxi.choice(key) {
+            return true;
+        }
+        if key == KeyCode::KeyE && self.taxi_interact() {
+            return true;
+        }
+        self.taxi.riding() && matches!(key, KeyCode::KeyF | KeyCode::KeyR)
+    }
+    pub(super) fn taxi_interact(&mut self) -> bool {
+        if self.taxi.riding() {
+            self.taxi.pending = Some(Action::Leave);
+            return true;
+        }
+        if !self.game.driving
+            && !self.game.boarding.active()
+            && !self.bus_service.active()
+            && !self.tram_service.active()
+            && !self.boats.active()
+            && !self.ferries.active()
+            && !self.funicular.active()
+            && !self.player_air.active()
+            && self.taxi.phase == Phase::Waiting
+            && self.game.walker.flight.is_none()
+            && self.game.walker_support.level != Some(sop_core::support::ROOFTOP)
+            && self
+                .city_traffic
+                .as_ref()
+                .and_then(|t| self.taxi.agent(t))
+                .is_some_and(|a| {
+                    let c = &a.vehicle().car;
+                    (c.x - self.game.walker.x).hypot(c.y - self.game.walker.y) < 7.
+                })
+        {
+            self.taxi.pending = Some(Action::Board);
+            return true;
+        }
+        false
+    }
+    fn call_taxi(&mut self, firm: Firm) -> Result<()> {
+        if !self.progress.wallet.has(firm.start().into()) {
+            self.taxi
+                .close(format!("Need {} Kč for a taxi", firm.start()));
+            return Ok(());
+        }
+        let stream = self.streaming.as_ref().context("taxi roads")?;
+        let g = &stream.navigation.drive;
+        let world = GroundView::new(
+            &self.mvp.as_ref().context("taxi ground")?.world,
+            Some(stream),
+        );
+        let w = &self.game.walker;
+        let at = [w.x, w.y];
+        let Some(kerb) = stop(stream, at, false)? else {
+            self.taxi.close("No street here for a taxi to stop in");
+            return Ok(());
+        };
+        let pickup = Pickup::new(g, kerb, SearchLimits::default())?;
+        let t = self
+            .city_traffic
+            .as_mut()
+            .context("taxi traffic")?
+            .taxi_boundary()?;
+        let height = Some(self.game.active_ground(&world).height(w.x, w.y));
+        let mut booking = pickup.nearest_free(t, firm, at, height)?;
+        let mut draw = || self.random.draw();
+        if booking.is_none() && firm.app() {
+            let camera = self.camera.context("taxi camera")?;
+            let radius = self.overhead_zoom.offscreen_radius(
+                camera.fov,
+                self.window.as_ref().map_or(1., |w| {
+                    let s = w.inner_size();
+                    s.width.max(1) as f64 / s.height.max(1) as f64
+                }),
+            )?;
+            let sampler = SpawnSampler::new(
+                g,
+                edges(stream, at, 350.)?,
+                SpawnKind::Explicit("taxi".into()),
+            )?;
+            let mut allowed = |[x, y]: [f64; 2], edge: &DriveEdge, s: f64| {
+                (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius
+                    && (!world.ready(x, y) || world.base_cell(x, y) != 255)
+                    && (x - w.x).hypot(y - w.y) > 120.
+                    && pickup.accepts_spawn(edge, s)
+            };
+            if let SpawnOutcome::Spawned(id) =
+                t.spawn(g, &sampler, &mut draw, &mut allowed, &mut |class| {
+                    class == sop_core::vehicle::FourWheelClass::Taxi
+                })?
+            {
+                booking = pickup.spawned(t, firm, id, at, height)?;
+            }
+        }
+        let Some(booking) = booking else {
+            self.taxi.close(if firm.app() {
+                "No taxi free nearby. Try again shortly"
+            } else {
+                "No passing taxi. Try Zipp or Hopla"
+            });
+            return Ok(());
+        };
+        let id = booking.id();
+        #[cfg(feature = "rapier-physics")]
+        let hired =
+            self.physics
+                .hire_taxi(u64::from(self.scene_epoch), g, t, booking, &mut draw)?;
+        #[cfg(not(feature = "rapier-physics"))]
+        let hired = t.hire_taxi(g, booking, &mut draw)?;
+        if !hired {
+            self.taxi.close("No taxi route available");
+            return Ok(());
+        }
+        self.taxi.id = Some(id);
+        self.taxi.phase = Phase::Coming;
+        self.taxi.replan = 3.;
+        Ok(())
+    }
+
+    fn end_taxi(&mut self, reason: &str) -> Result<()> {
+        let state = &mut self.taxi;
+        let id = state.id.context("taxi owner")?;
+        let t = self.city_traffic.as_mut().context("taxi traffic")?;
+        let fare = state
+            .agent(t)
+            .map(|a| a.taxi_order().unwrap().firm.fare(state.metres))
+            .transpose()?;
+        let mut note = reason.to_owned();
+        let stream = self.streaming.as_ref().context("taxi world")?;
+        let world = GroundView::new(&self.mvp.as_ref().unwrap().world, Some(stream));
+        let landing = if state.riding() {
+            let w = &self.game.walker;
+            let (x, y, h) = t
+                .vehicle(id)
+                .or_else(|| self.city_motion.as_ref().and_then(|(m, _)| m.vehicle(id)))
+                .map_or((w.x, w.y, w.h), |v| (v.car.x, v.car.y, v.car.h));
+            let mut missing = None;
+            let point = sop_world::placement::nearest_walkable(
+                |x, y| {
+                    let cell = sop_core::support::untracked_cell(&world, x, y);
+                    if cell.is_none() {
+                        missing = Some([x, y]);
+                    }
+                    cell.context("taxi landing preparing")
+                },
+                x + 2.2 * h.sin(),
+                y - 2.2 * h.cos(),
+                60.,
+            );
+            if let Some(p) = missing {
+                state.landing_needed = Some(p);
+                state.pending = Some(Action::Leave);
+                return Ok(());
+            }
+            Some((point?, h))
+        } else {
+            None
+        };
+        if fare.is_some() {
+            t.taxi_boundary()?
+                .cancel_taxi(&stream.navigation.drive, id, &mut || self.random.draw())?;
+        }
+        if let Some((point, h)) = landing {
+            let w = &mut self.game.walker;
+            [w.x, w.y] = point;
+            w.h = h;
+            w.vx = 0.;
+            w.vy = 0.;
+            self.game.walker_support.track(&world, w.x, w.y);
+            if let Some(cost) = fare {
+                let paid = self.progress.wallet.take(cost.into(), "taxi");
+                note = format!("Taxi   {paid:.0} Kč   {reason}");
+            }
+            self.eye_camera = Default::default();
+            self.native_follow
+                .reset()
+                .map_err(|e| anyhow::anyhow!("taxi camera: {e:?}"))?;
+        }
+        state.close(note);
+        Ok(())
+    }
+    fn taxi_route(&mut self, dest: Option<usize>) -> Result<()> {
+        let stream = self.streaming.as_ref().context("taxi graph")?;
+        let goal = if let Some(i) = dest {
+            let (_, lon, lat) = PLACES[i];
+            stream.index().projection()?.to_local(lon, lat)?
+        } else {
+            [self.game.walker.x, self.game.walker.y]
+        };
+        let target = stop(stream, goal, dest.is_some())?;
+        if target.is_none() && dest.is_none() {
+            return Ok(());
+        }
+        let t = self.city_traffic.as_mut().unwrap().taxi_boundary()?;
+        if t.route_taxi(
+            &stream.navigation.drive,
+            self.taxi.id.unwrap(),
+            target,
+            goal,
+            &mut || self.random.draw(),
+        )? {
+            self.taxi.dest = dest;
+            self.taxi.replan = 3.;
+        }
+        Ok(())
+    }
+    // Exactly once before a new transit frame, never on a retained physics step.
+    pub(super) fn taxi_frame(&mut self, dt: f64) -> Result<Option<f64>> {
+        if dt <= 0. {
+            return Ok(None);
+        }
+        self.taxi.note_t -= dt;
+        let wait = self.taxi.coming()
+            && (self.keys.contains(&KeyCode::Space) || self.input.handbrake)
+            && self.input.throttle == 0.;
+        if self.taxi.wait_scale < 1. {
+            self.taxi.wait_scale = 1.;
+        }
+        ease(&mut self.taxi.wait_scale, if wait { 12. } else { 1. }, dt);
+        let scale = (self.taxi.wait_scale > 1.).then_some(self.taxi.wait_scale);
+        if !self.taxi.busy() {
+            return Ok(scale);
+        }
+        let ready = self
+            .city_traffic
+            .as_ref()
+            .is_some_and(NativeTraffic::population_edit_ready);
+        if ready && let Some(action) = self.taxi.pending.take() {
+            match action {
+                Action::Call(firm) => self.call_taxi(firm)?,
+                Action::Cancel => self.end_taxi("Taxi cancelled")?,
+                Action::Board => {
+                    if self
+                        .taxi
+                        .agent(self.city_traffic.as_ref().unwrap())
+                        .is_some_and(|a| {
+                            let c = &a.vehicle().car;
+                            (c.x - self.game.walker.x).hypot(c.y - self.game.walker.y) < 7.
+                        })
+                    {
+                        self.taxi.phase = Phase::Riding;
+                        self.taxi.selected = 0;
+                        self.taxi.wait = 0.;
+                        self.input.jump = false;
+                        self.eye_camera = Default::default();
+                        self.native_follow
+                            .reset()
+                            .map_err(|e| anyhow::anyhow!("taxi camera: {e:?}"))?;
+                    }
+                }
+                Action::Leave => self.end_taxi("")?,
+                Action::Go(i) => {
+                    if self
+                        .taxi
+                        .agent(self.city_traffic.as_ref().unwrap())
+                        .is_some()
+                    {
+                        self.taxi_route(Some(i))?;
+                    }
+                }
+            }
+        }
+        if self.taxi.landing_needed.is_some() {
+            return Ok(None);
+        }
+        if self.taxi.id.is_none() {
+            return Ok(scale);
+        }
+        let t = self.city_traffic.as_ref().context("taxi traffic")?;
+        let Some(a) = self.taxi.agent(t) else {
+            self.end_taxi(if self.taxi.riding() {
+                "Taxi crashed. Ride was free"
+            } else {
+                "Your taxi had an accident"
+            })?;
+            return Ok(scale);
+        };
+        let c = &a.vehicle().car;
+        let order = a.taxi_order().unwrap();
+        let left = order.stop.left(a.route());
+        let speed = c.vx.hypot(c.vy);
+        let distance = (c.x - self.game.walker.x).hypot(c.y - self.game.walker.y);
+        if self.taxi.riding() {
+            self.taxi.metres += speed * dt * self.taxi.scale;
+            if f64::from(order.firm.fare(self.taxi.metres)?) >= self.progress.wallet.balance {
+                if ready {
+                    self.end_taxi("Money ran out")?;
+                } else {
+                    self.taxi.pending = Some(Action::Leave);
+                }
+                return Ok(None);
+            }
+        }
+        if !order.final_stop && (self.taxi.coming() || self.taxi.dest.is_some()) {
+            self.taxi.replan -= dt * self.taxi.scale;
+            if ready && (self.taxi.replan < 0. || left < 40.) {
+                self.taxi_route(self.taxi.dest)?;
+            }
+        }
+        let a = self
+            .taxi
+            .agent(self.city_traffic.as_ref().unwrap())
+            .unwrap();
+        let order = a.taxi_order().unwrap();
+        let left = order.stop.left(a.route());
+        let there = order.final_stop && left < 2. && speed < 0.5;
+        if self.taxi.coming() && there {
+            self.taxi.phase = Phase::Waiting;
+            self.taxi.wait = 90.;
+        }
+        if self.taxi.phase == Phase::Waiting {
+            self.taxi.wait -= dt;
+            if ready && (self.taxi.wait < 0. || distance > 120.) {
+                self.end_taxi(if self.taxi.wait < 0. {
+                    "Taxi gave up waiting"
+                } else {
+                    "You walked away from your taxi"
+                })?;
+            }
+            return Ok(scale);
+        }
+        if !self.taxi.riding() {
+            return Ok(scale);
+        }
+        if self.taxi.dest.is_some() && there {
+            if ready {
+                self.end_taxi("Arrived")?;
+            } else {
+                self.taxi.pending = Some(Action::Leave);
+            }
+            return Ok(None);
+        }
+        let want = self.input.run || self.taxi.dest.is_some() && (!order.final_stop || left > 200.);
+        let stream = self.streaming.as_ref().unwrap();
+        let world = GroundView::new(&self.mvp.as_ref().unwrap().world, Some(stream));
+        self.taxi.loading = false;
+        if want {
+            let mut d = 0.;
+            while d <= 150_f64.max(a.speed() * 24.) {
+                let p = a.route().lookahead(d).p;
+                if stream.coverage.at([p.x, p.y]).is_some() && !world.ready(p.x, p.y) {
+                    self.taxi.loading = true;
+                    break;
+                }
+                d += 60.;
+            }
+        }
+        ease(
+            &mut self.taxi.scale,
+            if want && !self.taxi.loading { 6. } else { 1. },
+            dt,
+        );
+        Ok(Some(self.taxi.scale))
+    }
+}
+
+impl State {
+    pub(super) fn hud(
+        &mut self,
+        traffic: &NativeTraffic,
+        game: &Game,
+        balance: f64,
+        pad: bool,
+        cs: bool,
+    ) -> Option<&[String]> {
+        use std::fmt::Write;
+        if !self.busy() && self.note_t <= 0. {
+            return None;
+        }
+        for row in &mut self.rows {
+            row.clear();
+        }
+        let _ = write!(self.rows[0], "TAXI   {balance:.0} Kč");
+        let choose = if pad { "D-PAD   A" } else { "UP/DOWN   SPACE" };
+        let cancel = if pad { "BACK" } else { "T" };
+        let enter = if pad { "X" } else { "E" };
+        match self.phase {
+            Phase::Off => {
+                self.rows[1].push_str(&self.note);
+                return Some(&self.rows[..2]);
+            }
+            Phase::Menu => {
+                let _ = write!(
+                    self.rows[0],
+                    "    {choose}    {cancel} {}",
+                    if cs { "Zavřít" } else { "Close" }
+                );
+                for (i, name) in [
+                    if cs { "Pouliční taxi" } else { "Street taxi" },
+                    "Zipp",
+                    "Hopla",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let _ = write!(
+                        self.rows[i + 1],
+                        "{} {}  {name}   {} Kč + {} Kč/km",
+                        if self.selected == i { ">" } else { " " },
+                        i + 1,
+                        FIRMS[i].start(),
+                        [36, 24, 26][i]
+                    );
+                }
+                return Some(&self.rows[..4]);
+            }
+            _ => {}
+        }
+        let a = self.agent(traffic)?;
+        let order = a.taxi_order().unwrap();
+        let c = &a.vehicle().car;
+        let _ = write!(
+            self.rows[0],
+            "   {:?}   {:.0} km/h",
+            order.firm,
+            a.speed() * 3.6
+        );
+        if self.riding() {
+            let _ = write!(
+                self.rows[0],
+                "   {} Kč   {enter} {}",
+                order.firm.fare(self.metres).ok()?,
+                if cs { "Vystoupit" } else { "Get out" }
+            );
+            let dest = self
+                .dest
+                .map_or(if cs { "Kam?" } else { "Where to?" }, |i| PLACES[i].0);
+            let info = if self.loading {
+                if cs {
+                    "Načítání"
+                } else {
+                    "Loading streets"
+                }
+            } else if a.source_state().jam > 15. {
+                if cs { "Kolona" } else { "Traffic jam" }
+            } else {
+                ""
+            };
+            let _ = write!(
+                self.rows[1],
+                "{dest}   {choose}   {:.1}× {info}",
+                self.scale
+            );
+            for (i, (name, ..)) in PLACES.iter().enumerate() {
+                let _ = write!(
+                    self.rows[2 + i],
+                    "{} {}  {name}",
+                    if i == self.selected { ">" } else { " " },
+                    (i + 1) % 10
+                );
+            }
+            Some(&self.rows)
+        } else {
+            let dx = c.x - game.walker.x;
+            let dy = c.y - game.walker.y;
+            let distance = dx.hypot(dy);
+            let bearing = ((dx.atan2(dy) / std::f64::consts::FRAC_PI_4).round() as i32)
+                .rem_euclid(8) as usize;
+            let direction = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][bearing];
+            let _ = write!(
+                self.rows[0],
+                "   {distance:.0} m {direction}    {cancel} {}",
+                if cs { "Zrušit" } else { "Cancel" }
+            );
+            if self.coming() {
+                let left = order.stop.left(a.route());
+                let far = if order.final_stop && left.is_finite() {
+                    left
+                } else {
+                    distance * 1.4
+                };
+                let eta = (far / if order.firm.app() { 90. } else { 70. })
+                    .round()
+                    .max(1.)
+                    * 10.;
+                let _ = write!(
+                    self.rows[1],
+                    "{}  {eta:.0} s   {} {}",
+                    if cs { "Na cestě" } else { "On the way" },
+                    if pad { "A" } else { "Space" },
+                    if cs { "Čekat" } else { "Wait" }
+                );
+            } else if distance < 7. {
+                let _ = write!(
+                    self.rows[1],
+                    "{enter} {}",
+                    if cs { "Nastoupit" } else { "Get in" }
+                );
+            } else {
+                self.rows[1].push_str(if cs {
+                    "Dojděte k taxi"
+                } else {
+                    "Walk up to your taxi"
+                });
+            }
+            Some(&self.rows[..2])
+        }
+    }
+}
