@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R397 · Waiting at stops and transit controls
+
+R397 restores held Space and standard pad A at stops. Native tram W/Up selects an earlier stop and S/Down a later one, matching Source and buses. Passenger and driver help and controller prompts now follow the seat. Újezd B passed hold, release, disconnect and help pause at 179 Scene ticks. Physical controllers and boarded interactions remain open.
+
+The [R396 run](evidence/rust-tram-passenger-smoke/1797135893716-11236/result.json) records runs[0].timeout=true. Its 480-second child guard fired before the 600-second observer limit, explaining the SIGTERM and socket reset. Both guards remain unchanged.
+
+R397 f05620441 keeps the eight-second speed-up threshold and the flight input exception. The bus board consumes Space even when the bus is close. F1 distinguishes a passenger from a tram driver. English and Czech cab labels and standard pad prompts cover both transit types without rewriting stop names or dialogue. Focused input, panel and hint tests passed 8/8 (.codex-attachments/r397padb.log, matching Windows import library added after r397pad link failure). Shared Wasm compilation passed in 13.854 s.
+
+[Native Újezd B](evidence/rust-tram-passenger-smoke/1797137036741-15920/result.json) used the unchanged daytime Foot seed, full High R2, opt3 195e468b and software standard pad. Hold increased the wait scale from 1 to 5.3704, release reduced it to 3.5166, renewed hold reached 5.0720 and disconnect reduced it to 3.0426. The walker stayed grounded and money stayed at 10,000 Kč. Help preserved clock and Scene. PID 1580 exited 0 in a 60.788 s correctness run. Reviewed [eye](evidence/rust-tram-passenger-smoke/1797137036741-15920/platform-eye.png), [overhead](evidence/rust-tram-passenger-smoke/1797137036741-15920/platform-top.png) and [keyboard help](evidence/rust-tram-passenger-smoke/1797137036741-15920/platform-help.png) captures. English waiting prompts were readable. No shift, on-board visual, performance or device qualification. R385 remains the preview.
+
 ## 13 December 2026 — R396 · Standing queries and projected headings
 
 R395 replayed all 164 swept bounds and 3,741 Source trees at Újezd. The old search stopped at row 438. Metered occupied-row lookup finished at 58,677/65,536 with six required colliders. R396 covers heading changes after near-vertical rotation. Daytime reached 10,289 observed ticks before a control reset. No T15 boarding or shift acceptance.
