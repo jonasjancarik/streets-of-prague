@@ -135,7 +135,10 @@ impl App {
         let camera = self.camera.context("weather actual camera")?;
         let mvp = self.mvp.as_ref().context("weather actual world")?;
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        let conditions = self.progress.weather.conditions();
+        let detail = crate::native_weather_detail::Detail::new(
+            self.progress.weather.conditions(), self.graphics_settings.inputs().look,
+        );
+        let conditions = detail.precipitation;
         let street = self.render_life_size() && !self.metro_trip.active();
         let mut state = self.weather.borrow_mut();
         if street && (conditions.rain > 0.01 || conditions.snow > 0.01) {
@@ -197,7 +200,7 @@ impl App {
         let view=sop_render::precipitation::View{camera,extent:[extent.width(),extent.height()],aspect:extent.aspect(),street,ground,radius,time:state.time,cover:state.cover};
         let packet=packet.with_native_roof_snow(conditions.snow)?;
         let sky=self.sky_state.as_ref().context("weather actual sky")?;
-        if let Some(stream)=&self.streaming{let cold=sop_core::season::Season::at(self.progress.season_day).context("chimney actual season")?.cold;gpu.renderer.stage_chimney_smoke(stream.index(),self.scene_epoch,&view,cold.max(conditions.cover),conditions.storm,sky)?;}
+        if let Some(stream)=&self.streaming{let cold=sop_core::season::Season::at(self.progress.season_day).context("chimney actual season")?.cold;gpu.renderer.stage_chimney_smoke(stream.index(),self.scene_epoch,&view,detail.smoke(cold),conditions.storm,sky)?;}
         let volume=if self.options.mist_mode==sop_render::local_mist::Mode::Volume&&conditions.mist>0.01&&gpu.renderer.local_mist_ready(){
             if let (Some(stream),Some((point,radius)))=(&self.streaming,mist_origin){stream.local_mist_packet(self.scene_epoch,[point[0],point[2]],radius,state.time,&gpu.renderer)?}else{None}
         }else{if let Some(stream)=&self.streaming{stream.clear_local_mist();}None};
@@ -243,6 +246,7 @@ impl App {
         status["umbrella_gpu"]=serde_json::to_value(self.gpu.as_ref().and_then(|g|g.renderer.umbrella_status())).unwrap();
         status["particle_lamplight"] = true.into();
         status["particle_lamplight_cpu_bytes"]=sop_render::precipitation::LAMP_CPU_BYTES.into();
+        status["weather_detail"] = self.graphics_settings.inputs().look.into();
         status["mist_mode"] = self.options.mist_mode.to_string().into();
         status["local_mist"]=self.streaming.as_ref().map(|s|s.local_mist_status(self.scene_epoch)).into();
         status["local_mist_gpu"]=serde_json::to_value(self.gpu.as_ref().map(|g|g.renderer.local_mist_status())).unwrap();

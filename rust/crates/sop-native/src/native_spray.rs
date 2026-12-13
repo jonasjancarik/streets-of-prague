@@ -119,8 +119,9 @@ impl App {
         let sky=self.sky_state.as_ref().context("held spray actual same-frame sky")?;
         let (frame,witness)=sop_render::spray::Frame::new(camera,[gpu.config.width,gpu.config.height],state.ring.time,sky)?;
         let conditions=self.progress.weather.conditions();
+        let detail = crate::native_weather_detail::Detail::new(conditions, self.graphics_settings.inputs().look);
         gpu.renderer.stage_spray(stream.index(),self.scene_epoch,&state.ring.drops,state.ring.sequence,
-            conditions.wet*(0.5+0.5*conditions.rain)>0.05||state.ring.time-state.ring.last<spray::LIFE,
+            detail.spray_visible(state.ring.time - state.ring.last),
             frame,witness)
     }
     pub(super) fn refresh_spray_picture(&mut self) -> Result<()> {
@@ -195,9 +196,10 @@ impl App {
                 }
             }
             let conditions = self.progress.weather.conditions();
+            let detail = crate::native_weather_detail::Detail::new(conditions, self.graphics_settings.inputs().look);
             state
                 .ring
-                .update(now, conditions.wet, conditions.rain, &state.cars)?;
+                .update(now, conditions.wet, detail.spray_rain, &state.cars)?;
             let sky = self
                 .sky_state
                 .as_ref()
@@ -213,8 +215,7 @@ impl App {
                 self.scene_epoch,
                 &state.ring.drops,
                 state.ring.sequence,
-                conditions.wet * (0.5 + 0.5 * conditions.rain) > 0.05
-                    || now - state.ring.last < spray::LIFE,
+                detail.spray_visible(now - state.ring.last),
                 frame,
                 witness,
             )
