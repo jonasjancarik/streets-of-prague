@@ -39,9 +39,33 @@ pub(super) fn retain<T>(
         if resident.payload.is_none() || resident.readiness == Readiness::Failed {
             return false;
         }
-        row.gpu_requested &= matches!(resident.readiness, Readiness::Coarse | Readiness::Fine);
+        // A partly installed page already owns its complete reservation.
+        // Releasing it here also loses the in-order texture upload cursor.
+        row.gpu_requested &= resident.gpu_bytes != 0
+            || matches!(resident.readiness, Readiness::Coarse | Readiness::Fine);
         true
     });
+}
+
+/// A busy cook alone must not retire an already admitted image. A real
+/// resource wait takes priority, including when a CPU pin overlaps the ring.
+/// No additional owner or render demand is introduced here. The independent
+/// required GPU claim may still select this image as an eviction victim.
+pub(super) fn defer_images<T>(
+    cache: &Cache<T>,
+    demand: &mut [Demand],
+    pinned: Option<TileId>,
+    keep_paid: bool,
+) {
+    for row in demand {
+        if row.required || pinned == Some(row.tile) {
+            continue;
+        }
+        row.gpu_requested &= keep_paid
+            && cache.resident(row.tile).is_some_and(|r| {
+                r.gpu_bytes != 0 && r.payload.is_some() && r.readiness != Readiness::Failed
+            });
+    }
 }
 
 /// Keep already-paid collision worlds when a transient support request ends.
@@ -139,6 +163,47 @@ mod tests {
         d.push(support(2));
         reuse_support(&cache, &mut d);
         assert_eq!(d.len(), 1);
+    }
+
+    #[test]
+    fn busy_cook_retains_paid_upload_without_new_claim_or_revival() {
+        let mut cache = Cache::new(Budget {
+            tiles: 5,
+            jobs: 2,
+            cpu_bytes: WORKER_BYTES + 20,
+            gpu_bytes: 100,
+        })
+        .unwrap();
+        let row = |x| Demand {
+            tile: TileId(x, 0),
+            priority: 1,
+            required: x == 0,
+            cpu_required: x == 1,
+            gpu_requested: true,
+        };
+        cache.reconcile([row(3), row(4)]).unwrap();
+        let work = cache.requests();
+        for &ticket in &work {
+            assert!(cache.finish(ticket, Ok(((), 10))));
+        }
+        let ticket = work[0];
+        assert!(cache.reserve_upload(ticket, 80));
+        let other = work[1];
+        let pinned = Some(TileId(2, 0));
+        let mut rows: Vec<_> = (0..5).map(row).collect();
+        retain(&cache, &mut rows, pinned, false, false);
+        defer_images(&cache, &mut rows, pinned, true);
+        let requested =
+            |rows: &[Demand], tile| rows.iter().any(|r| r.tile == tile && r.gpu_requested);
+        assert!(requested(&rows, ticket.tile));
+        assert!(!requested(&rows, other.tile));
+        assert!(!requested(&rows, TileId(1, 0)));
+        assert!(requested(&rows, TileId(0, 0)) && requested(&rows, TileId(2, 0)));
+        assert_eq!(cache.counts().gpu_bytes, 80);
+        defer_images(&cache, &mut rows, pinned, false);
+        assert!(!requested(&rows, ticket.tile));
+        defer_images(&cache, &mut rows, pinned, true);
+        assert!(!requested(&rows, ticket.tile));
     }
 
     #[test]

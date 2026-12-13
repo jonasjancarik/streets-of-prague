@@ -122,6 +122,8 @@ impl Notice {
 }
 
 const FIRMS: [Firm; 3] = [Firm::Street, Firm::Zipp, Firm::Hopla];
+const PLACE_WIDTH: usize = 20;
+const PLACE_COLUMN: usize = 5 + PLACE_WIDTH;
 const DIGITS: [KeyCode; 10] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
@@ -209,6 +211,45 @@ fn ease(scale: &mut f64, target: f64, dt: f64) {
     }
 }
 impl State {
+    pub(super) fn choices_visible(&self) -> bool {
+        matches!(self.phase, Phase::Menu | Phase::Riding)
+            && self.pending.is_none()
+            && self.landing_needed.is_none()
+            && !self.preparing()
+    }
+    // Use published glyph coordinates, including when a long street heading
+    // caused the HUD to fall back to the unlabelled rows.
+    pub(super) fn pointer_choice(
+        &self,
+        rows: usize,
+        row: usize,
+        col: usize,
+        cs: bool,
+    ) -> Option<(KeyCode, u64)> {
+        if !self.choices_visible() {
+            return None;
+        }
+        let (index, witness) = if self.riding() {
+            let half = PLACES.len().div_ceil(2);
+            let line = row.checked_sub(rows.checked_sub(half)?)?;
+            let column = col / PLACE_COLUMN;
+            if line >= half || column > 1 {
+                return None;
+            }
+            let i = line + half * column;
+            if i >= PLACES.len() || col % PLACE_COLUMN >= 5 + place_name(i, cs).chars().count() {
+                return None;
+            }
+            (i, self.id?.encoded())
+        } else {
+            let index = row.checked_sub(rows.checked_sub(FIRMS.len())?)?;
+            if index >= FIRMS.len() {
+                return None;
+            }
+            (index, 0)
+        };
+        Some((DIGITS[index], witness))
+    }
     pub(super) fn preparing(&self) -> bool {
         self.spawn.is_some()
     }
@@ -881,7 +922,7 @@ impl State {
                     let chosen = if self.dest == Some(i) { "*" } else { " " };
                     let _ = write!(
                         self.rows[2 + row],
-                        "{cursor} {}{chosen} {name:<20}",
+                        "{cursor} {}{chosen} {name:<PLACE_WIDTH$}",
                         (i + 1) % 10
                     );
                 }

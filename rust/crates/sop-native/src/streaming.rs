@@ -1126,9 +1126,9 @@ impl Streaming {
                     // credit ahead of the Source/collider replacement that is
                     // holding the sole solve. Near-view/actor pages and an
                     // already charged replacement retain their real images.
-                    for row in &mut demand{
-                        if !row.required&&pinned!=Some(row.tile){row.gpu_requested=false;}
-                    }
+                    let keep_paid = !needs_room
+                        && matches!(self.gpu_profile, gpu_profile::Profile::FullCity(_));
+                    support_residency::defer_images(&self.cache, &mut demand, pinned, keep_paid);
                 }
             }
             self.add_shadow_demands(&mut demand);

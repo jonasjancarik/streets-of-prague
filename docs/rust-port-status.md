@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R454 · 13 December 2026 · Delivered native preview
+
+Promoted opt3 `137bc647` from `5043ca4ea` after wet Prague walking, driving, GPU recovery, reload and fresh-process restore (1797189535022-21140). Ordinary FIFO showed the taxi menu and saved notice. Both private saves validated and exit returned zero. R452 remains archived. All 18 content families and eight banks retained.
+
+Asynchronous landmark submissions cut Immediate stream p95 from 29.55 to 3.49 ms on rainy Lidická. Immediate averaged 27.97 FPS with 67.71 ms frame p95 and a white desktop capture. Visible FIFO averaged 11.95 FPS with 46.05 ms mean acquire and 111.78 ms frame p95. No performance pass. The Zipp pickup (1797189331596-32380) stopped on Hořejší nábřeží with one wheel grounded after a collision. Crossing avoidance and arrival still need a full trip. No cards closed.
+
 ## 13 December 2026 — R453 · Roster queries and Újezd
 
 6a77be7d7, opt3 2611f4ca, R452 remains delivered. The person index retained exact hits versus full scans, including spanning cells and hash collisions. Reused immutable tram and parked bounds, with scalar overflow. Three focused physics tests passed. R453 Immediate on Lidická averaged 29.45 ms over 1,775 frames, p95 76.91 ms. R2 preparation and query means were 3.61 and 0.42 ms versus 5.84 and 1.79 ms on R452 Mailbox. Different presentation and Auto timing preclude a controlled frame rate comparison. Windows capture was white. Manual and exit saves validated, 1,824 observed steps, exit 0. See `.codex-attachments/r453-immediate-measurements.json`.

@@ -20,6 +20,7 @@ pub(super) enum Panel {
     Transfer,
     Help,
     MapSearch,
+    Taxi,
     Weather,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +110,21 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
 impl App {
     /// Footer key at a glyph column. The pause menu's vibration span is its own
     /// key; a global "V" token would capture the Czech word "v" elsewhere.
-    fn footer_shortcut(&self, panel: Panel, row: usize, line: &str, column: usize) -> Option<KeyCode> {
+    fn footer_shortcut(
+        &self,
+        panel: Panel,
+        row: usize,
+        line: &str,
+        column: usize,
+    ) -> Option<KeyCode> {
+        if panel == Panel::Taxi {
+            return self.taxi.pointer_choice(
+                usize::from(self.pointer.layout?.rows),
+                row,
+                column,
+                self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs,
+            ).map(|(key, _)| key);
+        }
         if panel == Panel::Pause && self.pause_menu.pointer_vibration(row, column) {
             return Some(KeyCode::KeyV);
         }
@@ -155,6 +170,8 @@ impl App {
             Panel::Weather
         } else if self.pause_menu.is_open() {
             Panel::Pause
+        } else if !self.game.paused && self.taxi.choices_visible() {
+            Panel::Taxi
         } else {
             Panel::None
         }
@@ -181,8 +198,9 @@ impl App {
             .gpu
             .as_ref()
             .map(|g| (g.config.width, g.config.height))?;
-        let actual_window=self.window.as_ref()?.inner_size();
-        if extent!=(actual_window.width,actual_window.height)||extent != (layout.width, layout.height)
+        let actual_window = self.window.as_ref()?.inner_size();
+        if extent != (actual_window.width, actual_window.height)
+            || extent != (layout.width, layout.height)
             || !x.is_finite()
             || !y.is_finite()
             || x < 0.
@@ -219,6 +237,20 @@ impl App {
             });
         }
         let (row, col) = layout.cell_at(x, y)?;
+        if panel == Panel::Taxi {
+            let (key, witness) = self.taxi.pointer_choice(
+                usize::from(layout.rows),
+                row,
+                col,
+                self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs,
+            )?;
+            return Some(Target {
+                panel,
+                item: None,
+                key,
+                witness,
+            });
+        }
         let (item, footer) = match panel {
             Panel::Pause => (
                 self.pause_menu.pointer_item(row),
@@ -293,12 +325,14 @@ impl App {
                 witness: self.pointer_witness(panel, Some(item)),
             })
         } else {
-            footer.and_then(|s| self.footer_shortcut(panel, row, s, col)).map(|key| Target {
-                panel,
-                item: None,
-                key,
-                witness: self.pointer_witness(panel, None),
-            })
+            footer
+                .and_then(|s| self.footer_shortcut(panel, row, s, col))
+                .map(|key| Target {
+                    panel,
+                    item: None,
+                    key,
+                    witness: self.pointer_witness(panel, None),
+                })
         }
     }
     fn pointer_focus(&mut self, target: Target) -> bool {
@@ -331,7 +365,8 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) -> Result<bool> {
         let panel = self.pointer_panel();
-        let modal = panel != Panel::None;
+        let modal = !matches!(panel, Panel::None | Panel::Taxi);
+        let mut taxi_hit = false;
         match input {
             PointerInput::Cancel | PointerInput::Leave => {
                 self.pointer.cancel();
@@ -349,7 +384,9 @@ impl App {
                 }
                 self.pointer.position = Some([x, y]);
                 let target = self.pointer_target(x, y);
-                if modal && let Some(window) = &self.window {
+                if (modal || panel == Panel::Taxi)
+                    && let Some(window) = &self.window
+                {
                     window.set_cursor(if target.is_some() {
                         winit::window::CursorIcon::Pointer
                     } else {
@@ -378,10 +415,16 @@ impl App {
                     if self.pointer_focus(target) {
                         self.pointer.layout = None;
                     }
+                    if panel == Panel::Taxi {
+                        taxi_hit = true;
+                        self.pad.keyboard_used();
+                        self.audio_gesture();
+                    }
                     self.pointer.pressed = Some(target);
                 }
             }
             PointerInput::Release => {
+                taxi_hit = panel == Panel::Taxi && self.pointer.pressed.is_some();
                 let target = self
                     .pointer
                     .position
@@ -412,6 +455,7 @@ impl App {
                             | Panel::Transfer
                             | Panel::StartMap
                             | Panel::MapSearch
+                            | Panel::Taxi
                     )
                 {
                     self.pointer_key(
@@ -433,7 +477,7 @@ impl App {
                 window.request_redraw();
             }
         }
-        Ok(modal)
+        Ok(modal || taxi_hit)
     }
     /// Called before every gameplay/camera mouse branch. Winit supplies physical
     /// CursorMoved pixels already; there is no second DPI multiplication.
@@ -443,7 +487,8 @@ impl App {
         event_loop: &ActiveEventLoop,
     ) -> bool {
         use sop_app::mvp::PointerInput as P;
-        let modal = self.pointer_panel() != Panel::None;
+        let panel = self.pointer_panel();
+        let modal = !matches!(panel, Panel::None | Panel::Taxi);
         let input = match event {
             WindowEvent::CursorMoved { position, .. } => Some(P::Move {
                 x: position.x,
@@ -454,7 +499,7 @@ impl App {
                 button: MouseButton::Left,
                 state,
                 ..
-            } if modal => Some(if *state == ElementState::Pressed {
+            } if modal || panel == Panel::Taxi => Some(if *state == ElementState::Pressed {
                 P::Press
             } else {
                 P::Release
@@ -484,10 +529,12 @@ impl App {
             }
             _ => None,
         };
-        if let Some(input) = input
-            && let Err(error) = self.pointer_input(input, event_loop)
-        {
-            tracing::debug!(%error,"pointer input refused");
+        if let Some(input) = input {
+            match self.pointer_input(input, event_loop) {
+                Ok(true) if panel == Panel::Taxi => return true,
+                Err(error) => tracing::debug!(%error,"pointer input refused"),
+                _ => {}
+            }
         }
         modal
             && matches!(
@@ -524,7 +571,7 @@ impl App {
             let n=text.chars().count();
             let span=|a,b|layout.and_then(|l|l.span_rect(row,a,b));
             let mut shortcuts=Vec::new();
-            if target.is_some_and(|t|t.item.is_none()){
+            if current==Panel::Taxi||target.is_some_and(|t|t.item.is_none()){
                 let mut start=0;let mut previous=self.footer_shortcut(current,row,text,0);
                 for col in 1..=n{
                     let next=if col==n{None}else{self.footer_shortcut(current,row,text,col)};
@@ -580,9 +627,15 @@ mod tests {
         );
         assert_eq!(shortcut("VLEVO VPRAVO ZMĚNA", 8), Some(KeyCode::ArrowRight));
         assert_eq!(shortcut("NAHORU DOLŮ VÝBĚR", 2), Some(KeyCode::ArrowUp));
-        assert_eq!(shortcut("F PREPARE NATIVE FEEDBACK",0),Some(KeyCode::KeyF));
-        assert_eq!(shortcut("U BUILD IDENTITY AND PUBLISHED VERSION",0),Some(KeyCode::KeyU));
-        assert_eq!(shortcut("B ZKONTROLOVAT A ODESLAT",0),Some(KeyCode::KeyB));
+        assert_eq!(
+            shortcut("F PREPARE NATIVE FEEDBACK", 0),
+            Some(KeyCode::KeyF)
+        );
+        assert_eq!(
+            shortcut("U BUILD IDENTITY AND PUBLISHED VERSION", 0),
+            Some(KeyCode::KeyU)
+        );
+        assert_eq!(shortcut("B ZKONTROLOVAT A ODESLAT", 0), Some(KeyCode::KeyB));
         assert_eq!(shortcut("NOT A FOOTER", 0), None);
     }
 }

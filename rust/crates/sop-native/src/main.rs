@@ -8195,6 +8195,7 @@ impl App {
         // before refreshing all retained draw packets. Keep the last presented
         // surface until this complete extraction reaches its publication point.
         self.presentation_frame_ready = false;
+        let extract_phase = native_cpu_phase("extract_areas");
         match self.prepare_car_areas(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{tracing::warn!(%error,"car area Source preparation held");return;}}
         // A CPU view survives recovery; its prior-device base packet does not.
         // Only the final successful static update may republish this input.
@@ -8208,22 +8209,30 @@ impl App {
         if let Err(error)=self.prepare_charles_arches(){self.charles_arches.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_charles_statues(){self.charles_statues.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_charles_stone(){self.charles_stone.error=Some(format!("{error:#}"));}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_responders");
         self.prepare_source_footfall();self.maybe_prepare_metro_trip();self.prepare_metro_trip_gpu();self.prepare_police();self.prepare_player_air();self.prepare_police_air();self.prepare_police_tracks();
         if let Err(error)=self.prepare_heavy_roads(){self.heavy_roads.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_medical(){self.medical.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_refuse(){self.refuse.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_fire(){self.fire.error=Some(format!("{error:#}"));}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_transport");
         if let Err(error)=self.prepare_tram_service(){self.tram_service.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_bus_service(){self.bus_service.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_stop_bank(){self.stop_bank.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_ferries(){self.ferries.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_boats(){self.boats.error=Some(format!("{error:#}"));}
         if let Err(error)=self.prepare_funicular(){self.funicular.error=Some(format!("{error:#}"));}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_donors");
         match self.join_probe_families(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{
             if self.recover_observed_device_loss(){return;}
             self.failure=Some(format!("Source probe family publication: {error:#}"));return;
         }}
         match self.prepare_civilian_donors(){Ok(true)=>{},Ok(false)=>return,Err(error)=>{self.cycle_error=Some(format!("actual donor preparation: {error:#}"));if self.crowd_visuals.as_ref().is_some_and(|view|view.donors.is_some()){return;}}}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_map");
         self.metro_trip.inspector_option(self.police.inspector.is_some());
         if !self.metro_trip.active()&&!self.navigation_map.active(){self.refresh_minimap(dt);}
         if self.started.is_some() && !self.start.holds() && !self.menu_loading
@@ -8246,6 +8255,8 @@ impl App {
             || self.startup_pending() && !self.held_start_preview() {
             return;
         }
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_camera");
         let tram_detail=self.render_detail();
         let Some(mvp) = &self.mvp else {
             return;
@@ -8487,6 +8498,8 @@ impl App {
         // The surface remains retained until every later consumer completes.
         if self.game.view!=View::Overhead&&let Some(view)=self.ferries.camera_ground(&world,self.scene_epoch)&&let Some(camera)=self.camera{if let Some(camera)=view.clamp(camera){self.camera=Some(camera);}else{self.follow_error=Some(sop_core::follow_camera::Error::Unready);self.camera=previous_camera;return;}}
         if self.game.view!=View::Overhead&&let Some(view)=self.boats.camera_ground(&world,self.scene_epoch,&self.game)&&let Some(camera)=self.camera{if let Some(camera)=view.clamp(camera){self.camera=Some(camera);}else{self.follow_error=Some(sop_core::follow_camera::Error::Unready);self.camera=previous_camera;return;}}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_bodies");
         self.bin_view_error = self.update_bins().err().map(|error| format!("{error:#}"));
         let Some(mvp) = &self.mvp else { return; };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
@@ -8673,6 +8686,8 @@ impl App {
         });
         // Settings rows read the owners' readiness; built only while open.
         let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_hud");
         let pointer_panel=self.pointer_panel();
         let mut pointer_layout=None;
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
@@ -8932,6 +8947,9 @@ impl App {
             }else{gpu.renderer.hud(self.pad_hints.dialogue(runtime.dialog_rows(),self.pad.using_pad()),gpu.config.width,gpu.config.height);}
         } else if let Some(t)=&self.city_traffic && let Some(rows)=self.taxi.hud(t,g,self.progress.wallet.balance,self.pad.using_pad(),self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs){
             gpu.renderer.gameplay_hud(heading,rows,gpu.config.width,gpu.config.height);
+            if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
+                pointer_layout = gpu.renderer.hud_layout();
+            }
         } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
@@ -9084,6 +9102,8 @@ impl App {
         if let Err(error)=self.refresh_fire_view(){self.fire.gpu_error=Some(format!("{error:#}"));}
         match self.refresh_refuse_view(){Ok(true)=>(),Ok(false)=>return,Err(error)=>{self.refuse.gpu_error=Some(format!("{error:#}"));return;}}
         if let Err(error)=self.refresh_cutaway(){tracing::warn!(%error,"Source cutaway proof held");}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_trees");
         self.refresh_street_lamps(camera_dt);
         self.standing_view_error=self.standing_tree_cut().and_then(|cut|self.update_standing_trees(cut)).err().map(|e|format!("{e:#}"));
         if let (Some(stream),Some(gpu),Some(camera))=(&mut self.streaming,&mut self.gpu,self.camera){
@@ -9093,6 +9113,8 @@ impl App {
             }
             stream.shelter_effects.error=result.err().map(|e|format!("{e:#}"));
         }
+        drop(extract_phase);
+        let _extract_phase = native_cpu_phase("extract_signals");
         self.signal_head_view_error = self
             .update_signal_heads()
             .err()
