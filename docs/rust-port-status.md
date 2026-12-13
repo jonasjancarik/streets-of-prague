@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R394 · Újezd contact checks
+
+R393 uses Source deck queries for untracked bus, tram, funicular and fallback aircraft exits. R394 covers the shared middle cab height in parked contact promotion. Újezd B still blocks the shift. Night hit DormantContact and two daytime waits stopped at 593 observed ticks. The second captured 164 swept bounds and 65,541 work units at 51_63 row 438.
+
+R393 537754d7c passed the focused aircraft hold and retry with a level-zero walker. [Night run](evidence/rust-tram-passenger-smoke/1797133944841-24972/result.json) failed after 15,100 observed ticks, PID 15296 exited 0. No exact participant or causal attribution. R394 ea6c5045b retains both section and middle heights within the existing broadphase and adds refusal diagnostics. The focused grade test passed 144 combinations. Shared Wasm compilation passed in 13.754 s.
+
+[Daytime run](evidence/rust-tram-passenger-smoke/1797134767326-21164/result.json) and [diagnostic retry](evidence/rust-tram-passenger-smoke/1797134958666-1312/result.json) used unchanged daytime Foot data, full Praha High, R2 and immediate presentation. Both failed before boarding with SIGTERM cleanup (33276 and 26084). The [physics log](evidence/rust-tram-passenger-smoke/1797134958666-1312/native-0.log) records the exact second query. No shift, fresh exit, player or performance acceptance. R385 remains the preview.
+
 ## 13 December 2026 — R392 · Save publication and recovery
 
 R392 stages and syncs exports before publishing the chosen name. Windows imports and exports use no-replace moves. Full Praha transfer passed English and Czech previews, exact accented-path export, duplicate refusal and fresh resave of unknown root and job fields.
