@@ -20,6 +20,40 @@ fn write_and_sync(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Publish a synced export beside the requested destination. A name collision
+/// is decided by the filesystem at publication, even after a successful write.
+pub fn export_new_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    if !target.is_absolute() || target.file_name().is_none() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    if bytes.len() > MAX_STORED_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Staged::write(target, |file| write_and_sync(file, bytes))?.insert(target)
+}
+
+#[cfg(windows)]
+fn move_new(source: &Path, destination: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    fn wide(path: &Path) -> io::Result<Vec<u16>> {
+        let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
+        if units.contains(&0) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        units.push(0);
+        Ok(units)
+    }
+    let from = wide(source)?;
+    let to = wide(destination)?;
+    // SAFETY: both UTF-16 buffers are terminated and live through this call.
+    // Same directory, no COPY_ALLOWED or REPLACE_EXISTING. No check-then-write.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 pub struct FileStorage {
     root: PathBuf,
     max_bytes: usize,
@@ -48,6 +82,51 @@ impl FileStorage {
     pub fn root(&self) -> &Path {
         &self.root
     }
+    #[cfg(windows)]
+    fn recover_without_links(&self, source: &Path, recovery: &Path) -> io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
+        // A filesystem without links can still preserve a bounded opaque file.
+        // Keep the source exclusively readable until the copy is durable.
+        let mut original = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(source)?;
+        let metadata = original.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let len = metadata.len();
+        if len > self.max_bytes.min(MAX_STORED_BYTES) as u64 {
+            return Err(io::ErrorKind::FileTooLarge.into());
+        }
+        let staged = Staged::write(recovery, |file| {
+            let copied = io::copy(&mut Read::by_ref(&mut original).take(len), file)?;
+            if copied != len || original.metadata()?.len() != len {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            file.sync_all()
+        })?;
+        staged.insert(recovery)
+    }
+
+    fn recover(&self, source: &Path, recovery: &Path) -> io::Result<()> {
+        let result = fs::hard_link(source, recovery);
+        #[cfg(windows)]
+        if let Err(e) = &result {
+            use windows_sys::Win32::Foundation::{ERROR_INVALID_FUNCTION, ERROR_NOT_SUPPORTED};
+            // Never reinterpret permissions, quota, collisions or other I/O failures.
+            if matches!(
+                e.raw_os_error().map(|n| n as u32),
+                Some(ERROR_INVALID_FUNCTION | ERROR_NOT_SUPPORTED)
+            ) {
+                return self.recover_without_links(source, recovery);
+            }
+        }
+        result
+    }
+
     /// Keep the original file before a game write or New Game would retire an
     /// unsupported slot. The worker serializes mutations for this profile.
     /// Linking preserves even non-UTF8 and oversize records without reading
@@ -70,7 +149,7 @@ impl FileStorage {
             let recovery = self
                 .root
                 .join(format!("recovered-save-{}-{id}.json", std::process::id()));
-            match fs::hard_link(&source, &recovery) {
+            match self.recover(&source, &recovery) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(e) => return Err(e),
                 Ok(()) => {
@@ -98,8 +177,8 @@ impl FileStorage {
         Ok(())
     }
     /// Publish a complete new value without replacing any existing key. This
-    /// intentionally refuses filesystems without hard-link support; a racy
-    /// read-then-set or partially visible create-new write is not a fallback.
+    /// uses same-directory no-replace rename on Windows and a new hard link
+    /// elsewhere. Never expose a partial file or race a read against a write.
     pub fn insert_item(&mut self, key: &str, value: &str) -> io::Result<()> {
         self.publish(key, value, Publication::Insert, write_and_sync)
     }
@@ -123,13 +202,9 @@ impl FileStorage {
         if matches!(mode, Publication::Replace) {
             Self::regular(&target)?;
         }
-        let mut staged = Staged::new(&self.root)?;
-        write(staged.file.as_mut().unwrap(), value.as_bytes())?;
-        // Windows needs the staging handle closed before publication.
-        drop(staged.file.take());
+        let mut staged = Staged::write(&target, |file| write(file, value.as_bytes()))?;
         if matches!(mode, Publication::Insert) {
-            // Drop removes only our temporary link after successful insertion.
-            return fs::hard_link(&staged.path, target);
+            return staged.insert(&target);
         }
         let recovery = if key.starts_with("save:") {
             self.preserve_unreadable_save(key)?
@@ -246,10 +321,40 @@ struct Staged {
     committed: bool,
 }
 impl Staged {
-    fn new(root: &Path) -> io::Result<Self> {
+    fn write(target: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<Self> {
+        let root = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        // A selected export can itself look like a staging name.
+        let prefix = if target
+            .file_name()
+            .is_some_and(|s| s.as_encoded_bytes().starts_with(b"."))
+        {
+            "save"
+        } else {
+            ".save"
+        };
+        let mut staged = Self::new(root, prefix)?;
+        write(staged.file.as_mut().unwrap())?;
+        drop(staged.file.take());
+        Ok(staged)
+    }
+
+    #[cfg(windows)]
+    fn insert(mut self, target: &Path) -> io::Result<()> {
+        move_new(&self.path, target)?;
+        self.committed = true;
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    fn insert(self, target: &Path) -> io::Result<()> {
+        // Drop removes only our temporary link after publication.
+        fs::hard_link(&self.path, target)
+    }
+
+    fn new(root: &Path, prefix: &str) -> io::Result<Self> {
         for _ in 0..16 {
             let number = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-            let path = root.join(format!(".save-{}-{number}.tmp", std::process::id()));
+            let path = root.join(format!("{prefix}-{}-{number}.tmp", std::process::id()));
             match OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(file) => {
                     return Ok(Self {
@@ -322,6 +427,89 @@ impl Storage for FileStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn bounded_recovery_without_links_preserves_bytes_and_refuses_oversize() -> io::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&root)?;
+        let dir = root.join(format!(
+            "fallback-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir)?;
+        let store = FileStorage::open_with_limit(&dir, 8)?;
+        let source = store.path("save:auto");
+        let backup = store.root.join("recovered-save-test.json");
+        let bytes = b"\xff\0broken";
+        fs::write(&source, bytes)?;
+        store.recover_without_links(&source, &backup)?;
+        assert_eq!(fs::read(&backup)?, bytes);
+        fs::write(&source, b"new")?;
+        assert_eq!(
+            store
+                .recover_without_links(&source, &backup)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&backup)?, bytes);
+        fs::write(&source, b"oversized")?;
+        let other = store.root.join("recovered-save-other.json");
+        assert_eq!(
+            store
+                .recover_without_links(&source, &other)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::FileTooLarge
+        );
+        assert_eq!(fs::read(&source)?, b"oversized");
+        assert_eq!(fs::read_dir(&dir)?.count(), 2);
+        fs::remove_file(backup)?;
+        fs::remove_file(source)?;
+        fs::remove_dir(dir)
+    }
+
+    #[test]
+    fn new_export_never_exposes_prefix_or_replaces_a_concurrent_winner() -> io::Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&root)?;
+        let dir = root.join(format!(
+            "export-{}-{}",
+            std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&dir)?;
+        let dir = fs::canonicalize(dir)?;
+        let target = dir.join("Žižkov – uložená hra.json");
+        let bytes = br#"{"v":2,"opaque":"\ud800"}"#;
+        for (prefix, kind) in [
+            (bytes.len() / 2, io::ErrorKind::StorageFull),
+            (bytes.len(), io::ErrorKind::QuotaExceeded),
+        ] {
+            let result = Staged::write(&target, |file| {
+                file.write_all(&bytes[..prefix])?;
+                assert!(!target.try_exists()?);
+                Err(kind.into())
+            });
+            assert!(matches!(result, Err(e) if e.kind() == kind));
+            assert_eq!(fs::read_dir(&dir)?.count(), 0);
+        }
+        let loser = Staged::write(&target, |file| write_and_sync(file, b"other"))?;
+        assert!(!target.try_exists()?);
+        export_new_file(&target, bytes)?;
+        assert_eq!(
+            loser.insert(&target).unwrap_err().kind(),
+            io::ErrorKind::AlreadyExists
+        );
+        assert_eq!(fs::read(&target)?, bytes);
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        fs::remove_file(target)?;
+        fs::remove_dir(dir)
+    }
 
     #[test]
     fn exhausted_staging_never_publishes_or_retires_a_slot() -> io::Result<()> {

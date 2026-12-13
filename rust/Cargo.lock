@@ -3209,6 +3209,7 @@ dependencies = [
  "sop-core",
  "sop-world",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

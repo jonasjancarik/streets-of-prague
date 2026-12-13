@@ -215,6 +215,10 @@ impl Panel {
                 "THIS SAVE IS NOT SUPPORTED YET",
                 "Toto uložení zatím nelze načíst",
             ),
+            Some(Error::StorageFull) => (
+                "STORAGE FULL - FREE SPACE AND RETRY",
+                "Úložiště je plné - uvolni místo a zkus znovu",
+            ),
             Some(Error::AlreadyExists) => (
                 "SAVE ALREADY EXISTS - NOTHING REPLACED",
                 "Uložení již existuje - nic nenahrazeno",
@@ -280,6 +284,7 @@ mod tests {
                 Error::Invalid,
                 Error::OtherArea,
                 Error::Unsupported,
+                Error::StorageFull,
                 Error::AlreadyExists,
                 Error::ProfileDestination,
                 Error::NoSave,

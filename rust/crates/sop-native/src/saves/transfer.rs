@@ -7,8 +7,8 @@ use super::{
 use sop_app::persistence::{self, FileStorage, SaveData, Storage, preferences::Lang};
 use sop_world::{MapIndex, streaming::Coverage};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    fs::{self, File},
+    io::{self, Read},
     path::Path,
     sync::Arc,
 };
@@ -24,6 +24,7 @@ pub enum Error {
     NoSave,
     BadSlot,
     Write,
+    StorageFull,
     AlreadyExists,
     ProfileDestination,
 }
@@ -40,6 +41,7 @@ fn read_error(error: io::Error) -> Error {
 fn write_error(error: io::Error) -> Error {
     match error.kind() {
         io::ErrorKind::AlreadyExists => Error::AlreadyExists,
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => Error::StorageFull,
         io::ErrorKind::FileTooLarge | io::ErrorKind::OutOfMemory => Error::Limit,
         _ => Error::Write,
     }
@@ -136,7 +138,7 @@ impl Export {
         Ok(Self { encoded })
     }
     /// Only call with the explicit OS-selected destination. No default folder,
-    /// overwrite, staging sibling or directory creation. Existing profile files
+    /// overwrite or directory creation. Existing profile files
     /// and aliases into the profile subtree are refused even for a new filename.
     pub fn write_to(self, selected: &Path, profile: &Path) -> Result<(), Error> {
         if !selected.is_absolute() {
@@ -148,21 +150,14 @@ impl Export {
         if parent.starts_with(profile) {
             return Err(Error::ProfileDestination);
         }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(selected)
-            .map_err(write_error)?;
-        let result = file
-            .write_all(self.encoded.as_bytes())
-            .and_then(|()| file.sync_all());
-        drop(file);
-        if let Err(error) = result {
-            // Only the file just created by this request, never preexisting data.
-            let _ = fs::remove_file(selected);
-            return Err(write_error(error));
+        let name = selected.file_name().ok_or(Error::Write)?;
+        // Keep the staging and final names in the checked, resolved directory.
+        #[cfg(windows)]
+        if name.as_encoded_bytes().contains(&b':') {
+            return Err(Error::Write);
         }
-        Ok(())
+        persistence::export_new_file(&parent.join(name), self.encoded.as_bytes())
+            .map_err(write_error)
     }
 }
 

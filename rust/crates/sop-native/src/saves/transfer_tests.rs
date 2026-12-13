@@ -3,6 +3,15 @@ use super::*;
 use serde_json::json;
 use sop_app::persistence::SavePatch;
 
+#[test]
+fn quota_and_full_volume_are_distinct_from_file_limit_or_permissions() {
+    for kind in [io::ErrorKind::StorageFull, io::ErrorKind::QuotaExceeded] {
+        assert_eq!(write_error(kind.into()), Error::StorageFull);
+    }
+    assert_eq!(write_error(io::ErrorKind::FileTooLarge.into()), Error::Limit);
+    assert_eq!(write_error(io::ErrorKind::PermissionDenied.into()), Error::Write);
+}
+
 fn on_foot() -> SaveData {
     capture(&game())
         .patched([

@@ -16,7 +16,7 @@ mod native;
 pub mod preferences;
 pub mod radio_preferences;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{FileStorage, MAX_STORED_BYTES};
+pub use native::{FileStorage, MAX_STORED_BYTES, export_new_file};
 pub const VERSION: u32 = 2;
 const HAND_PREFIX: &str = "save:hand:";
 
