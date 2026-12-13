@@ -30,6 +30,41 @@ fn ready<F: std::future::Future>(f: F) -> F::Output {
     }
 }
 #[test]
+#[ignore = "requires actual Újezd 2_3 assets"]
+fn actual_ujezd_separated_asphalt_and_paths() -> Result<()> {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files))?);
+    let catalogue = Arc::new(sop_world::native_bins::Catalogue::decode(
+        index.clone(),
+        &ready(files.read("street-furniture.json"))?,
+        &ready(files.read("lamps.bin.gz"))?,
+    )?);
+    let tile = ready(TileBytes::fetch(&files, &index, TileId(2, 3)))?
+        .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+        .with_land_use_request(Request::Requested)
+        .build_with_sources_and_coverage_and_bins(
+            index, Some(sources), &[], Some(catalogue), || false,
+        )?;
+    let bank = tile.land_use.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?
+        .as_ref().expect("requested land");
+    assert!(bank.world.ptr_eq(&Arc::downgrade(&tile.world)));
+    assert_eq!(bank.source_digest, tile.source_digest);
+    assert_eq!(tile.world.tiles[0].metadata.areas["cover_asphalt"].len(), 2);
+    assert!(tile.chunks.iter().any(|c| c.material == sop_world::MaterialFamily::AreaAsphalt));
+    for name in ["worn_edge", "worn"] {
+        let count: usize = bank.parts.iter()
+            .filter(|part| land_use::SPECS[part.layer as usize].name == name)
+            .map(|part| part.indices.len() / 3).sum();
+        println!("{name} {count} triangles");
+        assert!(count > 0);
+    }
+    println!("{:?}", bank.stats);
+    Ok(())
+}
+
+#[test]
 #[ignore = "actual local Ujezd1_2; no directed facade cache"]
 fn actual_ujezd_1_2_land_survives_captured_ground_upgrade() -> Result<()> {
     let files=Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));

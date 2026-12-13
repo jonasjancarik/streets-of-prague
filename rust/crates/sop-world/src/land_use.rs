@@ -254,6 +254,97 @@ fn bounds(p: impl Iterator<Item = [f64; 2]>) -> [f64; 4] {
     }
     b
 }
+// Asphalt is a separate paved pass. Only disjoint footprints commute with
+// translucent worn layers. Include holes and all components, and insist on
+// separation even after conversion to the renderer's position precision.
+fn check_cover_order(
+    areas: &BTreeMap<String, Vec<crate::bounded::Polygon>>,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    let Some(cover) = areas.get("cover_asphalt").filter(|p| !p.is_empty()) else {
+        return Ok(());
+    };
+    let mut asphalt = None;
+    for key in ["worn_edge", "worn"] {
+        let Some(paths) = areas.get(key).filter(|p| !p.is_empty()) else {
+            continue;
+        };
+        let a = match asphalt {
+            Some(b) => b,
+            None => {
+                let b = cover_extent(cover, meter)?;
+                asphalt = Some(b);
+                b
+            }
+        };
+        let b = cover_extent(paths, meter)?;
+        ensure!(
+            (0..2).any(|i| a[i + 2] < b[i] || b[i + 2] < a[i]),
+            "land shared cover-asphalt/blend order unavailable"
+        );
+    }
+    Ok(())
+}
+
+fn cover_extent(polys: &[crate::bounded::Polygon], meter: &mut Meter<'_>) -> Result<[f32; 4]> {
+    let mut b = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+    for poly in polys {
+        ensure!(!(meter.cancel)(), "land preparation cancelled");
+        meter.work(1)?;
+        for ring in poly {
+            meter.work(1)?;
+            for batch in ring.chunks(256) {
+                ensure!(!(meter.cancel)(), "land preparation cancelled");
+                meter.work(batch.len() as u64)?;
+                for point in batch {
+                    for i in 0..2 {
+                        let x = point[i] as f32;
+                        ensure!(x.is_finite(), "land cover coordinate");
+                        b[i] = b[i].min(x);
+                        b[i + 2] = b[i + 2].max(x);
+                    }
+                }
+            }
+        }
+    }
+    ensure!(b[0].is_finite(), "land empty cover extent");
+    Ok(b)
+}
+
+#[cfg(test)]
+mod cover_tests {
+    use super::*;
+
+    #[test]
+    fn only_proven_separation_commutes() {
+        let run = |x: f64, cancelled, prior_work| {
+            let square = |x| vec![vec![[x, 0.0], [x + 1.0, 0.0], [x + 1.0, 1.0], [x, 1.0]]];
+            let areas = BTreeMap::from([
+                ("cover_asphalt".into(), vec![square(0.0), square(2.0)]),
+                ("worn".into(), vec![square(7.0)]),
+                ("worn_edge".into(), vec![square(x)]),
+            ]);
+            let mut meter = Meter {
+                limit: PREPARATION_BYTES,
+                retained: PREPARATION_BYTES,
+                stats: Stats { prior_work, ..Default::default() },
+                cancel: &|| cancelled,
+            };
+            check_cover_order(&areas, &mut meter)?;
+            Ok::<_, anyhow::Error>(meter.stats.work)
+        };
+        let work = run(4.0, false, 0).unwrap();
+        assert_eq!(work, 24);
+        for x in [2.5, 3.0, 3.0 + 1e-10] {
+            assert!(run(x, false, 0).unwrap_err().to_string().contains("blend order"));
+        }
+        assert!(run(f64::NAN, false, 0).is_err());
+        assert!(run(4.0, true, 0).unwrap_err().to_string().contains("cancelled"));
+        assert_eq!(run(4.0, false, WORK - work).unwrap(), work);
+        assert!(run(4.0, false, WORK - work + 1).is_err());
+    }
+}
+
 fn mesh_bytes(m: &Mesh) -> usize {
     pavement_laying::mesh_bytes(m)
 }
@@ -356,16 +447,7 @@ pub fn prepare(
         + policies.capacity() * size_of::<crate::Visibility>()
         + indices.capacity() * size_of::<crate::bounded::paved::index::Index<'_>>();
     let tile = &world.tiles[0].metadata;
-    ensure!(
-        !(tile
-            .areas
-            .get("cover_asphalt")
-            .is_some_and(|p| !p.is_empty())
-            && ["worn_edge", "worn"]
-                .iter()
-                .any(|k| tile.areas.get(*k).is_some_and(|p| !p.is_empty()))),
-        "land shared cover-asphalt/blend order unavailable"
-    );
+    check_cover_order(&tile.areas, &mut meter)?;
     let mut prepared = Prepared {
         world: std::sync::Arc::downgrade(world),
         tile: TileId(tile.i, tile.j),
