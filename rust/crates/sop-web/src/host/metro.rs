@@ -75,7 +75,7 @@ impl WebGame{
         let active=metro.active();let phase=metro.trip.phase();let hold=metro.trip.hold;
         let entrance=metro.nearest_entry([self.game.walker.x,self.game.walker.y]).map(|(station,point,distance)|serde_json::json!({"station":station,"name":metro.assets.source.catalogue.stations()[station].name,"point":point,"distance":distance,"epoch":metro.epoch}));
         let fares=metro.trip.fare_status(&self.session.progress.wallet);
-        let rows=metro.trip.rows(lang,&self.session.progress.wallet).map_err(js_error)?;
+        let rows=metro.trip.rows(lang,&self.session.progress.wallet,false).map_err(js_error)?;
         serde_json::to_string(&serde_json::json!({"active":active,"rows":rows,"phase":phase,"hold":hold,"entrance":entrance,"inspector":inspector,"czech":lang==sop_app::persistence::preferences::Lang::Cs,"fine":sop_core::money::FINE,"fares":fares})).map_err(js_error)
     }
     pub fn metro_input(&mut self,key:&str,repeat:bool)->Result<bool,JsValue>{self.metro_action(key,repeat).map_err(js_error)}

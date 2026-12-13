@@ -64,6 +64,43 @@ fn input() -> Input<'static> {
 }
 
 #[test]
+fn pad_picture_adapts_only_controls_and_caches_input_changes() {
+    let mut hud = State::default();
+    for (lang, pause, job, prev) in [
+        (Lang::En, "MENU PAUSE", "DPAD> JOBS", "LB L3 PREV"),
+        (Lang::Cs, "MENU PAUZA", "DPAD> ZAKÁZKY", "LB L3 PŘEDCHOZÍ"),
+    ] {
+        let mut i = Input { lang, jobs_available: true, map_available: true,
+            save: Save::Saved, notice: Some("E J P   R NEXT"), ..input() };
+        let keyboard = hud.picture_rows(i, false).to_vec();
+        let pad = hud.picture_rows(i, true);
+        assert!(pad[1].starts_with("X ") && pad[1].contains(pause));
+        assert!(pad[2].ends_with(job) && pad[2].contains("F5"));
+        assert_eq!(pad[3], "E J P   R NEXT");
+        assert_eq!(hud.picture_rows(i, false), keyboard);
+        i.actor = Actor::Car;
+        i.notice = None;
+        i.radio = Radio::Station { name: "E J P   R NEXT", loading: false };
+        i.lane_assist = Some((50., -1));
+        i.beacon = Some(sop_core::driving::Beacon::Siren);
+        let rows = hud.picture_rows(i, true);
+        assert!(rows[1].starts_with("X ") && rows[1].contains("R3 "));
+        assert!(rows[3].contains("RT/LT") && rows[3].contains(" LS "));
+        assert!(rows[4].contains("E J P   R NEXT") && rows[4].ends_with(prev));
+        ALLOCS.with(|v| v.set(Some(0)));
+        for _ in 0..1000 {
+            std::hint::black_box(hud.picture_rows(i, true));
+        }
+        assert_eq!(ALLOCS.with(|v| v.replace(None).unwrap()), 0);
+        i.actor = Actor::Foot;
+        i.beacon = None;
+        i.flight = Some(false);
+        let row = &hud.picture_rows(i, true)[1];
+        assert!(row.starts_with("LS ") && row.contains(" A ") && row.contains(pause));
+    }
+}
+
+#[test]
 fn source_rental_hint_retains_paid_value_rounds_minutes_and_caches_without_allocation() {
     let mut state = State::default();
     let mut i = input();
@@ -196,7 +233,7 @@ fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
         },
         ..input()
     };
-    let rows = hud.picture_rows(i);
+    let rows = hud.picture_rows(i, false);
     assert!(rows.len() < ROWS);
     assert!(rows[0].contains("10000 Kč") && rows[0].contains("31 KM/H"));
     assert!(rows[1].contains("F1 NÁPOVĚDA"));
@@ -207,7 +244,7 @@ fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
     ALLOCS.with(|v| v.set(Some(0)));
     for _ in 0..1000 {
         i.speed_kmh = 31.1;
-        std::hint::black_box(hud.picture_rows(i));
+        std::hint::black_box(hud.picture_rows(i, false));
     }
     let allocations = ALLOCS.with(|v| v.replace(None).unwrap());
     assert_eq!(allocations, 0);

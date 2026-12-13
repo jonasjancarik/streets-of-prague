@@ -191,6 +191,7 @@ pub struct State {
     revision: u64,
     picture: [String; ROWS],
     picture_revision: u64,
+    picture_pad: bool,
     picture_count: usize,
 }
 impl Default for State {
@@ -201,8 +202,14 @@ impl Default for State {
             revision: 0,
             picture: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
             picture_revision: u64::MAX,
+            picture_pad: false,
             picture_count: 0,
         }
+    }
+}
+fn replace_hint(line: &mut String, key: &str, button: &str) {
+    if let Some(at) = line.find(key) {
+        line.replace_range(at..at + key.len(), button);
     }
 }
 impl State {
@@ -214,12 +221,13 @@ impl State {
     }
     /// Keep essential state and contextual notices in the ordinary picture.
     /// Detailed keyboard instructions are available through the installed F1 card.
-    pub fn picture_rows(&mut self, input: Input<'_>) -> &[String] {
+    pub fn picture_rows(&mut self, input: Input<'_>, pad: bool) -> &[String] {
         self.rows(input);
-        if self.picture_revision == self.revision {
+        if self.picture_revision == self.revision && self.picture_pad == pad {
             return &self.picture[..self.picture_count];
         }
         self.picture_revision = self.revision;
+        self.picture_pad = pad;
         let k = self.key.unwrap();
         let cs = k.lang == Lang::Cs;
         let t = |en, cz| if cs { cz } else { en };
@@ -245,7 +253,29 @@ impl State {
             self.picture[1].push_str(t("E EXIT  X BLUE LIGHTS: ","E VYSTOUPIT  X MAJÁKY: "));
             self.picture[1].push_str(match beacon{sop_core::driving::Beacon::Lights=>t("LIGHTS","SVĚTLA"),sop_core::driving::Beacon::Siren=>t("SIREN","SIRÉNA"),sop_core::driving::Beacon::Off=>t("OFF","VYPNUTO")});
         }
+        // Only these authored portions are keys. Never tokenize a notice,
+        // station or other content as controller input.
+        if pad {
+            let action = &mut self.picture[1];
+            if action.starts_with("E ") {
+                action.replace_range(..1, "X");
+            }
+            if k.beacon.is_some() {
+                replace_hint(action, "  X ", "  R3 ");
+            } else {
+                if k.flight.is_some() {
+                    replace_hint(action, "WASD ", "LS ");
+                    replace_hint(action, "W/S ", "RT/LT ");
+                    replace_hint(action, "A/D ", "LS ");
+                    replace_hint(action, " SPACE ", " A ");
+                }
+                replace_hint(action, "   P ", "   MENU ");
+            }
+        }
         self.picture[2].push_str(&self.lines[6]);
+        if pad && k.jobs_available {
+            replace_hint(&mut self.picture[2], "   J ", "   DPAD> ");
+        }
         let mut count = 3;
         if k.phase != Phase::Active {
             self.picture[count].push_str(match k.phase {
@@ -259,10 +289,28 @@ impl State {
         }
         if k.lane_assist.is_some() && k.actor == Actor::Car && k.streaming {
             self.picture[count].push_str(&self.lines[1]);
+            if pad {
+                replace_hint(&mut self.picture[count], "  W/S ", "  RT/LT ");
+                replace_hint(&mut self.picture[count], "  A/D ", "  LS ");
+            }
             count += 1;
         }
         if !self.lines[7].is_empty() {
-            self.picture[count].push_str(&self.lines[7]);
+            let line = &mut self.picture[count];
+            line.push_str(&self.lines[7]);
+            if pad && k.notice.is_none() && k.rental.is_none() && k.actor == Actor::Car {
+                let shortcut = match k.radio {
+                    RadioKey::Station(..) => Some((t("   SHIFT R PREV", "   SHIFT R PŘEDCHOZÍ"),
+                                                   t("   LB L3 PREV", "   LB L3 PŘEDCHOZÍ"))),
+                    RadioKey::Failed | RadioKey::Off => Some((t("   R NEXT", "   R DALŠÍ"),
+                                                              t("   L3 NEXT", "   L3 DALŠÍ"))),
+                    RadioKey::Unavailable(_) => None,
+                };
+                if let Some((key, button)) = shortcut && line.ends_with(key) {
+                    line.truncate(line.len() - key.len());
+                    line.push_str(button);
+                }
+            }
             count += 1;
         }
         if k.streaming && k.audio != Audio::Ready {
