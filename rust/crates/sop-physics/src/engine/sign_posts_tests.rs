@@ -38,8 +38,22 @@ fn ready<F: Future>(f: F) -> F::Output {
 #[test]
 #[ignore = "requires actual Home original Source/IPR; Root runs the focused real Scene filter"]
 fn actual_home_sign_same_body_knock_grid_release_and_retirement() {
-    let files =
-        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    actual_sign_strike(false);
+}
+
+#[test]
+#[ignore = "requires actual Praha original Source gantry"]
+fn actual_praha_fixed_gantry_applies_one_wall_impact() {
+    actual_sign_strike(true);
+}
+
+fn actual_sign_strike(gantry: bool) {
+    let area = if gantry { "praha_now" } else { "ujezd_now" };
+    let files = Files(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../public/data")
+            .join(area),
+    );
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
     let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
     let mut cache = Cache::new(Budget {
@@ -71,8 +85,10 @@ fn actual_home_sign_same_body_knock_grid_release_and_retirement() {
     .unwrap();
     scene.configure_r2_budget().unwrap();
     cache
-        .reconcile([Demand { cpu_required: false, gpu_requested: true,
-            tile: TileId(2, 1),
+        .reconcile([Demand {
+            cpu_required: false,
+            gpu_requested: true,
+            tile: if gantry { TileId(49, 57) } else { TileId(2, 1) },
             priority: 0,
             required: true,
         }])
@@ -105,21 +121,38 @@ fn actual_home_sign_same_body_knock_grid_release_and_retirement() {
         tile.world.traffic_signs_error.get()
     );
     let receipt = tile.world.traffic_signs.get().expect("actual Source signs");
-    let (group, _) = receipt
-        .worker()
-        .groups
-        .iter()
-        .enumerate()
-        .map(|(i, g)| {
-            let row = receipt.worker().sign_post_list[g.posts[0] as usize];
-            (
-                i,
-                (f64::from(row[0]) + 2.6).hypot(f64::from(row[1]) + 208.8),
-            )
-        })
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .unwrap();
-    let part = sop_world::traffic_signs::post::Part::Knock(group as u32);
+    let (group, part) = if gantry {
+        let i = receipt
+            .worker()
+            .directions
+            .bodies
+            .iter()
+            .position(|b| b.gantry.is_some() && !b.wall)
+            .unwrap();
+        (
+            i,
+            sop_world::traffic_signs::post::Part::FixedGantry(i as u32),
+        )
+    } else {
+        let (group, _) = receipt
+            .worker()
+            .groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                let row = receipt.worker().sign_post_list[g.posts[0] as usize];
+                (
+                    i,
+                    (f64::from(row[0]) + 2.6).hypot(f64::from(row[1]) + 208.8),
+                )
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap();
+        (
+            group,
+            sop_world::traffic_signs::post::Part::Knock(group as u32),
+        )
+    };
     let descriptor = cache
         .reserve_temporary_cpu(Lamp::reservation_bytes(receipt, part).unwrap())
         .unwrap();
@@ -134,7 +167,9 @@ fn actual_home_sign_same_body_knock_grid_release_and_retirement() {
     )
     .unwrap();
     assert_eq!(strong, Arc::strong_count(&tile.world));
-    assert_eq!((post.mass(), post.tough(), post.give()), (25., 3.5, 0.06));
+    if !gantry {
+        assert_eq!((post.mass(), post.tough(), post.give()), (25., 3.5, 0.06));
+    }
     let scratch = cache
         .reserve_temporary_cpu(Scene::sign_post_construction_bytes())
         .unwrap();
@@ -168,6 +203,60 @@ fn actual_home_sign_same_body_knock_grid_release_and_retirement() {
         body.collider,
         &scene.backend.world.colliders[body.collider]
     ));
+    if gantry {
+        assert!(post.fixed());
+        let root = post.root();
+        eprintln!("gantry legs {:?}", post.legs());
+        let mut car = sop_core::driving::Car::new(root[0] + 3., -root[2], std::f64::consts::PI);
+        car.vx = -8.;
+        let inputs = actors::Inputs::default();
+        let mut support = sop_core::support::Support::default();
+        for _ in 0..30 {
+            support.track(&*tile.world, car.x, car.y);
+            let m = sop_core::presentation::car_transform(&car, &support, &*tile.world)
+                .unwrap()
+                .render_matrix_f64()
+                .to_cols_array_2d();
+            scene.prepare_r2(1, &car, m, &inputs).unwrap();
+            let before = car.damage;
+            let step = scene
+                .run_r2(
+                    1,
+                    &mut car,
+                    Some(Default::default()),
+                    &inputs,
+                    Default::default(),
+                )
+                .unwrap();
+            assert_eq!(scene.take_sign_post_knocks(1).unwrap().records().count(), 0);
+            scene.take_r2_prop_impacts(1).unwrap();
+            scene.acknowledge_r2(1).unwrap();
+            assert_eq!(scene.props[0].body.body, body.body);
+            assert!(!scene.props[0].detached);
+            if let Some(hit) = step
+                .impacts
+                .iter()
+                .find(|r| r.kind == sop_core::driving::motion::ImpactKind::Wall)
+            {
+                let distance = (hit.x - root[0]).hypot(hit.y + root[2]);
+                let damage = (hit.speed - car.four_wheel().unwrap().toughness).max(0.) * 0.85;
+                eprintln!(
+                    "gantry hit {} distance {} damage {} expected {} empty {}",
+                    hit.speed,
+                    distance,
+                    car.damage - before,
+                    damage,
+                    step.impacts.is_empty()
+                );
+                assert!(distance < 0.6 && damage > 0.);
+                assert_eq!(step.impacts.iter().count(), 1);
+                assert!((car.damage - before - damage).abs() < 1e-10);
+                assert!(!step.impacts.is_empty());
+                return;
+            }
+        }
+        panic!("no actual gantry contact");
+    }
     assert!(!receipt.occupancy.group_down(group));
     let root = post.root();
     let mut car = sop_core::driving::Car::new(root[0] + 3., -root[2], std::f64::consts::PI);

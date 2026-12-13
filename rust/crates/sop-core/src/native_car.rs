@@ -42,7 +42,7 @@ impl Impacts {
         self.records.iter().flatten()
     }
     pub fn is_empty(&self) -> bool {
-        self.records[0].is_none()
+        self.records.iter().all(Option::is_none)
     }
     fn push(&mut self, impact: motion::Impact) {
         let slot = self
@@ -361,6 +361,21 @@ mod tests {
         close(actual.y, expected["y"].as_f64().unwrap());
         close(actual.mass, expected["mass"].as_f64().unwrap());
     }
+    #[test]
+    fn wall_without_landing_is_a_nonempty_r2_notification() {
+        let wall = motion::Impact {
+            speed: 4.6,
+            kind: motion::ImpactKind::Wall,
+            x: -4824.,
+            y: 1239.,
+            mass: 1000.,
+        };
+        let hits = Impacts::from_records([None, Some(wall)]).unwrap();
+        assert!(!hits.is_empty());
+        assert_eq!(hits.iter().count(), 1);
+        assert!(Impacts::from_records([None, None]).unwrap().is_empty());
+    }
+
     #[test]
     fn actual_source_move_wall_notifications_use_final_position_mass_and_threshold() {
         let source = fixture(include_bytes!("../../../tests/fixtures/car-motion.json.gz"));

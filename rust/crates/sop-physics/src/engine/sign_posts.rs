@@ -604,6 +604,23 @@ pub(super) fn contact(
     let Some(hit) = super::prop_impacts::solved(backend, chassis, prop.body, a, b)? else {
         return Ok(None);
     };
+    if car.two_wheel().is_some() {
+        tracing::debug!(target: "sop_physics::cycle_contact",
+            step=sequence, ?by, key=?lamp.key(), root=?lamp.root(), detached=prop.detached,
+            fixed=lamp.fixed(), closing=hit.closing, point=?hit.point, normal=?hit.normal,
+            "cycle sign contact");
+    }
+    // A fixed gantry competes for the one wall impact in the R2 owner.
+    // Only that winner applies wall damage and the dent, for player and NPC.
+    if lamp.fixed() {
+        return Ok(Some(sop_core::driving::motion::Impact {
+            speed: hit.closing,
+            kind: sop_core::driving::motion::ImpactKind::Wall,
+            x: hit.point.x,
+            y: -hit.point.z,
+            mass: car.mass(),
+        }));
+    }
     if !prop.detached {
         let tough = match car.kind() {
             sop_core::driving::VehicleKind::FourWheel(_) => {
@@ -624,15 +641,6 @@ pub(super) fn contact(
             Some([-hit.normal.x, hit.normal.z]),
         )
         .map_err(|_| Error::Invalid)?;
-    }
-    if lamp.fixed() {
-        return Ok(Some(sop_core::driving::motion::Impact {
-            speed: hit.closing,
-            kind: sop_core::driving::motion::ImpactKind::Wall,
-            x: hit.point.x,
-            y: -hit.point.z,
-            mass: car.mass(),
-        }));
     }
     if hit.closing > 1.5
         && prop
