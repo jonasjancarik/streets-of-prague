@@ -648,6 +648,7 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
         let hurt = person_contacts(
             &app.physics,
             app.city_crowd.as_mut(),
+            app.city_traffic.as_ref(),
             &mut app.game,
             &mut random,
         )?;
@@ -704,11 +705,12 @@ pub fn queue_car_contacts(
 pub fn person_contacts(
     physics: &State,
     crowd: Option<&mut crate::native_crowd::NativeCrowd>,
+    traffic: Option<&crate::native_traffic::NativeTraffic>,
     game: &mut Game,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<f64> {
     if physics.r2_contacts().next().is_none() { return Ok(0.); }
-    crate::native_rigid_person_effects::apply(physics.r2_contacts_stamp()?,||physics.r2_contacts(),crowd,game,random)
+    crate::native_rigid_person_effects::apply(physics.r2_contacts_stamp()?,||physics.r2_contacts(),crowd,traffic,game,random)
 }
 #[allow(clippy::too_many_arguments)]
 pub fn tick(

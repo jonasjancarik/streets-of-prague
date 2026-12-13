@@ -4826,7 +4826,7 @@ impl App {
             let stamp=self.physics.r2_contacts_stamp()?;
             if self.r2_person_stamp!=Some(stamp){
                 let mut random=||self.random.draw();
-                let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),&mut self.game,&mut random)?;
+                let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),Some(traffic),&mut self.game,&mut random)?;
                 self.r2_person_stamp=Some(stamp);
                 if hurt>0.{
                     self.recovery.hurt(&mut self.game,&mut self.progress,&mut self.random,hurt)?;

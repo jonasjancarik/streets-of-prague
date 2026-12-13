@@ -565,6 +565,7 @@ impl City {
                 stamp,
                 || physics.scene.r2_contacts(),
                 Some(&mut self.crowd),
+                Some(&self.runtime.traffic),
                 game,
                 &mut || random.draw(),
             )?;

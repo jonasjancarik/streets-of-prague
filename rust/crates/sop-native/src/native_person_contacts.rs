@@ -384,7 +384,7 @@ impl NativePersonContacts {
         self.fault.is_none() && self.last_sequence.is_some() && height.is_finite()
             && height > 0. && self.roof_perch == height
     }
-    fn query(&mut self, traffic: &NativeTraffic, at: [f64; 2], walker: bool) -> Result<(), NetworkError> {
+    fn query(&mut self, traffic: &NativeTraffic, at: [f64; 2], include_rigid: bool) -> Result<(), NetworkError> {
         self.charge()?;
         self.last.queries += 1;
         self.candidates.clear();self.marks.clear();
@@ -399,9 +399,9 @@ impl NativePersonContacts {
                 BodyKey::Foreground => Key::Foreground,
                 BodyKey::City(id) => Key::City(id),
             };
-            // SELF still needs the Source outline and cabin for footing.
-            // Other owners receive external contacts via their rigid witnesses.
-            if !walker && self.body(key,traffic)?.external{return Ok(());}
+            // SELF and Crowd still need the Source outline for clearance.
+            // Service owners already project through rigid_external.
+            if !include_rigid && self.body(key,traffic)?.external{return Ok(());}
             if self.marks.get(&key)==Some(&stamp) {
                 return Ok(());
             }
@@ -717,19 +717,20 @@ impl NativePersonContacts {
                     }
                 }}
                 let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("funicular civilian remained owned"))?;
-                self.query(traffic, [p.x, p.y], false)?;
+                self.query(traffic, [p.x, p.y], true)?;
                 for i in 0..self.candidates.len() {
                     self.charge()?;
                     let body = self.body(self.candidates[i],traffic)?;
-                    let (_, p, _) = crowd
-                        .contact_people()
-                        .find(|p| p.0 == id)
+                    let (p, _) = crowd
+                        .contact_person(id)
                         .ok_or(NetworkError::Invalid("person contact civilian"))?;
                     let Some(hit) = body.capsule.hit([p.x, p.y], p.support.height, 0.3)? else {
                         continue;
                     };
                     self.last.hits += 1;
-                    if body.capsule.speed > 3.
+                    // Rapier has already delivered the strongest impact for
+                    // a rigid peer. Never draw twice for the same leap.
+                    if !body.external && body.capsule.speed > 3.
                         && p.state != sop_core::crowd::State::Down
                         && body.role != Role::Traffic
                     {

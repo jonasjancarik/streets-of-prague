@@ -8,16 +8,31 @@ pub fn apply<'a, I: Iterator<Item = &'a Contact>>(
     stamp: (u64, u64),
     contacts: impl Fn() -> I,
     crowd: Option<&mut NativeCrowd>,
+    traffic: Option<&crate::native_traffic::NativeTraffic>,
     game: &mut Game,
     random: &mut dyn FnMut() -> f64,
 ) -> Result<f64> {
     let mut crowd = crowd;
     let mut hurt: f64 = 0.;
+    // Source excludes traffic-mode cars from the civilian leap. Still
+    // consume the exact witness when every contact is traffic, and never
+    // let one of those contacts hide an eligible second car.
+    let strength = |c: &Contact| {
+        if matches!(c.key, ActorKey::Person(_)) && c.closing_speed > 3.
+            && c.source.is_some_and(|id| traffic.is_some_and(|t|
+                t.vehicle(id).is_some() || t.retired_before_contacts(id))) {
+            0.
+        } else {
+            c.closing_speed
+        }
+    };
     for (index, c) in contacts().enumerate() {
-        if contacts().any(|other| other.key == c.key && other.closing_speed > c.closing_speed)
+        if !matches!(c.key, ActorKey::Walker | ActorKey::Person(_)) { continue; }
+        let speed = strength(c);
+        if contacts().any(|other| other.key == c.key && strength(other) > speed)
             || contacts()
                 .take(index)
-                .any(|other| other.key == c.key && other.closing_speed == c.closing_speed)
+                .any(|other| other.key == c.key && strength(other) == speed)
         {
             continue;
         }
@@ -26,10 +41,7 @@ pub fn apply<'a, I: Iterator<Item = &'a Contact>>(
                 let crowd = crowd
                     .as_deref_mut()
                     .context("R2 required person owner disappeared")?;
-                let state = crowd
-                    .contact_people()
-                    .find(|p| p.0 == id)
-                    .map(|p| p.1.state);
+                let state = crowd.contact_person(id).map(|p| p.0.state);
                 let revision = crowd.contact_revision(id);
                 match crowd
                     .rigid_contacts
@@ -37,7 +49,7 @@ pub fn apply<'a, I: Iterator<Item = &'a Contact>>(
                 {
                     crate::native_crowd::rigid_contacts::Outcome::Live => {
                         let state = state.context("R2 witnessed live person absent")?;
-                        if c.closing_speed > 3. && state != sop_core::crowd::State::Down {
+                        if speed > 3. && state != sop_core::crowd::State::Down {
                             crowd.leap_contact(id, [c.normal[0], -c.normal[2]], random)?;
                         }
                     }
