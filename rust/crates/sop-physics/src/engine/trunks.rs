@@ -294,11 +294,14 @@ fn row_key(row:BodyRow,bodies:&[Bounds],work:&mut usize)->f64{
 // runs the original sorted, padded query. No body or tree is quantized.
 const GRID_ROWS: usize = 128;
 type Grid = [u64; GRID_ROWS];
+type Windows = [u64; GRID_ROWS / 4];
+#[cfg(test)]
+const WINDOW_WORK: usize = 7 * (GRID_ROWS / 4);
 fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
     // Floor is monotone, including the saturating float-to-integer cast.
     // Use closed endpoints so a touch exactly on a cell edge survives.
     *work += 4;
-    let [x, z, right, bottom] = clip.map(|v| (v / 8.).floor() as i64);
+    let [x, z, right, bottom] = [clip[0] / 16., clip[1] / 8., clip[2] / 16., clip[3] / 8.].map(|v| v.floor() as i64);
     *work += 2; // bounded column mask and bounded row span
     let mask = u64::MAX.checked_shl(right.abs_diff(x).min(63) as u32 + 1)
         .unwrap_or(0);
@@ -307,6 +310,7 @@ fn grid_range(clip: [f64; 4], work: &mut usize) -> (u64, usize, usize) {
 }
 
 struct BodyScratch {
+    windows: Windows,
     grid: Grid,
     bodies: [Bounds; BODY_CAPACITY],
     rows: [BodyRow; BODY_CAPACITY],
@@ -314,7 +318,7 @@ struct BodyScratch {
 }
 impl BodyScratch {
     fn new() -> Self {
-        Self { grid: [0; GRID_ROWS], bodies: [UpperNode::EMPTY.branches; BODY_CAPACITY], rows: [BodyRow::default(); BODY_CAPACITY], len: 0 }
+        Self { windows: [0; GRID_ROWS / 4], grid: [0; GRID_ROWS], bodies: [UpperNode::EMPTY.branches; BODY_CAPACITY], rows: [BodyRow::default(); BODY_CAPACITY], len: 0 }
     }
     fn push(&mut self, body: Bounds) -> Result<(), Error> {
         let at=self.bodies.get_mut(self.len).ok_or(Error::Limit)?;
@@ -322,6 +326,7 @@ impl BodyScratch {
     }
 }
 struct BodyQuery<'a> {
+    windows: &'a Windows,
     grid: Option<&'a Grid>,
     grid_work: usize,
     bodies: &'a [Bounds],
@@ -380,6 +385,19 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
         half_x = half_x.max((b.max.x - b.min.x) * 0.5);
         half_z = half_z.max((b.max.z - b.min.z) * 0.5);
     }
+    if use_grid {
+        // A padded rectangle shorter than 16 m in each axis reaches
+        // at most one more column and two more rows. Group four
+        // adjacent starting rows and union all six possible rows.
+        for (i, dst) in scratch.windows.iter_mut().enumerate() {
+            grid_work += 7; // six row reads and one shifted union
+            if *work + grid_work > 65536 { *work += grid_work; return Err(Error::Limit); }
+            let j = 4 * i;
+            let m = scratch.grid[j] | scratch.grid[j + 1] | scratch.grid[j + 2]
+                | scratch.grid[j + 3] | scratch.grid[(j + 4) % GRID_ROWS] | scratch.grid[(j + 5) % GRID_ROWS];
+            *dst = m | m.rotate_right(1);
+        }
+    }
     *work += grid_work;
     let sort_start=*work;
     bodies.sort_unstable_by(|a,b| {
@@ -415,7 +433,7 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
     if *work > 65536 {return Err(Error::Limit);}
     *work+=rank_work;
     if *work>65536{return Err(Error::Limit);}
-    Ok(BodyQuery {grid:use_grid.then_some(&scratch.grid),grid_work,occupied,base,rank_work,bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work,envelope})
+    Ok(BodyQuery {windows:&scratch.windows,grid:use_grid.then_some(&scratch.grid),grid_work,occupied,base,rank_work,bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work,envelope})
 }
 #[derive(Clone, Copy)]
 struct BodyCandidates<'a> {
@@ -498,6 +516,17 @@ impl BodyQuery<'_> {
         // Strict separation alone rejects; touching and padded-only overlap
         // still follow the unchanged ordered row/candidate proof below.
         let outside = if let Some(grid) = self.grid {
+            *work += 2;
+            if ((hi + pad) - (lo - pad)).max((top + pad) - (bottom - pad)) < 16. {
+                *work += 3;
+                if *work > 65536 { return Err(Error::Limit); }
+                let col = ((lo - pad) / 16.).floor() as i64;
+                let row = ((bottom - pad) / 8.).floor() as i64;
+                if self.windows[(row as usize % GRID_ROWS) / 4] & (1 << (col as u32 % 64)) == 0 {
+                    return Ok(BodyCandidates{bodies:self.bodies,rows:&[],cursor:0,at:0,until:0,
+                        lower:0.,upper:0.,upper_row:0.,clip:[lo-pad,bottom-pad,hi+pad,top+pad]});
+                }
+            }
             let (columns, first, count) =
                 grid_range([lo-pad, bottom-pad, hi+pad, top+pad], work);
             let mut empty = true;

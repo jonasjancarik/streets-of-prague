@@ -74,6 +74,10 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
             assert_eq!(event["fields"]["tile"],"TileId(51, 58)");
             assert_eq!(event["fields"]["row"],88);
             assert_eq!(event["fields"]["body_count"],378);
+        }else if steps==4214 && event["fields"]["work"]==65542 {
+            assert_eq!(event["fields"]["tile"],"TileId(50, 59)");
+            assert_eq!(event["fields"]["row"],128);
+            assert_eq!(event["fields"]["body_count"],450);
         }else{assert_eq!(event["fields"]["work"],65537);}}
         assert_eq!(query["bounds"].as_array().unwrap().len() as u64,event["fields"]["body_count"].as_u64().unwrap());
         assert!(query["bounds"].as_array().unwrap().len()<=BODY_CAPACITY);
@@ -142,7 +146,8 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         let recorded_rank=q.get("rank_work").map_or(0,|v|v.as_u64().unwrap());
         assert!(recorded_rank==0||recorded_rank==query.rank_work as u64);
         let recorded_grid=q.get("grid_work").map_or(0,|v|v.as_u64().unwrap());
-        assert!(recorded_grid==0||recorded_grid==query.grid_work as u64);
+        assert!(recorded_grid==0||recorded_grid==query.grid_work as u64
+            ||recorded_grid+WINDOW_WORK as u64==query.grid_work as u64);
         let expected=q["index_work"].as_u64().unwrap().checked_sub(recorded_envelope+recorded_rank+recorded_grid).unwrap()+(if query.grid.is_none(){roots as u64*4}else{0})+query.rank_work as u64+query.grid_work as u64;
         assert_eq!(work as u64,expected,"recorded index plus current envelope and occupied-row work");
         assert_eq!(last["physics"]["trunks"]["snapped"],0,"reader does not invent uncaptured fallen-tree state");
@@ -191,7 +196,7 @@ fn standing_body_rows_grid_preserves_closed_edges_aliases_and_large_bounds() {
     assert!(q.grid.is_some() && q.grid_work > 0);
     for b in q.bodies {
         for p in [b.min, b.max, b.max + DVec3::splat(4. * f64::EPSILON)] {
-            for width in [0., 8., 511., 512., 1024., 4096.] {
+            for width in [0., 8., 15.999, 16., 511., 512., 1024., 4096.] {
                 let mut billed = work;
                 let mut scan = q.candidates([p.x, p.z, p.x + width, p.z + width], &mut billed).unwrap();
                 let c = scan.clip;
@@ -203,7 +208,22 @@ fn standing_body_rows_grid_preserves_closed_edges_aliases_and_large_bounds() {
             }
         }
     }
-    let mut billed = 65530;
+    // Last column and last starting row, touching only at the opposite
+    // corner across both wraps. The two-row reach must include row one.
+    let mut edge = BodyScratch::new();
+    for _ in 0..64 {
+        let p = DVec3::new(1024., 0., 1032.);
+        edge.push(Bounds { min: p, max: p }).unwrap();
+    }
+    let mut paid = 0;
+    let exact = body_query(&mut edge, &mut paid).unwrap();
+    let mut hits = exact.candidates([1008.5, 1016.5, 1024., 1032.], &mut paid).unwrap();
+    for b in exact.bodies { assert!(std::ptr::eq(hits.next(&mut paid).unwrap().unwrap(), b)); }
+    assert!(hits.next(&mut paid).unwrap().is_none());
+    let mut billed = 65531;
+    assert!(q.candidates([300., 200., 301., 201.], &mut billed).unwrap().next(&mut billed).unwrap().is_none());
+    assert_eq!(billed, 65536);
+    let mut billed = 65532;
     assert!(matches!(q.candidates([300., 200., 301., 201.], &mut billed), Err(Error::Limit)));
     let mut wide = BodyScratch::new();
     for _ in 0..64 {
