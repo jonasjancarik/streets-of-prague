@@ -790,6 +790,39 @@ fn actual_praha_47_60_native_capture_cooks_inside_unchanged_byte_budgets() {
 }
 
 
+#[cfg(not(target_arch="wasm32"))]
+fn assert_lidicka_kerb(mesh: &rapier3d_f64::parry::shape::TriMesh, origin: [f64; 3]) {
+    use rapier3d_f64::{math::{Pose, Rotation, Vector}, parry::{
+        query::{ContactManifold, DefaultQueryDispatcher, PersistentQueryDispatcher},
+        shape::{Cuboid, TriMesh},
+    }};
+    // Real R414 bicycle transform at tick 293, before the false sideways
+    // impulse. Query the actual cooked mesh, without moving any Scene body.
+    let model = glam::DMat4::from_cols_array_2d(&[
+        [-0.8543967494873799, -0.03077209944847548, 0.5187092368185982, 0.],
+        [0.07950440985208752, 0.9787494274240367, 0.1890201236143699, 0.],
+        [-0.5135029145773864, 0.20273785096190974, -0.8337938117471704, 0.],
+        [-4081.8796516555562, 15.088742265113286, -1437.9622352977271, 1.],
+    ]);
+    let (_, rot, trans) = model.to_scale_rotation_translation();
+    let spec = sop_core::two_wheel::profile(sop_core::two_wheel::Kind::Bike).spec();
+    let centre = trans + rot * glam::DVec3::Y * ((spec.height + 0.08) / 2.);
+    let pose = Pose::from_parts(Vector::from_array((centre - glam::DVec3::from_array(origin)).to_array()),
+                                Rotation::from_array(rot.to_array()));
+    let bike = Cuboid::new(Vector::new(spec.length, spec.height - 0.08, spec.width) / 2.);
+    let normals = |shape: &TriMesh| {
+        let mut contacts: Vec<ContactManifold<(), ()>> = Vec::new();
+        DefaultQueryDispatcher.contact_manifolds(&pose, shape, &bike, 0.046, &mut contacts, &mut None).unwrap();
+        contacts.into_iter().filter(|c| !c.points.is_empty()).map(|c| c.local_n1).collect::<Vec<_>>()
+    };
+    let raw = TriMesh::new(mesh.vertices().to_vec(), mesh.indices().to_vec()).unwrap();
+    let seam = Vector::new(-0.16261472834278728, 0.19981462653748164, -0.966245602912473);
+    assert!(normals(&raw).iter().any(|n| n.dot(seam) > 0.999999));
+    let fixed = normals(mesh);
+    assert!(!fixed.is_empty() && fixed.iter().all(|n| n.y > 0.99));
+}
+
+#[cfg(not(target_arch="wasm32"))]
 // Verify the escaping collider recipe independently of its grouping planner.
 // Walk every Source layer in original order, checking complete local f64 words,
 // index offsets/winding, exact origin and the separate parapet hook boundary.
@@ -799,7 +832,10 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
     let mut groups=0;
     for collider in &cooked.colliders {
         if layers.peek().is_none(){break;}
-        let mesh=collider.shape().as_trimesh().unwrap();assert!(mesh.flags().is_empty());
+        let mesh=collider.shape().as_trimesh().unwrap();
+        let kerb=layers.peek().unwrap().kind()==sop_world::physics_source::Kind::Kerb;
+        use rapier3d_f64::parry::shape::TriMeshFlags;
+        assert_eq!(mesh.flags(),if kerb{TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED}else{TriMeshFlags::empty()});
         let mut v=0;let mut t=0;let mut count=0;let mut parapet=false;
         while v<mesh.vertices().len(){
             let layer=layers.next().expect("group must not add geometry");count+=1;
@@ -813,7 +849,10 @@ fn assert_exact_source_groups(source:&sop_world::physics_source::Prepared,cooked
             parapet|=layer.provenance()==Provenance::BridgeGroundParapet;
             v+=layer.positions().len();t+=layer.triangles().len();
         }
-        assert_eq!(v,mesh.vertices().len());assert_eq!(t,mesh.indices().len());
+        assert_eq!(v,mesh.vertices().len());assert_eq!(t,mesh.indices().len());if kerb{
+            assert_eq!(count,1);
+            if source.tile()==TileId(52,58){assert_lidicka_kerb(mesh,collider.translation().to_array());}
+        }
         if parapet{assert_eq!(count,1);assert_eq!(collider.user_data,super::bridge_opening::parapet_tag(source.tile()));assert_eq!(collider.active_hooks(),rapier3d_f64::prelude::ActiveHooks::MODIFY_SOLVER_CONTACTS);}
         else{assert_eq!(collider.user_data,0);assert!(collider.active_hooks().is_empty());}
         groups+=1;

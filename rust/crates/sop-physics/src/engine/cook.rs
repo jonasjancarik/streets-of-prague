@@ -3,7 +3,7 @@
 use super::Cooked;
 use rapier3d_f64::parry::{
     partitioning::{BvhNodeIndex, BvhNodeWide},
-    shape::TriMesh,
+    shape::{TriMesh, TriMeshFlags},
 };
 use rapier3d_f64::{math::Vector, prelude::ColliderBuilder};
 use sop_world::physics_source::{Coverage, Kind, Prepared, Role};
@@ -46,8 +46,20 @@ pub(super) fn layer_construction_bytes(vertices: usize, triangles: usize) -> Res
         .checked_add(STATIC_LAYER_OVERHEAD)
         .ok_or(CookError::Limit)
 }
+// Kerbs are isolated so Parry cannot weld vertices across Source layers.
+// During construction the two-sided normal builder may hold a vertex remap,
+// two edge tables (at most three keys per face, including bucket slack and
+// growth), and the dense pseudo-normal arrays. The BVH is built afterwards.
+// Keep scratch inside the existing sequential cold ceiling, never in the
+// permanent Scene invoice. All arithmetic precedes allocation.
+fn kerb_construction_bytes(vertices: usize, triangles: usize) -> Result<usize, CookError> {
+    vertices.checked_mul(192)
+        .and_then(|v| triangles.checked_mul(896)?.checked_add(v))
+        .and_then(|b| b.checked_add(STATIC_LAYER_OVERHEAD + MIN_STATIC_TOPOLOGY))
+        .ok_or(CookError::Limit)
+}
 pub(super) fn retained_mesh_bytes(mesh:&TriMesh)->Result<usize,CookError>{
-    if !mesh.flags().is_empty(){return Err(CookError::Shape);}
+    if !mesh.flags().is_empty() && mesh.flags()!=TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED{return Err(CookError::Shape);}
     mesh.total_memory_size().checked_add(unreported_leaf_storage(mesh.indices().len())?).and_then(|n|n.checked_add(STATIC_LAYER_OVERHEAD)).ok_or(CookError::Limit)
 }
 const _: () = assert!(
@@ -274,7 +286,8 @@ impl Cooked {
                 let vertices = previous.vertices.checked_add(layer.positions().len()).ok_or(CookError::Limit)?;
                 let triangles = previous.triangles.checked_add(layer.triangles().len()).ok_or(CookError::Limit)?;
                 let construction = layer_construction_bytes(vertices, triangles)?;
-                if first.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
+                if first.kind() != Kind::Kerb && layer.kind() != Kind::Kerb
+                    && first.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
                     && layer.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
                     && first.origin().map(f64::to_bits) == layer.origin().map(f64::to_bits)
                     && construction <= 8 * 1024 * 1024
@@ -288,6 +301,13 @@ impl Cooked {
                 }
             }
             plans[planned]=LayerPlan{source:i,end:i+1,ordinal:planned,vertices:layer.positions().len(),triangles:layer.triangles().len(),construction:layer_construction_bytes(layer.positions().len(),layer.triangles().len())?};planned+=1;
+        }
+        if sequential {
+            for plan in &mut plans[..planned] {
+                if source.layers()[plan.source].kind() == Kind::Kerb {
+                    plan.construction = kerb_construction_bytes(plan.vertices, plan.triangles)?;
+                }
+            }
         }
         if sequential {plans[..planned].sort_unstable_by_key(|p|(std::cmp::Reverse(p.construction),p.ordinal));}
         let mut original_order=[0usize;64];
@@ -316,7 +336,7 @@ impl Cooked {
                     .and_then(|b|b.checked_add(shelters.construction))
                     .and_then(|b|b.checked_add(conversion_overlap)).ok_or(CookError::Limit)?;
                 if live>limits.reservation_bytes{
-                    #[cfg(test)]eprintln!("actual cook live refusal tile={:?} kind={:?} retained={} current={} shelter={} conversion={} peak={live} cap={}",source.tile(),layer.kind(),stats.shape_reservation_bytes,layer_construction_bytes(layer.positions().len(),layer.triangles().len())?,shelters.construction,conversion_overlap,limits.reservation_bytes);
+                    #[cfg(test)]eprintln!("actual cook live refusal tile={:?} kind={:?} retained={} current={} shelter={} conversion={} peak={live} cap={}",source.tile(),layer.kind(),stats.shape_reservation_bytes,plan.construction,shelters.construction,conversion_overlap,limits.reservation_bytes);
                     return Err(CookError::Limit);
                 }
                 stats.construction_live_peak_bytes=stats.construction_live_peak_bytes.max(live);
@@ -347,7 +367,9 @@ impl Cooked {
             // Preserve degenerates for the actual shape builder; errors refuse
             // the candidate instead of silently rewriting source geometry.
             let [e, n, h] = layer.origin();
-            let mut collider = ColliderBuilder::trimesh(vertices, triangles)
+            let kerb = sequential && layer.kind() == Kind::Kerb;
+            let flags = if kerb { TriMeshFlags::FIX_INTERNAL_EDGES_TWO_SIDED } else { TriMeshFlags::empty() };
+            let mut collider = ColliderBuilder::trimesh_with_flags(vertices, triangles, flags)
                 .map_err(|_| CookError::Shape)?
                 .translation(Vector::new(e, h, -n))
                 .friction(0.7)
@@ -360,12 +382,23 @@ impl Cooked {
             // Static Source shapes are immutable after construction. Pinned
             // Parry reports every owned Vec capacity (including its BVH), not
             // allocator/RSS usage. The old48V+256T invoice remains the cold
-            // construction bound above; it must not be charged indefinitely.
+            // quote covers ordinary groups. Native kerbs use the separate
+            // scratch quote above. Only retained capacities survive publication.
             let mesh = collider.shape().as_trimesh().ok_or(CookError::Shape)?;
-            if !mesh.flags().is_empty() {
+            if mesh.flags() != flags {
+                return Err(CookError::Shape);
+            }
+            // FIX_INTERNAL_EDGES implies duplicate merging. The indexed native
+            // capture already uses first occurrence order. Never admit a weld,
+            // reindexing or lost triangle, even on a malformed candidate.
+            if kerb && (mesh.indices() != layer.triangles()
+                || mesh.vertices().len() != layer.positions().len()
+                || mesh.vertices().iter().zip(layer.positions()).any(|(actual, &[e,n,h])|
+                    actual.to_array().map(f64::to_bits) != [e,h,-n].map(f64::to_bits))) {
                 return Err(CookError::Shape);
             }
             let retained = retained_mesh_bytes(mesh)?;
+            if kerb && retained > plan.construction { return Err(CookError::Limit); }
             stats.shape_reservation_bytes = stats
                 .shape_reservation_bytes
                 .checked_add(retained)
