@@ -117,6 +117,95 @@ pub(crate) fn sheds(rows:&[Vec<f64>],geo:Geo,available:usize,work:u64)->Result<(
  let mut polys=Vec::new();polys.try_reserve_exact(rows.len())?;ensure!(polys.capacity()==rows.len(),"shed exact mask owner");for row in rows{let corners=shed(row)?;polys.push(polygon(&corners,geo));}
  let image=canvas_lines::render_opaque(w,h,&[Draw::Fill{polygons:&polys,paint:Paint::White}],Limits{scratch_bytes:scratch,work:work.min(Limits::default().work),..Limits::default()})?;Ok((image,source+scratch))
 }
+/// Source tileGrid paints a single compound wall stroke on leveled terrain,
+/// including tiles with no local decks. Apply before the passage cutouts.
+/// The caller lends only the remaining worker phase while the mask is live.
+pub(crate) fn paint_walls(
+    walls: &[crate::bounded::Barrier],
+    geo: Geo,
+    cells: &mut [u8],
+    available: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<()> {
+    let [width, height] = geo.dimensions();
+    ensure!(geo.valid() && width * height == cells.len(), "wall grid bounds");
+    let mut counts = Counts::default();
+    for wall in walls {
+        ensure!(!cancelled(), "wall preflight cancelled");
+        counts.points(&wall.pts, geo)?;
+    }
+    // Counts caps both products. Keep the converted input alive alongside
+    // the renderer's checked scratch, including its returned image.
+    let bytes = counts.contours * size_of::<canvas_lines::Ring>()
+        + counts.vertices * size_of::<canvas_lines::Point>();
+    let scratch = available.checked_sub(bytes).context("wall grid input credit")?;
+    let lines: Vec<_> = walls.iter().map(|w| points(&w.pts, geo)).collect();
+    let limits = Limits::default();
+    let mask = canvas_lines::render_opaque(
+        width, height,
+        &[Draw::Stroke { lines: &lines, width: 1.8, cap: Cap::Butt, paint: Paint::White }],
+        Limits {
+            scratch_bytes: scratch.min(limits.scratch_bytes),
+            work: limits.work.checked_sub((cells.len() + counts.vertices * 2) as u64)
+                .context("wall grid work")?,
+            ..limits
+        },
+    )?;
+    for (row, pixels) in cells.chunks_exact_mut(width).zip(mask.red.rchunks_exact(width)) {
+        ensure!(!cancelled(), "wall fold cancelled");
+        for (cell, red) in row.iter_mut().zip(pixels) {
+            if *red > 100 {
+                *cell = 1;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod wall_tests {
+    use super::*;
+    #[test]
+    #[ignore = "requires staged Praha data"]
+    fn staromestska_wall_footprints() {
+        let path = std::path::PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap())
+            .join("tiles/55_65.json");
+        let tile: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let walls: Vec<crate::bounded::Barrier> = serde_json::from_value(tile["walls"].clone()).unwrap();
+        let geo = Geo { size: [250.; 2], origin: [3563.84, -3180.67] };
+        let mut cells = vec![0; 500 * 500];
+        paint_walls(&walls, geo, &mut cells, 4 << 20, &|| false).unwrap();
+        // Source nearestWalkable tests centre, east, west, north and south.
+        let expected = [10, 3, 3, 2, 0, 16, 16, 8];
+        for (i, bits) in expected.into_iter().enumerate() {
+            let a = i as f64 * std::f64::consts::FRAC_PI_4;
+            let probes = [[0., 0.], [1., 0.], [-1., 0.], [0., 1.], [0., -1.]];
+            for (j, [dx, dy]) in probes.into_iter().enumerate() {
+                let col = ((-3536.7 + a.cos() + dx + geo.origin[0]) * 2.).floor() as usize;
+                let row = ((3222.4 + a.sin() + dy + geo.origin[1]) * 2.).floor() as usize;
+                assert_eq!(cells[row * 500 + col] != 0, bits & (1 << j) != 0, "{i}/{j}");
+            }
+        }
+    }
+
+    #[test]
+    fn wall_credit_cancellation_and_row_order() {
+        let geo = Geo { size: [4., 4.], origin: [0., 0.] };
+        let walls = [crate::bounded::Barrier {
+            pts: vec![[1., 1.], [3., 1.]], kind: String::new(), h: None, look: None,
+        }];
+        let mut cells = [0; 64];
+        cells[63] = 1;
+        assert!(paint_walls(&walls, geo, &mut cells, 40, &|| false).is_err());
+        assert!(paint_walls(&walls, geo, &mut cells, 1 << 20, &|| true).is_err());
+        assert_eq!(cells.iter().sum::<u8>(), 1);
+        paint_walls(&walls, geo, &mut cells, 1 << 20, &|| false).unwrap();
+        for (i, cell) in cells.iter().enumerate() {
+            assert_eq!(*cell != 0, i == 63 || (10..14).contains(&i) || (18..22).contains(&i));
+        }
+    }
+}
+
 /// Fresh opaque raw-red Canvas result; threshold and flood are separate. No
 /// native tile or moving lease becomes ready merely by constructing these DTOs.
 pub fn paint(input: &Input) -> Result<canvas_lines::Image> {

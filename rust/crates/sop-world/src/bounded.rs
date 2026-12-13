@@ -727,6 +727,24 @@ impl World {
                 }
             }
         }
+        let stroke_walls = source_ground && !perimeter && pavement_budget.is_some();
+        if stroke_walls && world.tiles.iter().any(|t| !t.metadata.walls.is_empty()) {
+            let scope = stage_scope!([
+                render_parts.as_ref().map_or(0, |p| p.retained_bytes()),
+                captured_ground.as_ref().map_or(0, |g| {
+                    crate::pavement_laying::mesh_bytes(&g.road) + g.kerb_and_parts_bytes()
+                })
+            ]);
+            let available = scope.limit.checked_sub(scope.held()?).context("wall grid worker credit")?;
+            let geo = crate::raster::Geo {
+                size: [bounds[2] - bounds[0], bounds[3] - bounds[1]],
+                origin: [-bounds[0], -bounds[1]],
+            };
+            for tile in &world.tiles {
+                crate::tile_grid::paint_walls(&tile.metadata.walls, geo, &mut world.cells,
+                    available, &|| source_cancel.is_some_and(|f| f()))?;
+            }
+        }
         if !perimeter&&pavement_budget.is_some()&&world.tiles.iter().any(|t|!t.metadata.sheds.is_empty()){
             let scope=stage_scope!([render_parts.as_ref().map_or(0,|p|p.retained_bytes()),captured_ground.as_ref().map_or(0,|g|crate::pavement_laying::mesh_bytes(&g.road)+g.kerb_and_parts_bytes())]);let held=scope.held()?;let available=scope.limit.checked_sub(held).context("shed mask actual worker credit")?;
             let geo=crate::raster::Geo{size:[bounds[2]-bounds[0],bounds[3]-bounds[1]],origin:[-bounds[0],-bounds[1]]};
@@ -758,6 +776,11 @@ impl World {
                     crate::mapped_fences::source_height(&barrier.kind, barrier.h)
                 };
                 ensure!(h.is_finite() && h >= 0., "invalid Source fence height");
+                // Streamed walls already have their complete collision stroke.
+                // Their visible faces are built separately below.
+                if stroke_walls && i < tile.metadata.walls.len() {
+                    continue;
+                }
                 for pair in barrier.pts.windows(2) {
                     let a = pair[0];
                     let b = pair[1];
