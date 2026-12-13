@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R425 · Home crossing and GPU recovery
+
+R425 uploaded water on Újezd 2_3 with both worn layers intact. The Home walk reached Plaská and returned. Crossing sign draws were 13 at eye height, 13 in third person and zero overhead. GPU recreation restored 13 draws. The later parking turn failed an outdated fixed-sample assertion at 6,719 ticks.
+
+Runtime 8c842a88a, opt3 48f42ae3. Native strict, optimized build and shared Wasm compilation passed. The metered land check admits strictly separated asphalt and worn footprints at renderer precision. Overlapping or touching bounds still refuse. Real 2_3 retained 529 edge and 384 path triangles. The [first run](evidence/rust-playable-route/1797160314962-1736/last.json) timed out after 93.793 s because the observer demanded GPU pages for two CPU-only ground receivers. The corrected check matches exact pending and receiver tickets, zero GPU reservations and complete required uploads. Twelve negative cases refused.
+
+The [first walk](evidence/rust-playable-route/1797160543005-14040/last.json) stalled on the return at 2,503 ticks. A [turn in place](evidence/rust-playable-route/1797160692199-32892/last.json) yielded no route. One backstep and turn at the [corner](evidence/rust-playable-route/1797160789402-16704/return-corner.png) allowed a fresh graph query and ordinary arrival within 0.2 m. The [final run](evidence/rust-playable-route/1797160789402-16704/last.json) used 1,542 and 1,633 walking steps. The [eye view](evidence/rust-playable-route/1797160543005-14040/source-standing-sign-eye.png) and [third-person view](evidence/rust-playable-route/1797160543005-14040/source-standing-sign-third.png) show the crossing plate. A foreground object obscures part of the right side in third person. The [overhead view](evidence/rust-playable-route/1797160543005-14040/source-standing-sign-overhead.png) omits the signs.
+
+The muted scripted route entered the Physical hatch and failed at 344.542 s with zero collisions and scene fault false. Auto accepted Low and one physical HDR sample. Observer 086c2d80f validates actual Source tier, AA, target and lighting against all four saved states and refused 20 inconsistent inputs. No live rerun of the sample fix, full route, sign knock, clean exit or performance acceptance. R385 remains the preview.
+
 ## 13 December 2026 — R424 · Finite rail ribbons
 
 R424 restored both finite Újezd rail ends. Home reported static tram ready, then stopped before gameplay. Tile 2_3 refused land cover and the water pass required that land source.
