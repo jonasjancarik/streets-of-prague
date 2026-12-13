@@ -128,6 +128,7 @@ fn legacy_query_reachable(a: &Car, b: &Car, sweep: f64) -> bool {
     // Failed query geometry stays admitted so the existing strict validator
     // reports it; an invalid body is never silently filtered out here.
     let (Ok(ac), Ok(bc), Ok(ap), Ok(bp)) = (a.collision_circles(), b.collision_circles(), StandingCapsule::new(a), StandingCapsule::new(b)) else { return true; };
+    let sweep=sweep+projected_heading_sweep(a)+projected_heading_sweep(b);
     let radius = ac.radius + bc.radius + sweep;
     if !radius.is_finite() { return true; }
     // Complete actual circle and standing-capsule queries, conservatively
@@ -138,6 +139,21 @@ fn legacy_query_reachable(a: &Car, b: &Car, sweep: f64) -> bool {
         if bp.sample(p, ac.radius+sweep).map_or(true, |v|v.is_some()) { return true; }
     }
     bc.points().iter().any(|&p|ap.sample(p, bc.radius+sweep).map_or(true, |v|v.is_some()))
+}
+// The physical sweep bounds rotation of the rigid body. Source instead
+// rotates its circles and standing capsule by the heading of the projected
+// forward axis. Hatch/Bike readback keeps the last heading below 0.15, so
+// reacquisition can rotate that footprint even on a tiny rigid rotation.
+// This margin is for admission only, after both horizontal and floor gates.
+fn projected_heading_sweep(car: &Car) -> f64 {
+    let Some(state)=car.external_motion else {return 0.;};
+    let turn=glam::DVec3::from_array(state.angular_velocity).length()/60.;
+    if turn==0. {return 0.;}
+    // Projection length changes by at most the angular travel. Away from
+    // the hold threshold, heading rate is bounded by spin / projection.
+    let minimum=car.pitch.cos().abs()-turn;
+    let chord=if minimum<=0.15 {2.} else {(turn/minimum).min(2.)};
+    (car.dimensions().length/2.-car.collision_radius()).abs()*chord
 }
 /// Proxies are needed by actual finite contacts/queries, not by each retained
 /// peer's broad Source CPU neighbourhood. Unknown height stays conservative.

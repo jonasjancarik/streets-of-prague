@@ -41,3 +41,25 @@ fn source_circle_query_keeps_its_dormant_owner_across_vertical_rigid_motion(){
     a.external_motion.as_mut().unwrap().linear_velocity=[0.;3];
     b.x+=100.;assert!(!contact_query_reachable(&a,Some(0.),&b,Some(0.)),"far bodies retain the cheap broad rejection");
 }
+
+#[test]
+fn pitched_readback_can_leave_a_held_heading_in_one_step() {
+    use sop_core::driving::{ExternalMotion,body_contact};
+    let mut a=Car::from_profile(vehicle::profile(FourWheelClass::Sedan,Some("Schade|Regia|2.0 T")).unwrap(),0.,0.,0.).unwrap();
+    let mut b=Car::from_profile(vehicle::profile(FourWheelClass::Hatch,Some("Hanbit|Dalia|1.4")).unwrap(),0.,0.,0.).unwrap();
+    b.y=a.dimensions().length/2.+b.collision_radius()-0.05;
+    a.origin=[0.,0.,12.];
+    // Forward was vertical. Its horizontal projection now points north,
+    // but the last reliable heading remains east until it exceeds 0.15.
+    a.pitch=0.149_f64.acos();
+    a.external_motion=Some(ExternalMotion{owner:2,sequence:2293,linear_velocity:[0.;3],angular_velocity:[-0.3,0.,0.],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[false;4],suspension_length:[0.;4],up:0.,sleeping:false,wheel_count:4});
+    assert!(!body_contact::touching(&a.collision_circles().unwrap(),&b.collision_circles().unwrap()));
+    assert!(!contact_reachable(&a,Some(0.),&b,Some(0.)));
+    assert!(contact_query_reachable(&a,Some(0.),&b,Some(0.)));
+    assert!(contact_query_reachable(&b,Some(0.),&a,Some(0.)));
+    assert!(!contact_query_reachable(&a,Some(0.),&b,Some(-4.)));
+    a.pitch-=0.3/60.;
+    assert!(a.pitch.cos()>0.15);
+    a.h=std::f64::consts::FRAC_PI_2;
+    assert!(body_contact::touching(&a.collision_circles().unwrap(),&b.collision_circles().unwrap()));
+}

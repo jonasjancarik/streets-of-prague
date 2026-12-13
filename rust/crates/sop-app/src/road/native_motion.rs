@@ -1395,7 +1395,11 @@ impl NativeMotion {
             return Ok(());
         }
         if dormant {
-            tracing::error!(source=?a,other=?b,stamp=?self.last_external,phase="cars","actual dormant parked contact lacks promotion");
+            tracing::error!(source=?a,other=?b,stamp=?self.last_external,phase="cars",
+                source_pose=?[ac.x,ac.y,ac.h,ac.pitch],other_pose=?[bc.x,bc.y,bc.h,bc.pitch],
+                source_height=?az,other_height=?bz,source_origin=?ac.origin,other_origin=?bc.origin,
+                source_motion=?ac.external_motion,other_motion=?bc.external_motion,
+                "actual dormant parked contact lacks promotion");
             return Err(Error::DormantContact);
         }
         let ar_ready = native_car::ready(ac, ground, 0.05);
