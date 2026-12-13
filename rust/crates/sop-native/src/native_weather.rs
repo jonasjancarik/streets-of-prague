@@ -32,6 +32,7 @@ pub enum Action {
     Activate,
 }
 pub struct State {
+    pub(super) spray_steps: sop_world::spray::PictureSteps,
     lightning_rng: u32,
     pub owners: [Option<std::sync::Weak<sop_world::bounded::World>>; 49],
     pub open: bool,
@@ -47,6 +48,7 @@ impl Default for State {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(1, |d| d.as_nanos());
         Self {
+            spray_steps: Default::default(),
             lightning_rng: ((nanos as u32) ^ ((nanos >> 32) as u32) ^ 0x9e3779b9).max(1),
             owners: std::array::from_fn(|_| None),
             open: false,
@@ -64,6 +66,17 @@ impl std::ops::Deref for State {
 }
 impl std::ops::DerefMut for State { fn deref_mut(&mut self)->&mut Self::Target { &mut self.picture } }
 impl State {
+    pub fn advance(&mut self, dt: f64) -> Result<()> {
+        self.picture.advance(dt)?;
+        self.spray_steps.record(self.picture.time, dt)
+    }
+
+    pub fn reset_phase(&mut self) {
+        self.picture.time = 0.;
+        self.spray_steps.reset(0.);
+        self.reset_cover();
+    }
+
     /// Source lightning uses ambient Math.random, independently of gameplay and
     /// Weather's own forecast stream. A zero-time picture does not consume it.
     pub fn lightning(&mut self, real: f64) -> f64 {

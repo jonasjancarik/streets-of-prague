@@ -2719,7 +2719,7 @@ impl App {
         self.first_person_settings.dismiss();
         self.settings_panel.dismiss();
         self.pause_menu.dismiss();
-        {let mut weather=self.weather.borrow_mut();weather.open=false;weather.time=0.;weather.reset_cover();}
+        {let mut weather=self.weather.borrow_mut();weather.open=false;weather.reset_phase();}
         self.saved_games.dismiss();
         self.pause_menu.report(native_pause_menu::Notice::Loaded);
         self.menu_loading = false;

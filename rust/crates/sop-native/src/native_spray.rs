@@ -152,6 +152,7 @@ impl App {
             let now = self.weather.borrow().time;
             if state.epoch != self.scene_epoch || !state.map.ptr_eq(&Arc::downgrade(&map)) {
                 state.ring.reset(now);
+                self.weather.borrow_mut().spray_steps.reset(now);
                 state.epoch = self.scene_epoch;
                 state.map = Arc::downgrade(&map);
             }
@@ -199,7 +200,8 @@ impl App {
             let detail = crate::native_weather_detail::Detail::new(conditions, self.graphics_settings.inputs().look);
             state
                 .ring
-                .update(now, conditions.wet, detail.spray_rain, &state.cars)?;
+                .update_steps(&mut self.weather.borrow_mut().spray_steps, now,
+                    conditions.wet, detail.spray_rain, &state.cars)?;
             let sky = self
                 .sky_state
                 .as_ref()

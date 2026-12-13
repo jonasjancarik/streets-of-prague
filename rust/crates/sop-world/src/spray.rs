@@ -25,6 +25,32 @@ pub struct Emitter<K> {
     pub two: bool,
     pub bike: bool,
 }
+/// Accepted weather steps since the last published vehicle picture. Keep the
+/// supplied durations: subtracting absolute clocks can shift a fractional drop
+/// across the emission threshold. Held pictures neither consume nor reset this.
+#[derive(Default)]
+pub struct PictureSteps {
+    start: f64,
+    end: f64,
+    elapsed: f64,
+}
+
+impl PictureSteps {
+    pub fn reset(&mut self, now: f64) {
+        *self = Self { start: now, end: now, elapsed: 0. };
+    }
+
+    pub fn record(&mut self, now: f64, dt: f64) -> Result<()> {
+        ensure!(
+            now.is_finite() && (0. ..=0.05).contains(&dt) && self.end + dt == now,
+            "Source spray weather step discontinuity"
+        );
+        self.end = now;
+        self.elapsed += dt;
+        Ok(())
+    }
+}
+
 pub struct State<K> {
     pub drops: Vec<Drop>,
     owed: Vec<(K, f64)>,
@@ -106,8 +132,8 @@ impl<K: Copy + Eq> State<K> {
         self.drops
             .iter()
             .filter(|d| {
-                let t = f64::from(self.time as f32 - d.born);
-                (0. ..LIFE).contains(&t)
+                let t = self.time as f32 - d.born;
+                (0. ..LIFE as f32).contains(&t)
             })
             .count()
     }
@@ -127,8 +153,26 @@ impl<K: Copy + Eq> State<K> {
             })
     }
     pub fn update(&mut self, now: f64, wet: f64, rain: f64, cars: &[Emitter<K>]) -> Result<()> {
+        self.update_picture(now, now - self.time, wet, rain, cars)
+    }
+
+    pub fn update_steps(
+        &mut self,
+        steps: &mut PictureSteps,
+        now: f64,
+        wet: f64,
+        rain: f64,
+        cars: &[Emitter<K>],
+    ) -> Result<()> {
+        ensure!(steps.start == self.time && steps.end == now, "Source spray picture clock mismatch");
+        self.update_picture(now, steps.elapsed, wet, rain, cars)?;
+        steps.reset(now);
+        Ok(())
+    }
+
+    fn update_picture(&mut self, now: f64, dt: f64, wet: f64, rain: f64, cars: &[Emitter<K>]) -> Result<()> {
         ensure!(
-            now.is_finite()
+            dt.is_finite() && dt >= 0. && now.is_finite()
                 && now >= self.time
                 && now as f32 != f32::INFINITY
                 && (0. ..=1.).contains(&wet)
@@ -163,7 +207,6 @@ impl<K: Copy + Eq> State<K> {
             self.owed.len() + new <= self.capacity,
             "Source spray retained live-car room"
         );
-        let dt = now - self.time;
         self.time = now;
         let wet = wet * (0.5 + 0.5 * rain);
         if dt <= 0. || wet <= 0.05 {
@@ -237,6 +280,44 @@ impl<K: Copy + Eq> State<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_steps_are_spent_once_and_survive_rejected_publication() {
+        let mut ring = State::new(2, 7).unwrap();
+        let mut steps = PictureSteps::default();
+        let dt = 1. / 60.;
+        let mut now = 0.;
+        for _ in 0..6 {
+            now += dt;
+            steps.record(now, dt).unwrap();
+        }
+        assert!(steps.record(now, dt).is_err());
+        assert!(ring.update_steps(&mut steps, now + dt, 1., 0., &[car(1)]).is_err());
+        assert!(ring.update_steps(&mut steps, now, 1., 0., &[car(1), car(1)]).is_err());
+        assert_eq!((ring.emitted, ring.time), (0, 0.));
+        ring.update_steps(&mut steps, now, 1., 0., &[car(1)]).unwrap();
+        let first = (ring.emitted, ring.sequence, ring.hash(), ring.rng);
+        assert!(ring.emitted > 0);
+        steps.record(now, 0.).unwrap();
+        ring.update_steps(&mut steps, now, 1., 0., &[car(1)]).unwrap();
+        assert_eq!((ring.emitted, ring.sequence, ring.hash(), ring.rng), first);
+        steps.record(now + dt, dt).unwrap();
+        ring.reset(0.);
+        assert!(ring.update_steps(&mut steps, now + dt, 1., 0., &[car(1)]).is_err());
+        steps.reset(0.);
+        ring.update_steps(&mut steps, 0., 1., 0., &[car(1)]).unwrap();
+        assert_eq!((ring.live(), ring.emitted), (0, 0));
+    }
+
+    #[test]
+    fn exact_shader_lifetime_is_expired_in_capture_counts() {
+        let mut ring = State::<u64>::new(1, 7).unwrap();
+        ring.drops[0].born = 0.;
+        ring.update(LIFE - 0.001, 0., 0., &[]).unwrap();
+        assert_eq!(ring.live(), 1);
+        ring.update(LIFE, 0., 0., &[]).unwrap();
+        assert_eq!(ring.live(), 0);
+    }
 
     #[test]
     fn logical_census_growth_preserves_actual_ring_remainders_clock_and_rng() {
