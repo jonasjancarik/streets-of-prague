@@ -559,7 +559,11 @@ impl<G: Ground> CycleEffects for Step<'_, '_, G> {
                 .input
                 .crowd
                 .preflight_r2_ejection(token, id, car, self.input.graph)
-                .map_err(|_| native_motion::Error::Provider);
+                .map_err(|error| {
+                    self.owner.last_external_refusal = Some(error);
+                    tracing::error!(?id, ?error, "R2 rider ejection preflight");
+                    native_motion::Error::Provider
+                });
         }
         self.input
             .crowd

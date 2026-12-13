@@ -280,7 +280,7 @@ impl State {
     /// Conservative pre-solve activation over the SAME real Source service
     /// poses; no visibility, route/RNG advancement or body installation.
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn parked_contact_relevant(&self,car:&sop_core::driving::Car,height:Option<f64>,at:[f64;2])->bool {
+    pub(crate) fn road_contact_relevant(&self,car:&sop_core::driving::Car,height:Option<f64>,at:[f64;2])->bool {
         let car_radius=crate::native_physics::driver::contact_radius(car);
         self.service.actors().iter().any(|v|{
             // Exactly freeze_bodies(at,430)'s Source cohort, including its

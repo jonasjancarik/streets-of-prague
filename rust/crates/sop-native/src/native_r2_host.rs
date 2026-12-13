@@ -580,9 +580,14 @@ impl App {
             // Traffic riders need only the real conservative car/rail query risk.
             let motion=self.city_motion.as_ref().map(|m|&m.0);
             let traffic=self.city_traffic.as_ref();
+            // A tram can shunt a mounted Traffic actor outside the player
+            // roster. Fund the same rider and bag before the solve even if
+            // no other road vehicle reaches this section of track.
+            let rail_at=self.player_air.effects.as_ref().map_or(me,|c|c.me);
             let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
                 .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
                 .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(ridden_plan.contains(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
+                    ||self.tram_service.owner.as_ref().is_some_and(|t|t.road_contact_relevant(&v.car,v.support.height,rail_at))
                     ||original.into_iter().chain(owned.map(|(_,c,m)|(c,m))).any(|(c,m)|crate::native_physics::driver::contact_reachable(&v.car,v.support.height,c,Some(m[3][1])))
                     ||traffic.into_iter().flat_map(|t|t.agents()).map(|a|a.vehicle()).chain(motion.into_iter().flat_map(|m|m.loose()).map(|a|a.vehicle()))
                         .any(|other|other.id()!=v.id()&&crate::native_physics::driver::contact_reachable(&v.car,v.support.height,&other.car,other.support.height))))
@@ -865,7 +870,7 @@ impl App {
                 let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if delta.length_squared()>0.{((c-a).dot(delta)/delta.length_squared()).clamp(0.,1.)}else{0.};
                 if c.distance_squared(a+delta*t)<=crate::native_physics::driver::contact_radius(car).powi(2){return Ok(true);}
             }
-            if self.tram_service.owner.as_ref().is_some_and(|t|t.parked_contact_relevant(car,height,rail_at)){return Ok(true);}
+            if self.tram_service.owner.as_ref().is_some_and(|t|t.road_contact_relevant(car,height,rail_at)){return Ok(true);}
             if self.funicular.contact_frame().is_some_and(|f|f.bodies.into_iter().flatten().any(|b|{
                 let radius=crate::native_physics::driver::contact_radius(car)+b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05;
                 !sop_core::driving::body_contact::apart(height,Some(b.height))&&(car.x-b.point[0]).hypot(car.y-b.point[1])<=radius
