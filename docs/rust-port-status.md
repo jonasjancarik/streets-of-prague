@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R431 · Street inspection and fine recovery
+
+R431 verified a natural street inspection at Malostranská. Software controller B paid 1,200 Kč once. The fine remained visible after the wallet cleared and expired before saving. Menu and fresh-process loads restored 8,800 Kč with no debt or ticket. The [decision](evidence/rust-inspector-smoke/1797166380820-29680/inspector-decision.png), [fine at 3.18 seconds](evidence/rust-inspector-smoke/1797166380820-29680/fine-after-wallet-clear.png) and [expired notice at 3.58 seconds](evidence/rust-inspector-smoke/1797166380820-29680/fine-expired.png) also show the Metro marker obscuring the player's upper body. Both Malostranská and Staroměstská need review.
+
+Native `1c8dc9e40` gives onboard decisions to the passenger panel so the exit control remains visible. Street decisions retain the walking option. Successful fine and crime callbacks start independent notices. Three focused tests passed in 1.328 s including compilation (`r431inspectorb.log`). Strict 11.600 s, opt3 146.005 s, frozen 9abdf6aa. The first shared Wasm compile failed on the missing bus ticket helper. `d97a1ffe0` restored the original Wasm-only helper and compilation passed in 9.769 s. Browser runtime remains deferred.
+
+[Full-content High scripted run](evidence/rust-inspector-smoke/1797166380820-29680/result.json) used the unchanged Metro checkpoint, immediate presentation and muted audio. The second check triggered inspection. 1,332 fixed steps, one fine, both processes exited 0. Source validation accepted auto and manual saves. Both loads matched the manual clock 127795.35672100703. Physical controllers, onboard inspection, escalation through arrest, performance and audio remain open. R385 stays delivered.
+
+Retained the [constructor readiness observer failure](evidence/rust-inspector-smoke/1797165824002-7656/result.json), [parked Hatch contact](evidence/rust-inspector-smoke/1797166006138-10992/result.json) and [walking detour timeout](evidence/rust-inspector-smoke/1797166235530-31920/result.json). The passing carrier checked the actual Crowd owner and used run input through the probed detour with unchanged deadlines.
+
 ## 13 December 2026 — R430 · Localized passenger controls and inspection prompts
 
 R430 verified Czech P2 boarding and ticket purchase with a software controller. X boarded, B bought a 90-minute ticket and a second B press kept the same 9,954 Kč balance. Menu and fresh-process restoration preserved the ticket.
