@@ -4828,7 +4828,10 @@ impl App {
                 let mut random=||self.random.draw();
                 let hurt=native_r2_host::person_contacts(&self.physics,self.city_crowd.as_mut(),&mut self.game,&mut random)?;
                 self.r2_person_stamp=Some(stamp);
-                if hurt>0.{self.recovery.hurt(&mut self.game,&mut self.progress,&mut self.random,hurt)?;}
+                if hurt>0.{
+                    self.recovery.hurt(&mut self.game,&mut self.progress,&mut self.random,hurt)?;
+                    self.camera_shake=self.camera_shake.max(0.6);
+                }
             }
         }
         let mut random = || self.random.draw();

@@ -193,12 +193,14 @@ pub struct NativePersonContacts {
     logical_memory:Option<sop_world::streaming::TemporaryCpu>,
     civilian_ids: Vec<CityActorId>,
     external_keys: Vec<ExternalKey>,
-    external_bodies: [Option<Key>; 2],
     bodies: std::collections::HashMap<Key,Body>,
     marks: std::collections::HashMap<Key,u64>,
     candidates: Vec<Key>,
     records: player_cars::records::Bank,
     carrier: Option<Carrier>,
+    // Last height actually published by the Source car-top branch, including
+    // its gradual descent after leaving the roof. Never accept a foreign lift.
+    roof_perch: f64,
     limits: Limits,
     fault: Option<NetworkError>,
     last_sequence: Option<u64>,
@@ -255,13 +257,13 @@ impl NativePersonContacts {
         if bodies.capacity()>2048||marks.capacity()>2048{return Err(NetworkError::Limit("person full-ID allocation bound"));}
         Ok(Self {
             _memory: memory, logical_memory:None, civilian_ids: reserve(people)?,
-            external_bodies: [None; 2],
             bodies,
             external_keys: reserve(1024)?,
             marks,
             candidates: reserve(limits.cars)?,
             records: player_cars::records::Bank::new(limits.records)?,
             carrier: None,
+            roof_perch: 0.,
             limits,
             fault: None,
             last_sequence: None,
@@ -276,13 +278,13 @@ impl NativePersonContacts {
         self.bus_passenger = None;
         self.funicular_passenger=None;
         self.funicular_frame=None;
-        self.external_bodies = [None; 2];
         self.bodies.clear();self.marks.clear();
         self.external_keys.clear();
         self.marks.clear();
         self.candidates.clear();
         self.records.clear();
         self.carrier = None;
+        self.roof_perch = 0.;
         self.fault = None;
         self.last_sequence = None;
         self.query_stamp = 0;
@@ -378,7 +380,11 @@ impl NativePersonContacts {
         if let Key::City(id)=key&&let Some(capsule)=traffic.parked_capsule(id)?{return Ok(Body{key,capsule,role:Role::Loose,external:false});}
         Err(NetworkError::Invalid("missing current person-pass car"))
     }
-    fn query(&mut self, traffic: &NativeTraffic, at: [f64; 2]) -> Result<(), NetworkError> {
+    pub(crate) fn owns_roof_perch(&self, height: f64) -> bool {
+        self.fault.is_none() && self.last_sequence.is_some() && height.is_finite()
+            && height > 0. && self.roof_perch == height
+    }
+    fn query(&mut self, traffic: &NativeTraffic, at: [f64; 2], walker: bool) -> Result<(), NetworkError> {
         self.charge()?;
         self.last.queries += 1;
         self.candidates.clear();self.marks.clear();
@@ -393,10 +399,9 @@ impl NativePersonContacts {
                 BodyKey::Foreground => Key::Foreground,
                 BodyKey::City(id) => Key::City(id),
             };
-            if self.external_bodies.contains(&Some(key)) {
-                return Ok(());
-            }
-            if self.body(key,traffic)?.external{return Ok(());}
+            // SELF still needs the Source outline and cabin for footing.
+            // Other owners receive external contacts via their rigid witnesses.
+            if !walker && self.body(key,traffic)?.external{return Ok(());}
             if self.marks.get(&key)==Some(&stamp) {
                 return Ok(());
             }
@@ -608,18 +613,8 @@ impl NativePersonContacts {
             })?;
             self.bodies.clear();self.marks.clear();
             let keys = owner.host().keys();
-            self.external_bodies = keys.map(|key| {
-                key.filter(|&k| {
-                    owner
-                        .host()
-                        .body(k)
-                        .is_some_and(|b| b.car.external_motion.is_some())
-                })
-            });
-            if self
-                .carrier
-                .is_some_and(|c| self.external_bodies.contains(&Some(c.key)))
-            {
+            if let Some(Carrier { key: Key::City(id), .. }) = self.carrier
+                && (owner.host().retired_before_contacts(id) || traffic.retired_before_contacts(id)) {
                 self.carrier = None;
             }
             if owner.host().external_count() > 1024 {
@@ -634,9 +629,6 @@ impl NativePersonContacts {
                 return Err(NetworkError::Limit("native person car table"));
             }
             for key in keys.into_iter().flatten() {
-                if self.external_bodies.contains(&Some(key)) {
-                    continue;
-                }
                 let b = owner
                     .host()
                     .body(key)
@@ -725,7 +717,7 @@ impl NativePersonContacts {
                     }
                 }}
                 let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("funicular civilian remained owned"))?;
-                self.query(traffic, [p.x, p.y])?;
+                self.query(traffic, [p.x, p.y], false)?;
                 for i in 0..self.candidates.len() {
                     self.charge()?;
                     let body = self.body(self.candidates[i],traffic)?;
@@ -787,7 +779,7 @@ impl NativePersonContacts {
                     }
                 }}
                 let p=owner.person(key).ok_or(NetworkError::Invalid("funicular external remained owned"))?;
-                self.query(traffic, p.point)?;
+                self.query(traffic, p.point, false)?;
                 for j in 0..self.candidates.len() {
                     self.charge()?;
                     let body = self.body(self.candidates[j],traffic)?;
@@ -871,11 +863,14 @@ impl NativePersonContacts {
                     }
                 }}
                 let mut carrier=self.carrier;
+                let descending=self.owns_roof_perch(game.walker.perch);
                 let result=player_cars::apply(game,ground,dt,&mut carrier,&mut PlayerCars{state:self,traffic});
                 self.carrier=carrier;
                 result?;
+                self.roof_perch=if carrier.is_some() || descending { game.walker.perch } else { 0. };
             } else {
-                self.carrier = None
+                self.carrier = None;
+                self.roof_perch = 0.;
             }
             Ok(())
         })();
@@ -1055,7 +1050,8 @@ mod officer_projection_tests {
 struct PlayerCars<'a>{state:&'a mut NativePersonContacts,traffic:&'a NativeTraffic}
 impl player_cars::Context for PlayerCars<'_>{
  fn body(&self,key:Key)->Result<player_cars::Body,NetworkError>{let b=self.state.body(key,self.traffic)?;Ok(player_cars::Body{key:b.key,capsule:b.capsule})}
- fn query(&mut self,p:[f64;2])->Result<(),NetworkError>{self.state.query(self.traffic,p)}
+ fn query(&mut self,p:[f64;2])->Result<(),NetworkError>{self.state.query(self.traffic,p,true)}
+ fn rigid_impact(&self,key:Key)->Result<bool,NetworkError>{Ok(self.state.body(key,self.traffic)?.external)}
  fn candidates(&self)->usize{self.state.candidates.len()}
  fn candidate(&self,i:usize)->Result<Key,NetworkError>{self.state.candidates.get(i).copied().ok_or(NetworkError::Invalid("SELF candidate index"))}
  fn charge(&mut self)->Result<(),NetworkError>{self.state.charge()}

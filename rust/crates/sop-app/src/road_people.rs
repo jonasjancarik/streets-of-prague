@@ -94,6 +94,9 @@ pub enum SourceMutation {
 }
 #[path="road_people/records.rs"]
 pub mod records;
+#[cfg(test)]
+#[path="road_people/footing_tests.rs"]
+mod footing_tests;
 #[derive(Clone, Copy)]
 pub struct Body {
     pub key: Key,
@@ -128,6 +131,9 @@ pub enum Mutation {
 /// No registry, allocator or mutable Car is exposed to the contact branch.
 pub trait Context {
     fn body(&self, key: Key) -> Result<Body, NetworkError>;
+    /// Rapier delivers the impact separately. The walker still needs Source
+    /// footing, carrier motion and clearance from the vehicle outline.
+    fn rigid_impact(&self, _key: Key) -> Result<bool, NetworkError> { Ok(false) }
     fn query(&mut self, point: [f64; 2]) -> Result<(), NetworkError>;
     fn candidates(&self) -> usize;
     fn candidate(&self, index: usize) -> Result<Key, NetworkError>;
@@ -236,7 +242,8 @@ pub fn apply(
             }
             continue;
         }
-        if c.speed > 4. && game.walker.down <= 0. && !game.walker.airborne() {
+        if c.speed > 4. && game.walker.down <= 0. && !game.walker.airborne()
+            && !ctx.rigid_impact(body.key)? {
             let velocity = [
                 c.velocity[0] + hit.normal[0] * 2.,
                 c.velocity[1] + hit.normal[1] * 2.,

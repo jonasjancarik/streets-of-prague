@@ -376,7 +376,8 @@ impl App {
             )
         {
             let w = &self.game.walker;
-            if w.flight.is_some()||w.perch.abs()>0.05||(w.base_scale-1.35).abs()>1e-8{hold!("actual_walker_unsupported_primitive");}
+            let roof=self.person_contacts.as_ref().is_some_and(|p|p.owns_roof_perch(w.perch));
+            if w.flight.is_some()||!w.perch.is_finite()||(w.perch.abs()>0.05&&!roof)||(w.base_scale-1.35).abs()>1e-8{hold!("actual_walker_unsupported_primitive");}
             let Some(support_height)=self.game.walker_support.height else{hold!("actual_walker_support");};
             let h=support_height+w.visual_offset();
             Some(Snapshot {
@@ -654,6 +655,7 @@ pub fn finish_fallback(app: &mut App) -> Result<()> {
         if hurt > 0. {
             app.recovery
                 .hurt(&mut app.game, &mut app.progress, &mut app.random, hurt)?;
+            app.camera_shake=app.camera_shake.max(0.6);
         }
     }
     ensure!(

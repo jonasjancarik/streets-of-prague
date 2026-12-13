@@ -47,6 +47,9 @@ pub fn apply<'a, I: Iterator<Item = &'a Contact>>(
             }
             ActorKey::Walker
                 if c.closing_speed > 4.
+                    // Closing speed can come entirely from SELF running into
+                    // a parked car. Source also requires a moving vehicle.
+                    && sop_core::interaction::distance(c.hatch_velocity[0], c.hatch_velocity[2]) > 4.
                     && !game.driving
                     && !game.boarding.active()
                     && game.walker.down <= 0.
