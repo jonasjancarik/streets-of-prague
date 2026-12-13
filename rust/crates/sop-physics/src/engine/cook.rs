@@ -472,6 +472,25 @@ impl Cooked {
             stats,
         })
     }
+    /// Copy an uninstalled recipe, never a live Scene collider or actor.
+    /// SharedShape keeps the immutable triangle data. In particular pane
+    /// breakage is still read from the World at each genuine install.
+    pub fn copy_prepared(&self) -> Option<Self> {
+        let mut colliders = Vec::new();
+        let mut panes = Vec::new();
+        colliders.try_reserve_exact(self.colliders.len()).ok()?;
+        panes.try_reserve_exact(self.panes.len()).ok()?;
+        if colliders.capacity() > self.colliders.capacity() || panes.capacity() > self.panes.capacity() {
+            return None;
+        }
+        colliders.extend_from_slice(&self.colliders);
+        panes.extend_from_slice(&self.panes);
+        Some(Self {
+            panes, colliders, world: self.world.clone(), digest: self.digest,
+            tile: self.tile, shape_bytes: self.shape_bytes, stats: self.stats,
+        })
+    }
+
     /// Keep the nominal staging floor and cover any larger, authenticated
     /// simultaneous peak until the Scene accepts the replacement.
     pub fn staging_floor(&self) -> Option<usize> {

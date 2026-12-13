@@ -9097,10 +9097,30 @@ impl App {
         }
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_police");
+        // Police effects and player/patrol aircraft write the same funded
+        // bank. Fence both at the end of one packet, including camera replay.
+        let full_police = self.police.owner.as_ref().is_some_and(|p| p.full_source());
+        let police_packet = if full_police
+            && let (Some(stream), Some(gpu)) = (&self.streaming, &self.gpu)
+            && let Some(credit) = &gpu.police_credit
+        {
+            match credit.begin_packet(&gpu.renderer, &stream.cache, gpu.police_air_credit.as_ref(), &self.runtime) {
+                Ok(packet) => Some(packet),
+                Err(error) => { self.police.gpu_error = Some(format!("{error:#}")); return; }
+            }
+        } else { None };
         if let Err(error)=self.refresh_police_view(camera_dt){self.police.gpu_error=Some(format!("{error:#}"));}
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_vehicles");
         if let Err(error)=self.refresh_aircraft_view(){self.police.gpu_error=Some(format!("{error:#}"));}
+        if full_police && police_packet.is_none()
+            && let Some(gpu) = &self.gpu
+            && let Err(error) = self.runtime.block_on(gpu.renderer.wait_source_preparation())
+        {
+            self.police.gpu_error = Some(format!("{error:#}"));
+            return;
+        }
+        drop(police_packet);
         if let Err(error)=self.refresh_heavy_road_view(){self.heavy_roads.gpu_error=Some(format!("{error:#}"));return;}
         if let Err(error)=self.refresh_medical_view(){self.medical.gpu_error=Some(format!("{error:#}"));}
         if let Err(error)=self.refresh_fire_view(){self.fire.gpu_error=Some(format!("{error:#}"));}

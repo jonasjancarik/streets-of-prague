@@ -6,6 +6,7 @@ use rapier3d_f64::{
     prelude::{Collider, ColliderBuilder, ColliderHandle, SharedShape},
 };
 pub const CAPACITY: usize = 64; // SAME total static collider envelope, not extra slots.
+#[derive(Clone)]
 pub(super) struct Cold {
     pub pane: u32,
     pub collider_index: Option<usize>,

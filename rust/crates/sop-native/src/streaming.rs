@@ -958,6 +958,10 @@ impl Streaming {
         let mut bytes_left = sop_world::models::landmarks::upload_budget::FRAME_BYTES;
         let landmark_walker=(!game.driving&&game.boarding.play.is_none()&&game.walker_support.level.unwrap_or(0)==0&&game.walker.flight.is_none()&&!options.external_walker_motion&&self.rider_support.is_none()).then_some([game.walker.x,game.walker.y]);
         if let Some(p)=physics.as_deref_mut(){self.refresh_landmark_physics(p,landmark_walker)?;}
+        #[cfg(feature="rapier-physics")]
+        if let Some(p) = physics.as_deref_mut() {
+            p.trim_recipes(&self.cache, self.memory.pressure() || self.required_source_cpu_wait());
+        }
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
         let busy = !self.physics_jobs.is_empty() || self.upgrades.worker_running()
             || physics.as_deref().is_some_and(|p| p.pending_jobs() != 0);

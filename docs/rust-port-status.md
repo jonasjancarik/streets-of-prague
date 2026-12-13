@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R456 · 13 December 2026 · Road contact and frame costs
+
+Native full city road and kerb meshes now correct internal edges on the original triangles. The worker charges for the extra normals within the 384 MiB ceiling. Three production tiles passed the focused cook checks. Zipp cleared the old false wall but overturned on crossfall before pickup at tick 5051 (1797191356822-32892). No fare charged.
+
+Immediate opt3 `f70f522f` averaged 32.16 FPS with 65.44 ms p95. Ordered parked contacts and overlapping police uploads cut mean parked preparation from 1.65 to 1.22 ms. Both private saves validated and exit returned zero. Windows capture remained white in Immediate. FIFO remains default and R454 remains delivered. Four physics suite failures reproduced on R453. No cards closed.
+
 ## R455 · 13 December 2026 · Taxi pointer and repeatable road contact
 
 The live HUD now routes firm and destination clicks through the same commands as keys. The nighttime menu was readable overhead and at eye height. A Zipp click dispatched a physical cab (1797190170882-9512). It struck the same Hořejší nábřeží road edge as R454 within centimetres at 17.25 m/s. Pickup, destination click and arrival remain open.

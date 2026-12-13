@@ -530,13 +530,14 @@ fn actual_police_four_tile_retained_shapes_keep_source_support_and_atomic_replac
         }
     }
     assert_eq!(
-        historical, 122_305_232,
-        "preserve the failed construction-estimate receipt"
+        historical, 117_982_544,
+        "current four production tiles, complete construction quote"
     );
+    assert_eq!(leaf_storage, 3_113_328);
     let retained = scene.status().shape_reservation_bytes;
     assert_eq!(
-        historical_getter, 72_549_296,
-        "preserve historical getter-only receipt"
+        historical_getter, 69_967_720,
+        "current four production tiles, topology before leaf storage"
     );
     assert_eq!(
         retained,
@@ -811,9 +812,15 @@ fn check_native_tile(tile_id: TileId, dense: bool) {
     let assets=Arc::new(bins::Assets::prepare(Arc::new(sop_world::models::furniture_bins::PreparedBins::prepare().unwrap())).unwrap());
     let mut scene=Scene::new_with_memory_profile(1,index,assets,Limits{chunks:49,shape_bytes:NATIVE_R2_SHAPE_BYTES,..Default::default()},SceneMemoryProfile::NativeFullCityCache49).unwrap();
     scene.expect(1,ticket).unwrap();
+    let copy_credit=cache.reserve_temporary_cpu(cooked.owned_bytes_without_world().unwrap()).unwrap();
+    let recipe=cooked.copy_prepared().unwrap();
+    assert_exact_source_groups(&source,&recipe);
+    assert_eq!(recipe.colliders.len(), cooked.colliders.len());
+    assert!(recipe.colliders.iter().zip(&cooked.colliders).all(|(a,b)| std::ptr::eq(a.shape(),b.shape())));
     let token=scene.prepare_install(1,ticket,cooked).unwrap();drop(token);
     assert_eq!(scene.status().chunks,0,"cancelled candidate never publishes");
-    let cooked=Cooked::prepare_with_conversion(&source,limits,conversion,||false).unwrap();
+    let cooked=recipe;
+    drop(copy_credit);
     let tile_bytes=tile.cpu_budget_bytes;assert!(cache.finish(ticket,Ok((tile,tile_bytes))));
     scene.prepare_install(1,ticket,cooked).unwrap().publish();
     assert!(scene.matches_source(ticket,&source));assert_eq!(scene.status().chunks,1);

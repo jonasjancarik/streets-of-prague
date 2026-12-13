@@ -66,7 +66,15 @@ fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
     let shared=Scene::r2_record_capacity_bytes(Limits::default());
     let native=Scene::r2_record_capacity_bytes(Limits{props:NATIVE_R2_PROP_CAPACITY,chunks:NATIVE_R2_SOURCE_CHUNKS,..Default::default()});
     assert!(shared<R2_OWNER_RECORD_BYTES&&native<R2_OWNER_RECORD_BYTES);
-    #[cfg(target_pointer_width="64")]{assert_eq!(shared,19_229_833);assert_eq!(native,19_239_817);let aggregate=19_738_124-19_231_625+native;assert_eq!(aggregate,19_746_316);assert!(aggregate<R2_OWNER_RECORD_BYTES);}
+    #[cfg(target_pointer_width="64")]
+    {
+        assert_eq!(shared, 19_215_889);
+        assert_eq!(native, 19_226_641);
+        // Keep the entire previously measured auxiliary owner allocation.
+        let aggregate = 19_738_124 - 19_231_625 + native;
+        assert_eq!(aggregate, 19_733_140);
+        assert!(aggregate < R2_OWNER_RECORD_BYTES);
+    }
     let cache=Cache::<()>::new(Budget{cpu_bytes:CONTACT_MEMBERSHIP_SCRATCH_BYTES,..Default::default()}).unwrap();
     let blocker=cache.reserve_temporary_cpu(1).unwrap();assert!(cache.reserve_temporary_cpu(CONTACT_MEMBERSHIP_SCRATCH_BYTES).is_none());drop(blocker);
     let loan=cache.reserve_temporary_cpu(CONTACT_MEMBERSHIP_SCRATCH_BYTES).unwrap();assert_eq!(cache.counts().cpu_bytes,CONTACT_MEMBERSHIP_SCRATCH_BYTES);

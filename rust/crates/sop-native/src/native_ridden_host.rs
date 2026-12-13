@@ -8,6 +8,8 @@ use sop_core::{
     traffic::CityVehicle,
 };
 pub use crate::native_physics::driver::{CAPACITY,Intent,Planned};
+#[path = "native_taxi_surface.rs"]
+mod taxi_surface;
 /// Native owner assembly adds host methods without extending a foreign type.
 /// The transparent wrapper retains the exact shared roster and no extra state.
 #[repr(transparent)]
@@ -117,6 +119,15 @@ impl Plan {
             }
             out.retired[n] = Some(id);
             n += 1;
+        }
+        // Only a hired passenger cab has this order. Sample once after
+        // contact closure, never in the repeated selection scans.
+        for agent in traffic.into_iter().flat_map(|t| t.agents()).filter(|a| a.taxi_order().is_some()) {
+            if let Some(planned) = out.values.iter_mut().flatten().find(|p| p.id == agent.vehicle().id())
+                && let Some(Intent::Traffic(intent)) = &mut planned.intent
+            {
+                taxi_surface::approach(agent, world, intent);
+            }
         }
         Ok(out)
     }

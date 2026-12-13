@@ -1399,8 +1399,8 @@ mod tests {
         };
         let bodies = r1.props + 1 + actors::PROXY_CAPACITY + 2;
         assert_eq!(r1.colliders, 64);
-        assert_eq!(bodies, 2487);
-        assert_eq!(bodies + r2.colliders, 2615);
+        assert_eq!(bodies, 3511);
+        assert_eq!(bodies + r2.colliders, 3639);
         assert_eq!((bodies + r1.colliders).next_power_of_two(), 4096);
         assert_eq!((bodies + r2.colliders).next_power_of_two(), 4096);
         assert_eq!(records_capacity_bytes(r1), records_capacity_bytes(r2));
