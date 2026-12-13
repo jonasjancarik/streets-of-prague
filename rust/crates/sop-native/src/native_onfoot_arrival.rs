@@ -68,12 +68,16 @@ pub fn place(at:&mut Arrival,hold:&mut Option<&'static str>,game:&mut Game,groun
         // All broad reads are real existing NativeKnown collision cells. Refuse on
         // first unready query; no missing cell becomes empty or a guessed height.
         let mut work = 0usize;
+        let mut preparing = false;
         let point = sop_world::placement::nearest_walkable(
             |x, y| {
                 work += 1;
                 ensure!(work <= 100_000, "Metro arrival placement work cap");
-                ensure!(ground.ready(x, y), "Metro arrival collision is preparing");
-                Ok(ground.base_cell(x, y))
+                // Before track(), Source uses the global grid, where a positive
+                // bridge mask opens blocked ground. Never guess a missing deck.
+                let cell = sop_core::support::untracked_cell(ground, x, y);
+                preparing = cell.is_none();
+                cell.context("Metro arrival collision is preparing")
             },
             game.walker.x,
             game.walker.y,
@@ -81,7 +85,7 @@ pub fn place(at:&mut Arrival,hold:&mut Option<&'static str>,game:&mut Game,groun
         );
         let point = match point {
             Ok(p) => p,
-            Err(e) if e.to_string() == "Metro arrival collision is preparing" => {
+            Err(_) if preparing => {
                 *hold = Some("The arrival pavement is preparing");
                 return Ok(false);
             }
@@ -97,6 +101,41 @@ pub fn place(at:&mut Arrival,hold:&mut Option<&'static str>,game:&mut Game,groun
     }
     *hold=None;Ok(true)
 }
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+    struct Deck(f64);
+    impl Ground for Deck {
+        fn ready(&self, _: f64, _: f64) -> bool { true }
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, x: f64, _: f64) -> bool { x.abs() < 1.5 }
+        fn each_level(&self, x: f64, _: f64, visit: &mut dyn FnMut(i32, f64)) {
+            visit(1, if x == 1. { self.0 } else { 6. });
+        }
+        fn level_height(&self, _: f64, _: f64, level: i32) -> f64 {
+            if level == 1 { 6. } else { 0. }
+        }
+        fn has_levels(&self, _: f64, _: f64) -> bool { true }
+    }
+    #[test]
+    fn arrival_deck_waits_on_unresolved_footprint_then_tracks_once() {
+        let mut game = Game::default();
+        let mut at = Arrival::new([0., 2.]);
+        let mut hold = None;
+        assert!(!place(&mut at, &mut hold, &mut game, &Deck(f64::NAN)).unwrap());
+        assert!(at.began && !at.placed && hold.is_some());
+        assert_eq!(game.walker_support.level, None);
+        assert!(place(&mut at, &mut hold, &mut game, &Deck(6.)).unwrap());
+        assert!(at.placed && hold.is_none());
+        assert_eq!([game.walker.x, game.walker.y], at.target);
+        assert_eq!(game.walker_support.level, Some(1));
+        assert_eq!(game.walker_support.height, Some(6.));
+        assert_eq!(Deck(6.).base_cell(0., 2.), 255);
+        assert!(place(&mut at, &mut hold, &mut game, &Deck(f64::NAN)).unwrap());
+        assert_eq!(game.walker_support.level, Some(1));
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 #[allow(
     dead_code,

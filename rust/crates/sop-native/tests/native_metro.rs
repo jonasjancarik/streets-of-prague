@@ -34,6 +34,30 @@ fn camera() -> Camera {
     }
 }
 #[test]
+fn metro_deck_waits_for_support_then_uses_original_entrance() {
+    struct Deck(f64);
+    impl Ground for Deck {
+        fn ready(&self, _: f64, _: f64) -> bool { true }
+        fn height(&self, _: f64, _: f64) -> f64 { self.0 }
+        fn solid(&self, _: f64, _: f64) -> bool { true }
+        fn each_level(&self, _: f64, _: f64, visit: &mut dyn FnMut(i32, f64)) {
+            visit(1, self.0);
+        }
+    }
+    let mut state = State::new(prepared("centrum"));
+    let points: Vec<_> = state.placements().rows().iter().map(|r| r.point).collect();
+    state.refresh(&Deck(f64::NAN), camera(), 100., true, 1.25).unwrap();
+    assert!(state.placements().rows().iter().all(|r| !r.placed));
+    state.refresh(&Deck(8.), camera(), 100., true, 1.25).unwrap();
+    assert!(!state.instances().is_empty());
+    for inst in state.instances() {
+        let i = inst.key as usize;
+        assert_eq!(state.placements().rows()[i].point, points[i]);
+        assert_eq!(inst.root[3][1], 8.);
+    }
+}
+
+#[test]
 fn source_data_missing_height_worker_ownership_and_page_reset() {
     assert!(prepared("ujezd").source.is_none());
     let p = prepared("centrum");

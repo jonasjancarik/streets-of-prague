@@ -361,11 +361,55 @@ impl CollisionSnapshot {
                     .worlds
                     .get(&id)
                     .context("restore collision tile not ready")?;
-                Ok(if world.blocked(x, y) { 255 } else { 0 })
+                // Source resume and hospital recovery both call teleportTo.
+                // This search precedes selection of the walker's tracked level.
+                sop_core::support::untracked_cell(world.as_ref(), x, y)
+                    .context("restore bridge collision not ready")
             },
             target[0],
             target[1],
             150.,
         )
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires staged Praha data"]
+fn restore_at_jiraskuv_most_keeps_the_quay_position() {
+    use sop_world::AssetSource;
+    struct Local(std::path::PathBuf);
+    impl AssetSource for Local {
+        async fn read(&self, path: &str) -> Result<Vec<u8>> {
+            sop_world::validate_path(path)?;
+            Ok(std::fs::read(self.0.join(path))?)
+        }
+        async fn read_optional(&self, path: &str) -> Result<Option<Vec<u8>>> {
+            sop_world::validate_path(path)?;
+            match std::fs::read(self.0.join(path)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+    }
+
+    let root = std::path::PathBuf::from(std::env::var_os("SOP_TEST_PRAHA_DATA").unwrap());
+    let index = Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+    let coverage = Arc::new(Coverage::new(&index));
+    let target = [-4012.8413680343806, 1742.1640426715821];
+    let mut snapshot = CollisionSnapshot { coverage, worlds: BTreeMap::new() };
+    assert!(CollisionSnapshot { coverage: snapshot.coverage.clone(), worlds: BTreeMap::new() }
+        .place(target).is_err());
+    let id = snapshot.coverage.at(target).unwrap();
+    assert_eq!(id, TileId(53, 59));
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let bytes = rt.block_on(sop_world::tile_job::TileBytes::fetch(&Local(root), &index, id)).unwrap();
+    let world = bytes.build(index).unwrap().world;
+    // The eastern probe is blocked at ground level but covered by the deck.
+    // The centre stays on the quay. Raw base queries would move it 1 m west.
+    assert!(world.blocked(target[0] + 1., target[1]));
+    assert!(!world.blocked(target[0], target[1]));
+    snapshot.worlds.insert(id, world);
+    assert_eq!(snapshot.place(target).unwrap(), target);
 }

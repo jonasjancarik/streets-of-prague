@@ -208,7 +208,7 @@ impl State {
                 if !source.available([x, y]) {
                     Some(255)
                 } else {
-                    world.ready(x, y).then(|| world.base_cell(x, y))
+                    sop_core::support::untracked_cell(world, x, y)
                 }
             },
             |x, y| world.ready(x, y).then(|| world.height(x, y)),
