@@ -23,7 +23,7 @@ fn wheel_level(p:vec3<f32>)->vec3<f32> {return p+2.*cross(car.level.xyz,cross(ca
 struct Output {
  // Keep the composed transform below intact. Vulkan reassociation can put
  // the inner door lining in front of the paint kilometres from the origin.
- @builtin(position) @invariant clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,
+ @invariant @builtin(position) clip:vec4<f32>,@location(0) world:vec3<f32>,@location(1) normal:vec3<f32>,
  @location(2) color:vec3<f32>,@location(3) plate:vec2<f32>,@location(4) coat:f32,@location(5) lit:f32,
 };
 @vertex fn vs_main(@location(0) position:vec3<f32>,@location(1) normal:vec3<f32>,@location(2) color:vec3<f32>,@location(5) hinge:vec3<f32>,@location(6) painted:f32)->Output {

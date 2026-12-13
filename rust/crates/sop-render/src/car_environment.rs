@@ -466,7 +466,7 @@ mod tests {
         }
         assert!(source.contains("car_coat("), "{name}: carCoat");
         if matches!(name,"near"|"coupe"|"original hatch") {
-            assert!(source.contains("@builtin(position) @invariant clip:"),"{name}: preserve composed door depth on GPU");
+            assert!(source.contains("@invariant @builtin(position) clip:"),"{name}: preserve composed door depth on GPU");
             assert!(source.contains("out.clip=(camera.view_projection*car.model)*vec4(p,1.);"),"{name}: stable authored projection");
             assert!(source.contains("out.wear_local=position;out.wear_original=color;"),"{name}: unmodified Source wear attributes");
             assert!(source.contains("p+=dent_move(p,"),"{name}: actual dents still precede local projection");
