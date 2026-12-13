@@ -90,6 +90,14 @@ pub fn board_ticket(pid:&mut PidRide,progress:&mut Progress){
  let held=progress.wallet.held().is_some();pid.board(&mut progress.wallet,progress.clock.t);
  if held&&progress.wallet.held().is_none(){progress.ticket_capture=sop_app::persistence::live::TicketCapture::Expired;}
 }
+// The Wasm bus host includes this module directly. Native presents the
+// purchase through TicketNotice, using the same PidRide and wallet.
+#[cfg(target_arch = "wasm32")]
+pub fn buy_ticket(pid:&mut PidRide,progress:&mut Progress,index:usize)->Result<bool>{
+ let ticket=*sop_core::money::TICKETS.get(index).context("actual PID ticket index")?;
+ let bought=pid.buy(&mut progress.wallet,progress.clock.t,ticket);
+ if bought{progress.ticket_capture=sop_app::persistence::live::TicketCapture::Purchased;}Ok(bought)
+}
 #[allow(clippy::too_many_arguments,reason="Same exact Inspector/PID/Traffic owner and once real-frame stop transition")]
 pub fn finish(owner:&mut State,traffic:&mut NativeTraffic,pid:&mut PidRide,permit:Option<&crate::native_police::inspector::NoTicketPermit>,mut inspector:Option<&mut crate::native_police::inspector::Inspector>,ticket_was:&mut bool,ride_at:&mut Option<bool>,progress:&mut Progress,epoch:u64,point:[f64;2],draw:&mut dyn FnMut()->f64)->Result<()>{
  let ticket=progress.wallet.has_ticket(progress.clock.t);
