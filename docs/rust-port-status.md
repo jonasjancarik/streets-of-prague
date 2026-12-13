@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R387 · Jiráskův most linked start
+
+R387 offline Source check on 0b73d272c, 1.669s. No runtime change or rebuild. The original DriveGraph across nine staged tiles and main.ts streetNear and pavement formulas select Jiráskův most edge 8571419401>10174495021>0. Original nearestWalkable reproduces Foot (-4012.8413680343806,1742.1640426715821), heading 0.16141164045980672. Original TIN, underpass and level samplers matched all nine recorded ground and deck heights exactly. Initial centre ground 9.04115438561763, level1 deck 15.491677623370272. The original TileWorld view, Walker.sync, blocked and update methods stayed on level0. Westward throttle 0.45 for 75 steps at 1/60s and 30 coasting steps yielded 210 blocked axis trials at quay cell (102,377) and zero travel. No forced bridge pose or relaxed collision checks in game.
+
+This bounded replay used the R382 surface probes for level-mask membership, Source step stamps for base cells, no facade step obstruction and the requested westward heading. It did not independently rasterize the bridge mask, run the full constructor or reproduce all actors. The linked start remains blocked. See .codex-attachments/r387-walk.mjs and r387-walk-e.log. Retained earlier attempts include the missing JSON loader and the wrong bare height sampler. The original R382 failed walk remains failed.
+
 ## 13 December 2026 — R386 · Paired water budgets
 
 R386 1596d4ba7 extends the 1 MiB soft target to paired native water and quay packets. The existing 32 MiB CPU worker permit funds temporary and final storage. Transfer the packet including its Arc header once, plus uploader metadata. Reserve actual GPU bytes before installation. Status shows excess per pool. The 2 MiB hard packet limit leaves room in the unchanged 4 MiB frame allowance. Retain the original standalone and Wasm targets. No change to work, timeouts or ownership.
