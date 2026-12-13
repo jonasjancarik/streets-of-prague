@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R403–R404 · Hatch door depth
+
+R404 restored the painted Hatch doors at Újezd B in two third-person captures. A fixed-pose Vulkan comparison reproduced the lining on both cars without invariant position. Both integrated checks failed the separate requirement to observe a civilian correction. Both returned to pavement and exited cleanly.
+
+R403 94bd16e69 strict 17.778s, opt3 146.296s, 767dc6f3. [Source shader creation](evidence/rust-tram-passenger-smoke/1797141671437-15840/result.json) failed after 7.072s, PID14840 exit1. The shadow adapter read the second attribute as a field name. R404 dbdd6f427 places invariant first so the position field follows its builtin. Strict 17.841s, opt3 146.424s, 38903c54, shared Wasm compile 20.468s.
+
+The local r404matched Vulkan test used the R402 camera and slots 3464 and 3470 with the prepared production mesh and a diagnostic color output at 4 samples. Removing invariant reproduced 57 and 63 dark pixels in two 9×7 regions. R404 left one and zero. The initial r403matched assertion incorrectly included the modeled seam at (588,335), face index offset 3948 ahead of paint. Its failure is preserved. The r404cowl GPU test showed paint at both earlier windshield probes with either shader, so the broader windshield issue stays open.
+
+[First check](evidence/rust-tram-passenger-smoke/1797141894872-22460/result.json) 60.772s PID4360 and [repeat](evidence/rust-tram-passenger-smoke/1797141968802-18756/result.json) 54.989s PID22684 both exited 0 after 163 ticks. Both observers failed on zero sampled corrections. R402 remains the separate clearance evidence. [Third person](evidence/rust-tram-passenger-smoke/1797141968802-18756/hatch-third.png) shows the silver and gold doors between trams. The two samples changed from RGB (24,21,23) and (23,20,23) to (80,77,84) and (87,59,37). Eye shows intact panels. Overhead shows street layout only. R385 remains the preview.
+
 ## 13 December 2026 — R402 · Vehicle roofs and civilian clearance
 
 R402 verified a real Hatch approach, jump onto the 1.45 m roof, same-car movement and return to pavement at Újezd B. All 93 sampled civilian corrections reached the Source edge. Four nearby same-level poses cleared the Hatch. Dark triangular patches on distant doors in third person remain unresolved.
