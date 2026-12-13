@@ -1225,6 +1225,11 @@ impl State {
         if early.epoch!=frame.epoch||early.stamp!=frame.stamp||early.dt!=frame.dt{return Err(NetworkError::Invalid("Police retained early Source frame"));}
         frame.target=early.target;frame.guns=early.guns;frame.conditions=early.conditions;
         self.target = Some(frame.target);
+        // Source police.ts snapshots patrols before spawning. Traffic only
+        // appends here, so keep the old prefix for enlistment. Sight still
+        // sees the live list. A held patrol has not published yet, and a
+        // resumed chaser spawn has already completed enlistment.
+        let before_patrol_spawn = traffic.agents().len();
         if early.stage==EarlyStage::Patrol{
         // A civilian recycle can remove a patrol. Its UNUSED future officer
         // obligation is released, never promoted into a person or re-rolled.
@@ -1289,6 +1294,7 @@ impl State {
             let selected = traffic
                 .agents()
                 .iter()
+                .take(before_patrol_spawn)
                 .map(|a| a.vehicle())
                 .find(|v| {
                     v.police_body_key().is_some()
