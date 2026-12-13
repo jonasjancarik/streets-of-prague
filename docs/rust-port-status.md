@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R391 · Bridge-aware foot placement and fresh save restoration
+
+R391 restored a real Jiráskův most autosave and the resulting manual save on the lower quay, level 0. The previous cold search shifted the walker one metre west because it ignored the deck over the eastern probe. Teleport, metro marker and restore searches now use the global bridge-aware cell before actor tracking.
+
+The original nearestWalkable searches at 30 m and 150 m retained the centre using R382's nine recorded masks and the R387 Source reconstruction (`.codex-attachments/r391-sourceb.log`). Focused baseline regressions failed on unresolved decks (`r391d.log`) and real tile 53_59 (`r391g.log`). The latter selected x −4013.841368 instead of −4012.841368. The corrected focused run (`r391h.log`, 2.535 s including compilation) passed seven cases using the production metro module, extracted placement and snapshot methods, and R390 production dependencies. Includes refusal of missing ownership, retry without a duplicate teleport, a synthetic positive deck, the recorded lower support and real tile restoration. Preserve earlier setup errors and the r391e wrapper count mismatch. Tracked collision queries are unchanged.
+
+[Full18 High native R2 restore and manual reload](evidence/rust-rapier-r2-smoke/1797132632890-25516/result.json) passed in 119.129 s on 6bb4cd567, frozen opt3 0dee58b8. Strict 8.332 s, production 145.777 s, shared Wasm compile only 11.194 s. Unmodified R382 autosave SHA 2078122a82a0fa39a7ca7ca22a150b167cee5ac458fc5826656d8ec6c92934eb, isolated profile, Source-validated hand:1797132692988 and fresh process. Both positions were within 1.1 nanometres of the recorded walker after one real tick per process, level 0, gz 9.041154385615556 m, 10000 Kč. Owned 12060/15424 exit 0. Reviewed night overhead, eye and third-person captures. The R382 westward walking failure stands. This scripted muted check covers restoration only. Wider vehicle exits, traversal, persistence and release remain open. R385 stays the preview.
+
 ## 13 December 2026 — R390 · Streamed wall collision and Staroměstská arrival
 
 R390 matches the Source wall footprint at Staroměstská. All 40 local collision probes agree. A full native paid Metro trip put the sign exactly at the Source point and the walker within 0.04 mm. The sign and walker still coincide by design of the two placement searches. Third-person overlap remains open.
