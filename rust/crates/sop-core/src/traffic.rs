@@ -10,6 +10,7 @@ use crate::{
 use std::{borrow::Cow, sync::Arc};
 mod controller;
 mod bus;
+pub mod taxi;
 mod lorry;
 pub use controller::MotionIntent;
 pub use controller::{

@@ -116,9 +116,11 @@ pub struct SignalAhead {
     pub held: bool,
 }
 type SignalFn<'a> = dyn FnMut(&Route, f64, f64) -> Result<SignalAhead, NetworkError> + 'a;
+type DriverSignalFn<'a> = dyn FnMut(&Route, f64, f64, bool) -> Result<SignalAhead, NetworkError> + 'a;
 pub enum SignalProvider<'a> {
     Absent,
     Query(&'a mut SignalFn<'a>),
+    Driver(&'a mut DriverSignalFn<'a>),
 }
 type Near<'a> = dyn FnMut(Point, f64, &mut ObstacleBuffer) -> Result<(), NetworkError> + 'a;
 pub struct ControllerInputs<'a> {
@@ -166,6 +168,7 @@ enum PassKey {
 }
 #[derive(Debug, Default)]
 pub(super) struct AgentController {
+    pub(super) taxi: Option<super::taxi::Order>,
     sides: HashMap<PassKey, bool>,
     heard: Option<f64>,
     wait: Option<f64>,
@@ -743,7 +746,9 @@ fn step(
     let shape = c.dimensions();
     let (length, width) = (shape.length, shape.width);
     let look = a.route.lookahead(6. + a.speed * 1.2);
-    let mut target = (look.limit * a.cruise).min(c.vmax() * 0.75);
+    let app = a.controller.taxi.as_ref().is_some_and(|order| order.firm.app());
+    let mut target = if app { (look.limit * 1.4).min(c.vmax() * 0.9) }
+        else { (look.limit * a.cruise).min(c.vmax() * 0.75) };
     let (fx, fy) = (c.h.cos(), c.h.sin());
     let reach = length / 2. + 5. + a.speed * 1.6;
     let here = a.route.legs()[0].path().at(a.route.station());
@@ -1157,7 +1162,8 @@ fn step(
         blocker = still;
     }
     if blocker.is_some() {
-        target = target.min(((gap - 1.5) * 0.9).max(0.));
+        let approach = if app { (gap - 0.8) * 1.3 } else { (gap - 1.5) * 0.9 };
+        target = target.min(approach.max(0.));
     }
     if a.ignore > 0. && nudge < 4. {
         target = target.min(1.2);
@@ -1176,10 +1182,15 @@ fn step(
         if let Some(max)=stop.target{target=target.min(max);}
         if let Some(open)=stop.doors{a.vehicle.car.passenger_doors(open);}
     }
-    let held = match &mut inputs.signals {
-        SignalProvider::Absent => false,
-        SignalProvider::Query(query) => {
-            let light = query(&a.route, length / 2., a.speed)?;
+    let light = match &mut inputs.signals {
+        SignalProvider::Absent => None,
+        SignalProvider::Query(_) if app => return Err(NetworkError::Invalid("taxi driver signal policy")),
+        SignalProvider::Query(query) => Some(query(&a.route, length / 2., a.speed)?),
+        SignalProvider::Driver(query) => Some(query(&a.route, length / 2., a.speed, app)?),
+    };
+    let held = match light {
+        None => false,
+        Some(light) => {
             if light.distance.is_nan() || light.distance == f64::NEG_INFINITY {
                 return Err(NetworkError::Invalid("traffic signal distance"));
             }
@@ -1189,6 +1200,9 @@ fn step(
             light.held
         }
     };
+    if let Some(order) = &a.controller.taxi {
+        target = target.min((6. * (order.stop.left(&a.route) - 0.3).max(0.)).sqrt());
+    }
     a.controller.for_tram = if target < 0.3 && blocker.is_some_and(|o| o.kind == ObstacleKind::Tram)
     {
         blocker.map(|o| [o.x, o.y])
@@ -1200,7 +1214,7 @@ fn step(
     } else {
         a.stuck = (a.stuck - dt * 2.).max(0.);
     }
-    if a.stuck > 3.5 {
+    if a.stuck > (if app { 1.5 } else { 3.5 }) {
         a.ignore = 1.5;
         a.stuck = 0.;
     }
@@ -1247,7 +1261,8 @@ fn step(
                     + sample(r)? * if first { 1.2 } else { 3.5 },
             );
         }
-        if first && a.controller.wait.unwrap() > 5. + (a.cruise - 0.9) * 16. {
+        let patience = if app { 2.5 } else { 5. + (a.cruise - 0.9) * 16. };
+        if first && a.controller.wait.unwrap() > patience {
             a.controller.around = Some(8.);
         }
     } else if a.controller.wait.unwrap_or(0.) != 0. {

@@ -479,6 +479,15 @@ impl Car {
         self.travel = [0.; 4];
         true
     }
+    /// A taxi booking changes its engine variant, never the existing body,
+    /// dents, passenger doors, wheels or external motion authority.
+    pub(crate) fn apply_taxi_variant(&mut self, profile: crate::vehicle::Profile) {
+        let Chassis::FourWheel(c) = &mut self.chassis else { unreachable!("validated taxi") };
+        debug_assert_eq!(c.class, crate::vehicle::FourWheelClass::Taxi);
+        c.variant = profile.variant;
+        c.physical_spec = profile.spec;
+        c.toughness = profile.toughness;
+    }
     pub fn dimensions(&self) -> crate::vehicle::Dimensions {
         crate::vehicle::Dimensions {
             length: self.interaction_geometry.length,

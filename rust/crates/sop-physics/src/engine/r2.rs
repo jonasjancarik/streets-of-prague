@@ -125,6 +125,21 @@ struct OwnedVehicle {
     last: Option<Readback>,
 }
 impl R2 {
+    pub(super) fn taxi_chassis(&mut self, id: sop_core::city_identity::CityActorId, step: u64)
+        -> Result<Option<&mut Hatch>, Error> {
+        if self.pending || self.owned.as_ref().is_some_and(|o| o.id == id)
+            || self.proxies.snapshots().any(|p| p.key == actors::Key::Car(Some(id))) {
+            return Err(Error::ForeignSource);
+        }
+        let Some(rider) = self.riders.slots.iter_mut().flatten().find(|r| r.id == id) else {
+            return Ok(None);
+        };
+        if rider.birth.is_some() || self.last_step != Some(step) { return Err(Error::ForeignSource); }
+        match &mut rider.bike {
+            super::owned::Controller::FourWheel(h) => Ok(Some(h)),
+            _ => Err(Error::ForeignSource),
+        }
+    }
     pub(super) fn player_air_collider(&self,handle:rapier3d_f64::prelude::ColliderHandle)->bool{self.proxies.budget_slots().any(|(s,b)|b.collider==handle&&matches!(s.key,actors::Key::PlayerAir(_)))}
 
     pub(super) fn walker_body(&self)->Option<(actors::Snapshot,Body)>{self.proxies.budget_slots().find(|(s,_)|s.key==actors::Key::Walker).map(|(s,b)|(*s,b))}

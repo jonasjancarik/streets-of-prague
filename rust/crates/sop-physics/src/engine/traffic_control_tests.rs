@@ -4,6 +4,28 @@ use sop_core::traffic::{MotionIntent, SignalAhead, SpawnKind, SpawnOutcome, Spaw
 
 #[test]
 fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
+    drtinova_runs(
+        &[
+            ("hatch", 0., false),
+            ("hatch", 1., false),
+            ("bike", 0., false),
+            ("moto", 1., false),
+            ("hatch", 0., true),
+            ("hatch", 1., true),
+        ],
+        None,
+    );
+}
+
+#[test]
+fn actual_drtinova_hired_taxi_brakes_for_pickup_then_restarts_on_same_body() {
+    use sop_core::traffic::taxi::Firm;
+    for firm in [Firm::Street, Firm::Zipp, Firm::Hopla] {
+        drtinova_runs(&[("taxi", 0., false), ("taxi", 1., false)], Some(firm));
+    }
+}
+
+fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::taxi::Firm>) {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -15,14 +37,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
         .unwrap()
         .build_r1(index.clone(), Some(context), None, || false)
         .unwrap();
-    for (kind, wet, pavement) in [
-        ("hatch", 0., false),
-        ("hatch", 1., false),
-        ("bike", 0., false),
-        ("moto", 1., false),
-        ("hatch", 0., true),
-        ("hatch", 1., true),
-    ] {
+    for &(kind, wet, pavement) in cases {
         let mut graph = DriveGraph::default();
         let _roads = graph
             .add_batch(serde_json::from_value(raw["drive"].clone()).unwrap())
@@ -167,6 +182,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
         let mut run_distance = 0.;
         let mut restart_distance = 0.;
         let mut maximum: f64 = 0.;
+        let kerb = edge.path().at(traffic.agents()[0].route().station() + 10.);
         for frame in 0..960 {
             {
                 let v = traffic.vehicle_mut(actor).unwrap();
@@ -202,7 +218,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
             }
             assert_eq!(scene.steps(), frame + 1);
             let status = scene.r2_status();
-            let rows = if kind == "hatch" {
+            let rows = if matches!(kind, "hatch" | "taxi") {
                 &status["nearby_four_wheel"]
             } else {
                 &status["ridden_bikes"]
@@ -225,7 +241,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
                     sop_core::two_wheel::profile(k).spec().weather
                 }
             };
-            let tires = if kind == "hatch" {
+            let tires = if matches!(kind, "hatch" | "taxi") {
                 &row["state"]
             } else {
                 &row["state"]["tires"]
@@ -257,9 +273,99 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
             }
             maximum = maximum.max(c.speed());
             let frozen = (c.x, c.y, c.h, c.vx, c.vy, c.origin, c.axes);
-            let stop = frame < 59 || (299..719).contains(&frame);
+            if let Some(firm) = firm {
+                use sop_core::routing::taxi::{Pickup, Stop};
+                if frame == 59 {
+                    let walker = [kerb.x, kerb.y];
+                    let stop = Stop::nearest(&graph, graph.edges(), walker, 30., false)
+                        .unwrap()
+                        .unwrap();
+                    let pickup = Pickup::new(&graph, stop, Default::default()).unwrap();
+                    let book =
+                        |t: &Traffic| pickup.nearest_free(t, firm, walker, None).unwrap().unwrap();
+                    let b = book(&traffic);
+                    assert_eq!(b.id(), actor);
+                    assert!(
+                        scene
+                            .hire_taxi(1, &graph, &mut traffic, b, &mut || panic!("pending"))
+                            .is_err()
+                    );
+                    drain(&mut scene);
+                    let b = book(&traffic);
+                    assert!(
+                        scene
+                            .hire_taxi(2, &graph, &mut traffic, b, &mut || panic!("epoch"))
+                            .is_err()
+                    );
+                    let b = book(&traffic);
+                    let mut rolls = 0;
+                    assert!(
+                        scene
+                            .hire_taxi(1, &graph, &mut traffic, b, &mut || {
+                                rolls += 1;
+                                if firm == sop_core::traffic::taxi::Firm::Zipp {
+                                    0.075
+                                } else {
+                                    0.975
+                                }
+                            })
+                            .unwrap()
+                    );
+                    assert_eq!(rolls, usize::from(firm.app()));
+                    let after = scene.r2_status();
+                    let new = &after["nearby_four_wheel"][0];
+                    for field in ["id", "body_handle"] {
+                        assert_eq!(row[field], new[field]);
+                    }
+                    for field in [
+                        "model",
+                        "wheel_rotation",
+                        "wheel_steering",
+                        "wheel_contact",
+                        "angular_velocity",
+                    ] {
+                        assert!(!new["readback"][field].is_null());
+                        assert_eq!(row["readback"][field], new["readback"][field]);
+                    }
+                    for i in 0..3 {
+                        assert!(
+                            (row["readback"]["linear_velocity"][i].as_f64().unwrap()
+                                - new["readback"]["linear_velocity"][i].as_f64().unwrap())
+                            .abs()
+                                < 1e-9
+                        );
+                    }
+                    let mass = new["readback"]["mass"].as_f64().unwrap();
+                    assert!((traffic.agents()[0].vehicle().car.mass() - mass).abs() < 1e-8);
+                    if firm.app() {
+                        assert!((row["readback"]["mass"].as_f64().unwrap() - mass).abs() > 10.);
+                    }
+                    eprintln!("taxi {firm:?} wet={wet} mass={mass}");
+                } else if frame == 719 {
+                    let a = &traffic.agents()[0];
+                    let order = a.taxi_order().unwrap();
+                    let left = order.stop.left(a.route());
+                    let gap = (at[0] - kerb.x).hypot(at[1] - kerb.y);
+                    assert!(
+                        a.hired() && order.final_stop && left < 2. && gap < 2.,
+                        "left={left} gap={gap}"
+                    );
+                    let p = edge.path().at(edge.path().length() - 12.);
+                    let goal = [p.x, p.y];
+                    let dest = Stop::nearest(&graph, graph.edges(), goal, 100., true)
+                        .unwrap()
+                        .unwrap();
+                    assert!(
+                        traffic
+                            .route_taxi(&graph, actor, Some(dest), goal, &mut random)
+                            .unwrap()
+                    );
+                }
+            }
+            let stop = frame < 59 || (kind != "taxi" && (299..719).contains(&frame));
             let mut near = |_, _, _: &mut ObstacleBuffer| Ok(());
-            let mut signal = |_: &sop_core::routing::Route, _, _| {
+            let mut signal = |_: &sop_core::routing::Route, _, _, app: bool| {
+                assert_eq!(app, frame >= 59 && firm.is_some_and(|f| f.app()));
                 Ok(SignalAhead {
                     distance: if stop { 0. } else { f64::INFINITY },
                     held: stop,
@@ -270,7 +376,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
                 parked_cars: None,
                 external_cars: &[],
                 emergencies: &[],
-                signals: SignalProvider::Query(&mut signal),
+                signals: SignalProvider::Driver(&mut signal),
             };
             traffic
                 .update_guarded_with_external(
@@ -295,7 +401,9 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
                 .unwrap();
             assert!(ctl.cap.is_none());
             assert_eq!(ctl.handbrake, intent.speed == 0.);
-            drain(&mut scene);
+            if frame != 59 || firm.is_none() {
+                drain(&mut scene);
+            }
             traffic.track_support(tile.world.as_ref()).unwrap();
         }
         assert!(

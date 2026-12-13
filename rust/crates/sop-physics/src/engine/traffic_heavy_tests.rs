@@ -118,6 +118,17 @@ fn actual_motorway_heavy_reference_and_finite_stop_go_preserve_body() {
             .unwrap();
         assert_eq!(model.raw["heavy"], true);
         let wheelbase = model.raw["wheelbase"].as_f64().unwrap();
+        // The constructor has already placed the centre ahead of the lane
+        // cursor. The first solver readback must undo that offset only once.
+        let route = traffic.agents()[0].route();
+        let rear = route.lookahead(0.).p;
+        let front = route.lookahead(wheelbase).p;
+        let heading = if (front.x-rear.x).hypot(front.y-rear.y) > wheelbase / 2. {
+            (front.y-rear.y).atan2(front.x-rear.x)
+        } else { rear.ang };
+        let offset = wheelbase * 0.42;
+        assert!((car.x - rear.x - heading.cos()*offset)
+            .hypot(car.y - rear.y - heading.sin()*offset) < 1e-9, "{kind}: birth centre");
         let preview = traffic.agents()[0]
             .route()
             .lookahead(2. + traffic.agents()[0].speed() * 0.4 + wheelbase * 0.42)
@@ -261,8 +272,14 @@ fn actual_motorway_heavy_reference_and_finite_stop_go_preserve_body() {
             );
             intent = a.motion_intent();
             if frame == 0 {
+                let leg = &a.route().legs()[0];
+                let projected = sop_core::network::project(
+                    leg.path(), c.x - c.h.cos()*offset, c.y - c.h.sin()*offset,
+                    leg.start(), leg.end(),
+                );
+                assert!((a.route().station()-projected.s).abs() < 1e-8, "{kind}: rear projection");
                 assert!(
-                    ((birth_station - a.route().station()) - wheelbase * 0.42).abs() < 0.1,
+                    (birth_station - a.route().station()).abs() < 0.1,
                     "{kind}: cold body must keep its real pose and reproject its Source rear reference"
                 );
             }

@@ -39,6 +39,74 @@ pub struct Hatch {
     skid:[f64;2],
     sequence: u64,
 }
+
+struct Suspension {
+    cg: Vector,
+    inertia: Vector,
+    ground_floor: f64,
+    rest: f64,
+    tuning: [WheelTuning; 4],
+    neutral: [f64; 4],
+}
+fn suspension(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::Axles, d: sop_core::vehicle::Dimensions) -> Result<Suspension, Error> {
+    let mass = spec.mass;
+    let tall = ((spec.height - 1.45) / 0.85).clamp(0., 1.);
+    let share = match spec.drive {
+        Drive::Fwd => 0.6,
+        Drive::Rwd => 0.51,
+        Drive::Awd => 0.55,
+    };
+    let cg = Vector::new(
+        axles.rear + share * (axles.front - axles.rear),
+        d.height * (0.36 + 0.06 * tall),
+        0.,
+    );
+    let inertia = Vector::new(
+        0.8 * mass * (d.width * d.width + d.height * d.height) / 12.,
+        0.9 * mass * (d.length * d.length + d.width * d.width) / 12.,
+        0.85 * mass * (d.length * d.length + d.height * d.height) / 12.,
+    );
+    let ground_floor = (d.height * 0.12).clamp(0.15, 0.26);
+    // Source supplies the real per-axle mass shares, ride frequencies and
+    // damping ratios. Rapier multiplies these coefficients by TOTAL mass.
+    let travel = 0.08 + 0.04 * tall;
+    let droop = 0.12 + 0.05 * tall;
+    let rest = travel + droop;
+    let tuning = std::array::from_fn(|i| {
+        let load = if i < 2 { share / 2. } else { (1. - share) / 2. };
+        let frequency = if i < 2 {
+            1.35 + 0.3 * tall
+        } else {
+            1.5 + 0.35 * tall
+        };
+        let stiffness = load * (2. * std::f64::consts::PI * frequency).powi(2);
+        let critical = 2. * (stiffness * load).sqrt();
+        WheelTuning {
+            suspension_stiffness: stiffness,
+            suspension_compression: 0.28 * critical,
+            suspension_damping: 0.5 * critical,
+            max_suspension_travel: travel + droop,
+            max_suspension_force: mass * 9.81 * load * 3.,
+            friction_slip: spec.grip / 9.81,
+            ..WheelTuning::default()
+        }
+    });
+    // Unlike Source's preloaded spring, the public Rapier controller obtains
+    // load through spring sag. Author hardpoints from the actual static load
+    // so the neutral model origin and wheel centres are preserved. Rapier's
+    // symmetric ray-travel clamp is an explicit native adaptation.
+    let neutral = std::array::from_fn(|i| {
+        rest - if i < 2 { share / 2. } else { (1. - share) / 2. } * 9.81
+            / tuning[i].suspension_stiffness
+    });
+    if neutral.iter().any(|v| !v.is_finite() || *v <= 0.) {
+        return Err(Error::Invalid);
+    }
+    Ok(Suspension { cg, inertia, ground_floor, rest, tuning, neutral })
+}
+
+#[path="taxi_refit.rs"]
+mod taxi_refit;
 impl Hatch {
     pub(super) fn query_aabb(&self, b: &Backend) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
         self.vehicle.query_aabb(&b.world).map_err(|_| Error::Backend)
@@ -102,60 +170,9 @@ impl Hatch {
         let axles = c.axles;
         let d = car.dimensions();
         let mass = spec.mass;
-        let tall = ((spec.height - 1.45) / 0.85).clamp(0., 1.);
-        let share = match spec.drive {
-            Drive::Fwd => 0.6,
-            Drive::Rwd => 0.51,
-            Drive::Awd => 0.55,
-        };
-        let cg = Vector::new(
-            axles.rear + share * (axles.front - axles.rear),
-            d.height * (0.36 + 0.06 * tall),
-            0.,
-        );
-        let inertia = Vector::new(
-            0.8 * mass * (d.width * d.width + d.height * d.height) / 12.,
-            0.9 * mass * (d.length * d.length + d.width * d.width) / 12.,
-            0.85 * mass * (d.length * d.length + d.height * d.height) / 12.,
-        );
-        let ground_floor = (d.height * 0.12).clamp(0.15, 0.26);
+        let Suspension { cg, inertia, ground_floor, rest, tuning, neutral } = suspension(spec, axles, d)?;
         let m = glam::DMat4::from_cols_array_2d(&matrix);
         let (_, q, t) = m.to_scale_rotation_translation();
-        // Source supplies the real per-axle mass shares, ride frequencies and
-        // damping ratios. Rapier multiplies these coefficients by TOTAL mass.
-        let travel = 0.08 + 0.04 * tall;
-        let droop = 0.12 + 0.05 * tall;
-        let rest = travel + droop;
-        let tuning = std::array::from_fn(|i| {
-            let load = if i < 2 { share / 2. } else { (1. - share) / 2. };
-            let frequency = if i < 2 {
-                1.35 + 0.3 * tall
-            } else {
-                1.5 + 0.35 * tall
-            };
-            let stiffness = load * (2. * std::f64::consts::PI * frequency).powi(2);
-            let critical = 2. * (stiffness * load).sqrt();
-            WheelTuning {
-                suspension_stiffness: stiffness,
-                suspension_compression: 0.28 * critical,
-                suspension_damping: 0.5 * critical,
-                max_suspension_travel: travel + droop,
-                max_suspension_force: mass * 9.81 * load * 3.,
-                friction_slip: spec.grip / 9.81,
-                ..WheelTuning::default()
-            }
-        });
-        // Unlike Source's preloaded spring, the public Rapier controller obtains
-        // load through spring sag. Author hardpoints from the actual static load
-        // so the neutral model origin and wheel centres are preserved. Rapier's
-        // symmetric ray-travel clamp is an explicit native adaptation.
-        let neutral = std::array::from_fn(|i| {
-            rest - if i < 2 { share / 2. } else { (1. - share) / 2. } * 9.81
-                / tuning[i].suspension_stiffness
-        });
-        if neutral.iter().any(|v| !v.is_finite() || *v <= 0.) {
-            return Err(Error::Invalid);
-        }
         let hardpoints_cs = std::array::from_fn(|i| {
             Vector::new(
                 if i < 2 { axles.front } else { axles.rear },

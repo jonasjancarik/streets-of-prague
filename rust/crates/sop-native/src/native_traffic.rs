@@ -1767,7 +1767,7 @@ impl NativeTraffic {
         let parked_car=|key|parked.iter().find_map(|f|f.car(key));
         let signal_time = self.signals.take_time();
         let mut signal_queries = signals::Queries::default();
-        let mut signal_query = |route: &sop_core::routing::Route, front, speed| {
+        let mut signal_query = |route: &sop_core::routing::Route, front, speed, reckless| {
             let source = self
                 .signals
                 .source
@@ -1775,10 +1775,9 @@ impl NativeTraffic {
                 .ok_or(NetworkError::Invalid("native signal table unavailable"))?;
             let time =
                 signal_time.ok_or(NetworkError::Invalid("native signal clock unavailable"))?;
-            // Current source-ordinary agents have no reckless producer.
             let result = source
                 .catalogue()
-                .ahead(graph, route, front, speed, time, false)?;
+                .ahead(graph, route, front, speed, time, reckless)?;
             signal_queries.add(result);
             Ok(result)
         };
@@ -1787,7 +1786,7 @@ impl NativeTraffic {
             parked_cars:Some(&parked_car), external_cars: &self.external,
             emergencies: &self.emergencies,
             signals: if self.signals.source.is_some() {
-                SignalProvider::Query(&mut signal_query)
+                SignalProvider::Driver(&mut signal_query)
             } else {
                 SignalProvider::Absent
             },

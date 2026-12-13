@@ -4,6 +4,7 @@ use std::{collections::HashMap, sync::Arc};
 mod route;
 pub use route::{CheckedPick as CheckedRoutePick, Route, RouteChoice, RouteLeg, RouteLook, RouteOptions};
 mod driving;
+pub mod taxi;
 pub use driving::{DriveWay, Driver, find_way, find_way_actual, turn_at};
 mod walking;
 pub use walking::{WalkSpot, WalkingSearch, WalkingStep, WalkingWay};
