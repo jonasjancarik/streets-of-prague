@@ -427,6 +427,32 @@ fn actual_main_road_osm_mount_on_mixed_tile() -> Result<()> {
     let tile = mixed_sign_tile(TileId(51, 53))?;
     let world = &tile.world;
     let signs = world.traffic_signs.get().context("missing mounted traffic signs")?;
+    // Source tiles.ts kerbs worker on 51_53, including both tunnel joins.
+    // A missing Canvas silently removes the entire step in offline Source.
+    let meta = &world.tiles[0].metadata;
+    let kerbs = sop_world::physics_source::kerbs::Prepared::prepare(meta, || false)?;
+    let raster = kerbs.raster.as_ref().context("missing kerb raster")?.source();
+    let fade = raster.fade.as_ref().context("missing tunnel fade")?;
+    assert_eq!((raster.w, raster.h, fade.w, fade.h), (1000, 1001, 268, 268));
+    assert_eq!(sha(&raster.drop), "aff06ef6e99b464ff4df56e03ba563ece51a6b23e2bcf4c6833d3b05d2b50406");
+    assert_eq!(sha(&fade.cells), "adee3e3ee4df6aff8b5c39fa857db83fe095547edee2179fec2528f055d20fd2");
+    // Source withKerbs(tinSampler(...).sample, kerbs) in footprint order,
+    // followed by the six wall posts in worker order, before f32 packing.
+    assert!(world.relief_has_tin());
+    let mut heights = Vec::new();
+    for building in meta.buildings.iter().filter(|b| b.own && b.no_ipr) {
+        for p in &building.rings[0] {
+            heights.extend(world.ground(p[0], p[1]).to_le_bytes());
+        }
+    }
+    assert_eq!(heights.len(), 30 * 8);
+    let posts = &signs.worker().traffic.as_ref().context("missing traffic posts")?.posts;
+    for p in posts.iter().filter(|p| p.wall) {
+        assert_eq!(p.z, world.ground(p.x, p.y));
+        heights.extend(p.z.to_le_bytes());
+    }
+    assert_eq!(heights.len(), 36 * 8);
+    assert_eq!(sha(&heights), "40c9f26095f088a3775f631dae438da2ed847bad61e948ad5b4220382e015224");
     assert!(signs.owns_world(world) && world.tiles[0].metadata.ipr.is_some());
     let osm = world.osm_buildings.as_ref().context("missing OSM geometry")?;
     assert!(osm.belongs(world));

@@ -103,7 +103,13 @@ R427 compared all 960 positions across six mounts exactly and repeated the
 Source mounting operation without further movement. The Source extrusions
 used measured native corner heights. The offline terrain comparison lacked
 the kerb layer and differed by one floating-point step on the ray distance.
-Independent ground-height agreement remains open. Run both mixed-tile
+The [R428 terrain comparison](evidence/rust-road-signs/r428-ground/result.json)
+resolved this difference on 51_53. With Source's actual Canvas kerb recipe,
+the complete 1000 × 1001 drop raster and 268 × 268 tunnel fade matched
+byte for byte. Source sampled its own TIN and kerbs at 30 footprint corners
+and six native worker post coordinates. All 36 heights matched exactly
+before rounding, and both rays and all six mounts retained the R427 results.
+This covers those coordinates on one tile. Run both mixed-tile
 tests in `tile_facades` with `SOP_ACTUAL_PRAHA` pointing to the full map
 and the test filter `mixed_tile --ignored`.
 
