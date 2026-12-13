@@ -25,6 +25,7 @@ pub(super) struct Body {
 }
 pub(super) struct Backend {
     pub(super) world: PhysicsWorld,
+    pub(super) bicycle_shape: Option<SharedShape>,
     pub(super) source_revision:u64,
     solve_timing: bool,
     solve_count: u64,
@@ -40,7 +41,7 @@ impl Backend {
     pub fn new() -> Self {
         let mut world = PhysicsWorld::new();
         world.integration_parameters.dt = DT;
-        Self { world,source_revision:0,solve_timing:false,solve_count:0,solve_ms:0. }
+        Self { world,bicycle_shape:None,source_revision:0,solve_timing:false,solve_count:0,solve_ms:0. }
     }
     pub(super) fn set_solve_timing(&mut self,enabled:bool){self.solve_timing=enabled;}
     pub(super) fn solve_timing(&self)->(bool,u64,f64){(self.solve_timing,self.solve_count,self.solve_ms)}

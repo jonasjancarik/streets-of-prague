@@ -396,18 +396,28 @@ impl RaycastVehicle {
         Ok(bounds)
     }
     /// Validates `config`, then inserts the chassis and its collider into the caller's
-    /// existing `world` and authors four wheels. If it returns an error, nothing was inserted.
+    /// existing `world` and authors the configured wheels. If it returns an error, nothing was inserted.
     pub fn insert(world: &mut PhysicsWorld, config: &VehicleConfig) -> Result<Self, VehicleError> {
+        Self::insert_with_cycle_shape(world, config, None)
+    }
+    pub(super) fn insert_with_cycle_shape(
+        world: &mut PhysicsWorld, config: &VehicleConfig,
+        bicycle: Option<rapier3d_f64::prelude::SharedShape>,
+    ) -> Result<Self, VehicleError> {
         config.validate()?;
         let h = config.half_extents;
         let body = RigidBodyBuilder::dynamic()
             .pose(config.initial_pose)
             .ccd_enabled(true)
             .build();
-        // A leaning cycle has no square sill across the full handlebar
-        // width. Round its edges by the authored wheel radius, retaining
-        // the complete outer envelope, clearance and explicit mass tensor.
-        let shape = if config.wheel_count == 2 {
+        // A cycle uses the shared bicycle hull or the rounded motorcycle
+        // primitive. Both retain the configured extents and mass tensor.
+        let shape = if let Some(shape) = bicycle {
+            if config.wheel_count != 2 || (shape.compute_local_aabb().half_extents() - h).length() > 1e-10 {
+                return Err(VehicleError::InvalidConfig("bicycle hull"));
+            }
+            ColliderBuilder::new(shape)
+        } else if config.wheel_count == 2 {
             let r = config.wheel_radius;
             if r >= h.min_element() {
                 return Err(VehicleError::InvalidConfig("cycle border radius"));

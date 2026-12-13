@@ -16,6 +16,45 @@ const TRAVEL: f64 = 0.02;
 // The bicycle should sit halfway into its 20 mm stroke at rest.
 // A 10 Hz spring left only 2.5 mm of extension before a ray lost support.
 const BIKE_SAG: f64 = TRAVEL / 2.;
+// One immutable convex chassis per Scene. Keep the low points at the
+// actual tyres and pedal sweep instead of extruding handlebar width to
+// pavement level. Dimensions use make_bike, twoWheelerStreet and cycleCranks
+// in the same metre frame as the wheel rays. The outer gameplay dimensions
+// still bound the upper body and the ends of the wheel envelope.
+fn bicycle_shape(config: &VehicleConfig) -> Result<rapier3d_f64::prelude::SharedShape, Error> {
+    use rapier3d_f64::{parry::shape::ConvexPolyhedron, prelude::SharedShape};
+    use std::mem::{size_of, size_of_val};
+    let h = config.half_extents;
+    let centre = config.collider_offset.y;
+    let geometry = sop_world::models::cycles::wheel_geometry(Kind::Bike);
+    let sections = [
+        (-h.x, geometry.radius - centre, 0.024),
+        (h.x, geometry.radius - centre, 0.024),
+        (geometry.rear, -h.y, 0.024),
+        (geometry.front, -h.y, 0.024),
+        (-0.03 - 0.17 - 0.042, -h.y, 0.11 + 0.075 / 2.),
+        (-0.03 + 0.17 + 0.042, -h.y, 0.11 + 0.075 / 2.),
+        (-0.52, 0.66 - centre, 0.16),
+        (0.37, 1.03 - centre, h.z),
+        (-0.37, h.y, h.z),
+        (0.37, h.y, h.z),
+    ];
+    let points: [Vector; 20] = std::array::from_fn(|i| {
+        let (x, y, z) = sections[i / 2];
+        Vector::new(x, y, if i % 2 == 0 { z } else { -z })
+    });
+    let hull = ConvexPolyhedron::from_convex_hull(&points).ok_or(Error::Invalid)?;
+    // Same pinned Parry adjacency accounting as player_air. This tiny,
+    // fixed input shares the prepaid R2 bank with the primitive slots.
+    let arrays = size_of_val(hull.points()) + size_of_val(hull.vertices())
+        + size_of_val(hull.edges()) + size_of_val(hull.faces())
+        + size_of_val(hull.vertices_adj_to_face()) + size_of_val(hull.edges_adj_to_face())
+        + 2 * size_of_val(hull.faces_adj_to_vertex());
+    if size_of::<ConvexPolyhedron>() + 2 * arrays + 4096 > super::r2::BICYCLE_HULL_BYTES {
+        return Err(Error::Limit);
+    }
+    Ok(SharedShape::new(hull))
+}
 pub(super) struct Bike {
     vehicle: RaycastVehicle,
     profile: Profile,
@@ -147,8 +186,14 @@ impl Bike {
             tuning,
         };
         let tires = super::tires::Tires::new_count(&tuning, 2)?;
-        let vehicle =
-            RaycastVehicle::insert(&mut backend.world, &config).map_err(|_| Error::Invalid)?;
+        let shape = if kind == Kind::Bike {
+            if backend.bicycle_shape.is_none() {
+                backend.bicycle_shape = Some(bicycle_shape(&config)?);
+            }
+            backend.bicycle_shape.clone()
+        } else { None };
+        let vehicle = RaycastVehicle::insert_with_cycle_shape(&mut backend.world, &config, shape)
+            .map_err(|_| Error::Invalid)?;
         backend.world.colliders[vehicle.collider_handle()].user_data=super::bridge_opening::SOURCE_ORIGIN;
         let b = &mut backend.world.bodies[vehicle.chassis_handle()];
         let omega = Vector::new(0., car.w, 0.);
@@ -528,13 +573,16 @@ mod tests {
         v.publish(b, 7, c).unwrap();
     }
     #[test]
-    fn rounded_cycle_preserves_source_envelope_and_sparse_admission() {
+    fn cycle_chassis_preserves_source_envelope_and_sparse_admission() {
         for kind in [Kind::Bike, Kind::Moto] {
             let (b, v, car) = fixture(kind);
             let shape = b.world.colliders[v.collider()].shape();
-            let rounded = shape.as_round_cuboid().unwrap();
             let d = car.dimensions();
-            assert_eq!(rounded.border_radius, sop_world::models::cycles::wheel_geometry(kind).radius);
+            if kind == Kind::Moto {
+                assert_eq!(shape.as_round_cuboid().unwrap().border_radius, sop_world::models::cycles::wheel_geometry(kind).radius);
+            } else {
+                assert!(shape.as_convex_polyhedron().is_some());
+            }
             let clearance = if kind == Kind::Bike {
                 let parts = sop_core::driving::cycle::crank_matrices(glam::DMat4::IDENTITY, 0., 1.).unwrap();
                 let pedal = parts[3];
@@ -546,6 +594,29 @@ mod tests {
             let bound = super::super::sparse_contacts::collider_aabb(&b, body, None, true).unwrap();
             assert!(bound.mins.y <= clearance && bound.maxs.y >= d.height);
         }
+    }
+
+    #[test]
+    fn bicycles_share_only_the_shape_and_keep_low_pedal_contacts() {
+        use rapier3d_f64::parry::query::PointQuery;
+        use std::sync::Arc;
+        let (mut b, first, _) = fixture(Kind::Bike);
+        let car = Car::from_two_wheel(Kind::Bike, 4., 0., 0.).unwrap();
+        let model = glam::DMat4::from_translation(glam::DVec3::X * 4.);
+        let second = Bike::insert(&mut b, &car, model.to_cols_array_2d(), 0).unwrap();
+        assert_ne!(first.body(), second.body());
+        assert_ne!(first.collider(), second.collider());
+        let a = &b.world.colliders[first.collider()];
+        let other = &b.world.colliders[second.collider()];
+        assert!(Arc::ptr_eq(&a.shared_shape().0, &other.shared_shape().0));
+        let hull = a.shape().as_convex_polyhedron().unwrap();
+        let inside = |point: Vector| hull.contains_point(a.position(), point);
+        // Low pedal strike and wheel ends remain solid. The R417 corner at
+        // tick 355 was behind the rear tyre and outside the pedal sweep.
+        assert!(inside(Vector::new(-0.03, 0.13, 0.11)));
+        assert!(inside(Vector::new(-0.52, 0.13, 0.)));
+        assert!(inside(Vector::new(0.53, 0.13, 0.)));
+        assert!(!inside(Vector::new(-0.9363620998290553, 0.19884997608161548, 0.24479437971925153)));
     }
 
     #[test]

@@ -39,10 +39,19 @@ mod officer_bounds;
 #[allow(dead_code,reason="Budget-only copy; the real external-person owners consume these witnesses")]
 #[path="../native_crowd/rigid_contacts.rs"]
 mod person_witness;
-/// Conservative logical reservation, not allocator/RSS measurement. Every
-/// actual new primitive is <=128B including its shared-shape Arc header; the
-/// fixed full capacity remains charged even with fewer live peer slots.
+/// The existing fixed bank covers all actor primitives and one Scene-wide
+/// bicycle hull. The full bank stays charged even with fewer live peers.
 pub(super) const SHAPE_CAPACITY_BYTES: usize = (actors::PROXY_CAPACITY + 2) * 128;
+pub(super) const BICYCLE_HULL_BYTES: usize = 64 * 1024;
+const _: () = {
+    use rapier3d_f64::parry::shape::{Capsule, Cuboid, Cylinder, RoundCuboid};
+    let header = 2 * std::mem::size_of::<usize>();
+    assert!(std::mem::size_of::<Capsule>() + header <= 96);
+    assert!(std::mem::size_of::<Cuboid>() + header <= 96);
+    assert!(std::mem::size_of::<Cylinder>() + header <= 96);
+    assert!(std::mem::size_of::<RoundCuboid>() + header <= 96);
+    assert!((actors::PROXY_CAPACITY + 2) * 96 + BICYCLE_HULL_BYTES <= SHAPE_CAPACITY_BYTES);
+};
 /// Logical static-source envelope inside the already prepaid collider arena.
 /// R33's five required tiles need 44 cooked layers,16 real stairs and5 bench banks.
 /// R1 retains64; R2's body+static union still rounds to the same2048 slots.
