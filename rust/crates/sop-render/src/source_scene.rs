@@ -3013,7 +3013,7 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(bank)=&self.frontage_boards{for part in &bank.parts{let c=&part.chunk;if !c.visible(input.uniform.matrix){continue;}pass.set_pipeline(maps.static_kit.stone(false));pass.set_vertex_buffer(0,c.vertices.slice(..));pass.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..c.count,0,0..1);d.world_draws+=1;d.triangles+=u64::from(c.count)/3;}}
 
   }
-  {let mut counts=maps.counts.lock().unwrap();counts[0]=counts[0].saturating_add(1);counts[1]=d.sun_shadow_world_draws+d.sun_shadow_close_draws+d.sun_shadow_landmark_draws+d.world_draws;counts[2]=d.actor_draws;counts[3]=d.sun_shadow_vegetation_draws;}
+  {let mut counts=maps.counts.lock().unwrap();counts[0]=counts[0].saturating_add(1);counts[1]=d.sun_shadow_world_draws+d.sun_shadow_close_draws+d.sun_shadow_landmark_draws+d.world_draws;counts[2]=d.actor_draws;counts[3]=d.sun_shadow_vegetation_draws;counts[4]=d.umbrella_instances;}
   stats.sun_shadow_passes=1;stats.sun_shadow_world_draws=d.sun_shadow_world_draws;stats.sun_shadow_close_draws=d.sun_shadow_close_draws;stats.sun_shadow_landmark_draws=d.sun_shadow_landmark_draws;stats.sun_shadow_actor_draws=d.actor_draws;stats.sun_shadow_vegetation_draws=d.sun_shadow_vegetation_draws;stats.sun_shadow_triangles=d.sun_shadow_triangles+d.triangles;
   Ok(())
  }

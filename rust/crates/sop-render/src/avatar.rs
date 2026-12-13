@@ -455,6 +455,75 @@ impl Renderer {
         Ok(bytes)
     }
 
+    fn avatar_materials(
+        &self,
+        source: &PreparedAvatar,
+        textures: &[Image],
+        material_layout: &wgpu::BindGroupLayout,
+    ) -> (Vec<MaterialDraw>, wgpu::Sampler) {
+        let s = &source.source;
+        let fallback = s.images.len();
+        let views: Vec<_> = textures
+            .iter()
+            .map(|t| t.create_view(&Default::default()))
+            .collect();
+        let sampler = self.device.create_sampler(&sampler());
+        let mut materials = Vec::with_capacity(s.draws.len() + 1);
+        for i in 0..=s.draws.len() {
+            let (uniform, color, normal, indices) = if i < s.draws.len() {
+                let draw = &s.draws[i];
+                let m = &s.materials[draw.material];
+                (
+                    MaterialUniform::body(source, i),
+                    m.color_image,
+                    m.normal_image.unwrap_or(fallback),
+                    draw.indices.clone(),
+                )
+            } else {
+                (
+                    MaterialUniform::phone(source),
+                    0,
+                    fallback,
+                    0..source.phone.indices.len() as u32,
+                )
+            };
+            let uniform = self
+                .device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("immutable source avatar material and regions"),
+                    contents: bytemuck::bytes_of(&uniform),
+                    usage: wgpu::BufferUsages::UNIFORM,
+                });
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("retained source avatar material"),
+                layout: material_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(&views[color]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&views[normal]),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::Sampler(&sampler),
+                    },
+                ],
+            });
+            materials.push(MaterialDraw {
+                uniform,
+                bind,
+                indices,
+            });
+        }
+        (materials, sampler)
+    }
     pub async fn prepare_avatar(&self, source: &PreparedAvatar) -> Result<ReadyAvatar> {
         self.prepare_avatar_with_layouts(source,None).await
     }
@@ -574,67 +643,8 @@ impl Renderer {
                 rgba: vec![128, 128, 255, 255],
             }],
         };
-        let fallback = source.source.images.len();
         if let Some((_,_,images))=aliases{textures=images;}else{textures.push(own_image(upload_texture(&self.device, &self.queue, &flat)));}
-        let views: Vec<_> = textures
-            .iter()
-            .map(|t| t.create_view(&Default::default()))
-            .collect();
-        let sampler = self.device.create_sampler(&sampler());
-        let mut materials = Vec::with_capacity(s.draws.len() + 1);
-        for i in 0..=s.draws.len() {
-            let (uniform, color, normal, indices) = if i < s.draws.len() {
-                let draw = &s.draws[i];
-                let m = &s.materials[draw.material];
-                (
-                    MaterialUniform::body(source, i),
-                    m.color_image,
-                    m.normal_image.unwrap_or(fallback),
-                    draw.indices.clone(),
-                )
-            } else {
-                (
-                    MaterialUniform::phone(source),
-                    0,
-                    fallback,
-                    0..source.phone.indices.len() as u32,
-                )
-            };
-            let uniform = self
-                .device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("immutable source avatar material and regions"),
-                    contents: bytemuck::bytes_of(&uniform),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("retained source avatar material"),
-                layout: &material_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::TextureView(&views[color]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&views[normal]),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&sampler),
-                    },
-                ],
-            });
-            materials.push(MaterialDraw {
-                uniform,
-                bind,
-                indices,
-            });
-        }
+        let (materials, sampler) = self.avatar_materials(source, &textures, &material_layout);
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {

@@ -98,7 +98,7 @@ pub(crate) struct Maps {
     pub static_kit:Static,
     pub last:std::sync::Mutex<Option<Input>>,
     pub coverage:std::sync::atomic::AtomicBool,
-    pub counts:std::sync::Mutex<[u64;4]>,
+    pub counts:std::sync::Mutex<[u64;5]>,
 }
 impl Maps {
     pub fn new(r:&crate::Renderer)->Result<Self>{
@@ -113,7 +113,7 @@ impl Maps {
         let fallback=r.device.create_texture(&wgpu::TextureDescriptor{label:Some("Source caster non-feedback depth fallback"),size:wgpu::Extent3d{width:1,height:1,depth_or_array_layers:1},mip_level_count:1,sample_count:1,dimension:wgpu::TextureDimension::D2,format:wgpu::TextureFormat::Depth32Float,usage:wgpu::TextureUsages::RENDER_ATTACHMENT|wgpu::TextureUsages::TEXTURE_BINDING,view_formats:&[]});
         let sampler=r.device.create_sampler(&wgpu::SamplerDescriptor{label:Some("Source High PCF depth comparison"),compare:Some(wgpu::CompareFunction::LessEqual),mag_filter:wgpu::FilterMode::Linear,min_filter:wgpu::FilterMode::Linear,..Default::default()});
         let mut encoder=r.device.create_command_encoder(&Default::default());for view in [&texture,&fallback].map(|t|t.create_view(&Default::default())){let _pass=encoder.begin_render_pass(&wgpu::RenderPassDescriptor{label:Some("Source disabled shadow map clear"),depth_stencil_attachment:Some(wgpu::RenderPassDepthStencilAttachment{view:&view,depth_ops:Some(wgpu::Operations{load:wgpu::LoadOp::Clear(1.),store:wgpu::StoreOp::Store}),stencil_ops:None}),..Default::default()});}r.queue.submit([encoder.finish()]);
-        Ok(Self{size,blur:quality.sun_blur,every_frame:quality.sun_every_frame,uniform,camera,camera_bind,texture,fallback,sampler,static_kit:Static::new(r),last:std::sync::Mutex::new(None),coverage:std::sync::atomic::AtomicBool::new(false),counts:std::sync::Mutex::new([0;4])})
+        Ok(Self{size,blur:quality.sun_blur,every_frame:quality.sun_every_frame,uniform,camera,camera_bind,texture,fallback,sampler,static_kit:Static::new(r),last:std::sync::Mutex::new(None),coverage:std::sync::atomic::AtomicBool::new(false),counts:std::sync::Mutex::new([0;5])})
     }
 }
 impl Uniform {fn zeroed()->Self{Self{matrix:[[0.;4];4],control:[0.;4]}}}
@@ -185,7 +185,7 @@ impl Interest{
 }
 
 #[derive(serde::Serialize)]
-pub struct Status{pub people_simple:Option<bool>,pub map_passes:u64,pub world_draws:u64,pub actor_draws:u64,pub vegetation_draws:u64,pub active:bool,pub coverage_ready:bool,pub size:u32,pub gpu_bytes:u64,pub gpu_allowance_bytes:u64,pub cpu_allowance_bytes:usize,pub owner_epoch:Option<u64>,pub interest:Option<Interest>,pub refresh_ms:u32,pub lamplight_shadows:bool,pub ultra_filter:bool}
+pub struct Status{pub people_simple:Option<bool>,pub map_passes:u64,pub world_draws:u64,pub actor_draws:u64,pub vegetation_draws:u64,pub umbrella_instances:u64,pub active:bool,pub coverage_ready:bool,pub size:u32,pub gpu_bytes:u64,pub gpu_allowance_bytes:u64,pub cpu_allowance_bytes:usize,pub owner_epoch:Option<u64>,pub interest:Option<Interest>,pub refresh_ms:u32,pub lamplight_shadows:bool,pub ultra_filter:bool}
 impl crate::Renderer{
- pub fn sun_shadow_status(&self,epoch:u64)->Option<Status>{let maps=&self.shared_atmosphere.as_ref()?.sun_shadows;let last=maps.last.lock().unwrap();let [map_passes,world_draws,actor_draws,vegetation_draws]=*maps.counts.lock().unwrap();Some(Status{people_simple:last.map(|i|i.people_simple),map_passes,world_draws,actor_draws,vegetation_draws,active:last.is_some(),coverage_ready:last.is_some_and(|i|i.owner_epoch==epoch)&&maps.coverage.load(std::sync::atomic::Ordering::Relaxed),size:maps.size,gpu_bytes:u64::from(maps.size).pow(2)*4+(GPU_BYTES-TEXTURE_BYTES),gpu_allowance_bytes:u64::from(maps.size).pow(2)*4+(GPU_ALLOWANCE_BYTES-TEXTURE_BYTES),cpu_allowance_bytes:CPU_BYTES,owner_epoch:last.map(|i|i.owner_epoch),interest:last.map(|i|i.interest),refresh_ms:if maps.every_frame{0}else{24},lamplight_shadows:false,ultra_filter:self.shadow_quality().soft})}
+ pub fn sun_shadow_status(&self,epoch:u64)->Option<Status>{let maps=&self.shared_atmosphere.as_ref()?.sun_shadows;let last=maps.last.lock().unwrap();let [map_passes,world_draws,actor_draws,vegetation_draws,umbrella_instances]=*maps.counts.lock().unwrap();Some(Status{people_simple:last.map(|i|i.people_simple),map_passes,world_draws,actor_draws,vegetation_draws,umbrella_instances,active:last.is_some(),coverage_ready:last.is_some_and(|i|i.owner_epoch==epoch)&&maps.coverage.load(std::sync::atomic::Ordering::Relaxed),size:maps.size,gpu_bytes:u64::from(maps.size).pow(2)*4+(GPU_BYTES-TEXTURE_BYTES),gpu_allowance_bytes:u64::from(maps.size).pow(2)*4+(GPU_ALLOWANCE_BYTES-TEXTURE_BYTES),cpu_allowance_bytes:CPU_BYTES,owner_epoch:last.map(|i|i.owner_epoch),interest:last.map(|i|i.interest),refresh_ms:if maps.every_frame{0}else{24},lamplight_shadows:false,ultra_filter:self.shadow_quality().soft})}
 }

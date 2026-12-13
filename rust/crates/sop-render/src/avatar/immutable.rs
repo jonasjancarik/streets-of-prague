@@ -6,6 +6,38 @@ use sop_world::{
     streaming::{Cache, TemporaryCpu, TemporaryGpu},
 };
 use std::mem::size_of;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// One outstanding batch per pool. Only the render owner retires the loans.
+// A later synchronous service upload can drain the entire queue first. Each
+// batch has a distinct signal so a late callback cannot retire newer writes.
+struct UploadFence {
+    done: Arc<AtomicBool>,
+    started: web_time::Instant,
+}
+impl UploadFence {
+    fn new() -> Self {
+        Self { done: Arc::new(AtomicBool::new(false)), started: web_time::Instant::now() }
+    }
+    fn complete(&self) -> Result<bool> {
+        let done = self.done.load(Ordering::Acquire);
+        ensure!(done || self.started.elapsed().as_secs() < 30, "avatar immutable upload deadline");
+        Ok(done)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn stale_avatar_completion_cannot_retire_replacement_writes() {
+    let first = UploadFence::new();
+    let callback = Arc::clone(&first.done);
+    drop(first);
+    let next = UploadFence::new();
+    callback.store(true, Ordering::Release);
+    assert!(!next.complete().unwrap());
+    next.done.store(true, Ordering::Release);
+    assert!(next.complete().unwrap());
+}
 
 const IMAGES: usize = 78; // actual 77 base/uniform chains plus the neutral normal
 const MESHES: usize = 14;
@@ -95,13 +127,15 @@ pub(crate) struct Pool {
     device: wgpu::Device,
     images: Vec<ImageRow>,
     meshes: Vec<MeshRow>,
+    pending: Option<UploadFence>,
     // All handles/entries and their per-resource references drop first.
     _memory: TemporaryCpu,
 }
 impl Pool {
     fn new<T>(renderer: &Renderer, cache: &Cache<T>) -> Result<Self> {
         let bytes =
-            size_of::<Self>() + IMAGES * size_of::<ImageRow>() + MESHES * size_of::<MeshRow>();
+            size_of::<Self>() + size_of::<[usize; 8]>() // signal allocation and callback capture
+            + IMAGES * size_of::<ImageRow>() + MESHES * size_of::<MeshRow>();
         let memory = cache
             .reserve_temporary_cpu(bytes)
             .context("avatar immutable catalogue headers")?;
@@ -119,6 +153,7 @@ impl Pool {
             device: renderer.device.clone(),
             images,
             meshes,
+            pending: None,
             _memory: memory,
         })
     }
@@ -277,7 +312,12 @@ impl Pool {
         };
         self.add_image(device, queue, cache, ImageKey::neutral(), &flat, reserve)
     }
+    fn queued(&self) -> bool {
+        self.images.iter().any(|row| row.upload.is_some())
+            || self.meshes.iter().any(|row| row.upload.is_some())
+    }
     fn acknowledged(&mut self) {
+        self.pending = None;
         for row in &mut self.images {
             row.upload = None;
         }
@@ -294,13 +334,11 @@ impl Pool {
                 .sum::<u64>() as usize
     }
     pub(super) fn complete(&self, source: &PreparedAvatar) -> bool {
-        self.mesh(mesh_key(source)).is_some()
-            && self.image(ImageKey::neutral()).is_some()
-            && source
-                .source
-                .images
-                .iter()
-                .all(|image| self.image(ImageKey::source(image)).is_some())
+        let mesh = mesh_key(source);
+        let ready = |key| self.images.iter().any(|row| row.key == key && row.upload.is_none());
+        self.meshes.iter().any(|row| row.key == mesh && row.upload.is_none())
+            && ready(ImageKey::neutral())
+            && source.source.images.iter().all(|image| ready(ImageKey::source(image)))
     }
     pub(super) fn resource_bytes(&self, source: &PreparedAvatar) -> Result<(u64, u64)> {
         let (body, phone) = self
@@ -393,6 +431,52 @@ impl Renderer {
         pool.meshes.push(MeshRow{key:mesh_key(source),body,phone,upload:None});
         Ok(())
     }
+    /// Called even before asking for more funding. Otherwise a partly
+    /// uploaded bank could wait on the very staging credit it already owns.
+    pub fn poll_background_avatar_upload(&mut self) -> Result<bool> {
+        let Some(pool) = &self.avatar_immutable else { return Ok(true) };
+        let Some(fence) = &pool.pending else { return Ok(true) };
+        pool.check(self)?;
+        self.poll_device_loss()?;
+        if !fence.complete()? {
+            return Ok(false);
+        }
+        self.poll_device_loss()?;
+        self.avatar_immutable.as_mut().unwrap().acknowledged();
+        Ok(true)
+    }
+
+    /// The civilian extension owns its decoded source across redraws. Submit
+    /// even a partial batch and revisit the same source after acknowledgement.
+    pub fn prepare_background_avatar_immutable<T>(
+        &mut self,
+        cache: &Cache<T>,
+        source: &PreparedAvatar,
+        reserve: &mut impl FnMut(usize) -> Option<TemporaryGpu>,
+    ) -> Result<bool> {
+        if self.avatar_immutable.is_none() {
+            self.avatar_immutable = Some(Pool::new(self, cache)?);
+        }
+        self.avatar_immutable.as_ref().unwrap().check(self)?;
+        let pool = self.avatar_immutable.as_mut().unwrap();
+        if pool.pending.is_some() {
+            return Ok(false);
+        }
+        if pool.complete(source) {
+            return Ok(true);
+        }
+        let ready = pool.prepare(&self.device, &self.queue, cache, source, reserve)?;
+        if !pool.queued() {
+            return Ok(ready);
+        }
+        let fence = UploadFence::new();
+        let signal = Arc::clone(&fence.done);
+        pool.pending = Some(fence);
+        self.queue.submit([]);
+        self.queue.on_submitted_work_done(move || signal.store(true, Ordering::Release));
+        Ok(false)
+    }
+
     pub async fn prepare_source_avatar_immutable<T>(
         &mut self,
         cache: &Cache<T>,

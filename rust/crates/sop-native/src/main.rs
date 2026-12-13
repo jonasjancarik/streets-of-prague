@@ -8964,8 +8964,8 @@ impl App {
             if gpu.renderer.hud_lines().is_some_and(|lines| lines.ends_with(rows)) {
                 pointer_layout = gpu.renderer.hud_layout();
             }
-        } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
-        } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.player_air.active(){if let Some(rows)=self.player_air.rows(&world,self.progress.health.value,passenger_hud){let rows=self.police.hud(rows,self.pause_menu.status().language);gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
+        } else if self.boats.active()||(!g.driving&&g.walker.flight.is_none()&&self.boats.owner.as_ref().is_some_and(|o|o.near([g.walker.x,g.walker.y],g.active_ground(&world).height(g.walker.x,g.walker.y)+g.walker.z+g.walker.perch,&world.boat_waters()).is_some())){if let Some(rows)=self.boats.rows(&world,g,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if self.ferries.active()||(!g.driving&&g.walker.flight.is_none()&&self.ferries.near([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.ferries.rows([g.walker.x,g.walker.y],self.progress.season_day,self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if self.funicular.active()||(!g.driving&&g.walker.flight.is_none()&&self.funicular.boardable([g.walker.x,g.walker.y],true).is_some()){if let Some(rows)=self.funicular.rows([g.walker.x,g.walker.y],self.progress.wallet.balance,passenger_hud){gpu.renderer.gameplay_hud(heading, rows,gpu.config.width,gpu.config.height);}
         } else if (g.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&g.car))||self.bus_service.active() || (!self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some())&&self.bus_service.owner.as_ref().is_some_and(|o|o.board.selected.is_some())) {
@@ -10694,8 +10694,8 @@ impl ApplicationHandler<Event> for App {
                 metro_source,
                 street_lamp_source,
             ) => {
-                // This new canonical scene cancels only unpublished synchronous
-                // asset warming. Its paid Renderer resources/Queue remain owned;
+                // The new scene cancels unpublished warming. An in-flight CPU
+                // decode keeps its loan. Paid Renderer resources stay owned and
                 // accepted complete donor data stays in the old owners to handoff.
                 self.avatar_donor_warm=None;
                 let mut ironwork_handoff=None;
@@ -11369,6 +11369,7 @@ impl ApplicationHandler<Event> for App {
                 }
             }
             WindowEvent::RedrawRequested => {
+                let mut redraw = self.profiler.redraw();
                 self.hold_manual_quality_pause();
                 // Poll delivers the actual callback even when an idle lost
                 // device reports QueueEmpty. Retire before streaming uploads.
@@ -11725,6 +11726,7 @@ impl ApplicationHandler<Event> for App {
                     self.sync_audio_state();
                 }
                 sample.audio_ms = elapsed(audio_clock);
+                let paint_clock = self.profiler.clock();
                 let Some(window) = self.window.clone() else {
                     return;
                 };
@@ -11861,11 +11863,14 @@ impl ApplicationHandler<Event> for App {
                     return;
                 };
                 drop(packets);
+                sample.picture_ms = elapsed(paint_clock);
                 let acquire_clock = self.profiler.clock();
-                match gpu.surface.get_current_texture() {
+                let texture = gpu.surface.get_current_texture();
+                sample.acquire_ms = elapsed(acquire_clock);
+                if let Some(r) = &mut redraw { r.acquire_ms = sample.acquire_ms; }
+                match texture {
                     wgpu::CurrentSurfaceTexture::Success(frame)
                     | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                        sample.acquire_ms = elapsed(acquire_clock);
                         let profile =
                             self.profiler.trace.enabled && self.options.diagnostics != "basic";
                         let draw = (|| -> Result<sop_render::diagnostics::DrawStats> {
@@ -11956,6 +11961,9 @@ impl ApplicationHandler<Event> for App {
                                 .collect_source_gpu(gpu.renderer.source_gpu_samples());
                             sample.diagnostics_ms = elapsed(poll_clock);
                             sample.cpu_work_ms += sample.diagnostics_ms;
+                        }
+                        if let Some(mut work) = redraw.take() {
+                            work.record(&mut sample);
                         }
                         self.profiler.frame(sample, sim_at, &gpu.renderer.queue);
                         self.last_redraw = Some(now);
@@ -12115,6 +12123,19 @@ impl ApplicationHandler<Event> for App {
                     && w.inner_size().height > 0
             });
         if rendering {
+            // Before the first actor exists no swapchain present can pace
+            // this wait. Pump uploads and readiness regularly, but let tile
+            // workers run between polls. Explicit event redraws still win.
+            if !self.options.scripted && self.startup_pending()
+                && !self.held_start_preview() && !self.presentation_frame_ready
+                && !self.retained_r2_frame() && !self.exit_requested
+            {
+                let due = self.last_frame + Duration::from_millis(4);
+                if Instant::now() < due {
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(due));
+                    return;
+                }
+            }
             if let Some(hz) = self.options.test_render_hz {
                 // Optional detail work must not turn a scripted presentation
                 // limit into FIFO rendering. Actual required pages/lifecycle

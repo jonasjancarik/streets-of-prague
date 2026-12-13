@@ -18,7 +18,66 @@ struct Upload {
     memory: Option<TemporaryCpu>,
     retained: bool,
 }
+impl Upload {
+    fn new(index: usize, picture: PreparedAvatar, memory: TemporaryCpu, retained: bool) -> Result<Box<Self>> {
+        ensure!(
+            picture.source.choice.index() == index
+                && picture.retained_bytes() + size_of::<Self>() + 2 * size_of::<usize>() <= memory.bytes(),
+            "actual donor decoded identity and construction bound"
+        );
+        Ok(Box::new(Self {
+            choice: index,
+            picture: Some(picture),
+            memory: Some(memory),
+            retained,
+        }))
+    }
+}
+
+// One paid CPU job. The task owns no device, RNG, world, or actor. On
+// cancellation a running decoder still holds its own loan until it exits.
+struct Decode {
+    choice: usize,
+    task: tokio::task::JoinHandle<Result<Box<Upload>>>,
+}
+impl Drop for Decode {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+impl Decode {
+    async fn collect(slot: &mut Option<Self>) -> Result<Option<Box<Upload>>> {
+        if !slot.as_ref().is_some_and(|job| job.task.is_finished()) {
+            return Ok(None);
+        }
+        // A JoinHandle may only be polled to completion once, including
+        // when an asset fails to decode. A retry must start a fresh job.
+        let mut job = slot.take().expect("finished donor decode");
+        let upload = (&mut job.task).await.context("civilian avatar worker stopped")??;
+        ensure!(job.choice == upload.choice, "actual donor decoder choice");
+        Ok(Some(upload))
+    }
+
+    fn start(assets: crate::assets::Assets, index: usize, memory: TemporaryCpu) -> Self {
+        let task = tokio::spawn(async move {
+            let choice = AvatarChoice::new(index as u8)?;
+            let glb = assets.read_bounded(&format!("rocketbox/{}.glb", choice.id()), 8 * 1024 * 1024).await?;
+            let motion = assets.read_bounded("rocketbox/clips.bin", 8 * 1024 * 1024).await?;
+            let actions = assets.read_bounded("rocketbox/actions.bin", 8 * 1024 * 1024).await?;
+            tokio::task::spawn_blocking(move || {
+                let picture = PreparedAvatar::prepare(
+                    choice, &glb, &motion, &actions,
+                    AvatarAppearance { look: None, outfit: -1 },
+                )?;
+                Upload::new(index, picture, memory, false)
+            }).await.context("civilian avatar decoder stopped")?
+        });
+        Self { choice: index, task }
+    }
+}
+
 pub struct Warm {
+    decoding: Option<Decode>,
     sources: [Option<Arc<PreparedAvatar>>; 14],
     original: Arc<crate::native_avatar_donor_data::Original>,
     memory: [Option<TemporaryCpu>; 14],
@@ -87,6 +146,7 @@ impl Warm {
             sources
         };
         Ok(Box::new(Self {
+            decoding: None,
             sources,
             original,
             memory,
@@ -137,56 +197,32 @@ impl Warm {
             choice != 9,
             "actual initial M013 bank retained before donor extension"
         );
-        if self
-            .upload
-            .as_ref()
-            .is_none_or(|upload| upload.choice != choice)
-        {
-            let Some(memory) = funding
-                .cache
-                .reserve_temporary_cpu(MAX_FOREGROUND_AVATAR_CPU_BYTES)
-            else {
+        if self.decoding.is_some() {
+            let Some(upload) = Decode::collect(&mut self.decoding).await? else {
+                self.wait = Some("actual donor CPU decode");
+                return Ok(false);
+            };
+            ensure!(
+                upload.memory.as_ref().is_some_and(|p| funding.cache.owns_temporary_cpu(p)),
+                "actual donor decoder cache"
+            );
+            self.upload = Some(upload);
+        }
+        if self.upload.as_ref().is_none_or(|upload| upload.choice != choice) {
+            // Device recovery can require an earlier bank again. The old
+            // unpublished result cannot replace that bank or its identity.
+            self.upload = None;
+            let Some(memory) = funding.cache.reserve_temporary_cpu(MAX_FOREGROUND_AVATAR_CPU_BYTES) else {
                 self.wait = Some("actual donor decode CPU credit");
                 return Ok(false);
             };
-            let (picture, retained) = if let Some(source) = &self.sources[choice] {
-                (source.rebuild_upload()?, true)
+            if let Some(source) = &self.sources[choice] {
+                self.upload = Some(Upload::new(choice, source.rebuild_upload()?, memory, true)?);
             } else {
-                let choice = AvatarChoice::new(choice as u8)?;
-                let glb = assets
-                    .read_bounded(&format!("rocketbox/{}.glb", choice.id()), 8 * 1024 * 1024)
-                    .await?;
-                let motion = assets
-                    .read_bounded("rocketbox/clips.bin", 8 * 1024 * 1024)
-                    .await?;
-                let actions = assets
-                    .read_bounded("rocketbox/actions.bin", 8 * 1024 * 1024)
-                    .await?;
-                (
-                    PreparedAvatar::prepare(
-                        choice,
-                        &glb,
-                        &motion,
-                        &actions,
-                        AvatarAppearance {
-                            look: None,
-                            outfit: -1,
-                        },
-                    )?,
-                    false,
-                )
-            };
-            ensure!(
-                picture.retained_bytes() + size_of::<Upload>() + 2 * size_of::<usize>()
-                    <= memory.bytes(),
-                "actual donor decoded construction bound"
-            );
-            self.upload = Some(Box::new(Upload {
-                choice,
-                picture: Some(picture),
-                memory: Some(memory),
-                retained,
-            }));
+                self.decoding = Some(Decode::start(assets.clone(), choice, memory));
+                self.wait = Some("actual donor CPU decode");
+                return Ok(false);
+            }
         }
         let upload = self.upload.as_ref().expect("funded actual donor upload");
         let picture = upload
@@ -195,12 +231,11 @@ impl Warm {
             .expect("actual funded decoded donor");
         let cache = funding.cache;
         if !renderer
-            .prepare_source_avatar_immutable(cache, picture, &mut |bytes| {
+            .prepare_background_avatar_immutable(cache, picture, &mut |bytes| {
                 funding.reserve_background(bytes, &mut self.pending_gpu)
-            })
-            .await?
+            })?
         {
-            self.wait = Some("actual immutable donor GPU credit");
+            self.wait = Some("actual immutable donor GPU credit or submission");
             return Ok(false);
         }
         let bytes = usize::try_from(renderer.source_role_picture_gpu_bytes(picture, 1)?.total())?;
@@ -233,8 +268,8 @@ impl Warm {
             .failed
             .take()
             .expect("actual completed donor GPU preparation");
-        // The helper acknowledged all preparation writes and dropped the
-        // transient one-pose bank before this real retained-loan contraction.
+        // Immutable writes were acknowledged before the material bindings
+        // were created. Only the actual retained handles stay charged.
         let mut unused = credit.gpu.split_owned(0)?;
         credit.gpu.prepare_transfer(&mut unused, actual)?.publish();
         credit.upload = None;
@@ -268,7 +303,7 @@ impl Warm {
     }
     pub fn finish(self: Box<Self>) -> Result<Arc<Prepared>> {
         ensure!(
-            self.upload.is_none() && self.sources.iter().all(Option::is_some),
+            self.decoding.is_none() && self.upload.is_none() && self.sources.iter().all(Option::is_some),
             "complete actual donor CPU handoff"
         );
         if let Some(base) = &self.base {
@@ -291,7 +326,58 @@ impl Warm {
         }))
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"loaded":self.sources.iter().flatten().count(),"catalogue":14,"pending_donor":self.upload.as_ref().map(|p|p.choice),"wait":self.wait,"decoded_credit":self.upload.as_ref().map(|p|p.memory.as_ref().map(|p|p.bytes()))})
+        serde_json::json!({"loaded":self.sources.iter().flatten().count(),"catalogue":14,"pending_donor":self.upload.as_ref().map(|p|p.choice).or_else(||self.decoding.as_ref().map(|p|p.choice)),"wait":self.wait,"decoded_credit":self.upload.as_ref().map(|p|p.memory.as_ref().map(|p|p.bytes()))})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::streaming::{Budget, Cache};
+
+    #[test]
+    fn failed_decode_is_consumed_once() {
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        runtime.block_on(async {
+            let mut slot = Some(Decode {
+                choice: 1,
+                task: tokio::spawn(async { anyhow::bail!("asset unavailable") }),
+            });
+            assert!(Decode::collect(&mut slot).await.unwrap().is_none());
+            tokio::task::yield_now().await;
+            assert!(Decode::collect(&mut slot).await.is_err());
+            assert!(slot.is_none());
+            assert!(Decode::collect(&mut slot).await.unwrap().is_none());
+        });
+    }
+
+    #[test]
+    #[ignore = "requires the actual fourteen Rocketbox assets"]
+    fn actual_donor_worker_keeps_one_loan_and_the_full_catalogue_order() {
+        let cache = Cache::<()>::new(Budget {
+            tiles: 1, jobs: 1, cpu_bytes: MAX_FOREGROUND_AVATAR_CPU_BYTES, gpu_bytes: 1,
+        }).unwrap();
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public");
+        let assets = crate::assets::Assets::new(root.to_str().unwrap()).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let loan = || cache.reserve_temporary_cpu(MAX_FOREGROUND_AVATAR_CPU_BYTES).unwrap();
+            let cancelled = Decode::start(assets.clone(), 0, loan());
+            drop(cancelled);
+            tokio::task::yield_now().await;
+            assert_eq!(cache.counts().cpu_bytes, 0);
+            for index in (0..14).filter(|i| *i != 9) {
+                let mut worker = Decode::start(assets.clone(), index, loan());
+                assert!(cache.reserve_temporary_cpu(1).is_none());
+                let upload = (&mut worker.task).await.unwrap().unwrap();
+                assert_eq!(upload.choice, index);
+                assert_eq!(upload.picture.as_ref().unwrap().source.choice.index(), index);
+                assert!(cache.owns_temporary_cpu(upload.memory.as_ref().unwrap()));
+                assert_eq!(cache.counts().cpu_bytes, MAX_FOREGROUND_AVATAR_CPU_BYTES);
+                drop(upload);
+                assert_eq!(cache.counts().cpu_bytes, 0);
+            }
+        });
     }
 }
 

@@ -8,6 +8,13 @@ impl App {
         if !self.options.stream {
             return Ok(true);
         }
+        // Even a held simulation or higher-priority actor can be waiting
+        // on this upload's staging share. Poll before either admission gate.
+        if let Some(gpu) = &mut self.gpu
+            && !gpu.renderer.poll_background_avatar_upload()?
+        {
+            return Ok(self.crowd_visuals.as_ref().is_none_or(|v| v.donors.is_none()));
+        }
         if self.population_picture_held()? || self.city_continuation.is_some() {
             return Ok(true);
         }

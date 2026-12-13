@@ -16,7 +16,7 @@ pub struct PassengerHud {
 }
 
 impl PassengerHud {
-    fn text(self, en: &'static str, cs: &'static str) -> &'static str {
+    pub(crate) fn text(self, en: &'static str, cs: &'static str) -> &'static str {
         if self.lang == Lang::Cs { cs } else { en }
     }
 
@@ -120,6 +120,78 @@ impl PassengerHud {
                 self.text("to speed up", "zrychlíš jízdu")
             );
         }
+    }
+
+    pub fn boat(
+        self,
+        rows: &mut [String; 4],
+        kind: sop_core::boats::Kind,
+        aboard: bool,
+        can_land: bool,
+    ) -> Option<()> {
+        use sop_core::boats::Kind;
+        for row in rows.iter_mut() {
+            row.clear();
+        }
+        let (name, board) = match kind {
+            Kind::Swan => (
+                self.text("SWAN BOAT", "LABUŤ"),
+                self.text("GET IN THE SWAN", "NASTOUPIT DO LABUTĚ"),
+            ),
+            Kind::Pedal => (
+                self.text("PEDAL BOAT", "ŠLAPADLO"),
+                self.text("GET IN THE PEDAL BOAT", "NASTOUPIT DO ŠLAPADLA"),
+            ),
+            Kind::Cruise => return None,
+        };
+        rows[0].push_str(name);
+        if aboard {
+            rows[1].push_str(if self.pad {
+                self.text("RT/LT PEDAL   LS TURN", "RT/LT ŠLAPAT   LS ZATÁČET")
+            } else {
+                self.text("W/S PEDAL   A/D TURN", "W/S ŠLAPAT   A/D ZATÁČET")
+            });
+            if can_land {
+                let _ = write!(rows[2], "{} {}", self.interact(), self.text("GET OUT BY THE BANK", "VYSTOUPIT U BŘEHU"));
+            } else {
+                rows[2].push_str(self.text("RETURN TO A REACHABLE BANK", "VRAŤ SE K PŘÍSTUPNÉMU BŘEHU"));
+            }
+        } else {
+            let _ = write!(rows[1], "{} {board}", self.interact());
+        }
+        Some(())
+    }
+
+    pub fn flight_prompts(
+        self,
+        rows: &mut [String; 4],
+        landed: bool,
+        low_roof: bool,
+        failed: bool,
+        can_jump: bool,
+    ) {
+        let climb = if self.pad { "A" } else { self.text("SPACE", "MEZERNÍK") };
+        let descend = if self.pad { "LB" } else { "SHIFT" };
+        let exit = self.interact();
+        rows[1].clear();
+        rows[3].clear();
+        if failed {
+            rows[1].push_str(self.text("ENGINE FAILED", "SELHÁNÍ MOTORU"));
+        } else if landed {
+            let _ = write!(rows[1], "{climb} {}   {exit} {}", self.text("TAKE OFF", "VZLÉTNOUT"), self.text("GET OUT", "VYSTOUPIT"));
+        } else if low_roof {
+            rows[1].push_str(self.text("FIND A FLATTER SPOT TO LAND", "NAJDI ROVNĚJŠÍ MÍSTO K PŘISTÁNÍ"));
+        } else {
+            let _ = write!(rows[1], "{climb} {}   {descend} {}", self.text("CLIMB", "STOUPAT"), self.text("DESCEND", "KLESAT"));
+        }
+        if can_jump {
+            let _ = write!(rows[3], "{exit} {}   ", self.text("JUMP OUT", "VYSKOČIT"));
+        }
+        rows[3].push_str(if landed {
+            self.text("GET OUT TO SAVE", "PRO ULOŽENÍ VYSTUP")
+        } else {
+            self.text("LAND AND EXIT TO SAVE", "PRO ULOŽENÍ PŘISTAŇ A VYSTUP")
+        });
     }
 
     pub fn ferry(
@@ -274,6 +346,43 @@ mod tests {
         pad: false,
         decision: None,
     };
+
+    #[test]
+    fn actual_boat_kinds_device_switch_and_bank_availability() {
+        use sop_core::boats::Kind;
+        let mut r = std::array::from_fn(|_| String::with_capacity(128));
+        PAD.boat(&mut r, Kind::Swan, false, false).unwrap();
+        assert_eq!(r[1], "X NASTOUPIT DO LABUTĚ");
+        PAD.boat(&mut r, Kind::Swan, true, true).unwrap();
+        assert_eq!(r[1], "RT/LT ŠLAPAT   LS ZATÁČET");
+        assert_eq!(r[2], "X VYSTOUPIT U BŘEHU");
+        KEYS.boat(&mut r, Kind::Pedal, true, false).unwrap();
+        assert_eq!(r[1], "W/S PEDAL   A/D TURN");
+        assert_eq!(r[2], "RETURN TO A REACHABLE BANK");
+        KEYS.boat(&mut r, Kind::Pedal, false, false).unwrap();
+        assert_eq!(r[1], "E GET IN THE PEDAL BOAT");
+        assert!(r[2].is_empty());
+        assert!(PAD.boat(&mut r, Kind::Cruise, false, false).is_none());
+        assert!(r.iter().all(String::is_empty));
+    }
+
+    #[test]
+    fn helicopter_landing_failure_and_bailout_use_source_priority() {
+        let mut r = std::array::from_fn(|_| String::with_capacity(128));
+        PAD.flight_prompts(&mut r, true, true, false, false);
+        assert_eq!(r[1], "A VZLÉTNOUT   X VYSTOUPIT");
+        PAD.flight_prompts(&mut r, false, false, false, true);
+        assert_eq!(r[1], "A STOUPAT   LB KLESAT");
+        assert!(r[3].starts_with("X VYSKOČIT"));
+        KEYS.flight_prompts(&mut r, false, true, false, false);
+        assert_eq!(r[1], "FIND A FLATTER SPOT TO LAND");
+        assert!(!r[3].contains("JUMP"));
+        KEYS.flight_prompts(&mut r, false, false, true, true);
+        assert_eq!(r[1], "ENGINE FAILED");
+        assert!(r[3].starts_with("E JUMP OUT"));
+        KEYS.flight_prompts(&mut r, false, false, false, false);
+        assert_eq!(r[1], "SPACE CLIMB   SHIFT DESCEND");
+    }
 
     #[test]
     fn fare_rows_replace_previous_controls_without_touching_names() {

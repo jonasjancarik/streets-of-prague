@@ -1,6 +1,19 @@
 //! Allocation-free SHA-256 for public canonical asset fingerprints only.
-//! Original implementation of FIPS180-4 §§4.1.2,4.2.2,5.1.1,5.3.3,6.2.
+//! Native uses the same pinned ring as the network stack. The portable
+//! implementation follows FIPS180-4 §§4.1.2,4.2.2,5.1.1,5.3.3,6.2.
 //! Not a general crypto API or a claim of NIST/CAVP module validation.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    ring::digest::digest(&ring::digest::SHA256, bytes)
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 has a fixed 32-byte digest")
+}
+
+#[cfg(target_arch = "wasm32")]
+pub use portable_sha256 as sha256;
+
+#[cfg(any(test, target_arch = "wasm32"))]
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -11,7 +24,8 @@ const K: [u32; 64] = [
     0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
-pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+#[cfg(any(test, target_arch = "wasm32"))]
+pub fn portable_sha256(bytes: &[u8]) -> [u8; 32] {
     // All callers cap public asset sizes far below the FIPS2^64-bit domain.
     let mut state = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
@@ -35,6 +49,7 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
     }
     result
 }
+#[cfg(any(test, target_arch = "wasm32"))]
 fn compress(state: &mut [u32; 8], block: &[u8; 64]) {
     let mut w = [0u32; 64];
     for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
@@ -111,6 +126,7 @@ mod tests {
                 .map(|i| u8::from_str_radix(&msg[i..i + 2], 16).unwrap())
                 .collect::<Vec<_>>();
             let expected: [u8; 64] = c["md"].as_str().unwrap().as_bytes().try_into().unwrap();
+            assert_eq!(portable_sha256(&bytes), digest(&expected));
             assert_eq!(sha256(&bytes), digest(&expected));
         }
         assert_eq!(f["nist_count"], 129);

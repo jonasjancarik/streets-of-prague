@@ -125,37 +125,32 @@ impl State {
         let target=self.target(world)?.context("actual inspector aircraft target")?;
         Ok(Some(native_police::inspector::AirObserver::new(key,target)?))
     }
-    pub fn rows(&mut self, world: &impl sop_core::play::Ground, hp: f64) -> Option<&[String]> {
+    pub fn rows(
+        &mut self,
+        world: &impl sop_core::play::Ground,
+        hp: f64,
+        hud: crate::native_passenger_hud::PassengerHud,
+    ) -> Option<&[String]> {
+        use sop_core::helicopter;
         use std::fmt::Write;
         let (_, s) = self.current()?;
-        let landed = sop_core::helicopter::landed(world, s).ok()?;
-        let height = sop_core::helicopter::clearance(world, s).ok()?;
-        for row in &mut self.rows {
-            row.clear();
-        }
+        let landed = helicopter::landed(world, s).ok()?;
+        let under = helicopter::surface(world, s.point, s.z).ok()?;
+        let height = s.z - under.height;
+        self.rows[0].clear();
+        self.rows[2].clear();
         let _ = write!(
-            self.rows[0],
-            "HELICOPTER   {:.0} KM/H   HP {:.0}",
-            s.speed() * 3.6,
-            hp
+            self.rows[0], "{}   {:.0} KM/H   HP {:.0}",
+            hud.text("HELICOPTER", "VRTULNÍK"), s.speed() * 3.6, hp
         );
-        self.rows[1].push_str(if landed {
-            "SPACE TAKE OFF   E GET OUT"
-        } else {
-            "SPACE CLIMB   SHIFT DESCEND"
-        });
-        if s.damage >= 100. {
-            self.rows[2].push_str("ENGINE FAILED");
-        } else {
-            let _ = write!(self.rows[2], "{:.0} M UP   DAMAGE {:.0}%", height, s.damage);
-        }
-        self.rows[3].push_str(if !s.wrecked && height >= 2. {
-            "E JUMP OUT   LAND AND EXIT TO SAVE"
-        } else if landed {
-            "GET OUT TO SAVE"
-        } else {
-            "LAND AND EXIT TO SAVE"
-        });
+        let _ = write!(
+            self.rows[2], "{:.0} {}   {} {:.0}%", height, hud.text("M UP", "M NAD ZEMÍ"),
+            hud.text("DAMAGE", "POŠKOZENÍ"), s.damage
+        );
+        hud.flight_prompts(
+            &mut self.rows, landed, height < 1. && under.level == helicopter::ROOFTOP,
+            s.damage >= 100., !s.wrecked && height >= 2.,
+        );
         Some(&self.rows)
     }
     #[cfg(feature = "rapier-physics")]

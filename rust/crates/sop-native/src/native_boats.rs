@@ -303,6 +303,7 @@ impl State {
         &mut self,
         world: &GroundView<'_>,
         game: &sop_core::play::Game,
+        hud: crate::native_passenger_hud::PassengerHud,
     ) -> Option<&[String]> {
         let o = self.owner.as_ref()?;
         let waters = world.boat_waters();
@@ -316,24 +317,8 @@ impl State {
                 &waters,
             )
         })?;
-        for s in &mut self.rows {
-            s.clear();
-        }
-        self.rows[0].push_str(match o.list[id.0].kind {
-            boats::Kind::Swan => "SWAN BOAT",
-            boats::Kind::Pedal => "PEDAL BOAT",
-            boats::Kind::Cruise => return None,
-        });
-        if o.me.is_some() {
-            self.rows[1].push_str("W/S PEDAL   A/D TURN");
-            self.rows[2].push_str(if o.landing(id, &waters).is_some() {
-                "E GET OUT BY THE BANK"
-            } else {
-                "RETURN TO A REACHABLE BANK"
-            });
-        } else {
-            self.rows[1].push_str("E TAKE BOAT");
-        }
+        let aboard = o.me.is_some();
+        hud.boat(&mut self.rows, o.list[id.0].kind, aboard, aboard && o.landing(id, &waters).is_some())?;
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {

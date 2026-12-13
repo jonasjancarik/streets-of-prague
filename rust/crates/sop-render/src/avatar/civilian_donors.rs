@@ -91,6 +91,61 @@ impl Renderer {
             root.frame.status.capacity == CIVILIAN_ROOM,
             "same global48 pose capacity"
         );
+        // Once the immutable pool has uploaded and acknowledged the actual
+        // model, only its material uniforms differ. Use this device's root
+        // pipelines, pose and bindings directly. Building a transient SELF
+        // and a one-instance pose bank also compiled the same shaders again
+        // for every additional civilian during play.
+        if let Some(pool) = &self.avatar_immutable
+            && pool.complete(source)
+        {
+            pool.check(self)?;
+            self.device_loss.poll_and_check(&self.device, &self.lighting_owner)?;
+            super::super::validate_source(source, &self.device.limits())?;
+            let (body, phone, textures) = pool.assets(source)?;
+            let frame = Frame::new(1)?;
+            let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let (materials, sampler) = self.avatar_materials(
+                source, &textures, &root.legacy[0].get_bind_group_layout(2),
+            );
+            let validation = validation.pop();
+            let oom = oom.pop();
+            let validation = validation.await;
+            let oom = oom.await;
+            if let Some(error) = validation.or(oom) {
+                anyhow::bail!("civilian donor material preparation: {error}");
+            }
+            self.device_loss.poll_and_check(&self.device, &self.lighting_owner)?;
+            let mut donor = ReadyCityAvatars {
+                owner: source.source.identity(),
+                renderer: self.hatch_owner.clone(),
+                scene: self.source_scene.as_ref().map(SceneOwner::new),
+                body, phone, materials,
+                _textures: textures,
+                _sampler: sampler,
+                texture_bytes: 0,
+                pose: root.pose.clone(),
+                pose_credit: root.pose_credit.clone(),
+                bind: root.bind.clone(),
+                legacy: root.legacy.clone(),
+                source: root.source.clone(),
+                frame,
+                first_instance: 0,
+                draw_instances: Some(0),
+                draw_phones: None,
+                pose_dirty: std::sync::atomic::AtomicBool::new(false),
+                donors: Vec::new(),
+                borrowed_pose: true,
+                coarse: None,
+                preparation_pose_overlap_bytes: 0,
+            };
+            donor.frame.packed = Vec::new();
+            donor.frame.ids = Vec::new();
+            donor.frame.identity_scratch = Vec::new();
+            donor.check(self)?;
+            return Ok(donor);
+        }
         let mut donor = self
             .prepare_role_avatars_mode_inner(
                 source,

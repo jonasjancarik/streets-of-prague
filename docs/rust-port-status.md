@@ -1,5 +1,21 @@
 # Rust engine port: remaining-stage ledger
 
+## R461 civilian preparation and vehicle controls (14 Dec)
+
+The native host now decodes one fully charged civilian model off the presentation thread. Immutable model uploads retire on actual queue completion, including partial batches. The 13 additional models reuse the current device’s civilian pipelines and pose bank. Recovery still requires the complete accepted roster. Before a playable actor exists, idle cold redraws wait up to 4 ms between polls. The interactive report now includes picture preparation and work on redraws that did not present.
+
+The same 15,678,512 bytes of production avatar data took 40.35 and 39.74 ms per hashing pass with the portable implementation, 3.64 and 3.77 ms with the existing pinned native ring dependency. Fingerprints matched. WebAssembly retains the portable path. These are isolated costs. R460 remains the delivered player pending matched runs.
+
+Boat and helicopter controls follow the current language and device. Restored Source rooftop landing and engine-failure prompt priority from src/main.ts. All 14 real avatar models passed held rain and guide grip checks. Native and shared strict checks passed, plus 40 focused host, 17 world and nine renderer checks. One renderer invoice ignored. Integrated shadow, guide, player, performance and hardware controller acceptance remain open.
+
+## R460 playable preview promoted (13 Dec)
+
+Opt3 4c55051b from 421c3f216 passed all three private player checks with 18 families and eight banks. The Jiráskův start walked 2.024 m west, saved, restored from the menu and reopened in a fresh process. Water reflected nine boats in Third and Eye with the expected overhead suppression. The walker is dark at 23:25 under the bridge. Wet driving at 24 km/h, GPU recovery with 335 matching live spray drops, braking, exit, walking and save/load passed. Spray edges remain visible. Receipts 1797200747255-1648 and 1797201039939-34860.
+
+Matched 960×640 High DX12 FIFO rainy Lidická with one-second identity sampling, R459 → R460 after 10 s warmup over 30 s. Completed ticks/s 48.69 → 47.12, simulation ms/tick 8.58 → 8.70, recorded CPU work ms/tick 12.48 → 13.04 excluding acquisition and some presentation preparation. FPS 24.70 → 24.63, interval p95 62.03 → 62.61 ms. Shadow triangles/frame 6.91M → 1.64M. Encoded GPU work averaged 9.03 ms, lighting 4.11 ms, acquisition 10.30 ms. Four-wheelers 16 → 57 vs 16 → 59 previously. Parking-origin slots 4 → 19 vs 4 → 22. Adjacent sampled parked handle changes 1/560 vs 1/555. No reported Motion or physics fault. No throughput win.
+
+Ordinary Auto F5 and exit saves validated after 2,972 observed ticks. T opened and closed normally. Auto reached 47.85 ticks/s, 23.17 FPS and 79.89 ms p95 with 6/1,183 parking handle changes. Thirteen donor stalls around 60 ms and over 112,000 fixed High cold preparation passes need attention. See .codex-attachments/r460-playable-batch. No new complete tracker capability.
+
 ## R460 parking workers, secondary views and walking under bridges (13 Dec)
 
 At the R459 Auto High to Medium transition, step 2,023 waited for parking while one funded CPU donor occupied a worker. Live parking may use the remaining slot only with headroom, valid tickets and no competing work or pressure. The parser can borrow the full worker quote up front and refund the unused balance on join. Exclusive constructor handback now restores a smaller SourceGround loan to Generated only if the entire gap fits. Exact parking queries retain validated row indices and contact queries reuse full identity marks within the snapshot. No new vehicle retirement rule.

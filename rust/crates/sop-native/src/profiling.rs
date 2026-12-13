@@ -96,6 +96,11 @@ pub struct Frame {
     pub extraction_ms: f64,
     pub audio_ms: f64,
     pub acquire_ms: f64,
+    pub picture_ms: f64,
+    pub redraw_work_ms: Option<f64>,
+    pub unpresented_work_ms: f64,
+    pub unpresented_redraws: u64,
+    pub unpresented_acquire_ms: f64,
     pub draw: DrawStats,
     pub present_ms: f64,
     pub diagnostics_ms: f64,
@@ -121,7 +126,48 @@ pub struct Completion {
     pub at_ms: f64,
     pub submit_to_completion_ms: f64,
 }
+// Count RedrawRequested work through presentation, even on earlier returns
+// before submission. Keep the historical phase sum for matched old traces.
+// Exclude acquisition on both paths. These are elapsed times on the main
+// thread, so worker CPU, event handling and driver time outside redraw are
+// outside the measurement.
+#[derive(Default)]
+struct Deferred {
+    work_ms: f64,
+    acquire_ms: f64,
+    count: u64,
+}
+pub struct Redraw {
+    pending: Arc<Mutex<Deferred>>,
+    began: Instant,
+    pub acquire_ms: f64,
+    submitted: bool,
+}
+impl Redraw {
+    fn work_ms(&self) -> f64 {
+        (self.began.elapsed().as_secs_f64() * 1000. - self.acquire_ms).max(0.)
+    }
+    pub fn record(&mut self, frame: &mut Frame) {
+        let prior = std::mem::take(&mut *self.pending.lock().unwrap());
+        frame.redraw_work_ms = Some(prior.work_ms + self.work_ms());
+        frame.unpresented_redraws = prior.count;
+        frame.unpresented_work_ms = prior.work_ms;
+        frame.unpresented_acquire_ms = prior.acquire_ms;
+        self.submitted = true;
+    }
+}
+impl Drop for Redraw {
+    fn drop(&mut self) {
+        if self.submitted { return; }
+        let mut p = self.pending.lock().unwrap();
+        p.work_ms += self.work_ms();
+        p.acquire_ms += self.acquire_ms;
+        p.count += 1;
+    }
+}
+
 pub struct Profiler {
+    deferred: Arc<Mutex<Deferred>>,
     pub trace: Arc<Trace>,
     pub detailed: bool,
     pub frames: Vec<Frame>,
@@ -142,6 +188,7 @@ impl Profiler {
         Self {
             trace,
             detailed,
+            deferred: Default::default(),
             frames: Vec::new(),
             gpu: Vec::new(),
             source_gpu: Vec::new(),
@@ -155,6 +202,14 @@ impl Profiler {
             dropped_gpu_samples: 0,
             dropped_inputs: 0,
         }
+    }
+    pub fn redraw(&self) -> Option<Redraw> {
+        self.clock().map(|began| Redraw {
+            pending: self.deferred.clone(),
+            began,
+            acquire_ms: 0.,
+            submitted: false,
+        })
     }
     pub fn clock(&self) -> Option<Instant> {
         (self.trace.enabled && self.detailed).then(Instant::now)
@@ -381,6 +436,26 @@ mod tests {
         assert_eq!(s["p99"], 120.);
         assert_eq!(s["over_50_ms"], 2);
         assert_eq!(s["over_100_ms"], 1);
+    }
+    #[test]
+    fn pre_submission_redraws_are_charged_once_to_the_next_frame() {
+        let p = Profiler::new(Arc::new(Trace::new(true)), true);
+        let mut sample = Frame::default();
+        for _ in 0..3 {
+            let mut work = p.redraw().unwrap();
+            work.began -= std::time::Duration::from_millis(8);
+            work.acquire_ms = 3.;
+        }
+        p.redraw().unwrap().record(&mut sample);
+        assert!(sample.unpresented_work_ms >= 15.);
+        assert_eq!(sample.unpresented_redraws, 3);
+        assert_eq!(sample.unpresented_acquire_ms, 9.);
+        assert!(sample.redraw_work_ms.unwrap() >= sample.unpresented_work_ms);
+        p.redraw().unwrap().record(&mut sample);
+        assert_eq!(sample.unpresented_redraws, 0);
+        assert_eq!(sample.unpresented_work_ms, 0.);
+        assert_eq!(sample.unpresented_acquire_ms, 0.);
+        assert!(Profiler::new(Arc::new(Trace::new(true)), false).redraw().is_none());
     }
     #[test]
     fn diagnostic_buffers_have_hard_limits() {

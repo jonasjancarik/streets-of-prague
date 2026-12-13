@@ -56,12 +56,16 @@ if (process.argv[2] === '--interactive') {
     console.log(JSON.stringify({dir, binary:run.binary, adapter:trace.metadata.adapter, present:trace.metadata.present,
       choice, tiers, size:frames[0].size, fps:frames.length/30, seconds, ticks,
       simulationMsPerTick:perTick('simulation_ms'), cpuWorkMsPerTick:perTick('cpu_work_ms'),
+      redrawWorkMsPerTick:perTick('redraw_work_ms'),
+      unpresentedWorkMsPerTick:perTick('unpresented_work_ms'),
+      unpresentedRedraws:frames.every(f=>Number.isSafeInteger(f.unpresented_redraws))
+        ? frames.slice(1).reduce((n,f)=>n+f.unpresented_redraws,0) : null,
       tickSource:exact?'submitted frames':'observed game status', ticksPerSecond:ticks/seconds,
       held:exact ? frames.filter(f=>f.fixed_step_held).length : null,
       blockedTiles:exact ? frames.filter(f=>f.required_tiles_missing>0).length : null,
       hdr:stats(samples.map(s=>s.hdr_scene_ms)),
       ...Object.fromEntries(['encoder_ms','lamps_probe_sun_ms','mirrors_ms','between_passes_ms','output_hud_ms'].map(k=>[k,stats(samples.map(s=>s[k]))])),
-      ...Object.fromEntries(['interval_ms','simulation_ms','stream_install_ms','extraction_ms','acquire_ms','present_ms'].map(k=>[k,stats(frames.map(f=>f[k]))]))
+      ...Object.fromEntries(['interval_ms','simulation_ms','stream_install_ms','extraction_ms','picture_ms','acquire_ms','present_ms'].map(k=>[k,stats(frames.map(f=>f[k]))]))
     }));
   }
   process.exit(0);

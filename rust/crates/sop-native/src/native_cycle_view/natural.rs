@@ -753,6 +753,101 @@ mod tests {
         )
         .unwrap()
     }
+    fn walking_person(id: CityActorId, choice: usize) -> PersonPose {
+        PersonPose {
+            id,
+            revision: Default::default(),
+            appearance: Appearance {
+                group: 1,
+                person: 0,
+                choice,
+                look: SourceLook {
+                    hex: [0x928374, 0x293847, 0x564738, 0x756483],
+                    sleeves: true,
+                },
+            },
+            rider_seed: None,
+            animation: Default::default(),
+            transform: sop_core::presentation::Transform {
+                origin: [3., 2., 0.],
+                axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+            },
+            held: false,
+        }
+    }
+    #[test]
+    #[ignore = "requires the actual fourteen Rocketbox assets"]
+    fn actual_guide_and_rain_grips_use_each_selected_donor_hand() {
+        use crate::native_avatar_donor_data::{Memory, Original, Prepared};
+        use sop_world::models::{avatar::{AvatarAppearance, AvatarChoice, MAX_FOREGROUND_AVATAR_CPU_BYTES}, umbrellas};
+        use sop_world::streaming::{Budget, Cache};
+        let cache = Cache::<()>::new(Budget {
+            tiles: 1, jobs: 1, cpu_bytes: 256 * 1024 * 1024, gpu_bytes: 1,
+        }).unwrap();
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/rocketbox");
+        let read = |file: &str| std::fs::read(data.join(file)).unwrap();
+        let header = cache.reserve_temporary_cpu(size_of::<Prepared>() + 2 * size_of::<usize>()).unwrap();
+        let mut rows = std::array::from_fn(|_| None);
+        let sources: [_; 14] = std::array::from_fn(|i| {
+            let mut loan = cache.reserve_temporary_cpu(MAX_FOREGROUND_AVATAR_CPU_BYTES).unwrap();
+            let choice = AvatarChoice::new(i as u8).unwrap();
+            let mut p = PreparedAvatar::prepare(
+                choice, &read(&format!("{}.glb", choice.id())), &read("clips.bin"), &read("actions.bin"),
+                AvatarAppearance { look: None, outfit: -1 },
+            ).unwrap();
+            p.release_upload_pixels();
+            loan.shrink_to(p.retained_bytes() + 2 * size_of::<usize>()).unwrap();
+            rows[i] = Some(loan);
+            Arc::new(p)
+        });
+        let p = sources[9].clone();
+        let original = Original::new(&cache, p.clone()).unwrap();
+        drop(rows[9].take());
+        let models = Arc::new(Prepared {
+            sources, original, memory: std::sync::Mutex::new(Memory { rows, header }),
+        });
+        let graph = GraphBudget::new(Default::default());
+        let ids = sop_core::city_identity::CityIds::new(&graph, 14).unwrap();
+        let mut cohort = Cohort::new(&graph).unwrap();
+        cohort.set_donors(&p, models.clone()).unwrap();
+        let owners: Vec<_> = (0..14).map(|_| ids.allocate().unwrap()).collect();
+        let people: Vec<_> = owners.iter().enumerate().map(|(i, a)| walking_person(a.id(), i)).collect();
+        let mut claims = Claims::default();
+        claims.begin();
+        for person in &people {
+            let key = Key::person(person.id, person.revision, person.appearance.choice);
+            assert!(claims.offer(key, 3., true, true, 36., 24, 1));
+        }
+        claims.finish(36., 24);
+        let staged = cohort.stage_donors(&claims, &p).unwrap();
+        cohort.install_donor_slots(&claims, staged, &p).unwrap();
+        cohort.claims = claims;
+        let camera = Camera {
+            eye: [0., 1.7, 0.], target: [3., 1.7, -2.], up: [0., 1., 0.], fov: 60., near: 0.1,
+        };
+        let mut rng = Default::default();
+        for person in people {
+            let i = person.appearance.choice;
+            let source = &models.sources[i].source;
+            let packet = cohort.packet(
+                &p, sop_world::models::avatar::source_outfit, person, camera, 1. / 60., 1., true, &mut rng,
+            ).unwrap();
+            let hand = cohort.hand(&p, person.id, person.revision).unwrap().unwrap();
+            let node = source.rig.nodes.iter().position(|n| n.name == "Bip01_L_Hand").unwrap();
+            let controller = &cohort.slots.iter().find(|c| c.donor == i).unwrap().controller;
+            let model = glam::DMat4::from_cols_array_2d(&packet.uniform().body.model.map(|c| c.map(f64::from)));
+            let joint = (model * controller.evaluator().globals()[node]).transform_point3(glam::DVec3::ZERO);
+            assert_eq!(joint.to_array(), hand);
+            for serial in [i as u64, 1_010_188] {
+                let grip = umbrellas::gripped(serial, hand, 0.72).unwrap();
+                assert!(grip.transform_point3(glam::dvec3(0.1, 1.22, 0.)).distance(joint) < 1e-8);
+            }
+        }
+        cohort.reset(&p).unwrap();
+        for owner in owners {
+            assert!(cohort.hand(&p, owner.id(), Default::default()).unwrap().is_none());
+        }
+    }
     #[test]
     fn actual_m013_controller_credit_refusal_identity_pause_rain_and_refund() {
         let p = prepared();
@@ -780,26 +875,7 @@ mod tests {
         let ids = sop_core::city_identity::CityIds::new(&GraphBudget::new(Default::default()), 2)
             .unwrap();
         let lease = ids.allocate().unwrap();
-        let person = PersonPose {
-            id: lease.id(),
-            revision: Default::default(),
-            appearance: Appearance {
-                group: 1,
-                person: 0,
-                choice: 9,
-                look: SourceLook {
-                    hex: [0x928374, 0x293847, 0x564738, 0x756483],
-                    sleeves: true,
-                },
-            },
-            rider_seed: None,
-            animation: Default::default(),
-            transform: sop_core::presentation::Transform {
-                origin: [3., 2., 0.],
-                axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
-            },
-            held: false,
-        };
+        let person = walking_person(lease.id(), 9);
         let k = Key::person(person.id,person.revision,person.appearance.choice);
         cohort.claims.begin();
         assert!(cohort.claims.offer(k, 3., true, true, 36., 24, 1));

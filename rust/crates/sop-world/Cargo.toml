@@ -21,6 +21,7 @@ image = { version = "=0.25.8", default-features = false, features = ["png", "jpe
 basisu = { version = "=0.1.0", default-features = false, features = ["std", "zstd"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 meshopt = { version = "=0.7.0" }
+ring = "=0.17.14"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "=0.3.107"
