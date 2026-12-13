@@ -168,6 +168,44 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
     eprintln!("actual captured standing reader: {total} source rows,{roots} roots, input={}, work={work}/65536; required={needed}, unsupported={unsupported}; records={}B",if exact.is_some(){"exact recorded swept bounds"}else{"PARTIAL conservative Source-class dimensions/1.3m sweeps"},Trunks::records_bytes());
 }
 #[test]
+fn standing_body_rows_keep_ties_and_continue_after_singleton_windows() {
+    let mut scratch = BodyScratch::new();
+    for z in [64., 0., 32.] {
+        for x in (-30..=30).rev() {
+            for half in [0., 0.125, 1.] {
+                let center = DVec3::new(f64::from(x), 0., z);
+                let radius = DVec3::new(half, 1., 1.);
+                scratch.push(Bounds { min: center - radius, max: center + radius }).unwrap();
+            }
+        }
+    }
+    let mut work = 0;
+    let q = body_query(&mut scratch, &mut work).unwrap();
+    for i in -64..=64 {
+        for width in [0., 0.125, 1., 12., 64.] {
+            let x = f64::from(i) / 2.;
+            let mut billed = work;
+            let mut scan = q.candidates([x, -1., x + width, 65.], &mut billed).unwrap();
+            let clip = scan.clip;
+            for expected in q.bodies.iter().filter(|b| b.max.x >= clip[0] && b.min.x <= clip[2]) {
+                assert!(std::ptr::eq(scan.next(&mut billed).unwrap().unwrap(), expected));
+            }
+            assert!(scan.next(&mut billed).unwrap().is_none());
+        }
+    }
+    let mut scan = q.candidates([0., 0., 0., 64.], &mut work).unwrap();
+    assert!(scan.next(&mut work).unwrap().is_some());
+    // The second exact hit is in the already admitted range. Its one
+    // remaining bounds read is legal at the ceiling, never above it.
+    let mut last = scan;
+    let mut work = 65535;
+    assert!(last.next(&mut work).unwrap().is_some());
+    assert_eq!(work, 65536);
+    assert!(matches!(scan.next(&mut work), Err(Error::Limit)));
+    assert_eq!(work, 65537);
+}
+
+#[test]
 fn standing_body_rows_match_ordered_search_across_mask_edges() {
     for span in [63,64,200] {
         let mut scratch=BodyScratch::new();

@@ -414,18 +414,41 @@ impl<'a> BodyCandidates<'a> {
                 self.cursor=self.rows.len();return Ok(None);
             }
             let first=usize::from(row.first);let bodies=&self.bodies[first..usize::from(row.end)];
-            let start = bodies.partition_point(|b| {*work+=1;centre_x(b)<self.lower});
-            if *work>65536{return Err(Error::Limit);}
-            // Nothing can lie in the closed interval after an empty lower
-            // suffix. Otherwise read its actual first centre once; most remote
-            // trees miss here without repeating the complete upper search.
-            if start==bodies.len(){continue;}
-            *work+=1;let first_centre=centre_x(&bodies[start]);
-            if *work>65536{return Err(Error::Limit);}
-            if first_centre>self.upper{continue;}
-            let end = start+bodies[start..].partition_point(|b| {*work+=1;centre_x(b)<=self.upper});
-            if *work > 65536 {return Err(Error::Limit);}
-            self.at=first+start;self.until=first+end;
+            // Retain the centre of the first qualifying suffix during the
+            // lower-bound search. Remote trees can reject the entire suffix
+            // without a second bounds read. Equal centres stay in the window.
+            let (mut lo, mut hi) = (0, bodies.len());
+            let mut first_centre = f64::INFINITY;
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                *work += 1;
+                if *work > 65536 { return Err(Error::Limit); }
+                let centre = centre_x(&bodies[mid]);
+                if centre < self.lower {
+                    lo = mid + 1;
+                } else {
+                    hi = mid;
+                    first_centre = centre;
+                }
+            }
+            if lo == bodies.len() { continue; }
+            *work += 1;
+            if *work > 65536 { return Err(Error::Limit); }
+            if first_centre > self.upper { continue; }
+            self.at = first + lo;
+            // Small windows are common. Probe the next centre once, then
+            // retain the logarithmic upper bound on a dense remainder.
+            let mut end = lo + 1;
+            if end < bodies.len() {
+                *work += 1;
+                if *work > 65536 { return Err(Error::Limit); }
+                if centre_x(&bodies[end]) <= self.upper {
+                    end += 1;
+                    end += bodies[end..].partition_point(|b| { *work += 1; centre_x(b) <= self.upper });
+                    if *work > 65536 { return Err(Error::Limit); }
+                }
+            }
+            self.until = first + end;
         }
     }
 }
