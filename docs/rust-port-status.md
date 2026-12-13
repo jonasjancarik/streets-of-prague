@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R399 · Pedestrians and parked vehicles
+
+R399 gives pedestrians 75 kg of effective contact mass and keeps wheel rays off them. Over 1,800 Scene ticks at Újezd B the original Hatch moved 4.58 cm without damage. The old build moved 25.72 m. Both saw person 1298 at tick 35 with the same approach speed. Later crowd contacts differed. Neither diagnostic reproduced the earlier rollover.
+
+The [first trace](evidence/rust-tram-passenger-smoke/1797138299032-20120/result.json) queried the absent tick-zero readback. The [R398 trace](evidence/rust-tram-passenger-smoke/1797138356918-14364/impact.jsonl) then caught opposing pedestrians 1298 and 1196. One registered 72,409 N·s at zero closing speed. The [R399 run](evidence/rust-tram-passenger-smoke/1797138842316-6444/result.json) recorded 388 original-car pedestrian contacts with a maximum of 0.435 N·s. Across all cars 1,633 pedestrian contacts included two above 3 m/s. No claim about the resulting individual injury callbacks. Each run sampled 1,716 replies, including gaps of up to five Scene ticks during normal waiting. PID 19084 exited 0 in the 177.663 s check.
+
+4c35459a1 preserves authored movement and the incoming velocity for contact delivery. Rapier solves the approach without repeatedly applying position correction for an overlap already present in the Source pose. The 75 kg value is a tuning choice. Eight actor tests and four related checks passed with pinned dependencies (.codex-attachments/r399physf*.log). Strict 9.979 s, opt3 109.777 s, frozen 556fbdb4. R385 remains the preview. Wider vehicle tuning and performance are open.
+
+The [first Tours observer](evidence/rust-rapier-praha-smoke/1797139032141-8228/result.json) failed after 88.303 s at the new daytime scene. The full packet guard received compact wait validation. All three native processes exited 0.
+
+[Full waiting replies](evidence/rust-rapier-praha-smoke/1797139167387-13732/product-tours.json) passed in 107.849 s, including ordinary first Start, Continue and New. All three native processes exited 0. The first natural daytime group formed at Scene tick 121 at Malá Strana Bridge Tower. Guide slot 1585 generation 1 had 12 members and matching umbrella serial 1010188. The player was 296 m away. Neither [Eye](evidence/rust-rapier-praha-smoke/1797139167387-13732/product-tours-eye.png) nor [overhead](evidence/rust-rapier-praha-smoke/1797139167387-13732/product-tours-overhead.png) establishes close guide appearance. Shared Wasm compilation passed in 13.098 s.
+
+[Kampa departure](evidence/rust-rapier-praha-smoke/1797139380691-6064/product-tours.json) passed in 205.879 s. R399 verified natural tour formation and departure. The Kampa guide walked 1.523 m toward Malá Strana Bridge Tower by tick 3901. All 16 original members retained full IDs and showed positive pace and walk animation. Close guide visuals and full itineraries remain open. The first walking sample was at tick 3661. Members follow their moving Hold targets. Fifteen had moved more than 0.5 m at the [final sample](evidence/rust-rapier-praha-smoke/1797139380691-6064/actual-tour-walk.json). The three native processes exited 0. The maintained observer now selects full replies for Tours even if compact waits were requested. Its self-test passed. Both successful runs explicitly used full replies before this observer edit.
+
 ## 13 December 2026 — R398 · Moving tram exits
 
 R398 boarded scheduled T3 301 at Újezd B, paid 46 Kč, displaced the driver into the live crowd and drove 294 ticks under throttle. E at 5.570723 m/s applied the middle-section velocity times 0.6, a 2.2 s fall and 6.684867 damage. The same tram coasted 0.278336 m over the next three ticks.

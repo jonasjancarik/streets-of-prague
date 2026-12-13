@@ -652,7 +652,9 @@ export async function main(argv,scenario=null){
   const manualQualityCheck=argv.includes('--manual-quality-check');
   assert(!manualQualityCheck||scenario?.sourceDefaultR2&&scenario.initialFoot&&!scenario.ownedSeed,'manual F11 check requires the existing full Source saved-Foot R2 route');
   const resumeCheck=argv.includes('--resume-check')||groundSpacingCheck||lookCheck||roofCheck||manualQualityCheck;
-  const briefWhenWaiting=argv.includes('--brief-when-waiting');
+  // Tours validates packet diagnostics and full Crowd identities on every
+  // reply. Compact waiting projections omit both, even during a valid hold.
+  const briefWhenWaiting=argv.includes('--brief-when-waiting')&&!productToursCheck;
   const briefOwnedDrive=argv.includes('--brief-owned-drive');assert(!briefOwnedDrive||scenario?.ownedDriveProjection===true,'compact owned drive requires the ordinary parked observer');
   const fixedGraphics=graphicsInput(argv);
   assert(!(productFeatureCheck||productPlayCheck)||fixedGraphics==='auto','product feature check preserves canonical Source Auto; no manual preset tour');
