@@ -18,6 +18,13 @@ pub enum KeyCode {
     Escape,
     KeyB,
     KeyJ,
+    KeyP,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    Gameplay,
+    Panel,
+    Metro,
 }
 const DEAD: f64 = 0.18;
 const BUTTON_KEYS: [(usize, KeyCode); 11] = [
@@ -173,6 +180,18 @@ impl State {
         street: bool,
         dt: f64,
     ) -> Frame {
+        let context = if panel { Context::Panel } else { Context::Gameplay };
+        self.poll_context(raw, focused, context, street, dt)
+    }
+
+    pub fn poll_context(
+        &mut self,
+        raw: Option<Raw>,
+        focused: bool,
+        context: Context,
+        street: bool,
+        dt: f64,
+    ) -> Frame {
         let mut frame = Frame {
             zoom: 1.,
             ..Default::default()
@@ -191,6 +210,8 @@ impl State {
         let mut desired = 0u16;
         if connected != self.connected {
             if self.connected.is_some() {
+                // Held buttons on a replacement device are not fresh menu presses.
+                self.held = buttons;
                 self.latched = buttons;
             }
             self.active = false;
@@ -217,7 +238,7 @@ impl State {
             let hit = buttons & !self.held;
             let (x, y) = (dead(x), dead(y));
             if self.active {
-                if panel {
+                if context != Context::Gameplay {
                     self.latched = buttons;
                     let way = self.direction(x, y, dt).or_else(|| {
                         [
@@ -233,11 +254,23 @@ impl State {
                     if let Some(key) = way {
                         frame.tap(key);
                     }
-                    if hit & 1 != 0 {
-                        frame.tap(KeyCode::Enter);
-                    }
-                    if hit & 2 != 0 {
-                        frame.tap(KeyCode::Escape);
+                    if context == Context::Metro {
+                        // Metro accepts both Space and E. One physical sample
+                        // must never confirm both a fare and a destination.
+                        if hit & (1 << 9) != 0 {
+                            frame.tap(KeyCode::KeyP);
+                        } else if hit & 2 != 0 {
+                            frame.tap(KeyCode::Escape);
+                        } else if hit & 5 != 0 {
+                            frame.tap(KeyCode::Enter);
+                        }
+                    } else {
+                        if hit & 1 != 0 {
+                            frame.tap(KeyCode::Enter);
+                        }
+                        if hit & 2 != 0 {
+                            frame.tap(KeyCode::Escape);
+                        }
                     }
                 } else {
                     self.latched &= buttons;
@@ -326,6 +359,32 @@ mod tests {
             buttons,
             ..Default::default()
         }
+    }
+    #[test]
+    fn metro_actions_do_not_repeat_or_leak_into_gameplay() {
+        let mut s = State::default();
+        let mut presses = |buttons, context| {
+            s.poll_context(Some(raw(buttons)), true, context, true, 0.016)
+                .changes().filter(|c| c.down).map(|c| c.key).collect::<Vec<_>>()
+        };
+        use Context::{Gameplay, Metro, Panel};
+        assert_eq!(presses(4, Gameplay), [KeyCode::KeyE]);
+        assert!(presses(4, Metro).is_empty());
+        for (buttons, expected) in [
+            (1, KeyCode::Enter), (4, KeyCode::Enter), (5, KeyCode::Enter),
+            (7, KeyCode::Escape), (1 << 9, KeyCode::KeyP),
+            (1 << 15, KeyCode::ArrowRight),
+        ] {
+            assert!(presses(0, Metro).is_empty());
+            assert_eq!(presses(buttons, Metro), [expected]);
+            assert!(presses(buttons, Metro).is_empty());
+            assert!(presses(buttons, Gameplay).is_empty());
+        }
+        assert!(presses(0, Panel).is_empty());
+        assert!(presses(4 | (1 << 9), Panel).is_empty());
+        let replacement = Raw { id: 2, ..raw(1) };
+        let f = s.poll_context(Some(replacement), true, Metro, true, 0.016);
+        assert!(!f.changes().any(|c| c.down));
     }
     #[test]
     fn source_actions_are_edges_and_hold_release_is_shared() {

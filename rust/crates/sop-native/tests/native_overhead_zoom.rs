@@ -71,6 +71,7 @@ fn actual_native_line_pixel_dpr_mapping_and_existing_source_pad_are_not_new_came
         -100.
     );
     assert!(wheel_delta(MouseScrollDelta::LineDelta(0., 1.), 0.).is_err());
+    use native_gamepad::Context::{Gameplay, Metro, Panel};
     let mut pad = native_gamepad::State::default();
     let mut zoom = State::default();
     let raw = native_gamepad::Raw {
@@ -78,15 +79,16 @@ fn actual_native_line_pixel_dpr_mapping_and_existing_source_pad_are_not_new_came
         ..Default::default()
     };
     for _ in 0..60 {
-        let f = pad.poll(Some(raw), true, false, false, 1. / 60.);
+        let f = pad.poll(Some(raw), true, Gameplay, false, 1. / 60.);
         assert_eq!(f.look_degrees, [0., 0.]);
         zoom.pad(f.zoom).unwrap();
     }
     assert!((zoom.factor() - (1.2f64).exp()).abs() < 1e-12);
     for (focused, panel, street) in [
-        (false, false, false),
-        (true, true, false),
-        (true, false, true),
+        (false, Gameplay, false),
+        (true, Panel, false),
+        (true, Metro, false),
+        (true, Gameplay, true),
     ] {
         let f = pad.poll(Some(raw), focused, panel, street, 1. / 60.);
         assert_eq!(f.zoom, 1.);
@@ -97,7 +99,7 @@ fn actual_native_line_pixel_dpr_mapping_and_existing_source_pad_are_not_new_came
             ..Default::default()
         }),
         true,
-        false,
+        Gameplay,
         false,
         1. / 60.,
     );

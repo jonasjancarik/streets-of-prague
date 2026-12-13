@@ -49,6 +49,7 @@ struct Watch {
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct RowKey {
+    pad: bool,
     phase: Option<Phase>,
     lang: Lang,
     choice: usize,
@@ -600,7 +601,7 @@ impl State {
             near: if street { 0.2 } else { 1. },
         }))
     }
-    pub fn rows(&mut self, lang: Lang, wallet: &Wallet) -> Result<&[String]> {
+    pub fn rows(&mut self, lang: Lang, wallet: &Wallet, pad: bool) -> Result<&[String]> {
         if !self.active() {
             self.rows.clear();
             return Ok(&self.rows);
@@ -618,6 +619,7 @@ impl State {
             )
         });
         let key = RowKey {
+            pad,
             phase: self.phase,
             lang,
             choice: self.choice,
@@ -683,7 +685,10 @@ impl State {
                     }
                 ));
                 self.rows.push(
-                    if cs {
+                    if pad {
+                        if cs { "DPAD/LS výběr - A/X potvrdit - B zpět" }
+                        else { "DPAD/LS choose - A/X confirm - B back" }
+                    } else if cs {
                         "W/S vyber - E potvrdit - Esc zpet"
                     } else {
                         "W/S choose - E confirm - Esc back"
@@ -693,7 +698,8 @@ impl State {
             }
             Phase::Pick => {
                 self.rows.push(format!(
-                    "A/D: {}",
+                    "{}: {}",
+                    if pad { "DPAD/LS < >" } else { "A/D" },
                     p.network
                         .lines()
                         .iter()
@@ -728,7 +734,10 @@ impl State {
                     ));
                 }
                 self.rows.push(
-                    if cs {
+                    if pad {
+                        if cs { "DPAD/LS stanice - A/X jet - B zpět" }
+                        else { "DPAD/LS station - A/X go - B back" }
+                    } else if cs {
                         "W/S stanice - E jet - Esc zpet"
                     } else {
                         "W/S station - E go - Esc back"
@@ -784,6 +793,8 @@ impl State {
                         } else {
                             "Preparing your arrival..."
                         }
+                    } else if pad {
+                        if cs { "A/X přeskočit cestu" } else { "A/X skip ride" }
                     } else {
                         if cs {
                             "E preskocit cestu - kolecko priblizeni"
@@ -796,7 +807,9 @@ impl State {
             }
         }
         self.rows.push(
-            if cs {
+            if pad {
+                if cs { "MENU nabídka" } else { "MENU pause" }
+            } else if cs {
                 "P nabidka - F5 ulozit"
             } else {
                 "P menu - F5 save"

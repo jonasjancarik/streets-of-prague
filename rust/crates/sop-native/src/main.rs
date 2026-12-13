@@ -7790,13 +7790,21 @@ impl App {
         if self.exit_after_source.is_some() { return; }
         let start = self.start.screen.is_open();
         let photo = self.photo.active();
-        let panel = start || photo || self.navigation_map.active() || self.metro_trip.active() || self.pause_menu.is_open()
+        let other_panel = start || photo || self.navigation_map.active() || self.pause_menu.is_open()
             || self.settings_panel.is_open() || self.weather.borrow().open
             || self.controls_help.is_open()
             || self.audio_settings.is_open()
             || self.first_person_settings.is_open()
             || self.saved_games.is_open()
             || self.transfer.is_open();
+        let context = if other_panel {
+            native_gamepad::Context::Panel
+        } else if self.metro_trip.active() {
+            native_gamepad::Context::Metro
+        } else {
+            native_gamepad::Context::Gameplay
+        };
+        let panel = context != native_gamepad::Context::Gameplay;
         let frame = self.pad.poll(
             raw,
             focused
@@ -7805,7 +7813,7 @@ impl App {
                     || (self.mvp.is_some()
                         && !self.menu_loading
                         && !(self.pending_restore.is_some() || self.cold_startup.is_some()))),
-            panel,
+            context,
             self.game.view != View::Overhead,
             dt,
         );
@@ -8747,7 +8755,7 @@ impl App {
             let rows = self.pause_menu.rows(pause_snapshot);
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13), gpu.config.width, gpu.config.height);
         } else if self.metro_trip.active() {
-            match self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet) {
+            match self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad()) {
                 Ok(rows)=>gpu.renderer.hud(rows,gpu.config.width,gpu.config.height),
                 Err(e)=>{self.failure=Some(format!("Metro UI: {e:#}"));return;}
             }

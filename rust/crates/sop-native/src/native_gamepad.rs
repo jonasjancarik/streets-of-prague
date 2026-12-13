@@ -10,7 +10,7 @@ mod haptics;
 mod hints;
 pub use device::Device;
 pub use haptics::{BlastSink, Haptics, Kind as HapticKind};
-pub use gamepad::Raw;
+pub use gamepad::{Context, Raw};
 pub use hints::Hints;
 #[derive(Default)]
 pub struct State(gamepad::State);
@@ -30,11 +30,11 @@ impl State {
         &mut self,
         raw: Option<Raw>,
         focused: bool,
-        panel: bool,
+        context: Context,
         street: bool,
         dt: f64,
     ) -> Frame {
-        Frame(self.0.poll(raw, focused, panel, street, dt))
+        Frame(self.0.poll_context(raw, focused, context, street, dt))
     }
     pub fn key_down(&self, key: KeyCode) -> bool {
         let logical = match key {
@@ -90,6 +90,7 @@ impl Frame {
                 SharedKey::Escape => KeyCode::Escape,
                 SharedKey::KeyB => KeyCode::KeyB,
                 SharedKey::KeyJ => KeyCode::KeyJ,
+                SharedKey::KeyP => KeyCode::KeyP,
             },
             down: c.down,
         })
