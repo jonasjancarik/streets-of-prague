@@ -195,7 +195,7 @@ impl State {
             MissionState::Offer => {
                 let family = k.family.ok_or(Error::Invalid)?;
                 self.scratch[0].push_str(match family {
-                    Family::Tram=>text(k.lang,"Tram control - job offer","Tramvajový dispečink - nabídka práce"),
+                    Family::Tram=>text(k.lang,"Tram control - job offer","Dispečink tramvají - nabídka práce"),
                     Family::Ambulance=>text(k.lang,"Ambulance control - job offer","Dispečink záchranky - nabídka práce"),
                     Family::Fire=>text(k.lang,"Fire control - job offer","Hasičský dispečink - nabídka práce"),
                     Family::Getaway=>text(k.lang,"Venca from the Regulars - job offer","Venca od Štamgastů - nabídka práce"),
@@ -236,7 +236,7 @@ impl State {
                         )
                     }
                 } else if family==Family::Tram {
-                    if cs{write!(self.text,"Když už sedíš v kabině: obsluž dalších 5 zastávek. Na každé zastav a otevři dveře.")}else{write!(self.text,"Since you’re in the cab anyway: serve the next 5 stops. Stop at each one and open the doors.")}
+                    if cs{write!(self.text,"Když už jsi v kabině: čeká tě 5 zastávek. Na každé zastav a otevři dveře.")}else{write!(self.text,"Since you’re in the cab anyway: serve the next 5 stops. Stop at each one and open the doors.")}
                 } else if family == Family::Courier {
                     let minutes = k.minutes.ok_or(Error::Invalid)?;
                     if cs {
@@ -296,7 +296,7 @@ impl State {
             MissionState::On => {
                 let family = k.family.ok_or(Error::Invalid)?;
                 let title = match family {
-                    Family::Tram=>text(k.lang,"Tram shift","Tramvajová směna"),
+                    Family::Tram=>text(k.lang,"Tram shift","Směna v tramvaji"),
                     Family::Taxi => text(k.lang, "Taxi fare", "Taxikaření"),
                     Family::Ambulance=>text(k.lang,"Patient run","Převoz pacienta"),
                     Family::Fire=>text(k.lang,"Fire call","Výjezd k požáru"),
@@ -344,8 +344,8 @@ impl State {
                 } else if family==Family::Tram {
                     let (served,open)=k.tram.ok_or(Error::Invalid)?;
                     if open{write!(self.text,"{} ({served} {} 5)",text(k.lang,"Wait for everyone to get on and off","Počkej, až všichni nastoupí a vystoupí"),text(k.lang,"of","z")).expect("String write");}
-                    else if k.from.len>0{if cs{write!(self.text,"Zastav u zastávky {} a otevři dveře ({served} z 5)",k.from)}else{write!(self.text,"Stop at {} and open the doors ({served} of 5)",k.from)}.expect("String write");}
-                    else{write!(self.text,"{} ({served} {} 5)",text(k.lang,"Drive on to the next stop","Pokračuj k další zastávce"),text(k.lang,"of","z")).expect("String write");}
+                    else if k.from.len>0{if cs{write!(self.text,"Zastav na zastávce {} a otevři dveře ({served} z 5)",k.from)}else{write!(self.text,"Stop at {} and open the doors ({served} of 5)",k.from)}.expect("String write");}
+                    else{write!(self.text,"{} ({served} {} 5)",text(k.lang,"Drive on to the next stop","Jeď na další zastávku"),text(k.lang,"of","z")).expect("String write");}
                 } else if family==Family::Getaway {
                     let phase=step-usize::from(k.steps==4);
                     match phase {
@@ -719,6 +719,62 @@ fn failure(lang: Lang, f: Failure) -> &'static str {
         Failure::Busted => text(lang, "You were arrested", "Zatkli tě"),
         Failure::HandoffInterrupted => {
             text(lang, "The handoff was interrupted", "Předání se přerušilo")
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn czech_shift_offer_and_each_door_phase_fit_the_retained_card() {
+        let empty = Name::new("").unwrap();
+        let mut card = State::default();
+        let mut key = Cache {
+            lang: Lang::Cs,
+            state: MissionState::Offer,
+            family: Some(Family::Tram),
+            tram: Some((0, false)),
+            offer: Some(12),
+            from: empty,
+            to: empty,
+            sights: [empty; 3],
+            tour_index: None,
+            minutes: None,
+            step: None,
+            steps: 1,
+            left: None,
+            away: None,
+            cargo: false,
+            pay: 0,
+            distance: None,
+            sure: false,
+            busy: false,
+            note: None,
+            handoff: None,
+            pedestrian: false,
+            fetch_marked: false,
+        };
+        let body = |s: &State| s.scratch[1..4].join(" ").trim().to_owned();
+        card.render(key).unwrap();
+        assert!(card.scratch[0].starts_with("Dispečink tramvají"));
+        assert_eq!(body(&card), "Když už jsi v kabině: čeká tě 5 zastávek. Na každé zastav a otevři dveře.");
+        key.state = MissionState::On;
+        key.offer = None;
+        key.step = Some(0);
+        key.left = Some(240);
+        for (open, name, goal) in [
+            (false, "Újezd", "Zastav na zastávce Újezd a otevři dveře"),
+            (true, "Újezd", "Počkej, až všichni nastoupí a vystoupí"),
+            (false, "", "Jeď na další zastávku"),
+        ] {
+            key.from = Name::new(name).unwrap();
+            key.tram = Some((2, open));
+            card.render(key).unwrap();
+            assert_eq!(card.scratch[0], "Směna v tramvaji");
+            assert_eq!(body(&card), format!("{goal} (2 z 5)"));
+            assert!(card.scratch.iter().all(|row| row.chars().count() <= WIDTH));
         }
     }
 }
