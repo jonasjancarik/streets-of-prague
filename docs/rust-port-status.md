@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## 13 December 2026 — R449 · Dense collision tiles and pole scheduling
+
+R449 0c71c6b39, opt3 6b2a8e24 promoted. The [wet driving journey](evidence/rust-rapier-r2-smoke/1797183990799-4396/result.json) covered 10.606 m, GPU recovery, braking, leaving, walking, menu and fresh-process restore with both exits 0. Unmuted Auto FIFO, keyboard taxi, F5 and exit passed in `.codex-attachments/r449-playable-batch/normal-oldlink-2`. F5 during aircraft preparation needed a retry. Pole priority cleared the step 714 hold by the next sample. 584 frames averaged 83.53 ms, p95 127.60 ms. Performance remains open.
+
+Two actual dense tile tests passed. 49_58 cooked 339,704 triangles with 63,701,636 bytes peak construction. [Hopla](evidence/rust-rapier-r2-smoke/1797183839841-5052/result.json) crossed the former refusal and stopped after damage. A [Zipp pickup](evidence/rust-rapier-r2-smoke/1797184249849-32544/result.json) reached the kerb. The observer tried to walk through the parked hatch. [Walking around it](evidence/rust-rapier-r2-smoke/1797184500128-37988/result.json) enabled boarding. The same Zipp cab moved 10.14 metered metres toward Anděl. Early exit cost 45 Kč. Menu reload and fresh process both restored Foot at 9,955 Kč with no booking. No full-trip or card closure.
+
 ## 13 December 2026 — R448 · Taxi recovery and presentation timing
 
 R448 ff869efce, opt3 6b9089f6. Seven taxi tests, pickup marker shader and shared Wasm check passed. The [Drtinova hire](evidence/rust-rapier-r2-smoke/1797182886328-16832/result.json) transferred to loose motion after a collision. The booking ended at 10,000 Kč. The [Hopla run](evidence/rust-rapier-r2-smoke/1797183151054-29036/result.json) hit a replacement cook limit on 49_58. Pickup marker publication was observed. Boarding, nearby visuals and fare remain open.

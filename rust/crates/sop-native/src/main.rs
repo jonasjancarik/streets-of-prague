@@ -583,7 +583,9 @@ struct Options {
     benchmark: Option<String>,
     #[arg(long, default_value_t = 30.)]
     seconds: f64,
-    /// FIFO is gameplay pacing; immediate measures throughput and must be supported.
+    /// Explicit backend for matched presentation profiles. Auto keeps wgpu defaults.
+    #[arg(long,default_value="auto",value_parser=["auto","vulkan","dx12"])]
+    gpu_backend: String,
     /// Source start/continue/new-game screen: `auto` shows it on ordinary
     /// interactive launches (not scripted/test API/capture/benchmark/--resume);
     /// `on` opts a scenario in to the same keys; `off` keeps the direct start.
@@ -959,6 +961,7 @@ struct App {
     saves: saves::Session,
     exit_requested: bool,
     exit_after_source: Option<u32>,
+    manual_after_source: Option<u32>,
     exit_write_started: bool,
     exit_previous_pause: bool,
     pending_restore: Option<saves::restore::Resume>,
@@ -3941,6 +3944,7 @@ impl App {
     fn update_city_traffic_mode(&mut self, dt: f64, initial_only: bool) -> Result<()> {
         let startup_pending = self.startup_pending();
         let _cpu_phase = native_cpu_phase("city_traffic");
+        let subphase = crate::native_cpu_phase("city_prefix");
         if !initial_only&&dt>0.{self.prepare_signal_queries()?;}
         let player_air_resume=self.city_continuation.is_some_and(|c|c.phase==native_city_continuation::Phase::PlayerAir);
         #[cfg(feature="rapier-physics")]
@@ -4152,6 +4156,8 @@ impl App {
             crowd.prepare_frame(&world)?;
         }
         if !city_resume&&initialized {motion.advance_loose_guarded(&world,dt,base_bodies.game().paused).map_err(|e|anyhow::anyhow!("native loose movement: {e:?}"))?;}
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("city_air");
         let mut source_frame = if (self.options.fire_brigade||self.options.player_helicopters) && !tail_resume && initialized && dt > 0. {
             Some(motion.retain_source_frame(self.scene_epoch)
                 .map_err(|e| anyhow::anyhow!("actual late Source frame credit: {e:?}"))?)
@@ -4218,6 +4224,8 @@ impl App {
             base_bodies.set_player_air(self.player_air.player_context());
             at=self.player_air.current().map(|(_,a)|a.point).unwrap_or_else(||{let game=base_bodies.game();if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]}});
         }
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("city_police");
         if (!city_resume||police_air_resume||player_air_resume)&&initialized && self.options.police
             && let (Some(police),Some(arrest),Some(nearby),Some(crowd))=(&mut self.police.owner,&mut self.police.arrest,&self.police.nearby,&mut self.city_crowd){
                 let stamp=motion.source_frame_stamp().context("actual police pre-snapshot stamp")?;
@@ -4365,6 +4373,8 @@ impl App {
                 #[cfg(feature="rapier-physics")]
                 if self.options.rapier_r2 {native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
         }
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("city_responders");
         if (!city_resume||police_air_resume||player_air_resume)&&initialized&&let(Some(inspector),Some(police),Some(crowd),Some(nearby),Some(figures))=(&mut self.police.inspector,&mut self.police.owner,&self.city_crowd,&self.police.nearby,self.people_visuals.as_ref().map(|p|&p.assets.figures).or_else(||self.cycle_visuals.as_ref().map(|p|&p.assets.figures))){
             let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()};
             inspector.update_with_context(u64::from(self.scene_epoch),dt,&base_bodies,police,traffic,crowd,&stream.navigation,&stream.coverage,&env,self.lighting_state.map_or(0.,|s|s.dark),wardrobe,&mvp.avatar,figures,&mut random,&mut self.progress.wallet,false,native_police::inspector::PlayerContext{riding:self.tram_service.active()||self.bus_service.active(),suppress_foot:self.player_air.active()||self.tram_service.active()||self.bus_service.active()||self.taxi.riding()||self.funicular.active()||self.ferries.active()||self.boats.active(),in_vehicle:self.taxi.riding()||base_bodies.game().driving||self.bus_service.active()||self.boats.active()||self.player_air.active(),air:self.player_air.inspector_observer(&world)?},false)?;self.police.inspector_updated=true;
@@ -4447,6 +4457,8 @@ impl App {
             }
             self.refuse.credit=None;self.city_continuation=None;
         }
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("city_people");
         if !tail_resume&&self.options.stop_waiting&&let Some(c)=&mut self.city_crowd{c.waiting_traffic_snapshot(&world,traffic);}
         if !tail_resume&&initialized&&self.options.fire_brigade {
             let mut refuse_people=self.refuse.owner.as_deref_mut().map(|owner|native_refuse::People{owner,world:&world});
@@ -4483,6 +4495,8 @@ impl App {
                 .navigation
                 .traffic_edges(&stream.coverage, at, &mut self.city_nearby)
         };
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("city_drivers");
         let mut population=None;
         let receipt = if let Some(f) = contact_frame {
             let prefix = self.contact_prefix.take().context("actual contact population owner")?;
@@ -4624,6 +4638,8 @@ impl App {
         self.taxi.seat(traffic,bodies.game_mut(),&world);
         if let Some(bus)=&self.bus_service.owner{crate::native_bus_passenger::follow_seat(bus,traffic,bodies.game_mut(),&world)?;}
         }
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("city_stops");
         if !contacts_resume&&!tours_resume&&self.options.stop_waiting && initialized && receipt.updated && let (Some(crowd),Some(prepared))=(&mut self.city_crowd,&self.metro_trip.prepared) {
             let field=prepared.footfall.field(stream.index(),&stream.navigation.walk)?;
             self.stop_waiting.discover(self.scene_epoch,&stream.navigation.walk,&world,[camera.eye[0],-camera.eye[2]],self.departures.prepared.as_ref(),self.tram_service.owner.as_ref(),&self.funicular)?;
@@ -4648,6 +4664,7 @@ impl App {
             }
             if tours_resume{self.city_continuation=None;}
         }
+        drop(subphase);
         if !contacts_resume&&let Some(crowd) = &mut self.city_crowd {
             let _cpu_phase=native_cpu_phase("crowd_step");
             crowd.update_owned_before_contacts(
@@ -4671,6 +4688,7 @@ impl App {
                 &mut |x, y| !offscreen(x, y),
             )?;
         }
+        let subphase = crate::native_cpu_phase("city_contacts");
         if !fires_resume&&!population_resume&&initialized {
             let mission_tram=self.tram_service.mission(self.scene_epoch)?;
             anyhow::ensure!(self.parking.live.as_deref().is_none_or(|r|r.owns(stream.index(),self.scene_epoch)),"contact parked actual map/epoch");
@@ -4881,6 +4899,7 @@ impl App {
             }
         }
         let mut random = || self.random.draw();
+        drop(subphase);
         let mut base_bodies=self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
         let mut bodies=native_police::Bodies::optional(&mut base_bodies,self.police.owner.as_mut())?.with_medical(self.medical.owner.as_deref_mut())?.with_fire(self.fire.owner.as_deref_mut())?.with_refuse(refuse_people.as_mut().map(|p|p as &mut dyn native_person_contacts::ExternalPeople))?;
         if !fires_resume&&!population_resume&&let Some((crowd, contacts)) = self.city_crowd.as_mut().zip(self.person_contacts.as_mut())
@@ -4954,6 +4973,7 @@ impl App {
             crowd.refresh(&world)?;
         }
         if !fires_resume&&!population_resume&&let(Some(i),Some(p))=(&mut self.police.inspector,bodies.police.as_ref()){i.forgive_debt_if_clear(p.wanted.stars());}
+        let subphase = crate::native_cpu_phase("city_fires");
         // Source Fires follows the actual contacts and precedes Scene's final
         // acknowledgement. A held chosen birth retains THIS Population token;
         // resume cannot run another Game/Scene/Traffic/Crowd/contact prefix.
@@ -4998,6 +5018,8 @@ impl App {
             }
             if fires_resume{self.city_continuation=None;}
         }
+        drop(subphase);
+        let _subphase = crate::native_cpu_phase("city_population");
         // Actual correction is complete; props publish BEFORE the deferred
         // Source life/refill tail. The caller fallback is once-only for early exits.
         if !population_resume{
@@ -5211,11 +5233,50 @@ impl App {
         });
         Ok(())
     }
+    // Never capture a partially solved frame. Coalesce F5 repeats while the
+    // current Source credit waits for support, then run normal validation
+    // and capture exactly once at the first complete frame in this scene.
+    fn manual_save_key(&mut self) {
+        if !self.options.scripted && self.saves.enabled() && !self.saves.busy()
+            && self.retained_r2_frame() && !self.fixed_frame_held()
+            && self.started.is_some() && self.player_settled() && !self.player_air.active()
+            && !self.start.holds() && !self.exit_requested && self.exit_after_source.is_none()
+            && !self.transfer.busy() && !self.transfer.is_open() && self.saved_io.is_none()
+        {
+            tracing::info!(epoch=self.scene_epoch, "manual save queued behind retained Source frame");
+            self.manual_after_source = Some(self.scene_epoch);
+            return;
+        }
+        self.manual_after_source = None;
+        self.begin_manual_save();
+    }
+    fn begin_manual_save(&mut self) {
+        if let Err(error) = self.request_save(None) {
+            tracing::warn!(%error,"manual save unavailable");
+            if self.saves.enabled() && !self.saves.busy() {
+                self.saves.message = "SAVE FAILED   F5 RETRY".into();
+            }
+        }
+    }
+    fn release_manual_save(&mut self) {
+        let Some(epoch) = self.manual_after_source else { return };
+        if epoch != self.scene_epoch || self.menu_loading || self.start.holds()
+            || self.exit_requested || self.exit_after_source.is_some()
+            || self.transfer.is_open() || self.transfer.busy() || self.saved_io.is_some()
+        {
+            self.manual_after_source = None;
+        } else if !self.retained_r2_frame() {
+            tracing::info!(epoch, "manual save released retained Source frame");
+            self.manual_after_source = None;
+            self.begin_manual_save();
+        }
+    }
     fn maybe_autosave(&mut self) {
         if self.saves.enabled()
             && !self.menu_loading
             && self.saved_io.is_none()
             && !self.saves.busy()
+            && self.manual_after_source.is_none()
             && self.saves.interval > 5.
             && !self.exit_requested
             && self.exit_after_source.is_none()
@@ -5787,6 +5848,11 @@ impl App {
         let mut descriptor =
             wgpu::InstanceDescriptor::new_with_display_handle(Box::new(self.display.clone()));
         descriptor.flags = wgpu::InstanceFlags::debugging();
+        match self.options.gpu_backend.as_str() {
+            "dx12" => descriptor.backends = wgpu::Backends::DX12,
+            "vulkan" => descriptor.backends = wgpu::Backends::VULKAN,
+            _ => {}
+        }
         let instance = wgpu::Instance::new(descriptor);
         let size = window.inner_size();
         let device_ratio=window.scale_factor();
@@ -7783,11 +7849,7 @@ impl App {
                 }
                 KeyCode::Space if !self.game.driving && !self.game.paused && !self.taxi.coming() => self.input.jump = true,
                 KeyCode::Escape => self.request_exit(event_loop),
-                KeyCode::F5 => {
-                    if let Err(error) = self.request_save(None) {
-                        tracing::warn!(%error,"manual save unavailable");
-                    }
-                }
+                KeyCode::F5 => self.manual_save_key(),
                 KeyCode::KeyE
                     if self.recovery.state.frozen <= 0. && self.recovery.pending.is_none() =>
                 {
@@ -8995,7 +9057,7 @@ impl App {
                 minute: clock.minute() as u8,
                 rounded_money: progress_hud.rounded_money,
                 hp: progress_hud.health_visible.then_some(progress_hud.hp),
-                save: Save::from_message(&self.saves.message),
+                save: if self.manual_after_source == Some(self.scene_epoch) { Save::Queued } else { Save::from_message(&self.saves.message) },
                 map_available,
                 jobs_available: jobs_available && phase==Phase::Active && self.recovery.state.frozen<=0.,
                 radio,
@@ -11558,6 +11620,7 @@ impl ApplicationHandler<Event> for App {
                         self.cancel_source_exit();
                     }
                     if let Err(e)=self.advance_r1_frame(dt){self.fail(event_loop,format!("R1 fixed step: {e:#}"));return;}
+                    self.release_manual_save();
                     if let Some(epoch) = self.exit_after_source && !self.retained_r2_frame() {
                         if epoch != self.scene_epoch {
                             self.cancel_source_exit();
@@ -12449,6 +12512,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         saves,
         exit_requested: false,
         exit_after_source: None,
+        manual_after_source: None,
         exit_write_started: false,
         exit_previous_pause: false,
         pending_restore: None,

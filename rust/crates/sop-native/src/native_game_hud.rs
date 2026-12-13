@@ -97,6 +97,7 @@ pub enum Save {
     Ready,
     Disabled,
     Resumed,
+    Queued,
     Saving,
     Saved,
     Failed,
@@ -611,6 +612,7 @@ impl State {
             Save::Ready => t("F5 SAVE", "F5 ULOŽIT"),
             Save::Disabled => t("SAVING OFF", "UKLÁDÁNÍ VYPNUTÉ"),
             Save::Resumed => t("RESUMED   F5 SAVE", "HRA NAČTENA   F5 ULOŽIT"),
+            Save::Queued => t("SAVE QUEUED", "ULOŽENÍ ČEKÁ"),
             Save::Saving => t("SAVING...", "UKLÁDÁNÍ..."),
             Save::Saved => t("SAVED   F5 SAVE AGAIN", "ULOŽENO   F5 ZNOVU ULOŽIT"),
             Save::Failed => t(

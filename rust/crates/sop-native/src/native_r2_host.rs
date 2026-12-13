@@ -98,6 +98,7 @@ pub use crate::native_physics::people_primitives::PeoplePrimitives;
 impl App {
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
         let _cpu_phase = crate::native_cpu_phase("r2_prepare");
+        let subphase = crate::native_cpu_phase("r2_prefix");
         if !self.retire_parking_tiles()?||!self.poll_live_parking()?{self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));return Ok(false);}
         if !self.prepare_parked_r2()?{return Ok(false);}
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
@@ -227,6 +228,8 @@ impl App {
             ||c.bags().iter().any(|b|!world.ready(b.x,b.y)||!world.height(b.x,b.y).is_finite())){
             hold!("actual_cycle_effect_frame_unavailable");
         }
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("r2_inputs");
         // The parked Original, an owned car and the actual on-foot/riding
         // player may occupy three different places. Never use a stale Walker
         // location after returning to driving.
@@ -357,6 +360,8 @@ impl App {
                     ))
                     .map_err(|e| anyhow::anyhow!("R2 hosted capacity: {e:?}"))?;
         }
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("r2_queries");
         // Actual retained Source Figure idle geometry provides vertical bounds;
         // the existing Native person contact radius is 0.3 map metres. This is
         // a conservative primitive, not skinned-mesh contact or body mass parity.
@@ -454,6 +459,8 @@ impl App {
             let rail_near=|x:f64,y:f64,v:f64|near(x,y,v)||self.physics.r2_prop_centres().any(|at|(x-at[0]).abs()<=16.+v*native_physics_dt()&&(y-at[1]).abs()<=16.+v*native_physics_dt());
             if let Some(reason)=trams.prepare_physics(self.progress.clock.t,&world,&rail_near,&mut input,ridden_plan.len())?{hold!(reason);}
         }
+        drop(subphase);
+        let subphase = crate::native_cpu_phase("r2_pairs");
         let cars = input
             .iter()
             .filter(|p| matches!(p.key, ActorKey::Car(_)))
@@ -544,6 +551,8 @@ impl App {
             }
         }
 
+        drop(subphase);
+        let _subphase = crate::native_cpu_phase("r2_scene");
         // Borrow the role-exchange witness after mutable responder preparation
         // (Root2931); validate the SAME live Source/rigid owner here.
         let previous=if let Some(id)=handback_id {
