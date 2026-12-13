@@ -16,8 +16,8 @@ Use WASD or the arrow keys to walk/drive, **E** to enter or exit a nearby vehicl
 window normally to save and quit. Use **1** for third person, **2** for overhead and **3** for eye height. Keep the same profile when relaunching.
 
 The launcher verifies the frozen executable's SHA-256 before running it:
-`.codex-attachments/qualified-binaries/9d533dcc/sop-native.exe`,
-`9d533dcc0ef2cc2e6ddceced623fd3fe713ff430a66bfea0695a17eb4e9ceef3`.
+`.codex-attachments/qualified-binaries/71a8eccc/sop-native.exe`,
+`71a8eccc30ccc7427445ce5f29aeff5ff03e9bea7ef38bad79b3e30086c734f7`.
 It launches the ordinary unmuted native window, with the integrated full content
 profile, Physical handling and Rapier R1/R2. Cargo is not needed to play.
 
@@ -28,7 +28,7 @@ funicular and stop-bank caches in the preserved `rust-funicular-passenger` and
 `.codex-attachments/native-playable-build.json`. The executable alone is not a
 standalone distributable.
 
-The R339 preview also requires the staged map at
+The R380 preview also requires the staged map at
 `.codex-attachments/r312-native/praha_now`. It includes surveyed utility covers
 and 17 prepared passage banks. Wider city traversal remains unqualified.
 Loading can recur while stationary. Some bright spots on paving
@@ -56,7 +56,24 @@ Saved Games list. Keep them for a compatible version. Recovery requires hard
 links. If the link cannot be made, the operation fails and leaves the slot intact.
 Explicitly deleting a slot does not create a recovery file.
 
-## Windows checks on 12 December 2026
+## Windows checks on 13 December 2026
+
+R380 passed a [wet-road driving and save check](evidence/rust-rapier-r2-smoke/1797122926158-30924/result.json).
+The estate backed out, turned, reached 24 km/h and braked. The same paused
+scene retained its spray after GPU recovery. The player saved the estate,
+exited, walked, saved on foot and reloaded through the menu and a fresh process.
+
+In a separate ordinary window, Continue loaded the on-foot rain save. F5 and
+normal close wrote valid Source saves. The window showed about 12–13 fps
+on the test PC. Surrounding scenery can still fill in after recovery.
+
+In Graphics, use Left on Quality to open the quality page. Custom offers
+Auto or a 2, 3, 4 or 6 GiB streaming target per pool. Required pages may
+exceed that target. Available hardware memory still limits both pools.
+
+The previous manifest is `.codex-attachments/native-playable-build-r339.json`.
+
+## Earlier Windows checks on 12 December 2026
 
 R339 passed a [462-step driving and persistence check](evidence/rust-rapier-r2-smoke/1797088014338-27348/result.json).
 The estate reversed 1.35 m with steering and braking. The player saved, exited,
@@ -86,5 +103,3 @@ untouched. A separate shutdown during parking preparation completed the pending
 step before saving. See .codex-attachments/r339-playable-batch/ under
 future-save-1, continue-save-1 and parkexit-save-1. The [ledger](rust-port-status.md) records remaining work,
 including wider traversal, vehicle coverage, audio, performance and release checks.
-
-The previous manifest is `.codex-attachments/native-playable-build-r338.json`.

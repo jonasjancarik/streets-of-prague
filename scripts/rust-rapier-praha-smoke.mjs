@@ -403,7 +403,34 @@ export function validateProductFootReply(reply,command){
   assert(Number.isFinite(record.wall_ms)&&record.wall_ms>=0,'Foot observation timing absent');
   return reply;
 }
+// Each observed dependency needs an actual publication. A later retirement
+// cannot undo a witnessed completion, and disappearance alone never clears it.
+export function observePassages(pending,tiles){
+  for(const row of tiles){
+    const q=row.source,id=row.ticket.tile.join('_');
+    if(q?.scope==='coarse_blocked'&&q.ready===false&&q.needed_ground_tiles?.length
+      &&q.error==='actual compatible neighboring ground coverage pending')pending.add(id);
+    else if(pending.has(id)&&row.source_ground&&q?.ready&&!q.error&&q.needed_ground_tiles.length===0)
+      pending.delete(id);
+  }
+}
+export function selfTestPassages(){
+  const pending=new Set(),a=[54,63],b=[54,65];
+  const waiting=tile=>({ticket:{tile},source_ground:true,source:{scope:'coarse_blocked',ready:false,
+    needed_ground_tiles:[[55,65]],error:'actual compatible neighboring ground coverage pending'}});
+  const ready=tile=>({ticket:{tile},source_ground:true,source:{ready:true,error:null,needed_ground_tiles:[]}});
+  observePassages(pending,[waiting(a),waiting(b)]);
+  observePassages(pending,[]);
+  assert.equal(pending.size,2);
+  observePassages(pending,[ready(a),{...ready(b),source_ground:false}]);
+  assert.deepEqual([...pending],['54_65']);
+  observePassages(pending,[ready(b)]);
+  assert.equal(pending.size,0);
+  observePassages(pending,[waiting(a)]);
+  assert.deepEqual([...pending],['54_63']);
+}
 export function selfTestProductFootGuard(){
+  selfTestPassages();
   const initial={physics:{epoch:1},progress:{money:10000,health:100},game:{collisions:0,driving:false,paused:false,boarding:{play:null},walker:{flight:null}},detailed_avatar:{body:'male-adult-04'}};
   const guard=productFootGuard(initial),command=productFootCommand({op:'step',dt:1/60,count:120,input:{}},guard);
   const receipt={scope:PRODUCT_FOOT_SCOPE,expected:{...guard.expected},attempts:12,before_attempt_checks:12,after_tick_checks:12,completed:12,after_refresh_checks:12,final_status_checked:true,first_sequence:121,last_sequence:133,passed:true,failure:null,wall_ms:0.25};
@@ -709,19 +736,8 @@ export async function main(argv,scenario=null){
         // A ground page can be current before its neighbor-backed opening
         // replacement. Require every observed dependency to finish within
         // the original deadline, even if its old ticket has since retired.
-        const tiles=s.passages?.tiles??[];
-        for(const row of tiles){
-          const q=row.source;
-          if(q?.scope==='coarse_blocked'&&q.ready===false&&q.needed_ground_tiles?.length
-            &&q.error==='actual compatible neighboring ground coverage pending'){
-            pendingPassages.add(row.ticket.tile.join('_'));
-          }
-        }
-        if(pendingPassages.size&&!s.physics.io?.upgrade?.error){
-          const waiting=[...pendingPassages].some(id=>!tiles.some(row=>row.ticket.tile.join('_')===id
-            &&row.source_ground&&row.source?.ready&&!row.source.error&&row.source.needed_ground_tiles.length===0));
-          if(waiting){await sleep(100);continue;}
-        }
+        observePassages(pendingPassages,s.passages?.tiles??[]);
+        if(pendingPassages.size&&!s.physics.io?.upgrade?.error){await sleep(100);continue;}
         validateProductPackets(s);
         // Check the fresh catalogue on every start and device restoration,
         // including the last process. Keep observing passage dependencies

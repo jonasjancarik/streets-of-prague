@@ -1158,6 +1158,9 @@ impl Streaming {
             // A refused complete view plan cannot evict the accepted cone.
             // Drop its grown Vec BEFORE releasing its same-cache CPU loan.
             let render_union=if self.view_distance.error.is_some(){None}else{match self.plan_render_union(renderer,&mut demand,overhead){Ok(union)=>Some(union),Err(_)=>{self.view_distance.error=Some("complete independent render/current owner union refused");None}}};
+            if render_union.is_some() && !needs_room && self.cache.cpu_headroom() >= sop_world::tile_job::physics_budget::WORKER_BYTES {
+                self.retain_openings(&mut demand);
+            }
             let retired=if let Some((union,_ground,_credit))=&render_union{self.cache.reconcile_render_union(demand,union.slice())?}else{drop(demand);Vec::new()};
             for ticket in retired {
                 if let Some(p)=physics.as_deref_mut(){p.retire(ticket)?;}

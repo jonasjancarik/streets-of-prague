@@ -70,12 +70,51 @@ pub(super) fn extend<'a, I: Iterator<Item = (TileId, &'a [TileId], bool)>>(
     Ok(refused)
 }
 
+/// Keep already resident, unfinished owners while their donors take turns.
+pub(super) fn keep_openings(
+    demand: &mut Vec<Demand>,
+    spare: usize,
+    homes: impl Iterator<Item = TileId>,
+) {
+    for tile in homes {
+        if demand.len() >= spare || demand.len() == demand.capacity() {
+            break;
+        }
+        if !demand.iter().any(|d| d.tile == tile) {
+            demand.push(Demand {
+                tile,
+                cpu_required: false,
+                required: false,
+                gpu_requested: false,
+                priority: u64::MAX,
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn row(tile: TileId) -> Demand {
         Demand { tile, priority: 2, required: false, cpu_required: true, gpu_requested: false }
+    }
+
+    #[test]
+    fn late_opening_uses_only_unclaimed_cpu_slots() {
+        let homes = [TileId(54,63), TileId(54,64), TileId(54,65)];
+        let mut rows = Vec::with_capacity(3);
+        rows.push(Demand { gpu_requested:true, ..row(homes[0]) });
+        let ptr = rows.as_ptr();
+        keep_openings(&mut rows, 2, homes.into_iter());
+        assert_eq!(rows.len(), 2);
+        assert!(rows[0].gpu_requested && rows[0].cpu_required);
+        assert_eq!(rows[1].tile, homes[1]);
+        assert!(!rows[1].required && !rows[1].cpu_required && !rows[1].gpu_requested);
+        keep_openings(&mut rows, 49, homes.into_iter().chain([TileId(55,65)]));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[2].tile, homes[2]);
+        assert_eq!(rows.as_ptr(), ptr);
     }
 
     #[test]
