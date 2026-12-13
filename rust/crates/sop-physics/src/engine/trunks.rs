@@ -262,11 +262,11 @@ impl Refusal {
 // independent of uncaptured proposed vehicles and original sort comparisons.
 struct QueryRefusal<'a> {
     bodies: &'a [Bounds], chunks: &'a [Chunk], index_work: usize,
-    prefix_work: usize, sort_work: usize, epoch: u64, step: u64,
+    prefix_work: usize, sort_work: usize, rank_work: usize, epoch: u64, step: u64,
 }
 impl std::fmt::Debug for QueryRefusal<'_> {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
-        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"envelope_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work,self.bodies.len()*4)?;
+        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"rank_work\":{},\"envelope_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work,self.rank_work,self.bodies.len()*4)?;
         for (i,c) in self.chunks.iter().enumerate(){
             if i!=0{f.write_str(",")?;}
             write!(f,"[{},{},{},{},{}]",c.ticket.tile.0,c.ticket.tile.1,c.ticket.generation,
@@ -310,6 +310,9 @@ struct BodyQuery<'a> {
     half_z: f64,
     sort_work: usize,
     envelope: [f64;4],
+    rank_work: usize,
+    occupied: u64,
+    base: f64,
 }
 // All scratch, slice/cursor headers and four simultaneously live iterator
 // copies fit inside the explicitly prepaid complete native aggregate body bank.
@@ -349,6 +352,12 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
     });
     let sort_work=*work-sort_start;
     let mut count=0;let mut previous=f64::NEG_INFINITY;
+    // One bit per consecutive 32 m row. Popcount of a prefix gives the
+    // exact lower bound in the sorted occupied rows, including empty gaps.
+    // Wide or non-cacheable spans retain the ordered f64 search.
+    let mut occupied=0_u64;
+    let mut base=0.;
+    let mut rank_work=0;
     for (i,b) in bodies.iter().enumerate() {
         *work += 2; // Actual bounds read plus row-key comparison.
         let key=body_row(b);
@@ -356,13 +365,21 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
             *work+=2; // The two actual checked cache-range comparisons, once per row.
             let above=key>f64::from(i16::MIN);let below=key<=f64::from(i16::MAX);
             let cached=if above&&below{key as i16}else{i16::MIN};
+            if count==0 {base=key;}
+            if count==0 || occupied!=0 {
+                rank_work+=2; // cache validity and checked bit insertion
+                let bit=1_u64.checked_shl((key-base) as u32);
+                occupied=if cached==i16::MIN {0} else {bit.map_or(0,|b|occupied|b)};
+            }
             scratch.rows[count]=BodyRow {first:u16::try_from(i).map_err(|_|Error::Limit)?,end:0,key:cached};count+=1;previous=key;
         }
         scratch.rows[count-1].end=u16::try_from(i+1).map_err(|_|Error::Limit)?;
     }
     if !half_x.is_finite() || !half_z.is_finite() { return Err(Error::Invalid); }
     if *work > 65536 {return Err(Error::Limit);}
-    Ok(BodyQuery {bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work,envelope})
+    *work+=rank_work;
+    if *work>65536{return Err(Error::Limit);}
+    Ok(BodyQuery {occupied,base,rank_work,bodies, rows:&scratch.rows[..count], half_x, half_z, sort_work,envelope})
 }
 #[derive(Clone, Copy)]
 struct BodyCandidates<'a> {
@@ -432,9 +449,16 @@ impl BodyQuery<'_> {
         }
         let lower_row=((bottom-self.half_z-pad)/BODY_ROW).floor();
         let upper_row=((top+self.half_z+pad)/BODY_ROW).floor();
-        let start=self.rows.partition_point(|r| {
-            row_key(*r,self.bodies,work)<lower_row
-        });
+        let start=if self.occupied!=0 {
+            // Float-to-unsigned conversion saturates negative offsets at
+            // zero. The checked shift yields an all-ones prefix at 64+.
+            *work+=2; // checked prefix and occupied-mask rank
+            let prefix=1_u64.checked_shl((lower_row-self.base) as u32)
+                .unwrap_or(0).wrapping_sub(1);
+            (self.occupied & prefix).count_ones() as usize
+        }else{
+            self.rows.partition_point(|r|row_key(*r,self.bodies,work)<lower_row)
+        };
         if *work>65536 {return Err(Error::Limit);}
         Ok(BodyCandidates {bodies:self.bodies,rows:&self.rows[start..],cursor:0,at:0,until:0,
             lower:lo-self.half_x-pad,upper:hi+self.half_x+pad,upper_row,clip:[lo-pad,bottom-pad,hi+pad,top+pad]})
@@ -1621,7 +1645,7 @@ impl Scene {
                 let root_policy=if i>=trees.count()-trees.shrubs-trees.conifers {standing.ground(i).map(|ground|RootPolicy{ground,reach:standing.breakable(i).map(|r|r.reach)})}else{None};
                 let need=required_tree(source,&bank.templates,trees,i,&body_query,&mut work,root_policy).inspect_err(|error|{
                     tracing::error!(target:"sop_physics::standing",?error,work,tile=?chunk.ticket.tile,row=i,body_count=body_query.bodies.len(),
-                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,epoch:self.epoch,step:self.steps},
+                        query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,epoch:self.epoch,step:self.steps},
                         "standing Source query refused");
                 })?;
                 let kind=match need{TreeNeed::Unused=>continue,TreeNeed::Unsupported=>{hold=Some(((chunk.ticket.tile,i),"unsupported_source_tree_kind"));break 'chunks;},TreeNeed::Required(kind)=>kind};
@@ -1710,7 +1734,7 @@ impl Scene {
             .ok_or(Error::Limit)?;
         let report_large=needed>CAPACITY&&!bank.large_query_reported;
         if report_large && std::env::var_os("SOP_SOURCE_GROUND_WORK").is_some() {tracing::debug!(target:"sop_physics::standing",needed,work,body_count=refusal.bodies,
-            query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,epoch:self.epoch,step:self.steps},
+            query=?QueryRefusal{bodies:body_query.bodies,chunks:&self.chunks,index_work:body_index_work,prefix_work:body_index_prefix,sort_work:body_query.sort_work,rank_work:body_query.rank_work,epoch:self.epoch,step:self.steps},
             "standing complete Native selection exceeds historical16; exact body witness");}
         let new_count=selected.iter().flatten().filter(|c|!bank.slots.iter().flatten().any(|s|s.matches(c,&self.chunks))).count();
         if self.trunks.is_none(){self.trunks=cold.take();}
