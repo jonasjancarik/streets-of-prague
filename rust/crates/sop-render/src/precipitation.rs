@@ -1,5 +1,5 @@
 //! Retained Source WeatherFx rain/snow and default mist sheets. Cosmetic seeds never touch gameplay RNG.
-crate::antialiasing::visit::fields!(Ready; pipelines, volume; owner,samples=>{owner.samples=samples;});
+crate::antialiasing::visit::fields!(Ready; pipelines, mist, volume; owner,samples=>{owner.samples=samples;});
 use anyhow::{Context, Result, ensure};
 use std::{
     sync::{

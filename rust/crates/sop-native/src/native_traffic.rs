@@ -2163,7 +2163,7 @@ fn held_key(mask: &[Option<CityActorId>], key: CarKey) -> bool {
 pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
     traffic_footprint_ready_at(world, [car.x, car.y])
 }
-fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bool {
+pub(crate) fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bool {
     let [x, y] = p;
     if !world.ready(x, y) {
         return false;

@@ -1,4 +1,6 @@
 //! R2 keyed Original/owned-vehicle adaptation. No IO, clock, spawn, RNG or second world.
+#[path="native_parked_contacts.rs"]
+mod parked_contacts;
 use crate::{
     App, GroundView,
     native_motion::Key,
@@ -863,18 +865,13 @@ impl App {
         let arriving_bus = self.bus_service.owner.as_ref()
             .filter(|bus| bus.pending_origin() != Some(crate::native_buses::Origin::Refill))
             .and_then(|bus| bus.spawn_point());
-        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State|->Result<bool>{
+        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,physics:&State,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
             let height=support.height;
             if arriving_bus.is_some_and(|[x, y]| (car.x-x).hypot(car.y-y) <= 16. + car.dimensions().length) {
                 return Ok(true);
             }
             if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_query_reachable(c,s.height,car,height))
-                ||traffic.agents().iter().any(|a|crate::native_physics::driver::contact_query_reachable(&a.vehicle().car,a.vehicle().support.height,car,height))
-                ||motion.loose().iter().filter(|v|v.vehicle().id()!=id).filter(|v|{
-                    // A connected set of sleeping tile cars has no mover. The
-                    // first actual query/awake participant seeds its full closure.
-                    let v=v.vehicle();!v.source_parked_origin()||v.car.external_motion.is_none_or(|m|!m.sleeping||m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])
-                }).any(|v|crate::native_physics::driver::contact_query_reachable(&v.vehicle().car,v.vehicle().support.height,car,height))
+                ||parked_contacts::reachable(index,traffic,motion,id,car,height)
                 ||self.police.owner.iter().flat_map(|p|p.cars()).any(|c|crate::native_physics::driver::contact_query_reachable(&c.vehicle.car,c.vehicle.support.height,car,height))
                 ||self.medical.owner.iter().flat_map(|m|m.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height))
                 ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(true);}
@@ -902,7 +899,7 @@ impl App {
             let Some(id)=registry.active_at(row)else{continue;};
             let Some(v)=motion.vehicle(id)else{continue;};
             let key=sop_core::fire::Key::City(id);
-            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?||relevant(id,&v.car,&v.support,motion,traffic,&self.physics)?{continue;}
+            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?||relevant(id,&v.car,&v.support,motion,traffic,&self.physics,None)?{continue;}
             match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
             if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
             traffic.parked_handback_ready()?;
@@ -920,13 +917,14 @@ impl App {
         // an actual logical target requires its separately funded parked pool.
         let parked_ids=traffic.police_ids().parked_pool();
         let planned = {
+            let index=parked_contacts::Index::build(traffic,motion);
             let mut wake_queries = parked_ids.as_ref()
                 .map(|ids| motion.sleeping_parked_contacts(self.scene_epoch, ids));
             let mut sleeping_overlap = |p: &sop_core::traffic::ParkedCar| {
                 let scan = wake_queries.as_mut().context("actual parked wake issuer")?;
                 scan(p).map_err(|e| anyhow::anyhow!("actual sleeping parked contact preflight: {e:?}"))
             };
-            if self.fire.fires.is_some(){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics)})?}
+            if self.fire.fires.is_some(){registry.plan_promotions_with_provider(motion,&world,stream.navigation.drive.budget(),|p,provider|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3])||fire_relevant(p.id(),p.car(),p.support(),motion,traffic,provider)?{Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics,index.as_ref())})?}else{registry.plan_promotions(motion,&world,stream.navigation.drive.budget(),|p|if sleeping_overlap(p)?||p.car().requires_external_import()&&p.car().external_motion.is_some_and(|m|m.linear_velocity!=[0.;3]||m.angular_velocity!=[0.;3]){Ok(true)}else{relevant(p.id(),p.car(),p.support(),motion,traffic,&self.physics,index.as_ref())})?}
         };
         if !planned{self.physics.r2_consumer_wait(registry.wait().or(Some("actual_parked_vehicle_support")));return Ok(false);}
         if !registry.publish_promotions(motion,bridge,&world)?{self.physics.r2_consumer_wait(Some("actual_parked_picture_capacity"));return Ok(false);}

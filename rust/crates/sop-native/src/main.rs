@@ -4508,6 +4508,7 @@ impl App {
         };
         if initialized {
             if self.physics.requested() || self.shared_bikes.is_some() || self.options.buses || self.options.trams {
+                let _cpu_phase=native_cpu_phase("traffic_controller");
                 let mut deferred=bridge.step_traffic_owned_deferred(graph,&world,traffic,motion,&bodies,&mut frame,
                     people,&mut random,admission,&mut vehicle_ready)
                     .map_err(|e|anyhow::anyhow!("R1 deferred traffic: {e:?}"))?;
@@ -4648,6 +4649,7 @@ impl App {
             if tours_resume{self.city_continuation=None;}
         }
         if !contacts_resume&&let Some(crowd) = &mut self.city_crowd {
+            let _cpu_phase=native_cpu_phase("crowd_step");
             crowd.update_owned_before_contacts(
                 &stream.navigation.walk,
                 &world,
@@ -4887,6 +4889,7 @@ impl App {
             contacts.set_funicular_passenger(self.funicular.passenger().or_else(||self.ferries.passenger()).or_else(||self.boats.passenger()).or_else(||self.player_air.passenger()),self.scene_epoch)?;
             contacts.set_funicular_frame(self.funicular.contact_frame(),self.scene_epoch)?;
             let mut person_owner=native_police::ContactOwner{inspector:self.police.inspector.as_mut(),bodies:&mut bodies,environment:&police_environment,traffic,navigation:&stream.navigation,coverage:&stream.coverage,dim:self.lighting_state.map_or(0.,|s|s.dark)};
+            let _contacts_phase=native_cpu_phase("person_contacts");
             contacts.step_owner_with_trams(
                 crowd,
                 &mut person_owner,

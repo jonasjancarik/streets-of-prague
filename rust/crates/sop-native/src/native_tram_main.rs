@@ -463,6 +463,7 @@ impl App {
                 "tram real frame counter"
             );
             let taxi_scale=self.taxi_frame(if self.game.paused{0.}else{real_dt})?;
+            if self.taxi.preparing(){self.tram_service.hold=Some("taxi_spawn_support");return Ok(false);}
             let stream=self.streaming.as_ref().unwrap();
             let world=GroundView::new(&self.mvp.as_ref().unwrap().world,Some(stream));
             let eligible = !self.taxi.riding() && !self.game.driving

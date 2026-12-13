@@ -84,9 +84,7 @@ impl Streaming {
         // Only after the complete real view/support union. These optional
         // CPU tickets cannot start a fetch or displace another page.
         demand::keep_openings(demand, self.cache.tile_limit(), self.cache.residents().filter_map(|r| {
-            let world = &r.payload.as_ref()?.world;
-            (world.source_ground && !world.passages.pending_ground_neighbors().is_empty())
-                .then_some(r.ticket.tile)
+            unfinished_opening(r.payload.as_ref()?).then_some(r.ticket.tile)
         }));
     }
 

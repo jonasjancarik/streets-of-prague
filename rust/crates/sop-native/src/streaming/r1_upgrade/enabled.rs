@@ -15,6 +15,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 mod passage_neighbors;
+
+fn unfinished_opening(tile:&PreparedTile)->bool {
+    tile.world.source_ground && !tile.world.passages.pending_ground_neighbors().is_empty()
+}
 use passage_neighbors::{GroundNeighbor,ground_neighbors,ground_neighbors_ready};
 
 #[derive(Clone)]
@@ -512,7 +516,7 @@ impl Streaming {
             }
             let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
-                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter))));
+                    && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter||unfinished_opening(p)))));
             let continuation_ineligible=if let Some(scope)=continuation{
                 !pending.key.scene||!physics.capture_required(pending.key.replacement.old().tile)
                     ||!physics.continuation_source_current(scope,pending.key.replacement.old().tile)?
@@ -970,10 +974,13 @@ impl Streaming {
             let quality_needed=p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter;
             if required_coarse && source_priority::quality_waits_for_union(&self.cache,
                 scene && quality_needed, |t| self.required_gpu.protected(t)) {continue;}
-            if !self.constructor_required && !scene && !r.required()&&!quality_needed{continue;}
+            // An unfinished opening retains its CPU ticket after the camera or
+            // constructor moves on. Its donors are still requested by retain_openings.
+            // Let the same paid job finish even when no image is requested.
+            let pending=unfinished_opening(p);
+            if !self.constructor_required && !scene && !r.required() && !quality_needed && !pending{continue;}
             if (scene||quality_needed&&self.required_gpu.protected(r.ticket))!=required_phase{continue;}
             let needs_ir=scene&&matches!(&p.physics,Ok(None));
-            let pending=!p.world.passages.pending_ground_neighbors().is_empty();
             let landmark_needed=self.needs_landmark_upgrade(renderer, r.ticket.tile, p);
             let ground_needed=self.cache.residents().filter_map(|r|r.payload.as_ref()).any(|home|home.world.passages.required_ground_neighbors().contains(&r.ticket.tile))
                 ||renderer.native_landmarks_ready()&&self.landmark_ground_required(r.ticket.tile);
