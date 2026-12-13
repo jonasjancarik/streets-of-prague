@@ -183,89 +183,19 @@ impl State {
         });
         &self.ordinary_rows[..rows.len().max(index + 1)]
     }
+    pub fn advance_inspector_notice(&mut self, real_dt: f64) {
+        if let Some(i) = &mut self.inspector {
+            i.notice.advance(real_dt);
+        }
+    }
     pub fn inspector_rows(
         &mut self,
         language: sop_app::persistence::preferences::Lang,
         wallet: &sop_core::money::Wallet,
     ) -> Option<&[String]> {
-        use std::fmt::Write;
         let i = self.inspector.as_ref()?;
-        let paid = i
-            .last_paid
-            .filter(|p| wallet.paid_t > 0. && wallet.paid == *p);
-        if i.core.phase != sop_core::inspector::Phase::Decide && paid.is_none() && !i.core.called {
-            return None;
-        }
-        let cs = language == sop_app::persistence::preferences::Lang::Cs;
-        for r in &mut self.rows {
-            r.clear();
-        }
-        self.rows[0].push_str(if cs {
-            "KONTROLA JIZDENEK"
-        } else {
-            "TICKET INSPECTION"
-        });
-        if i.core.phase == sop_core::inspector::Phase::Decide {
-            let _ = write!(
-                self.rows[1],
-                "B {} 1200 Kc",
-                if cs {
-                    "zaplatit pokutu"
-                } else {
-                    "pay the fine"
-                }
-            );
-            let _ = write!(
-                self.rows[2],
-                "{} {} s",
-                if cs {
-                    "Rozhodnete se do"
-                } else {
-                    "Decide within"
-                },
-                i.core.left.ceil().max(0.)
-            );
-        } else if let Some(paid) = paid {
-            let _ = write!(
-                self.rows[1],
-                "{} {:.0} Kc",
-                if cs { "Pokuta" } else { "Fine" },
-                paid
-            );
-            self.rows[2].push_str(if paid < sop_core::money::FINE {
-                if cs {
-                    "Zaplatili jste vsechny sve penize."
-                } else {
-                    "They took all the money you had."
-                }
-            } else if cs {
-                "Jizda bez jizdenky."
-            } else {
-                "Riding without a ticket."
-            });
-        }
-        if i.core.called && paid.is_none() {
-            self.rows[1].push_str(if cs {
-                "Revizor zavolal policii."
-            } else {
-                "The inspector called the police."
-            });
-            if i.core.owed > 0. {
-                let _ = write!(
-                    self.rows[2],
-                    "{} {:.0} Kc",
-                    if cs { "Dluzna pokuta" } else { "Fine owed" },
-                    i.core.owed
-                );
-            }
-        }
-        let _ = write!(
-            self.rows[3],
-            "{} {:.0} Kc",
-            if cs { "Penize" } else { "Money" },
-            wallet.balance
-        );
-        Some(&self.rows)
+        i.notice.rows(&mut self.rows, &i.core, language, wallet.balance)
+            .then_some(&self.rows)
     }
     pub fn on_wasted(&mut self, count: u64) {
         let previous = self.wasted_seen.replace(count);

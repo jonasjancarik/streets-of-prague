@@ -3790,6 +3790,7 @@ impl App {
         // This host currently admits one unscaled step per frame/explicit step.
         self.progress.wallet.update(dt);
         self.ticket_notice.advance(dt);
+        self.police.advance_inspector_notice(dt);
         }
         if self.recovery.state.wasted_t>0.||self.police.active(){self.tram_interrupt();}
         self.police.on_wasted(self.recovery.wasted);

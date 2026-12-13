@@ -493,6 +493,7 @@ impl App {
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
             self.progress.wallet.update(steps.real_dt);
             self.ticket_notice.advance(steps.real_dt);
+            self.police.advance_inspector_notice(steps.real_dt);
             if let Some(owner)=&mut self.tram_service.owner{owner.begin_real_frame(steps.real_dt)?;}
             if self.saves.enabled() {
                 self.saves.interval += steps.real_dt;

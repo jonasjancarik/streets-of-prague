@@ -70,6 +70,10 @@ pub struct NoTicketPermit {
     scope: Arc<()>,
     epoch: u64,
 }
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "native_inspector_notice.rs"]
+pub mod notice;
+
 pub struct Inspector {
     scope: Arc<()>,
     pub core: inspector::State,
@@ -87,6 +91,8 @@ pub struct Inspector {
     pub last_roll: Option<f64>,
     pub fines: u64,
     pub last_paid: Option<f64>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub notice: notice::Notice,
     arrest_fare_paid: Option<f64>,
     _memory: GraphMemory,
 }
@@ -133,6 +139,8 @@ impl Inspector {
             last_roll: None,
             fines: 0,
             last_paid: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            notice: Default::default(),
             arrest_fare_paid: None,
             _memory: memory,
         })
@@ -258,6 +266,8 @@ impl Inspector {
         Ok(())
     }
     pub fn reset_for_teleport(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.notice = Default::default(); }
         self.arrest_fare_paid = None;
         self.core.reset();
         #[cfg(feature="rapier-physics")]
@@ -656,8 +666,10 @@ impl<E: Environment> inspector::Host for Frame<'_, E> {
                 self.coverage,
                 self.dim,
                 &mut || self.random.get_mut()(),
-            )
-            .map(|_| ())
+            )?;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.owner.notice.called();
+        Ok(())
     }
     fn fined(&mut self, amount: f64) -> Result<(), NetworkError> {
         self.owner.fines = self
@@ -666,6 +678,8 @@ impl<E: Environment> inspector::Host for Frame<'_, E> {
             .checked_add(1)
             .ok_or(NetworkError::Limit("inspector fine receipts"))?;
         self.owner.last_paid = Some(amount);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.owner.notice.fined(amount);
         Ok(())
     }
 }
