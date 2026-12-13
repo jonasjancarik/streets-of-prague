@@ -30,19 +30,19 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
         (true,true,_,2,"A / D TURN   X DOORS   Q BELL   E GET OFF")=>"LS TURN   R3 DOORS   Y BELL   X GET OFF",
         (true,true,_,2,"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT")=>"LS SMĚR   R3 DVEŘE   Y ZVONEK   X VYSTOUPIT",
         (false,true,_,1,"E GET OUT  X PASSENGER DOORS")=>"X GET OUT   R3 PASSENGER DOORS",
-        (false,true,_,1,"E VYSTOUPIT  X DVERE")=>"X VYSTOUPIT   R3 DVEŘE",
+        (false,true,_,1,"E VYSTOUPIT  X DVEŘE")=>"X VYSTOUPIT   R3 DVEŘE",
         (true,false,false,2,"HOLD SPACE TO WAIT   E BOARD") |
         (false,false,false,1,"HOLD SPACE TO WAIT  E BOARD")=>"HOLD A TO WAIT   X BOARD",
-        (true,false,false,2,"MEZERNIK CEKAT   E NASTOUPIT") |
-        (false,false,false,1,"MEZERNIK CEKAT  E NASTOUPIT")=>"DRŽET A PRO ČEKÁNÍ   X NASTOUPIT",
+        (true,false,false,2,"DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT") |
+        (false,false,false,1,"DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT")=>"DRŽET A PRO ČEKÁNÍ   X NASTOUPIT",
         (true,false,true,1,"W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER") |
         (false,false,true,9,"W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT")=>"DPAD UP/DOWN STOP   LB SPEED UP   RB TAKE OVER",
-        (true,false,true,1,"W / S CIL   SHIFT ZRYCHLIT SVET   F PREVZIT") |
-        (false,false,true,9,"W/S CIL  SHIFT ZRYCHLIT  F ZA VOLANT")=>"DPAD NAHORU/DOLŮ CÍL   LB ZRYCHLIT   RB PŘEVZÍT",
+        (true,false,true,1,"W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT") |
+        (false,false,true,9,"W/S CÍL  SHIFT ZRYCHLIT  F ZA VOLANT")=>"DPAD NAHORU/DOLŮ CÍL   LB ZRYCHLIT   RB PŘEVZÍT",
         (_,false,true,2,"E GET OFF")=>"X GET OFF",
         (_,false,true,2,"E VYSTOUPIT")=>"X VYSTOUPIT",
         (_,false,true,2,"E REQUEST NEXT STOP")=>"X REQUEST NEXT STOP",
-        (_,false,true,2,"E POZADAT O ZASTAVENI"|"E PRISTI ZASTAVKA")=>"X PŘÍŠTÍ ZASTÁVKA",
+        (_,false,true,2,"E POŽÁDAT O ZASTAVENÍ"|"E PŘÍŠTÍ ZASTÁVKA")=>"X PŘÍŠTÍ ZASTÁVKA",
         _=>s,
     };
     out.clear();
@@ -239,9 +239,8 @@ mod tests {
                 let wait=if tram {2}else{1};
                 lines[wait]=match (tram,cs) {
                     (true,false)=>"HOLD SPACE TO WAIT   E BOARD",
-                    (true,true)=>"MEZERNIK CEKAT   E NASTOUPIT",
+                    (_,true)=>"DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT",
                     (false,false)=>"HOLD SPACE TO WAIT  E BOARD",
-                    (false,true)=>"MEZERNIK CEKAT  E NASTOUPIT",
                 }.into();
                 let shown=h.transit(&lines,true,tram,false,false);
                 assert!(shown[wait].contains(" A ") && shown[wait].contains(" X "));
@@ -250,9 +249,9 @@ mod tests {
                 let pick=if tram {1}else{9};
                 lines[pick]=match (tram,cs) {
                     (true,false)=>"W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER",
-                    (true,true)=>"W / S CIL   SHIFT ZRYCHLIT SVET   F PREVZIT",
+                    (true,true)=>"W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT",
                     (false,false)=>"W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT",
-                    (false,true)=>"W/S CIL  SHIFT ZRYCHLIT  F ZA VOLANT",
+                    (false,true)=>"W/S CÍL  SHIFT ZRYCHLIT  F ZA VOLANT",
                 }.into();
                 lines[2]=if cs {"E VYSTOUPIT"}else{"E GET OFF"}.into();
                 lines[3]=lines[2].clone();
@@ -260,12 +259,21 @@ mod tests {
                 assert!(shown[pick].starts_with("DPAD ") && shown[pick].contains(" LB ") && shown[pick].contains(" RB "));
                 assert!(shown[2].starts_with("X "));
                 assert_eq!(shown[3],lines[3]);
+                lines[2] = match (tram, cs) {
+                    (true, true) => "E POŽÁDAT O ZASTAVENÍ",
+                    (false, true) => "E PŘÍŠTÍ ZASTÁVKA",
+                    (_, false) => "E REQUEST NEXT STOP",
+                }.into();
+                lines[3] = lines[2].clone();
+                let shown = h.transit(&lines, true, tram, false, true);
+                assert_eq!(shown[2], if cs { "X PŘÍŠTÍ ZASTÁVKA" } else { "X REQUEST NEXT STOP" });
+                assert_eq!(shown[3], lines[3]);
                 let cab=if tram {2}else{1};
                 lines[cab]=match (tram,cs) {
                     (true,false)=>"A / D TURN   X DOORS   Q BELL   E GET OFF",
                     (true,true)=>"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT",
                     (false,false)=>"E GET OUT  X PASSENGER DOORS",
-                    (false,true)=>"E VYSTOUPIT  X DVERE",
+                    (false,true)=>"E VYSTOUPIT  X DVEŘE",
                 }.into();
                 let job=if tram {9}else{4};
                 lines[job]="J JOB".into();

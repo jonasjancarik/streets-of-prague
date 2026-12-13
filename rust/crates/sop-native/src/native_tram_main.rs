@@ -301,9 +301,9 @@ impl State {
         let line = &o.service.lines()[route];
         let _ = write!(self.rows[0], "TRAM {}", line.reference);
         if balance < 1e12 {
-            let _ = write!(self.rows[0], "   {balance:.0} KC");
+            let _ = write!(self.rows[0], "   {balance:.0} KČ");
         } else {
-            let _ = write!(self.rows[0], "   {balance:.3e} KC");
+            let _ = write!(self.rows[0], "   {balance:.3e} KČ");
         }
         if o.active() {
             let v = o.ride.actual(&o.service).ok()?;
@@ -330,7 +330,7 @@ impl State {
                 return Some(&self.rows[..12]);
             }
             self.rows[1].push_str(if cs {
-                "W / S CIL   SHIFT ZRYCHLIT SVET   F PREVZIT"
+                "W / S CÍL   SHIFT ZRYCHLIT SVĚT   F PŘEVZÍT"
             } else {
                 "W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER"
             });
@@ -338,7 +338,7 @@ impl State {
                 if cs { "E VYSTOUPIT" } else { "E GET OFF" }
             } else {
                 if cs {
-                    "E POZADAT O ZASTAVENI"
+                    "E POŽÁDAT O ZASTAVENÍ"
                 } else {
                     "E REQUEST NEXT STOP"
                 }
@@ -354,7 +354,7 @@ impl State {
                     self.rows[3 + i].push(c)
                 }
             }
-            if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].push_str(if cs{"CEKANI NA RIDICE"}else{"WAITING FOR THE DRIVER"});}
+            if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].push_str(if cs{"ČEKÁNÍ NA ŘIDIČE"}else{"WAITING FOR THE DRIVER"});}
             hud.fare(&mut self.rows[9..11], &o.pid, true);
             if hud.decision.is_some() {
                 self.rows[1].clear();
@@ -366,30 +366,23 @@ impl State {
                 self.rows[1].push(c)
             }
             self.rows[2].push_str(if cs {
-                "MEZERNIK CEKAT   E NASTOUPIT"
+                "DRŽET MEZERNÍK PRO ČEKÁNÍ   E NASTOUPIT"
             } else {
                 "HOLD SPACE TO WAIT   E BOARD"
             });
             for (i, r) in o.board.rows().iter().take(6).enumerate() {
                 let _ = write!(
                     self.rows[3 + i],
-                    "{} {}  {}",
+                    "{} {}  ",
                     if r.mine { ">" } else { " " },
                     o.service.lines()[r.route].reference,
-                    if r.here {
-                        if cs { "VE STANICI" } else { "HERE" }
-                    } else {
-                        if cs { "PRIJIZDI" } else { "DUE" }
-                    }
                 );
+                crate::native_bus_hud::departure::append(&mut self.rows[3 + i], cs, r.here, r.eta);
                 if let Some(v) = o.service.actor(r.tram) {
                     self.rows[3 + i].push(' ');
                     for c in o.service.line_for(v).headsign(v.station).chars().take(32) {
                         self.rows[3 + i].push(c);
                     }
-                }
-                if !r.here {
-                    let _ = write!(self.rows[3 + i], " {:.0} MIN", (r.eta / 60.).ceil());
                 }
             }
         }
