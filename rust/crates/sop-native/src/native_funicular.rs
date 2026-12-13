@@ -576,8 +576,8 @@ impl App {
             Some(p) => p,
             None => sop_world::placement::nearest_walkable(
                 |x, y| {
-                    ensure!(world.ready(x, y), "funicular landing preparing");
-                    Ok(world.base_cell(x, y))
+                    sop_core::support::untracked_cell(&world, x, y)
+                        .context("funicular landing preparing")
                 },
                 pose.point[0],
                 pose.point[1],

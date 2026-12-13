@@ -410,11 +410,11 @@ pub(crate) fn landed_exit(
         let mut waiting = None;
         let p = sop_world::placement::nearest_walkable(
             |x, y| {
-                if !world.ready(x, y) {
+                let Some(cell) = sop_core::support::untracked_cell(world, x, y) else {
                     waiting = Some([x, y]);
                     anyhow::bail!("chosen aircraft exit support");
-                }
-                Ok(world.base_cell(x, y))
+                };
+                Ok(cell)
             },
             state.point[0] + left[0] * 3.,
             state.point[1] + left[1] * 3.,
@@ -433,6 +433,41 @@ pub(crate) fn landed_exit(
     walker.end_flight();
     support.track(world, point[0], point[1]);
     Ok((walker, support))
+}
+#[cfg(test)]
+#[test]
+fn landed_fallback_waits_for_deck_without_lifting_the_walker() {
+    use sop_core::{helicopter::{Chopper, Error}, play::{Game, Ground}};
+
+    struct Bank(f64);
+    impl Ground for Bank {
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn water_at(&self, _: f64, _: f64) -> Option<bool> { Some(false) }
+        fn solid(&self, x: f64, y: f64) -> bool {
+            // Both tracked side exits fail. The wider fallback footprint
+            // crosses a positive bridge mask one metre east of its centre.
+            y == -3. || (y == 3. && x == 0.) || (x > 1.7 && y > 3.7)
+        }
+        fn each_level(&self, x: f64, y: f64, visit: &mut dyn FnMut(i32, f64)) {
+            if x > 1.7 && y > 3.7 { visit(1, self.0); }
+        }
+    }
+
+    let bank = Bank(7.);
+    let aircraft = Chopper::new(&bank, [0., 0.], 0., 0.).unwrap();
+    let state = aircraft.snapshot();
+    let walker = Game::default().walker;
+    assert!(matches!(
+        landed_exit(&Bank(f64::NAN), state, walker.clone()),
+        Err(Error::Waiting([x, y])) if x > 1.7 && y > 3.7
+    ));
+    let (placed, support) = landed_exit(&bank, state, walker).unwrap();
+    let offset = std::f64::consts::FRAC_1_SQRT_2;
+    assert!((placed.x - offset).abs() < 1e-12 && (placed.y - 3. - offset).abs() < 1e-12);
+    assert!(!sop_core::play::foot_blocked(&support.view(&bank), placed.x, placed.y));
+    assert_eq!(support.level, Some(0));
+    assert_eq!(bank.base_cell(placed.x + 1., placed.y), 255);
+    assert_eq!(aircraft.snapshot(), state);
 }
 impl App {
     #[cfg(feature = "rapier-physics")]

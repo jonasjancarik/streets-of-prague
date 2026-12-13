@@ -646,8 +646,8 @@ impl App {
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let point = sop_world::placement::nearest_walkable(
             |x, y| {
-                anyhow::ensure!(world.ready(x, y), "tram landing is preparing");
-                Ok(world.base_cell(x, y))
+                sop_core::support::untracked_cell(&world, x, y)
+                    .context("tram landing is preparing")
             },
             exit.x,
             exit.y,

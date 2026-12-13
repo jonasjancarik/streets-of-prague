@@ -41,7 +41,9 @@ pub(crate) fn late_fire_alight<H:native_motion::HostBodies,E:native_police::Envi
         if !native_fire::Environment::scope(fire_environment,[x,y],[x,y],0.)?{
             preparing=true;anyhow::bail!("late bus landing source preparing");
         }
-        Ok(world.base_cell(x,y))
+        let cell = sop_core::support::untracked_cell(world, x, y);
+        preparing = cell.is_none();
+        cell.context("late bus landing source preparing")
     },exit.position[0],exit.position[1],60.);
     if preparing{return Ok(false);}
     let point=point?;
@@ -544,8 +546,8 @@ impl App {
         );
         let point = sop_world::placement::nearest_walkable(
             |x, y| {
-                ensure!(world.ready(x, y), "bus landing is preparing");
-                Ok(world.base_cell(x, y))
+                sop_core::support::untracked_cell(&world, x, y)
+                    .context("bus landing is preparing")
             },
             exit.position[0],
             exit.position[1],

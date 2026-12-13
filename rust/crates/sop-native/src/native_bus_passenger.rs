@@ -15,7 +15,11 @@ pub(crate) fn recovery_landing(owner:Option<&State>,traffic:&NativeTraffic,motio
  let vehicle=traffic.vehicle(id).or_else(||motion.vehicle(id)).context("wasted bus actual body")?;
  let exit=owner.ride.exit_at(vehicle)?;
  let mut missing=None;
- let point=sop_world::placement::nearest_walkable(|x,y|{if !world.ready(x,y){missing=Some([x,y]);anyhow::bail!("wasted bus actual landing preparing");}Ok(world.base_cell(x,y))},exit.position[0],exit.position[1],60.);
+ let point=sop_world::placement::nearest_walkable(|x,y|{
+    let cell = sop_core::support::untracked_cell(world, x, y);
+    if cell.is_none() { missing = Some([x, y]); }
+    cell.context("wasted bus actual landing preparing")
+ },exit.position[0],exit.position[1],60.);
  if let Some(point)=missing{return Ok(RecoveryLanding::Preparing(point));}
  let point=point?;
  if run{for side in [0.,1.,-1.]{let h=exit.heading+side*std::f64::consts::FRAC_PI_2;let d=if side==0.{0.}else{1.5};let p=[point[0]+h.cos()*d,point[1]+h.sin()*d];if !world.ready(p[0],p[1]){return Ok(RecoveryLanding::Preparing(p));}}}
