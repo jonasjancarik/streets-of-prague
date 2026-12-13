@@ -266,7 +266,7 @@ struct QueryRefusal<'a> {
 }
 impl std::fmt::Debug for QueryRefusal<'_> {
     fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {
-        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"rank_work\":{},\"grid_work\":{},\"envelope_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work,self.rank_work,self.grid_work,self.bodies.len()*4)?;
+        write!(f,"{{\"epoch\":{},\"step\":{},\"index_work\":{},\"prefix_work\":{},\"sort_work\":{},\"rank_work\":{},\"grid_work\":{},\"envelope_work\":{},\"homes\":[",self.epoch,self.step,self.index_work,self.prefix_work,self.sort_work,self.rank_work,self.grid_work,if self.grid_work==0{self.bodies.len()*4}else{0})?;
         for (i,c) in self.chunks.iter().enumerate(){
             if i!=0{f.write_str(",")?;}
             write!(f,"[{},{},{},{},{}]",c.ticket.tile.0,c.ticket.tile.1,c.ticket.generation,
@@ -371,13 +371,12 @@ fn body_query<'a>(scratch: &'a mut BodyScratch, work: &mut usize) -> Result<Body
                 if *work + grid_work > 65536 { *work += grid_work; return Err(Error::Limit); }
                 scratch.grid[(first + offset) % GRID_ROWS] |= columns;
             }
+        } else {
+            // Only the small-roster path consults this rejection envelope.
+            *work += 4;
+            envelope[0]=envelope[0].min(b.min.x);envelope[1]=envelope[1].min(b.min.z);
+            envelope[2]=envelope[2].max(b.max.x);envelope[3]=envelope[3].max(b.max.z);
         }
-        // Same complete proposed/swept bodies as the row index. These four
-        // charged min/max comparisons permit an exact conservative rejection
-        // of remote Source forests without repeating their row searches.
-        *work += 4;
-        envelope[0]=envelope[0].min(b.min.x);envelope[1]=envelope[1].min(b.min.z);
-        envelope[2]=envelope[2].max(b.max.x);envelope[3]=envelope[3].max(b.max.z);
         half_x = half_x.max((b.max.x - b.min.x) * 0.5);
         half_z = half_z.max((b.max.z - b.min.z) * 0.5);
     }
@@ -598,9 +597,26 @@ fn required_tree(
         coarse.map_or(x + radius, |b| b[2].max(x + radius)),
         coarse.map_or(z + radius, |b| b[3].max(z + radius)),
     ],work)?;
+    if root_kind {
+        let ground_y = ground.map(|p| p.ground).filter(|g| g.is_finite());
+        let mut scan = bodies;
+        while let Some(b) = scan.next(work)? {
+            *work += 1;
+            if *work > 65536 { return Err(Error::Limit); }
+            if !b.horizontal(x, z, radius) { continue; }
+            let Some(g) = ground_y else { return Ok(TreeNeed::Unsupported); };
+            if b.min.y <= g + 2.5 && b.max.y >= g - 2.5 {
+                return Ok(TreeNeed::Required(if i < trees.count() - trees.conifers { 2 } else { 3 }));
+            }
+        }
+        return Ok(TreeNeed::Unused);
+    }
     let (mut near, mut possible_upper) = (false, false);
+    let mut singleton = None;
+    let mut multiple = false;
     let mut scan = bodies;
     while let Some(body) = scan.next(work)? {
+        multiple |= singleton.replace(scan.at - 1).is_some();
         *work += if coarse.is_some() { 2 } else { 1 };
         if *work > 65536 {
             return Err(Error::Limit);
@@ -613,16 +629,14 @@ fn required_tree(
     if !near && !possible_upper {
         return Ok(TreeNeed::Unused);
     }
-    if root_kind {
-        let Some(g)=ground.map(|p|p.ground).filter(|g|g.is_finite()) else {return Ok(TreeNeed::Unsupported);};
-        let mut scan = bodies;
-        while let Some(b) = scan.next(work)? {
-            if b.horizontal(x,z,radius)&&b.min.y<=g+2.5&&b.max.y>=g-2.5 {
-                return Ok(TreeNeed::Required(if i<trees.count()-trees.conifers {2}else{3}));
-            }
-        }
-        return Ok(TreeNeed::Unused);
-    }
+    // The complete scan proved which swept bounds intersect the clip.
+    // Revisit a sole match directly, still billing each bounds read.
+    let bodies = match singleton {
+        Some(at) if !multiple => BodyCandidates {
+            at, until: at + 1, cursor: bodies.rows.len(), ..bodies
+        },
+        _ => bodies,
+    };
     let mut needed = false;
     if near {
         if collapsed || i >= broadleaf + trees.big || i < broadleaf && crown < 0.5 {

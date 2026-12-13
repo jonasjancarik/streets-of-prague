@@ -70,6 +70,10 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
             assert_eq!(event["fields"]["tile"],"TileId(51, 58)");
             assert_eq!(event["fields"]["row"],89);
             assert_eq!(event["fields"]["body_count"],329);
+        }else if steps==3791 && event["fields"]["work"]==65542 {
+            assert_eq!(event["fields"]["tile"],"TileId(51, 58)");
+            assert_eq!(event["fields"]["row"],88);
+            assert_eq!(event["fields"]["body_count"],378);
         }else{assert_eq!(event["fields"]["work"],65537);}}
         assert_eq!(query["bounds"].as_array().unwrap().len() as u64,event["fields"]["body_count"].as_u64().unwrap());
         assert!(query["bounds"].as_array().unwrap().len()<=BODY_CAPACITY);
@@ -139,7 +143,7 @@ fn actual_funicular_dense_standing_reader_keeps_all_source_rows_inside_work_limi
         assert!(recorded_rank==0||recorded_rank==query.rank_work as u64);
         let recorded_grid=q.get("grid_work").map_or(0,|v|v.as_u64().unwrap());
         assert!(recorded_grid==0||recorded_grid==query.grid_work as u64);
-        let expected=q["index_work"].as_u64().unwrap().checked_sub(recorded_envelope+recorded_rank+recorded_grid).unwrap()+roots as u64*4+query.rank_work as u64+query.grid_work as u64;
+        let expected=q["index_work"].as_u64().unwrap().checked_sub(recorded_envelope+recorded_rank+recorded_grid).unwrap()+(if query.grid.is_none(){roots as u64*4}else{0})+query.rank_work as u64+query.grid_work as u64;
         assert_eq!(work as u64,expected,"recorded index plus current envelope and occupied-row work");
         assert_eq!(last["physics"]["trunks"]["snapped"],0,"reader does not invent uncaptured fallen-tree state");
         eprintln!("EXACT recorded swept Bounds: {roots}; epoch={}, step={steps}, recorded index={}, actual current index={work}; source query only, not a solver/cook replay",q["epoch"],q["index_work"]);
