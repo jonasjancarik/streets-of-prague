@@ -296,10 +296,12 @@ impl Glyph {
 }
 fn glyph(c: char) -> Glyph {
     const ACUTE: [u8; 2] = [2, 4];
+    const GRAVE: [u8; 2] = [8, 4];
     const CARON: [u8; 2] = [10, 4];
     let (base, above) = match c {
         'Á' | 'á' => ('A', ACUTE),
         'É' | 'é' => ('E', ACUTE),
+        'È' | 'è' => ('E', GRAVE),
         'Í' | 'í' => ('I', ACUTE),
         'Ó' | 'ó' => ('O', ACUTE),
         'Ú' | 'ú' => ('U', ACUTE),
@@ -479,6 +481,29 @@ mod tests {
                 layout.cell_at((center + 1.) * 480., 22.) == Some((0, col))
             }), "blank button column {col}");
         }
+    }
+
+    #[test]
+    fn riviere_heading_renders_the_grave_in_its_own_cell() {
+        let line = "JANÁČKOVO NÁBŘEŽÍ - RIVIÈRE SORA 1.5 D";
+        let col = line.chars().position(|c| c == 'È').unwrap();
+        let mut state = State::new();
+        state.update(&[line.into()], 960, 640).unwrap();
+        assert_eq!(usize::from(state.status().columns), line.chars().count());
+        // Decode the actual lit quads in the captured 960x640 heading.
+        let mut rows = [0u8; 9];
+        for quad in state.vertices()[6..].chunks_exact(6) {
+            let [x, y, _] = quad[0].position;
+            let x = ((x + 1.) * 480.).round() as i32 - 16 - col as i32 * 12;
+            if (0..10).contains(&x) {
+                let y = ((1. - y) * 320.).round() as usize;
+                rows[(y - 12) / 2] |= 1 << (4 - x / 2);
+            }
+        }
+        assert_eq!(&rows[..2], &[8, 4]);
+        assert_eq!(&rows[2..], &ascii_glyph('E'));
+        assert_eq!(rows, glyph('è').rows());
+        assert_ne!(rows, glyph('É').rows());
     }
 
     #[test]

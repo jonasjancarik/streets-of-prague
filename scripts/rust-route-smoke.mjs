@@ -681,6 +681,13 @@ const route = [[0.06,-209.74],[0.34,-217.46],[10.62,-216.71],[70.15,-212.37],
   [-5.49,-39.22],[-5.63,-50.81],[-4.02,-95.91],[-2.4,-147.98],
   [-1.91,-155.23],[-1.05,-179]];
 const wrap = n => Math.atan2(Math.sin(n),Math.cos(n));
+// A Source save can leave the hatch angled out of its space, pointing at
+// the first waypoint rather than along the street's southbound axis.
+function facesDeparture({x,y,h}, [goalX,goalY]) {
+  const bearing = Math.atan2(goalY-y, goalX-x);
+  const aligned = angle => Math.abs(Math.atan2(Math.sin(h-angle),Math.cos(h-angle))) < .15;
+  return aligned(-Math.PI/2) || aligned(bearing);
+}
 async function parkingTurn(s) {
   // The ordinary parked hatch faces north on this southbound street. A slow
   // three-point turn changes heading through real Physical controls, not Place.
@@ -717,6 +724,13 @@ function controlBatchOption(args) {
 }
 
 async function selfTestControlBatch() {
+  const hatch={x:-4.165474511992742,y:-185.31965223169158,h:-1.3184369700562866};
+  const first=[.06,-209.74];
+  assert(facesDeparture(hatch,first));
+  assert(facesDeparture({...hatch,h:hatch.h+2*Math.PI},first));
+  assert(facesDeparture({...hatch,h:-Math.PI/2},first));
+  for(const h of [Math.PI/2,hatch.h+Math.PI,0,Math.PI])
+    assert(!facesDeparture({...hatch,h},first));
   assert.equal(controlBatchOption([]),1);
   assert.equal(controlBatchOption(['--fast']),1);
   assert.equal(controlBatchOption(['--fast','--fast-control-batch=6']),6);
@@ -1025,7 +1039,7 @@ try {
       binary,binary_sha256:binaryHash,radio:result.receipt,station,trace},null,2));
     console.log(`Passed native real radio controls and saved-station reload: ${out}`);
   } else {
-  if(Math.abs(wrap(s.game.car.h+Math.PI/2))<.15){record('actual-source-hatch-already-faces-south',s);}else{s=await parkingTurn(s);}
+  if(facesDeparture(s.game.car,route[0])){record('actual-source-hatch-already-faces-south',s);}else{s=await parkingTurn(s);}
   if(gamepadCheck){Object.assign(gamepadReceipt,await observePadDriving({call,pad:padFixed.step,record}));s=await call({op:'status'});}
   const routeStart = [s.game.car.x, s.game.car.y];
   let segment = 0, peakSpeed = 0, binsInspected=false, nextDriveReport=0;
