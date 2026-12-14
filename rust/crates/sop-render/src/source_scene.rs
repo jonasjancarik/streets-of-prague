@@ -1306,7 +1306,7 @@ impl Renderer {
                     cull: None,
                     depth: None,
                     bias:Default::default(),
-                    blend: None,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                 },
             )
         });

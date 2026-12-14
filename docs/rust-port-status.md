@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R481 production HUD integration (14 Dec 2026)
+
+R480 33bcf614d froze at opt3 as 737c8c8b after 348 s including strict checks. The integrated run failed during startup after 18.56 s, before gameplay. The production shader generator still looked for the opaque HUD fragment and its output pipeline disabled blending. R481 encodes RGB only, carries gradient alpha through both Source variants and enables straight alpha compositing. All 21 focused renderer tests passed including assembled family validation. Preserve the failed candidate and attempt 1. Player, occlusion comparison and matched High and Auto checks remain open. R474 stays delivered.
+
 ## R479 results and R480 integrated player changes (14 Dec)
 
 R479 849c950eb opt3 dc197211 built and froze in 330 s during R480 vehicle work. Tram T15 #305 in 1797250488014-36916 cleared the sign hold and served Újezd, Národní divadlo, Národní třída, Lazarská and Vodičkova. Fare 46 Kč, reward 528 Kč for five stops and 38 boardings or exits, tram_done 1. Failed the original parked car presence assertion after the shift. Source allows retirement. Its actual cause and the save and restore remain unverified. Of 463 s wall time, stepping took 352 s including 181 s ticks and 62 s status. Cold adapter to surface took 26 s and recovery 15 s. No repeat yet.

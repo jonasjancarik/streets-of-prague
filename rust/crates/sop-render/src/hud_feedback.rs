@@ -291,6 +291,11 @@ mod tests {
 
     #[test]
     fn same_hud_pipeline_for_opaque_letters_titles_and_hit_gradient() {
+        use crate::source_shaders::{atmosphere_shader, shader, Family};
+        for src in [shader(Family::Hud), atmosphere_shader(Family::Hud)] {
+            let code = src.unwrap();
+            assert!(code.contains("vec4(source_srgb_encode(in.color.rgb),alpha)"));
+        }
         let code = include_str!("../../../shaders/hud.wgsl");
         let shader = wgpu::naga::front::wgsl::parse_str(code).unwrap();
         wgpu::naga::valid::Validator::new(

@@ -156,8 +156,8 @@ fn standard_light(color:vec3<f32>,n:vec3<f32>,world:vec3<f32>,rough:f32)->vec3<f
         Family::Hud => {
             replace(
                 &mut s,
-                "vec4(in.color,1.)",
-                "vec4(source_srgb_encode(in.color),1.)",
+                "vec4(in.color.rgb,alpha)",
+                "vec4(source_srgb_encode(in.color.rgb),alpha)",
             )?;
             return Ok(format!("{}\n{s}", crate::grade::WGSL));
         }
