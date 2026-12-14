@@ -566,11 +566,11 @@ impl Renderer {
                 label: Some("actual standing signal materials"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        let pipelines = std::array::from_fn(|lod| {
+        let (pipelines, workers) = crate::antialiasing::street_variants::prepare(self, |lod| {
             std::array::from_fn(|role| {
                 pipeline(self, &module, &layout, lod == 1, role, scene.sample_count())
             })
-        });
+        }, crate::antialiasing::street_variants::pop);
         let cues=std::array::from_fn(|role|cue_pipeline(self,&module,&layout,role,scene.sample_count()));
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -583,6 +583,7 @@ impl Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        for errors in workers { errors.await?; }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         if let Some(e) = validation.or(oom) {

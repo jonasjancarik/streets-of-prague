@@ -251,14 +251,17 @@ pub fn legacy_car_consumer_region(car:&sop_core::driving::Car)->Result<Option<[[
     }
     Ok(Some([[car.x-span,car.y-span],[car.x+span,car.y+span]]))
 }
+// Both counters are subsets of the preallocated proxy bank. Leave
+// arithmetic on the combined full-ID union in usize.
+const _: () = assert!(PROXY_CAPACITY < u16::MAX as usize);
 pub struct Inputs {
     values: Box<[Option<Snapshot>; PROXY_CAPACITY]>,
     len: usize,
     cars: usize,
     people: usize,
-    air: usize,
+    air: u16,
     primary: usize,
-    parked: usize,
+    parked: u16,
     flight: bool,
     namespace: Option<sop_core::city_identity::CityIds>,
 }
@@ -299,6 +302,12 @@ impl Inputs {
         }
         self.push(snapshot)
     }
+    /// Called after service and car admission. Ridden vehicles are
+    /// already committed to the same bank, but submitted separately.
+    pub fn crowd_query_limit(&self, ridden: usize) -> usize {
+        if self.namespace.is_none() { return contact_capacity::CROWD_PEOPLE; }
+        contact_capacity::crowd_query_limit(self.primary + usize::from(self.parked) + ridden)
+    }
     pub fn remaining(&self)->usize{PROXY_CAPACITY-self.len}
     pub fn push_tram_group(&mut self,group:[Snapshot;3])->Result<(),Error>{
         if self.remaining()<3{return Err(Error::Limit);}
@@ -338,7 +347,7 @@ impl Inputs {
         }
         let cars = self.cars + usize::from(matches!(s.key, Key::Car(_)));
         let people = self.people + usize::from(matches!(s.key, Key::Person(_)|Key::ExternalPerson(_)));
-        let air = self.air + usize::from(matches!(s.key,Key::PlayerAir(_)));
+        let air = self.air + u16::from(matches!(s.key,Key::PlayerAir(_)));
         let mut parked = self.parked;
         let primary = if let Some(ids) = &self.namespace {
             let is_primary = if let Some(id) = s.key.city_id() {
@@ -357,8 +366,8 @@ impl Inputs {
             // Parked cars share the fixed car-body union, not Crowd slots.
             // Car(None) is rejected by validate(); all remaining secondary
             // identities are people from the actual secondary pool.
-            let secondary = cars + people - primary - parked;
-            if primary > contact_capacity::CITY_CAR_BODIES || secondary > contact_capacity::CROWD_PEOPLE {
+            let secondary = cars + people - primary - usize::from(parked);
+            if primary > contact_capacity::CITY_CAR_BODIES || secondary > contact_capacity::crowd_query_limit(primary + usize::from(parked)) {
                 return Err(Error::Limit);
             }
             primary
@@ -366,7 +375,7 @@ impl Inputs {
             if people > contact_capacity::PEOPLE { return Err(Error::Limit); }
             self.primary
         };
-        if cars > contact_capacity::CARS || air>contact_capacity::PLAYER_AIR_QUERIES {
+        if cars > contact_capacity::CARS || usize::from(air)>contact_capacity::PLAYER_AIR_QUERIES {
             return Err(Error::Limit);
         }
         if matches!(s.key,Key::Funicular(_))&&self.iter().filter(|v|matches!(v.key,Key::Funicular(_))).count()==contact_capacity::FUNICULAR_PARTS{return Err(Error::Limit);}

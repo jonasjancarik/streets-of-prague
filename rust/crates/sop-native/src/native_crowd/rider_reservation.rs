@@ -394,7 +394,7 @@ mod tests {
         let ids=CityIds::new(graph.budget(),8).unwrap();let mut c=NativeCrowd::new_with_capacity(&graph,ids.clone(),1,8).unwrap();
         c.core.set_source_room(1).unwrap();let p=graph.edges()[0].path().at(2.);
         c.prepare_first(&graph,&Flat,[p.x,p.y],Wardrobe::default(),&mut||0.4).unwrap();let id=c.admit(&Flat,&mut |_|true).unwrap().unwrap();
-        let mut keys=[None;MAX_CIVILIANS];keys[0]=Some(id);let mut revisions=[Default::default();MAX_CIVILIANS];revisions[0]=c.contact_revision(id).unwrap();
+        let mut keys=[None;CONTACT_QUERIES];keys[0]=Some(id);let mut revisions=[Default::default();CONTACT_QUERIES];revisions[0]=c.contact_revision(id).unwrap();
         c.rigid_contacts.begin_with_revisions((9,1),keys,revisions).unwrap();
         let env=NativeEnvironment{ground:&Flat,traffic:None,velocities:None,foreground:None};
         c.core.prepare_spawn_at(&graph,&env,[p.x+1.,p.y],None,Wardrobe::default(),&mut||0.4).unwrap();assert_eq!(c.core.admit(&ids,&mut |_|true).unwrap(),Some(id));

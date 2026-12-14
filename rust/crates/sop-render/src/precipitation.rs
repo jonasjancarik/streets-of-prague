@@ -417,7 +417,7 @@ impl crate::Renderer {
                 label: Some("Source rain and snow"),
                 source: wgpu::ShaderSource::Wgsl(shader.into()),
             },self.shadow_quality());
-        let pipelines = std::array::from_fn(|i| {
+        let (pipelines, workers) = crate::antialiasing::street_variants::prepare(self, |i| {
             crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("Source rain/snow blend"),
                     layout: Some(&pipeline_layout),
@@ -464,11 +464,12 @@ impl crate::Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, crate::antialiasing::street_variants::pop);
         let submission = self.queue.submit([]);
         let validation = validation.pop();
         let oom = oom.pop();
         crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,Duration::from_secs(30),"Source precipitation").await?;
+        for errors in workers { errors.await?; }
         let v = validation.await;
         let o = oom.await;
         ensure!(

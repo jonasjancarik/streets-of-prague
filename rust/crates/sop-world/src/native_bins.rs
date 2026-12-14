@@ -224,6 +224,19 @@ pub struct MappedInstance {
     pub matrix:[f32;16],
     pub spot:[f64;4],
 }
+impl MappedInstance {
+    /// Source furnitureModels street bounds above the placement origin.
+    /// Permanent solids use the same horizontal support as tileWorker.
+    pub(crate) fn fixed_span(&self) -> Option<[f64; 2]> {
+        use furniture::Kind::*;
+        match self.kind {
+            WallPostBox => Some([0.8999999761581421, 1.39803147315979]),
+            AdvertisingColumn => Some([0., 3.559999942779541]),
+            DrinkingFountain => Some([0., 1.065000057220459]),
+            _ => None,
+        }
+    }
+}
 pub struct Receipt {
     world: Arc<World>,
     catalogue: Arc<Catalogue>,
@@ -354,7 +367,7 @@ pub(crate) fn prepare(
     let candidates=||catalogue.rows[west..east].iter().filter(|r| f64::from(r.y)>=y0 && f64::from(r.y)<y1);
     let count=candidates().count();
     let reserve=json.len()*16+solid_bytes+count*(size_of::<Row>()+16+size_of::<MappedInstance>())
-        +crate::native_benches::standing_reservation(count.min(crate::native_benches::MAX_INSTANCES));
+        +crate::native_benches::standing_reservation(count);
     ensure!(reserve<MAX_PREP,"mapped furniture preparation overlap");
     let mut selected=Vec::new();
     selected.try_reserve_exact(count)?;
@@ -482,6 +495,21 @@ mod tests {
             (690,4),(708,4),(821,3),(822,3),(829,7),(830,8),(833,12),(848,4),
             (853,14),(859,4),(860,3),(861,3),(898,4),(901,10),(902,9),(903,7),
             (904,8),(908,4),(945,18)]);
+        // Row 945 is a permanent drinking fountain in the Source oracle.
+        let physical = fetch().with_source_ground()
+            .build_r1(index.clone(), Some(source.clone()), Some(c.clone()), || false).unwrap();
+        let data = physical.physics.as_ref().unwrap().as_ref().unwrap();
+        let layer = data.layers().iter().find(|l|
+            l.provenance() == crate::physics_source::Provenance::FixedFurniture).unwrap();
+        assert_eq!(layer.triangles().len(),12);
+        assert_eq!(layer.positions().len(),8);
+        let receipt = physical.benches.as_ref().unwrap().as_ref().unwrap();
+        let [x,y,z,_] = r.mapped().iter().find(|p|p.row==945).unwrap().spot;
+        assert_eq!(receipt.standing_cell(0,x,y,0,|_|true),255);
+        assert_eq!(receipt.standing_cell(0,x,y,1,|_|true),0);
+        let bounds=layer.bounds();
+        assert!((bounds[0][2]-(z-0.04)).abs()<1e-6);
+        assert!((bounds[1][2]-bounds[0][2]-1.065).abs()<1e-6);
         assert_eq!(r.grates().len(),28);
         let first=r.grates()[0];
         assert_eq!([first[12],first[14],first[0]],[80.2,174.9,-1.]);

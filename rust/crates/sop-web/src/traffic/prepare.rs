@@ -201,7 +201,7 @@ impl City {
                 .r2_person_query_snapshot(self.epoch, w)
                 .map_err(|e| anyhow::anyhow!("actual walker query: {e:?}"))?;
         }
-        let mut ids = [None; crate::native_crowd::MAX_CIVILIANS];
+        let mut ids = [None; crate::native_crowd::CONTACT_QUERIES];
         let mut count = 0;
         for (id, p, held) in self.crowd.contact_people() {
             if self.crowd.source_point_absent([p.x, p.y]) {

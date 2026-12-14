@@ -354,7 +354,7 @@ impl Renderer {
                 source: wgpu::ShaderSource::Wgsl(crate::road_pose::air(shader()?,mode,false)?.into()),
             },self.shadow_quality());
         const ATTR: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32,4=>Float32,5=>Float32];
-        let pipelines = std::array::from_fn(|flags| {
+        let (pipelines, workers) = crate::antialiasing::street_variants::prepare(self, |flags| {
             crate::sun_shadows::Pipeline::new(
                 &self.device,
                 &wgpu::RenderPipelineDescriptor {
@@ -407,7 +407,7 @@ impl Renderer {
                     cache: None,
                 },
             )
-        });
+        }, crate::antialiasing::street_variants::pop);
         let effects = fx::Effects::prepare(self, shared, scene.sample_count())?;
         // pop() removes the scope immediately, before its future is awaited.
         // OOM was pushed last; early Err/cancellation also drops these guards
@@ -415,6 +415,7 @@ impl Renderer {
         let oom = oom.pop();
         let validation = validation.pop();
         self.wait_source_preparation().await?;
+        for errors in workers { errors.await?; }
         if let Some(error) = validation.await.or(oom.await) {
             anyhow::bail!("police air GPU preparation: {error}");
         }

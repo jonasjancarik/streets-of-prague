@@ -388,7 +388,7 @@ impl Renderer {
                 },
             ],
         });
-        let pipelines = std::array::from_fn(|i| {
+        let (pipelines, workers) = crate::antialiasing::street_variants::prepare(self, |i| {
             let a = if i == 0 {
                 wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x3]
                     .to_vec()
@@ -436,7 +436,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, crate::antialiasing::street_variants::pop);
         let index = crate::buffer_upload::create(
             &self.device,
             "Source litter immutable fan indices",
@@ -462,6 +462,7 @@ impl Renderer {
             self.device.destroy();
             return Err(error);
         }
+        for errors in workers { errors.await?; }
         ensure!(
             validation.is_none() && oom.is_none(),
             "vegetation GPU preparation: {validation:?} {oom:?}"

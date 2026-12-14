@@ -5,6 +5,7 @@ use std::{mem::size_of, sync::Arc};
 #[cfg(test)]
 mod build_tests;
 pub mod kerbs;
+mod fixed_furniture;
 pub(crate) mod vertex_index;
 pub(crate) mod render_ground;
 
@@ -66,6 +67,7 @@ pub enum Provenance {
     TunnelRoof,
     Shed,
     OsmBuilding,
+    FixedFurniture,
 }
 impl Provenance {
     fn kind(self) -> Kind {
@@ -76,7 +78,7 @@ impl Provenance {
             Self::StepWall | Self::BridgeGroundParapet => Kind::StepWall,
             Self::SurveyedStair => Kind::SurveyedStair,
             Self::PristineIpr | Self::PassageLining | Self::Landmark | Self::OsmBuilding => Kind::Building,
-            Self::Barrier => Kind::Barrier,
+            Self::Barrier | Self::FixedFurniture => Kind::Barrier,
             Self::BridgeDeck => Kind::BridgeDeck,
             Self::BridgeWall => Kind::BridgeWall,
             Self::TunnelFloor => Kind::TunnelFloor,

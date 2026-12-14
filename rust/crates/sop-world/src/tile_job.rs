@@ -1158,11 +1158,55 @@ impl TileBytes {
             facade_chunks.capacity() * std::mem::size_of::<crate::facade_route::FacadeChunk>(),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
-        // All IR producers are complete. Seal against this same final World
-        // before tail recipes: finish validates coverage and actually drops the
-        // temporary vertex index. The full worker loan remains held throughout.
+        // Permanent furniture contributes to the same static collision cook.
+        // Prepare its only placement pass before sealing the indexed geometry.
         world.traffic_signs_requested=self.signs.is_some();
         let world = Arc::new(world);
+        let bin_catalogue = catalogue.clone();
+        ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,
+            capture.as_ref().ok().and_then(Option::as_ref).map_or(0, |c| c.observed_stats().retained_bytes),
+            crate::native_bins::MAX_PREP])?<=worker_bytes,
+            "bin phase exceeds admitted worker");
+        let (bins,benches) = match catalogue {
+            Some(c) => crate::native_bins::prepare(
+                Arc::clone(&world),
+                &decoded_metadata,
+                sources.as_deref(),
+                c,
+                source_digest,
+                &cancelled,
+            )
+            .map(|(bins,seats)| (Ok(Some(Arc::new(bins))),Ok(Some(Arc::new(seats)))))
+            .unwrap_or_else(|e| (Err(format!("{e:#}")),Err(format!("{e:#}")))),
+            None => (Ok(None),Ok(None)),
+        };
+        ensure!(!cancelled(), "tile preparation cancelled");
+        let cpu_budget_bytes = checked_bytes([
+            cpu_budget_bytes,
+            bins.as_ref().map_or_else(
+                |e| e.capacity(),
+                |r| {
+                    r.as_ref().map_or(0, |r| {
+                        r.retained_bytes() + 2 * std::mem::size_of::<usize>()
+                    })
+                },
+            ),
+        ])?;
+        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,benches.as_ref().map_or_else(|e|e.capacity(),|r|r.as_ref().map_or(0,|r|r.retained_bytes()+2*std::mem::size_of::<usize>()))])?;
+        if let Ok(Some(c)) = &mut capture {
+            match &bins {
+                Ok(Some(receipt)) => {
+                    ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES, cpu_budget_bytes,
+                        crate::physics_source::TILE_CAPTURE_BYTES])? <= worker_bytes,
+                        "fixed furniture collision phase exceeds admitted worker");
+                    if let Err(error) = c.fixed_furniture(receipt) {
+                        capture = Err(format!("fixed furniture collision: {error}"));
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => capture = Err(format!("fixed furniture placement: {error}")),
+            }
+        }
         let physics = match capture {
             Ok(Some(c)) => c
                 .finish(world.clone())
@@ -1255,35 +1299,6 @@ impl TileBytes {
                 .map_or(0, |w| w.retained_bytes()),
         ])?;
         ensure!(!cancelled(), "tile preparation cancelled");
-        let bin_catalogue = catalogue.clone();
-        ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,crate::native_bins::MAX_PREP])?<=worker_bytes,
-            "bin phase exceeds admitted worker");
-        let (bins,benches) = match catalogue {
-            Some(c) => crate::native_bins::prepare(
-                Arc::clone(&world),
-                &decoded_metadata,
-                sources.as_deref(),
-                c,
-                source_digest,
-                &cancelled,
-            )
-            .map(|(bins,seats)| (Ok(Some(Arc::new(bins))),Ok(Some(Arc::new(seats)))))
-            .unwrap_or_else(|e| (Err(format!("{e:#}")),Err(format!("{e:#}")))),
-            None => (Ok(None),Ok(None)),
-        };
-        ensure!(!cancelled(), "tile preparation cancelled");
-        let cpu_budget_bytes = checked_bytes([
-            cpu_budget_bytes,
-            bins.as_ref().map_or_else(
-                |e| e.capacity(),
-                |r| {
-                    r.as_ref().map_or(0, |r| {
-                        r.retained_bytes() + 2 * std::mem::size_of::<usize>()
-                    })
-                },
-            ),
-        ])?;
-        let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,benches.as_ref().map_or_else(|e|e.capacity(),|r|r.as_ref().map_or(0,|r|r.retained_bytes()+2*std::mem::size_of::<usize>()))])?;
         let land_use = if self.land_use_request==crate::land_use::Request::Requested {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
             let prior=world.paved.as_ref().map_or(0,|p|p.stats.parent_clip_work.unwrap_or(0)+p.stats.work+p.road_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0)+p.square_laying.as_ref().and_then(|r|r.stats.map(|s|s.work)).unwrap_or(0))+world.pavement.as_ref().and_then(|p|p.stats.map(|s|s.work)).unwrap_or(0);

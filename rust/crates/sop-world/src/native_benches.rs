@@ -102,7 +102,7 @@ impl Receipt {
         if self.cells[at..]
             .iter()
             .take_while(|v| v.cell == cell as u32)
-            .any(|v| !detached(v.row))
+            .any(|v| v.row == u32::MAX || !detached(v.row))
         {
             return 255;
         }
@@ -134,11 +134,18 @@ pub(crate) fn stamp(
         origin: [-x0, -y0],
     };
     let [w, h] = geo.dimensions();
-    let radius = ((0.95_f64.hypot(0.42) + 0.35) * 2.).ceil() as isize;
+    // tileWorker marks cells shared with a permanent item fixed. The
+    // sentinel cannot name a source row, even after the bench detaches.
+    let fixed = source.mapped().iter().filter(|p| p.fixed_span().is_some());
+    let count = instances.len() + fixed.clone().count();
     let mut cells = Vec::new();
-    cells.try_reserve_exact(instances.len() * 49)?;
-    for p in &instances {
-        let [px, py, _, a] = p.spot;
+    cells.try_reserve_exact(count * 49)?;
+    let benches = instances.iter().map(|p| (p.row, p.spot, [0.95, 0.42]));
+    for (owner, [px, py, _, a], [hx, hy]) in benches.chain(
+        fixed.map(|p| (u32::MAX, p.spot, p.kind.size()))
+    ) {
+        let radius = ((hx.hypot(hy) + 0.35) * 2.).ceil() as isize;
+        ensure!(radius <= 3, "standing cell reservation");
         let (c, s) = (a.cos(), a.sin());
         let [u, v] = geo.px(px, py);
         for j in -radius..=radius {
@@ -149,19 +156,18 @@ pub(crate) fn stamp(
                 }
                 let dx = (col as f64 + 0.5) / 2. - geo.origin[0] - px;
                 let dy = geo.size[1] - (row as f64 + 0.5) / 2. - geo.origin[1] - py;
-                if (c * dx + s * dy).abs() <= 0.95 + 0.15 && (-s * dx + c * dy).abs() <= 0.42 + 0.15
+                if (c * dx + s * dy).abs() <= hx + 0.15 && (-s * dx + c * dy).abs() <= hy + 0.15
                 {
                     cells.push(StandingCell {
                         cell: row as u32 * w as u32 + col as u32,
-                        row: p.row,
+                        row: owner,
                     });
                 }
             }
         }
     }
     cells.sort_unstable_by_key(|v| (v.cell, v.row));
-    ensure!(cells.capacity()*size_of::<StandingCell>()<=standing_reservation(instances.len()),"bench standing-cell preparation overlap");
-    let count=instances.len();
+    ensure!(cells.capacity()*size_of::<StandingCell>()<=standing_reservation(count),"bench standing-cell preparation overlap");
     Ok(Receipt {
         world: Arc::downgrade(source.world()),
         catalogue: source.catalogue().clone(),

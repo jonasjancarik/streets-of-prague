@@ -471,6 +471,7 @@ impl App {
         if let Some(refuse)=self.refuse.owner.as_deref_mut()&&let Some(reason)=refuse.append_r2(&mut input,&self.physics,epoch,&near,&world)?{hold!(reason);}
         let _r2_people=crate::native_cpu_phase("r2_people");
         if let Some(crowd) = &self.city_crowd {
+            let query_limit=input.crowd_query_limit(ridden_plan.len());
             let mut civilian_proxies=0;
             for (id,p,held) in crowd.contact_people() {
                 // Permanent Source map holes have logical people, no body.
@@ -492,7 +493,7 @@ impl App {
                 if !self.physics.r2_person_proxy_relevant(epoch,&candidate)? {continue;}
                 if held {hold!("actual_person_support");}
                 civilian_proxies+=1;
-                if civilian_proxies>crate::native_physics::actors::contact_capacity::CROWD_PEOPLE {hold!("actual_local_crowd_query_capacity");}
+                if civilian_proxies>query_limit {hold!("actual_local_crowd_query_capacity");}
                 input.push(candidate).map_err(|e|anyhow::anyhow!("R2 person capacity: {e:?}"))?;
             }
         }
@@ -696,7 +697,7 @@ impl App {
         let mut refuse_people=self.refuse.owner.as_deref_mut().map(|owner|crate::native_refuse::People{owner,world:&world});
         crate::native_r2_police::begin(&mut self.police,self.medical.owner.as_deref_mut(),self.fire.owner.as_deref_mut(),refuse_people.as_mut().map(|p|p as &mut dyn crate::native_person_contacts::ExternalPeople),&input,(u64::from(self.scene_epoch),self.physics.r2_next_sequence()?))?;
         if let Some(crowd) = self.city_crowd.as_mut() {
-            let mut ids = [None; crate::native_crowd::MAX_CIVILIANS];
+            let mut ids = [None; crate::native_crowd::CONTACT_QUERIES];
             let mut n = 0;
             for p in input.iter() {
                 if let ActorKey::Person(id) = p.key {

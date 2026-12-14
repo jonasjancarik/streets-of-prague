@@ -91,27 +91,9 @@ impl Cohort {
             )?;
             homes.push(r.ticket);
         }
-        // Source around(): nearest tile centre first, original i/j on a tie.
-        homes.sort_by(|a, b| {
-            let distance = |ticket: Ticket| {
-                let bounds = cache
-                    .resident(ticket.tile)
-                    .unwrap()
-                    .payload
-                    .as_ref()
-                    .unwrap()
-                    .world
-                    .bounds;
-                sop_core::interaction::distance(
-                    (bounds[0] + bounds[2]) / 2. - target[0],
-                    (bounds[1] + bounds[3]) / 2. - target[1],
-                )
-            };
-            distance(*a)
-                .total_cmp(&distance(*b))
-                .then_with(|| a.tile.0.cmp(&b.tile.0))
-                .then_with(|| a.tile.1.cmp(&b.tile.1))
-        });
+        // tiles.ts around(): distance to the enclosing circle, then stable
+        // i-major, j-minor order. Several close tile centres can tie at zero.
+        homes.sort_unstable_by(|a, b| index.source_tile_order(target, a.tile, b.tile));
         let mut recipes = Vec::new();
         recipes.try_reserve_exact(count)?;
         recipes.resize_with(count, || None);
@@ -478,4 +460,19 @@ impl Cohort {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn parking_homes_follow_source_around_across_zero_distance_ties(){
+    use sop_world::streaming::{Coverage,NearbyTiles};
+    let map=MapIndex::decode(br#"{"format":2,"area":"fixture","built":"test","size":[500,500],"origin":[0,0],"tile":250,"cols":2,"rows":2,"tiles":[[0,0,0],[0,1,0],[1,0,0],[1,1,0]],"terrain":{"n":2,"step":250}}"#).unwrap();
+    let coverage=Coverage::new(&map);
+    let mut list=NearbyTiles::new(128).unwrap();
+    for at in [[272.,125.],[125.,272.],[250.,250.],[450.,450.]] {
+        coverage.around(at,380.,&mut list).unwrap();
+        let wanted:Vec<_>=list.entries().iter().map(|x|x.1).collect();
+        let mut got:Vec<_>=wanted.iter().copied().rev().collect();
+        got.sort_by(|&a,&b|map.source_tile_order(at, a, b));
+        assert_eq!(got,wanted);
+    }
+}
 fn accepted_world(tile:&PreparedTile)->bool{tile.world.source_ground&&tile.world.standing_request==sop_world::standing_trees::Request::Requested&&tile.world.standing.is_some()}

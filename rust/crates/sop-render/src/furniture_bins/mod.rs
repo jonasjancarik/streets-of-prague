@@ -39,6 +39,8 @@ pub struct Status {
     pub rows: [u32; 8],
     pub paving_candidates:[usize;2],
     pub paving_visible:[usize;2],
+    pub fixed_candidates:[usize;3],
+    pub fixed_visible:[usize;3],
     pub rigid_candidates: usize,
     pub rigid_visible: usize,
 }
@@ -301,7 +303,7 @@ pub struct ReadyBins {
     profile: SourceProfile,
     samples: u32,
     vertices: [wgpu::Buffer; 2],
-    paving: [wgpu::Buffer;2],
+    paving: [wgpu::Buffer;4],
     poses: wgpu::Buffer,
     options: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
@@ -364,7 +366,7 @@ impl ReadyBins {
         Ok(())
     }
     pub(crate) fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        if self.frame.status.visible == 0 && self.frame.status.paving_visible==[0,0] {
+        if self.frame.status.visible == 0 && !self.frame.status.has_fixed_furniture() {
             return;
         }
         let index = usize::from(!self.frame.status.street);
@@ -382,7 +384,7 @@ impl ReadyBins {
         stats.triangles += u64::from(count / 3) * self.frame.status.visible as u64;
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        if self.frame.status.visible == 0 && self.frame.status.paving_visible==[0,0] {
+        if self.frame.status.visible == 0 && !self.frame.status.has_fixed_furniture() {
             return;
         }
         let index = usize::from(!self.frame.status.street);
@@ -522,7 +524,7 @@ impl Renderer {
     pub(crate) fn check_furniture_bins_source(&self, camera: &CameraUniform) -> Result<()> {
         if let Some(b) = &self.furniture_bins {
             b.check(self)?;
-            if b.frame.status.visible > 0 || b.frame.status.paving_visible!=[0,0] {
+            if b.frame.status.visible > 0 || b.frame.status.has_fixed_furniture() {
                 ensure!(
                     b.frame
                         .camera

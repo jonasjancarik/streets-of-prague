@@ -1,4 +1,4 @@
-//! Source flat furniture. Both families share the existing atlas, pipelines,
+//! Permanent Source furniture. Both banks share the existing atlas, pipelines,
 //! ticket pins and the same camera transaction as the mapped bins. The tail
 //! of the matrix buffer is disjoint from bin and bench writes.
 use super::*;
@@ -6,15 +6,42 @@ use sop_world::furniture_placement::Kind;
 use wgpu::util::DeviceExt;
 
 const SOURCE: &[u8; 60144] = include_bytes!("../../../../assets/furniture-paving-v1.bin");
+const FIXED: &[u8; 190512] = include_bytes!("../../../../assets/furniture-fixed-v1.bin");
+const FIXED_STREET: usize = (252 + 2736 + 1224) * 44;
+const KINDS: [Kind; 5] = [
+    Kind::Stolperstein,
+    Kind::TreeGrate,
+    Kind::WallPostBox,
+    Kind::AdvertisingColumn,
+    Kind::DrinkingFountain,
+];
+const BOUNDS: [[[f32; 3]; 2]; 5] = [
+    [[-0.05, 0., -0.05], [0.05, 0.06, 0.05]],
+    [[-0.6, 0., -0.6], [0.6, 0.06, 0.6]],
+    [[-0.19, 0.89, -0.15], [0.19, 1.4, 0.15]],
+    [[-0.7, -0.001, -0.7], [0.7, 3.56, 0.7]],
+    [[-0.24, 0., -0.24], [0.24, 1.07, 0.24]],
+];
+impl Status {
+    pub(super) fn has_fixed_furniture(&self) -> bool {
+        self.paving_visible != [0; 2] || self.fixed_visible != [0; 3]
+    }
+}
 const STREET: usize = (72 + 1236) * 44;
 pub(super) const CAPACITY: usize = 4096;
 pub(super) const POSE_BYTES: u64 = ((MAX_INSTANCES + CAPACITY) * 64) as u64;
-pub(super) const GPU_BYTES: u64 = SOURCE.len() as u64;
-const COUNTS: [[u32; 2]; 2] = [[72, 1236], [36, 36]];
-pub(super) fn upload(device: &wgpu::Device) -> [wgpu::Buffer; 2] {
-    [&SOURCE[..STREET], &SOURCE[STREET..]].map(|contents| {
+pub(super) const GPU_BYTES: u64 = (SOURCE.len() + FIXED.len()) as u64;
+const COUNTS: [[u32; 5]; 2] = [[72, 1236, 252, 2736, 1224], [36, 36, 36, 72, 36]];
+pub(super) fn upload(device: &wgpu::Device) -> [wgpu::Buffer; 4] {
+    [
+        &SOURCE[..STREET],
+        &SOURCE[STREET..],
+        &FIXED[..FIXED_STREET],
+        &FIXED[FIXED_STREET..],
+    ]
+    .map(|contents| {
         device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Source Stolpersteine and tree grates"),
+            label: Some("Source fixed furniture and paving"),
             contents,
             usage: wgpu::BufferUsages::VERTEX,
         })
@@ -23,32 +50,34 @@ pub(super) fn upload(device: &wgpu::Device) -> [wgpu::Buffer; 2] {
 impl Frame {
     pub(super) fn prepare_paving(&mut self, clip: glam::Mat4, status: &mut Status) -> Result<()> {
         self.paving.clear();
-        // Keep Source kind order. Transform the complete local bounds with the
+        // Preserve Source row order within each kind. Transform the complete local bounds with the
         // actual sheared matrix so kerbs cannot cull the high edge of a grate.
-        for (i, r) in [0.05, 0.6].into_iter().enumerate() {
-            let bounds = [[-r, 0., -r], [r, 0.06, r]];
+        for (i, (kind, bounds)) in KINDS.into_iter().zip(BOUNDS).enumerate() {
             let mut add = |matrix: [f32; 16]| -> Result<()> {
                 let m = crate::city_cycles::affine(bytemuck::cast(matrix))?;
-                status.paving_candidates[i] += 1;
+                if i < 2 {
+                    status.paving_candidates[i] += 1;
+                } else {
+                    status.fixed_candidates[i - 2] += 1;
+                }
                 if !crate::city_cars::visible(bounds, clip * m) {
                     return Ok(());
                 }
                 ensure!(
                     self.paving.len() < CAPACITY,
-                    "visible paving exceeds matrix reservation"
+                    "visible fixed furniture exceeds matrix reservation"
                 );
                 self.paving.push(matrix);
-                status.paving_visible[i] += 1;
+                if i < 2 {
+                    status.paving_visible[i] += 1;
+                } else {
+                    status.fixed_visible[i - 2] += 1;
+                }
                 Ok(())
             };
             for pin in &self.next_pins {
-                if i == 0 {
-                    for p in pin
-                        .receipt
-                        .mapped()
-                        .iter()
-                        .filter(|p| p.kind == Kind::Stolperstein)
-                    {
+                if kind != Kind::TreeGrate {
+                    for p in pin.receipt.mapped().iter().filter(|p| p.kind == kind) {
                         add(p.matrix)?;
                     }
                 } else {
@@ -69,18 +98,30 @@ impl ReadyBins {
         index: usize,
     ) {
         let s = self.frame.status;
-        if s.paving_visible == [0, 0] {
+        if !s.has_fixed_furniture() {
             return;
         }
-        pass.set_vertex_buffer(0, self.paving[index].slice(..));
         let mut first = MAX_INSTANCES as u32;
         let mut start = 0;
-        for (n, instances) in COUNTS[index].into_iter().zip(s.paving_visible) {
+        for (i, (n, instances)) in COUNTS[index]
+            .into_iter()
+            .zip(s.paving_visible.into_iter().chain(s.fixed_visible))
+            .enumerate()
+        {
+            if i == 2 {
+                start = 0;
+            }
             if instances > 0 {
+                pass.set_vertex_buffer(0, self.paving[index + usize::from(i >= 2) * 2].slice(..));
                 pass.draw(start..start + n, first..first + instances as u32);
                 stats.actor_draws += 1;
-                stats.furniture_paving_draws += 1;
-                stats.furniture_paving_instances += instances as u64;
+                if i < 2 {
+                    stats.furniture_paving_draws += 1;
+                    stats.furniture_paving_instances += instances as u64;
+                } else {
+                    stats.furniture_fixed_draws += 1;
+                    stats.furniture_fixed_instances += instances as u64;
+                }
                 stats.triangles += u64::from(n / 3) * instances as u64;
                 first += instances as u32;
             }
@@ -94,33 +135,51 @@ mod tests {
     use super::*;
     #[test]
     fn exact_builder_payload_both_views_and_conservative_bounds() {
-        let meta: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../assets/furniture-paving-v1.json"
-        ))
-        .unwrap();
-        let digest = sop_world::asset_hash::sha256(SOURCE)
-            .map(|b| format!("{b:02x}"))
-            .concat();
-        assert_eq!(meta["sha256"], digest);
-        let mut at = 0;
-        for (view, stride) in [44, 36].into_iter().enumerate() {
-            for (i, r) in [0.05, 0.6].into_iter().enumerate() {
-                let n = COUNTS[view][i] as usize;
-                assert_eq!(meta["meshes"][view * 2 + i]["count"], n);
-                let bytes = &SOURCE[at..at + n * stride];
-                for v in bytes.chunks_exact(stride) {
-                    let component =
-                        |i: usize| f32::from_le_bytes(v[i * 4..i * 4 + 4].try_into().unwrap());
-                    assert!(component(0).abs() <= r && component(2).abs() <= r);
-                    assert!((0.0..=0.06).contains(&component(1)));
-                    assert!((0..stride / 4).all(|j| component(j).is_finite()));
+        for (source, json, street, range) in [
+            (
+                &SOURCE[..],
+                include_str!("../../../../assets/furniture-paving-v1.json"),
+                STREET,
+                0..2,
+            ),
+            (
+                &FIXED[..],
+                include_str!("../../../../assets/furniture-fixed-v1.json"),
+                FIXED_STREET,
+                2..5,
+            ),
+        ] {
+            let meta: serde_json::Value = serde_json::from_str(json).unwrap();
+            let digest = sop_world::asset_hash::sha256(source)
+                .map(|b| format!("{b:02x}"))
+                .concat();
+            assert_eq!(meta["sha256"], digest);
+            let mut at = 0;
+            for (view, stride) in [44, 36].into_iter().enumerate() {
+                for (mesh, i) in range.clone().enumerate() {
+                    let n = COUNTS[view][i] as usize;
+                    let info = &meta["meshes"][view * range.len() + mesh];
+                    assert_eq!(info["count"], n);
+                    assert_eq!(info["kind"], KINDS[i] as u8);
+                    let bytes = &source[at..at + n * stride];
+                    for v in bytes.chunks_exact(stride) {
+                        let component =
+                            |i: usize| f32::from_le_bytes(v[i * 4..i * 4 + 4].try_into().unwrap());
+                        for axis in 0..3 {
+                            assert!(
+                                (BOUNDS[i][0][axis]..=BOUNDS[i][1][axis])
+                                    .contains(&component(axis))
+                            );
+                        }
+                        assert!((0..stride / 4).all(|j| component(j).is_finite()));
+                    }
+                    at += bytes.len();
                 }
-                at += bytes.len();
+                if view == 0 {
+                    assert_eq!(at, street);
+                }
             }
-            if view == 0 {
-                assert_eq!(at, STREET);
-            }
+            assert_eq!(at, source.len());
         }
-        assert_eq!(at, SOURCE.len());
     }
 }

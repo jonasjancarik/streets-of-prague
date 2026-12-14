@@ -118,7 +118,8 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + (actors::contact_capacity::OFFICERS+actors::contact_capacity::MEDICAL_PEOPLE+actors::contact_capacity::FIRE_PEOPLE) * size_of::<officer_bounds::Cache>()
         + actors::contact_capacity::SERVICE_PHASE_BYTES
         + 2 * size_of::<person_witness::Frame>()
-        +actors::contact_capacity::CROWD_PEOPLE*size_of::<sop_core::crowd::PoseRevision>()
+        // Full-ID retirement and pose revisions, retained plus transaction.
+        + 2 * size_of::<person_witness::RevisionFrame<{actors::contact_capacity::CROWD_QUERIES}>>()
 }
 pub(super) struct R2 {
     hatch: Option<Hatch>,

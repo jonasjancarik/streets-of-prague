@@ -10,6 +10,13 @@ pub const POLICE_CARS: usize = 16;
 #[allow(dead_code, reason = "Each owner consumes its subset of the same pure capacity constants")]
 mod civilian_capacity { include!("native_civilian_capacity.rs"); }
 pub const CROWD_PEOPLE: usize = civilian_capacity::MAX_CIVILIANS;
+pub const CROWD_QUERIES: usize = civilian_capacity::CONTACT_QUERIES;
+/// Only idle city slots are available to dense contact queries. The usual
+/// civilian guarantee, services, rail, air and Walker stay reserved.
+pub const fn crowd_query_limit(occupied: usize) -> usize {
+    let places = CROWD_PEOPLE + CITY_CAR_BODIES.saturating_sub(occupied);
+    if places < CROWD_QUERIES { places } else { CROWD_QUERIES }
+}
 pub const OFFICERS: usize = 8;
 pub const INSPECTORS: usize = 1;
 // Joint reserved local responder envelope; actual medical/fire consumers own
@@ -56,7 +63,7 @@ pub const SERVICE_WRAPPER_BYTES: usize = 37_776;
 pub const REFUSE_WRAPPER_BYTES:usize=44_688;
 pub const SERVICE_PHASE_BYTES:usize=1312+SERVICE_WRAPPER_BYTES+REFUSE_WRAPPER_BYTES;
 pub fn status() -> serde_json::Value {
-    serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"player_air_query_slots":PLAYER_AIR_QUERIES,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
+    serde_json::json!({"scope":"city_car_union_sparse_contacts_full_scheduled_rail_reserved_services","sparse_contacts":true,"solver_records":SOLVER_PAIRS,"road_peers":ROAD_PEERS,"chase_peers":POLICE_CARS,"reserved_medical":[MEDICAL_CARS,MEDICAL_PEOPLE],"reserved_fire":[FIRE_CARS,FIRE_PEOPLE],"people":PEOPLE,"civilian_people":CROWD_PEOPLE,"civilian_query_limit":CROWD_QUERIES,"ordinary_civilian_places":8,"tram_circulation_places":8,"fire_driver_places":32,"actors":ACTORS,"scheduled_tram_parts":TRAM_PARTS,"player_air_query_slots":PLAYER_AIR_QUERIES,"car_bodies":HOST_CAR_BODIES,"pair_records":HOST_CAR_PAIRS,"host_record_bytes":HOST_CONTACT_RECORD_BYTES,"footprint_inputs":FOOTPRINTS,"global_city_union":"required_open"})
 }
 
 // Actual production Source police phase records, also covered by its existing

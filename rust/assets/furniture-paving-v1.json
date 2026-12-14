@@ -79,6 +79,6 @@
     "src/furnitureModels.ts": "ea8c0dfb8856317fbe804ecbf94993f4f3186295e0179602663e4c2b985f1e33",
     "src/furnitureOverview.ts": "04c544b1147fed188ad5922d88491d59f162bad550820acebfc89fbd880884f9",
     "src/map/furniture.ts": "337f804b376b5a24eb7ab8c16f8bd241edc7dd70aa4b65be176bc96e9849cbb2",
-    "scripts/rust-generate-furniture-paving.mjs": "1d6e49606ef252ebafe4c910e0fc271eaf540e9481109d41605eeb3db22667c4"
+    "scripts/rust-generate-furniture-paving.mjs": "19ad8ecc16dc64107788f254c46461a1eba82f9898be52b3b09ec0f3f02d415f"
   }
 }

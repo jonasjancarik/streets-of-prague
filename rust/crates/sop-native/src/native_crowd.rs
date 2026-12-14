@@ -179,6 +179,8 @@ pub(crate) struct EjectionInput<'a> {
 }
 #[allow(dead_code, reason = "Each owner consumes its subset of the same pure capacity constants")]
 mod civilian_capacity { include!("native_civilian_capacity.rs"); }
+#[cfg(feature="rapier-physics")]
+pub use civilian_capacity::CONTACT_QUERIES;
 pub use civilian_capacity::{BASE_PEOPLE, TRAM_PEOPLE, FIRE_DRIVER_PEOPLE, MAX_CIVILIANS};
 /// Storage for the actual enabled lifetime owners; ordinary admission stays eight.
 #[allow(dead_code, reason = "Whole Fire Main consumer is integrated with this bounded companion")]
@@ -191,7 +193,7 @@ pub struct NativeCrowd {
     #[cfg(feature="rapier-physics")]
     rider_requests:Vec<Option<rider_reservation::Request>>,
     #[cfg(feature="rapier-physics")]
-    pub(crate) rigid_contacts:rigid_contacts::RevisionFrame<MAX_CIVILIANS>,
+    pub(crate) rigid_contacts:rigid_contacts::RevisionFrame<CONTACT_QUERIES>,
     core: Crowd,
     ids: CityIds,
     revision: Option<u64>,

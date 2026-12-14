@@ -306,6 +306,7 @@ function readBinReference() {
     index:'public/data/ujezd_now/index.json', catalogue:'public/data/ujezd_now/street-furniture.json',
     survey:'public/data/ujezd_now/lamps.bin.gz', tile:'public/data/ujezd_now/tiles/2_1.json',
     heights:'public/data/ujezd_now/tiles/2_1.height.bin.gz',
+    fixed:'rust/assets/furniture-fixed-v1.bin', fixedMeta:'rust/assets/furniture-fixed-v1.json',
     paving:'rust/assets/furniture-paving-v1.bin', pavingMeta:'rust/assets/furniture-paving-v1.json',
     geometry:'rust/assets/furniture-bins-v1.bin.gz', metadata:'rust/assets/furniture-bins-v1.json',
     atlas:'public/furniture-surfaces.webp', observer:'scripts/rust-route-smoke.mjs',
@@ -316,6 +317,10 @@ function readBinReference() {
     raw[key]=readFileSync(file);hashes[key]={path,bytes:raw[key].length,sha256:createHash('sha256').update(raw[key]).digest('hex')};
   }
   const source=JSON.parse(raw.catalogue),index=JSON.parse(raw.index),tile=JSON.parse(raw.tile),model=JSON.parse(raw.metadata);
+  const fixed=JSON.parse(raw.fixedMeta);
+  assert.equal(hashes.fixed.sha256,fixed.sha256);
+  assert.equal(hashes.fixed.bytes,190512);
+  assert.deepEqual(fixed.meshes.map(m=>[m.kind,m.count,m.stride]),[[13,252,44],[16,2736,44],[18,1224,44],[13,36,36],[16,72,36],[18,36,36]]);
   const paving=JSON.parse(raw.pavingMeta);
   assert.equal(hashes.paving.sha256,paving.sha256);
   assert.equal(hashes.paving.bytes,60144);
@@ -358,7 +363,7 @@ function binsReady(s) {
   const t=c?.tiles?.find(t=>t.ticket.tile[0]===2&&t.ticket.tile[1]===1);
   return c?.requested&&c.profile==='mapped_bins_only'&&c.catalogue_rows>0&&c.catalogue_bytes>0
     &&t?.ready&&t.rows.includes(905)&&t.rows.includes(906)&&!t.rows.includes(826)
-    &&b.source_cpu_bytes>0&&b.gpu?.ready&&b.gpu.bytes===1642836+60144+4096*64&&b.gpu.cpu_bytes>0;
+    &&b.source_cpu_bytes>0&&b.gpu?.ready&&b.gpu.bytes===1642836+60144+190512+4096*64&&b.gpu.cpu_bytes>0;
 }
 function binResources(s) {
   assert(binsReady(s),'authentic bin catalogue, eligible2_1 receipts and source GPU bank not ready');
@@ -375,6 +380,12 @@ function checkBinDraw(s,view,row,samples) {
   if(f.visible<=8)assert(f.rows.slice(0,f.visible).includes(row),'actual target source row was not in the complete small visible frame');
   assert.equal(f.street,view!=='overhead','source bin LOD does not match the actual camera view');
   assert(d?.furniture_bin_draws>0&&d.furniture_bin_instances===f.visible,'capture did not submit the published bin instances');
+  assert.equal(f.fixed_visible.length,3);
+  assert.equal(f.fixed_candidates.length,3);
+  assert(f.fixed_candidates[2]>=1,'missing actual 2_1 drinking fountain');
+  for(const [i,n] of f.fixed_visible.entries())assert(Number.isInteger(n)&&n>=0&&n<=f.fixed_candidates[i]);
+  assert.equal(d.furniture_fixed_instances,f.fixed_visible.reduce((total,n)=>total+n,0));
+  assert.equal(d.furniture_fixed_draws,f.fixed_visible.filter(n=>n>0).length);
   assert.equal(f.paving_visible.length,2);
   assert(f.paving_candidates[0]>=1 && f.paving_candidates[1]>=28,'missing actual 2_1 paving');
   for(const [i,n] of f.paving_visible.entries()) assert(Number.isInteger(n)&&n>=0&&n<=f.paving_candidates[i]);
@@ -395,8 +406,8 @@ function selfTestBins() {
   const ref=readBinReference();assert.deepEqual(ref.rows[1].point,[Math.fround(81.3),Math.fround(-214.2)]);
   const s={bins:{source_error:null,view_error:null,source_cpu_bytes:1200000,cpu:{requested:true,profile:'mapped_bins_only',
     catalogue_error:null,catalogue_rows:100,catalogue_bytes:2000,tiles:[{ticket:{tile:[2,1]},ready:true,rows:[905,906]}]},
-    gpu:{ready:true,error:null,bytes:1965124,cpu_bytes:340000,frame:{paving_candidates:[1,28],paving_visible:[0,5],visible:2,rows:[905,906,0,0,0,0,0,0],street:true}}},
-    capture_samples:4,capture_draw:{furniture_bin_draws:1,furniture_bin_instances:2,furniture_paving_draws:1,furniture_paving_instances:5}};
+    gpu:{ready:true,error:null,bytes:2155636,cpu_bytes:340000,frame:{fixed_candidates:[0,0,1],fixed_visible:[0,0,1],paving_candidates:[1,28],paving_visible:[0,5],visible:2,rows:[905,906,0,0,0,0,0,0],street:true}}},
+    capture_samples:4,capture_draw:{furniture_bin_draws:1,furniture_bin_instances:2,furniture_fixed_draws:1,furniture_fixed_instances:1,furniture_paving_draws:1,furniture_paving_instances:5}};
   checkBinDraw(s,'eye',906,4);s.bins.gpu.frame.street=false;checkBinDraw(s,'overhead',906,4);
   s.bins.gpu.frame.street=true;assert.throws(()=>checkBinDraw(s,'overhead',906,4));
   s.bins.view_error='actual rejected owner';assert.throws(()=>binsReady(s));s.bins.view_error=null;

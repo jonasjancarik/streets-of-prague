@@ -156,7 +156,26 @@ mod tests {
         queries.snapshot(&backend,&walker,1,1).unwrap();
         assert!(queries.relevant(&backend,&person(0,20.),None,1,1).unwrap(),"no-car Walker query is still required");
         let dense=(0..50).filter(|&i|queries.relevant(&backend,&person(i,0.),None,1,1).unwrap()).count();
-        assert_eq!(dense,50);assert!(dense>actors::contact_capacity::CROWD_PEOPLE,"the host must hold the whole genuine dense set before solve, never select nearest48");
+        assert_eq!(dense,50);
+        let mut input = actors::Inputs::default();
+        input.bind_city_namespace(&ids).unwrap();
+        assert_eq!(input.crowd_query_limit(1024),48);
+        assert_eq!(input.crowd_query_limit(1022),dense);
+        assert_eq!(input.crowd_query_limit(0),512);
+        for i in 0..512 {
+            let p = person(i,0.);
+            assert!(queries.relevant(&backend,&p,None,1,1).unwrap());
+            input.push(p).unwrap();
+        }
+        assert_eq!(input.push(person(512,0.)), Err(Error::Limit));
+        assert_eq!(input.iter().count(),512);
+        for (i,p) in input.iter().enumerate() {
+            assert_eq!(p.key,Key::Person(leases[i].id()));
+        }
+        input.push(walker).unwrap();
+        assert_eq!(input.iter().count(),513);
+        input.clear();
+        assert_eq!(input.crowd_query_limit(0),48);
         assert_eq!(queries.relevant(&backend,&person(0,0.),None,1,2),Err(Error::ForeignSource));
         assert_eq!(ids.active(),0);assert_eq!(people.active(),1200);
         // Explicit primitive record-capacity proof; no logical gameplay actor

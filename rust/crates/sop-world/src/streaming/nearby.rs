@@ -39,6 +39,20 @@ impl NearbyTiles {
             .ok_or_else(|| anyhow::anyhow!("nearby tile invoice overflow"))
     }
 }
+fn source_distance(tile: f64, origin: [f64; 2], point: [f64; 2], id: TileId) -> f64 {
+    let cx = (f64::from(id.0) + 0.5) * tile - origin[0];
+    let cy = (f64::from(id.1) + 0.5) * tile - origin[1];
+    ((cx - point[0]).hypot(cy - point[1]) - tile * 0.71).max(0.)
+}
+
+impl crate::MapIndex {
+    /// Compare accepted tickets without allocating a second nearby query.
+    pub fn source_tile_order(&self, point: [f64; 2], a: TileId, b: TileId) -> std::cmp::Ordering {
+        let d = |id| source_distance(self.tile, self.origin, point, id);
+        d(a).total_cmp(&d(b)).then(a.cmp(&b))
+    }
+}
+
 impl Coverage {
     /// Source TileWorld.picks().keep: semantic tile lifetime, independent of
     /// retained collision/CPU/GPU owners. No allocation, readiness or mutation.
@@ -52,8 +66,7 @@ impl Coverage {
             let hi=((point[a]+radius+self.origin[a])/self.tile).floor();
             if f64::from(coords[a])<lo || f64::from(coords[a])>hi { return Ok(false); }
         }
-        let center=[(f64::from(id.0)+0.5)*self.tile-self.origin[0],(f64::from(id.1)+0.5)*self.tile-self.origin[1]];
-        Ok(((center[0]-point[0]).hypot(center[1]-point[1])-self.tile*0.71).max(0.)<=radius)
+        Ok(source_distance(self.tile, self.origin, point, id) <= radius)
     }
     /// This host's available map tiles, with no country-provider substitution.
     /// Source nearest-first sort is stable: equal distances retain i-major,
@@ -94,9 +107,7 @@ impl Coverage {
                 if !self.contains_tile(id) {
                     continue;
                 }
-                let cx = (i as f64 + 0.5) * self.tile - self.origin[0];
-                let cy = (j as f64 + 0.5) * self.tile - self.origin[1];
-                let distance = ((cx - point[0]).hypot(cy - point[1]) - self.tile * 0.71).max(0.);
+                let distance = source_distance(self.tile, self.origin, point, id);
                 if distance <= radius {
                     out.entries.push((distance, id));
                 }
