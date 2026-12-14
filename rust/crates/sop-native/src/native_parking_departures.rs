@@ -292,8 +292,7 @@ impl Registry {
                 state.chosen = None;
                 continue;
             }
-            if !crate::native_traffic::traffic_footprint_ready(world, car)
-                || !sop_core::play::native_car::ready(car, world, 1. / 60.)
+            if !crate::native_traffic::traffic_chassis_ready(world, car)
             {
                 self.demand = Some((id, [[car.x - 8., car.y - 8.], [car.x + 8., car.y + 8.]]));
                 self.wait = Some("actual_pavement_chassis_support");

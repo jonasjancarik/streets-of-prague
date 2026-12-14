@@ -751,14 +751,19 @@ impl Renderer {
             let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);wrote=true;
             if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}
         }
-        if wrote{source.pending.store(1,Ordering::Release);}Ok(())
-    }
-    #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn submitted_source_simple_people(&self){
-        use std::sync::atomic::Ordering;
-        if let Some(source)=self.simple_people.as_ref().and_then(|b|b.source_queue.as_ref()).filter(|q|q.pending.compare_exchange(1,2,Ordering::AcqRel,Ordering::Acquire).is_ok()){
-            let pending=source.pending.clone();self.queue.on_submitted_work_done(move||pending.store(0,Ordering::Release));
+        if wrote {
+            // The prepaid prefix owns the staging copies, not the resident
+            // buffers. Submit the three pose families together before encoding
+            // shadows and HDR. Their callback can retire staging independently
+            // of the render pass. Queue order still places the draw after these
+            // writes and before the next frame's writes to the same buffers.
+            source.pending.store(1, Ordering::Release);
+            self.queue.submit([]);
+            source.pending.store(2, Ordering::Release);
+            let pending = source.pending.clone();
+            self.queue.on_submitted_work_done(move || pending.store(0, Ordering::Release));
         }
+        Ok(())
     }
     pub fn simple_people_ready(&self) -> bool {
         self.simple_people

@@ -2639,8 +2639,6 @@ impl Renderer {
         #[cfg(not(target_arch="wasm32"))]
         if let (Some(p),Some(a))=(&self.car_probe,&probe_advance){let(b,c)=p.upload(self,a);stats.upload_bytes+=b;stats.upload_calls+=c;}
         let submission=self.queue.submit([encoder.finish()]);
-        #[cfg(not(target_arch="wasm32"))]
-        self.submitted_source_simple_people();
         if let Some(m)=&self.source_mirror{m.submitted_drivers(mirror_driver_instances);}
         #[cfg(not(target_arch="wasm32"))]
         if let (Some(p),Some(a))=(&self.car_probe,probe_advance){p.submitted(a,submission);}

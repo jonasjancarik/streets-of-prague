@@ -1,13 +1,17 @@
 use super::*;
 use sop_world::streaming::Demand;
 use sop_world::native_wires::Coverage as GroundPin;
-// A CPU-only passage job samples immutable heights. Its donor has
-// already paid for the complete current World, even before a GPU upload.
-// Keep the original Coarse/Fine contract for every render or Scene job.
+// cpu_required is scheduling priority. An already paid Collision World can
+// alternate between support and optional retention without changing owner.
+// Losing the ticket, requesting an image or starting an upload invalidates
+// the CPU-only role. gpu_requested() includes required images.
+pub(super) fn unshown(row: &sop_world::streaming::Resident<PreparedTile>) -> bool {
+    row.readiness == Readiness::Collision && !row.gpu_requested() && row.gpu_bytes == 0
+}
+
 fn usable(row: &sop_world::streaming::Resident<PreparedTile>, world_only: bool) -> bool {
-    matches!(row.readiness,Readiness::Coarse|Readiness::Fine)
-        || world_only && row.readiness==Readiness::Collision && row.cpu_required()
-            && !row.gpu_requested() && row.gpu_bytes==0
+    matches!(row.readiness, Readiness::Coarse | Readiness::Fine)
+        || world_only && unshown(row)
 }
 
 #[derive(Clone)]
@@ -90,8 +94,7 @@ mod demand;
 
 impl Streaming {
     pub(super) fn passage_world_only(&self, id:TileId, physics:Option<&Physics>) -> bool {
-        self.cache.resident(id).is_some_and(|row| row.readiness==Readiness::Collision
-            && row.cpu_required() && !row.gpu_requested() && row.gpu_bytes==0
+        self.cache.resident(id).is_some_and(|row| unshown(row)
             && !self.required_gpu.protected(row.ticket) && !physics.is_some_and(|p|p.capture_required(id))
             && row.payload.as_ref().is_some_and(|p|p.world.source_ground && !p.world.landmarks.attempted
                 && matches!(p.physics,Ok(None)) && !p.world.passages.required_ground_neighbors().is_empty()))
@@ -170,8 +173,28 @@ mod tests {
             if let Some(expected)=digest{assert_eq!(tile.source_digest,expected);}else{digest=Some(tile.source_digest);}
             let bytes=tile.cpu_budget_bytes;
             assert!(cache.finish(ticket,Ok((tile,bytes))));
-            assert!(cpu_stamp.current(&cache));
-            assert!(!stamp.current(&cache));
+            let replacement = cache.begin_replacement(ticket, 0).unwrap();
+            let page = cache.resident(id).unwrap().payload.as_ref().unwrap();
+            let job = Key {
+                spacing: None, roof_clutter: true, physical: None, capture: false, scene: false,
+                world_only: true, passage_admitted: true, neighbors: Vec::new(), epoch: 7,
+                replacement, digest: page.source_digest, land_admitted: false, fences_admitted: false,
+                tram_admitted: false, shell_admitted: false, world: Arc::downgrade(&page.world),
+                chunks: Arc::downgrade(&page.chunks), index: Arc::downgrade(&page.world.index),
+            };
+            for cpu_required in [true, false, true, false] {
+                cache.reconcile([Demand { tile: id, priority: u64::MAX, required: false,
+                    cpu_required, gpu_requested: false }]).unwrap();
+                assert!(job.current(7, &cache));
+                assert!(cpu_stamp.current(&cache));
+                assert!(!stamp.current(&cache), "no draw or Scene readiness inferred");
+                assert_eq!(cache.counts().cpu_bytes, bytes);
+            }
+            cache.reconcile([Demand { tile: id, priority: 0, required: false,
+                cpu_required: false, gpu_requested: true }]).unwrap();
+            assert!(!job.current(7, &cache));
+            assert!(!cpu_stamp.current(&cache));
+            assert!(cache.cancel_replacement(&job.replacement));
             cache.reconcile([Demand{cpu_required:true,gpu_requested:true,tile:id,priority:0,required:true}]).unwrap();
             assert!(!cpu_stamp.current(&cache));
             // CPU cache-owner fixture only; no GPU or appearance qualification.

@@ -331,13 +331,13 @@ fn input<'a>(
 }
 #[test]
 fn actual_native_controller_hash_hands_same_car_to_loose_then_retains_one_render_pose() {
-    ordinary_contact("hatch", 16., 0.3, false);
+    ordinary_contact("hatch", 16., 0.3);
 }
 #[test]
 fn actual_ordinary_van_contact_release_allows_same_lease_source_approach_only_after_completion() {
-    ordinary_contact("van", 10., 1.4, true);
+    ordinary_contact("van", 10., 1.4);
 }
-fn ordinary_contact(kind: &str, speed: f64, offset: f64, expect_empty: bool) {
+fn ordinary_contact(kind: &str, speed: f64, offset: f64) {
     let fixture: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
     let case = fixture["cases"]
@@ -390,8 +390,10 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64, expect_empty: bool) {
         row["variant"],
         serde_json::to_value(&v.car.four_wheel().unwrap().variant).unwrap()
     );
-    assert_eq!(row["supported_player_four_wheel"], expect_empty);
-    if expect_empty {
+    // Both ordinary fixtures are supported. Neither active Traffic
+    // cabin admits entry until its actual high-closing release completes.
+    assert_eq!(row["supported_player_four_wheel"], true);
+    {
         use native_player_vehicle::{Error, NativePlayerVehicle};
         use sop_core::crowd::Look;
         let v = traffic.vehicle(id).unwrap();
@@ -458,7 +460,7 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64, expect_empty: bool) {
     assert_eq!(pose.paint, paint);
     assert_eq!(bridge.merged_poses(&traffic).count(), 1);
     assert!(motion.events().iter().any(|e| e.detached == Some(id)));
-    assert_eq!(motion.loose()[0].vehicle().has_empty_cabin(), expect_empty);
+    assert!(motion.loose()[0].vehicle().has_empty_cabin());
     assert_eq!(ids.available(), 1023);
     let status = bridge.status(&motion);
     assert!(status["fault"].is_null());
@@ -568,7 +570,7 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64, expect_empty: bool) {
     bridge
         .collide(&mut motion, &mut traffic, &mut game, &Flat)
         .unwrap();
-    if expect_empty {
+    if kind == "van" {
         use native_player_vehicle::{CabinAction, CabinProgress, Error, NativePlayerVehicle};
         use sop_core::{crowd::Look, vehicle::FourWheelClass};
         let vehicle = motion.loose()[0].vehicle();
@@ -668,13 +670,13 @@ fn ordinary_contact(kind: &str, speed: f64, offset: f64, expect_empty: bool) {
 }
 #[test]
 fn real_native_ai_impacts_foreground_parked_car_through_the_second_pass() {
-    standing_contact("hatch", false);
+    standing_contact("hatch");
 }
 #[test]
 fn actual_ordinary_van_standing_contact_seals_only_completed_same_lease_release() {
-    standing_contact("van", true);
+    standing_contact("van");
 }
-fn standing_contact(kind: &str, expect_empty: bool) {
+fn standing_contact(kind: &str) {
     let f: serde_json::Value =
         serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
     let c = f["cases"]
@@ -728,7 +730,7 @@ fn standing_contact(kind: &str, expect_empty: bool) {
             &mut |_| true,
         )
         .unwrap();
-    if expect_empty {
+    if kind == "van" {
         use native_motion_bridge::cycles;
         use sop_core::{crowd::Wardrobe, network::WalkGraph};
         let walk = WalkGraph::with_budget(graph.budget().clone());
@@ -774,7 +776,7 @@ fn standing_contact(kind: &str, expect_empty: bool) {
     assert!(!game.car.damage_state().unwrap().undamaged());
     assert_eq!(motion.counters().standing_resolved, 1);
     assert_eq!(motion.loose().len(), 1);
-    assert_eq!(motion.loose()[0].vehicle().has_empty_cabin(), expect_empty);
+    assert!(motion.loose()[0].vehicle().has_empty_cabin());
     assert_eq!(motion.loose()[0].vehicle().id(), p.id);
     assert!(traffic.poses().is_empty());
     assert_eq!(bridge.loose_poses()[0].id, p.id);

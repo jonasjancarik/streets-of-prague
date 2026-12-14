@@ -10,6 +10,55 @@ use std::{
     task::{Context as TaskContext, Poll, Waker},
 };
 
+// Count only the two-centimetre strips added after the R282 receipt.
+// Each triangle has one vertical side with identical endpoint attributes.
+// Keep all geometry in the real capture, including the strip-only chunk.
+fn joined_border_invoice(p: &sop_world::tile_job::PreparedTile) -> usize {
+    let [x0, y0, x1, y1] = p.world.bounds.map(|x| x as f32);
+    let mut triangles = 0;
+    let mut extra_vertices = 0;
+    let mut vertex_bytes = 0;
+    let mut standalones = 0;
+    for c in p.chunks.iter() {
+        let mut existing = vec![false; c.vertices.len()];
+        let mut border = 0;
+        for tri in c.indices.chunks_exact(3) {
+            let at = |j: usize| c.vertices[tri[j] as usize];
+            if (0..3).any(|j| {
+                let a = at(j);
+                let b = at((j + 1) % 3);
+                let [x, y, z] = a.position;
+                let [u, h, v] = b.position;
+                let [cx, _, cz] = at((j + 2) % 3).position;
+                let edge = (x == cx && (x == x0 || x == x1)) || (z == cz && (z == -y0 || z == -y1));
+                x == u && z == v && edge && (y - 0.02 == h || h - 0.02 == y)
+                    && a.normal == b.normal && a.color == b.color && a.uv == b.uv
+            }) {
+                border += 1;
+            } else {
+                for &i in tri { existing[i as usize] = true; }
+            }
+        }
+        if border == 0 { continue; }
+        // Replay chunks::partition's first-use Vec growth for just the
+        // indices already referenced by the pre-border triangles.
+        let mut plain = Vec::<sop_world::Vertex>::new();
+        for (used, v) in existing.into_iter().zip(&c.vertices) {
+            if used { plain.push(*v); }
+        }
+        assert_eq!(c.indices.len(), c.indices.capacity());
+        if plain.is_empty() { standalones += 1; }
+        extra_vertices += c.vertices.len() - plain.len();
+        vertex_bytes += (c.vertices.capacity() - plain.capacity()) * std::mem::size_of::<sop_world::Vertex>();
+        triangles += border;
+    }
+    assert_eq!((triangles, extra_vertices, standalones), (1504, 820, 1));
+    let index_bytes = triangles * std::mem::size_of::<[u32; 3]>();
+    let headers = standalones * std::mem::size_of::<sop_world::chunks::Chunk>();
+    assert_eq!((vertex_bytes, index_bytes, headers), (23_056, 18_048, 80));
+    vertex_bytes + index_bytes + headers
+}
+
 #[test]
 fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     use sop_world::tile_job::physics_budget::WorkerBudget;
@@ -39,6 +88,7 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     let scene_owner=cache.reserve_temporary_cpu(221_249_536).unwrap();
     let mut worker=cache.reserve_temporary_cpu(available).unwrap();
     let candidate=build(true);let billed=candidate.cpu_budget_bytes;
+    let border = joined_border_invoice(&candidate);
     let candidate_world=Arc::downgrade(&candidate.world);
     let source=candidate.physics.as_ref().unwrap().as_ref().unwrap();
     let cooked=crate::native_physics::Cooked::prepare(source,crate::native_physics::CookLimits::for_source(source),||false).unwrap();
@@ -74,8 +124,8 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     assert_eq!(cache.counts().cpu_bytes,before-loan);drop(pressure);drop(scene_owner);
     assert_eq!(cache.counts().cpu_bytes,old_bytes);
     eprintln!("ACTUAL_JOINED_CAPTURE loan={loan} shape={shape} queue={RETIRE_CPU} next={remainder} exact_staging_spare={spare} no_live_refund=true billed={billed}");
-    // Exercise the real joined accounting even when the historical tile bill has drifted.
-    assert_eq!(billed,21_412_026);
+    assert_eq!(billed, 21_453_210);
+    assert_eq!(billed.checked_sub(border), Some(21_412_026), "exact R282 base plus seam-only geometry");
 }
 #[test]
 fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){
@@ -340,6 +390,73 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert_eq!(cache.resident(id).unwrap().ticket,ticket);assert!(old_world.upgrade().is_some());
     pool.set_phase(true,false,false);pool.restore(&cache,false);assert_eq!(pool.idle_bytes(),sop_world::tile_job::physics_budget::WORKER_BYTES);
     }
+}
+
+#[test]
+#[ignore = "requires SOP_SURVEY_DATA with the production V2 passage bank"]
+fn retained_prague_pairs_publish_in_both_roles_without_a_draw_or_scene() -> Result<()> {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    let files = Files(std::env::var_os("SOP_SURVEY_DATA").context("survey map")?.into());
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    let profile = sop_world::ground_work::Profile::NativeFullCityCache49;
+    let fetch = |id| ready(TileBytes::fetch(&files, &index, id));
+    // The reciprocal pair reached by the wet drive and the two donors of
+    // the square reached from Kampa. Týn's independent image is not present.
+    let tiles = [TileId(54,63), TileId(54,64), TileId(56,64), TileId(55,64), TileId(56,63)];
+    let demand = |support| tiles.map(|tile| Demand {
+        tile, priority: 1, required: false, cpu_required: support, gpu_requested: false,
+    });
+    let mut cache = Cache::new(Budget { tiles: 49, jobs: 2,
+        cpu_bytes: 2*1024*1024*1024, gpu_bytes: 1280*1024*1024 })?;
+    cache.reconcile(demand(true))?;
+    for _ in 0..tiles.len() {
+        for ticket in cache.requests() {
+            let page = fetch(ticket.tile)?.with_source_ground().with_ground_work(profile)
+                .with_worker_budget(WorkerBudget::SourceGround).with_roof_clutter(true)
+                .build_with_sources(index.clone(), Some(sources.clone()))?;
+            let bytes = page.cpu_budget_bytes;
+            assert!(cache.finish(ticket, Ok((page, bytes))));
+        }
+    }
+    for (id, needed) in [(tiles[0], &tiles[1..2]), (tiles[1], &tiles[..1]), (tiles[2], &tiles[3..])] {
+        let old = cache.resident(id).unwrap().ticket;
+        let replacement = cache.begin_replacement(old, 0).unwrap();
+        let home = cache.resident(id).unwrap().payload.as_ref().unwrap();
+        assert_eq!(home.world.passages.pending_ground_neighbors(), needed);
+        assert!(ground_neighbors_ready(&cache, home, false, true)?);
+        assert!(!ground_neighbors_ready(&cache, home, true, false)?);
+        let (pins, neighbors) = ground_neighbors(&cache, home, false, true)?.unwrap();
+        let key = Key {
+            spacing: None, roof_clutter: true, physical: None, capture: false, scene: false,
+            world_only: true, passage_admitted: true, neighbors, epoch: 2, replacement,
+            digest: home.source_digest, land_admitted: false, fences_admitted: false,
+            tram_admitted: false, shell_admitted: false, world: Arc::downgrade(&home.world),
+            chunks: Arc::downgrade(&home.chunks), index: Arc::downgrade(&index),
+        };
+        let budget = WorkerBudget::for_ground_donors(&pins)?;
+        let work = Work { ground_work: profile, neighbors: pins, budget, key: key.clone(),
+            cancel: Arc::new(AtomicBool::new(false)), map_scope: None,
+            permit: cache.reserve_temporary_cpu(budget.bytes()).unwrap() };
+        cache.reconcile(demand(false))?;
+        assert!(key.current(2, &cache));
+        let done = work.prepare(fetch(id)?, index.clone(), Some(sources.clone()), None);
+        let (tile, cooked) = done.result.map_err(anyhow::Error::msg)?;
+        assert!(cooked.is_none() && matches!(tile.physics, Ok(None)));
+        assert!(tile.world.passages.prepared.is_some() && !unfinished_opening(&tile));
+        assert!(!tile.world.landmarks.attempted);
+        assert!(key.current(2, &cache));
+        let mut permit = done.permit.unwrap();
+        cache.prepare_reserved_replacement(&key.replacement, tile.cpu_budget_bytes, 0, &mut permit)?
+            .publish(tile);
+        assert!(!key.current(2, &cache));
+        assert!(cache.replacement_published(&key.replacement));
+        assert!(passage_neighbors::unshown(cache.resident(id).unwrap()));
+        cache.reconcile(demand(true))?;
+    }
+    cache.reconcile([])?;
+    assert_eq!(cache.counts().cpu_bytes, 0);
+    Ok(())
 }
 
 #[test]

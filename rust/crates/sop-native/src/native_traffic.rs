@@ -2217,6 +2217,18 @@ fn held(mask: &[Option<CityActorId>], id: CityActorId) -> bool {
 fn held_key(mask: &[Option<CityActorId>], key: CarKey) -> bool {
     mask.binary_search_by_key(&key.0,|id|id.map_or(0,CityActorId::encoded)).is_ok()
 }
+/// The native chassis envelope always includes Traffic's eight-metre square.
+/// A successful region query certifies both against the same immutable owner.
+/// No memo survives this call. On providers without full region proof keep
+/// the two original point surveys, including both radii on long vehicles.
+pub(crate) fn traffic_chassis_ready(world: &impl Ground, car: &Car) -> bool {
+    use sop_core::play::native_car;
+    const DT: f64 = 1. / 60.;
+    let Ok(bounds) = native_car::readiness_region(car, DT) else { return false };
+    world.ready_region(bounds)
+        || traffic_footprint_ready(world, car) && native_car::ready(car, world, DT)
+}
+
 pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
     traffic_footprint_ready_at(world, [car.x, car.y])
 }
@@ -2255,6 +2267,62 @@ pub(crate) fn paint(s: &str) -> Result<[f32; 4], NetworkError> {
 #[cfg(test)]
 mod r2_mover_tests {
     use super::*;
+    #[test]
+    fn chassis_survey_reuses_only_complete_current_coverage() {
+        use std::cell::Cell;
+        struct Survey {
+            complete: Cell<bool>,
+            missing: Cell<Option<[f64; 2]>>,
+            points: Cell<usize>,
+            bounds: Cell<Option<[[f64; 2]; 2]>>,
+        }
+        impl Ground for Survey {
+            fn ready_region(&self, bounds: [[f64; 2]; 2]) -> bool {
+                self.bounds.set(Some(bounds));
+                self.complete.get() && self.missing.get().is_none()
+            }
+            fn ready(&self, x: f64, y: f64) -> bool {
+                self.points.set(self.points.get() + 1);
+                self.missing.get() != Some([x, y])
+            }
+            fn height(&self, _: f64, _: f64) -> f64 { panic!("no placement") }
+            fn solid(&self, _: f64, _: f64) -> bool { panic!("no contact") }
+        }
+        let world = Survey { complete: Cell::new(true), missing: Cell::new(None),
+            points: Cell::new(0), bounds: Cell::new(None) };
+        let mut car = Car::new(250., -250., 0.);
+        for speed in [0., 18., 240.] {
+            car.vx = speed;
+            let bounds = sop_core::play::native_car::readiness_region(&car, 1. / 60.).unwrap();
+            let radius = bounds[1][0] - car.x;
+            assert!(radius >= 8.);
+            if speed == 240. { assert!(radius > 8.); }
+            world.points.set(0);
+            world.complete.set(true);
+            world.missing.set(None);
+            assert!(traffic_chassis_ready(&world, &car));
+            assert_eq!(world.bounds.get(), Some(bounds));
+            assert_eq!(world.points.get(), 0);
+            world.complete.set(false);
+            assert!(traffic_chassis_ready(&world, &car));
+            assert_eq!(world.points.get(), 18);
+            for [lo, hi] in [[[car.x-8., car.y-8.], [car.x+8., car.y+8.]], bounds] {
+                for x in [lo[0], car.x, hi[0]] {
+                    for y in [lo[1], car.y, hi[1]] {
+                        world.missing.set(Some([x, y]));
+                        assert!(!traffic_chassis_ready(&world, &car));
+                    }
+                }
+            }
+        }
+        world.complete.set(true);
+        world.missing.set(None);
+        world.bounds.set(None);
+        car.vx = f64::NAN;
+        assert!(!traffic_chassis_ready(&world, &car));
+        assert_eq!(world.bounds.get(), None);
+    }
+
     #[test]
     fn rolling_rigid_owner_never_falls_between_snapshot_lists() {
         for active in [false,true] {

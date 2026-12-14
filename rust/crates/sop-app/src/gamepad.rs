@@ -74,8 +74,15 @@ pub struct Frame {
     pub look_degrees: [f64; 2],
     pub zoom: f64,
     pub used: bool,
+    panel_hits: u16,
 }
 impl Frame {
+    /// Hosts can expose the secondary buttons of an actual focused panel.
+    /// Keep its arrows, confirm and back exclusive, including stick repeats.
+    pub fn panel_shortcut(&self) -> Option<u32> {
+        (self.panel_hits.count_ones() == 1 && !self.changes().any(|change| change.down))
+            .then(|| self.panel_hits.trailing_zeros())
+    }
     fn push(&mut self, key: KeyCode, down: bool) {
         assert!(
             self.count < self.changes.len(),
@@ -265,6 +272,7 @@ impl State {
                             frame.tap(KeyCode::Enter);
                         }
                     } else {
+                        frame.panel_hits = hit;
                         if hit & 1 != 0 {
                             frame.tap(KeyCode::Enter);
                         }
@@ -323,6 +331,7 @@ impl State {
             controls: frame.controls,
             look_degrees: frame.look_degrees,
             used: frame.used,
+            panel_hits: frame.panel_hits,
             ..Default::default()
         };
         for (i, (_, key)) in BUTTON_KEYS.iter().enumerate() {
@@ -354,6 +363,36 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_shortcuts_are_single_edges_scoped_to_the_current_device() {
+        let mut pad = State::default();
+        let press = |pad: &mut State, sample, context| {
+            pad.poll_context(Some(sample), true, context, false, 1./60.).panel_shortcut()
+        };
+        use Context::{Gameplay, Metro, Panel};
+        let x = raw(4);
+        for context in [Gameplay, Metro] {
+            assert_eq!(press(&mut pad, raw(0), context), None);
+            assert_eq!(press(&mut pad, x, context), None);
+            assert_eq!(press(&mut pad, x, Panel), None);
+        }
+        for button in [2, 3, 4, 5, 8] {
+            press(&mut pad, raw(0), Panel);
+            let held = raw(1 << button);
+            assert_eq!(press(&mut pad, held, Panel), Some(button));
+            pad.suspend();
+            assert_eq!(press(&mut pad, held, Panel), None);
+        }
+        for buttons in [1, 2, 5, 6, 12, 4 | 1<<12] {
+            press(&mut pad, raw(0), Panel);
+            assert_eq!(press(&mut pad, raw(buttons), Panel), None);
+        }
+        press(&mut pad, raw(0), Panel);
+        assert_eq!(press(&mut pad, Raw { axes: [0.,1.,0.,0.], ..x }, Panel), None);
+        pad.focus_lost();
+        assert_eq!(press(&mut pad, raw(8), Panel), None);
+        assert_eq!(press(&mut pad, Raw {id: x.id+1, ..x}, Panel), None);
+    }
     fn raw(buttons: u16) -> Raw {
         Raw {
             buttons,

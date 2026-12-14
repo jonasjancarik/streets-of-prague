@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R464 passage readiness, pose uploads, vehicles and controller menus (14 Dec)
+
+R463 opt3 62779ffc stayed private. Matched High DX12 FIFO at rainy Lidická, 960×640, 10 s warmup and 30 s sample, R462 → R463. Ticks/s 49.72 → 51.20, FPS 23.47 → 25.10, frame p95 64.85 → 62.63 ms. All traced world steps cost 9.02 → 7.58 ms/tick. Profiled CPU work including waits and held redraws but excluding acquisition rose 14.72 → 19.01 ms/tick. Held redraws 126 → 1,030 and police packet waits took 5.76 s. Four-wheelers 18 → 68 vs 37 → 66, ending with 30 vs 31 parking-origin, 15 vs 13 awake, 12 vs 9 awake below 0.1 m/s. Adjacent parked handle changes 1/661 vs 2/586, sampled wakes 14 vs 18. No recorded Motion or Scene fault.
+
+Kampa reached a real first step with 1,081 civilians, then held on 56_64 needing 55_64 and 56_63. The wet drive held at tick 363 with repeated 54_64 replacements. R464 lets a paid collision-only owner or donor survive changes to CPU demand. Current tickets, geometry, draw ownership and Scene protections still apply. The actual staged V2 worker published the wet pair in both directions and the Kampa opening in a focused test. Live results pending.
+
+Pose staging now retires after its own queue submission. Interactive redraws can poll the ACK until the next physics interval. Parked admission and handback avoid empty rescans, lease lookup avoids route intent generation and supported chassis queries reuse complete regions. Controller users can open contextual Czech and English help, pause settings, credits and service pages. Pointer takeover requires the corresponding clickable layout.
+
+Strict native and shared checks passed. Focused native suite 120 passed, two external fixtures ignored with the V2 case run separately. The cabin tests now check authentic hatch and van release. Actual 54_58 capture is 21,453,210 B. The 2 cm border strips added 1,504 triangles, 820 vertices and 41,184 B against the prior exact bill. Northern and western construction bytes and the six-tile historical stress floor still disagree with their fixtures. No gate waived.
+
 ## R463 integrated crowd, contact and rendering changes (14 Dec)
 
 Kampa live diagnostic 1797206519067-22440 reached the first simulation step with 1,081 civilians and exhausted crowd work. Live street surveys now meter points in bounded batches while charging each station and retaining the actor and aggregate station guards. Native crowds query actual standing mapped fences and current responder threats in Source order. Complete owner regions accelerate support probes. Civilian contact queries reuse ordered car IDs only within the same frozen pass, preserving circle charges and live capsule tests.

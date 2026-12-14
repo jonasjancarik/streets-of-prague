@@ -131,7 +131,10 @@ impl App {
         shortcut(line, column)
     }
     pub(super) fn pointer_panel(&self) -> Panel {
-        if self.exit_requested || !self.input_focused {
+        self.visible_panel(self.input_focused)
+    }
+    pub(super) fn visible_panel(&self, focused: bool) -> Panel {
+        if self.exit_requested || !focused {
             return Panel::Busy;
         }
         if self.start.screen.is_open() {

@@ -935,7 +935,7 @@ impl App {
         // A taken car loses its Source tileCars association only at takeSeat;
         // an approach/cancellation retains it and the same reserved Motion owner.
         if self.game.driving&&let Some(id)=owned_id&&registry.linked(id){registry.taken(id)?;}
-        {
+        let any_handback = {
             // The mover index excludes exactly resting parking owners.
             // Handing one back cannot change the other movers or prop sweeps.
             // Release every immutable borrow before any ownership change.
@@ -947,27 +947,29 @@ impl App {
                     m.sleeping && m.linear_velocity == [0.;3] && m.angular_velocity == [0.;3]
                 ){return Ok(false);}
                 Ok(!relevant(id,&v.car,&v.support,motion,traffic,&props,index.as_ref())?)
-            })?;
+            })?
+        };
+        if any_handback {
+            for home in 0..registry.home_len(){
+            for row in 0..registry.home_count(home){
+                let Some(id)=registry.handback_at(home,row)else{continue;};
+                let v=motion.vehicle(id).context("selected parked handback owner absent")?;
+                let key=sop_core::fire::Key::City(id);
+                if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?{continue;}
+                match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
+                if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
+                traffic.parked_handback_ready()?;
+                bridge.parked_handback_picture_ready(motion,id).map_err(|e|anyhow::anyhow!("parked picture handback preflight: {e:?}"))?;
+                let sequence=v.car.external_motion.context("parked settled readback")?.sequence;
+                let plan=match registry.prepare_handback(stream.index(),&stream.cache,v,sequence,&world){Ok(Some(p))=>p,Ok(None)=>continue,Err(e) if e.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))=>{self.physics.r2_consumer_wait(Some("actual_parked_handback_credit"));return Ok(false);},Err(e)=>return Err(e)};
+                let witness=self.physics.handback_r2_parked(u64::from(self.scene_epoch),v)?;
+                bridge.handback_parked_picture(motion,id).map_err(|e|anyhow::anyhow!("parked acknowledged picture handback: {e:?}"))?;
+                let vehicle=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parked same-lease handback: {e:?}"))?;
+                registry.commit_handback(plan,witness,vehicle)?;
+                traffic.forget_parked_active_snapshot(id);
+                traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
+            }}
         }
-        for home in 0..registry.home_len(){
-        for row in 0..registry.home_count(home){
-            let Some(id)=registry.handback_at(home,row)else{continue;};
-            let v=motion.vehicle(id).context("selected parked handback owner absent")?;
-            let key=sop_core::fire::Key::City(id);
-            if self.fire.fires.as_ref().is_some_and(|f|f.contains(key))||self.fire.owner.as_ref().is_some_and(|f|f.references(key))||self.fire.sources.as_ref().is_some_and(|s|s.pending_damage().any(|(k,_)|k==key))||fire_relevant(id,&v.car,&v.support,motion,traffic,registry)?{continue;}
-            match motion.parked_handback_ready(id){Ok(())=>{},Err(crate::native_motion::Error::Sequence)=>continue,Err(e)=>anyhow::bail!("parked handback Motion owner: {e:?}")}
-            if !self.physics.parked_handback_ready(u64::from(self.scene_epoch),v)?{continue;}
-            traffic.parked_handback_ready()?;
-            bridge.parked_handback_picture_ready(motion,id).map_err(|e|anyhow::anyhow!("parked picture handback preflight: {e:?}"))?;
-            let sequence=v.car.external_motion.context("parked settled readback")?.sequence;
-            let plan=match registry.prepare_handback(stream.index(),&stream.cache,v,sequence,&world){Ok(Some(p))=>p,Ok(None)=>continue,Err(e) if e.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))=>{self.physics.r2_consumer_wait(Some("actual_parked_handback_credit"));return Ok(false);},Err(e)=>return Err(e)};
-            let witness=self.physics.handback_r2_parked(u64::from(self.scene_epoch),v)?;
-            bridge.handback_parked_picture(motion,id).map_err(|e|anyhow::anyhow!("parked acknowledged picture handback: {e:?}"))?;
-            let vehicle=motion.retire_mission_loose(id).map_err(|e|anyhow::anyhow!("parked same-lease handback: {e:?}"))?;
-            registry.commit_handback(plan,witness,vehicle)?;
-            traffic.forget_parked_active_snapshot(id);
-            traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
-        }}
         // A genuine zero-census Registry may still use the primary pool. Only
         // an actual logical target requires its separately funded parked pool.
         let parked_ids=traffic.police_ids().parked_pool();

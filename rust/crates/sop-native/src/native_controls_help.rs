@@ -5,6 +5,8 @@ pub const ROWS: usize = 15;
 pub use sop_app::controls_help::{Context,Mode};
 #[path="native_controls_help/emergency.rs"]
 mod emergency;
+mod controller;
+pub(crate) use controller::pause_shortcut;
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Page { Controls, Credits, Services, Updates }
 const _:()=assert!(std::mem::size_of::<Page>()==std::mem::size_of::<bool>());

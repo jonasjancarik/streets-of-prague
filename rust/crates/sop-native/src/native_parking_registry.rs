@@ -139,13 +139,15 @@ impl Registry {
     #[cfg(feature="rapier-physics")]
     pub fn stale_home(&self,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,keep:&[Option<sop_world::streaming::TileId>;49])->Option<usize>{self.homes.iter().position(|h|{let t=h.recipe.stamp.ticket();!keep.contains(&Some(t.tile))||!cache.resident(t.tile).filter(|r|r.ticket==t).and_then(|r|r.payload.as_ref()).is_some_and(|p|h.recipe.stamp.owns_payload(index,t,p))})}
     #[cfg(feature="rapier-physics")]
-    pub fn select_handbacks(&mut self,mut candidate:impl FnMut(CityActorId)->Result<bool>)->Result<()> {
+    pub fn select_handbacks(&mut self,mut candidate:impl FnMut(CityActorId)->Result<bool>)->Result<bool> {
         // Reuse the promotion scratch bit. A successful selection grants no
         // authority to retire. All ownership checks still precede handback.
+        let mut any = false;
         for e in self.homes.iter_mut().flat_map(|h|&mut h.cars) {
             e.selected=match e.active {Some(id)=>candidate(id)?,None=>false};
+            any |= e.selected;
         }
-        Ok(())
+        Ok(any)
     }
     #[cfg(feature="rapier-physics")]
     pub fn handback_at(&self,home:usize,row:usize)->Option<CityActorId>{
@@ -328,9 +330,12 @@ impl Registry {
     }
     #[cfg(feature="rapier-physics")]
     pub fn plan_promotions_with_provider(&mut self,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget,mut relevant:impl FnMut(&ParkedCar,&Self)->Result<bool>)->Result<bool>{
-        self.promotions.clear();self.demand=None;self.wait=None;for e in self.homes.iter_mut().flat_map(|h|&mut h.cars){e.selected=false;}
+        self.promotions.clear();self.demand=None;self.wait=None;
         let result=(||{
             for h in 0..self.homes.len(){for r in 0..self.homes[h].cars.len(){
+                // Clear every row before contact expansion, in the same pass
+                // as the independent seed tests. Only successful stages set it.
+                self.homes[h].cars[r].selected = false;
                 let selected=if let Some(p)=self.homes[h].cars[r].owner.as_ref(){relevant(p,self)?}else{false};
                 if selected&&!self.stage(h,r,motion,world,budget)?{return Ok(false);}
             }}
@@ -355,7 +360,13 @@ impl Registry {
                 cursor+=1;
             }Ok(true)
         })();
-        if !matches!(result,Ok(true)){self.promotions.clear();}result
+        if !matches!(result,Ok(true)) {
+            self.promotions.clear();
+            // An early admission hold may leave untouched handback bits in
+            // the suffix. No selection survives an unpublished transaction.
+            for e in self.homes.iter_mut().flat_map(|h| &mut h.cars) { e.selected = false; }
+        }
+        result
     }
     #[cfg(feature="rapier-physics")]
     fn stage(&mut self,home:usize,row:usize,motion:&NativeMotion,world:&impl Ground,budget:&GraphBudget)->Result<bool>{

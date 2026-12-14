@@ -117,6 +117,18 @@ fn pad_picture_adapts_only_controls_and_caches_input_changes() {
         i.flight = Some(false);
         let row = &hud.picture_rows(i, true)[1];
         assert!(row.starts_with("LS ") && row.contains(" A ") && row.contains(pause));
+        let mut i = input();
+        i.lang = lang;
+        i.streaming = true;
+        for audio in [Audio::Muted, Audio::AwaitingGesture, Audio::Unavailable] {
+            i.audio = audio;
+            let pad = hud.picture_rows(i, true);
+            assert!(pad[1].contains(" X ") && !pad[1].contains("F1"));
+            let hint = pad.last().unwrap();
+            assert!(hint.contains("MENU") && !hint.contains("F10"));
+            if audio != Audio::AwaitingGesture { assert!(hint.ends_with("LB")); }
+            assert!(!hud.picture_rows(i, false).last().unwrap().contains("MENU"));
+        }
     }
 }
 

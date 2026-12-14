@@ -3,7 +3,7 @@ use crate::{native_motion::NativeMotion, native_traffic::NativeTraffic};
 use sop_core::{
     city_identity::CityActorId,
     driving::Car,
-    play::{Ground, native_car},
+    play::Ground,
     presentation::car_transform,
     traffic::CityVehicle,
 };
@@ -33,8 +33,25 @@ fn sources<'a>(traffic:Option<&'a NativeTraffic>,motion:Option<&'a NativeMotion>
         .chain(medical.into_iter().flat_map(|m|m.rigs().iter().map(|r|Candidate{vehicle:&r.vehicle,intent:Some(Intent::Medical(r.controls)),loose:false})))
         .chain(fire.into_iter().flat_map(|f|f.rigs().iter().map(|r|Candidate{vehicle:&r.vehicle,intent:Some(Intent::Fire(r.controls)),loose:false})))
 }
+// Use the same full-ID order as sources() for every read-only lease
+// lookup. In particular, membership never needs a fresh route lookahead.
+fn source_vehicle<'a>(
+    id: CityActorId,
+    traffic: Option<&'a NativeTraffic>,
+    motion: Option<&'a NativeMotion>,
+    police: Option<&'a crate::native_police::State>,
+    medical: Option<&'a crate::native_medical::State>,
+    fire: Option<&'a crate::native_fire::State>,
+) -> Option<&'a CityVehicle> {
+    traffic.and_then(|t| t.vehicle(id))
+        .or_else(|| motion.and_then(|m| m.vehicle(id)))
+        .or_else(|| police.and_then(|p| p.vehicle(id)))
+        .or_else(|| medical.and_then(|m| m.vehicle(id)))
+        .or_else(|| fire.and_then(|f| f.vehicle(id)))
+}
 pub fn support_current(proof:AdmissionSupport,traffic:Option<&NativeTraffic>,motion:Option<&NativeMotion>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>)->bool{
-    sources(traffic,motion,police,medical,fire).find(|c|c.vehicle.id()==proof.id).is_some_and(|c|(proof.cpu_only()||crate::native_physics::ridden::admitted(&c.vehicle.car))&&proof.matches(c.vehicle))
+    source_vehicle(proof.id, traffic, motion, police, medical, fire)
+        .is_some_and(|v| (proof.cpu_only() || crate::native_physics::ridden::admitted(&v.car)) && proof.matches(v))
 }
 #[allow(clippy::too_many_arguments,reason="Borrow the actual funded Police owner alongside unchanged finite-car/source support inputs")]
 fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],candidate:Candidate<'_>,kept:bool,contact:bool,world:&impl Ground,support:&mut Option<AdmissionSupport>,police:Option<&crate::native_police::State>)->Result<(),&'static str>{
@@ -50,7 +67,7 @@ fn select(out:&mut crate::native_physics::driver::Plan,counts:&mut[usize;4],cand
     if !(car.two_wheel().is_some()||road){return if contact{Ok(())}else{Err("actual_ridden_profile_physics_unavailable")};}
     if !crate::native_physics::ridden::admitted(car){return Err("actual_ridden_profile_physics_unavailable");}
     if !kept&&car.physical.as_ref().is_some_and(|p|p.handoff(car).is_err()){return Ok(());}
-    if !crate::native_traffic::traffic_footprint_ready(world,car)||!native_car::ready(car,world,1./60.){return Err(support_error(v,support));}
+    if !crate::native_traffic::traffic_chassis_ready(world, car){return Err(support_error(v,support));}
     if !crate::native_physics::driver::rider_level_supported(v,world){return Err(support_error(v,support));}
     car_transform(car,&v.support,world).map_err(|_|support_error(v,support))?;
     let police_limit=if cop{police.map_or(Ok(crate::native_physics::actors::contact_capacity::POLICE_CARS),|p|p.r2_car_admission_limit(id)).map_err(|_|"actual_police_primary_namespace")?}else{crate::native_physics::actors::contact_capacity::POLICE_CARS};
@@ -69,7 +86,7 @@ impl Plan {
     pub(crate) fn source_retirements(traffic:Option<&NativeTraffic>,motion:Option<&NativeMotion>,police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>,retained:impl Iterator<Item=CityActorId>,owned:Option<CityActorId>)->Result<[Option<CityActorId>;CAPACITY],(&'static str,CityActorId)>{
         let mut retired=[None;CAPACITY];let mut len=0;
         for id in retained {
-            if Some(id)==owned||sources(traffic,motion,police,medical,fire).any(|c|c.vehicle.id()==id){continue;}
+            if Some(id)==owned||source_vehicle(id,traffic,motion,police,medical,fire).is_some(){continue;}
             if !retired_source(id,traffic,police,medical,fire){return Err(("actual_ridden_owner_disappeared",id));}
             if len==CAPACITY{return Err(("actual_ridden_physics_capacity",id));}
             retired[len]=Some(id);len+=1;
@@ -129,7 +146,7 @@ impl Plan {
         // Only a hired passenger cab has this order. Sample once after
         // contact closure, never in the repeated selection scans.
         for agent in traffic.into_iter().flat_map(|t| t.agents()).filter(|a| a.taxi_order().is_some()) {
-            if let Some(planned) = out.values.iter_mut().flatten().find(|p| p.id == agent.vehicle().id())
+            if let Some(planned) = out.values[..planned].iter_mut().flatten().find(|p| p.id == agent.vehicle().id())
                 && let Some(Intent::Traffic(intent)) = &mut planned.intent
             {
                 taxi_surface::approach(agent, world, intent);
@@ -226,12 +243,7 @@ pub fn prepared<'a>(
     let mut out = std::iter::repeat_with(||None).take(plan.len()).collect::<crate::native_physics::ridden::PreparedInputs>();
     for (i, p) in plan.values.iter().enumerate() {
         if let Some(p) = p {
-            let v = traffic
-                .and_then(|t| t.vehicle(p.id))
-                .or_else(|| motion.and_then(|m| m.vehicle(p.id)))
-                .or_else(||police.and_then(|owner|owner.vehicle(p.id)))
-                .or_else(||medical.and_then(|owner|owner.vehicle(p.id)))
-                .or_else(||fire.and_then(|owner|owner.vehicle(p.id)))
+            let v = source_vehicle(p.id, traffic, motion, police, medical, fire)
                 .ok_or_else(|| anyhow::anyhow!("R2 prepared lease absent"))?;
             out[i] = Some(crate::native_physics::ridden::Prepared {
                 vehicle: v,

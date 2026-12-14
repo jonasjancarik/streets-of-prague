@@ -50,8 +50,7 @@ impl Key {
                 .resident(self.replacement.old().tile)
                 // Never promote an unpublished, ground-only preparation
                 // into a render job when the camera moves during the cook.
-                .filter(|r|!self.world_only || (r.cpu_required() && !r.gpu_requested()
-                    && r.readiness==Readiness::Collision && r.gpu_bytes==0))
+                .filter(|r|!self.world_only || passage_neighbors::unshown(r))
                 .and_then(|r| r.payload.as_ref())
                 .is_some_and(|p| {
                     p.source_digest == self.digest
@@ -527,6 +526,7 @@ impl Streaming {
             }
             let current = pending.current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
                 pending.key.scene==physics.capture_required(pending.key.replacement.old().tile)
+                    && !(pending.key.world_only && self.required_gpu.protected(pending.key.replacement.old()))
                     && (self.constructor_required || pending.key.scene || self.cache.resident(pending.key.replacement.old().tile).is_some_and(|r|r.required()||r.payload.as_ref().is_some_and(|p|p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter||unfinished_opening(p)))));
             let continuation_ineligible=if let Some(scope)=continuation{
                 !pending.key.scene||!physics.capture_required(pending.key.replacement.old().tile)
@@ -1285,7 +1285,8 @@ impl Streaming {
             return Ok(());
         }
         let current = self.upgrades.pending.as_ref().unwrap().current(physics::epoch(physics,self.source_epoch),&self.cache,self.ground_spacing,self.roof_clutter,
-            done.key.scene==physics.capture_required(done.key.replacement.old().tile));
+            done.key.scene==physics.capture_required(done.key.replacement.old().tile)
+                && !(done.key.world_only && self.required_gpu.protected(done.key.replacement.old())));
         if !current {
             self.cache.cancel_replacement(&done.key.replacement);
             self.upgrades.pending = None;
@@ -1349,7 +1350,7 @@ impl Streaming {
             "ground_demand_refusals":self.upgrades.ground_demand_refusals,"budget_refusals":self.upgrades.budget_refusals,"budget_before":self.upgrades.budget_before,"budget_after":self.upgrades.budget_after,
             "optional_retired":self.upgrades.retired.iter().map(|t|serde_json::json!({"ticket":t,"restored":self.cache.resident(t.tile).is_some_and(|r|matches!(r.readiness,Readiness::Coarse|Readiness::Fine))})).collect::<Vec<_>>(),
             "pending":self.upgrades.pending.as_ref().map(|p|serde_json::json!({"epoch":p.key.epoch,"scene":p.key.scene,"capture":p.key.capture,
-                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"render_spacing":p.key.spacing,"roof_clutter":p.key.roof_clutter,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
+                "old":p.key.replacement.old(),"next":p.key.replacement.next(),"world_only":p.key.world_only,"cancel_requested":p.cancel.load(Ordering::Acquire),"owner_current":p.key.current(self.upgrades.epoch,&self.cache),"render_spacing":p.key.spacing,"roof_clutter":p.key.roof_clutter,"cpu_ready":p.candidate.is_some(),"passage_candidate":p.key.passage_admitted,"neighbor_ground":p.key.neighbors.iter().map(|n|n.status(&self.cache)).collect::<Vec<_>>(),
                 "cpu_bytes":p.candidate.as_ref().map_or(0,|c|c.tile.cpu_budget_bytes),"uploaded":p.uploaded,
                 "gpu_bytes":if p.charged {p.gpu_bytes}else{0},"quoted_gpu_bytes":p.candidate.as_ref().and_then(|c|(c.gpu_bytes>0).then_some(c.gpu_bytes)),"worker_reservation_bytes":p.candidate.as_ref().map_or(p.budget.bytes(),|c|c._permit.bytes()),"worker_profile":format!("{:?}",p.budget)}))})
     }

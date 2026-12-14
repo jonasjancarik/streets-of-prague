@@ -108,10 +108,30 @@ impl Surface {
     }
 }
 
+/// An actual submitted pose upload can complete without another draw.
+/// Poll for its ACK between interactive frames. If the GPU remains busy
+/// through the next physics interval, pump the normal game anyway. The host
+/// keeps its original elapsed clock and can always redraw on an external event.
+pub(super) fn poll_before_redraw(elapsed: std::time::Duration, submitted: bool, lost: bool) -> bool {
+    submitted && !lost && elapsed < std::time::Duration::from_secs_f64(1. / 60.)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn callback_wait_never_starves_a_tick_or_device_recovery() {
+        use std::time::Duration;
+        let interval = Duration::from_secs_f64(1. / 60.);
+        assert!(poll_before_redraw(Duration::ZERO, true, false));
+        assert!(poll_before_redraw(interval - Duration::from_nanos(1), true, false));
+        assert!(!poll_before_redraw(interval, true, false));
+        assert!(!poll_before_redraw(Duration::from_secs(2), true, false));
+        assert!(!poll_before_redraw(Duration::ZERO, false, false));
+        assert!(!poll_before_redraw(Duration::ZERO, true, true));
+    }
 
     #[test]
     fn one_real_wait_overlaps_host_work_and_never_queues_an_extra_frame() {

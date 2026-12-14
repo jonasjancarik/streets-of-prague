@@ -83,10 +83,14 @@ fn panel_hint(source: &str, out: &mut String) {
         }
         "UP DOWN SELECT - ENTER CHOOSE" => "DPAD/LS SELECT - A CHOOSE",
         "ŠIPKY VÝBĚR - ENTER ZVOLIT" => "DPAD/LS VÝBĚR - A ZVOLIT",
-        "UP DOWN SELECT - ENTER CHOOSE | F1 HELP" => "DPAD/LS SELECT - A CHOOSE | F1 HELP",
+        "UP DOWN SELECT - ENTER CHOOSE | F1 HELP" => "DPAD/LS SELECT - A CHOOSE | X HELP",
         "NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT | F1 NÁPOVĚDA" => {
-            "DPAD/LS VÝBĚR - A POTVRDIT | F1 NÁPOVĚDA"
+            "DPAD/LS VÝBĚR - A POTVRDIT | X NÁPOVĚDA"
         }
+        "ESC RESUME - F10 SOUND - F11 CAMERA | L ČEŠTINA" =>
+            "B RESUME | LB SOUND | RB CAMERA | Y ČEŠTINA",
+        "ESC POKRAČOVAT F10 ZVUK F11 KAMERA | L ENGLISH" =>
+            "B ZPĚT | LB ZVUK | RB KAMERA | Y ENGLISH",
         "ENTER TOGGLE - F10 OR ESC CLOSE" => "A TOGGLE - B CLOSE",
         "ENTER PŘEPNOUT - F10 NEBO ESC ZAVŘÍT" => "A PŘEPNOUT - B ZAVŘÍT",
         "F11 OR ESC CLOSE" => "B CLOSE",
@@ -96,6 +100,12 @@ fn panel_hint(source: &str, out: &mut String) {
         "Enter nebo Esc zpět" => "A nebo B zpět",
         _ => source,
     };
+    if text.starts_with("D DIFFICULTY: ") || text.starts_with("D OBTÍŽNOST: ") {
+        out.push_str("VIEW ");
+        out.push_str(&text[2..]);
+        if let Some(i) = out.find(" | V/") { out.replace_range(i+3..i+5, ""); }
+        return;
+    }
     for (i, word) in text.split(' ').enumerate() {
         if i != 0 {
             out.push(' ');
@@ -178,6 +188,19 @@ fn adapt(source: &str, out: &mut String) {
     }
 }
 impl Hints {
+    /// Dynamic help pages mix shortcuts with authored text and live URLs.
+    /// Use the panel's own strings and reuse the existing hint buffers.
+    pub fn controls_card<const N: usize>(&mut self, lines: [&str; N]) -> &[String] {
+        self.source.clear();
+        self.mapped.resize_with(N, String::new);
+        for (row, text) in self.mapped.iter_mut().zip(lines) {
+            if row != text {
+                row.clear();
+                row.push_str(text);
+            }
+        }
+        &self.mapped
+    }
     pub fn rows<'a>(&'a mut self, source: &'a [String], using: bool) -> &'a [String] {
         self.render(source, using, Context::Gameplay)
     }
@@ -209,7 +232,7 @@ impl Hints {
         if !using || source.len() > 32 || source.iter().any(|s| s.len() > 512) {
             return source;
         }
-        if self.source != source || self.context != context {
+        if self.mapped.len() != source.len() || self.source != source || self.context != context {
             self.context = context;
             self.source.resize_with(source.len(), String::new);
             self.mapped.resize_with(source.len(), String::new);
@@ -237,6 +260,30 @@ impl Hints {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pause_shortcuts_keep_the_action_rows_and_width() {
+        let mut hints = Hints::default();
+        for [help, menu, difficulty] in [
+            ["UP DOWN SELECT - ENTER CHOOSE | F1 HELP",
+             "ESC RESUME - F10 SOUND - F11 CAMERA | L ČEŠTINA",
+             "D DIFFICULTY: NORMAL | V/RIGHT VIBRATION: OFF"],
+            ["NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT | F1 NÁPOVĚDA",
+             "ESC POKRAČOVAT F10 ZVUK F11 KAMERA | L ENGLISH",
+             "D OBTÍŽNOST: NORMÁLNÍ | V/VPRAVO VIBRACE: NELZE"],
+        ] {
+            let input = [menu, help, menu, difficulty].map(String::from);
+            let rows = hints.panel(&input, true, 1);
+            assert_eq!(rows[0], menu);
+            assert!(rows[1].contains("X "));
+            for key in ["B ", "LB ", "RB ", "Y "] { assert!(rows[2].contains(key)); }
+            assert!(rows[3].starts_with("VIEW ") && !rows[3].contains("V/"));
+            assert!(rows.iter().all(|l| l.chars().count() <= 48));
+            hints.controls_card(["X", "Y"]);
+            assert_eq!(hints.panel(&input, true, 1)[0], menu);
+            assert_eq!(hints.panel(&input, false, 1), input);
+        }
+    }
+
     #[test]
     fn transit_controls_follow_the_current_seat_and_preserve_destination_text() {
         let mut h=Hints::default();

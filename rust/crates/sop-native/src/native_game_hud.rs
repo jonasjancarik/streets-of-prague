@@ -355,8 +355,8 @@ impl State {
         self.picture[1].push_str(match (pad,cs) {
             (false,false)=>"   P PAUSE   F1 HELP",
             (false,true)=>"   P PAUZA   F1 NÁPOVĚDA",
-            (true,false)=>"   MENU PAUSE   F1 HELP",
-            (true,true)=>"   MENU PAUZA   F1 NÁPOVĚDA",
+            (true,false)=>"   MENU PAUSE   THEN X HELP",
+            (true,true)=>"   MENU PAUZA   PAK X NÁPOVĚDA",
         });
         if let Some(beacon)=k.beacon {
             self.picture[1].clear();
@@ -424,6 +424,9 @@ impl State {
         }
         if k.streaming && k.audio != Audio::Ready {
             self.picture[count].push_str(match k.audio {
+                Audio::Muted if pad => t("SOUND MUTED   MENU THEN LB", "ZVUK VYPNUTÝ   MENU PAK LB"),
+                Audio::AwaitingGesture if pad => t("PRESS MENU TO START SOUND", "MENU SPUSTÍ ZVUK"),
+                Audio::Unavailable if pad => t("SOUND UNAVAILABLE   MENU THEN LB", "ZVUK NEDOSTUPNÝ   MENU PAK LB"),
                 Audio::Muted => t("M SOUND MUTED", "M ZVUK VYPNUTÝ"),
                 Audio::Loading => t("SOUND LOADING", "ZVUK SE NAČÍTÁ"),
                 Audio::AwaitingGesture => t("CLICK TO START SOUND", "KLIKNI PRO ZVUK"),

@@ -8079,7 +8079,15 @@ impl App {
             self.game.view != View::Overhead,
             dt,
         );
-        if frame.changes().any(|change| change.down) {
+        // Resolve only the visible page before delivering any releases.
+        // Panel presses are edge-triggered and cannot also confirm or move.
+        let shortcut = frame.panel_shortcut().and_then(|button| match self.visible_panel(focused) {
+            native_pointer::Panel::Help => self.controls_help.pad_shortcut(button),
+            native_pointer::Panel::Pause if self.pause_snapshot().operation != native_pause_menu::Operation::Loading =>
+                native_controls_help::pause_shortcut(button),
+            _ => None,
+        });
+        if shortcut.is_some() || frame.changes().any(|change| change.down) {
             self.audio_gesture();
         }
         for change in frame.changes() {
@@ -8095,6 +8103,10 @@ impl App {
                 true,
             );
             if photo && !self.photo.active() { break; }
+        }
+        if let Some(key) = shortcut {
+            self.native_key(event_loop, key, ElementState::Pressed, false, true);
+            self.native_key(event_loop, key, ElementState::Released, false, true);
         }
         if !panel && focused && !self.photo.active() {
             // Source mapping is already computed by the same pad state.
@@ -9014,7 +9026,15 @@ impl App {
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()), gpu.config.width, gpu.config.height);
             native_character_portraits_main::present(&mut self.start, &mut gpu.renderer, gpu.config.width, gpu.config.height);
         } else if self.controls_help.is_open() {
-            pointer_layout=gpu.renderer.hud_with_layout(self.controls_help.rows(),gpu.config.width,gpu.config.height);
+            let rows = if self.pad.using_pad() {
+                self.pad_hints.controls_card(self.controls_help.pad_lines())
+            } else {
+                self.controls_help.rows()
+            };
+            // The pad card has different glyph positions and actions. A
+            // pointer takeover must first paint the clickable keyboard rows.
+            pointer_layout = gpu.renderer.hud_with_layout(rows, gpu.config.width, gpu.config.height)
+                .filter(|_| !self.pad.using_pad());
         } else if self.navigation_map.active() {
             let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving);pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.photo.active() {
@@ -9557,10 +9577,15 @@ impl App {
         // Inspect loss AFTER the nonblocking poll: its callback is a signal,
         // and a redraw still owns recovery. Only an actually submitted current
         // bank can wait on its existing callback without submitting a new frame.
+        if !self.options.scripted {
+            return !self.gpu.as_ref().is_some_and(|gpu|native_surface::poll_before_redraw(
+                self.last_frame.elapsed(), gpu.renderer.source_simple_queue_waiting_on_gpu(),
+                gpu.renderer.device_loss().is_lost()));
+        }
         let poll_only=self.gpu.as_ref().is_some_and(|gpu|native_scripted_batch::queue_poll_only(
             self.options.scripted,self.options.mute,self.options.test_render_hz.is_some(),
             gpu.renderer.source_simple_queue_waiting_on_gpu(),gpu.renderer.device_loss().is_lost(),self.options.test_queue_redraw));
-        if self.options.scripted{self.scripted_queue_poll.record(poll_only)}else{true}
+        self.scripted_queue_poll.record(poll_only)
     }
     fn command(&mut self, command: Command, event_loop: &ActiveEventLoop) -> serde_json::Value {
         self.latch_scripted_product_error();
@@ -12246,7 +12271,14 @@ impl ApplicationHandler<Event> for App {
         // including paused/minimized windows with no further input events.
         if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){
             match gpu.renderer.poll_source_simple_people(){
-                Ok(false)=>{event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));if self.source_queue_needs_redraw()&&let Some(window)=&self.window{window.request_redraw();}return;},
+                Ok(false) => {
+                    let delay = if self.options.scripted { 8 } else { 1 };
+                    event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(delay)));
+                    if self.source_queue_needs_redraw() && let Some(window) = &self.window {
+                        window.request_redraw();
+                    }
+                    return;
+                }
                 Ok(true)=>{},Err(error)=>{self.fail(event_loop,format!("Source simple Queue poll: {error:#}"));return;}
             }
         }
