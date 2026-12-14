@@ -67,13 +67,14 @@ impl Scene {
     /// One immutable Scene borrow for a whole parked roster. Store actual
     /// dynamic sweeps in traversal order. Larger scenes use the full scalar
     /// query, never a clipped subset. No reference survives the next solve.
-    pub fn parked_prop_queries(&self,epoch:u64)->impl Fn(&Car,Option<f64>)->Result<bool,Error>+'_ {
+    pub fn parked_prop_queries(&self,epoch:u64)->impl Fn(driver::ParkedProbe<'_>)->Result<bool,Error>+'_ {
         let sweeps=ParkedSweeps::capture(&self.backend,self.props.iter().map(|p|p.body));
-        move |car,height|{
+        move |probe|{
+            let (car,height)=(probe.car(),probe.height());
             let Some(sweeps)=&sweeps else{return self.r2_parked_prop_relevant(epoch,car,height);};
             self.check_epoch(epoch)?;
             let Some(h)=car.external_motion.map(|_|car.origin[2]).or(height)else{return Ok(true);};
-            let radius=driver::contact_radius(car);
+            let radius=probe.radius();
             if !radius.is_finite()||!h.is_finite(){return Err(Error::Invalid);}
             let centre=Vector::new(car.x,h,-car.y);
             sweeps.relevant(centre,radius)

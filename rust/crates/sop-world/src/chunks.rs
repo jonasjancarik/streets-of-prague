@@ -25,26 +25,35 @@ impl Chunk {
     /// Conservative homogeneous clip-plane test using the actual camera matrix.
     /// Uncertain/nonfinite bounds stay visible.
     pub fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {
-        let m = glam::Mat4::from_cols_array_2d(&matrix);
-        let mut outside = [true; 6];
-        for k in 0..8 {
-            let p = glam::Vec4::new(
-                self.bounds[k & 1][0],
-                self.bounds[(k >> 1) & 1][1],
-                self.bounds[(k >> 2) & 1][2],
-                1.,
-            );
-            let q = m * p;
-            if !q.is_finite() {
-                return true;
-            }
-            let distances = [q.x + q.w, q.w - q.x, q.y + q.w, q.w - q.y, q.z, q.w - q.z];
-            for i in 0..6 {
-                outside[i] &= distances[i] < -0.0001 * (1. + q.w.abs());
-            }
-        }
-        !outside.into_iter().any(|b| b)
+        bounds_visible(self.bounds, glam::Mat4::from_cols_array_2d(&matrix))
     }
+}
+/// Same clip convention for world chunks, instances, mirror and shadow views.
+/// A bound with a nonfinite transformed corner must remain visible.
+#[inline]
+pub fn bounds_visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
+    use glam::Vec4;
+    // Four corners in parallel, one z face at a time. Same x+y+z+w
+    // evaluation order, per-corner W tolerance and non-finite fallback.
+    let [lo,hi]=bounds;
+    let x=Vec4::new(lo[0],hi[0],lo[0],hi[0]);
+    let y=Vec4::new(lo[1],lo[1],hi[1],hi[1]);
+    let xy=|i:usize| x*matrix.x_axis[i]+y*matrix.y_axis[i];
+    let base=[xy(0),xy(1),xy(2),xy(3)];
+    let mut outside=0x3fu8;
+    for z in [lo[2],hi[2]] {
+        let project=|i:usize|base[i]+Vec4::splat(z*matrix.z_axis[i])+Vec4::splat(matrix.w_axis[i]);
+        let (x,y,z,w)=(project(0),project(1),project(2),project(3));
+        if !(x.is_finite()&&y.is_finite()&&z.is_finite()&&w.is_finite()){return true;}
+        let tolerance=(Vec4::ONE+w.abs())*(-0.0001);
+        let mut planes=0;
+        for (i,d) in [x+w,w-x,y+w,w-y,z,w-z].into_iter().enumerate(){
+            planes|=u8::from(d.cmplt(tolerance).all())<<i;
+        }
+        outside&=planes;
+        if outside==0{return true;}
+    }
+    false
 }
 pub fn partition(mesh: &Mesh, cell: f32) -> Result<Vec<Chunk>> {
     partition_inner(mesh, cell, true)

@@ -108,6 +108,7 @@ fn prepared(area: &str, key: &str) -> cpu::PreparedWires {
 }
 fn geometry(w: &cpu::PreparedWires) -> Geometry<'_> {
     Geometry {
+        garlands: &w.garlands,
         wires: &w.wires,
         poles: &w.poles,
         bounds: w.bounds,
@@ -178,6 +179,7 @@ fn real_prepared_tile_installs_with_source_layouts_and_atomic_refusals() {
         .unwrap();
     // A tile without wires is resident (ownership) but draws nothing.
     let empty = Geometry {
+        garlands: &[],
         wires: &[],
         poles: &[],
         bounds: None,
@@ -200,12 +202,14 @@ fn caps_and_per_frame_culling_without_allocation() {
     let wires = [[0.1f32, 0.2, 0.5]; 3];
     let poles = [[0.1f32, 0.2, 0.5, 0., 1., 0., 0.]; 3];
     let near = Geometry {
+        garlands: &[],
         wires: &wires,
         poles: &poles,
         bounds: Some([[0., 0., 0.], [0.5, 0.5, 0.5]]),
     };
     let far_wires = [[5.1f32, 0.2, 0.5]; 3];
     let far = Geometry {
+        garlands: &[],
         wires: &far_wires,
         poles: &[],
         bounds: Some([[5., 0., 0.], [6., 0.5, 0.5]]),
@@ -242,6 +246,7 @@ fn caps_and_per_frame_culling_without_allocation() {
     let huge = vec![[0.1f32, 0.2, 0.5]; (MAX_GPU_BYTES / WIRE_STRIDE) as usize + 3];
     let mut small = Bank::<()>::default();
     let g = Geometry {
+        garlands: &[],
         wires: &huge,
         poles: &[],
         bounds: Some([[0.; 3], [1.; 3]]),

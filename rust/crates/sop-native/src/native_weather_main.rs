@@ -230,6 +230,8 @@ impl App {
             .weather
             .borrow()
             .status(self.progress.weather.conditions());
+        status["terraces"]=serde_json::json!({"places":self.terraces.places(),"tables":self.terraces.tables().len(),"detailed":self.terraces.tables().iter().filter(|t|t.close).count()});
+        status["birds"]=serde_json::json!({"flocks_groups_total":self.birds.counts(),"seed":self.birds.seed(),"outline_perched_flying":self.gpu.as_ref().and_then(|g|g.renderer.bird_counts())});
         status["chimney_smoke"]=serde_json::json!(self.gpu.as_ref().map(|g|g.renderer.chimney_smoke_status()));
         status["spray"]=self.streaming.as_ref().and_then(|s|s.spray.as_ref().map(|p|p.status(self.scene_epoch,s.index()))).unwrap_or(serde_json::Value::Null);
         status["spray_gpu"]=serde_json::json!(self.gpu.as_ref().and_then(|g|g.renderer.spray_status()));

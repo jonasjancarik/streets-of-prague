@@ -18,11 +18,13 @@ pub struct Solved {
     pub source: Key,
     pub car: usize,
     pub hit: f64,
+    pub point: [f64;2],
 }
 impl NativeMotion {
     pub fn funicular_receipt(&self) -> Option<Receipt> {
         self.last_funicular
     }
+    #[allow(clippy::too_many_arguments, reason="same solved contact stream, independent Source listeners")]
     pub fn collide_funicular(
         &mut self,
         host: &mut impl HostBodies,
@@ -31,6 +33,7 @@ impl NativeMotion {
         frame: Frame,
         sequence: u64,
         solved: impl IntoIterator<Item = Solved>,
+        mut crash: impl FnMut([f64;2], f64),
     ) -> Result<Receipt, Error> {
         if self.fatal.is_some()
             || host.game().paused
@@ -54,6 +57,7 @@ impl NativeMotion {
             if hit.epoch != frame.epoch
                 || hit.sequence != sequence
                 || hit.car >= 3
+                || !hit.point.into_iter().all(f64::is_finite)
                 || !hit.hit.is_finite()
                 || hit.hit < 0.
             {
@@ -67,6 +71,7 @@ impl NativeMotion {
             {
                 return Err(Error::Provider);
             }
+            if hit.hit >= 1.2 { crash(hit.point,hit.hit); }
             receipt.solved_hits += 1;
             if host.controls(hit.source) {
                 receipt.controlled_hit = receipt.controlled_hit.max(hit.hit);
@@ -158,6 +163,7 @@ impl NativeMotion {
                     &circles,
                 )
                 .map_err(Error::Contact)?;
+                if contact.impulse && contact.hit >= 1.2 { crash(contact.point,contact.hit); }
                 receipt.legacy_hits += 1;
                 if controlled {
                     receipt.controlled_hit = receipt.controlled_hit.max(contact.hit);

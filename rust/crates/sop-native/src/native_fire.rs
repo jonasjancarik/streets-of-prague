@@ -248,7 +248,7 @@ impl State {
     pub fn hud_line(&mut self,car_fire:bool,driving_fire:bool,cannon:&sop_core::cannon::Cannon,czech:bool)->Option<&str>{
         use std::fmt::Write;self.notice.clear();
         if car_fire{self.notice.push_str(if czech{"AUTO HOŘÍ! VYSTUPTE A USTUPTE."}else{"YOUR CAR IS ON FIRE! GET OUT AND MOVE AWAY."});}
-        else if driving_fire{let _=write!(self.notice,"{} {:.0}%   F {}",if czech{"VODA"}else{"WATER"},(cannon.tank/sop_core::cannon::TANK*100.).clamp(0.,100.),if czech{"VODNÍ DĚLO"}else{"WATER CANNON"});}
+        else if driving_fire{let _=write!(self.notice,"{} {:.0}%   F {}",if czech{"VODA"}else{"WATER"},(cannon.tank/sop_core::cannon::TANK*100.).ceil().clamp(0.,100.),if czech{"VODNÍ DĚLO"}else{"WATER CANNON"});}
         (!self.notice.is_empty()).then_some(self.notice.as_str())
     }
     pub fn rigs(&self) -> &[Rig] {

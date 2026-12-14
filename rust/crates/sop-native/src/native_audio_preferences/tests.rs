@@ -1,5 +1,20 @@
 use super::*;
 #[test]
+fn help_fold_uses_its_own_source_key_across_restarts() {
+    let mut session = loaded(Store::default());
+    assert!(!session.help_folded());
+    assert_eq!(session.toggle_help(), Persistence::Stored);
+    assert_eq!(session.store.inner.map["help-folded"], "1");
+    let mut restored = loaded(session.store.inner);
+    assert!(restored.help_folded());
+    assert_eq!(restored.toggle_help(), Persistence::Stored);
+    assert_eq!(restored.store.inner.map["help-folded"], "");
+    restored.store.inner.write_fail.insert("help-folded".into());
+    assert_eq!(restored.toggle_help(), Persistence::Failed);
+    assert!(restored.help_folded());
+    assert!(!loaded(restored.store.inner).help_folded());
+}
+#[test]
 fn settings_rows_use_source_minimap_view_keys_and_keep_crash_value() {
     use preferences::SourceView;
     use sop_core::play::View;
@@ -15,13 +30,19 @@ fn settings_rows_use_source_minimap_view_keys_and_keep_crash_value() {
     assert_eq!(session.store.inner.map["minimap"], "off");
     assert_eq!(session.set_view(SourceView::Overhead), Persistence::Stored);
     assert_eq!(session.store.inner.map["playerView"], "overhead");
-    assert_eq!(session.store.inner.map["crashSlowMo"], "on", "read-only gate");
+    assert_eq!(session.store.inner.map["crashSlowMo"], "on", "other edits preserve crash choice");
+    assert_eq!(session.set_crash_slow_mo(false),Persistence::Stored);
+    session.store.inner.write_fail.insert("crashSlowMo".into());
+    assert_eq!(session.set_crash_slow_mo(true),Persistence::Failed);
+    assert!(session.crash_slow_mo());
+    assert_eq!(session.store.inner.map["crashSlowMo"],"off");
     assert_eq!(session.store.inner.map["source-unowned"], "unchanged");
     session.store.inner.write_fail.insert("minimap".into());
     assert_eq!(session.set_minimap(true), Persistence::Failed);
     assert!(session.minimap(), "Source applies in memory before a failed write");
     session.store.inner.write_fail.clear();
     let reloaded = loaded(std::mem::take(&mut session.store.inner));
+    assert!(!reloaded.crash_slow_mo());
     assert!(!reloaded.minimap(), "failed write left the stored off value");
     assert_eq!(reloaded.startup_view(), Some(View::Overhead));
     let mut vr = Store::default();
@@ -157,6 +178,39 @@ fn first_person_same_owner_preserves_motion_vr_other_keys_and_failed_write_memor
         Ok(Persistence::Disabled)
     );
     assert_eq!(disabled.first_person().fov, 60.);
+}
+#[test]
+fn live_policy_notifies_after_storage_and_rejects_queue_pressure_before_writing() {
+    use sop_app::persistence::radio_preferences::{Change, Distribution, KEY, RadioPreferences, STATION_IDS};
+    use sop_app::persistence::preferences::PersistenceOutcome;
+    let mut prefs = loaded(Store::default());
+    let initial = prefs.initial_mix();
+    let mut prepared = audio::PreparedLiveRadio::new(prefs.radio_store()).unwrap();
+    let (mut sound, voice, owner) = audio::radio_test_support::context(
+        initial.volumes, initial.anc, initial.effective_on,
+        |c: audio::RadioConstruction<'_>| prepared.attach(c, prefs.radio_store(), false),
+    );
+    let mut radio = prepared.finish(owner).unwrap();
+    prefs.attach(&sound, initial).unwrap();
+    prefs.store.inner.writes.clear();
+    let first = radio.station_index().unwrap() as usize;
+    let change = Change::Allowed { id: STATION_IDS[first], allowed: false };
+    assert_eq!(radio.edit_stations(change,&mut sound,prefs.radio_store()),Ok(PersistenceOutcome::Stored));
+    assert_ne!(radio.station_index(),Some(first as i32));
+    assert!(!radio.station_policy().allowed[first]);
+    assert_eq!(RadioPreferences::load(prefs.radio_store()).unwrap().policy(),radio.station_policy());
+    prefs.store.inner.write_fail.insert(KEY.into());
+    assert_eq!(radio.edit_stations(Change::Distribution(Distribution::Audience),&mut sound,prefs.radio_store()), Ok(PersistenceOutcome::Failed));
+    let before = radio.station_policy();
+    assert_eq!(before.distribution,Distribution::Audience);
+    assert_eq!(RadioPreferences::load(prefs.radio_store()).unwrap().policy().distribution, Distribution::Random);
+    assert_eq!(prefs.store.inner.writes.len(),2);
+    radio.test_queue_full();
+    assert!(radio.edit_stations(Change::Distribution(Distribution::Random),&mut sound,prefs.radio_store()).is_err());
+    assert_eq!(prefs.store.inner.writes.len(),2);
+    assert_eq!(radio.station_policy(),before);
+    drop(voice);
+    radio.retire(sound).run();
 }
 #[test]
 fn attached_radio_uses_actual_source_writes_memory_on_failure_and_no_readback_or_full_retry() {

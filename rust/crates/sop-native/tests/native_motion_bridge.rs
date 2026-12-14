@@ -767,6 +767,7 @@ fn standing_contact(kind: &str) {
                 &Flat,
                 &mut state,
                 &mut cycles::Inputs {
+                crash: None,
                     crowd: &mut crowd,
                     graph: &walk,
                     wardrobe: Wardrobe::default(),

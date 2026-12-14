@@ -83,12 +83,13 @@ impl App {
             camera.fov,
             f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
         )?;
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let env = Environment {
             world: &world,
             stream,
             renderer: Some(&gpu.renderer),
             assets: Some(assets),
-            camera,
+            centre,
             radius,
             signals: self.signal_head_placement.as_ref(),
             clock: self.progress.clock.t,
@@ -158,7 +159,7 @@ impl App {
             stream,
             signals: self.signal_head_placement.as_ref(),
             clock: self.progress.clock.t,
-            camera,
+            centre,
             radius,
             nearby: self.police.nearby.as_ref(),
         tracks:self.police.tracks.as_ref(),

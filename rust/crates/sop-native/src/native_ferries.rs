@@ -240,7 +240,7 @@ impl State {
         &mut self,
         r: &mut Renderer,
         world: &impl sop_core::play::Ground,
-        camera: sop_core::Camera,
+        near: [f64;3],
         street: bool,
         quality:sop_app::persistence::graphics::Street,
     ) -> Result<()> {
@@ -257,7 +257,7 @@ impl State {
         for (id, pose) in owner.poses() {
             if let Some(z) = pose.z {
                 let at = glam::DVec3::new(pose.x, z, -pose.y);
-                self.close[id.0]=street&&quality.few_near(self.close[id.0],(at-glam::DVec3::from_array(camera.eye)).length_squared(),50.);
+                self.close[id.0]=street&&quality.few_near(self.close[id.0],(at-glam::DVec3::from_array(near)).length_squared(),50.);
                 let model =
                     glam::DMat4::from_translation(at) * glam::DMat4::from_rotation_y(pose.h);
                 self.instances.push(sop_render::ferry_service::Instance {
@@ -626,7 +626,7 @@ impl App {
             self.ferry_alight()?;
             return Ok(true);
         }
-        if self.game.walker.flight.is_some() || self.game.walker_support.level != Some(0) {
+        if !crate::native_interaction::street_level(&self.game) {
             return Ok(false);
         }
         let Some(id) = self

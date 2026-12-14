@@ -173,9 +173,9 @@ pub struct Preferences {
     pub tab: SettingsTab,
     /// Source minimap.ts: anything but a stored "off" (including read failure) is on.
     pub minimap: bool,
-    /// Source crashCam.ts: only a stored "on" enables it. Read-only here: no native
-    /// crash camera consumes it yet, so the stored value is preserved, never edited.
+    /// Source crashCam.ts only enables a stored "on".
     pub crash_slow_mo: bool,
+    pub help_folded: bool,
     /// Source post.ts blurOn: anything but a stored "off" (including read
     /// failure) is on. A one-run `motionblur=off` request is the host's, not this.
     pub motion_blur: bool,
@@ -292,6 +292,7 @@ impl Preferences {
             audio,
             tab,
             minimap: read(store, "minimap").as_deref() != Some("off"),
+            help_folded: read(store, "help-folded").as_deref() == Some("1"),
             crash_slow_mo: read(store, "crashSlowMo").as_deref() == Some("on"),
             motion_blur: read(store, "motionBlur").as_deref() != Some("off"),
             character: crate::character::saved(read(store, "character").as_deref()),
@@ -343,6 +344,7 @@ impl Preferences {
                 return self.graphics.edit_custom(change, store);
             }
             PreferenceEdit::Reflections(r) => return self.graphics.set_reflections(r, store),
+            PreferenceEdit::Above(on)=>return self.graphics.edit_above(on,store),
             PreferenceEdit::StreetDetail(on)=>return self.graphics.edit_street_detail(on,store),
             PreferenceEdit::Textures(half)=>return self.graphics.edit_textures(half,store),
             PreferenceEdit::Samples(samples)=>return self.graphics.edit_samples(samples,store),
@@ -399,7 +401,7 @@ impl Preferences {
             PreferenceEdit::Radio(_)
             | PreferenceEdit::Character(_)
             | PreferenceEdit::GraphicsCustom(_)
-            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_)|PreferenceEdit::Look(_)|PreferenceEdit::CloseRelief(_)|PreferenceEdit::StreetDetail(_)|PreferenceEdit::GroundFine(_)|PreferenceEdit::Roof(_)|PreferenceEdit::Canopy(_)|PreferenceEdit::LightFx(_)|PreferenceEdit::Filtering(_)|PreferenceEdit::Sharpness(_)|PreferenceEdit::StreetDistance(_)|PreferenceEdit::Textures(_)|PreferenceEdit::Samples(_)|PreferenceEdit::PeopleShadows(_)|PreferenceEdit::Population(_)|PreferenceEdit::Probe(_) => unreachable!(),
+            | PreferenceEdit::Reflections(_)|PreferenceEdit::Water(_)|PreferenceEdit::Shadows(_)|PreferenceEdit::Look(_)|PreferenceEdit::CloseRelief(_)|PreferenceEdit::Above(_)|PreferenceEdit::StreetDetail(_)|PreferenceEdit::GroundFine(_)|PreferenceEdit::Roof(_)|PreferenceEdit::Canopy(_)|PreferenceEdit::LightFx(_)|PreferenceEdit::Filtering(_)|PreferenceEdit::Sharpness(_)|PreferenceEdit::StreetDistance(_)|PreferenceEdit::Textures(_)|PreferenceEdit::Samples(_)|PreferenceEdit::PeopleShadows(_)|PreferenceEdit::Population(_)|PreferenceEdit::Probe(_) => unreachable!(),
             PreferenceEdit::Tab(v) => {
                 self.tab = v;
                 ("settingsTab", v.as_str().into())
@@ -408,6 +410,14 @@ impl Preferences {
             PreferenceEdit::Minimap(v) => {
                 self.minimap = v;
                 ("minimap", if v { "on" } else { "off" }.into())
+            }
+            PreferenceEdit::HelpFolded(v) => {
+                self.help_folded = v;
+                ("help-folded", if v { "1" } else { "" }.into())
+            }
+            PreferenceEdit::CrashSlowMo(v) => {
+                self.crash_slow_mo=v;
+                ("crashSlowMo",if v {"on"}else{"off"}.into())
             }
             // Source setMotionBlur: memory first, then the caught 'on'/'off' write.
             PreferenceEdit::MotionBlur(v) => {
@@ -431,6 +441,8 @@ pub enum PreferenceEdit {
     Radio(bool),
     Tab(SettingsTab),
     Minimap(bool),
+    CrashSlowMo(bool),
+    HelpFolded(bool),
     MotionBlur(bool),
     /// Source saveCharacter (start screen Character / picker).
     Character(crate::character::Character),
@@ -455,6 +467,7 @@ pub enum PreferenceEdit {
     Probe(bool),
     Look(bool),
     CloseRelief(bool),
+    Above(bool),
     StreetDetail(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -3,7 +3,7 @@ use crate::{App, assets::Assets};
 use anyhow::{Context, Result};
 use sop_render::{
     Renderer,
-    native_setts::assets::{ENCODED, Prepared},
+    native_setts::assets::Prepared,
 };
 use std::sync::Arc;
 pub async fn prepare(
@@ -11,13 +11,13 @@ pub async fn prepare(
     source: &mut Option<Arc<Prepared>>,
     location: &str,
     samples: u32,
+    pending: Option<Result<Arc<Prepared>>>,
 ) -> Result<()> {
     if source.is_none() {
-        let assets = Assets::new(location)?;
-        let close = assets.read_bounded("street-setts.webp", ENCODED).await?;
-        *source = Some(
-            tokio::task::spawn_blocking(move || Prepared::decode(&close).map(Arc::new)).await??,
-        );
+        *source = Some(match pending {
+            Some(result) => result?,
+            None => crate::native_materials::setts(&Assets::new(location)?, None).await?,
+        });
     }
     renderer
         .prepare_native_setts(source.as_deref().context("setts source absent")?, samples)

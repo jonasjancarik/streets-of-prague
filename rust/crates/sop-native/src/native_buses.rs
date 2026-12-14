@@ -668,7 +668,7 @@ impl State {
             return Ok(());
         }
         ensure!(
-            [12., 16., 20., 30., 40., 60.].contains(&reach),
+            sop_render::near_city_cars::source_car_reach(reach,detail,cockpit.is_some()),
             "Source bus detail tier reach"
         );
         ensure!(cockpit.is_none_or(|id|owned.is_some_and(|p|p.0==id&&!p.3)),"Bus cockpit actual seated owner");

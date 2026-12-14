@@ -65,7 +65,7 @@ mod tests {
             scale = wait_scale(scale, dt, board, coming, true, 0.);
             let chosen = if riding { 6. } else { scale };
             let source = sop_core::trams::WorldSteps::new(dt, chosen, false).unwrap();
-            let step = clock.steps(source).unwrap();
+            let step = clock.steps(source, 1.0).unwrap();
             assert_eq!(step.real_dt, dt);
             assert_eq!(step.dt, dt);
             ticks += step.count;

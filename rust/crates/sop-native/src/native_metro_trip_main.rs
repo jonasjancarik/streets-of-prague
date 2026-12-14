@@ -134,8 +134,7 @@ impl App {
             || self.tram_service.active()
             || self.game.driving
             || self.game.boarding.active()
-            || self.game.walker.flight.is_some()
-            || self.game.walker_support.level == Some(sop_core::support::ROOFTOP)
+            || !crate::native_interaction::street_level(&self.game)
         {
             return None;
         }

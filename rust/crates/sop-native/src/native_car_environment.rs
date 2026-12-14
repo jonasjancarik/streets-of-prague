@@ -31,6 +31,7 @@ const _:()=assert!(SOURCE_COLD_FIXED<SOURCE_COLD_BYTES);
 pub struct CarAreas {
     cache: AreaCache,
     districts: Districts,
+    titles: env::titles::Titles,
     centre: [f64; 2],
     centred: bool,
     pending: Option<mpsc::Receiver<Result<Option<Districts>>>>,
@@ -96,6 +97,7 @@ impl CarAreas {
         Self {
             cache: AreaCache::deferred(),
             districts: Districts::default(),
+            titles: Default::default(),
             centre: [0., 0.],
             centred: false,
             pending: None,pending_result:None,
@@ -105,7 +107,7 @@ impl CarAreas {
             parking_memory:None,source_memory:None,funding_wait:false,stage_error_refused:false,
         }
     }
-    pub fn new()->Result<Self>{let mut state=Self::deferred();state.cache=AreaCache::new()?;Ok(state)}
+    pub fn new()->Result<Self>{let mut state=Self::deferred();state.cache=AreaCache::new()?;state.titles.reserve()?;Ok(state)}
     /// Called only with this Source scene's actual Cache, before allocating
     /// its initial cache or cloning/reading the district request. Refusal leaves
     /// the deferred owner untouched and the caller retries the same load path.
@@ -113,6 +115,7 @@ impl CarAreas {
         if let Some(memory)=&self.source_memory{anyhow::ensure!(cache.owns_temporary_cpu(memory),"foreign Source car areas Cache");return Ok(true);}
         anyhow::ensure!(url_bytes.checked_mul(4).and_then(|n|n.checked_add(SOURCE_COLD_FIXED)).is_some_and(|n|n<=SOURCE_COLD_BYTES),"Source district cold input invoice");
         let Some(memory)=cache.reserve_temporary_cpu(SOURCE_COLD_BYTES)else{self.funding_wait=true;return Ok(false);};
+        self.titles.reserve()?;
         self.cache.reserve_capacity(env::AREA_CAPACITY)?;self.source_memory=Some(memory);self.funding_wait=false;Ok(true)
     }
     fn settle_source_memory(&mut self){
@@ -192,7 +195,11 @@ impl CarAreas {
         let Some(memory)=cache.reserve_temporary_cpu(AreaCache::capacity_bytes(count)+64)else{return Ok(false);};
         self.cache.reserve_capacity(count)?;self.parking_memory=Some(memory);self.settle_source_memory();Ok(true)
     }
-    pub fn reset_scene(&mut self){self.cache.reset_scene();self.stage_error=None;self.stage_error_refused=false;}
+    pub fn reset_scene(&mut self){self.cache.reset_scene();self.titles.reset(&mut self.districts);self.stage_error=None;self.stage_error_refused=false;}
+    pub fn update_title<'a>(&mut self,dt:f64,at:[f64;2],busy:bool,underway:bool,elsewhere:impl FnOnce()->Option<&'a str>) {
+        self.titles.update(&mut self.districts,dt,at,busy,underway,elsewhere);
+    }
+    pub fn title(&self)->Option<env::titles::Title>{self.titles.picture()}
     pub fn begin(&mut self) {
         self.poll();
         self.cache.begin();
@@ -215,13 +222,14 @@ impl CarAreas {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<AreaCache>() - size_of::<Districts>()
             + self.cache.retained_bytes()
-            + self.districts.retained_bytes()
+            + self.districts.retained_bytes() + self.titles.heap_bytes()
             +self.error.as_ref().map_or(0,String::capacity)+self.stage_error.as_ref().map_or(0,String::capacity)
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({
             "centre": self.centred.then_some(self.centre),
             "districts": self.districts.len(),
+            "title": self.title().map(|t|serde_json::json!({"name":t.text(),"alpha":t.alpha})) ,
             "districts_file": match self.present { None => "loading", Some(true) => "present", Some(false) => "absent" },
             "error": self.error,
             "stage_error": self.stage_error,

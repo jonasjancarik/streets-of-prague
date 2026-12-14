@@ -21,6 +21,8 @@ pub struct WireStatus {
     pub ready: bool,
     pub tiles: usize,
     pub buffer_bytes: u64,
+    pub festive: bool,
+    pub garland_segments: usize,
 }
 impl ReadyNativeWires {
     fn check(&self, renderer: &Renderer) -> Result<()> {
@@ -192,8 +194,9 @@ impl Renderer {
     ) -> Result<()> {
         self.check_native_wires_source()?;
         let bytes = geometry.wires.len() as u64 * tram_wires::WIRE_STRIDE
-            + geometry.poles.len() as u64 * tram_wires::POLE_STRIDE;
-        let calls = u64::from(!geometry.wires.is_empty()) + u64::from(!geometry.poles.is_empty());
+            + geometry.poles.len() as u64 * tram_wires::POLE_STRIDE
+            + geometry.garlands.len() as u64 * tram_wires::GARLAND_STRIDE;
+        let calls = u64::from(!geometry.wires.is_empty()) + u64::from(!geometry.poles.is_empty()) + u64::from(!geometry.garlands.is_empty());
         self.native_wires
             .as_mut()
             .context("tram-wire bank preparing")?
@@ -203,6 +206,16 @@ impl Renderer {
             let mut uploads = self.uploads.lock().unwrap();
             uploads.0 += bytes;
             uploads.1 += calls;
+        }
+        Ok(())
+    }
+    pub fn show_christmas_lights(&mut self, festive:bool, windows:f32)->Result<()> {
+        ensure!(windows.is_finite(),"seasonal window light");
+        if let Some(wires)=&mut self.native_wires
+            && wires.bank.set_festive(&self.queue,festive,windows) && self.profiling {
+            let mut uploads=self.uploads.lock().unwrap();
+            uploads.0+=4;
+            uploads.1+=1;
         }
         Ok(())
     }
@@ -218,6 +231,8 @@ impl Renderer {
             ready: wires.check(self).is_ok(),
             tiles: wires.bank.bank().len(),
             buffer_bytes: wires.bank.buffer_bytes(),
+            festive: wires.bank.festive(),
+            garland_segments: wires.bank.segment_count(),
         })
     }
     pub fn retained_native_wire_buffer_bytes(&self) -> u64 {

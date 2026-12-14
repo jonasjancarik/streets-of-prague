@@ -50,7 +50,7 @@ pub(super) struct GpuChunk {
     pub material: sop_world::MaterialFamily,
     pub role:sop_world::render_roles::Role,
     written:usize,
-    bounds: [[f32; 3]; 2],
+    pub(super) bounds: [[f32; 3]; 2],
 }
 impl GpuChunk {
     pub fn visible(&self, matrix: [[f32; 4]; 4]) -> bool {

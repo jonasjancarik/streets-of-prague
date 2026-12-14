@@ -3,7 +3,7 @@ use crate::{App, assets::Assets};
 use anyhow::{Context, Result};
 use sop_render::{
     Renderer,
-    pavement_assets::{CLOSE_ENCODED, Prepared, RELIEF_ENCODED},
+    pavement_assets::Prepared,
 };
 use std::sync::Arc;
 pub async fn prepare(
@@ -11,19 +11,13 @@ pub async fn prepare(
     source: &mut Option<Arc<Prepared>>,
     location: &str,
     samples: u32,
+    pending: Option<Result<Arc<Prepared>>>,
 ) -> Result<()> {
     if source.is_none() {
-        let assets = Assets::new(location)?;
-        let close = assets
-            .read_bounded("street-mosaic.webp", CLOSE_ENCODED)
-            .await?;
-        let relief = assets
-            .read_bounded("street-mosaic-relief.webp", RELIEF_ENCODED)
-            .await?;
-        *source = Some(
-            tokio::task::spawn_blocking(move || Prepared::decode(&close, &relief).map(Arc::new))
-                .await??,
-        );
+        *source = Some(match pending {
+            Some(result) => result?,
+            None => crate::native_materials::pavement(&Assets::new(location)?, None).await?,
+        });
     }
     renderer
         .prepare_native_pavement(

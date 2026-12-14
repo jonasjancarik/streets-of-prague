@@ -87,6 +87,12 @@ impl App {
     }
     fn update_standing_tree_picture(&mut self,cut:Option<[f32;4]>,canopy:bool,wood_detail:f32,live_edit:bool)->Result<()> {
         let detail = self.render_detail();
+        let outline=if !detail && self.game.driving && self.game.car.two_wheel().is_none(){
+            self.navigation_indicator_pose().zip(self.camera).and_then(|(pose,camera)|{
+                let d=self.game.car.dimensions();
+                sop_render::standing_trees::CarOutline::from_pose(pose,camera.eye,[d.length,d.width,d.height])
+            })
+        }else{None};
         let season = sop_core::season::Season::at(self.progress.season_day)
             .context("standing actual season unavailable")?;
         let weather = self.progress.weather.conditions();
@@ -99,6 +105,7 @@ impl App {
             return Ok(());
         }
         let input = sop_render::standing_trees::Input {
+            outline,
             camera,
             aspect: gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32,
             detail,

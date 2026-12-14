@@ -307,6 +307,13 @@ impl HostBodies for Bodies<'_> {
     fn road_peer_owned(&self,key:Key,primary:&sop_core::city_identity::CityIds)->bool{
         self.player.city.as_ref().is_some_and(|owner|key==Key::City(owner.id()) && owner.has_road_peer_owner(primary))
     }
+    fn body_paint(&self, key: Key) -> Option<&str> {
+        match key {
+            Key::Foreground => self.player.original_paint(),
+            Key::City(id) if self.player.city_id()==Some(id) => self.player.city_paint(),
+            _ => None,
+        }
+    }
     fn body(&self, key: Key) -> Option<Body<'_>> {
         let (car, support) = self.player.body(self.game, key)?;
         Some(Body {

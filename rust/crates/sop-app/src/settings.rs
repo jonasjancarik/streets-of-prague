@@ -76,7 +76,7 @@ pub enum Row {
     Water,
     MotionBlur,
     SunSize, ShadowEdges, SunUpdates, LampSize, LampLevel, PeopleShadows, CarProbe, ShadowBack,
-    MaterialLook,CloseRelief,StreetDetail,GroundFine,StreetDistance,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,PopulationControls,CrowdDensity,TrafficDensity,PopulationBack,
+    MaterialLook,CloseRelief,StreetDetail,Above,GroundFine,StreetDistance,MaterialBack,RoofControls,RoofDetail,RoofClutter,CanopyLeaves,LightBeams,TextureFiltering,Sharpness,TextureResolution,Antialiasing,RoofBack,PopulationControls,CrowdDensity,TrafficDensity,PopulationBack,
 }
 pub const ORDER: [Row; 7] = [
     Row::CameraView,
@@ -102,7 +102,7 @@ const EDGES:[&str;3]=["Crisp","Soft","Softer further off"];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
 pub struct Shadows{pub sun_size:u32,pub edges:u8,pub every_frame:bool,pub lamp_size:u32,pub lamp_level:u8,pub lamp_fixed:bool}
 impl Default for Shadows{fn default()->Self{Self{sun_size:2048,edges:0,every_frame:false,lamp_size:2048,lamp_level:2,lamp_fixed:false}}}
-const MATERIAL_ORDER:[Row;8]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::MaterialBack];
+const MATERIAL_ORDER:[Row;9]=[Row::MaterialLook,Row::CloseRelief,Row::StreetDetail,Row::GroundFine,Row::RoofControls,Row::StreetDistance,Row::PopulationControls,Row::Above,Row::MaterialBack];
 #[cfg(not(target_arch="wasm32"))]
 const QUALITY_ORDER:[Row;3]=[Row::ManualQuality,Row::StreamingMemory,Row::QualityBack];
 #[cfg(target_arch="wasm32")]
@@ -112,8 +112,8 @@ const MANUAL_CHOICES:[Choice;6]=[Choice::Ultra,Choice::High,Choice::Medium,Choic
 const POPULATION_ORDER:[Row;3]=[Row::CrowdDensity,Row::TrafficDensity,Row::PopulationBack];
 const ROOF_ORDER:[Row;9]=[Row::RoofDetail,Row::RoofClutter,Row::CanopyLeaves,Row::LightBeams,Row::TextureFiltering,Row::Sharpness,Row::TextureResolution,Row::Antialiasing,Row::RoofBack];
 #[derive(Clone,Copy,Debug,PartialEq,Eq,serde::Serialize)]
-pub struct Materials {pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
-impl Default for Materials{fn default()->Self{Self{look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8,roofs:true,clutter:true,canopy:true,lights:true}}}
+pub struct Materials {pub above:bool,pub look:bool,pub close_relief:bool,pub street_detail:bool,pub ground_fine:u8,pub ground_flat:u8,pub roofs:bool,pub clutter:bool,pub canopy:bool,pub lights:bool}
+impl Default for Materials{fn default()->Self{Self{above:false,look:true,close_relief:true,street_detail:true,ground_fine:2,ground_flat:8,roofs:true,clutter:true,canopy:true,lights:true}}}
 /// Source chip order, without VR: no Rust host presents a headset view here.
 const VIEWS: [SourceView; 3] = [SourceView::Overhead, SourceView::First, SourceView::Third];
 /// settings.ts CUSTOM 'AO' options, ao 0..3.
@@ -124,6 +124,7 @@ pub enum Edit {
     ManualQuality(Choice),
     Tunnels(sop_core::source_cutaway::Mode),
     View(SourceView),
+    CrashSlowMo(bool),
     MotionBlur(bool),
     Minimap(bool),
     /// Source setCustom({ post }).
@@ -151,6 +152,7 @@ pub enum Edit {
     Look(bool),
     CloseRelief(bool),
     StreetDetail(bool),
+    Above(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -190,6 +192,7 @@ pub struct Supports {
     pub people_shadows:bool,
     pub probe:bool,
     pub first_person: bool,
+    pub crash_camera: bool,
     /// The host draws a driving motion-blur pass that reads the preference.
     pub motion_blur: bool,
     /// The host draws a minimap that the preference shows or hides.
@@ -292,7 +295,7 @@ pub struct Snapshot {
     /// Source motionBlurOn(): stored choice unless this run asked it off.
     pub motion_blur: bool,
     pub minimap: bool,
-    /// Stored Source value; no Rust crash camera consumes it yet.
+    /// Source opt-in, independent from motion blur.
     pub crash_slow_mo: bool,
     pub graphics: Graphics,
     pub supports: Supports,
@@ -497,6 +500,7 @@ impl Panel {
             Row::Quality if (step>0&&(s.supports.materials||s.supports.sharpness||s.supports.textures||population_owner(s)))||(step==0&&!s.supports.shadows&&(s.supports.sharpness||s.supports.textures||population_owner(s)))=>{self.page=Page::Materials;self.selected=0;self.cache=None;Action::Consumed},
             Row::Quality if step==0&&s.supports.shadows=>{self.page=Page::Shadows;self.selected=0;self.cache=None;Action::Consumed},
             Row::MaterialLook=>on_off(g.materials.look,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Look(on))),
+            Row::Above=>on_off(g.materials.above,-step).map_or(Action::Consumed,|on|Action::Edit(Edit::Above(on))),
             Row::StreetDetail=>on_off(g.materials.street_detail,step).map_or(Action::Consumed,|on|Action::Edit(Edit::StreetDetail(on))),
             Row::RoofControls if step==0=>{self.page=Page::Roofs;self.selected=0;self.cache=None;Action::Consumed},
             Row::RoofBack if step==0=>{self.page=Page::Materials;self.selected=4;self.cache=None;Action::Consumed},
@@ -539,6 +543,8 @@ impl Panel {
                 })
             }
             Row::Water => on_off(g.water,step).map_or(Action::Consumed,|on|Action::Edit(Edit::Water(on))),
+            Row::CrashSlowMo => on_off(s.crash_slow_mo, step)
+                .map_or(Action::Consumed, |on| Action::Edit(Edit::CrashSlowMo(on))),
             Row::MotionBlur => on_off(s.motion_blur, step)
                 .map_or(Action::Consumed, |on| Action::Edit(Edit::MotionBlur(on))),
             Row::Minimap => on_off(s.minimap, step)
@@ -658,7 +664,12 @@ const HINTS: [&str; 2] = [
     "ENTER CHOOSE - ESC BACK",
 ];
 /// settings.ts GRAPHICS labels; Auto shows its level ('Auto ({tier})').
-fn choice_label(g: Graphics) -> &'static str {
+/// Source graphics.ts Graphics.cycle(), including the return from Custom to Auto.
+pub fn next_graphics_choice(current: Choice) -> Choice {
+    let i=AUTO_CHOICES.iter().position(|&c|c==current).expect("all Source choices");
+    AUTO_CHOICES[(i+1)%AUTO_CHOICES.len()]
+}
+pub fn choice_label(g: Graphics) -> &'static str {
     match g.choice {
         Choice::Auto => match g.auto_tier {
             Tier::Ultra => "Auto (ultra)",
@@ -696,6 +707,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
         Row::Graphics | Row::Quality | Row::ManualQuality => ("Graphics", choice_label(g)),
         Row::MaterialLook=>("Grime, leaves and weathering",on(g.materials.look)),
         Row::CloseRelief=>("Relief up close",on(g.materials.close_relief)),
+        Row::Above=>("Street models from above",if g.materials.above{"When zoomed in (demanding)"}else{"Off"}),
         Row::StreetDetail=>("Hedges and grass up close",on(g.materials.street_detail)),
         Row::GroundFine=>("Ground spacing",match g.materials.ground_fine{1=>"Fine (1 m, demanding)",2=>"Normal (2 m)",4=>"Coarse (4 m)",_=>"Custom"}),
         Row::StreamingMemory=>("Streaming memory",if g.choice==Choice::Custom {match g.streaming_memory{Some(1)=>"2 GiB",Some(2)=>"3 GiB",Some(3)=>"4 GiB",Some(4)=>"6 GiB",_=>"Auto"}}else{"Auto"}),
@@ -755,7 +767,7 @@ fn cell(row: Row, s: Snapshot) -> (&'static str, &'static str) {
 fn population_owner(s:Snapshot)->bool{s.supports.crowd_density||s.supports.traffic_density}
 /// Whether `Panel::input` can produce an edit or action for this row now.
 fn editable(row: Row, s: Snapshot) -> bool {
-    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
+    if s.graphics.ground_preparing && matches!(row,Row::Glow|Row::Ambient|Row::WetStreets|Row::Water|Row::MotionBlur|Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::StreetDistance|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams|Row::TextureFiltering|Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize|Row::LampLevel){return false;}
     match row {
         Row::PopulationControls|Row::PopulationBack=>true,
         Row::CrowdDensity=>s.supports.crowd_density&&!s.graphics.population.crowd_fixed&&!s.graphics.ground_preparing,
@@ -777,6 +789,7 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::CloseRelief=>s.supports.materials,
         Row::MaterialBack=>true,
         Row::StreetDetail=>s.supports.street_detail,
+        Row::Above=>s.supports.materials,
         Row::StreetDistance=>s.graphics.street_distance_ready&&s.graphics.street_distance.is_some()&&!s.graphics.ground_preparing,
         Row::GroundFine=>s.supports.materials&&!s.graphics.ground_preparing,
         Row::MaterialLook=>s.graphics.look_ready,
@@ -793,7 +806,8 @@ fn editable(row: Row, s: Snapshot) -> bool {
         Row::LampLevel=>s.supports.shadows&&!s.graphics.shadows.lamp_fixed,
         Row::SunSize|Row::ShadowEdges|Row::SunUpdates|Row::LampSize=>s.supports.shadows,
         Row::ShadowBack=>true,
-        Row::CarHandling | Row::CrashSlowMo => false,
+        Row::CarHandling => false,
+        Row::CrashSlowMo => s.supports.crash_camera,
     }
 }
 fn message(selected: Row, s: Snapshot) -> &'static str {
@@ -860,7 +874,7 @@ fn message(selected: Row, s: Snapshot) -> &'static str {
         Row::TextureFiltering if !s.supports.filtering=>waiting,
         Row::TextureFiltering if g.refused==Some(Row::TextureFiltering)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::TextureFiltering=>"SHARPNESS ON SLOPING SURFACES",
-        row if matches!(row,Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
+        row if matches!(row,Row::MaterialLook|Row::CloseRelief|Row::StreetDetail|Row::Above|Row::GroundFine|Row::RoofDetail|Row::RoofClutter|Row::CanopyLeaves|Row::LightBeams)&&g.refused==Some(row)=>"COULD NOT CHANGE THIS - KEPT AS BEFORE",
         Row::Quality if g.choice == Choice::Custom => "SOME CUSTOM SETTINGS ARE NOT AVAILABLE YET",
         Row::Quality => "GRAPHICS LEVELS ARE NOT IN THIS GAME YET",
         row if !editable(row, s) => "NOT AVAILABLE IN THIS GAME YET",
@@ -1034,6 +1048,8 @@ pub fn text(lang: Lang, en: &'static str) -> &'static str {
         "Fine (1 m, demanding)"=>"Jemná (1 m, náročné)",
         "Flat ground spacing"=>"Rozestup na rovině",
         "Grime, leaves and weathering"=>"Špína, listí a zvětrání",
+        "Street models from above"=>"Modely z ulice i shora",
+        "When zoomed in (demanding)"=>"Při přiblížení (náročné)",
         "Hedges and grass up close"=>"Živé ploty a tráva zblízka",
         "ENTER SHADOWS - RIGHT SURFACES - PRESETS PENDING"=>"ENTER stíny - VPRAVO povrchy - předvolby zatím nejsou úplné",
         "DISPLAY - SHADOWS"=>"Obraz - stíny",

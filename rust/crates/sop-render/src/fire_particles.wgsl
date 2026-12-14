@@ -9,6 +9,9 @@ struct PuffOut{@builtin(position)clip:vec4<f32>,@location(0)q:vec2<f32>,@locatio
  var r=vec2(p[2].x*q.x-p[2].y*q.y,p[2].y*q.x+p[2].x*q.y);
  var world=p[0].xyz+(right*r.x+up*r.y)*radius;
  if kind==2u{
+  let scale=length(vec3(camera.view_projection[0].y,camera.view_projection[1].y,camera.view_projection[2].y));
+  let depth=(camera.view_projection*vec4(p[0].xyz,1.)).w;
+  radius=max(radius,depth*p[3].w/max(scale,.0001));
   let vel=vec2(dot(p[3].xyz,right),dot(p[3].xyz,up));let len=length(vel);
   let direction=select(vec2(1.,0.),vel/max(len,.0001),len>.0001);
   let streak=max(len*.045,radius);r=direction*(q.x*.5-.5)*streak+vec2(-direction.y,direction.x)*q.y*radius;

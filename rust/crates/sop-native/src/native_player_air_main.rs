@@ -157,7 +157,7 @@ impl State {
         self.rows[2].clear();
         let _ = write!(
             self.rows[0], "{}   {:.0} KM/H   HP {:.0}",
-            hud.text("HELICOPTER", "VRTULNÍK"), s.speed() * 3.6, hp
+            hud.text("HELICOPTER", "VRTULNÍK"), (s.speed() * 3.6).round(), hp
         );
         let _ = write!(
             self.rows[2], "{:.0} {}   {} {:.0}%", height, hud.text("M UP", "M NAD ZEMÍ"),
@@ -573,12 +573,12 @@ impl App {
             && gpu.renderer.source_particles_ready()
         {
             gpu.renderer
-                .update_source_particles(particles.packets(sky.atmosphere.tint)?)?;
+                .update_source_particles(particles.packets(sky.atmosphere.tint,gpu.config.height)?)?;
         }
 
-        let detail = self.render_detail();
-        let quality=self.graphics_settings.inputs().street;
-        let Some(camera) = self.camera else {
+        let detail = self.render_models();
+        let quality=self.model_quality();
+        let Some(near) = self.camera.map(|c|self.model_eye(c)) else {
             return Ok(());
         };
         let source = self
@@ -615,9 +615,9 @@ impl App {
         if let Some(air) = self.police.owner.as_mut().and_then(|o| o.air_mut()) {
             for entry in air.entries_mut() {
                 let state = entry.aircraft.snapshot();
-                let distance = (camera.eye[0] - state.point[0]).powi(2)
-                    + (camera.eye[1] - state.z).powi(2)
-                    + (camera.eye[2] + state.point[1]).powi(2);
+                let distance = (near[0] - state.point[0]).powi(2)
+                    + (near[1] - state.z).powi(2)
+                    + (near[2] + state.point[1]).powi(2);
                 entry.detailed = detail && quality.few_near(entry.detailed,distance,60.);
                 self.police.air_inputs.push(
                     sop_render::police_air::Instance {
@@ -632,9 +632,9 @@ impl App {
         if let Some(owner) = &mut self.player_air.owner {
             for entry in owner.entries_mut() {
                 let state = entry.aircraft.snapshot();
-                let distance = (camera.eye[0] - state.point[0]).powi(2)
-                    + (camera.eye[1] - state.z).powi(2)
-                    + (camera.eye[2] + state.point[1]).powi(2);
+                let distance = (near[0] - state.point[0]).powi(2)
+                    + (near[1] - state.z).powi(2)
+                    + (near[2] + state.point[1]).powi(2);
                 entry.detailed = detail && !state.wrecked && quality.few_near(entry.detailed,distance,60.);
                 self.police
                     .air_inputs
@@ -870,6 +870,7 @@ impl App {
             }
         };
         let world = GroundView::new(&mvp.world, Some(stream));
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let result = self.player_air.owner.as_mut().unwrap().park(
             &world,
             |p| {
@@ -879,7 +880,7 @@ impl App {
                     .and_then(|t| stream.cache.resident(t))
                     .is_some_and(|r| r.payload.is_some())
             },
-            |p| (p[0] - camera.eye[0]).hypot(p[1] + camera.eye[2]) > radius,
+            |p| (p[0] - centre[0]).hypot(p[1] - centre[1]) > radius,
             |key| self.physics.retire_player_air(key),
         );
         self.player_air.park_at = now;

@@ -3,11 +3,18 @@ use crate::{App,assets::Assets};
 use anyhow::{Context,Result};
 use std::sync::Arc;
 use sop_render::{Renderer,native_passages::assets::Prepared};
-pub async fn prepare(renderer:&mut Renderer,source:&mut Option<Arc<Prepared>>,location:&str,samples:u32)->Result<()>{
-    if source.is_none(){
-        let assets=Assets::new(location)?;
-        let (passage,shops)=tokio::try_join!(assets.read_bounded("passage-finishes.webp",256366),assets.read_bounded("shop-displays.webp",331738))?;
-        *source=Some(tokio::task::spawn_blocking(move||Prepared::decode(&passage,&shops).map(Arc::new)).await??);
+pub async fn prepare(
+    renderer: &mut Renderer,
+    source: &mut Option<Arc<Prepared>>,
+    location: &str,
+    samples: u32,
+    pending: Option<Result<Arc<Prepared>>>,
+) -> Result<()> {
+    if source.is_none() {
+        *source = Some(match pending {
+            Some(result) => result?,
+            None => crate::native_materials::passages(&Assets::new(location)?, None).await?,
+        });
     }
     renderer.prepare_native_passages(source.as_deref().context("actual passage atlases")?,samples).await
 }

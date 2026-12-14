@@ -74,6 +74,22 @@ pub struct ContactCandidate<'a>{pub vehicle:&'a CityVehicle,pub intent:Option<In
 
 /// Whole body plus its suspension rays, swept for the same fixed-step closure.
 /// Source dimensions enclose wheel hardpoints/ray span; rotation is spherical.
+/// Immutable for one admission query only. The same swept radius feeds
+/// road coverage, the walker, dynamic props, camera and funicular tests.
+#[derive(Clone, Copy)]
+pub struct ParkedProbe<'a> {
+    car: &'a Car,
+    height: Option<f64>,
+    radius: f64,
+}
+impl<'a> ParkedProbe<'a> {
+    pub fn new(car: &'a Car, height: Option<f64>) -> Self {
+        Self { car, height, radius: contact_radius(car) }
+    }
+    pub fn car(self) -> &'a Car { self.car }
+    pub fn height(self) -> Option<f64> { self.height }
+    pub fn radius(self) -> f64 { self.radius }
+}
 pub fn contact_radius(car: &Car) -> f64 {
     contact_envelope(car).0
 }

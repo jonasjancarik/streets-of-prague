@@ -1,4 +1,13 @@
 //! Bounded, high-contrast MVP HUD. Full localized product UI is a later milestone.
+#[path="hud_destinations.rs"]
+mod destinations;
+#[path="hud_district.rs"]
+mod district;
+#[path="hud_feedback.rs"]
+mod feedback;
+pub use feedback::Feedback;
+use crate::car_environment::frame::titles::Title;
+use crate::navigation_indicators::destinations::Edge;
 use sop_world::Vertex;
 use std::mem::size_of;
 pub(crate) const GPU_BYTES: u64 = 4 * 1024 * 1024;
@@ -19,7 +28,7 @@ pub enum HudRejection {
 #[derive(Clone,Copy,Debug,PartialEq)]
 pub struct HudPlacement {pub origin:[f32;2],pub scale:f32}
 /// Added metadata only, rounded for the existing nested state/status alignment.
-pub const PLACEMENT_CPU_BYTES:usize=std::mem::size_of::<Option<HudPlacement>>().div_ceil(std::mem::align_of::<State>())*std::mem::align_of::<State>()+std::mem::size_of::<Option<[f32;4]>>().div_ceil(std::mem::align_of::<HudStatus>())*std::mem::align_of::<HudStatus>();
+pub const PLACEMENT_CPU_BYTES:usize=size_of::<[Option<Edge>;2]>().next_multiple_of(std::mem::align_of::<State>())+std::mem::size_of::<Option<HudPlacement>>().div_ceil(std::mem::align_of::<State>())*std::mem::align_of::<State>()+std::mem::size_of::<Option<[f32;4]>>().div_ceil(std::mem::align_of::<HudStatus>())*std::mem::align_of::<HudStatus>();
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct HudStatus {
     pub panel: Option<[f32;4]>,
@@ -114,6 +123,10 @@ pub(crate) struct State {
     count: usize,
     extent: (u32, u32),
     valid: bool,
+    cinema:f32,
+    title:Option<Title>,
+    feedback:Feedback,
+    edges:[Option<Edge>;2],
     transit: bool,
     placement:Option<HudPlacement>,
     status: HudStatus,
@@ -126,9 +139,28 @@ impl State {
             count: 0,
             extent: (0, 0),
             valid: false,
+            cinema:0.,
+            title:None,
+            feedback:Feedback::default(),
+            edges:[None;2],
             transit: false,
             placement:None,
             status: HudStatus::default(),
+        }
+    }
+    pub fn edges(&mut self,edges:[Option<Edge>;2]){
+        if self.edges!=edges {self.edges=edges;self.valid=false;}
+    }
+    pub fn feedback(&mut self,value:Feedback){
+        if self.feedback!=value {self.feedback=value;self.valid=false;}
+    }
+    pub fn title(&mut self,title:Option<Title>){
+        if self.title!=title {self.title=title;self.valid=false;}
+    }
+    pub fn cinema(&mut self,fraction:f32){
+        if fraction!=self.cinema && (0. ..=0.07).contains(&fraction){
+            self.cinema=fraction;
+            self.valid=false;
         }
     }
     pub fn invalidate(&mut self) {
@@ -138,6 +170,7 @@ impl State {
         self.status.rows = 0;
         self.status.columns = 0;
     }
+    #[cfg(test)]
     pub fn update(
         &mut self,
         lines: &[String],
@@ -147,6 +180,8 @@ impl State {
         self.update_at(lines,width,height,None)
     }
     pub fn update_at(&mut self,lines:&[String],width:u32,height:u32,placement:Option<HudPlacement>)->Result<bool,HudRejection>{
+        self.title(None);
+        self.feedback(Feedback::default());
         self.update_text(lines, width, height, placement, false)
     }
 
@@ -156,7 +191,7 @@ impl State {
         if heading.is_empty() || lines.len() >= MAX_ROWS
             || height < 16 + 20 * (lines.len() as u32 + 1)
         {
-            return if transit { self.update_text(lines, width, height, None, true) } else { self.update(lines, width, height) };
+            return self.update_text(lines, width, height, None, transit);
         }
         let mut rows = [""; MAX_ROWS];
         rows[0] = heading;
@@ -188,7 +223,11 @@ impl State {
                 return Err(e);
             }
         };
-        build(&mut self.vertices, lines, width, height, &plan, transit);
+        let bars=if placement.is_none()&&plan.vertices+12<=MAX_VERTICES{self.cinema}else{0.};
+        build(&mut self.vertices, lines, width, height, &plan, transit,bars);
+        if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
+        if placement.is_none(){destinations::append(&mut self.vertices,self.edges,width,height);}
+        if placement.is_none()&&let Some(title)=self.title{district::append(&mut self.vertices,title,width,height,lines.len());}
         self.transit = transit;
         self.status.panel=placement.map(|p|{
             let ratio=p.scale/SCALE;
@@ -229,7 +268,7 @@ impl State {
             + self.lines.iter().map(String::capacity).sum::<usize>()
     }
 }
-fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u32, plan: &Plan, transit: bool) {
+fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u32, plan: &Plan, transit: bool, cinema:f32) {
     debug_assert!(plan.vertices <= out.capacity());
     out.clear();
     let scale = SCALE;
@@ -257,7 +296,13 @@ fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u
     // Near the cap retain the original one-quad backing for the entire card.
     let colour = [0.012, 0.018, 0.024];
     let mut expected = plan.vertices;
-    if transit && !lines.is_empty() && plan.vertices + 6 * (lines.len() - 1) <= MAX_VERTICES {
+    if cinema>0.{
+        let bar=cinema*height as f32;
+        quad(0.,0.,width as f32,bar,[0.;3]);
+        quad(0.,height as f32-bar,width as f32,bar,[0.;3]);
+        expected+=12;
+    }
+    if transit && !lines.is_empty() && expected + 6 * (lines.len() - 1) <= MAX_VERTICES {
         expected -= 6;
         for (row, line) in lines.iter().enumerate() {
             let count = line.as_ref().trim_end().chars().count();
@@ -415,6 +460,21 @@ mod tests {
     use super::*;
     use sop_world::asset_hash::sha256;
 
+    #[test]
+    fn cinema_transition_retains_legible_hud_and_cached_geometry(){
+        let mut state=State::new();let lines=[String::from("PRAHA")];
+        state.update(&lines,800,600).unwrap();
+        let original=state.vertices().to_vec();
+        state.cinema(0.07);
+        assert_eq!(state.update(&lines,800,600),Ok(true));
+        assert_eq!(state.vertices().len(),original.len()+12);
+        assert!(state.vertices()[..12].iter().all(|v|v.color==[0.;3]&&v.position[1].abs()>=0.8599));
+        assert_eq!(bytemuck::cast_slice::<_,u8>(&state.vertices()[12..]),bytemuck::cast_slice::<_,u8>(&original));
+        assert_eq!(state.update(&lines,800,600),Ok(false));
+        state.cinema(0.);
+        assert_eq!(state.update(&lines,800,600),Ok(true));
+        assert_eq!(state.vertices().len(),original.len());
+    }
     #[test]
     fn preexisting_glyphs_preserve_both_original_snapshots() {
         // Captured before accents, retention, percent, the menu cursor, the

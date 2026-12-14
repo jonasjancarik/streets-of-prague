@@ -197,14 +197,14 @@ impl State {
     pub fn refresh(
         &mut self,
         world: &impl Ground,
-        camera: Camera,
+        point: [f64;2],
         source_radius: f64,
         street: bool,
         few_reach:f64,
     ) -> Result<()> {
         self.instances.clear();
         self.wanted_len = 0;
-        let result = self.refresh_inner(world, camera, source_radius, street,few_reach);
+        let result = self.refresh_inner(world, point, source_radius, street,few_reach);
         if result.is_ok(){self.few_reach=Some(few_reach);}
         if let Err(ref e) = result {
             self.instances.clear();
@@ -216,7 +216,7 @@ impl State {
     fn refresh_inner(
         &mut self,
         world: &impl Ground,
-        camera: Camera,
+        point: [f64;2],
         source_radius: f64,
         street: bool,
         few_reach:f64,
@@ -228,7 +228,7 @@ impl State {
         let source = &self.prepared.catalogue;
         self.placement.sync(
             View {
-                eye: [camera.eye[0], -camera.eye[2]],
+                eye: point,
                 radius: source_radius + 60.,
                 street,
                 few_reach,

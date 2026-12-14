@@ -530,22 +530,28 @@ impl Renderer {
             .collect();
         let legacy_beacons=beacons::pipelines(self,legacy_beacon_code,beacon_layout.as_ref().unwrap_or(&pose_layout),&material_layout,None,1);
         let source_beacons=source_beacon_code.map(|code|beacons::pipelines(self,code,beacon_layout.as_ref().unwrap_or(&pose_layout),&material_layout,shared,scene.as_ref().unwrap().samples));
-        let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
-        let source = source_code.map(|code| {
-            pipelines(
+        let (legacy, legacy_workers) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
+        let (source, source_workers) = if let Some(code) = source_code {
+            let (bank, workers) = pipelines(
                 self,
                 code,
                 &pose_layout,
                 &material_layout,
                 shared,
                 scene.as_ref().unwrap().samples,
-            )
-        });
+            );
+            (Some(bank), workers)
+        } else {
+            (None, Vec::new())
+        };
         let validation = validation.pop();
         let oom = oom.pop();
         self.wait_source_preparation().await?;
         let validation = validation.await;
         let oom = oom.await;
+        for checked in [legacy_workers, source_workers].into_iter().flatten() {
+            checked.await?;
+        }
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("police complete GPU preparation: {e}");
         }

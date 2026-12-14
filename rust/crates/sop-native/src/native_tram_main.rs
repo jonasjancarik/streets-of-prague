@@ -315,7 +315,7 @@ impl State {
         }
         if o.active() {
             let v = o.ride.actual(&o.service).ok()?;
-            let _ = write!(self.rows[0], "   {:.0} KM/H", v.speed * 3.6);
+            let _ = write!(self.rows[0], "   {:.0} KM/H", (v.speed * 3.6).round());
             if o.driving(){
                 self.rows[1].push_str(if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
                 self.rows[2].push_str(if cs{"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT"}else{"A / D TURN   X DOORS   Q BELL   E GET OFF"});
@@ -413,7 +413,13 @@ impl State {
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|{let mut runtime=o.status();runtime["wait_scale"]=self.wait_scale.into();runtime}),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
+        let mut status = serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]});
+        status["runtime"] = self.owner.as_ref().map(|owner| {
+            let mut runtime = owner.status();
+            runtime["wait_scale"] = self.wait_scale.into();
+            runtime
+        }).into();
+        status
     }
 }
 impl App {
@@ -524,7 +530,7 @@ impl App {
             let steps=self.funicular_frame_steps(real_dt,steps)?;
             let steps=self.ferry_frame_steps(real_dt,steps)?;
             #[cfg(feature="rapier-physics")]
-            let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps)?}else{steps};
+            let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps,self.crash_scale)?}else{steps};
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.
             self.progress.wallet.update(steps.real_dt);
             self.ticket_notice.advance(steps.real_dt);
@@ -630,7 +636,7 @@ impl App {
             }
             return Ok(true);
         }
-        if self.game.walker.flight.is_some() || self.game.walker_support.level != Some(0) {
+        if !crate::native_interaction::street_level(&self.game) {
             return Ok(false);
         }
         let Some(id) = self
@@ -1118,7 +1124,7 @@ pub(super) fn refresh(
     owner: Option<&mut native_tram_service::State>,
     renderer: &mut sop_render::Renderer,
     world: &impl Ground,
-    camera: Camera,
+    view: ([f64;2],f64),
     detail: bool,
     few_reach:f64,
     dt: f64,
@@ -1130,8 +1136,8 @@ pub(super) fn refresh(
             &owner.models,
             &mut owner.service,
             world,
-            camera,
-            400.,
+            view.0,
+            view.1 + 150.,
             detail,
             few_reach,
             dt,

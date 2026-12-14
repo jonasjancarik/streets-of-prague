@@ -152,6 +152,10 @@ enum BodyReadiness<'a> {
 }
 #[derive(Clone,Copy)]
 enum ContactPhase{Cars,Standing,Trams}
+pub enum SourceContact {
+    Road(native_motion::PairNotice),
+    RiddenTramRelease([f64; 2]),
+}
 pub struct NativeMotionBridge {
     _memory: sop_core::network::GraphMemory,
     contact_phase:Option<ContactPhase>,
@@ -1023,8 +1027,12 @@ impl NativeMotionBridge {
         trams:Option<native_motion::trams::Frame<'_>>,
         parked:Option<&dyn native_motion::RestingBodies>,
     ) -> Result<(), Error> {
+        let mut contact=contact;
         let mut context=parked;
-        self.collide_impl_with_pair_using(motion,traffic,game,world,cycles,|i,h,t,m,_|after_bags(i,h,t,m),contact,trams,&mut context,|p|*p)
+        self.collide_impl_with_pair_using(motion,traffic,game,world,cycles,|i,h,t,m,_|after_bags(i,h,t,m),|i,h,t,m,n|match n{
+            SourceContact::Road(pair)=>contact(i,h,t,m,pair),
+            SourceContact::RiddenTramRelease(_)=>Ok(()),
+        },trams,&mut context,|p|*p)
     }
     /// Same accepted contact phase: mutate the borrowed parked owner only in
     /// the once-only before-Cars callback, then borrow its bodies for contacts.
@@ -1033,7 +1041,7 @@ impl NativeMotionBridge {
         &mut self,motion:&mut NativeMotion,traffic:&mut NativeTraffic,host:&mut H,world:&impl Ground,
         cycles:Option<(&mut cycles::NativeCycleContacts,&mut cycles::Inputs<'_>)>,
         after_bags:impl FnOnce(&mut cycles::Inputs<'_>,&mut H,&mut NativeTraffic,&mut NativeMotion,&mut C)->Result<(),Error>,
-        contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
+        contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,SourceContact)->Result<(),Error>,
         trams:Option<native_motion::trams::Frame<'_>>,context:&mut C,
         parked:impl for<'a> Fn(&'a C)->Option<&'a dyn native_motion::RestingBodies>,
     )->Result<(),Error>{self.collide_impl_with_pair_using(motion,traffic,host,world,cycles,after_bags,contact,trams,context,parked)}
@@ -1052,7 +1060,7 @@ impl NativeMotionBridge {
             &mut NativeMotion,
             &mut C,
         ) -> Result<(), Error>,
-        mut contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,native_motion::PairNotice)->Result<(),Error>,
+        mut contact:impl FnMut(Option<&mut cycles::Inputs<'_>>,&mut H,&mut NativeTraffic,&mut NativeMotion,SourceContact)->Result<(),Error>,
         mut trams:Option<native_motion::trams::Frame<'_>>,
         context:&mut C,
         parked:impl for<'a> Fn(&'a C)->Option<&'a dyn native_motion::RestingBodies>,
@@ -1087,11 +1095,15 @@ impl NativeMotionBridge {
                             let mut phase=self.contact_phase.unwrap_or(ContactPhase::Cars);
                             loop{self.contact_phase=Some(phase);match phase{
                                 ContactPhase::Cars=>{
-                                    motion.collide_owned_with_contacts(game,&mut Access(traffic,parked(context)),world,&mut effects,&mut|motion,host,access,effects,notice|effects.with_inputs(|input|contact(Some(input),host,access.0,motion,notice)).map_err(|_|native_motion::Error::ContactCallback)).map_err(Error::Motion)?;
+                                    motion.collide_owned_with_contacts(game,&mut Access(traffic,parked(context)),world,&mut effects,&mut|motion,host,access,effects,notice|effects.with_inputs(|input|contact(Some(input),host,access.0,motion,SourceContact::Road(notice))).map_err(|_|native_motion::Error::ContactCallback)).map_err(Error::Motion)?;
                                     phase=ContactPhase::Standing;
                                 }
                                 ContactPhase::Standing=>{motion.collide_standing_owned(game,&mut Access(traffic,parked(context)),world,&mut effects).map_err(Error::Motion)?;phase=ContactPhase::Trams;}
-                                ContactPhase::Trams=>{if let Some(frame)=trams.take(){motion.collide_trams(game,&mut Access(traffic,parked(context)),world,&mut effects,frame).map_err(Error::Motion)?;}self.contact_phase=None;break;}
+                                ContactPhase::Trams=>{if let Some(frame)=trams.take(){motion.collide_trams_with_releases(game,&mut Access(traffic,parked(context)),world,&mut effects,frame,
+                                    &mut |motion,host,access,effects,at|effects.with_inputs(|input|
+                                        contact(Some(input),host,access.0,motion,SourceContact::RiddenTramRelease(at))
+                                    ).map_err(|_|native_motion::Error::ContactCallback)
+                                ).map_err(Error::Motion)?;}self.contact_phase=None;break;}
                             }}Ok(())
                         })();
                         let held=matches!(result,Err(Error::Motion(native_motion::Error::Held)));
@@ -1108,7 +1120,7 @@ impl NativeMotionBridge {
                 }
             } else {
                 motion
-                    .collide_owned_without_cycles_with_contacts(game,&mut Access(traffic,parked(context)),world,&mut|motion,host,access,notice|contact(None,host,access.0,motion,notice).map_err(|_|native_motion::Error::ContactCallback))
+                    .collide_owned_without_cycles_with_contacts(game,&mut Access(traffic,parked(context)),world,&mut|motion,host,access,notice|contact(None,host,access.0,motion,SourceContact::Road(notice)).map_err(|_|native_motion::Error::ContactCallback))
                     .and_then(|()| {
                         motion.collide_standing_owned_without_cycles(
                             game,
@@ -1209,8 +1221,14 @@ impl NativeMotionBridge {
         if let Some(e) = self.fault {
             return Err(e);
         }
+        self.refresh_pose_set(motion,traffic,world,false)
+    }
+    fn refresh_pose_set(
+        &mut self, motion:&NativeMotion, traffic:&mut NativeTraffic, world:&impl Ground, staged:bool,
+    )->Result<(),Error>{
         let result = (|| {
-            traffic.refresh_poses(world).map_err(Error::Traffic)?;
+            if staged { traffic.publish_ready_poses(world) } else { traffic.refresh_poses(world) }
+                .map_err(Error::Traffic)?;
             self.next.clear();
             self.next_cycles.clear();
             self.seen.clear();
@@ -1486,7 +1504,9 @@ impl NativeMotionBridge {
                 host.refresh_transform(key, world).map_err(Error::Motion)?;
             }
         }
-        self.refresh_poses(motion, traffic, world)?;
+        // No Traffic movement between preflight and here. The only possible
+        // change was to two-wheel presentation, refreshed at publication.
+        self.refresh_pose_set(motion, traffic, world,true)?;
         self.host_transforms = next;
         Ok(())
     }

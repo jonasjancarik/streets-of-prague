@@ -95,6 +95,11 @@ fn drop_at(w: &mut impl RimWorld, x: f64, y: f64, level: i32, z: f64) -> Result<
     }
     Ok(below < z - CLIMB && roof < z + PARAPET && roof < below + 1.)
 }
+/// Sight checks use the same wall geometry without inserting visual samples
+/// into a simulation owner's first-sample cache.
+pub fn blocks_sight(w:&mut impl RimWorld,x:f64,y:f64,level:i32,from:f64,z:f64)->Result<bool,RimError>{
+    Ok(level>0 && matches!(query(w,x,y,level,from)?,Rim::Wall{top,..} if z<top))
+}
 fn query(w: &mut impl RimWorld, x: f64, y: f64, level: i32, z: f64) -> Result<Rim, RimError> {
     let mut rim = Rim::Clear;
     let (mut nx, mut ny, mut n) = (0., 0., 0);

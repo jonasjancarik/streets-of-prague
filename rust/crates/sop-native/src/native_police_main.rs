@@ -55,7 +55,7 @@ pub struct State {
     pub sight_target: Option<[f64;2]>,
 }
 #[derive(Clone,Copy)]
-pub(crate) struct PhaseView{pub epoch:u32,pub dt:f64,pub source:u64,pub camera:Camera,pub radius:f64,pub clock:f64,pub dim:f64,pub guns:sop_core::police::GunDifficulty,pub conditions:sop_core::vehicle::RoadConditions}
+pub(crate) struct PhaseView{pub epoch:u32,pub dt:f64,pub source:u64,pub centre:[f64;2],pub radius:f64,pub clock:f64,pub dim:f64,pub guns:sop_core::police::GunDifficulty,pub conditions:sop_core::vehicle::RoadConditions}
 pub(crate) struct PendingTake{pub choice:native_police::TakeChoice,_memory:sop_core::network::GraphMemory}
 impl PendingTake{pub fn new(budget:&sop_core::network::GraphBudget,choice:native_police::TakeChoice)->Result<Box<Self>>{let memory=budget.reserve_memory(std::mem::size_of::<Self>())?;Ok(Box::new(Self{choice,_memory:memory}))}}
 struct Sirens{rows:Vec<audio::SirenInput>,_memory:sop_core::network::GraphMemory}
@@ -240,7 +240,7 @@ pub struct Environment<'a, 'b> {
     pub stream: &'a Streaming,
     pub signals: Option<&'a native_signal_placement::State>,
     pub clock: f64,
-    pub camera: Camera,
+    pub centre: [f64;2],
     pub radius: f64,
     pub nearby: Option<&'a RefCell<NearbyTiles>>,
     pub(crate) tracks:Option<&'a tracks::Source>,
@@ -404,7 +404,7 @@ impl<'a, 'b> native_police::Environment for Environment<'a, 'b> {
     fn air_height(&self,point:[f64;2])->Result<Option<f64>,NetworkError>{source_air_surface(self.world,&self.stream.coverage,point)}
     fn track_near(&self,point:[f64;2],radius:f64)->Result<Option<bool>,NetworkError>{let Some(tracks)=self.tracks.filter(|t|t.owns(self.stream.index()))else{return Ok(None);};tracks.near(point,radius).map(Some)}
     fn offscreen(&self, p: [f64; 2]) -> bool {
-        (p[0] - self.camera.eye[0]).hypot(p[1] + self.camera.eye[2]) > self.radius
+        (p[0] - self.centre[0]).hypot(p[1] - self.centre[1]) > self.radius
     }
     fn foot_scope(&self, a: [f64; 2], b: [f64; 2]) -> Result<(), NetworkError> {
         let centre = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
@@ -534,13 +534,14 @@ impl App {
                 f64::from(s.width.max(1)) / f64::from(s.height.max(1))
             })
             .unwrap_or(1.);
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,aspect)?);
         let environment = Environment {
             world: &world,
             stream,
             signals: self.signal_head_placement.as_ref(),
             clock: self.progress.clock.t,
-            camera,
-            radius: self.overhead_zoom.offscreen_radius(camera.fov, aspect)?,
+            centre,
+            radius,
             nearby: Some(nearby),
             tracks:self.police.tracks.as_ref(),
         };

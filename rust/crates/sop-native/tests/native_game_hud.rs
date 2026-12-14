@@ -92,8 +92,8 @@ fn pad_save_map_and_job_hints_keep_the_status_and_fit_together() {
             Save::Failed, Save::StorageFull, Save::Unavailable] {
             for map_available in [false, true] {
                 let i = Input { lang, save, map_available, jobs_available: true, ..input() };
-                let keyboard = hud.picture_rows(i, false)[2].clone();
-                let pad = &hud.picture_rows(i, true)[2];
+                let keyboard = hud.picture_rows(i, false,false)[2].clone();
+                let pad = &hud.picture_rows(i, true,false)[2];
                 assert_eq!(*pad, keyboard.replace("F5 ", "MENU ")
                     .replace("   N ", " MENU>L3 ").replace("   J ", "  DPAD> "));
                 assert_eq!(pad.contains("MENU>L3"), map_available);
@@ -112,44 +112,44 @@ fn pad_picture_adapts_only_controls_and_caches_input_changes() {
     ] {
         let mut i = Input { lang, jobs_available: true, map_available: true,
             save: Save::Saved, notice: Some("E J P   R NEXT"), ..input() };
-        let keyboard = hud.picture_rows(i, false).to_vec();
-        let pad = hud.picture_rows(i, true);
+        let keyboard = hud.picture_rows(i, false,false).to_vec();
+        let pad = hud.picture_rows(i, true,false);
         assert!(pad[1].starts_with("X ") && pad[1].contains(pause));
         assert!(pad[2].ends_with(job) && pad[2].contains("MENU>L3 MAP"));
         assert!(!pad[2].contains("F5") && keyboard[2].contains("F5"));
         assert!(pad[2].starts_with(if lang == Lang::En { "SAVED   MENU SAVE AGAIN" } else { "ULOŽENO   MENU ZNOVU ULOŽIT" }));
         assert_eq!(pad[3], "E J P   R NEXT");
-        assert_eq!(hud.picture_rows(i, false), keyboard);
+        assert_eq!(hud.picture_rows(i, false,false), keyboard);
         i.actor = Actor::Car;
         i.notice = None;
         i.radio = Radio::Station { name: "E J P   R NEXT", loading: false };
         i.lane_assist = Some((50., -1));
         i.beacon = Some(sop_core::driving::Beacon::Siren);
-        let rows = hud.picture_rows(i, true);
+        let rows = hud.picture_rows(i, true,false);
         assert!(rows[1].starts_with("X ") && rows[1].contains("R3 "));
         assert!(rows[3].contains("RT/LT") && rows[3].contains(" LS "));
         assert!(rows[4].contains("E J P   R NEXT") && rows[4].ends_with(prev));
         ALLOCS.with(|v| v.set(Some(0)));
         for _ in 0..1000 {
-            std::hint::black_box(hud.picture_rows(i, true));
+            std::hint::black_box(hud.picture_rows(i, true,false));
         }
         assert_eq!(ALLOCS.with(|v| v.replace(None).unwrap()), 0);
         i.actor = Actor::Foot;
         i.beacon = None;
         i.flight = Some(false);
-        let row = &hud.picture_rows(i, true)[1];
+        let row = &hud.picture_rows(i, true,false)[1];
         assert!(row.starts_with("LS ") && row.contains(" A ") && row.contains(pause));
         let mut i = input();
         i.lang = lang;
         i.streaming = true;
         for audio in [Audio::Muted, Audio::AwaitingGesture, Audio::Unavailable] {
             i.audio = audio;
-            let pad = hud.picture_rows(i, true);
+            let pad = hud.picture_rows(i, true,false);
             assert!(pad[1].contains(" X ") && !pad[1].contains("F1"));
             let hint = pad.last().unwrap();
             assert!(hint.contains("MENU") && !hint.contains("F10"));
             if audio != Audio::AwaitingGesture { assert!(hint.ends_with("LB")); }
-            assert!(!hud.picture_rows(i, false).last().unwrap().contains("MENU"));
+            assert!(!hud.picture_rows(i, false,false).last().unwrap().contains("MENU"));
         }
     }
 }
@@ -287,7 +287,7 @@ fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
         },
         ..input()
     };
-    let rows = hud.picture_rows(i, false);
+    let rows = hud.picture_rows(i, false,false);
     assert!(rows.len() < ROWS);
     assert!(rows[0].contains("10000 Kč") && rows[0].contains("31 KM/H"));
     assert!(rows[1].contains("F1 NÁPOVĚDA"));
@@ -298,7 +298,7 @@ fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
     ALLOCS.with(|v| v.set(Some(0)));
     for _ in 0..1000 {
         i.speed_kmh = 31.1;
-        std::hint::black_box(hud.picture_rows(i, false));
+        std::hint::black_box(hud.picture_rows(i, false,false));
     }
     let allocations = ALLOCS.with(|v| v.replace(None).unwrap());
     assert_eq!(allocations, 0);
@@ -403,7 +403,7 @@ fn live_foot_actions_follow_the_selected_target_and_preserve_station_text() {
             for (pad,key,menu) in [(false,"E","P"),(true,"X","MENU")] {
                 let prefix = format!("{key} {name}   {menu} ");
                 ALLOCS.with(|v| v.set(Some(0)));
-                let line = &hud.picture_rows(current,pad)[1];
+                let line = &hud.picture_rows(current,pad,false)[1];
                 assert_eq!(ALLOCS.with(|v| v.replace(None)), Some(0));
                 assert!(line.starts_with(&prefix),"{line}");
                 assert!(line.chars().count()<=WIDTH);
@@ -411,11 +411,11 @@ fn live_foot_actions_follow_the_selected_target_and_preserve_station_text() {
         }
     }
     current.phase=Phase::Loading;
-    assert!(!hud.picture_rows(current,true)[1].contains("METRO"));
+    assert!(!hud.picture_rows(current,true,false)[1].contains("METRO"));
     current.phase=Phase::Active;
     current.offer=None;
-    assert!(hud.picture_rows(current,false)[1].starts_with("E AKCE"));
+    assert!(hud.picture_rows(current,false,false)[1].starts_with("E AKCE"));
     current.flight=Some(false);
     current.offer=Some(station);
-    assert!(!hud.picture_rows(current,false)[1].contains("METRO"));
+    assert!(!hud.picture_rows(current,false,false)[1].contains("METRO"));
 }

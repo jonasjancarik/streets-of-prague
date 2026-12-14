@@ -10,6 +10,7 @@ pub struct Body<'a> {
     pub transform: Option<Transform>,
 }
 pub trait HostBodies {
+    fn body_paint(&self, _key: Key) -> Option<&str> { None }
     fn mission_stars(&self)->Option<u8>{None}
     fn mission_wanted(&mut self,_stars:u8)->Result<(),Error>{Err(Error::Unready)}
     /// Actual player aircraft is a separate Source owner, not a hidden Walker.

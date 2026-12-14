@@ -366,9 +366,9 @@ impl State {
     pub fn r2_person_query_cold_car(&mut self,epoch:u64,id:Option<sop_core::city_identity::CityActorId>,car:&Car,height:Option<f64>)->Result<()> {
         self.scene.as_deref_mut().context("R2 person query Scene absent")?.r2_person_query_cold_car(epoch,id,car,height).map_err(|e|anyhow::anyhow!("R2 cold car query: {e:?}"))
     }
-    pub fn parked_prop_queries(&self,epoch:u64)->impl Fn(&Car,Option<f64>)->Result<bool>+'_ {
+    pub fn parked_prop_queries(&self,epoch:u64)->impl Fn(crate::native_physics::driver::ParkedProbe<'_>)->Result<bool>+'_ {
         let queries=self.scene.as_deref().map(|s|s.parked_prop_queries(epoch));
-        move |car,h|queries.as_ref().map_or(Ok(false),|q|q(car,h).map_err(|e|anyhow::anyhow!("parked actual dynamic prop query: {e:?}")))
+        move |probe|queries.as_ref().map_or(Ok(false),|q|q(probe).map_err(|e|anyhow::anyhow!("parked actual dynamic prop query: {e:?}")))
     }
     pub fn r2_prop_proxy_relevant(&self,epoch:u64,car:&Car,height:Option<f64>)->Result<bool>{
         self.scene.as_deref().map_or(Ok(false),|scene|scene.r2_prop_proxy_relevant(epoch,car,height).map_err(|e|anyhow::anyhow!("R2 actual prop query envelope: {e:?}")))
@@ -533,6 +533,9 @@ impl State {
     }
     pub fn r2_weather_supported(&self)->bool{self.r2_requested}
     pub fn r2_trunks_active(&self)->bool{self.scene.as_deref().is_some_and(Scene::r2_trunks_active)}
+    pub fn bin_spill_motion(&self,row:u32)->Option<([f64;2],[f64;2])>{
+        self.scene.as_deref()?.bin_spill_motion(row)
+    }
     pub fn take_r2_prop_impacts(&mut self,epoch:u64)->Result<crate::native_physics::prop_impacts::Batch>{
         ensure!(epoch==self.epoch&&self.r2_requested,"R2 prop owner absent");
         self.scene.as_deref_mut().context("R2 prop Scene absent")?.take_r2_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 prop receipt: {e:?}"))

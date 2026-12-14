@@ -34,8 +34,13 @@ pub fn export_new_file(target: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(windows)]
 fn move_new(source: &Path, destination: &Path) -> io::Result<()> {
+    publish_move(source, destination, Publication::Insert)
+}
+
+#[cfg(windows)]
+fn publish_move(source: &Path, destination: &Path, mode: Publication) -> io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
     fn wide(path: &Path) -> io::Result<Vec<u16>> {
         let mut units: Vec<_> = path.as_os_str().encode_wide().collect();
         if units.contains(&0) {
@@ -46,9 +51,14 @@ fn move_new(source: &Path, destination: &Path) -> io::Result<()> {
     }
     let from = wide(source)?;
     let to = wide(destination)?;
+    // Flush the publication as well as the staged file. Same directory, never
+    // COPY_ALLOWED. Imports, recoveries and exports always use Insert.
+    let flags = MOVEFILE_WRITE_THROUGH | match mode {
+        Publication::Insert => 0,
+        Publication::Replace => MOVEFILE_REPLACE_EXISTING,
+    };
     // SAFETY: both UTF-16 buffers are terminated and live through this call.
-    // Same directory, no COPY_ALLOWED or REPLACE_EXISTING. No check-then-write.
-    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), flags) } == 0 {
         return Err(io::Error::last_os_error());
     }
     Ok(())
@@ -227,6 +237,9 @@ impl FileStorage {
             None
         };
         // Never unlink the destination before atomic replacement.
+        #[cfg(windows)]
+        publish_move(&staged.path, &target, Publication::Replace)?;
+        #[cfg(not(windows))]
         fs::rename(&staged.path, &target)?;
         staged.committed = true;
         if let Some(mut link) = recovery {
@@ -442,6 +455,33 @@ impl Storage for FileStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn replacement_survives_sharing_denial_and_insert_cannot_replace_it() -> io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.codex-attachments/save-storage-tests");
+        fs::create_dir_all(&root)?;
+        let dir = root.join(format!("replace-{}-{}", std::process::id(),
+            NEXT_TEMP.fetch_add(1, Ordering::Relaxed)));
+        fs::create_dir(&dir)?;
+        let mut profile = FileStorage::open(&dir)?;
+        let key = "radio-preferences";
+        profile.set_item(key, "old")?;
+        let path = profile.path(key);
+        let lock = OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&path)?;
+        assert!(profile.set_item(key, "new").is_err());
+        assert_eq!(fs::read(&path)?, b"old");
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        drop(lock);
+        profile.set_item(key, "new")?;
+        assert_eq!(profile.insert_item(key, "conflict").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(FileStorage::open(&dir)?.get_item(key)?.as_deref(), Some("new"));
+        profile.remove_item(key)?;
+        fs::remove_dir(dir)
+    }
 
     #[cfg(windows)]
     #[test]

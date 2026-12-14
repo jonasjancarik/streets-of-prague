@@ -13,7 +13,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
         let cs = lang == sop_app::persistence::preferences::Lang::Cs;
         let _ = write!(rows[0], "BUS   {balance:.0} KČ");
         if let Some((id,speed,open))=driven{
-            let _=write!(rows[0],"   {:.0} KM/H",speed*3.6);
+            let _=write!(rows[0],"   {:.0} KM/H",(speed*3.6).round());
             rows[1].push_str(if cs{"E VYSTOUPIT  X DVEŘE"}else{"E GET OUT  X PASSENGER DOORS"});
             if open{rows[2].push_str(if cs{"ČEKÁNÍ NA CESTUJÍCÍ"}else{"WAITING FOR PASSENGERS"});}
             if let Some(i)=o.route_of(id){let l=&o.assets.service.lines[i];let _=write!(rows[3],"{} {}",l.reference,l.destination);}
@@ -24,7 +24,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                 rows[0],
                 "   {}   {:.0} KM/H",
                 run.line.reference,
-                a.speed() * 3.6
+                (a.speed() * 3.6).round()
             );
             rows[1].extend(run.line.destination.chars().take(58));
             rows[2].push_str(if o.ride.can_leave(traffic.core_traffic()).ok()? {

@@ -3,6 +3,8 @@ pub mod ambulance;
 pub mod ambulance_mission;
 pub mod fire_mission;
 pub mod bike_share;
+pub mod birds;
+pub mod crash_camera;
 pub mod boarding;
 pub mod boats;
 pub mod brigade;

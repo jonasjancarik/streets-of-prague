@@ -143,6 +143,7 @@ pub enum FootPrompt {
     Helicopter,
     TakeBag,
     PutBag,
+    Overturned(bool),
     Metro(Text<22>),
 }
 
@@ -155,6 +156,8 @@ impl FootPrompt {
         let cs = lang == Lang::Cs;
         let t = |en, cz| if cs { cz } else { en };
         row.push_str(match self {
+            Self::Overturned(true) => t("OVERTURNED", "PŘEVRÁCENO"),
+            Self::Overturned(false) => t("E GET OUT - OVERTURNED", "E VYSTOUPIT - PŘEVRÁCENO"),
             Self::Car => t("E GET IN", "E NASTOUPIT"),
             Self::Cycle => t("E GET ON", "E NASEDNOUT"),
             Self::Helicopter => t("E BOARD HELICOPTER", "E DO VRTULNÍKU"),
@@ -295,7 +298,9 @@ pub struct State {
     picture: [String; ROWS],
     picture_revision: u64,
     picture_pad: bool,
+    picture_folded: bool,
     picture_count: usize,
+    search_started: Option<std::time::Duration>,
 }
 impl Default for State {
     fn default() -> Self {
@@ -306,7 +311,9 @@ impl Default for State {
             picture: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
             picture_revision: u64::MAX,
             picture_pad: false,
+            picture_folded: false,
             picture_count: 0,
+            search_started: None,
         }
     }
 }
@@ -319,18 +326,28 @@ impl State {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+    pub fn wanted(&mut self, stars: u8, seen: bool, now: std::time::Duration) -> bool {
+        if stars == 0 || seen {
+            self.search_started = None;
+            return false;
+        }
+        let start = *self.search_started.get_or_insert(now);
+        now.saturating_sub(start).as_millis() % 800 >= 400
+    }
     pub fn visible_rows(&self) -> usize {
         self.picture_count
     }
     /// Keep essential state and contextual notices in the ordinary picture.
     /// Detailed keyboard instructions are available through the installed F1 card.
-    pub fn picture_rows(&mut self, input: Input<'_>, pad: bool) -> &[String] {
+    pub fn picture_rows(&mut self, input: Input<'_>, pad: bool, help_folded: bool) -> &[String] {
         self.rows(input);
-        if self.picture_revision == self.revision && self.picture_pad == pad {
+        let folded = help_folded && !pad;
+        if self.picture_revision == self.revision && self.picture_pad == pad && self.picture_folded == folded {
             return &self.picture[..self.picture_count];
         }
         self.picture_revision = self.revision;
         self.picture_pad = pad;
+        self.picture_folded = folded;
         let k = self.key.unwrap();
         let cs = k.lang == Lang::Cs;
         let t = |en, cz| if cs { cz } else { en };
@@ -353,12 +370,13 @@ impl State {
             });
         }
         self.picture[1].push_str(match (pad,cs) {
-            (false,false)=>"   P PAUSE   F1 HELP",
-            (false,true)=>"   P PAUZA   F1 NÁPOVĚDA",
+            (false,_) if folded=>t("   H CONTROLS","   H OVLÁDÁNÍ"),
+            (false,false)=>"   P PAUSE   F1 HELP   H HIDE",
+            (false,true)=>"   P PAUZA   F1 NÁPOVĚDA   H SKRÝT",
             (true,false)=>"   MENU PAUSE   THEN X HELP",
             (true,true)=>"   MENU PAUZA   PAK X NÁPOVĚDA",
         });
-        if let Some(beacon)=k.beacon {
+        if let Some(beacon)=k.beacon && !matches!(k.offer,Some(FootPrompt::Overturned(_))) {
             self.picture[1].clear();
             self.picture[1].push_str(t("E EXIT  X BLUE LIGHTS: ","E VYSTOUPIT  X MAJÁKY: "));
             self.picture[1].push_str(match beacon{sop_core::driving::Beacon::Lights=>t("LIGHTS","SVĚTLA"),sop_core::driving::Beacon::Siren=>t("SIREN","SIRÉNA"),sop_core::driving::Beacon::Off=>t("OFF","VYPNUTO")});
@@ -395,7 +413,14 @@ impl State {
                 replace_hint(shortcuts, "   J ", "  DPAD> ");
             }
         }
-        let mut count = 3;
+        // Fold only stationary shortcuts. Always retain save outcomes,
+        // contextual actions, live assistance and urgent notices.
+        let mut count = if folded && k.save == Save::Ready {
+            self.picture[2].clear();
+            2
+        } else {
+            3
+        };
         if k.phase != Phase::Active {
             self.picture[count].push_str(match k.phase {
                 Phase::Loading => t("LOADING", "NAČÍTÁNÍ"),
@@ -475,7 +500,11 @@ impl State {
                 .map(|(limit, intent)| (Number::new(limit), intent)),
             beacon:input.beacon,
             enter_vehicle: input.enter_vehicle,
-            offer: input.offer.filter(|_| input.actor==Actor::Foot && input.phase==Phase::Active && input.flight.is_none()),
+            offer: input.offer.filter(|offer| input.phase==Phase::Active && input.flight.is_none()
+                && match offer {
+                    FootPrompt::Overturned(_) => input.actor==Actor::Car,
+                    _ => input.actor==Actor::Foot,
+                }),
             jobs_available: input.jobs_available,
             map_available: input.map_available,
             streaming: input.streaming,
@@ -746,5 +775,91 @@ impl State {
             }
         }
         &self.lines
+    }
+}
+
+/// main.ts reads the longitudinal component even when skidding or reversing.
+pub fn road_speed(car: &sop_core::driving::Car) -> f64 {
+    (car.forward().abs() * 3.6).round()
+}
+pub fn feedback(h:sop_app::hud::HudSnapshot,tank:Option<f64>,lang:Lang)->sop_render::HudFeedback {
+    sop_render::HudFeedback {
+        hp:h.health_visible.then_some(h.hp as u8),
+        tank:tank.map(|v|(v*100.).ceil() as u8).filter(|&n|n<100),
+        hurt:h.hurt_opacity as f32,
+        earned:if h.got_visible {h.got} else {0.},
+        paid:if h.paid_visible {h.paid} else {0.},
+        ticket:h.ticket.map(|v|(v.amount as u32,v.unit==sop_app::hud::TicketUnit::Hours)),
+        czech:lang==Lang::Cs,
+        ..Default::default()
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wanted_blink_uses_wall_time_and_restarts_after_detection() {
+        use std::time::Duration;
+        let mut hud = State::default();
+        for (ms,stars,seen,dim) in [
+            (100,2,false,false), (499,2,false,false), (500,2,false,true),
+            (899,2,false,true), (900,2,false,false), (1320,2,true,false),
+            (1350,3,false,false), (1750,3,false,true), (1800,0,false,false),
+            (1850,1,false,false),
+        ] { assert_eq!(hud.wanted(stars,seen,Duration::from_millis(ms)),dim); }
+    }
+    #[test]
+    fn feedback_tracks_live_wallet_expiry_and_physical_speed() {
+        use sop_core::{clock::Clock, money::{Wallet,TICKET}, health::Health};
+        let mut wallet=Wallet::new(Some(1000.));
+        let clock=Clock{t:0.,linked_time:false};
+        assert!(wallet.buy_ticket(0.,TICKET));
+        wallet.give(528.,"tram");
+        let health=Health{value:29.2,flash:0.512,quiet:0.};
+        let reading=feedback(sop_app::hud::sample_hud(&mut wallet,&health,&clock),Some(0.201),Lang::Cs);
+        assert_eq!((reading.earned,reading.paid),(528.,TICKET.price));
+        assert_eq!(reading.ticket,Some((2,true)));
+        assert_eq!((reading.hp,reading.tank,reading.hurt),(Some(30),Some(21),0.52));
+        wallet.update(3.1);
+        let reading=feedback(sop_app::hud::sample_hud(&mut wallet,&health,&Clock{t:60.,..clock}),Some(1.),Lang::En);
+        assert_eq!((reading.earned,reading.paid,reading.tank),(528.,0.,None));
+        assert_eq!(reading.ticket,Some((89,false)));
+        let mut car=sop_core::play::Game::default().car;
+        car.h=0.;car.vx= -6.25;car.vy=30.;
+        assert_eq!(road_speed(&car),23.);
+    }
+    #[test]
+    fn folding_keeps_context_status_and_controller_shortcuts() {
+        let mut state = State::default();
+        let mut input = Input {
+            lang: Lang::En, area: "Praha", phase: Phase::Active, actor: Actor::Foot,
+            flight: None, speed_kmh: 0., lane_assist: None, beacon: None,
+            enter_vehicle: true, offer: Some(FootPrompt::Cycle), jobs_available: true,
+            map_available: true, streaming: true, view: View::Third, audio: Audio::Ready,
+            day: 1, hour: 10, minute: 3, rounded_money: 123., hp: None, save: Save::Ready,
+            radio: Radio::Off, rental: None, notice: Some("TRANSFER"),
+        };
+        let expanded = state.picture_rows(input, false, false).to_vec();
+        assert!(expanded[1].contains("H HIDE"));
+        let folded = state.picture_rows(input, false, true);
+        assert_eq!(folded.len()+1, expanded.len());
+        assert!(folded[1].contains("E GET ON   H CONTROLS"));
+        assert_eq!(folded[2], "TRANSFER");
+        assert_eq!(state.picture_rows(input, false, false), expanded);
+        let pad = state.picture_rows(input, true, true);
+        assert!(pad[1].contains("X GET ON"));
+        assert!(pad[2].contains("MENU"));
+        input.lang = Lang::Cs;
+        input.save = Save::StorageFull;
+        let rows = state.picture_rows(input, false, true);
+        assert!(rows[1].contains("H OVLÁDÁNÍ"));
+        assert!(rows[2].contains("PLNÉ ÚLOŽIŠTĚ"));
+        assert_eq!(rows[3], "TRANSFER");
+        input.actor=Actor::Car;
+        input.beacon=Some(sop_core::driving::Beacon::Siren);
+        input.offer=Some(FootPrompt::Overturned(true));
+        assert!(state.picture_rows(input,false,false)[1].starts_with("PŘEVRÁCENO"));
+        input.offer=Some(FootPrompt::Overturned(false));
+        assert!(state.picture_rows(input,true,false)[1].starts_with("X VYSTOUPIT - PŘEVRÁCENO"));
     }
 }

@@ -9,7 +9,7 @@ use winit::{
     keyboard::KeyCode,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
-fn next_view(view: View) -> View {
+pub(super) fn next_view(view: View) -> View {
     match view {
         View::Third => View::Eye,
         View::Eye => View::Overhead,
@@ -41,6 +41,31 @@ impl App {
         self.photo
             .picture()
             .map_or(self.game.view != View::Overhead, |p| p.detail())
+    }
+    // Source distinguishes the actual lens (sky, trees, grass, blur)
+    // from the models selected around the ground point below it.
+    fn models_above(&self) -> Option<sop_render::source_viewpoint::View> {
+        if self.game.view != View::Overhead || self.photo.active()
+            || !self.audio_preferences.graphics().above() {
+            return None;
+        }
+        self.street_lamps.models_above(self.scene_epoch)
+    }
+    pub(super) fn render_models(&self) -> bool {
+        self.render_detail() || self.models_above().is_some()
+    }
+    pub(super) fn model_quality(&self) -> sop_app::persistence::graphics::Street {
+        let q = self.graphics_settings.inputs().street;
+        self.models_above().map_or(q, |v| q.overhead(v.radius - 10.))
+    }
+    pub(super) fn model_eye(&self, camera: sop_core::Camera) -> [f64;3] {
+        let Some(v) = self.models_above() else { return camera.eye };
+        let [x,y] = v.point;
+        let h = self.mirror_ground.plane().or_else(|| {
+            let world = GroundView::new(&self.mvp.as_ref()?.world, self.streaming.as_ref());
+            world.ready(x,y).then(|| self.game.active_ground(&world).height(x,y))
+        });
+        h.map_or(camera.eye, |h| [x,h+1.7,-y])
     }
     pub(super) fn render_life_size(&self) -> bool {
         !self.photo.active() && self.game.view != View::Overhead

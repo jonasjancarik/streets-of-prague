@@ -211,7 +211,7 @@ impl State {
         r: &mut Renderer,
         world: &impl Ground,
         clock: f64,
-        camera: sop_core::Camera,
+        near: [f64;3],
         street: bool,
         quality:sop_app::persistence::graphics::Street,
     ) -> Result<()> {
@@ -230,11 +230,11 @@ impl State {
             let id = c.source.id;
             let pose = self.owner.poses[id];
             if !pose.visible
-                || (pose.point[0] - camera.eye[0]).hypot(pose.point[1] + camera.eye[2]) > 550.
+                || (pose.point[0] - near[0]).hypot(pose.point[1] + near[2]) > 550.
             {
                 continue;
             }
-            self.close[id]=street&&quality.few_near(self.close[id],(glam::DVec3::new(pose.point[0],pose.height,-pose.point[1])-glam::DVec3::from_array(camera.eye)).length_squared(),50.);
+            self.close[id]=street&&quality.few_near(self.close[id],(glam::DVec3::new(pose.point[0],pose.height,-pose.point[1])-glam::DVec3::from_array(near)).length_squared(),50.);
             let model = p.body_matrix(id,&pose);
             self.instances.push(sop_render::funicular::Instance {
                 car: id,
@@ -266,7 +266,7 @@ impl State {
         let _ = write!(
             self.rows[1],
             "{balance:.0} Kč   {:.0} KM/H",
-            pose.velocity[0].hypot(pose.velocity[1]) * 3.6
+            (pose.velocity[0].hypot(pose.velocity[1]) * 3.6).round()
         );
         let rider = self.owner.rider.map(|_| &self.pid);
         hud.funicular(&mut self.rows, line, pose, car.path.length, self.owner.scale, rider);
@@ -470,7 +470,7 @@ impl App {
             }
             return Ok(true);
         }
-        if self.game.walker.flight.is_some() || self.game.walker_support.level != Some(0) {
+        if !crate::native_interaction::street_level(&self.game) {
             return Ok(false);
         }
         let Some(id) = self

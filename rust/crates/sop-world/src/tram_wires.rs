@@ -439,30 +439,33 @@ pub struct PreparedWires {
     /// xyz, wear_h]. Lambert POLE_SRGB with POLE_WEAR, front faces.
     pub poles: Vec<[f32; 7]>,
     pub standing: Vec<StandingPole>,
+    /// Source festive fixtures. Endpoints in render coordinates, then a bulb flag.
+    pub garlands: Vec<[f32;7]>,
     /// Render-space AABB of both streams; None when the tile has neither.
     pub bounds: Option<[[f32; 3]; 2]>,
     pub counts: Counts,
 }
 impl PreparedWires {
     pub fn is_empty(&self) -> bool {
-        self.wires.is_empty() && self.poles.is_empty()
+        self.wires.is_empty() && self.poles.is_empty() && self.garlands.is_empty()
     }
     pub fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.wires.capacity() * 12
             + self.poles.capacity() * 28
+            + self.garlands.capacity() * 28
             + self.standing.capacity() * std::mem::size_of::<StandingPole>()
     }
-    /// GPU bytes of the two vertex streams.
+    /// GPU bytes of the resident streams.
     pub fn gpu_bytes(&self) -> u64 {
-        self.wires.len() as u64 * 12 + self.poles.len() as u64 * 28
+        self.wires.len() as u64 * 12 + (self.poles.len() + self.garlands.len()) as u64 * 28
     }
 }
 
 /// Source math: Node v24 Math.hypot (V8 FastMathHypot) for two finite values.
 // Copyright 2019 the V8 project authors. BSD terms retained under
 // rust/third_party/v8/LICENSE.
-fn hypot(a: f64, b: f64) -> f64 {
+pub(crate) fn hypot(a: f64, b: f64) -> f64 {
     let max = a.abs().max(b.abs());
     if max == 0. {
         return 0.;

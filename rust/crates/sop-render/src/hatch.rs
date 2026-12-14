@@ -689,7 +689,9 @@ impl Renderer {
                     shader_code.into(),
                 ),
             },self.shadow_quality());
-        let pipelines = [false, true].map(|glazing| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare(self, |slot| {
+            let glazing = slot == 1;
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(if glazing {
@@ -729,13 +731,16 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         // Guards are thread-local and !Send. Pop both in LIFO order before
         // awaiting either result, so native preparation can run in a Send task.
         let validation = scope.pop();
         let allocation = oom_scope.pop();
         let validation = validation.await;
         let allocation = allocation.await;
+        for checked in workers {
+            checked.await?;
+        }
         if let Some(error) = validation.or(allocation) {
             anyhow::bail!("formed hatch GPU preparation: {error}");
         }

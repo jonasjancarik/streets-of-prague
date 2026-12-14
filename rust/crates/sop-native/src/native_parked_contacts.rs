@@ -34,13 +34,17 @@ impl Sweeps {
     const PARKED_LENGTH: f64 = 16.;
     const CELL: f64 = 16.;
 
-    pub(super) fn build(traffic: &NativeTraffic, motion: &NativeMotion) -> Self {
+    pub(super) fn build(traffic: &NativeTraffic, motion: &NativeMotion,index:Option<&Index<'_>>) -> Self {
         let mut mask = Self {
             rows: [0; 128],
             full: false,
         };
-        for v in movers(traffic, motion) {
-            mask.car(&v.car);
+        if let Some(ix)=index {
+            for row in ix.slots[..ix.len].iter().flatten(){
+                mask.mark([row.x,row.y],row.radius);
+            }
+        } else {
+            for v in movers(traffic, motion) { mask.car(&v.car); }
         }
         mask
     }
@@ -80,13 +84,14 @@ impl Sweeps {
         (v / Self::CELL).floor() as i32
     }
 
-    pub(super) fn may_reach(&self, car: &Car) -> bool {
+    pub(super) fn may_reach(&self, probe: driver::ParkedProbe<'_>) -> bool {
+        let car = probe.car();
         self.full
             || !Self::valid(car.x, car.y)
             || self.rows[(Self::cell(car.y) & 127) as usize] & (1u128 << (Self::cell(car.x) & 127))
                 != 0
             || !(0. ..=Self::PARKED_LENGTH).contains(&car.dimensions().length)
-            || !(0. ..=Self::PARKED_RADIUS).contains(&driver::contact_radius(car))
+            || !(0. ..=Self::PARKED_RADIUS).contains(&probe.radius())
     }
 }
 
@@ -109,17 +114,17 @@ fn road_mask_covers_cell_edges_wrapping_sweeps_and_full_fallback() {
                     car.x = x + dx * f64::from(step) / 4.;
                     car.y = -x + dy * f64::from(step) / 4.;
                     if driver::contact_query_reachable(&other, None, &car, None) {
-                        assert!(mask.may_reach(&car));
+                        assert!(mask.may_reach(driver::ParkedProbe::new(&car, None)));
                     }
                 }
             }
             car.x = x + 224.;
-            assert!(!mask.may_reach(&car));
+            assert!(!mask.may_reach(driver::ParkedProbe::new(&car, None)));
             car.vx = 800.;
-            assert!(mask.may_reach(&car));
+            assert!(mask.may_reach(driver::ParkedProbe::new(&car, None)));
             car.vx = 0.;
             mask.mark([x, -x], f64::INFINITY);
-            assert!(mask.may_reach(&car));
+            assert!(mask.may_reach(driver::ParkedProbe::new(&car, None)));
         }
     }
 }
@@ -168,8 +173,9 @@ impl<'a> Index<'a> {
     }
     // Keep the search on contiguous bounds until a pair can actually
     // reach both axes. Both exact paths start with these same radii.
-    fn any(&self, car: &Car, test: impl Fn(&CityVehicle) -> bool) -> Option<bool> {
-        let radius = driver::contact_radius(car);
+    fn any(&self, probe: driver::ParkedProbe<'_>, test: impl Fn(&CityVehicle) -> bool) -> Option<bool> {
+        let radius = probe.radius();
+        let car = probe.car();
         let r = self.radius + radius;
         if !r.is_finite() || !car.x.is_finite() || !car.y.is_finite() {
             return None;
@@ -194,10 +200,11 @@ pub(super) fn reachable(
     traffic: &NativeTraffic,
     motion: &NativeMotion,
     id: CityActorId,
-    car: &Car,
+    probe: driver::ParkedProbe<'_>,
     support: &sop_core::support::Support,
     world: &impl sop_core::play::Ground,
 ) -> bool {
+    let car = probe.car();
     let test = |v: &CityVehicle| {
         if v.id() == id {
             return false;
@@ -210,7 +217,7 @@ pub(super) fn reachable(
         driver::parking::reachable(&v.car, &v.support, car, support, world)
     };
     index
-        .and_then(|ix| ix.any(car, test))
+        .and_then(|ix| ix.any(probe, test))
         .unwrap_or_else(|| movers(traffic, motion).any(test))
 }
 
@@ -258,7 +265,7 @@ mod tests {
             parked.x = x;
             parked.y = y;
             assert_eq!(
-                index.any(&parked, |v| v.id() == vehicles[0].id()),
+                index.any(driver::ParkedProbe::new(&parked,None), |v| v.id() == vehicles[0].id()),
                 Some(true)
             );
         }
@@ -268,11 +275,11 @@ mod tests {
                 parked.y = f64::from(y) * 0.5;
                 let test =
                     |v: &CityVehicle| driver::contact_query_reachable(&v.car, None, &parked, None);
-                assert_eq!(index.any(&parked, test), Some(vehicles.iter().any(test)));
+                assert_eq!(index.any(driver::ParkedProbe::new(&parked,None), test), Some(vehicles.iter().any(test)));
             }
         }
         parked.y = f64::NAN;
-        assert_eq!(index.any(&parked, |_| true), None);
+        assert_eq!(index.any(driver::ParkedProbe::new(&parked,None), |_| true), None);
         assert!(Index::from_movers(std::iter::repeat_n(&vehicles[0], 257)).is_none());
     }
 }

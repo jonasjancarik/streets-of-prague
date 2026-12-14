@@ -1,0 +1,175 @@
+//! Source main.ts interact() and enterOrExit(false). Only an available
+//! interaction may consume E. Each owner checks and commits at most once.
+use crate::{App, MissionRequest};
+use anyhow::Result;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Action {
+    Exchange,
+    Bus,
+    Taxi,
+    Aircraft,
+    Boat,
+    Funicular,
+    Ferry,
+    Tram,
+    Metro,
+}
+
+// main.ts streetLevel and people.ts onRoof. A bridge deck is a valid
+// transit platform. The individual owner still checks proximity, height
+// (boats), stop state, admission and its actual passenger contract.
+pub(super) fn street_level(game: &crate::Game) -> bool {
+    game.walker.flight.is_none() && game.walker_support.level != Some(sop_core::support::ROOFTOP)
+}
+
+fn on_foot<E>(
+    roof: bool,
+    airborne: bool,
+    mut run: impl FnMut(Action) -> Result<bool, E>,
+) -> Result<Option<bool>, E> {
+    use Action::*;
+    // A handoff's own near() predicate precedes every vehicle query. Roof
+    // access is possible for helicopters, never for street vehicles below.
+    if run(Exchange)? {
+        return Ok(Some(true));
+    }
+    if airborne {
+        return Ok(Some(false));
+    }
+    if !roof && (run(Bus)? || run(Taxi)?) {
+        return Ok(Some(true));
+    }
+    if run(Aircraft)? {
+        return Ok(Some(true));
+    }
+    if roof {
+        return Ok(Some(false));
+    }
+    for action in [Boat, Funicular, Ferry, Tram, Metro] {
+        if run(action)? {
+            return Ok(Some(true));
+        }
+    }
+    Ok(None)
+}
+
+impl App {
+    pub(super) fn interact_passenger_or_foot(&mut self) -> Result<Option<bool>> {
+        if self.taxi.interaction_held() || self.player_air.pending() {
+            return Ok(Some(false));
+        }
+        // An existing passenger can only act on their own ride. A failed
+        // landing query must never offer another boarding or a street car.
+        if self.taxi.riding() {
+            return Ok(Some(self.taxi_interact()));
+        }
+        if self.bus_service.active() {
+            return self.bus_interact().map(Some);
+        }
+        if self.funicular.active() {
+            return self.funicular_interact().map(Some);
+        }
+        if self.ferries.active() {
+            return self.ferry_interact().map(Some);
+        }
+        if self.tram_service.active() {
+            return self.tram_interact().map(Some);
+        }
+        if self.boats.active() {
+            return self.boat_interact().map(Some);
+        }
+        if self.player_air.active() {
+            return self.player_air_interact().map(Some);
+        }
+        if self.game.driving || self.game.boarding.active() {
+            return Ok(None);
+        }
+        let roof = self.game.walker_support.level == Some(sop_core::support::ROOFTOP);
+        on_foot(
+            roof,
+            self.game.walker.flight.is_some(),
+            |action| match action {
+                Action::Exchange
+                    if self
+                        .missions
+                        .as_ref()
+                        .is_some_and(|r| r.has_pedestrian_handoff()) =>
+                {
+                    self.mission_request(MissionRequest::Exchange)
+                }
+                Action::Exchange => Ok(false),
+                Action::Bus => self.bus_interact(),
+                Action::Taxi => Ok(self.taxi_interact()),
+                Action::Aircraft => self.player_air_interact(),
+                Action::Boat => self.boat_interact(),
+                Action::Funicular => self.funicular_interact(),
+                Action::Ferry => self.ferry_interact(),
+                Action::Tram => self.tram_interact(),
+                Action::Metro => self.try_metro_entry(),
+            },
+        )
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Action::*;
+    #[test]
+    fn bridge_and_underpass_platforms_are_not_roofs() {
+        let mut game = crate::Game::default();
+        for level in [None, Some(-2), Some(0), Some(1), Some(4)] {
+            game.walker_support.level = level;
+            assert!(street_level(&game));
+        }
+        game.walker_support.level = Some(sop_core::support::ROOFTOP);
+        assert!(!street_level(&game));
+    }
+    #[test]
+    fn overlapping_encounters_do_not_produce_duplicate_interactions() {
+        let order = [
+            Exchange, Bus, Taxi, Aircraft, Boat, Funicular, Ferry, Tram, Metro,
+        ];
+        for mask in 0..1usize << order.len() {
+            let mut calls = Vec::new();
+            let consumed = on_foot(false, false, |a| {
+                calls.push(a);
+                Ok::<_, ()>(mask & (1 << (calls.len() - 1)) != 0)
+            })
+            .unwrap();
+            let count = if mask == 0 {
+                order.len()
+            } else {
+                mask.trailing_zeros() as usize + 1
+            };
+            assert_eq!(calls, &order[..count]);
+            assert_eq!(consumed, (mask != 0).then_some(true));
+        }
+    }
+    #[test]
+    fn rooftop_flight_and_unready_platform_never_fall_through_to_ground() {
+        for (roof, flight, expected) in [
+            (true, false, &[Exchange, Aircraft][..]),
+            (false, true, &[Exchange][..]),
+        ] {
+            let mut seen = Vec::new();
+            assert_eq!(
+                on_foot(roof, flight, |a| {
+                    seen.push(a);
+                    Ok::<_, ()>(false)
+                })
+                .unwrap(),
+                Some(false)
+            );
+            assert_eq!(seen, expected);
+        }
+        assert_eq!(
+            on_foot(false, false, |a| match a {
+                Exchange => Ok(false),
+                Bus => Err("platform"),
+                _ => panic!("queried after wait"),
+            }),
+            Err("platform")
+        );
+    }
+}

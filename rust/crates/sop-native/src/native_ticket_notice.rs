@@ -1,4 +1,4 @@
-//! main.ts buyTicket/showBanner for surface PID rides. The existing ride owns
+//! main.ts showBanner for tickets, weather and radio. The existing ride owns
 //! eligibility and the wallet remains the sole payment and expiry authority.
 use sop_app::{persistence::{live::TicketCapture, preferences::Lang}, progress::Progress};
 use sop_core::money::{PidRide, PidState, TicketKind};
@@ -10,6 +10,26 @@ pub(crate) struct TicketNotice {
 }
 
 impl TicketNotice {
+    pub fn graphics(&mut self, label: Option<&'static str>, lang: Lang) {
+        self.text = match (label,lang) {
+            (Some(value),Lang::Cs)=>format!("Grafika: {}",sop_app::settings::text(lang,value)),
+            (Some(value),_)=>format!("Graphics: {value}"),
+            (None,Lang::Cs)=>"Grafika beze změny".into(),
+            (None,_)=>"Graphics unchanged".into(),
+        };
+        self.left = 2.6;
+    }
+    pub fn radio(&mut self, station: Option<&str>, lang: Lang) {
+        self.text.clear();
+        self.text.push_str(station.unwrap_or(if lang==Lang::Cs { "Rádio vypnuto" } else { "Radio off" }));
+        self.left = 2.6;
+    }
+    pub fn cycle_weather(&mut self, weather: &mut sop_core::weather::Weather, lang: Lang) {
+        weather.cycle();
+        let name = sop_app::weather_settings::Choice::Fixed(weather.kind()).label(lang);
+        self.text = if lang==Lang::Cs { format!("Počasí: {name}") } else { format!("Weather: {name}") };
+        self.left = 2.6;
+    }
     pub fn buy(&mut self, pid: &mut PidRide, progress: &mut Progress, kind: TicketKind, lang: Lang) {
         if !matches!(pid.state, Some(PidState::Grace | PidState::Dodging)) {
             return;
@@ -51,6 +71,30 @@ mod tests {
 
     fn progress() -> Progress {
         Progress::new(PragueTime { day: 1, seconds: 36000. }, 100.).unwrap()
+    }
+
+    #[test]
+    fn shortcuts_replace_the_same_banner_and_leave_surface_conditions_gradual() {
+        use sop_core::weather::{Kind, Weather, KINDS};
+        let season = sop_core::season::Season::at(180.).unwrap();
+        let mut weather = Weather::new(Some(Kind::Snow), 43200., season, 17).unwrap();
+        let initial = serde_json::to_value(weather.conditions()).unwrap();
+        let mut banner = TicketNotice::default();
+        for kind in KINDS {
+            banner.cycle_weather(&mut weather, Lang::Cs);
+            assert_eq!(weather.kind(),kind);
+            assert!(weather.fixed && !weather.live);
+            assert_eq!(serde_json::to_value(weather.conditions()).unwrap(),initial);
+        }
+        assert_eq!(banner.message(),Some("Počasí: Sníh"));
+        banner.advance(2.);
+        banner.radio(Some("Radiožurnál"),Lang::Cs);
+        banner.advance(1.);
+        assert_eq!(banner.message(),Some("Radiožurnál"));
+        banner.radio(None,Lang::En);
+        assert_eq!(banner.message(),Some("Radio off"));
+        banner.advance(2.6);
+        assert_eq!(banner.message(),None);
     }
 
     #[test]

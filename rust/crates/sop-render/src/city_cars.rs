@@ -41,6 +41,12 @@ pub struct Status {
 }
 /// Additional bounded offscreen-tag padding and eight depth-only ranges.
 pub(crate) const SHADOW_CPU_BYTES:usize=MAX_INSTANCES*(size_of::<Tagged>()-size_of::<usize>()-size_of::<Packed>())+size_of::<[Range<u32>;8]>();
+struct Staged {
+    camera: CameraUniform,
+    status: Status,
+    ranges: [Range<u32>; 8],
+    shadow: [Range<u32>; 8],
+}
 struct Frame {
     scratch: Vec<Tagged>,
     packed: Vec<Packed>,
@@ -80,29 +86,7 @@ fn validate_instance(i: Instance) -> Result<glam::Mat4> {
     );
     Ok(m)
 }
-pub(crate) fn visible(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
-    let mut outside = [true; 6];
-    for k in 0..8 {
-        let p = matrix
-            * glam::Vec4::new(
-                bounds[k & 1][0],
-                bounds[(k >> 1) & 1][1],
-                bounds[(k >> 2) & 1][2],
-                1.,
-            );
-        if !p.is_finite() {
-            return true;
-        }
-        for (a, d) in
-            outside
-                .iter_mut()
-                .zip([p.x + p.w, p.w - p.x, p.y + p.w, p.w - p.y, p.z, p.w - p.z])
-        {
-            *a &= d < -0.0001 * (1. + p.w.abs());
-        }
-    }
-    !outside.into_iter().any(|x| x)
-}
+pub(crate) use sop_world::chunks::bounds_visible as visible;
 /// Keep the accepted buffer and its instance indices intact. A car can be
 /// behind the main camera yet in the directional light's projection. Clip
 /// only against that pass, coalescing surviving runs in original draw order.
@@ -134,6 +118,7 @@ impl Frame {
             status: Status::default(),
         }
     }
+    #[cfg(test)]
     fn prepare(
         &mut self,
         camera: Camera,
@@ -141,6 +126,17 @@ impl Frame {
         bounds: &[[[f32; 3]; 2]; 8],
         instances: impl IntoIterator<Item = Instance>,
     ) -> Result<(CameraUniform, Status, [Range<u32>; 8])> {
+        let staged = self.stage(camera,aspect,bounds,instances)?;
+        self.pack(&staged);
+        Ok((staged.camera,staged.status,staged.ranges))
+    }
+    fn stage(
+        &mut self,
+        camera: Camera,
+        aspect: f32,
+        bounds: &[[[f32; 3]; 2]; 8],
+        instances: impl IntoIterator<Item = Instance>,
+    ) -> Result<Staged> {
         ensure!(aspect.is_finite() && aspect > 0., "city car aspect");
         let camera = CameraUniform::new(camera, aspect);
         let vp = glam::Mat4::from_cols_array_2d(&camera.view_projection);
@@ -149,6 +145,7 @@ impl Frame {
             "city car camera"
         );
         self.scratch.clear();
+        let mut totals = [0u32;8];
         let mut status = Status::default();
         for i in instances {
             ensure!(
@@ -172,21 +169,53 @@ impl Frame {
                     paint: i.paint,
                 },
             });
+            totals[class]+=1;
             status.class_counts[class] += usize::from(visible);
         }
         status.visible = status.class_counts.iter().sum();
-        self.packed.clear();
+        let mut offset = 0u32;
+        let mut shadow = std::array::from_fn(|_|0..0);
         let ranges = std::array::from_fn(|class| {
-            let start = self.packed.len() as u32;
-            for i in &self.scratch {
-                if i.class == class && i.visible {
-                    self.packed.push(i.packed);
-                }
-            }
-            let end=self.packed.len()as u32;for i in &self.scratch{if i.class==class&&!i.visible{self.packed.push(i.packed);}}self.shadow_ranges[class]=start..self.packed.len()as u32;
-            start..end
+            let start = offset;
+            offset += totals[class];
+            shadow[class] = start..offset;
+            start..start + status.class_counts[class] as u32
         });
-        Ok((camera, status, ranges))
+        ensure!(self.packed.capacity() >= self.scratch.len(), "city car packing capacity");
+        Ok(Staged { camera, status, ranges, shadow })
+    }
+
+    // Only after every bank succeeds. Counting offsets keep the original
+    // order within each colour and shadow-only range in one stable pass.
+    fn pack(&mut self, staged: &Staged) -> Range<usize> {
+        let mut next = staged.ranges.each_ref().map(|r| [r.start,r.end]);
+        let old = self.packed.len();
+        self.packed.resize(self.scratch.len(), Packed { model:[[0.;4];4], paint:[0.;4] });
+        let mut first = self.packed.len();
+        let mut end = 0;
+        for row in &self.scratch {
+            let index = &mut next[row.class][usize::from(!row.visible)];
+            let slot = *index as usize;
+            *index += 1;
+            // GPU buffers retain the accepted prefix across shorter draws.
+            // Compare exact payloads, including signed zeros and paint changes.
+            if slot >= old || bytemuck::bytes_of(&self.packed[slot]) != bytemuck::bytes_of(&row.packed) {
+                first = first.min(slot);
+                end = end.max(slot+1);
+                self.packed[slot] = row.packed;
+            }
+        }
+        self.shadow_ranges.clone_from(&staged.shadow);
+        first.min(end)..end
+    }
+
+    fn upload(&mut self, staged: &Staged, queue: &wgpu::Queue, buffer:&wgpu::Buffer) -> u64 {
+        let dirty = self.pack(staged);
+        if dirty.is_empty(){return 0;}
+        let offset = (dirty.start * INSTANCE_BYTES) as u64;
+        let bytes = bytemuck::cast_slice(&self.packed[dirty]);
+        queue.write_buffer(buffer,offset,bytes);
+        bytes.len() as u64
     }
     fn cpu_bytes(&self) -> usize {
         size_of::<Self>()
@@ -474,21 +503,16 @@ impl Renderer {
     ) -> Result<()> {
         self.device_loss.check_owner(&self.lighting_owner)?;
         let cars = self.city_cars.as_mut().context("city cars not prepared")?;
-        let (camera, status, ranges) =
-            cars.frame
-                .prepare(camera, aspect, &cars.bounds, instances)?;
-        if !cars.frame.packed.is_empty() {
-            self.queue
-                .write_buffer(&cars.instances, 0, bytemuck::cast_slice(&cars.frame.packed));
-            if self.profiling {
-                let mut u = self.uploads.lock().unwrap();
-                u.0 += (cars.frame.packed.len() * INSTANCE_BYTES) as u64;
-                u.1 += 1;
-            }
+        let staged=cars.frame.stage(camera,aspect,&cars.bounds,instances)?;
+        let bytes=cars.frame.upload(&staged,&self.queue,&cars.instances);
+        if self.profiling && bytes>0 {
+            let mut u = self.uploads.lock().unwrap();
+            u.0 += bytes;
+            u.1 += 1;
         }
-        cars.frame.camera = Some(camera);
-        cars.frame.status = status;
-        cars.frame.ranges = ranges;
+        cars.frame.camera = Some(staged.camera);
+        cars.frame.status = staged.status;
+        cars.frame.ranges = staged.ranges;
         // The original API is the complete all-far fallback. Retire any prior
         // near publication only AFTER this full replacement packs successfully.
         if let Some(near) = &mut self.near_city_cars {
@@ -556,6 +580,65 @@ pub(crate) mod tests {
             model: glam::Mat4::from_translation(glam::vec3(x, 0., 0.)).to_cols_array_2d(),
             paint: [0.2, 0.4, 0.6, 1.],
         }
+    }
+    fn reference(bounds: [[f32; 3]; 2], matrix: glam::Mat4) -> bool {
+        let mut outside = [true; 6];
+        for k in 0..8 {
+            let p = matrix
+                * glam::Vec4::new(
+                    bounds[k & 1][0],
+                    bounds[(k >> 1) & 1][1],
+                    bounds[(k >> 2) & 1][2],
+                    1.,
+                );
+            if !p.is_finite() {
+                return true;
+            }
+            for (a, d) in
+                outside
+                    .iter_mut()
+                    .zip([p.x + p.w, p.w - p.x, p.y + p.w, p.w - p.y, p.z, p.w - p.z])
+            {
+                *a &= d < -0.0001 * (1. + p.w.abs());
+            }
+        }
+        !outside.into_iter().any(|x| x)
+    }
+
+    #[test]
+    fn simd_matches_eight_corner_visibility() {
+        use glam::{Mat4,Vec3,Vec4};
+        let mut random=654738295u32;
+        let mut draw=|| {random=random.wrapping_mul(1664525).wrapping_add(1013904223); (random as f32/u32::MAX as f32)*2.-1.};
+        let bounds=[[-1.88,-0.05,-0.89],[2.5,1.56,0.89]];
+        for k in 0..40000 {
+            let scale=if k%2==0{10.}else{1700.};
+            let m=Mat4::perspective_rh(1.2,1.8,0.18,1900.)*Mat4::from_rotation_translation(glam::Quat::from_rotation_y(draw()*3.),Vec3::new(draw(),draw(),draw())*scale);
+            assert_eq!(visible(bounds,m),reference(bounds,m));
+        }
+        for value in [-1.0002f32,1.0002,-0.0002,f32::INFINITY,f32::NAN,f32::MAX]{
+            for offset in [value.next_down(),value,value.next_up()]{
+                let m=Mat4::from_cols(Vec4::X,Vec4::Y,Vec4::Z,Vec4::new(offset,0.,0.,1.));
+                assert_eq!(visible([[0.;3];2],m),reference([[0.;3];2],m));
+            }
+        }
+    }
+    #[test]
+    fn dirty_upload_tracks_changes_without_exposing_rejected_staging() {
+        let mut frame=Frame::new();
+        let mut rows=[0.,0.5,1.].map(|x|instance(CLASSES[0],x));
+        let stage=frame.stage(camera(),1.,&bounds(),rows).unwrap();
+        assert_eq!(frame.pack(&stage),0..3);
+        let stage=frame.stage(camera(),1.,&bounds(),rows).unwrap();
+        assert!(frame.pack(&stage).is_empty());
+        rows[1].paint[0]=0.99;
+        let stage=frame.stage(camera(),1.,&bounds(),rows).unwrap();
+        assert_ne!(frame.packed[1].paint,rows[1].paint);
+        assert_eq!(frame.pack(&stage),1..2);
+        let stage=frame.stage(camera(),1.,&bounds(),[rows[0]]).unwrap();
+        assert!(frame.pack(&stage).is_empty());
+        let stage=frame.stage(camera(),1.,&bounds(),rows).unwrap();
+        assert_eq!(frame.pack(&stage),1..3);
     }
     #[test]
     fn mixed_classes_cull_color_ranges_and_retain_separate_shadow_ranges() {

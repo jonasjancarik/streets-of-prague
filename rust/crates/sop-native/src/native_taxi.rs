@@ -249,6 +249,9 @@ impl State {
         };
         Some((DIGITS[index], witness))
     }
+    pub(super) fn interaction_held(&self)->bool {
+        self.landing_needed.is_some() || self.preparing()
+    }
     pub(super) fn preparing(&self) -> bool {
         self.spawn.is_some()
     }
@@ -418,9 +421,6 @@ impl App {
         if self.taxi.choice(key) {
             return true;
         }
-        if key == KeyCode::KeyE && self.taxi_interact() {
-            return true;
-        }
         self.taxi.riding() && matches!(key, KeyCode::KeyF | KeyCode::KeyR)
     }
     pub(super) fn taxi_interact(&mut self) -> bool {
@@ -437,8 +437,7 @@ impl App {
             && !self.funicular.active()
             && !self.player_air.active()
             && self.taxi.phase == Phase::Waiting
-            && self.game.walker.flight.is_none()
-            && self.game.walker_support.level != Some(sop_core::support::ROOFTOP)
+            && crate::native_interaction::street_level(&self.game)
             && self
                 .city_traffic
                 .as_ref()
@@ -499,13 +498,14 @@ impl App {
                         s.width.max(1) as f64 / s.height.max(1) as f64
                     }),
                 )?;
+                let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
                 let sampler = SpawnSampler::new(
                     g,
                     edges(stream, at, 350.)?,
                     SpawnKind::Explicit("taxi".into()),
                 )?;
                 let mut allowed = |[x, y]: [f64; 2], edge: &DriveEdge, s: f64| {
-                    (x - camera.eye[0]).hypot(y + camera.eye[2]) > radius
+                    (x - centre[0]).hypot(y - centre[1]) > radius
                         && (!world.ready(x, y) || world.base_cell(x, y) != 255)
                         && (x - w.x).hypot(y - w.y) > 120.
                         && pickup.accepts_spawn(edge, s)
@@ -869,7 +869,7 @@ impl State {
             self.rows[0],
             "   {:?}   {:.0} km/h",
             order.firm,
-            a.speed() * 3.6
+            (a.speed() * 3.6).round()
         );
         if self.riding() {
             let _ = write!(

@@ -21,7 +21,7 @@ pub async fn prepare(
 }
 impl App {
     pub(super) fn update_metro_markers(&mut self) -> Result<()> {
-        let detail=self.render_detail();
+        let detail=self.render_models();
         let walker = (!self.game.driving && !self.game.boarding.active()
             && !self.play_options().external_walker_motion && !self.photo.active())
             .then_some(self.game.walker_support.height).flatten().map(|z| {
@@ -38,8 +38,12 @@ impl App {
             return Ok(());
         };
         let aspect = gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32;
-        let radius =
-            100. * (camera.fov.to_radians() / 2.).tan() * 1f64.hypot(f64::from(aspect)) + 15.;
+        let (point,radius) = if let Some(view)=self.street_lamps.view {
+            (view.point,view.radius-10.)
+        } else {
+            ([camera.eye[0],-camera.eye[2]],self.overhead_zoom.offscreen_radius(camera.fov,f64::from(aspect))
+                .map_err(|e|anyhow::anyhow!("metro view radius: {e:?}"))?)
+        };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let street = detail;
         let dark = if let Some(lighting) = self.lighting_state {
@@ -54,7 +58,7 @@ impl App {
             .dark
         };
         let result = metro
-            .refresh(&world, camera, radius, street,few_reach)
+            .refresh(&world, point, radius, street,few_reach)
             .and_then(|()| {
                 if let Some(at)=walker { metro.clear_walker_silhouette(at, street); }
                 metro.draw(&mut gpu.renderer, camera, aspect, street, dark)

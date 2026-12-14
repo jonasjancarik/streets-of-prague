@@ -278,7 +278,7 @@ impl State {
             self.body_sequence,
             &self.bodies,
             self.ride.vehicle,
-        )
+        ).with_driver(self.driving())
     }
     /// Conservative pre-solve activation over the SAME real Source service
     /// poses; no visibility, route/RNG advancement or body installation.

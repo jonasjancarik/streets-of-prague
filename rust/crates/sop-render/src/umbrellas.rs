@@ -1,5 +1,14 @@
 //! Source crowd canopies and actual rig-held canopies share one retained mesh.
+#[cfg(target_arch="wasm32")]
 crate::antialiasing::visit::fields!(Ready; pipeline);
+#[cfg(not(target_arch="wasm32"))]
+crate::antialiasing::visit::fields!(Ready; pipeline, terraces);
+#[cfg(not(target_arch="wasm32"))]
+#[path="terraces.rs"]
+pub mod terraces;
+#[cfg(not(target_arch="wasm32"))]
+#[path="birds.rs"]
+pub mod birds;
 use crate::{Renderer, diagnostics::DrawStats};
 use anyhow::{Context, Result, ensure};
 use sop_core::city_identity::CityActorId;
@@ -49,6 +58,10 @@ struct Upload {
     rig_start: u32,
 }
 pub(crate) struct Ready {
+    #[cfg(not(target_arch="wasm32"))]
+    birds: Option<Box<birds::Bank>>,
+    #[cfg(not(target_arch="wasm32"))]
+    terraces: Option<terraces::Bank>,
     owner: Arc<()>,
     capacity: usize,
     vertex_instances:bool,
@@ -92,9 +105,9 @@ struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>};
 @group(0) @binding(0)var<uniform> camera:Camera;
 struct Instance{matrix:mat4x4<f32>,colour:vec4<f32>};
 @group(1) @binding(0)var<storage,read> instances:array<Instance>;
-struct Out{@builtin(position)clip:vec4<f32>,@location(0)world:vec3<f32>,@location(1)normal:vec3<f32>,@location(2)colour:vec3<f32>,@location(3)depth:f32};
-@vertex fn vs_umbrella(@location(0)p:vec3<f32>,@location(1)n:vec3<f32>,@location(2)c:vec3<f32>,@builtin(instance_index)i:u32)->Out{let a=instances[i];let w=a.matrix*vec4(p,1.);var o:Out;o.clip=camera.view_projection*w;o.depth=o.clip.w;o.world=w.xyz;o.normal=mat3x3(a.matrix[0].xyz,a.matrix[1].xyz,a.matrix[2].xyz)*n;o.colour=c*a.colour.rgb;return o;}
-@fragment fn fs_umbrella(i:Out,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{let n=normalize(i.normal)*select(-1.,1.,front);return source_apply_fog(vec4(source_lambert(i.colour,n,i.world),1.),i.depth);}
+struct Out{@builtin(position)clip:vec4<f32>,@location(0)world:vec3<f32>,@location(1)normal:vec3<f32>,@location(2)colour:vec4<f32>,@location(3)depth:f32};
+@vertex fn vs_umbrella(@location(0)p:vec3<f32>,@location(1)n:vec3<f32>,@location(2)c:vec3<f32>,@builtin(instance_index)i:u32)->Out{let a=instances[i];let w=a.matrix*vec4(p,1.);var o:Out;o.clip=camera.view_projection*w;o.depth=o.clip.w;o.world=w.xyz;o.normal=mat3x3(a.matrix[0].xyz,a.matrix[1].xyz,a.matrix[2].xyz)*n;o.colour=vec4(c*a.colour.rgb,a.colour.w);return o;}
+@fragment fn fs_umbrella(i:Out,@builtin(front_facing)front:bool)->@location(0)vec4<f32>{if !front && i.colour.w<0.{discard;}let n=normalize(i.normal)*select(-1.,1.,front);return source_apply_fog(vec4(source_lambert(i.colour.rgb,n,i.world),1.),i.depth);}
 "#;
 #[derive(serde::Serialize)]
 pub struct Status {
@@ -112,6 +125,63 @@ pub struct Status {
     pub cpu_allowance: usize,
 }
 impl Renderer {
+    fn canopy_pipelines(&self,pl:&wgpu::PipelineLayout,module:&wgpu::ShaderModule,samples:u32,vertex_instances:bool,timber:bool)->(crate::antialiasing::Pipeline,wgpu::RenderPipeline){
+        const WOOD:[wgpu::VertexAttribute;4]=wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,8=>Float32x2];
+        const ATTR: [wgpu::VertexAttribute; 3] =
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
+        const INSTANCE_ATTR:[wgpu::VertexAttribute;5]=wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4];
+        let vertex=Some(wgpu::VertexBufferLayout{array_stride:if timber{44}else{36},step_mode:wgpu::VertexStepMode::Vertex,attributes:if timber{&WOOD}else{&ATTR}});
+        let pose=Some(wgpu::VertexBufferLayout{array_stride:80,step_mode:wgpu::VertexStepMode::Instance,attributes:&INSTANCE_ATTR});
+        let storage_layouts=[vertex.clone()];let vertex_layouts=[vertex,pose];
+        let pipeline = |shadow| {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
+                    label: Some(if timber {"Source folding chairs and parasol frame"} else if shadow {
+                        "Source rig-held umbrella caster"
+                    } else {
+                        "Source crowd/rig umbrella"
+                    }),
+                    layout: Some(pl),
+                    vertex: wgpu::VertexState {
+                        module,
+                        entry_point: Some("vs_umbrella"),
+                        compilation_options: Default::default(),
+                        buffers: if vertex_instances{&vertex_layouts}else{&storage_layouts},
+                    },
+                    fragment: if shadow {
+                        None
+                    } else {
+                        Some(wgpu::FragmentState {
+                            module,
+                            entry_point: Some("fs_umbrella"),
+                            compilation_options: Default::default(),
+                            targets: &[Some(wgpu::ColorTargetState {
+                                format: crate::source_scene::SCENE_FORMAT,
+                                blend: None,
+                                write_mask: wgpu::ColorWrites::ALL,
+                            })],
+                        })
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: timber.then_some(if shadow{wgpu::Face::Front}else{wgpu::Face::Back}),
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: if shadow { 1 } else { samples },
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        };
+        (pipeline(false),crate::antialiasing::raw(pipeline(true)))
+    }
     pub async fn prepare_umbrellas(&mut self, capacity: usize, samples: u32) -> Result<()> {
         ensure!(
             self.umbrellas.is_none() && capacity > 0 && capacity <= MAX_CAPACITY,
@@ -202,67 +272,18 @@ impl Renderer {
                 label: Some("Source double-sided umbrella"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             },self.shadow_quality());
-        const ATTR: [wgpu::VertexAttribute; 3] =
-            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3];
-        const INSTANCE_ATTR:[wgpu::VertexAttribute;5]=wgpu::vertex_attr_array![3=>Float32x4,4=>Float32x4,5=>Float32x4,6=>Float32x4,7=>Float32x4];
-        let vertex=Some(wgpu::VertexBufferLayout{array_stride:36,step_mode:wgpu::VertexStepMode::Vertex,attributes:&ATTR});
-        let pose=Some(wgpu::VertexBufferLayout{array_stride:80,step_mode:wgpu::VertexStepMode::Instance,attributes:&INSTANCE_ATTR});
-        let storage_layouts=[vertex.clone()];let vertex_layouts=[vertex,pose];
-        let pipeline = |shadow| {
-            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
-                    label: Some(if shadow {
-                        "Source rig-held umbrella caster"
-                    } else {
-                        "Source crowd/rig umbrella"
-                    }),
-                    layout: Some(&pl),
-                    vertex: wgpu::VertexState {
-                        module: &module,
-                        entry_point: Some("vs_umbrella"),
-                        compilation_options: Default::default(),
-                        buffers: if vertex_instances{&vertex_layouts}else{&storage_layouts},
-                    },
-                    fragment: if shadow {
-                        None
-                    } else {
-                        Some(wgpu::FragmentState {
-                            module: &module,
-                            entry_point: Some("fs_umbrella"),
-                            compilation_options: Default::default(),
-                            targets: &[Some(wgpu::ColorTargetState {
-                                format: crate::source_scene::SCENE_FORMAT,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            })],
-                        })
-                    },
-                    primitive: wgpu::PrimitiveState {
-                        cull_mode: None,
-                        ..Default::default()
-                    },
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(true),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                        stencil: Default::default(),
-                        bias: Default::default(),
-                    }),
-                    multisample: wgpu::MultisampleState {
-                        count: if shadow { 1 } else { samples },
-                        ..Default::default()
-                    },
-                    multiview_mask: None,
-                    cache: None,
-                })
-        };
+        let (pipeline,shadow)=self.canopy_pipelines(&pl,&module,samples,vertex_instances,false);
         let ready = Ready {
+            #[cfg(not(target_arch="wasm32"))]
+            birds: None,
             owner: self.lighting_owner.clone(),
             capacity,vertex_instances,
             geometry: vertices,
             instances,
             binds,
-            pipeline: pipeline(false),
-            shadow: crate::antialiasing::raw(pipeline(true)),
+            pipeline,shadow,
+            #[cfg(not(target_arch="wasm32"))]
+            terraces: None,
             upload: Mutex::new(Upload {
                 data,
                 ids,
@@ -395,6 +416,8 @@ impl Ready {
         stats: &mut DrawStats,
         shadow: bool,
     ) {
+        #[cfg(not(target_arch="wasm32"))]
+        self.draw_birds(pass,stats,shadow);
         let u = self.upload.lock().unwrap();
         if u.map.strong_count() == 0 || u.flushed != u.token || u.data.is_empty() {
             return;

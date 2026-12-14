@@ -147,7 +147,7 @@ pub(super) fn landing(
     prop: &Prop,
     motion: super::prop_impacts::Motion,
 ) -> Result<Option<super::prop_impacts::Solved>, Error> {
-    if !prop.is_bench() || !prop.detached {
+    if !(prop.is_bench() || matches!(prop.source,super::PropSource::Bin(_))) || !prop.detached {
         return Ok(None);
     }
     prop_landing(backend,prop,motion)
@@ -300,6 +300,7 @@ impl Prepared<'_> {
                 body,
                 detached: false,
                 heard_step: None,
+                spills: 0,
                 pending_fixing: None,
                 pending_fixing_by: None,
                 source: PropSource::Bench(Arc::downgrade(&b)),
@@ -972,7 +973,7 @@ mod tests {
             effects.begin();
             if let Some(hit) = landing(&scene.backend, &scene.props[0], motion).unwrap() {
                 effects
-                    .bench_landing(&mut scene.props[0], hit, 1000 + n)
+                    .furniture_landing(&mut scene.props[0], hit, 1000 + n)
                     .unwrap();
             }
             effects.finish();

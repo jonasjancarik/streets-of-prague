@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R479 results and R480 integrated player changes (14 Dec)
+
+R479 849c950eb opt3 dc197211 built and froze in 330 s during R480 vehicle work. Tram T15 #305 in 1797250488014-36916 cleared the sign hold and served Újezd, Národní divadlo, Národní třída, Lazarská and Vodičkova. Fare 46 Kč, reward 528 Kč for five stops and 38 boardings or exits, tram_done 1. Failed the original parked car presence assertion after the shift. Source allows retirement. Its actual cause and the save and restore remain unverified. Of 463 s wall time, stepping took 352 s including 181 s ticks and 62 s status. Cold adapter to surface took 26 s and recovery 15 s. No repeat yet.
+
+R480 adds passenger and interaction priority, driven tram wreck consequences, smoothed city visibility for service logic, retirement evidence, district and navigation HUD, warning and payment feedback, radio weighting, multilingual input and display settings, crash camera and overhead models. Includes seasonal terraces and lights, pigeons, tree occlusion outline, physical landing damage, rollover feedback, debris, bin spills and Windows save replacement. Material decoding overlaps startup. The street visibility worker, SIMD bounds, vehicle uploads, parked queries and pose extraction need matched performance and picture comparisons.
+
+Focused checks passed for Source bird motion, seasonal geometry, three visibility grids and 9,797 production roof cells, eight collision and spill distributions, actual Rapier gravity landings and Újezd bin contact. Native and shared wasm release Clippy passed. Live presentation, audio, fatal rollover recovery, GPU recovery, save continuity, performance and release checks stay open. The Source debris draws can change later encounters. The P pause shortcut remains available and Shift+P cycles weather.
+
+The 25 GiB floor briefly reached 24.99 GiB during a scratch unit link. Writes stopped on detection and only generated test executables were removed. Focused builds now start with 27 GiB headroom checks. Free space was 29.03 GiB before the candidate. R474 remains delivered.
+
 ## R478 results and R479 tram, camera and startup changes (14 Dec)
 
 R478 53c061589 opt3 61bcea89. Fixed High Lidická rain DX12 Immediate 960×640 completed 59.288 ticks/s at 92.133 FPS, frame p95 13.595 ms, sim 5.594 ms and aligned process CPU 17.488 ms/tick. Physical cars 30 to 54, peak 56. Parking 15 to 19, four handle changes in 469 adjacent matches, 35 across gaps among 142 seen. R476 measured 58.121 ticks/s, 89.533 FPS, 13.748 ms and 17.44 CPU ms/tick. First samples differed by two steps and two buses. No causal speedup claim. Auto 58.917 ticks/s, 91.233 FPS, 13.75 ms p95 and 17.682 CPU ms/tick had different initial RNG. Close shade retained 356,116 bytes for the same nine clusters, 106 faces and 115.4566 m².

@@ -153,6 +153,7 @@ pub struct Shatter {
     pub speed: f64,
     pub point: [f64; 3],
     pub velocity: [f64; 2],
+    pub height: f64,
     pub ground: f64,
     pub crumbs: u16,
 }
@@ -346,6 +347,7 @@ impl Scene {
                     speed: speed.max(6.),
                     point,
                     velocity: [v.x, -v.z],
+                    height: (d.height*0.38).min(0.9),
                     ground,
                     crumbs: (40. + pane.shape.length * 25.).min(160.).round() as u16,
                 });

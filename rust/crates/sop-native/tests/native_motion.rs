@@ -1112,6 +1112,72 @@ fn rigid_tram_receipt_keeps_solved_car_pose_and_velocity_and_rejects_new_view_of
     assert_eq!(motion.collide_trams_without_cycles(&mut game,&mut traffic,&Flat,Frame::new(&scope,7,10,&bodies,None).with_rigid(&Solved)),Err(Error::Sequence));assert_eq!(motion.tram_events().len(),1);assert_eq!(serde_json::to_value(&game.car).unwrap(),before);
 }
 #[test]
+fn only_actual_driven_tram_releases_report_at_the_transferred_body() {
+    use native_motion::trams::{TramKey,TramBody,Frame,RigidContacts};
+    use sop_core::trams::{TramId,Part};
+    struct Rider(bool);
+    impl CycleEffects for Rider {
+        fn preflight(&mut self, _:Key, car:&Car)->Result<(),Error>{
+            assert!(car.four_wheel().is_some());Ok(())
+        }
+        fn throw_rider(&mut self,_:Key,_:&mut Car,_:[f64;2],_:u8)->Result<(),Error>{
+            assert!(!self.0);
+            self.0=true;Ok(())
+        }
+    }
+    struct Receipt(f64);
+    impl RigidContacts for Receipt {
+        fn stamp(&self)->Result<(u64,u64),Error>{Ok((7,1))}
+        fn covers(&self,epoch:u32,body:&TramBody)->bool{epoch==7&&body.key.id()==TramId(401)}
+        fn contact(&self,_:u32,_:TramId,car:Key)->Option<sop_core::driving::body_contact::Contact>{
+            matches!(car,Key::City(_)).then_some(sop_core::driving::body_contact::Contact{
+                hit:self.0,point:[3.,0.],normal:[1.,0.],impulse:true
+            })
+        }
+    }
+    for (riding,driving,hit,shove) in [
+        (false,false,5.,false),(true,false,5.,false),(true,true,0.9,false),
+        (true,true,1.,false),(true,true,0.,true),(true,true,9.,true)
+    ] {
+        let (graph,_batch,_ids,mut traffic,id)=setup();
+        let car=&mut traffic.vehicle_mut(id).unwrap().car;
+        car.external_motion=Some(sop_core::driving::ExternalMotion{wheel_count:4,owner:7,sequence:1,linear_velocity:[0.;3],angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],wheel_contact:[true;4],suspension_length:[0.1;4],up:1.,sleeping:false});
+        let before=[car.x,car.y];
+        let mut game=player(0.);
+        game.car.x=100.;
+        let mut motion=NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
+        motion.prepare_trams(graph.budget()).unwrap();
+        motion.preflight_external_contacts(0).unwrap();
+        motion.queue_car_contacts_iter(7,1,std::iter::empty()).unwrap();
+        motion.advance_loose_guarded(&Flat,1./60.,false).unwrap();
+        motion.collide_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+        motion.collide_standing_owned_without_cycles(&mut game,&mut traffic,&Flat).unwrap();
+        let scope=std::sync::Arc::new(());
+        let parts=[-10.45,0.,10.45].map(|x|Part{x,y:0.,angle:0.});
+        let circles=std::array::from_fn(|i|[parts[i/7].x+[-3.85,-2.57,-1.28,0.,1.28,2.57,3.85][i%7],0.]);
+        let mut keys=[None;64];
+        if shove {keys[0]=Some(sop_core::traffic::CarKey(id.encoded()));}
+        let tid=TramId(401);
+        let bodies=[TramBody{key:TramKey::new(scope.clone(),7,tid),point:[0.,0.],velocity:[0.,5.],height:Some(0.),circles,parts,heights:[Some(0.);3],shove:keys,shove_count:usize::from(shove)}];
+        let receipt=Receipt(hit);
+        let frame=Frame::new(&scope,7,9,&bodies,riding.then_some(tid)).with_driver(driving).with_rigid(&receipt);
+        let mut count=0;
+        let mut effect=Rider(false);
+        motion.collide_trams_with_releases(&mut game,&mut traffic,&Flat,&mut effect,frame,
+            &mut |m,_,traffic,effects,at|{
+                assert!(effects.0);
+                assert!(traffic.vehicle(id).is_none());
+                assert!(m.vehicle(id).is_some());
+                assert_eq!(at,before);
+                count+=1;Ok(())
+            }).unwrap();
+        assert_eq!(effect.0,hit>=1.||shove);
+        assert_eq!(count,usize::from(effect.0&&driving&&riding));
+        assert_eq!(motion.tram_events().len(),usize::from(effect.0&&hit>0.));
+    }
+}
+
+#[test]
 fn actual_three_part_tram_broadphase_is_not_contact_but_true_contacts_still_require_coverage(){
     use native_motion::trams::{TramKey,TramBody,Frame,RigidContacts};use sop_core::trams::{TramId,Part};
     let mut largest=0f64;

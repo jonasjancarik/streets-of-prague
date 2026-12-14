@@ -109,6 +109,8 @@ pub struct SourceFramePacket {
     native_shop_signs: bool,
     overlays: SourceOverlays,
     metro_ride: bool,
+    #[cfg(not(target_arch="wasm32"))]
+    all_street_chunks: bool,
     navigation_map:bool,
     native_asphalt: Option<crate::native_asphalt::Input>,
     native_pavement:bool,
@@ -211,6 +213,8 @@ impl SourceFramePacket {
             native_shop_signs: false,
             overlays: SourceOverlays::Game,
             metro_ride: false,
+            #[cfg(not(target_arch="wasm32"))]
+            all_street_chunks: false,
             navigation_map:false,
             native_asphalt: None,
             native_pavement:false,
@@ -295,6 +299,8 @@ impl SourceFramePacket {
         self
     }
     pub fn with_screen_fade(mut self,alpha:f32)->Result<Self>{self.grade=self.grade.with_screen_fade(alpha)?;Ok(self)}
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn with_all_street_chunks(mut self,show:bool)->Self{self.all_street_chunks=show;self}
     pub fn with_navigation_map(mut self,active:bool)->Self{self.navigation_map=active;self}
     pub fn overlays(&self) -> SourceOverlays {
         self.overlays
@@ -1632,6 +1638,13 @@ impl Renderer {
         );
         let start = self.profiling.then(Instant::now);
         let mut stats = DrawStats::default();
+        #[cfg(not(target_arch="wasm32"))]
+        let visibility = self.street_visibility.as_ref()
+            .filter(|_| self.ground_picture_street && !self.world_view.1 && !packet.metro_ride && !packet.all_street_chunks
+                && packet.atmospheric().is_some_and(|a|a.uniform.cutaway().cut[3]<=0.))
+            .and_then(|state| state.usable(&self.pages,camera.eye));
+        #[cfg(not(target_arch="wasm32"))]
+        { stats.street_sweep_ms=visibility.map(|w|w.ms); }
         let camera = CameraUniform::new(
             camera,
             target.extent.aspect(),
@@ -1994,13 +2007,17 @@ impl Renderer {
         // only with the lamps' frame (their LAMP_ON) in this packet.
         let(light_fx_counts,bytes,calls)=self.flush_light_fx(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;
         // Source blinkers: at most one staged 96B write, before this frame's submit.
-        let taxi_marker = self.flush_taxi_marker();
-        if taxi_marker {
+        let road_markers = self.flush_road_markers();
+        if road_markers {
             stats.upload_bytes += crate::navigation_indicators::UNIFORM_BYTES;
             stats.upload_calls += 1;
         }
         let(indicators_drawn,bytes,calls)=self.flush_navigation_indicators();stats.upload_bytes+=bytes;stats.upload_calls+=calls;
         let streak_count=if source.atmosphere_token.is_some()&&self.shared_atmosphere.is_some(){let(n,bytes,calls)=self.flush_source_streaks(&camera,packet.street_lamps.is_some())?;stats.upload_bytes+=bytes;stats.upload_calls+=calls;n}else{0};
+        #[cfg(not(target_arch="wasm32"))]
+        {let(bytes,calls)=self.flush_birds();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
+        #[cfg(not(target_arch="wasm32"))]
+        {let(bytes,calls)=self.flush_terraces();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_umbrellas();let mut uploads=self.uploads.lock().unwrap();uploads.0+=bytes;uploads.1+=calls;}
         {let(bytes,calls)=self.flush_street_lamp_shadows();stats.upload_bytes+=bytes;stats.upload_calls+=calls;}
         {let mut u=packet.street_lamps.map_or(crate::street_lamps::Uniform::default(),|i|i.uniform);self.encode_lamp_close(&mut encoder,packet,&mut u,&mut stats)?;if let Some(shared)=&self.shared_atmosphere{self.queue.write_buffer(&shared.lamps.uniform,0,bytemuck::bytes_of(&u));stats.upload_bytes+=crate::street_lamps::UNIFORM_BYTES;stats.upload_calls+=1;}}
@@ -2103,6 +2120,13 @@ impl Renderer {
                                 stats.world_culled += 1;
                                 continue;
                             }
+                            #[cfg(not(target_arch="wasm32"))]
+                            if visibility.is_some_and(|v|v.hidden(chunk.bounds)) {
+                                stats.world_culled+=1;
+                                stats.street_occluded+=1;
+                                stats.street_occluded_triangles+=u64::from(chunk.count)/3;
+                                continue;
+                            }
                             let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
                             kit.bind_base(&mut pass, double);
                             if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
@@ -2148,6 +2172,13 @@ impl Renderer {
                         }
                         if !chunk.visible(camera.view_projection) {
                             stats.world_culled += 1;
+                            continue;
+                        }
+                        #[cfg(not(target_arch="wasm32"))]
+                        if visibility.is_some_and(|v|v.hidden(chunk.bounds)) {
+                            stats.world_culled+=1;
+                            stats.street_occluded+=1;
+                            stats.street_occluded_triangles+=u64::from(chunk.count)/3;
                             continue;
                         }
                         let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
@@ -2213,6 +2244,13 @@ impl Renderer {
                         }
                         if !chunk.visible(camera.view_projection) {
                             stats.world_culled += 1;
+                            continue;
+                        }
+                        #[cfg(not(target_arch="wasm32"))]
+                        if visibility.is_some_and(|v|v.hidden(chunk.bounds)) {
+                            stats.world_culled+=1;
+                            stats.street_occluded+=1;
+                            stats.street_occluded_triangles+=u64::from(chunk.count)/3;
                             continue;
                         }
                         let typed = match chunk.family {
@@ -2354,7 +2392,7 @@ impl Renderer {
             stats.world_encode_ms = elapsed(world_start);
             let actor_start = self.profiling.then(Instant::now);
             if let (Some(t),Some(i))=(timer.as_ref(),slot) { t.weather_marker(i,&mut pass,0); }
-            if let Some(p)=&self.umbrellas{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);p.draw(&mut pass,&mut stats,false);}
+            if let Some(p)=&self.umbrellas{pass.set_bind_group(0,&self.bind,&[]);pass.set_bind_group(2,&source.empty,&[]);pass.set_bind_group(3,&self.shared_atmosphere.as_ref().unwrap().bind,&[]);p.draw(&mut pass,&mut stats,false);#[cfg(not(target_arch="wasm32"))] {p.draw_terraces(&mut pass,&mut stats,false);pass.set_bind_group(2,&source.empty,&[]);}}
             if let (Some(t),Some(i))=(timer.as_ref(),slot) { t.weather_marker(i,&mut pass,1); }
             pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
             if let Some(markers) = &self.metro_markers {
@@ -2525,9 +2563,9 @@ impl Renderer {
                 signs.draw(&mut pass, &mut stats, true, true);
             }
             if let Some(route)=&self.navigation_route { pass.set_bind_group(0,&self.bind,&[]);route.draw(&mut pass,source.samples,&mut stats); }
-            if taxi_marker {
+            if road_markers {
                 pass.set_bind_group(0, &self.bind, &[]);
-                self.draw_taxi_marker(&mut pass, &mut stats);
+                self.draw_road_markers(&mut pass, &mut stats);
             }
             if indicators_drawn { pass.set_bind_group(0,&self.bind,&[]);self.draw_navigation_indicators(&mut pass,&mut stats); }
             stats.actors_encode_ms = elapsed(actor_start);
@@ -3024,7 +3062,7 @@ impl Renderer {
   if self.original_hatch_visible{if source.actors==SourceActors::PortableCanonical{let a=&self.actors[1];pass.set_pipeline(&source.shadow_actor);pass.set_bind_group(1,&a.bind,&[]);pass.set_vertex_buffer(0,a.vertices.slice(..));pass.set_index_buffer(a.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..a.count,0,0..1);d.actor_draws+=1;d.triangles+=u64::from(a.count)/3;}else{let h=self.hatch.as_ref().context("Source formed Hatch caster absent")?;for glass in [false,true]{h.draw_with(&mut pass,glass,&mut d,source.shadow_hatch.as_ref().context("Source formed Hatch shadow pipeline absent")?);}}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.city_avatars{p.draw_sun_shadow(&mut pass,&mut d,true,false);}
-  if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);}
+  if let Some(p)=&self.umbrellas{pass.set_bind_group(2,&source.empty,&[]);p.draw(&mut pass,&mut d,true);#[cfg(not(target_arch="wasm32"))] {p.draw_terraces(&mut pass,&mut d,true);pass.set_bind_group(2,&source.empty,&[]);}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   for p in self.police_people.iter().chain(&self.fire_people).chain(&self.medical_people).chain(&self.refuse_people).flatten(){p.draw_sun_shadow(&mut pass,&mut d,true,input.people_simple);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);

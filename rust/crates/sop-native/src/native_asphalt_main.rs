@@ -5,7 +5,7 @@ use sop_render::{
     Renderer,
     native_asphalt::{
         Input,
-        assets::{Prepared, SCAN_ENCODED_BYTES},
+        assets::Prepared,
     },
 };
 use std::sync::Arc;
@@ -14,14 +14,13 @@ pub async fn prepare(
     source: &mut Option<Arc<Prepared>>,
     location: &str,
     samples: u32,
+    pending: Option<Result<Arc<Prepared>>>,
 ) -> Result<()> {
     if source.is_none() {
-        let bytes = Assets::new(location)?
-            .read_bounded("street-asphalt.webp", SCAN_ENCODED_BYTES)
-            .await?;
-        *source = Some(
-            tokio::task::spawn_blocking(move || Prepared::decode(&bytes).map(Arc::new)).await??,
-        );
+        *source = Some(match pending {
+            Some(result) => result?,
+            None => crate::native_materials::asphalt(&Assets::new(location)?, None).await?,
+        });
     }
     renderer
         .prepare_native_asphalt(source.as_deref().context("asphalt source absent")?, samples)

@@ -35,8 +35,8 @@ impl App {
   anyhow::ensure!(vehicle.car.physical.is_none()&&vehicle.car.external_motion.is_some_and(|m|m.wheel_count==4&&m.valid_wheels()),"actual Police finite body preparing");
   #[cfg(feature="rapier-physics")]
   anyhow::ensure!(self.physics.r2_acknowledged(u64::from(self.scene_epoch))?&&self.physics.r2_ridden_ids().any(|key|key==id)&&vehicle.car.external_motion.is_some_and(|m|m.owner==u64::from(self.scene_epoch)&&self.physics.r2_next_sequence().is_ok_and(|next|m.sequence.checked_add(1)==Some(next))),"actual Police same-epoch acknowledged body/readback preparing");
-  let size=window.inner_size();let radius=self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?;
-  let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,camera,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
+  let size=window.inner_size();let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,f64::from(size.width.max(1))/f64::from(size.height.max(1)))?);
+  let env=native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:self.progress.clock.t,centre,radius,nearby:self.police.nearby.as_ref(),tracks:self.police.tracks.as_ref()};
   if police.full_source()&&let Some(p)=police.player_take_support(vehicle,&world)?{
    if self.police.pending_take.is_none(){self.police.pending_take=Some(native_police_main::PendingTake::new(stream.navigation.drive.budget(),native_police::TakeChoice::new(u64::from(self.scene_epoch),vehicle,&self.game))?);}
    self.police.take_support=Some([[p[0]-8.,p[1]-8.],[p[0]+8.,p[1]+8.]]);return Ok(true);

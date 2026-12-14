@@ -404,13 +404,14 @@ pub async fn prepare(
 impl App {
     pub(super) fn refresh_street_ironwork(&mut self) -> Result<()> {
         let held = self.population_picture_held()?;
-        let radius = if self.render_detail() {
-            self.graphics_settings.inputs().street.castings
+        let Some(eye) = self.camera.map(|c|self.model_eye(c)) else { return Ok(()) };
+        let radius = if self.render_models() {
+            self.model_quality().castings
         } else {
             0.
         };
-        let (Some(camera), Some(gpu), Some(stream)) =
-            (self.camera, self.gpu.as_ref(), self.streaming.as_mut())
+        let (Some(gpu), Some(stream)) =
+            (self.gpu.as_ref(), self.streaming.as_mut())
         else {
             return Ok(());
         };
@@ -434,7 +435,7 @@ impl App {
             stream,
             &gpu.renderer,
             Frame {
-                eye: camera.eye,
+                eye,
                 radius,
                 epoch: self.scene_epoch,
                 held,

@@ -9,6 +9,22 @@
 //! this native readiness interruption does not claim global source RNG parity.
 //! Fatal errors can follow partial core movement and latch: stop the host's
 //! traffic path, report the error, and retire/recreate deliberately; never retry.
+/// Published only after the actual source splice, physical retirement and
+/// removal from the frozen query. No ownership or pose is retained.
+#[derive(Clone,Copy,serde::Serialize)]
+pub(crate) struct OriginalRemoval {
+    pub epoch:u32,
+    pub life:u64,
+    pub scene_step:Option<u64>,
+    pub cause:&'static str,
+    pub distance:f64,
+    pub standing_seconds:f64,
+    pub offscreen:bool,
+    pub speed:f64,
+    pub driving_original:bool,
+    pub player:[f64;2],
+    pub original:[f64;2],
+}
 use serde::Serialize;
 use sop_core::{
     city_identity::{CityActorId, CityIds},
@@ -739,6 +755,7 @@ pub struct NativeTraffic {
     emergencies: Vec<Emergency>,
     external_mask: std::collections::HashSet<CityActorId>,
     _external_memory:sop_core::network::GraphMemory,
+    original_removal:Option<OriginalRemoval>,
     retired_mask: std::collections::HashSet<CityActorId>,
     retired_limit:usize,
     query: RefCell<QueryMarks>,
@@ -891,7 +908,7 @@ impl NativeTraffic {
             emergencies: Vec::with_capacity(1024),
             external_mask,
             _external_memory:external_memory,
-            retired_mask,retired_limit,
+            original_removal:None,retired_mask,retired_limit,
             query: RefCell::new(query),
             retire: Vec::with_capacity(limits.agents),
             held_actors: Vec::with_capacity(limits.agents),
@@ -1009,11 +1026,16 @@ impl NativeTraffic {
     pub(crate) fn source_loose_retirement_room(&self,additional:usize)->Result<(),NetworkError>{
         if additional>self.retired_limit.saturating_sub(self.retired_mask.len()){return Err(NetworkError::Limit("actual loose retirement full-ID cohort"));}Ok(())
     }
-    pub(crate) fn mark_source_original_retired(&mut self,epoch:u64,proof:&crate::native_player_vehicle::OriginalRetired)->Result<(),NetworkError>{
+    pub(crate) fn mark_source_original_retired(&mut self,epoch:u64,proof:&crate::native_player_vehicle::OriginalRetired,#[cfg(not(target_arch="wasm32"))] receipt:OriginalRemoval)->Result<(),NetworkError>{
         if epoch==0||proof.epoch()!=epoch{return Err(NetworkError::Invalid("actual Original Source retirement epoch"));}
+        #[cfg(not(target_arch="wasm32"))]
+        if u64::from(receipt.epoch)!=epoch{return Err(NetworkError::Invalid("Original retirement receipt epoch"));}
         let _query=self.query.try_borrow_mut().map_err(|_|NetworkError::Invalid("Original retirement during frozen query"))?;
         self.snapshot.circles.retain(|c|c.body!=Some(BodyKey::Foreground));
-        self.external_bodies.retain(|b|b.key!=BodyKey::Foreground);Ok(())
+        self.external_bodies.retain(|b|b.key!=BodyKey::Foreground);
+        #[cfg(not(target_arch="wasm32"))]
+        {self.original_removal=Some(receipt);}
+        Ok(())
     }
     pub(crate) fn source_parked_retirement_ready(&self,vehicle:&sop_core::traffic::ParkedCar)->Result<(),NetworkError>{
         if !self.ids.parked_pool().is_some_and(|p|vehicle.has_city_owner(&p))||self.vehicle(vehicle.id()).is_some(){return Err(NetworkError::Invalid("actual logical parked retirement issuer"));}
@@ -2070,8 +2092,33 @@ impl NativeTraffic {
         }
         Ok(())
     }
+    fn four_pose(v:&sop_core::traffic::CityVehicle,class:FourWheelClass,height:f64,color:[f32;4],transform:Transform)->Pose{
+        let c=&v.car;
+        Pose {
+        id: v.id(),
+        class,
+        paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
+        x: c.x,
+        y: c.y,
+        h: c.h,
+        height,
+        level: v.support.level,
+        vx: c.vx,
+        vy: c.vy,
+        braking: c.braking,
+        angular_velocity: c.w,
+        loose: false,
+        broken: c.damage_state().map_or(0, |d| d.broken()),
+        wheel_picture: WheelPicture::from_car(c),
+        transform,
+    }
+    }
     fn extract(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
-        self.next_poses.clear();
+        self.extract_picture(world,false)
+    }
+    fn extract_picture(&mut self, world: &impl Ground, staged:bool) -> Result<(), NetworkError> {
+        let mut cursor=0;
+        if !staged { self.next_poses.clear(); }
         for a in self.traffic.agents() {
             let v = a.vehicle();
             let c = &v.car;
@@ -2085,6 +2132,14 @@ impl NativeTraffic {
                 let slot=self.paint_cache.iter().position(Option::is_none).ok_or(NetworkError::Limit("Traffic actual picture car union"))?;self.paint_slots.insert(v.id(),slot);slot
             };
             let cached=&mut self.paint_cache[slot];
+            if staged && let VehicleKind::FourWheel(class) = c.kind() {
+                let p=self.next_poses.get(cursor).filter(|p|p.id==v.id()&&p.class==class)
+                    .ok_or(NetworkError::Invalid("traffic picture changed during admission"))?;
+                // Cache stores the underlying paint, independent of burnt alpha.
+                *cached=Some((p.id,[p.paint[0],p.paint[1],p.paint[2],1.],p.transform));
+                cursor+=1;
+                continue;
+            }
             let color = if let Some((id, color, _)) = *cached
                 && id == v.id()
             {
@@ -2104,28 +2159,20 @@ impl NativeTraffic {
             *cached = Some((v.id(), color, transform));
             match c.kind() {
                 VehicleKind::TwoWheel(_) => {}
-                VehicleKind::FourWheel(class) => self.next_poses.push(Pose {
-                    id: v.id(),
-                    class,
-                    paint: [color[0],color[1],color[2],if c.burnt==Some(true){2.}else{1.}],
-                    x: c.x,
-                    y: c.y,
-                    h: c.h,
-                    height,
-                    level: v.support.level,
-                    vx: c.vx,
-                    vy: c.vy,
-                    braking: c.braking,
-                    angular_velocity: c.w,
-                    loose: false,
-                    broken: c.damage_state().map_or(0, |d| d.broken()),
-                    wheel_picture: WheelPicture::from_car(c),
-                    transform,
-                }),
+                VehicleKind::FourWheel(class) => self.next_poses.push(Self::four_pose(v,class,height,color,transform)),
             }
+        }
+        if staged && cursor!=self.next_poses.len(){
+            return Err(NetworkError::Invalid("unconsumed traffic picture"));
         }
         std::mem::swap(&mut self.poses, &mut self.next_poses);
         Ok(())
+    }
+    /// Only after presentation_ready in the same exclusive bridge call.
+    /// Two-wheel lean and rider animation are sampled after the cycle clock.
+    pub(crate) fn publish_ready_poses(&mut self,world:&impl Ground)->Result<(),NetworkError>{
+        let result=self.extract_picture(world,true);
+        self.latch(result)
     }
     pub fn refresh_poses(&mut self, world: &impl Ground) -> Result<(), NetworkError> {
         let result = self.extract(world);
@@ -2140,28 +2187,33 @@ impl NativeTraffic {
             return Err(e);
         }
         let result = (|| {
+            // The spare picture buffer is exclusively borrowed until the
+            // bridge either cancels or publishes this frame. Keep scanning
+            // after missing support to expose failures on later actors.
+            self.next_poses.clear();
             let mut ready = true;
             for a in self.traffic.agents() {
                 let v = a.vehicle();
-                v.support
-                    .height
-                    .filter(|h| h.is_finite())
+                let c = &v.car;
+                let height = v.support.height.filter(|h|h.is_finite())
                     .ok_or(NetworkError::Invalid("native traffic support height"))?;
-                if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) && !self.police_birth.as_ref().is_some_and(|birth|birth.id==v.id()) {
-                    self.paint_slots.get(&v.id()).and_then(|i|self.paint_cache.get(*i))
-                        .and_then(|cached| *cached)
-                        .filter(|(id, _, _)| *id == v.id())
-                        .ok_or(NetworkError::Invalid("held traffic transform unavailable"))?;
+                let cached = self.paint_slots.get(&v.id()).and_then(|i|self.paint_cache.get(*i))
+                    .and_then(|cached| *cached).filter(|(id, _, _)| *id == v.id());
+                let transform = if held(&self.held_mask, v.id()) && !self.refuse_birth.as_ref().is_some_and(|birth| birth.id == v.id()) && !self.police_birth.as_ref().is_some_and(|birth|birth.id==v.id()) {
+                    cached.ok_or(NetworkError::Invalid("held traffic transform unavailable"))?.2
                 } else {
-                    match presentation::car_transform(&v.car, &v.support, world) {
-                        Ok(_) => (),
-                        Err(presentation::ExtractError::Unready) => ready = false,
-                        Err(_) => {
-                            return Err(NetworkError::Invalid("native traffic body transform"));
-                        }
+                    match presentation::car_transform(c, &v.support, world) {
+                        Ok(t) => t,
+                        Err(presentation::ExtractError::Unready) => { ready=false; continue; }
+                        Err(_) => return Err(NetworkError::Invalid("native traffic body transform")),
                     }
+                };
+                if ready && let VehicleKind::FourWheel(class) = c.kind() {
+                    let color = match cached { Some((_,color,_))=>color, None=>paint(v.paint())? };
+                    self.next_poses.push(Self::four_pose(v,class,height,color,transform));
                 }
             }
+            if !ready { self.next_poses.clear(); }
             Ok(ready)
         })();
         self.latch(result)
@@ -2209,7 +2261,7 @@ impl NativeTraffic {
             })
             .collect();
         serde_json::json!({"parked_query_credit":self.parked_query_credit_bytes(),"profile":"native_known_actors","missing":["signals","scheduled_buses","full_crowd_population","trams","responders","furniture"],
-            "profiles":profiles,"signals":self.signal_status(),"retired_source_ids":self.retired_mask,
+            "profiles":profiles,"signals":self.signal_status(),"retired_source_ids":self.retired_mask,"original_removal":self.original_removal,
             "people_snapshot":self.people.len(),"emergency_snapshot":self.emergencies.len(),"cycles":self.mounted_riders(),"mounted_riders":self.mounted_riders(),
             "initialized":self.initialized,"active":self.agents().len(),"wanted":self.wanted,"initial_requested":self.initial_requested,
             "initial_complete":self.initialized && !self.initial_cancelled && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
@@ -2398,5 +2450,79 @@ mod pavement_cache_tests{
     #[test]
     fn full_parked_id_uses_paid_compact_picture_hold_and_arrival_slots(){
         let source:serde_json::Value=serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();let mut graph=DriveGraph::default();let _batch=graph.add_batch(serde_json::from_value(source["raws"].clone()).unwrap()).unwrap();let edge=graph.edges().iter().find(|e|e.path().length()>50.).unwrap().clone();let station=10.;let p=edge.path().at(station);let ids=CityIds::new_with_parked_pool(graph.budget(),1024,2416,1).unwrap();let pool=ids.parked_pool().unwrap();let mut count=pool.reserve_capacity(1).unwrap();let(profile,paint)=sop_core::traffic::source_constructor_profile(FourWheelClass::Hatch,&mut||0.5).unwrap();let car=Car::from_profile(profile,p.x+p.ang.sin()*3.,p.y-p.ang.cos()*3.,p.ang).unwrap();let mut support=sop_core::support::Support::default();assert!(support.restore_surface(car.x,car.y,0,0.));let parked=traffic::ParkedCar::from_prepared(&pool,&mut count,car,support,paint).unwrap();let id=parked.id();assert!(id.slot()>=3440);let run=traffic::PavementRun::choose(parked.car(),edge,station,&mut||0.).unwrap().unwrap();let mut native=NativeTraffic::new(&graph,ids.clone(),Default::default()).unwrap();let proof=parked.prepare_activation(graph.budget()).unwrap();let adoption=native.traffic.prepare_pavement(&graph,&pool,id,parked.car(),&run,&mut||0.5).unwrap();let vehicle=parked.activate(proof).unwrap_or_else(|_|panic!("actual parked lease"));native.traffic.adopt_pavement(vehicle,adoption).unwrap();native.extract(&Flat).unwrap();assert_eq!(native.poses()[0].id,id);assert_eq!(native.paint_slots.len(),1);assert_eq!(native.paint_cache.len(),1024);assert!(native._paint_slot_memory.bytes()>0);native.held_mask.push(Some(id));native.held_mask.sort_unstable_by_key(|id|id.map_or(0,CityActorId::encoded));assert!(held(&native.held_mask,id));assert!(held_key(&native.held_mask,CarKey(id.encoded())));let pose=native.poses()[0].transform;native.extract(&Flat).unwrap();assert_eq!(native.poses()[0].transform.render_matrix_f64(),pose.render_matrix_f64());native.initialized=true;assert_eq!(native.release_agents_for_arrival().unwrap(),1);assert!(!ids.is_live(id));assert!(native.paint_slots.is_empty());assert!(native.held_mask.is_empty());assert_eq!(ids.active(),0);assert_eq!(pool.active(),0);
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    struct GroundProbe {
+        missing: bool,
+        gradient: f64,
+        samples: Cell<usize>,
+    }
+    impl Ground for GroundProbe {
+        fn ready(&self, _: f64, _: f64) -> bool { !self.missing }
+        fn height(&self, x: f64, y: f64) -> f64 {
+            self.samples.set(self.samples.get() + 1);
+            (x + y) * self.gradient
+        }
+        fn solid(&self, _: f64, _: f64) -> bool { false }
+    }
+
+    #[test]
+    fn picture_wait_keeps_last_frame_then_publishes_one_support_sample_set() {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(include_bytes!("../../../tests/fixtures/traffic.json")).unwrap();
+        for kind in ["hatch", "van"] {
+            let case = fixture["cases"].as_array().unwrap().iter()
+                .find(|c| c["kind"] == kind && c["mode"] == "ordinary").unwrap();
+            let mut graph = DriveGraph::default();
+            let _batch = graph.add_batch(serde_json::from_value(fixture["raws"].clone()).unwrap()).unwrap();
+            let edges = [graph.edges()[0].clone()];
+            let ids = CityIds::new(graph.budget(), 1024).unwrap();
+            let mut traffic = NativeTraffic::new(&graph, ids, Default::default()).unwrap();
+            let mut draws = 0;
+            let mut frame = Frame {
+                game: &Game::default(),
+                dt: 1. / 60.,
+                clock: 0.,
+                density: Density {
+                    graphics: 1. / f64::from(traffic::traffic_wanted(0.).unwrap()),
+                    country: 1.,
+                    quiet: false,
+                },
+                edges: Candidates::Ready(&edges),
+                offscreen: &mut |_, _| false,
+                profile: Profile::NativeKnownActors,
+            };
+            let flat = GroundProbe::default();
+            traffic.initialize(&graph, &flat, &mut frame, &mut || {
+                let r = case["random"][draws].as_f64().unwrap_or(0.5);
+                draws += 1;
+                r
+            }, &mut |_| true).unwrap();
+            traffic.refresh_poses(&flat).unwrap();
+            assert_eq!(traffic.poses().len(), 1);
+            let initial = serde_json::to_value(traffic.poses()).unwrap();
+            let missing = GroundProbe { missing: true, ..Default::default() };
+            assert!(!traffic.presentation_ready(&missing).unwrap());
+            assert_eq!(initial, serde_json::to_value(traffic.poses()).unwrap());
+            let slope = GroundProbe { gradient: 0.02, ..Default::default() };
+            assert!(traffic.presentation_ready(&slope).unwrap());
+            let calls = slope.samples.get();
+            assert!(calls >= 4);
+            assert_eq!(initial, serde_json::to_value(traffic.poses()).unwrap());
+            traffic.publish_ready_poses(&slope).unwrap();
+            assert_eq!(slope.samples.get(), calls);
+            let picture = serde_json::to_value(traffic.poses()).unwrap();
+            assert_ne!(picture, initial);
+            traffic.refresh_poses(&slope).unwrap();
+            assert_eq!(slope.samples.get(), calls * 2);
+            assert_eq!(picture, serde_json::to_value(traffic.poses()).unwrap());
+        }
     }
 }

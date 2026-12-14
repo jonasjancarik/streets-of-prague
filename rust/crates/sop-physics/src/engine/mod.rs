@@ -170,6 +170,7 @@ struct Prop {
     body: Body,
     detached: bool,
     heard_step: Option<u64>,
+    spills: u8,
     pending_fixing: Option<f64>,
     pending_fixing_by:Option<sop_core::city_identity::CityActorId>,
     source: PropSource,
@@ -874,6 +875,7 @@ impl Scene {
             body,
             detached: false,
             heard_step: None,
+            spills: 0,
             pending_fixing: None,
             pending_fixing_by:None,
             source:PropSource::Bin(source),
@@ -883,6 +885,14 @@ impl Scene {
     }
     pub fn catalogue(&self) -> Option<&Arc<Catalogue>> {
         self.catalogue.as_ref()
+    }
+    /// Same tick post-solve centre and velocity, read only. The bounded
+    /// detachment/landing receipt decides whether a spill actually occurred.
+    pub fn bin_spill_motion(&self, row:u32)->Option<([f64;2],[f64;2])>{
+        let p=self.props.iter().find(|p|p.row==Some(row)&&p.detached&&matches!(p.source,PropSource::Bin(_)))?;
+        let (x,_)=self.backend.pose(p.body);
+        let v=self.backend.velocity(p.body);
+        Some(([x[0],-x[2]],[v[0],-v[2]]))
     }
     pub fn prop_source(&self, row: u32) -> Option<(TileId, [u8; 32])> {
         self.props

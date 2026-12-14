@@ -13,7 +13,7 @@ struct Out{@builtin(position) clip:vec4<f32>,@location(0) uv:vec2<f32>,@location
 // The native taxi uses a second binding of the same size, with a separate
 // draw range. Its open 16-sided cylinder and inverted square cone share the
 // unlit, double-sided, depth-tested transparent material with the glow.
-fn taxi_vertex(vertex_id:u32)->Out {
+fn marker_vertex(vertex_id:u32,slot:u32)->Out {
  let index=vertex_id-12u;
  let arrow=index>=96u;
  let face=select(index/6u,(index-96u)/6u,arrow);
@@ -22,24 +22,31 @@ fn taxi_vertex(vertex_id:u32)->Out {
  let right=step==1u || step==2u || step==4u;
  let a=6.28318530718*f32((face+select(0u,1u,right))%n)/f32(n);
  let b=6.28318530718*f32((face+1u)%n)/f32(n);
- let base=indicators.model[0].xyz;
- var point=vec3(.9*sin(a),select(2.,42.,step==2u || step>=4u),.9*cos(a));
+ let base=indicators.model[slot].xyz;
+ let radius=select(1.1,.9,slot==0u);
+ var point=vec3(radius*sin(a),select(2.,42.,step==2u || step>=4u),radius*cos(a));
  var color=indicators.lamps[0];
+ var size=.7;
+ if slot!=0u {
+  size=.8*indicators.model[3][slot-1u];
+  let tint=select(vec3(108.,196.,255.),vec3(94.,230.,168.),slot==1u)/255.;
+  color=vec4(tint,indicators.lamps[1][slot-1u]);
+ }
  if arrow {
   // Source ConeGeometry rotated about X. Each face has one side and
   // one base triangle. The arrow's vertex points down at the taxi.
-  let edge=vec3(.7*sin(a),.7,-.7*cos(a));
+  let edge=vec3(size*sin(a),size,-size*cos(a));
   point=edge;
-  if step==2u { point=vec3(0.,-.7,0.); }
-  if step==3u { point=vec3(0.,.7,0.); }
-  if step==4u { point=vec3(.7*sin(b),.7,-.7*cos(b)); }
-  point.y+=indicators.model[0].w;
+  if step==2u { point=vec3(0.,-size,0.); }
+  if step==3u { point=vec3(0.,size,0.); }
+  if step==4u { point=vec3(size*sin(b),size,-size*cos(b)); }
+  point.y+=indicators.model[slot].w;
   color.a=.95;
  }
  return Out(camera.view_projection*vec4(base+point,1.),vec2(0.),color);
 }
-@vertex fn vertex(@builtin(vertex_index) v:u32)->Out{
- if v>=12u {return taxi_vertex(v);}
+@vertex fn vertex(@builtin(vertex_index) v:u32,@builtin(instance_index) slot:u32)->Out{
+ if v>=12u {return marker_vertex(v,slot);}
  let corners=array<vec2<f32>,6>(vec2(-.5,-.5),vec2(.5,-.5),vec2(.5,.5),vec2(-.5,-.5),vec2(.5,.5),vec2(-.5,.5));
  let q=corners[v%6u];
  let centre=indicators.lamps[min(v/6u,1u)].xyz;

@@ -450,7 +450,8 @@ impl Renderer {
                 label: Some("source Coupe Phong/glass NativeSunHemi"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
             });
-        let pipelines = std::array::from_fn(|glass| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare(self, |glass| {
             crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("source formed Coupe material"),
                     layout: Some(&layout),
@@ -496,7 +497,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let validation = validation.pop();
         let oom = oom.pop();
         self.device_loss
@@ -505,6 +506,9 @@ impl Renderer {
         crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,std::time::Duration::from_secs(30),"formed Coupe complete GPU acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
+        for checked in workers {
+            checked.await?;
+        }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         if let Some(error) = validation.or(oom) {

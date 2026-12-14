@@ -45,6 +45,7 @@ pub fn supports(minimap: bool) -> Supports {
         crowd_density:false,traffic_density:false,
         roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,textures:false,antialiasing:false,people_shadows:false,probe:false,
         first_person: true,
+        crash_camera: false,
         motion_blur: false,
         minimap,
         glow: false,
@@ -636,6 +637,7 @@ impl<S: Storage> Settings<S> {
                 if self.glow_ready { self.edit(PreferenceEdit::GraphicsCustom(sop_app::persistence::graphics::CustomEdit{post:Some(on),ao:None})); }
                 Applied::default()
             }
+            Action::Edit(Edit::CrashSlowMo(_))=>Applied::default(),
             Action::Edit(Edit::MotionBlur(on))=>{if self.motion_ready{self.edit(PreferenceEdit::MotionBlur(on));}Applied::default()}
             Action::Edit(Edit::Ambient(level))=>{
                 self.ambient_refused=false;
@@ -650,7 +652,7 @@ impl<S: Storage> Settings<S> {
             Action::Edit(Edit::Population(edit))=>Applied{population:Some(edit),..Applied::default()},
             // supports() gates these rows, so the shared panel never emits them here.
             Action::Edit(
-                Edit::ManualQuality(_) | Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
+                Edit::ManualQuality(_) | Edit::Reflections(_) | Edit::Water(_) | Edit::Look(_) | Edit::CloseRelief(_) | Edit::Above(_) | Edit::StreetDetail(_) | Edit::GroundFine(_) | Edit::StreetDistance(_) | Edit::Roof(_) | Edit::Canopy(_) | Edit::LightFx(_) | Edit::Filtering(_) | Edit::Samples(_) | Edit::PeopleShadows(_) | Edit::Probe(_),
             )
             | Action::Consumed
             | Action::Ignored => Applied::default(),
@@ -678,7 +680,7 @@ impl<S: Storage> Settings<S> {
     /// Other unsupported effects remain explicit in Supports.
     fn graphics(&self) -> Graphics {
         let g = &self.prefs.graphics;
-        let material=g.effective().ok().map_or_else(||Graphics::default().materials,|e|sop_app::settings::Materials{look:e.look,close_relief:e.close_relief,street_detail:e.street_detail,ground_fine:match e.ground_fine{1.=>1,2.=>2,4.=>4,_=>0},ground_flat:match e.ground_flat{8.=>8,_=>0},roofs:e.roofs,clutter:e.clutter,canopy:e.canopy,lights:e.lights});
+        let material=g.effective().ok().map_or_else(||Graphics::default().materials,|e|sop_app::settings::Materials{above:g.above(),look:e.look,close_relief:e.close_relief,street_detail:e.street_detail,ground_fine:match e.ground_fine{1.=>1,2.=>2,4.=>4,_=>0},ground_flat:match e.ground_flat{8.=>8,_=>0},roofs:e.roofs,clutter:e.clutter,canopy:e.canopy,lights:e.lights});
         Graphics {
             // The actual City's accepted factors and process room; without a
             // City only the stored values are shown (rows stay gated).

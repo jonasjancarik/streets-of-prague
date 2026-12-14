@@ -11,7 +11,7 @@
 //! The module names only `super::{ground_bags, source_scene}` so a carrier test
 //! can compile it by path before the crate declares it.
 crate::antialiasing::visit::fields!(ReadyTramWires; legacy, source);
-crate::antialiasing::visit::fields!(Pipelines; wires, poles, actors);
+crate::antialiasing::visit::fields!(Pipelines; wires, poles, actors, garlands);
 use super::{
     ground_bags,
     source_scene::{SCENE_FORMAT, SourceProfile},
@@ -29,6 +29,7 @@ use wgpu::util::DeviceExt;
 pub const MAX_TILES: usize = 128;
 pub const MAX_GPU_BYTES: u64 = 64 * 1024 * 1024;
 pub const WIRE_STRIDE: u64 = 12;
+pub const GARLAND_STRIDE: u64 = 28;
 pub const POLE_STRIDE: u64 = 28;
 #[path="tram_wires/poles.rs"]
 mod poles;
@@ -65,6 +66,7 @@ impl std::error::Error for Error {}
 #[derive(Clone, Copy)]
 pub struct Geometry<'a> {
     pub wires: &'a [[f32; 3]],
+    pub garlands: &'a [[f32; 7]],
     /// [position xyz, normal xyz, wear_h].
     pub poles: &'a [[f32; 7]],
     pub bounds: Option<[[f32; 3]; 2]>,
@@ -93,6 +95,7 @@ struct Stream<B> {
 }
 struct Resident<B> {
     wires: Option<Stream<B>>,
+    garlands: Option<Stream<B>>,
     poles: Option<Stream<B>>,
     bounds: [[f32; 3]; 2],
     bytes: u64,
@@ -143,7 +146,7 @@ impl<B> Bank<B> {
         if !g.wires.len().is_multiple_of(3) || !g.poles.len().is_multiple_of(3) {
             return Err(Error::Invalid("incomplete triangle list"));
         }
-        let empty = g.wires.is_empty() && g.poles.is_empty();
+        let empty = g.wires.is_empty() && g.poles.is_empty() && g.garlands.is_empty();
         let bounds = match g.bounds {
             None if empty => [[0.; 3]; 2],
             Some(b)
@@ -166,7 +169,11 @@ impl<B> Bank<B> {
         {
             return Err(Error::Invalid("vertex outside bounds"));
         }
-        let bytes = g.wires.len() as u64 * WIRE_STRIDE + g.poles.len() as u64 * POLE_STRIDE;
+        if !g.garlands.iter().all(|p| inside(&p[..3]) && inside(&p[3..6]) && matches!(p[6],0.|1.)) {
+            return Err(Error::Invalid("garland instance"));
+        }
+        let bytes = g.wires.len() as u64 * WIRE_STRIDE + g.poles.len() as u64 * POLE_STRIDE
+            + g.garlands.len() as u64 * GARLAND_STRIDE;
         if g.wires.len() > u32::MAX as usize
             || g.poles.len() > u32::MAX as usize
             || self.bytes + bytes + ACTOR_GPU_ALLOWANCE_BYTES + MATERIAL_BYTES > MAX_GPU_BYTES
@@ -201,10 +208,12 @@ impl<B> Bank<B> {
             bytemuck::cast_slice(g.poles),
             g.poles.len(),
         );
+        let garlands = stream("Source Christmas lights", bytemuck::cast_slice(g.garlands), g.garlands.len());
         self.tiles.insert(
             ticket,
             Resident {
                 wires,
+                garlands,
                 poles,
                 bounds,
                 bytes,
@@ -364,6 +373,7 @@ pub struct Inputs<'a> {
 }
 
 struct Pipelines {
+    garlands: crate::sun_shadows::Pipeline,
     wires: crate::sun_shadows::Pipeline,
     poles: crate::sun_shadows::Pipeline,
     actors: crate::sun_shadows::Pipeline,
@@ -381,12 +391,14 @@ pub struct ReadyTramWires {
     _empty_layout: wgpu::BindGroupLayout,
     colours: Colours,
     wear: f32,
+    festive: bool,
+    glow: f32,
 }
 
-fn material_bytes(c: Colours, wear: f32) -> [f32; 12] {
+fn material_bytes(c: Colours, wear: f32, glow: f32) -> [f32; 12] {
     let [r, g, b] = c.wire;
     let [pr, pg, pb] = c.pole;
-    [r, g, b, 1., pr, pg, pb, 1., 0., 0., wear, 0.]
+    [r, g, b, 1., pr, pg, pb, 1., glow, 0., wear, 0.]
 }
 
 fn pipeline(
@@ -447,7 +459,10 @@ fn pipeline(
         })
     };
     let actor_layout=poles::layout();
+    let mut garland = pole.clone();
+    garland.step_mode = wgpu::VertexStepMode::Instance;
     Pipelines {
+        garlands: make("Source Christmas lights", "vs_garland", "fs_garland", &[Some(garland)], None),
         actors:make("Source moving traction poles","vs_pole_actor","fs_pole",&[Some(pole.clone()),Some(actor_layout)],Some(wgpu::Face::Back)),
         // MeshBasicMaterial side: DoubleSide; MeshLambertMaterial: FrontSide.
         wires: make("standing tram wires", "vs_wire", "fs_wire", &[Some(wire)], None),
@@ -494,7 +509,7 @@ impl ReadyTramWires {
         });
         let material = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("tram wire colours and wear"),
-            contents: bytemuck::cast_slice(&material_bytes(c, 1.)),
+            contents: bytemuck::cast_slice(&material_bytes(c, 1., 0.)),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let material_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -554,6 +569,8 @@ impl ReadyTramWires {
             _empty_layout: empty_layout,
             colours: c,
             wear: 1.,
+            festive: false,
+            glow: 0.,
         })
     }
     /// Whether the bank's pipelines fit the renderer's current target:
@@ -589,6 +606,19 @@ impl ReadyTramWires {
     pub fn bank(&self) -> &Bank<wgpu::Buffer> {
         &self.bank
     }
+    pub(crate) fn festive(&self) -> bool { self.festive }
+    pub(crate) fn segment_count(&self) -> usize {
+        self.bank.tiles.values().filter_map(|t|t.garlands.as_ref()).map(|g|g.vertices as usize).sum()
+    }
+    pub(crate) fn set_festive(&mut self, queue:&wgpu::Queue, enabled:bool, windows:f32) -> bool {
+        self.festive=enabled;
+        let glow=(windows*3.).clamp(0.,1.);
+        if enabled && glow!=self.glow {
+            queue.write_buffer(&self.material, 32, bytemuck::bytes_of(&glow));
+            self.glow=glow;
+            true
+        }else{false}
+    }
     /// wear.ts WEAR.value (graphics DIRT), written only when it changes.
     pub fn set_wear(&mut self, queue: &wgpu::Queue, wear: f32) -> Result<(), Error> {
         if !(wear.is_finite() && (0. ..=1.).contains(&wear)) {
@@ -598,7 +628,7 @@ impl ReadyTramWires {
             queue.write_buffer(
                 &self.material,
                 0,
-                bytemuck::cast_slice(&material_bytes(self.colours, wear)),
+                bytemuck::cast_slice(&material_bytes(self.colours, wear, self.glow)),
             );
             self.wear = wear;
         }
@@ -653,6 +683,21 @@ impl ReadyTramWires {
                 self.actors.draw_static(pass,ticket,is_pole,vertices,&mut draws,&mut triangles);
             }
         });
+        if self.festive {
+            let mut bound=false;
+            for tile in self.bank.tiles.values() {
+                let Some(stream)=&tile.garlands else {continue};
+                if !tile.visible(view_projection) {continue}
+                if !bound {
+                    pass.set_pipeline(&pipelines.garlands);
+                    bound=true;
+                }
+                pass.set_vertex_buffer(0,stream.buffer.slice(..));
+                pass.draw(0..30,0..stream.vertices);
+                draws+=1;
+                triangles+=10*u64::from(stream.vertices);
+            }
+        }
         counts.pole_actors+=self.actors.draw(pass,&pipelines.actors,view_projection,&mut draws,&mut triangles);
         counts.draws += draws;
         counts.triangles += triangles;
@@ -703,5 +748,39 @@ impl ReadyTramWires {
         counts.triangles += triangles;
         counts.tiles += tiles;
         counts.culled += culled;
+    }
+}
+
+#[cfg(test)]
+mod festive_tests {
+    use super::*;
+    #[test]
+    fn seasonal_shader_valid_for_legacy_and_source_with_and_without_fog() {
+        for profile in [None, Some(SourceProfile::BaseLightingNoPost),
+                        Some(SourceProfile::BaseLightingAtmosphereNoPost)] {
+            let code = shader(profile).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&code)
+                .unwrap_or_else(|e|panic!("{}",e.emit_to_string(&code)));
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            ).validate(&module).unwrap();
+        }
+    }
+    #[test]
+    fn a_street_without_tram_tracks_keeps_bulbs_on_its_own_ticket() {
+        let t=Ticket{tile:TileId(3,5),generation:4};
+        let mut bank=Bank::<usize>::default();
+        let segments=[[0.,5.,0.,0.5,4.9,0.,0.],[0.5,4.9,0.,1.,5.,0.,1.]];
+        let g=Geometry{wires:&[],poles:&[],garlands:&segments,bounds:Some([[0.,4.,0.],[1.,6.,0.]])};
+        let invalid=Geometry{bounds:Some([[0.,4.,0.],[0.9,6.,0.]]),..g};
+        assert_eq!(bank.validate_install(t,invalid),Err(Error::Invalid("garland instance")));
+        assert!(bank.is_empty());
+        bank.install(t,g,|_,data|data.len()).unwrap();
+        assert_eq!(bank.bytes(),2*GARLAND_STRIDE);
+        assert_eq!(bank.tiles[&t].garlands.as_ref().unwrap().vertices,2);
+        assert!(!bank.retire(Ticket{generation:3,..t}));
+        assert!(bank.retire(t));
+        assert_eq!(bank.bytes(),0);
     }
 }

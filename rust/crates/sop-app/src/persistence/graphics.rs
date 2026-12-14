@@ -111,10 +111,25 @@ impl Street{
         let limit=reach*reach;limit.is_finite()&&distance2<limit
     }
 
+    /// graphics.ts overhead(). Called on the immutable tier row each frame.
+    /// Only distances grow. Pool sizes and detail budgets stay with the tier.
+    pub fn overhead(self, radius:f64)->Self {
+        let r=((radius/5.).round()*5.).min(140.);
+        Self {
+            avatar_reach:self.avatar_reach.max(r),
+            car_reach:self.car_reach.max(r),
+            wall_reach:self.wall_reach.max(r),
+            castings:self.castings.max(r),
+            ..self
+        }
+    }
     /// Validate only at admission/change; render/selection reads this typed row.
     pub fn close_facades(self)->Option<CloseFacades>{
         ["lowest","low","medium","high","ultra","max"].into_iter()
-            .any(|key|Self::from_source(key)==Some(self))
+            .any(|key|Self::from_source(key).is_some_and(|base| {
+                base==self || [self.avatar_reach,self.car_reach,self.wall_reach,self.castings]
+                    .into_iter().any(|r| r.is_finite() && base.overhead(r)==self)
+            }))
             .then_some(CloseFacades{walls:usize::from(self.walls),reach:self.wall_reach})
     }
 
@@ -223,6 +238,7 @@ pub struct GraphicsPrefs {
     /// per-frame reader never parses Custom again.
     drawn: Drawn,
     look:bool,
+    above:bool,
 }
 impl Default for GraphicsPrefs {
     fn default() -> Self {
@@ -233,6 +249,7 @@ impl Default for GraphicsPrefs {
             reflections: Reflections::Lights,
             water: None,
             look:true,
+            above:false,
             drawn: Drawn {
                 glow: AUTO_TIER.glow(),
                 ao: 0,
@@ -459,6 +476,7 @@ impl GraphicsPrefs {
         prefs
     }
     fn refresh(&mut self) {
+        self.above=self.choice==Choice::Custom && self.custom.as_deref().and_then(object).is_some_and(|o|truthy(o.get("above")));
         self.look=match (self.choice,self.custom.as_deref()){
             (Choice::Custom,Some(custom))=>object(custom).is_some_and(|o|truthy(o.get("look"))),
             _=>self.tier()!=Tier::Lowest,
@@ -651,15 +669,27 @@ impl GraphicsPrefs {
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }
-    pub fn with_street_detail(&self,on:bool)->Self{let mut next=self.clone();next.street_detail_memory(on);next}
-    fn street_detail_memory(&mut self,on:bool)->bool{
+    pub const fn above(&self)->bool { self.above }
+    pub fn with_above(&self,on:bool)->Self {
+        let mut next=self.clone();
+        next.model_detail_memory("above",on);
+        next
+    }
+    pub fn edit_above(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome {
+        self.edit_model_detail("above",on,store)
+    }
+    pub fn with_street_detail(&self,on:bool)->Self{let mut next=self.clone();next.model_detail_memory("streetDetail",on);next}
+    fn model_detail_memory(&mut self,key:&str,on:bool)->bool{
         let switched=self.custom_memory(CustomEdit::default());
         let mut o=object(self.custom.as_deref().expect("Custom exists")).expect("held Source Custom");
-        o.set("streetDetail",raw(if on{"true"}else{"false"})).expect("Source streetDetail key");
+        o.set(key,raw(if on{"true"}else{"false"})).expect("Source detail key");
         self.custom=Some(o.encode());self.refresh();switched
     }
     pub fn edit_street_detail(&mut self,on:bool,store:&mut impl Storage)->PersistenceOutcome{
-        let switched=self.street_detail_memory(on);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
+        self.edit_model_detail("streetDetail",on,store)
+    }
+    fn edit_model_detail(&mut self,key:&str,on:bool,store:&mut impl Storage)->PersistenceOutcome {
+        let switched=self.model_detail_memory(key,on);let chosen=!switched||store.set_item("graphics",Choice::Custom.as_str()).is_ok();
         let written=json::normalize_numbers(self.custom.as_deref().unwrap(),LIMITS).is_ok_and(|text|store.set_item("graphicsCustom",&text).is_ok());
         if chosen&&written{PersistenceOutcome::Stored}else{PersistenceOutcome::Failed}
     }

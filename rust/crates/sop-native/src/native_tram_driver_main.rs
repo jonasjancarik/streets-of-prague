@@ -190,13 +190,16 @@ impl App {
         if let Some(i) = &mut self.police.inspector {
             i.cancel_trip();
         }
+        let camera=self.camera.context("tram theft camera")?;
+        let aspect=self.window.as_ref().map_or(1.,|w|{let s=w.inner_size();s.width.max(1)as f64/s.height.max(1)as f64});
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,aspect)?);
         let env = native_police_main::Environment {
             world: &world,
             stream,
             signals: self.signal_head_placement.as_ref(),
             clock: self.progress.clock.t,
-            camera: self.camera.context("tram theft camera")?,
-            radius: 430.,
+            centre,
+            radius,
             nearby: self.police.nearby.as_ref(),
         tracks:self.police.tracks.as_ref(),
         };

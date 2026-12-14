@@ -71,7 +71,7 @@ impl WebGame{
   if bus.waiting_send&&bus.owner.can_select(&self.gpu.as_ref().unwrap().renderer){
    let edges=city.roads.candidates(&source.coverage,[self.game.walker.x,self.game.walker.y])?;
    if !bus.owner.selection_ready(&city.roads,&source.coverage,&edges.values)?{return Ok(Some(0.));}
-   crate::native_bus_passenger::waiting_start(&mut bus.owner,&city.runtime.traffic,&city.roads.drive,&edges.values,&ground,scope.camera,scope.radius,&mut||self.session.random.draw())?;
+   crate::native_bus_passenger::waiting_start(&mut bus.owner,&city.runtime.traffic,&city.roads.drive,&edges.values,&ground,[scope.camera.eye[0],-scope.camera.eye[2]],scope.radius,&mut||self.session.random.draw())?;
    bus.waiting_send=false;
   }
   if bus.owner.pending_origin().is_some_and(|o|o!=crate::native_buses::Origin::Refill){bus.owner.publish_pending(&mut city.runtime.traffic,&city.roads,&source.coverage,&ground,&self.gpu.as_ref().unwrap().renderer,&mut||self.session.random.draw())?;}

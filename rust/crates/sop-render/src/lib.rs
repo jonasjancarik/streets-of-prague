@@ -48,7 +48,7 @@ mod portraits_gpu;
 mod native_formed_sedan;
 mod native_formed_coupe;
 pub use native_formed_coupe::Status as FormedCoupeStatus;
-pub use hud::{PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
+pub use hud::{Feedback as HudFeedback,PLACEMENT_CPU_BYTES as HUD_PLACEMENT_CPU_BYTES,HudPlacement,HudLayout, HudRejection, HudStatus};
 pub mod light_models;
 pub mod lighting;
 pub mod material_closure;
@@ -169,6 +169,8 @@ pub mod native_shop_signs;
 pub mod native_stone;
 pub mod native_windows;
 mod pages;
+#[cfg(not(target_arch="wasm32"))]
+mod street_visibility;
 pub use pages::{OverheadHistory,PreparedTileReplacement,SOURCE_VIEW_PAGE_CPU_BYTES};
 #[cfg(not(target_arch="wasm32"))]
 pub use pages::{PreparedTileFallback,TILE_FALLBACK_CPU_BYTES};
@@ -211,6 +213,8 @@ pub struct Renderer {
     diagnostic_repeat: u32,
     pages: std::collections::BTreeMap<sop_world::streaming::Ticket, pages::Page>,
     frontage_boards:Option<frontage_boards::Bank>,
+    #[cfg(not(target_arch="wasm32"))]
+    street_visibility: Option<Box<street_visibility::State>>,
     world_view: (bool, bool),
     ground_picture_street: bool,
     tunnel_materials: Option<tunnel_materials::TunnelMaterials>,
@@ -524,6 +528,8 @@ impl Renderer {
             capabilities,
             pipeline,
             double_sided_pipeline: None,
+            #[cfg(not(target_arch="wasm32"))]
+            street_visibility: None,
             world_view: (false, false),
             ground_picture_street: false,
             tunnel_materials: None,
@@ -1006,7 +1012,7 @@ impl Renderer {
                 label: Some("HUD"),
                 source: wgpu::ShaderSource::Wgsl(include_str!("../../../shaders/hud.wgsl").into()),
             },self.shadow_quality());
-        let pipeline=self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:self.format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None});
+        let pipeline=self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor{label:Some("MVP HUD"),layout:None,vertex:wgpu::VertexState{module:&shader,entry_point:Some("vs_main"),compilation_options:Default::default(),buffers:&[Some(wgpu::VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3]})]},fragment:Some(wgpu::FragmentState{module:&shader,entry_point:Some("fs_main"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState{format:self.format,blend:Some(wgpu::BlendState::ALPHA_BLENDING),write_mask:wgpu::ColorWrites::ALL})]}),primitive:Default::default(),depth_stencil:None,multisample:Default::default(),multiview_mask:None,cache:None});
         let hud_ready = Instant::now();
         let vertices = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained HUD vertices"),
@@ -1064,6 +1070,7 @@ impl Renderer {
     /// Same prepaid HUD geometry; explicit dialog placement has no legacy row hit map.
     pub fn hud_at(&mut self,lines:&[String],width:u32,height:u32,placement:HudPlacement)->bool{
         let Some(hud)=&mut self.hud else{return false;};
+        hud.state.edges([None;2]);
         let Ok(changed)=hud.state.update_at(lines,width,height,Some(placement)) else{return false;};
         if changed{let vertices=hud.state.vertices();self.queue.write_buffer(&hud.vertices,0,bytemuck::cast_slice(vertices));hud.count=vertices.len() as u32;if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=std::mem::size_of_val(vertices) as u64;u.1+=1;}}
         true
@@ -1072,6 +1079,20 @@ impl Renderer {
         self.update_hud(lines,width,height)?;
         self.hud.as_ref()?.state.layout()
     }
+    pub fn destination_edges(&mut self,goals:[Option<navigation_indicators::Destination>;2],camera:Camera,extent:[u32;2]){
+        if let Some(hud)=&mut self.hud {
+            hud.state.edges(goals.map(|g|g.and_then(|d|d.edge(camera,extent))));
+        }
+    }
+    pub fn gameplay_feedback(&mut self,value:HudFeedback){
+        if let Some(hud)=&mut self.hud{hud.state.feedback(value);}
+    }
+    pub fn district_title(&mut self,title:Option<car_environment::frame::titles::Title>){
+        if let Some(hud)=&mut self.hud{hud.state.title(title);}
+    }
+    pub fn cinema_bars(&mut self,fraction:f32){
+        if let Some(hud)=&mut self.hud{hud.state.cinema(fraction);}
+    }
     pub fn gameplay_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32) {
         let _ = self.update_labelled_hud(heading, lines, width, height, false);
     }
@@ -1079,6 +1100,7 @@ impl Renderer {
         let _ = self.update_labelled_hud(heading, lines, width, height, true);
     }
     fn update_hud(&mut self,lines:&[String],width:u32,height:u32)->Option<()> {
+        self.hud.as_mut()?.state.edges([None;2]);
         self.update_labelled_hud("", lines, width, height, false)
     }
     fn update_labelled_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32, transit: bool) -> Option<()> {

@@ -352,8 +352,8 @@ impl App {
         let result = gpu.renderer.preflight_city_car_near(
             camera,
             sop_render::near_city_cars::NearView {
-                street: self.render_detail(),
-                reach: self.graphics_settings.inputs().street.car_reach as f32,
+                street: self.render_models(),
+                reach: self.model_quality().car_reach as f32,
                 cockpit: None,
             },
             live.chain(parked).chain(accepted).chain(fresh).chain(replacement),

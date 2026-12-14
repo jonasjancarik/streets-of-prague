@@ -514,7 +514,8 @@ mod tests {
     use rapier3d_f64::prelude::ColliderBuilder;
     mod parking_approaches { include!("parking_approaches.rs"); }
     fn fixture() -> (Backend, Hatch, Car) {fixture_car(Car::new(0.,0.,0.))}
-    fn fixture_car(c:Car) -> (Backend, Hatch, Car) {
+    fn fixture_car(c:Car) -> (Backend, Hatch, Car) { fixture_at(c, 0.) }
+    fn fixture_at(c:Car, altitude:f64) -> (Backend, Hatch, Car) {
         let mut b = Backend::new();
         // Explicit primitive controller/unit fixture, never a Prague receipt.
         let floor = b.insert_static(
@@ -526,7 +527,8 @@ mod tests {
         b.world
             .broad_phase
             .set_aabb(&b.world.integration_parameters, floor, aabb);
-        let mut h = if c.four_wheel().unwrap().class!=FourWheelClass::Hatch{Hatch::insert_owned_four_wheel(&mut b,&c,glam::DMat4::IDENTITY.to_cols_array_2d(),0).unwrap()}else{Hatch::insert(&mut b, &c, glam::DMat4::IDENTITY.to_cols_array_2d()).unwrap()};
+        let initial = glam::DMat4::from_translation(glam::DVec3::Y * altitude).to_cols_array_2d();
+        let mut h = if c.four_wheel().unwrap().class!=FourWheelClass::Hatch{Hatch::insert_owned_four_wheel(&mut b,&c,initial,0).unwrap()}else{Hatch::insert(&mut b, &c, initial).unwrap()};
         h.prepare_queries(&mut b).unwrap();
         (b, h, c)
     }
@@ -535,6 +537,65 @@ mod tests {
         h.update(b, ctl, tires,c).unwrap();
         b.step();
         h.publish(b, 7, c).unwrap();
+    }
+    #[test]
+    fn gravity_landing_uses_raw_damage_but_a_single_scaled_blow_for_dents_and_feedback() {
+        use sop_core::driving::motion::{Impact, ImpactKind};
+        for height in [1., 3., 6.] {
+            let (mut b, mut h, mut car) = fixture_at(Car::new(0., 0., 0.), height);
+            let owner = h.body();
+            let mut landing = None;
+            for _ in 0..180 {
+                step(&mut b, &mut h, &mut car, Some(Controls::default()));
+                assert_eq!(owner, h.body());
+                if let Some(hit) = h.take_landing() {
+                    landing = Some(hit);
+                    break;
+                }
+            }
+            let hit = landing.expect("real suspension contact");
+            assert!(hit.speed > 3.);
+            let before = car.external_motion;
+            let raw = Impact { x: hit.x, y: hit.y, speed: hit.speed, mass: car.mass(), kind: ImpactKind::Car };
+            let blow = super::super::r2::apply_landing(&mut car, Some(raw)).unwrap().unwrap();
+            assert_eq!(blow.speed, hit.speed * 2.2);
+            assert_eq!(car.damage, hit.speed * 2. * 0.85);
+            assert_eq!(car.damage_state().unwrap().version(), 1);
+            assert_eq!(before, car.external_motion);
+            assert!(h.take_landing().is_none());
+        }
+    }
+    #[test]
+    fn crash_camera_watches_actual_rapier_approach_and_impact(){
+        use sop_core::crash_camera::{CrashCamera,Moment};
+        struct Road;
+        impl sop_core::play::Ground for Road{
+            fn height(&self,_:f64,_:f64)->f64{0.}
+            fn solid(&self,x:f64,_:f64)->bool{x>=55.}
+        }
+        let (mut b,mut h,mut car)=fixture();
+        let body=h.body();
+        let wall=b.insert_static(ColliderBuilder::cuboid(0.5,4.,10.).translation(Vector::new(55.5,4.,0.)).build());
+        let bounds=b.world.colliders[wall].compute_aabb();
+        b.world.broad_phase.set_aabb(&b.world.integration_parameters,wall,bounds);
+        let mut camera=CrashCamera::default();
+        let dt=1./60.;
+        let mut peak=0f64;
+        for _ in 0..720 {
+            camera.step(dt,true);
+            let before=car.vx;
+            step(&mut b,&mut h,&mut car,Some(Controls{throttle:1.,..Default::default()}));
+            peak=peak.max(car.vx);
+            camera.notice(Some((1,&car)),dt,&Road);
+            assert_eq!(h.body(),body);
+            assert!(car.physical.is_none());
+            if camera.moment().is_some(){
+                assert!(car.x>50.&&before-car.vx>11.,"x={} vx {} -> {}",car.x,before,car.vx);
+                assert_eq!(camera.moment(),Some(Moment::Hit));
+                return;
+            }
+        }
+        panic!("no physical impact, x={} peak={peak}",car.x);
     }
     #[test]
     fn all_fifteen_source_sedan_profiles_keep_actual_mass_drive_and_wheels(){

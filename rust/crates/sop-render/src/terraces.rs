@@ -1,0 +1,327 @@
+//! Café parasols reuse the double-sided lamp-lit canopy paths. Timber uses
+//! the already resident furniture atlas, without the bench wear shader.
+use super::{Instance, Ready};
+use crate::{Renderer, diagnostics::DrawStats};
+use anyhow::{Context, Result, ensure};
+use sop_world::terraces::{CLOSE, FRAME_BYTES, GEOMETRY_BYTES, MOST, Table};
+use std::sync::Mutex;
+use wgpu::BufferUsages as Usage;
+
+const CAP: usize = MOST + CLOSE;
+pub const GPU_BYTES: usize = GEOMETRY_BYTES + CAP * 80;
+pub const CPU_BYTES: usize =
+    2 * GEOMETRY_BYTES + 256 * 1024 + MOST * size_of::<Table>() + CAP * 160 + size_of::<Bank>();
+crate::antialiasing::visit::fields!(Bank;wood);
+pub(super) struct Bank {
+    geometry: wgpu::Buffer,
+    buffer: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+    material: wgpu::BindGroup,
+    wood: crate::antialiasing::Pipeline,
+    shadow: wgpu::RenderPipeline,
+    upload: Mutex<Upload>,
+}
+struct Upload {
+    previous: Vec<Table>,
+    rows: Vec<Instance>,
+    far: usize,
+    dirty: bool,
+}
+impl Upload {
+    fn new() -> Result<Self> {
+        let mut previous = Vec::new();
+        let mut rows = Vec::new();
+        previous.try_reserve_exact(MOST)?;
+        rows.try_reserve_exact(CAP)?;
+        Ok(Self {
+            previous,
+            rows,
+            far: 0,
+            dirty: false,
+        })
+    }
+    fn stage(&mut self, tables: &[Table]) -> Result<()> {
+        if tables == self.previous {
+            return Ok(());
+        }
+        ensure!(
+            tables.len() <= MOST
+                && tables.iter().filter(|t| t.close).count() <= CLOSE
+                && tables
+                    .iter()
+                    .all(|t| t.pose.into_iter().all(f32::is_finite)),
+            "Source terrace frame"
+        );
+        self.previous.clear();
+        self.previous.extend_from_slice(tables);
+        self.rows.clear();
+        for close in [false, true] {
+            for t in tables.iter().filter(|t| t.close == close) {
+                let [x, y, z, angle] = t.pose;
+                let (s, c) = f64::from(angle).sin_cos();
+                let (s, c) = (s as f32, c as f32);
+                let channel = |shift: u32| {
+                    let v = f64::from((t.colour >> shift) & 255) / 255.;
+                    if v < 0.04045 {
+                        (v / 12.92) as f32
+                    } else {
+                        ((v + 0.055) / 1.055).powf(2.4) as f32
+                    }
+                };
+                self.rows.push(Instance {
+                    matrix: [
+                        [c, 0., -s, 0.],
+                        [0., 1., 0., 0.],
+                        [s, 0., c, 0.],
+                        [x, z, -y, 1.],
+                    ],
+                    colour: [channel(16), channel(8), channel(0), 1.],
+                });
+            }
+            if !close {
+                self.far = self.rows.len();
+            }
+        }
+        // Cloth alone takes the place's colour. The furniture has its own tones.
+        for i in self.far..tables.len() {
+            self.rows.push(Instance {
+                matrix: self.rows[i].matrix,
+                colour: [1.; 4],
+            });
+        }
+        self.dirty = true;
+        Ok(())
+    }
+}
+fn timber_shader(vertex_instances: bool) -> Result<String> {
+    let s = super::shader(vertex_instances)?;
+    let mut s = s.replace(
+        "struct Instance{matrix:",
+        r#"@group(2) @binding(0)var timber:texture_2d<f32>;
+@group(2) @binding(1)var grain:sampler;
+struct Instance{matrix:"#,
+    );
+    for (from, to) in [
+        (
+            "@location(3)depth:f32};",
+            "@location(3)depth:f32,@location(4)uv:vec2<f32>};",
+        ),
+        (
+            "fn vs_umbrella(",
+            "fn vs_umbrella(@location(8)uv:vec2<f32>,",
+        ),
+        ("var o:Out;o.clip=", "var o:Out;o.uv=uv;o.clip="),
+        ("if !front && i.colour.w<0.{discard;}", ""),
+        (
+            "source_lambert(i.colour.rgb,n,i.world)",
+            "source_lambert(i.colour.rgb*textureSample(timber,grain,i.uv).rgb,n,i.world)",
+        ),
+    ] {
+        ensure!(
+            s.matches(from).count() == 1,
+            "terrace canopy shader contract"
+        );
+        s = s.replacen(from, to, 1);
+    }
+    Ok(s)
+}
+impl Renderer {
+    pub async fn prepare_terraces(&mut self, geometry: &[u8], samples: u32) -> Result<()> {
+        let kit = self.umbrellas.as_ref().context("terrace canopy kit")?;
+        let bins = self
+            .furniture_bins
+            .as_ref()
+            .context("terrace furniture atlas")?;
+        let light = self.shared_atmosphere.as_ref().context("terrace light")?;
+        ensure!(
+            kit.terraces.is_none() && geometry.len() == GEOMETRY_BYTES,
+            "terrace geometry or owner"
+        );
+        let upload = Mutex::new(Upload::new()?);
+        let code = timber_shader(kit.vertex_instances)?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let geometry = crate::buffer_upload::create(
+            &self.device,
+            "Source terrace models",
+            geometry,
+            Usage::VERTEX,
+        );
+        let layout = kit.pipeline.get_bind_group_layout(1);
+        let material = bins.material_bind.clone();
+        let atlas = bins.terrace_layout();
+        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Source terrace transforms"),
+            size: (CAP * 80) as u64,
+            usage: Usage::COPY_DST
+                | if kit.vertex_instances {
+                    Usage::VERTEX
+                } else {
+                    Usage::STORAGE
+                },
+            mapped_at_creation: false,
+        });
+        let entries = [wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }];
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Source terrace poses"),
+            layout: &layout,
+            entries: if kit.vertex_instances { &[] } else { &entries },
+        });
+        let pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Source café chairs"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(&atlas),
+                    Some(&light.layout),
+                ],
+                immediate_size: 0,
+            });
+        let module = crate::portable_depth::create_with_quality(
+            &self.device,
+            wgpu::ShaderModuleDescriptor {
+                label: Some("Source café timber"),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            },
+            self.shadow_quality(),
+        );
+        let (wood, shadow) =
+            self.canopy_pipelines(&pl, &module, samples, kit.vertex_instances, true);
+        let validation = validation.pop();
+        let oom = oom.pop();
+        let (validation, oom) = (validation.await, oom.await);
+        ensure!(
+            validation.is_none() && oom.is_none(),
+            "terrace GPU preparation: {validation:?} {oom:?}"
+        );
+        self.device_loss
+            .poll_and_check(&self.device, &self.lighting_owner)?;
+        self.umbrellas.as_mut().unwrap().terraces = Some(Bank {
+            geometry: geometry?,
+            buffer,
+            bind,
+            material,
+            wood,
+            shadow,
+            upload,
+        });
+        Ok(())
+    }
+
+    pub fn stage_terraces(&self, tables: &[Table]) -> Result<()> {
+        let Some(bank) = self.umbrellas.as_ref().and_then(|u| u.terraces.as_ref()) else {
+            ensure!(tables.is_empty(), "terrace models unavailable");
+            return Ok(());
+        };
+        bank.upload.lock().unwrap().stage(tables)
+    }
+    pub(crate) fn flush_terraces(&self) -> (u64, u64) {
+        let Some(bank) = self.umbrellas.as_ref().and_then(|u| u.terraces.as_ref()) else {
+            return (0, 0);
+        };
+        let mut u = bank.upload.lock().unwrap();
+        if !u.dirty {
+            return (0, 0);
+        }
+        u.dirty = false;
+        if u.rows.is_empty() {
+            return (0, 0);
+        }
+        let bytes = bytemuck::cast_slice(&u.rows);
+        self.queue.write_buffer(&bank.buffer, 0, bytes);
+        (bytes.len() as u64, 1)
+    }
+}
+impl Ready {
+    pub(crate) fn draw_terraces(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        stats: &mut DrawStats,
+        shadow: bool,
+    ) {
+        let Some(bank) = &self.terraces else { return };
+        let u = bank.upload.lock().unwrap();
+        if u.dirty || u.rows.is_empty() {
+            return;
+        }
+        let n = u.previous.len();
+        pass.set_bind_group(1, &bank.bind, &[]);
+        for (start, end, offset, vertices) in [
+            (0, u.far, FRAME_BYTES + 240 * 36, 390),
+            (u.far, n, FRAME_BYTES, 240),
+            (n, u.rows.len(), 0, 8340),
+        ] {
+            if start == end {
+                continue;
+            }
+            if offset == 0 {
+                pass.set_pipeline(if shadow { &bank.shadow } else { &bank.wood });
+                pass.set_bind_group(2, &bank.material, &[]);
+            } else {
+                pass.set_pipeline(if shadow { &self.shadow } else { &self.pipeline });
+            }
+            pass.set_vertex_buffer(0, bank.geometry.slice(offset as u64..));
+            let instances = if self.vertex_instances {
+                pass.set_vertex_buffer(
+                    1,
+                    bank.buffer.slice((80 * start) as u64..(80 * end) as u64),
+                );
+                0..(end - start) as u32
+            } else {
+                start as u32..end as u32
+            };
+            pass.draw(0..vertices, instances);
+            stats.actor_draws += 1;
+            stats.triangles += u64::from(vertices) / 3 * (end - start) as u64;
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn folding_chairs_share_pose_but_only_cloth_takes_colour() {
+        let mut u = Upload::new().unwrap();
+        let table = Table {
+            pose: [1., 2., 3., 0.],
+            colour: 0xb8322c,
+            close: true,
+        };
+        let tables = [
+            table,
+            Table {
+                close: false,
+                ..table
+            },
+        ];
+        u.stage(&tables).unwrap();
+        assert_eq!((u.far, u.rows.len()), (1, 3));
+        assert_eq!(u.rows[1].matrix[3], [1., 3., -2., 1.]);
+        assert_eq!(u.rows[1].matrix, u.rows[2].matrix);
+        assert!(u.rows[1].colour[0] < 0.5);
+        assert_eq!(u.rows[2].colour, [1.; 4]);
+        u.dirty = false;
+        u.stage(&tables).unwrap();
+        assert!(!u.dirty);
+        u.stage(&[]).unwrap();
+        assert!(u.rows.is_empty());
+    }
+    #[test]
+    fn source_timber_both_instance_paths() {
+        for vertex in [false, true] {
+            let s = timber_shader(vertex).unwrap();
+            let module = wgpu::naga::front::wgsl::parse_str(&s).unwrap();
+            wgpu::naga::valid::Validator::new(
+                wgpu::naga::valid::ValidationFlags::all(),
+                wgpu::naga::valid::Capabilities::empty(),
+            )
+            .validate(&module)
+            .unwrap();
+        }
+    }
+}

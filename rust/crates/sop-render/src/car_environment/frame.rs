@@ -9,6 +9,8 @@
 //!   `CAR_REFLECT`, `CAR_STRIPS` and `CAR_STREET` constants the shader uses.
 //! - `src/districts.ts`: `insideDistrict`, `Districts.at`.
 use anyhow::{Result, ensure};
+#[path = "titles.rs"]
+pub mod titles;
 
 /// Strips of `public/reflections.webp`, top to bottom (`KINDS`).
 pub const KINDS: [&str; 7] = [
@@ -99,6 +101,7 @@ pub struct District {
 #[derive(Default)]
 pub struct Districts {
     list: Vec<District>,
+    current: Option<usize>,
     bytes: usize,
 }
 pub const MAX_DISTRICTS: usize = 1024;
@@ -128,7 +131,7 @@ impl Districts {
             points <= MAX_DISTRICT_POINTS && bytes <= MAX_DISTRICT_BYTES,
             "Source district envelope"
         );
-        Ok(Self { list, bytes })
+        Ok(Self { list, bytes, current: None })
     }
     pub fn len(&self) -> usize {
         self.list.len()
@@ -139,14 +142,13 @@ impl Districts {
     pub fn retained_bytes(&self) -> usize {
         size_of::<Self>() + self.bytes
     }
-    /// `Districts.at`: the first area containing (x, y). Source asks the
-    /// player's current area first; the cadastral areas tile the city without
-    /// overlap, so the answer is the same.
+    fn find(&self, x: f64, y: f64) -> Option<usize> {
+        self.current.filter(|&i| inside(&self.list[i],x,y)).or_else(||
+            self.list.iter().enumerate().position(|(i,d)| Some(i)!=self.current && inside(d,x,y))
+        )
+    }
     pub fn at(&self, x: f64, y: f64) -> Option<&str> {
-        self.list
-            .iter()
-            .find(|d| inside(d, x, y))
-            .map(|d| d.name.as_str())
+        self.find(x,y).map(|i| self.list[i].name.as_str())
     }
 }
 /// districts.ts `insideDistrict` (even-odd over every ring).

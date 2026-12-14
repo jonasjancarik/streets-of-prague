@@ -369,7 +369,9 @@ impl Renderer {
                 ],
                 immediate_size: 0,
             });
-        let pipelines = [false, true].map(|glass| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, workers) = street_variants::prepare(self, |slot| {
+            let glass = slot == 1;
             crate::sun_shadows::Pipeline::new(&self.device,&wgpu::RenderPipelineDescriptor {
                     label: Some("formed coachwork/coachglass forward"),
                     layout: Some(&layout),
@@ -407,7 +409,7 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -430,6 +432,9 @@ impl Renderer {
         crate::gpu_ready::wait(&self.device,&self.queue,submission,&self.device_loss,&self.lighting_owner,PREPARATION_WAIT,"formed complete GPU acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
+        for checked in workers {
+            checked.await?;
+        }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         ensure!(

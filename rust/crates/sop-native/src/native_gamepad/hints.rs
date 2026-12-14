@@ -7,9 +7,9 @@ pub struct Hints {
 }
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Context {
-    #[default]
-    Gameplay,
+    Gameplay(usize),
     Panel(usize),
+    #[default]
     Dialogue,
     Transit { tram: bool, driving: bool, riding: bool },
     Job,
@@ -201,8 +201,8 @@ impl Hints {
         }
         &self.mapped
     }
-    pub fn rows<'a>(&'a mut self, source: &'a [String], using: bool) -> &'a [String] {
-        self.render(source, using, Context::Gameplay)
+    pub fn rows<'a>(&'a mut self, source: &'a [String], using: bool, first: usize) -> &'a [String] {
+        self.render(source, using, Context::Gameplay(first))
     }
     pub fn dialogue<'a>(&'a mut self, source: &'a [String; 14], using: bool) -> &'a [String] {
         self.render(source, using, Context::Dialogue)
@@ -248,7 +248,15 @@ impl Hints {
                 match context {
                     Context::Panel(first) if index >= first => panel_hint(source, mapped),
                     Context::Panel(_) => mapped.clone_from(source),
-                    Context::Gameplay => adapt(source, mapped),
+                    Context::Gameplay(first) if index < first => mapped.clone_from(source),
+                    Context::Gameplay(_) => match source.as_str() {
+                        "L ČEŠTINA" => "Y ČEŠTINA".clone_into(mapped),
+                        "L ENGLISH" => "Y ENGLISH".clone_into(mapped),
+                        "NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT" => "DPAD/LS VÝBĚR - A POTVRDIT".clone_into(mapped),
+                        "UP DOWN SELECT - LEFT RIGHT CHANGE" | "NAHORU DOLŮ VÝBĚR - VLEVO VPRAVO ZMĚNA"
+                        | "UP DOWN SELECT - ENTER CHOOSE" => panel_hint(source, mapped),
+                        _ => adapt(source, mapped),
+                    },
                     Context::Transit{tram,driving,riding} => transit_hint(tram,driving,riding,index,source,mapped),
                     Context::Dialogue | Context::Job => mission_hint(context, index, source, mapped),
                 }
@@ -260,6 +268,26 @@ impl Hints {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn start_controls_do_not_translate_saved_places_or_map_picks() {
+        let mut hints = Hints::default();
+        for (src, dest, action) in [
+            ("L ČEŠTINA", "Y ČEŠTINA", "UP DOWN SELECT - ENTER CHOOSE"),
+            ("L ENGLISH", "Y ENGLISH", "NAHORU DOLŮ VÝBĚR - ENTER POTVRDIT"),
+        ] {
+            let input = ["E ENTER VEHICLE", src, action, src].map(String::from);
+            let rows = hints.rows(&input, true, 2);
+            assert_eq!(rows[..2], input[..2]);
+            assert_eq!(rows[3], dest);
+            assert!(rows[2].starts_with("DPAD/LS ") && rows[2].contains(" - A "));
+            assert_eq!(hints.rows(&input, true, 1)[1], dest);
+            assert_eq!(hints.rows(&input, false, 1), input);
+        }
+        let map = ["", "ENTER PARK", "", "", "", "ENTER START HERE - ESC CLOSE THE MAP"].map(String::from);
+        let rows = hints.panel(&map, true, 5);
+        assert_eq!(rows[1], "ENTER PARK");
+        assert_eq!(rows[5], "A START HERE - B CLOSE THE MAP");
+    }
     #[test]
     fn pause_shortcuts_keep_the_action_rows_and_width() {
         let mut hints = Hints::default();
@@ -371,7 +399,7 @@ mod tests {
         let ptr = shown[7].as_ptr();
         assert_eq!(h.job(&job, true)[7].as_ptr(), ptr);
         assert_eq!(h.job(&job, false), job);
-        assert_ne!(h.rows(&job, true)[2], job[2]);
+        assert_ne!(h.rows(&job, true, 0)[2], job[2]);
         assert_eq!(h.job(&job, true)[2], job[2]);
     }
     #[test]
@@ -384,7 +412,7 @@ mod tests {
             "LEFT LEVELS - ENTER SHADOWS - RIGHT SURFACES".into(),
         ];
         let mut h = Hints::default();
-        assert_eq!(h.rows(&rows, true)[0], "X ENTER VEHICLE");
+        assert_eq!(h.rows(&rows, true, 0)[0], "X ENTER VEHICLE");
         let panel = h.panel(&rows, true, 1);
         assert_eq!(panel[0], rows[0]);
         assert_eq!(panel[1], "B ZPĚT - VOLBA SE UKLÁDÁ S HROU");
@@ -395,7 +423,7 @@ mod tests {
         assert_eq!(h.panel(&rows, true, 1)[1].as_ptr(), ptr);
         assert_eq!(h.panel(&rows, true, 2)[1], rows[1]);
         assert_eq!(h.panel(&rows, false, 1), rows);
-        assert_eq!(h.rows(&rows, true)[0], "X ENTER VEHICLE");
+        assert_eq!(h.rows(&rows, true, 0)[0], "X ENTER VEHICLE");
     }
     #[test]
     fn hints_keep_actual_names_story_and_retain_unchanged_storage() {
@@ -406,14 +434,14 @@ mod tests {
             "ARROWS SELECT - ENTER OPEN - ESC BACK".into(),
         ];
         let mut h = Hints::default();
-        let mapped = h.rows(&rows, true);
+        let mapped = h.rows(&rows, true, 0);
         assert_eq!(mapped[0], "X  take parcel");
         assert_eq!(mapped[1], rows[1]);
         assert_eq!(mapped[2], "DPAD>  give up");
         assert_eq!(mapped[3], "DPAD/LS SELECT - A OPEN - B BACK");
         let pointer = mapped[0].as_ptr();
-        assert_eq!(h.rows(&rows, true)[0].as_ptr(), pointer);
-        assert_eq!(h.rows(&rows, false), rows);
+        assert_eq!(h.rows(&rows, true, 0)[0].as_ptr(), pointer);
+        assert_eq!(h.rows(&rows, false, 0), rows);
         let mut out = String::new();
         adapt("E ENTER VEHICLE   P PAUSE   R RESET", &mut out);
         assert_eq!(out, "X ENTER VEHICLE   MENU PAUSE");

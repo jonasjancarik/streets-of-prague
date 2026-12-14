@@ -113,8 +113,8 @@ impl Panel {
             self.lines[5].clear();self.lines[5].push_str(row);
         }
         self.lines[6].push_str(t(
-            "1 THIRD PERSON    2 OVERHEAD    3 FIRST PERSON",
-            "1 TŘETÍ OSOBA    2 SHORA    3 PRVNÍ OSOBA",
+            "1 THIRD   2 OVERHEAD   3 FIRST   V CYCLE VIEW",
+            "1 TŘETÍ OSOBA   2 SHORA   3 PRVNÍ   V PŘEPNOUT",
         ));
         self.lines[7].push_str(t(
             "DRAG RIGHT MOUSE TO LOOK; WHEEL ZOOMS OVERHEAD",
@@ -196,8 +196,8 @@ impl Panel {
             ));
         }
         self.lines[12].push_str(t(
-            "F5 SAVE    ESC PAUSE MENU    P PAUSE / RESUME",
-            "F5 ULOŽIT    ESC NABÍDKA    P PAUZA / POKRAČOVAT",
+            "F5 SAVE  ESC/P PAUSE  SHIFT P WEATHER  G QUALITY",
+            "F5 ULOŽIT  ESC/P PAUZA  SHIFT P POČASÍ  G KVALITA",
         ));
         self.lines[13].push_str(t(
             "F10 SOUND SETTINGS    F11 FIRST-PERSON SETTINGS",

@@ -6,19 +6,15 @@ use std::sync::Arc;
 pub async fn prepare(
     renderer: &mut sop_render::Renderer,
     source: &mut Option<Arc<Prepared>>,
-    assets: &str,
+    location: &str,
     samples: u32,
+    pending: Option<Result<Arc<Prepared>>>,
 ) -> Result<()> {
     if source.is_none() {
-        let bytes = crate::assets::Assets::new(assets)?
-            .read_bounded(
-                "vltava-banks.webp",
-                sop_render::mapped_water::assets::ENCODED_BYTES,
-            )
-            .await?;
-        *source = Some(
-            tokio::task::spawn_blocking(move || Prepared::decode(&bytes).map(Arc::new)).await??,
-        );
+        *source = Some(match pending {
+            Some(result) => result?,
+            None => crate::native_materials::water(&crate::assets::Assets::new(location)?, None).await?,
+        });
     }
     renderer
         .prepare_mapped_water(

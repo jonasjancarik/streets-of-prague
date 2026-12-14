@@ -44,7 +44,7 @@ pub(crate) struct Prefix {
     pub stamp: u64,
     pub scope: (u64, u64),
     pub me: [f64; 2],
-    pub camera: Camera,
+    pub centre: [f64;2],
     pub radius: f64,
 }
 #[derive(Default)]
@@ -184,7 +184,7 @@ pub(crate) struct Environment<'a, 'b> {
     pub retired: &'a [sop_core::traffic::CityVehicle],
     pub world: &'a GroundView<'b>,
     pub stream: &'a Streaming,
-    pub camera: Camera,
+    pub centre: [f64;2],
     pub radius: f64,
     pub waits: &'a RefCell<Waits>,
     pub tracks: Option<&'a native_police_main::TrackSource>,
@@ -196,7 +196,7 @@ impl<'a, 'b> native_refuse::Environment for Environment<'a, 'b> {
         self.world
     }
     fn offscreen(&self, p: [f64; 2]) -> bool {
-        (p[0] - self.camera.eye[0]).hypot(p[1] + self.camera.eye[2]) > self.radius
+        (p[0] - self.centre[0]).hypot(p[1] - self.centre[1]) > self.radius
     }
     fn scope(&self, p: [f64; 2], padding: f64) -> Result<bool, NetworkError> {
         if !p.into_iter().chain([padding]).all(f64::is_finite) || !(0. ..=36.).contains(&padding) {
@@ -808,11 +808,12 @@ impl App {
             camera.fov,
             f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
         )?;
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let env = Environment {
             retired:self.fire.sources.as_deref().map_or(&[],|s|s.retired()),
             world: &world,
             stream,
-            camera,
+            centre,
             radius,
             waits: &self.refuse.waits,
             tracks: self.police.tracks.as_ref(),

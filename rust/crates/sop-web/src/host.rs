@@ -2401,7 +2401,7 @@ impl WebGame {
         let metro_ride=if let Some(metro)=metro{
             let radius=self.overhead_zoom.offscreen_radius(camera.fov,gpu.config.width.max(1)as f64/gpu.config.height.max(1)as f64)?;
             metro.interest=Some(([camera.eye[0],-camera.eye[2]],radius));
-            metro.markers.refresh(&ground,camera,radius,self.game.view!=View::Overhead,self.settings.as_ref().map_or_else(||sop_app::persistence::graphics::AUTO_TIER.settings().street.few_reach,|s|s.metro_few_reach()))?;
+            metro.markers.refresh(&ground,[camera.eye[0],-camera.eye[2]],radius,self.game.view!=View::Overhead,self.settings.as_ref().map_or_else(||sop_app::persistence::graphics::AUTO_TIER.settings().street.few_reach,|s|s.metro_few_reach()))?;
             metro.markers.draw(&mut gpu.renderer,camera,gpu.config.width as f32/gpu.config.height as f32,self.game.view!=View::Overhead,post_sky.as_ref().map_or(0.,|s|s.lighting.dark))?;
             if let Some(frame)=metro.trip.frame()?{let prepared=metro.trip.prepared.as_ref().context("Metro actual ride picture")?;gpu.renderer.update_metro_ride(&prepared.geometry,Some(frame))?;true}else{gpu.renderer.clear_metro_ride();false}
         }else{false};

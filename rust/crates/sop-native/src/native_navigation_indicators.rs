@@ -43,6 +43,7 @@ struct Frame {
 /// Fixed inline App state with no heap at all: the refusal is a static text.
 #[derive(Default)]
 pub struct State {
+    marker_clocks: [f64;2],
     blink: Blinkers<Owner>,
     frame: Option<Frame>,
     steps: u64,
@@ -186,6 +187,7 @@ impl State {
     }
     /// Scene reset/rebind: no body or phase survives.
     pub fn reset(&mut self) {
+        self.marker_clocks=[0.;2];
         self.blink.reset();
         self.frame = None;
     }
@@ -266,6 +268,28 @@ impl App {
         let input = self.navigation_indicator_input();
         let dt = if self.game.paused { 0. } else { dt };
         self.navigation_indicators.step(dt, input);
+        if !self.metro_trip.active() {
+            if self.missions.as_ref().and_then(|m|m.target()).is_some() {self.navigation_indicators.marker_clocks[0]+=dt;}
+            if self.satnav.goal().is_some() {self.navigation_indicators.marker_clocks[1]+=dt;}
+        }
+    }
+    /// marker.ts and Satnav.pin are independent of route calculation. A
+    /// chosen pin may still be visible while the job's target also moves.
+    pub(super) fn road_goals(&self,world:&crate::GroundView<'_>)->[Option<sop_render::navigation_indicators::Destination>;2] {
+        if self.metro_trip.active() || self.menu_loading || self.held_start_preview() || self.photo.active(){
+            return [None;2];
+        }
+        let (job,contact)=self.missions.as_ref().map_or((None,false),|m|(m.target(),m.has_pedestrian_handoff()));
+        let picked=self.satnav.goal().map(|g|g.point());
+        let from=self.player_air.player_context().map_or_else(||crate::native_street_lamps::player_point(&self.game),|(_,p)|p);
+        std::array::from_fn(|i|{
+            let [x,y]=[job,picked][i]?;
+            let height=sop_core::support::guess(world,x,y).1;
+            Some(sop_render::navigation_indicators::Destination{
+                at:[x,height,-y],distance:(x-from[0]).hypot(y-from[1]),contact:i==0&&contact,
+                clock:self.navigation_indicators.marker_clocks[i],
+            })
+        })
     }
     /// Readonly: the kit is funded by the CURRENT streaming Cache.
     pub(super) fn navigation_indicators_funded(&self) -> bool {

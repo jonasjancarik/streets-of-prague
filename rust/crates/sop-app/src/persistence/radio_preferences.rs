@@ -289,6 +289,20 @@ impl RadioPreferences {
         store: &mut impl Storage,
         effects: &mut impl PolicyEffects,
     ) -> Result<PersistenceOutcome, EditError> {
+        self.edit_with_writer(change, effects, usize::MAX, |_, key, text| {
+            store.set_item(key, text).is_ok()
+        })
+    }
+
+    /// A native listener may own the same profile store it reads during notification.
+    /// Keep the write between reservation and notification without aliasing the store.
+    pub fn edit_with_writer<E: PolicyEffects>(
+        &mut self,
+        change: Change<'_>,
+        effects: &mut E,
+        max_retained: usize,
+        write: impl FnOnce(&mut E, &str, &str) -> bool,
+    ) -> Result<PersistenceOutcome, EditError> {
         let mut candidate = Self {
             blocked: self.blocked.clone(),
             distribution: self.distribution,
@@ -305,6 +319,12 @@ impl RadioPreferences {
             }
             Change::AllowedUnits { id, allowed } => candidate.allow_units(id, allowed)?,
         }
+        if candidate.retained_bytes().saturating_add(
+            self.listeners.capacity() * std::mem::size_of::<ListenerId>(),
+        ) > max_retained
+        {
+            return Err(EditError::Resource(ResourceError::Bytes));
+        }
         let text = candidate.encode().map_err(EditError::Resource)?;
         let policy = candidate.policy();
         let mut permit = effects
@@ -312,7 +332,7 @@ impl RadioPreferences {
             .map_err(EditError::Resource)?;
         self.blocked = candidate.blocked;
         self.distribution = candidate.distribution;
-        let persistence = if store.set_item(KEY, &text).is_ok() {
+        let persistence = if write(effects, KEY, &text) {
             PersistenceOutcome::Stored
         } else {
             PersistenceOutcome::Failed

@@ -166,6 +166,58 @@ impl Physics {
         }
         low
     }
+    fn each_hull_point(shape:crate::vehicle::Dimensions,cabin:Option<[f64;2]>,mut visit:impl FnMut(V)) {
+        let l = shape.length / 2.;
+        let w = shape.width / 2.;
+        let floor = (shape.height * 0.12).clamp(0.15, 0.26);
+        let boxy = shape.height > 1.9;
+        let top = w * if boxy { 0.96 } else { 0.86 };
+        let shoulder = shape.height * if boxy { 0.85 } else { 0.6 };
+        let cabin=cabin.unwrap_or([-l*0.6,l*0.5]);
+        let roof_back = if boxy { -l + 0.15 } else { cabin[0] + 0.2 };
+        let roof_front = if boxy {
+            (cabin[1] - 0.2).max(l - 1.1)
+        } else {
+            cabin[1] - 0.25
+        };
+        for y in [w, -w] {
+            for x in [l - 0.35, 0., 0.35 - l] {
+                visit(V::new(x, y, floor));
+            }
+        }
+        for y in [w - 0.2, 0.2 - w] {
+            for x in [l, -l] {
+                visit(V::new(x * 0.99, y, floor + 0.2));
+            }
+        }
+        for y in [w, -w] {
+            for x in [l - 0.2, 0., 0.2 - l] {
+                visit(V::new(x, y, shoulder));
+            }
+        }
+        for y in [top, -top] {
+            for x in [roof_front, roof_back] {
+                visit(V::new(x, y, shape.height));
+            }
+        }
+    }
+    /// Source hull sampled from the host's readback, without constructing
+    /// another mover or advancing any physical state.
+    pub fn external_clearance(car:&Car, g:&impl Ground)->Option<f64>{
+        car.external_motion?;
+        let spec=&car.four_wheel()?.physical_spec;
+        let [a,b,c]=car.axes.map(V::from_array);
+        let mut low=f64::INFINITY;
+        let mut known=true;
+        Self::each_hull_point(car.dimensions(),spec.cabin,|p|{
+            let at=V::from_array(car.origin)+a*p.x+b*p.y+c*p.z;
+            if !g.ready(at.x,at.y){known=false;return;}
+            let delta=at.z-g.height(at.x,at.y);
+            known&=delta.is_finite();
+            low=low.min(delta);
+        });
+        known.then_some(low.max(0.))
+    }
     pub fn clearance(&self, g: &impl Ground) -> f64 {
         let mut low = f64::INFINITY;
         for p in &self.hull {
@@ -315,40 +367,8 @@ impl Physics {
             contact: true,
             ..Default::default()
         });
-        let mut hull = Vec::new();
-        let l = shape.length / 2.;
-        let w = shape.width / 2.;
-        let floor = (shape.height * 0.12).clamp(0.15, 0.26);
-        let boxy = shape.height > 1.9;
-        let top = w * if boxy { 0.96 } else { 0.86 };
-        let shoulder = shape.height * if boxy { 0.85 } else { 0.6 };
-        let cabin=spec.cabin.unwrap_or([-l*0.6,l*0.5]);
-        let roof_back = if boxy { -l + 0.15 } else { cabin[0] + 0.2 };
-        let roof_front = if boxy {
-            (cabin[1] - 0.2).max(l - 1.1)
-        } else {
-            cabin[1] - 0.25
-        };
-        for y in [w, -w] {
-            for x in [l - 0.35, 0., 0.35 - l] {
-                hull.push(V::new(x, y, floor));
-            }
-        }
-        for y in [w - 0.2, 0.2 - w] {
-            for x in [l, -l] {
-                hull.push(V::new(x * 0.99, y, floor + 0.2));
-            }
-        }
-        for y in [w, -w] {
-            for x in [l - 0.2, 0., 0.2 - l] {
-                hull.push(V::new(x, y, shoulder));
-            }
-        }
-        for y in [top, -top] {
-            for x in [roof_front, roof_back] {
-                hull.push(V::new(x, y, shape.height));
-            }
-        }
+        let mut hull=Vec::with_capacity(20);
+        Self::each_hull_point(shape,spec.cabin,|point|hull.push(point));
         let around = Perimeter::new(shape).map_err(|_| crate::driving::RequiresFourWheel)?;
         let this = Self {
             mass: m,

@@ -4,6 +4,9 @@
 //! Its single 96B uniform is staged on the CPU and written at most once per
 //! rendered frame, at the common render boundary before that frame's submit.
 crate::antialiasing::visit::fields!(Kit; pipeline; owner,samples=>{owner.samples=samples;});
+#[path="navigation_destinations.rs"]
+pub(crate) mod destinations;
+pub use destinations::Destination;
 use anyhow::{Context, Result, ensure};
 use std::{
     mem::size_of,
@@ -126,6 +129,8 @@ pub struct Status {
     pub buffer_bytes: u64,
     pub taxi_buffer_bytes: u64,
     pub taxi_visible: bool,
+    pub job_visible: bool,
+    pub pin_visible: bool,
     pub gpu_allowance_bytes: u64,
     pub retained_cpu_bytes: usize,
 }
@@ -329,23 +334,35 @@ impl crate::Renderer {
             stats.triangles += 4;
         }
     }
-    pub fn update_taxi_marker(&mut self, marker: Option<TaxiMarker>) {
+    /// One packed 96-byte image for all three markers. No additional Queue
+    /// writes or uniform owners when a taxi and both destinations are visible.
+    pub fn update_road_markers(&mut self, taxi:Option<TaxiMarker>, goals:[Option<Destination>;2]) {
         if let Some(m) = self.navigation_indicators.as_mut().and_then(|k| k.marker.as_mut()) {
-            m.current = marker.and_then(TaxiMarker::uniform);
+            let mut u=taxi.and_then(TaxiMarker::uniform).unwrap_or(Uniform{model:[[0.;4];4],lamps:[[0.;4];2]});
+            for (i,goal) in goals.into_iter().enumerate(){
+                if let Some(d)=goal {d.stage(i,&mut u);}
+            }
+            m.current=(u.lamps[0][3]>0. || u.model[3][0]>0. || u.model[3][1]>0.).then_some(u);
         }
     }
-    pub(crate) fn flush_taxi_marker(&self) -> bool {
+    pub(crate) fn flush_road_markers(&self) -> bool {
         let Some(m) = self.indicator_kit().and_then(|k| k.marker.as_ref()) else {return false;};
         let Some(u) = &m.current else {return false;};
         self.queue.write_buffer(&m.uniform,0,bytemuck::bytes_of(u));
         true
     }
-    pub(crate) fn draw_taxi_marker(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut crate::diagnostics::DrawStats) {
+    pub(crate) fn draw_road_markers(&self, pass: &mut wgpu::RenderPass<'_>, stats: &mut crate::diagnostics::DrawStats) {
         if let Some(k) = self.indicator_kit() && let Some(m) = &k.marker {
             pass.set_pipeline(&k.pipeline);
             pass.set_bind_group(1, &m.bind, &[]);
-            pass.draw(12..132, 0..1);
-            stats.triangles += 40;
+            let Some(u)=&m.current else{return};
+            for slot in 0..3 {
+                let present=if slot==0 {u.lamps[0][3]>0.}else{u.model[3][slot-1]>0.};
+                if !present {continue;}
+                let first=if slot==0||u.lamps[1][slot-1]>0. {12}else{108};
+                pass.draw(first..132,slot as u32..slot as u32+1);
+                stats.triangles+=u64::from((132-first)/3);
+            }
         }
     }
     pub fn navigation_indicators_status(&self) -> Status {
@@ -361,7 +378,9 @@ impl crate::Renderer {
             queue_writes: s.writes,
             buffer_bytes: k.uniform.size(),
             taxi_buffer_bytes: k.marker.as_ref().map_or(0, |m| m.uniform.size()),
-            taxi_visible: k.marker.as_ref().is_some_and(|m| m.current.is_some()),
+            taxi_visible:k.marker.as_ref().and_then(|m|m.current).is_some_and(|u|u.lamps[0][3]>0.),
+            job_visible:k.marker.as_ref().and_then(|m|m.current).is_some_and(|u|u.model[3][0]>0.),
+            pin_visible:k.marker.as_ref().and_then(|m|m.current).is_some_and(|u|u.model[3][1]>0.),
             gpu_allowance_bytes: GPU_ALLOWANCE_BYTES * if k.marker.is_some() {2} else {1},
             retained_cpu_bytes: RETAINED_CPU_BYTES,
         }

@@ -5,6 +5,8 @@ use crate::{
     native_audio_preferences::{Persistence, ProfileMode, Receipt, RuntimeOutcome},
 };
 use sop_app::persistence::preferences::{AudioPrefs, Bus, Lang, PreferenceEdit};
+use sop_app::persistence::{preferences::PersistenceOutcome, radio_preferences::{Change, Distribution, EditError, Policy}};
+use sop_app::sound::radio::STATIONS;
 use std::fmt::Write;
 const ROWS: usize = 14;
 const WIDTH: usize = 48;
@@ -38,6 +40,7 @@ pub enum Action {
     Consumed,
     Sound(bool),
     Edit(PreferenceEdit),
+    Stations(Change<'static>),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Transition {
@@ -81,6 +84,8 @@ struct DisplayKey {
     radio_volume: u8,
 }
 pub struct Panel {
+    policy: Policy,
+    station_save: Option<Result<PersistenceOutcome, EditError>>,
     lang: Lang,
     open: bool,
     previous_pause: bool,
@@ -93,6 +98,8 @@ pub struct Panel {
 impl Default for Panel {
     fn default() -> Self {
         Self {
+            policy: Policy::default(),
+            station_save: None,
             lang: Lang::En,
             open: false,
             previous_pause: false,
@@ -122,8 +129,13 @@ impl Panel {
             self.cache = None;
         }
     }
+    pub fn sync_stations(&mut self, policy: Policy, result: Option<Result<PersistenceOutcome, EditError>>) {
+        self.policy = policy;
+        self.station_save = result;
+        self.cache = None;
+    }
     fn control_count(&self) -> u8 {
-        CONTROLS + if self.radio_available { 2 } else { 0 }
+        CONTROLS + if self.radio_available { 3 + STATIONS.len() as u8 } else { 0 }
     }
     pub fn is_open(&self) -> bool {
         self.open
@@ -193,6 +205,18 @@ impl Panel {
                     _ => !value,
                 };
                 match self.selected {
+                    10 => {
+                        let audience = self.policy.distribution == Distribution::Audience;
+                        if target(audience) == audience { return Action::Consumed; }
+                        Action::Stations(Change::Distribution(if audience { Distribution::Random } else { Distribution::Audience }))
+                    }
+                    i @ 11.. => {
+                        let index = usize::from(i - 11);
+                        let old = self.policy.allowed[index];
+                        let allowed = target(old);
+                        if old == allowed { return Action::Consumed; }
+                        Action::Stations(Change::Allowed { id: STATIONS[index].id, allowed })
+                    }
                     0 => {
                         let on = target(prefs.on);
                         if on == prefs.on {
@@ -260,6 +284,14 @@ impl Panel {
                 _ => Save::Automatic,
             },
         };
+        let station_row = self.selected >= 10;
+        let save = if station_row && s.profile == ProfileMode::Ready {
+            match self.station_save {
+                Some(Ok(PersistenceOutcome::Stored)) => Save::Stored,
+                Some(Ok(PersistenceOutcome::Failed)) => Save::Failed,
+                _ => Save::Automatic,
+            }
+        } else { save };
         let key = DisplayKey {
             selected: self.selected,
             on: s.prefs.on,
@@ -273,13 +305,13 @@ impl Panel {
                 Output::Error => 3,
             },
             save,
-            apply_failed: s.last.is_some_and(|r| {
+            apply_failed: if station_row { self.station_save.is_some_and(|r| r.is_err()) } else { s.last.is_some_and(|r| {
                 matches!(
                     r.runtime,
                     RuntimeOutcome::Parameter(audio::MixSubmit::Full | audio::MixSubmit::Invalid)
                         | RuntimeOutcome::RadioRejected(_)
                 )
-            }),
+            }) },
             radio_available: self.radio_available,
             radio_on: s.prefs.radio_on,
             radio_volume: slider_percent(s.prefs.volume(Bus::Radio)),
@@ -314,14 +346,17 @@ impl Panel {
             self.lines[2].push_str(t("COULD NOT APPLY SOUND CHANGE"));
         }
         let first = usize::from(key.selected).saturating_sub(7);
+        if station_row && self.lines[2].is_empty() && !self.policy.allowed.contains(&true) {
+            self.lines[2].push_str(t("NO STATIONS SELECTED"));
+        }
         if key.radio_available && self.lines[2].is_empty() {
             write!(
                 self.lines[2],
                 "{}-{} {} {} {}",
                 first + 1,
-                (first + 8).min(10),
+                (first + 8).min(usize::from(self.control_count())),
                 t("OF"),
-                10,
+                self.control_count(),
                 t("SETTINGS")
             )
             .unwrap();
@@ -337,8 +372,10 @@ impl Panel {
             "NOISE CANCELLATION",
             "CAR RADIO",
             "RADIO VOLUME",
+            "NEW CARS",
         ]
-        .iter()
+        .into_iter()
+        .chain(STATIONS.iter().map(|s| s.name))
         .take(usize::from(self.control_count()))
         .enumerate()
         .skip(first)
@@ -356,6 +393,11 @@ impl Panel {
                 0 => line.push_str(t(if key.on { "ON" } else { "OFF" })),
                 7 => line.push_str(t(if key.anc { "ON" } else { "OFF" })),
                 8 => line.push_str(t(if key.radio_on { "ON" } else { "OFF" })),
+                10 => line.push_str(t(match self.policy.distribution {
+                    Distribution::Random => "EQUAL CHANCE",
+                    Distribution::Audience => "BY AUDIENCE",
+                })),
+                i @ 11.. => line.push_str(t(if self.policy.allowed[i - 11] { "ON" } else { "OFF" })),
                 9 => write!(line, "{:3} %", key.radio_volume).unwrap(),
                 i => write!(line, "{:3} %", key.volumes[i - 1]).unwrap(),
             };
@@ -379,6 +421,10 @@ fn text(lang: Lang, en: &str) -> &str {
     }
     match en {
         "SOUND SETTINGS - GAME PAUSED" => "Nastavení zvuku - hra pozastavena",
+        "NEW CARS" => "Stanice v novém autě",
+        "EQUAL CHANCE" => "Stejná šance",
+        "BY AUDIENCE" => "Dle posluchačů",
+        "NO STATIONS SELECTED" => "Není vybrána žádná stanice",
         "SOUND" => "Zvuk",
         "ENGINE" => "Motor",
         "TYRES" => "Pneumatiky",
@@ -529,6 +575,34 @@ mod tests {
                 .any(|r| r.contains("RADIO"))
         );
     }
+    #[test]
+    fn station_rows_scroll_and_target_the_real_source_ids() {
+        let prefs = prefs();
+        let mut p = Panel::default();
+        p.toggle(false);
+        p.set_radio_available(true);
+        assert!(p.pointer_focus(10));
+        assert!(matches!(p.input(Key::Right,&prefs),Action::Stations(Change::Distribution(Distribution::Audience))));
+        let policy = Policy { distribution: Distribution::Audience, allowed: [false; 10] };
+        p.sync_stations(policy, Some(Ok(PersistenceOutcome::Failed)));
+        assert!(matches!(p.input(Key::Right,&prefs),Action::Consumed));
+        for (i,s) in STATIONS.iter().enumerate() {
+            p.input(Key::Down, &prefs);
+            for lang in [Lang::En, Lang::Cs] {
+                p.set_language(lang);
+                let mut snap = snapshot(&prefs);
+                snap.profile = ProfileMode::Ready;
+                let rows = p.rows(snap);
+                assert!(rows[10].contains(s.name));
+                assert!(rows[2].contains(text(lang, "NO STATIONS SELECTED")));
+                assert!(rows[11].contains(text(lang, "COULD NOT SAVE SETTINGS")));
+                assert_eq!(p.pointer_item(10),Some(11+i));
+                assert!(matches!(p.input(Key::Activate,&prefs),Action::Stations(Change::Allowed{id,allowed:true}) if id==s.id));
+            }
+        }
+        p.input(Key::Down,&prefs);
+        assert_eq!(p.selection(),0);
+    }
     fn prefs() -> AudioPrefs {
         AudioPrefs {
             on: true,
@@ -627,9 +701,10 @@ mod tests {
         assert_eq!(p.revision(), revision);
         assert!(p.rows(s).iter().all(|l| {
             l.len() <= WIDTH
-                && l.bytes()
+                && l.strip_suffix(" [<] [>]").unwrap_or(l).bytes()
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b" -/.:%".contains(&b))
         }));
+        assert!(p.rows(s)[3..11].iter().all(|line| line.ends_with(" [<] [>]")));
         assert_eq!(p.rows(s)[11], "CHANGES LAST THIS SESSION");
         let failed = Receipt {
             persistence: Persistence::Failed,

@@ -56,10 +56,16 @@ pub struct NearView {
     pub reach: f32,
     pub cockpit: Option<CityActorId>,
 }
+/// Shared with bus pictures. Custom overhead adds the exact graphics.ts
+/// five-metre steps, only in detailed pictures without a cockpit.
+pub fn source_car_reach(reach:f64, detailed:bool, cockpit:bool)->bool {
+    [12.,16.,20.,30.,40.,60.].contains(&reach)
+        || (detailed && !cockpit && (15. ..=140.).contains(&reach) && reach % 5. == 0.)
+}
 impl NearView {
     fn validate(self) -> Result<()> {
         ensure!(
-            [12., 16., 20., 30., 40., 60.].contains(&self.reach),
+            source_car_reach(f64::from(self.reach), self.street, self.cockpit.is_some()),
             "near traffic requires explicit source quality reach"
         );
         ensure!(
@@ -917,7 +923,7 @@ fn pipelines(
     material: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> [crate::sun_shadows::Pipeline; 2] {
+) -> ([crate::sun_shadows::Pipeline; 2], Vec<impl Future<Output = Result<()>> + use<>>) {
     let mut groups = vec![Some(&r.camera_layout), Some(pose), Some(material)];
     if let Some(s) = shared {
         groups.push(Some(s));
@@ -933,7 +939,9 @@ fn pipelines(
         label: Some("source near traffic instanced hatch material"),
         source: wgpu::ShaderSource::Wgsl(code.into()),
     });
-    [false, true].map(|glass| {
+    use crate::antialiasing::street_variants;
+    street_variants::prepare(r, |slot| {
+        let glass = slot == 1;
         crate::sun_shadows::Pipeline::new(&r.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("retained actual near ordinary car"),
                 layout: Some(&layout),
@@ -975,7 +983,7 @@ fn pipelines(
                 multiview_mask: None,
                 cache: None,
             })
-    })
+    }, street_variants::pop)
 }
 impl Renderer {
     pub fn take_retiring_city_motion(&mut self) -> Option<MotionHistory> {
@@ -1172,17 +1180,20 @@ impl Renderer {
                     .clone(),
             })
             .collect();
-        let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
-        let source = source_code.map(|code| {
-            pipelines(
+        let (legacy, legacy_workers) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
+        let (source, source_workers) = if let Some(code) = source_code {
+            let (bank, workers) = pipelines(
                 self,
                 code,
                 &pose_layout,
                 &material_layout,
                 shared,
                 scene.as_ref().unwrap().samples,
-            )
-        });
+            );
+            (Some(bank), workers)
+        } else {
+            (None, Vec::new())
+        };
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
@@ -1191,6 +1202,9 @@ impl Renderer {
             "Source complete traffic bank acknowledgement").await?;
         let validation = validation.await;
         let oom = oom.await;
+        for checked in [legacy_workers, source_workers].into_iter().flatten() {
+            checked.await?;
+        }
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("near traffic complete GPU preparation: {e}");
         }
@@ -1436,9 +1450,7 @@ impl Renderer {
             player,
             formed_frame.is_some(),
         )?;
-        let (cam, far_status, far_ranges) =
-            far.frame
-                .prepare(camera, aspect, &far.bounds, near.frame.far.iter().copied())?;
+        let staged = far.frame.stage(camera, aspect, &far.bounds, near.frame.far.iter().copied())?;
         if let Some(installed) = &mut self.formed_sedan {
             installed
                 .ready
@@ -1449,10 +1461,8 @@ impl Renderer {
         let near_calls=near.instances.write(&self.queue,bytemuck::cast_slice(&near.frame.packed))
             +near.external.write(&self.queue,bytemuck::cast_slice(&near.frame.external))
             +near.dents.write(&self.queue,bytemuck::cast_slice(&near.frame.dents));
-        if !far.frame.packed.is_empty() {
-            self.queue
-                .write_buffer(&far.instances, 0, bytemuck::cast_slice(&far.frame.packed));
-        }
+        let far_bytes = far.frame.upload(&staged,&self.queue,&far.instances);
+        let super::Staged {camera:cam, status:far_status, ranges:far_ranges,..}=staged;
         let formed_calls=if let (Some(installed), Some(frame)) = (&mut self.formed_sedan, formed_frame) {
             installed.ready.publish(&self.queue, frame)
         }else{0};
@@ -1465,9 +1475,9 @@ impl Renderer {
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
             u.0 += (near.frame.packed.len() * (INSTANCE_BYTES+size_of::<crate::hatch::ExternalWheels>()+size_of::<dents::Dents>())
-                + far.frame.packed.len() * super::INSTANCE_BYTES) as u64;
+                ) as u64 + far_bytes;
             u.1 +=
-                near_calls + u64::from(!far.frame.packed.is_empty());
+                near_calls + u64::from(far_bytes>0);
             if formed_frame.is_some() {
                 u.0 += (near.frame.formed.len() * crate::formed_sedan::POSE_BYTES) as u64 + 16;
                 u.1 += formed_calls;
@@ -1522,6 +1532,18 @@ mod tests {
                     assert_eq!(read, d >= reach*reach && d < outer*outer);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn overhead_selection_keeps_source_steps_and_cockpit_constraints(){
+        for reach in [15.,25.,65.,140.] {
+            assert!(source_car_reach(reach,true,false));
+            assert!(!source_car_reach(reach,false,false));
+            assert!(!source_car_reach(reach,true,true));
+        }
+        for reach in [0.,10.,14.,62.5,145.,f64::NAN] {
+            assert!(!source_car_reach(reach,true,false));
         }
     }
 

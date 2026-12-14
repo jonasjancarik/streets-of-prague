@@ -236,7 +236,7 @@ impl State {
     pub fn picture(
         &mut self,
         r: &mut Renderer,
-        camera: sop_core::Camera,
+        near: [f64;3],
         street: bool,
         quality:sop_app::persistence::graphics::Street,
     ) -> Result<()> {
@@ -262,7 +262,7 @@ impl State {
                     bob * 0.6 * (b.phase * 1.1 + 1.).sin(),
                     bob * 0.4 * (b.phase * 0.9 + 2.).sin(),
                 );
-            let distance2=at.distance_squared(glam::DVec3::from_array(camera.eye));
+            let distance2=at.distance_squared(glam::DVec3::from_array(near));
             Self::detail_at(&mut self.close[i],&mut self.occupant_close[i],street,distance2,quality,b.kind==boats::Kind::Cruise);
             self.instances.push(sop_render::river_boats::Instance {
                 boat: i,
@@ -552,7 +552,7 @@ impl App {
             self.game.walker.vy = 0.;
             self.game.walker_support = support;
         } else {
-            if self.game.walker.flight.is_some() || self.game.walker_support.level != Some(0) {
+            if !crate::native_interaction::street_level(&self.game) {
                 return Ok(false);
             }
             let p = [self.game.walker.x, self.game.walker.y];

@@ -261,6 +261,9 @@ impl Renderer {
     }
     fn update_particle_rows(&mut self,input:&[Packet])->Result<()>{
         ensure!(input.len()<=CAPACITY,"Source puff actual capacity");
+        let mut counts=[0u32;5];
+        let mut sorted=true;
+        let mut last=0;
         for p in input {
             ensure!(
                 p.iter().flatten().all(|v| v.is_finite())
@@ -268,15 +271,26 @@ impl Renderer {
                     && p[2][3].fract() == 0.,
                 "fire puff finite typed packet"
             );
+            let kind=p[2][3] as usize;
+            counts[kind]+=1;
+            sorted &= last<=kind;
+            last=kind;
         }
         let p = self.fire_particles.as_mut().unwrap();
         ensure!(p.sequence < u64::MAX, "fire puff sequence exhausted");
         p.rows.clear();
-        for kind in 0..5 {
-            let start = p.rows.len() as u32;
-            p.rows
-                .extend(input.iter().filter(|v| v[2][3] == kind as f32).copied());
-            p.ranges[kind] = start..p.rows.len() as u32;
+        // The host already submits complete sprite lists in kind order.
+        // Preserve the stable grouping contract for independent callers.
+        if sorted {
+            p.rows.extend_from_slice(input);
+        }
+        let mut start=0;
+        for (kind,count) in counts.into_iter().enumerate() {
+            if !sorted && count>0 {
+                p.rows.extend(input.iter().filter(|v|v[2][3]==kind as f32).copied());
+            }
+            p.ranges[kind]=start..start+count;
+            start+=count;
         }
         if !p.rows.is_empty() {
             self.queue
@@ -299,4 +313,13 @@ impl Renderer {
             p.ranges.fill(0..0);
         }
     }
+}
+
+#[test]
+fn spark_width_and_chip_world_projection_validate() {
+    let code = shader().unwrap();
+    let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
+    use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module).unwrap();
 }

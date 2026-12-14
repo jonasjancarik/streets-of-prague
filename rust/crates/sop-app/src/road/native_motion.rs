@@ -141,9 +141,21 @@ impl Candidates {
         Ok(())
     }
 }
+/// Borrowed only for the current crash notification, before the next pair.
+pub enum Smash<'a> {
+    Road {
+        event: ContactEvent,
+        car: &'a sop_core::driving::Car,
+        level: i32,
+        velocity_b: [f64;2],
+        paint: Option<&'a str>,
+    },
+    Rail { point:[f64;2], speed:f64 },
+}
 /// Real source rider side effects, owned outside the car controller. Admission
 /// must reserve the required person/visual/bag resources before the same shunt.
 pub trait CycleEffects {
+    fn smash(&mut self, _hit: Smash<'_>) {}
     fn contact_support_pending(&self)->bool{false}
     /// A native sealed contact can retain its exact candidate until real support
     /// arrives. Legacy wrappers keep their existing explicit refusal.
@@ -1316,6 +1328,7 @@ impl NativeMotion {
             body_contact::smash_for_roles(a, Role::Loose, b, b_role, contact, true, false)
                 .map_err(Error::Contact)?;
         }
+        if event.crash { self.notify_smash(game,traffic,effects,event)?; }
         self.events.push(event);
         if let Some(i) = bi {
             self.loose[i].settled = false;
@@ -1531,6 +1544,7 @@ impl NativeMotion {
             };
             body_contact::smash_for_roles(ac, ar, bc, br, c, br != Role::Traffic, false)
                 .map_err(Error::Contact)?;
+            if event.crash { self.notify_smash(game,traffic,effects,event)?; }
             self.events.push(event);
             if let Some(i) = ai {
                 self.loose[i].settled = false;
@@ -1572,6 +1586,20 @@ impl NativeMotion {
             }
             v.vehicle.complete_source_contact_release();
         }
+        Ok(())
+    }
+    fn notify_smash(
+        &self, host:&impl HostBodies, traffic:&impl TrafficAccess,
+        effects:&mut impl CycleEffects, event:ContactEvent,
+    )->Result<(),Error>{
+        let a=self.actual_body(host,traffic,event.a)?;
+        let b=self.actual_body(host,traffic,event.b)?.car;
+        let paint=host.body_paint(event.a).or_else(||{
+            let Key::City(id)=event.a else{return None};
+            self.vehicle(id).or_else(||traffic.vehicle(id)).map(|v|v.paint())
+        });
+        effects.smash(Smash::Road{event,car:a.car,level:a.support.level.unwrap_or(0),
+            velocity_b:[b.vx,b.vy],paint});
         Ok(())
     }
     fn actual_body<'a>(

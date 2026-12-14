@@ -1,7 +1,11 @@
 //! Source fire.ts/Sprites/Water cosmetic state on the shared fixed prefix.
 //! Seeded emission draws remain in Source order; sprite rotation/water jitter
 //! use an independent cosmetic stream, like Source Math.random, never Game RNG.
+#[path="native_debris.rs"]
+mod debris;
+pub(crate) use debris::Hit;
 use crate::native_fires::Body;
+use std::collections::VecDeque;
 use sop_core::{
     fire::{Blaze, Key},
     network::{DriveGraph, GraphMemory, NetworkError},
@@ -55,7 +59,7 @@ impl Puff {
     }
 }
 pub(crate) struct Particles {
-    lists: [Vec<Puff>; 5],
+    lists: [VecDeque<Puff>; 5],
     rows: Vec<Packet>,
     cosmetic: u32,
     epoch:u32,
@@ -74,7 +78,7 @@ impl Particles {
         }
         let memory = graph.budget().reserve_memory(bytes)?;
         Ok(Self {
-            lists: CAPS.map(Vec::with_capacity),
+            lists: CAPS.map(VecDeque::with_capacity),
             rows: Vec::with_capacity(CAPS.iter().sum()),
             cosmetic: epoch.wrapping_add(0x9e3779b9),
             epoch,
@@ -91,9 +95,9 @@ impl Particles {
         p.rotation = self.cosmetic() * std::f64::consts::TAU;
         p.seed = self.cosmetic();
         if self.lists[kind].len() == CAPS[kind] {
-            self.lists[kind].remove(0);
+            self.lists[kind].pop_front();
         }
-        self.lists[kind].push(p);
+        self.lists[kind].push_back(p);
     }
     pub fn emit(
         &mut self,
@@ -374,7 +378,7 @@ impl Particles {
     pub fn advance(
         &mut self,
         dt: f64,
-        mut floor: impl FnMut(Key, [f64; 2]) -> Option<f64>,
+        mut floor: impl FnMut(Option<Key>, [f64; 2]) -> Option<f64>,
     ) -> Result<(), NetworkError> {
         if !dt.is_finite() || !(0. ..=0.05).contains(&dt) {
             return Err(NetworkError::Invalid("Source fire particle fixed credit"));
@@ -405,7 +409,8 @@ impl Particles {
                 if let Some(old) = p.floor {
                     if p.point[2] < old
                         && p.velocity[2] < 0.
-                        && let Some(height) = p.key.and_then(|key|floor(key, [p.point[0], p.point[1]]))
+                        && kind==3
+                        && let Some(height) = floor(p.key, [p.point[0], p.point[1]])
                     {
                         p.floor = Some(height + p.lift);
                     }
@@ -475,8 +480,8 @@ impl Particles {
             }
         }
     }
-    pub fn packets(&mut self, tint: [f64; 3]) -> Result<&[Packet], NetworkError> {
-        if !tint.into_iter().all(|v| v.is_finite() && v >= 0.) {
+    pub fn packets(&mut self, tint: [f64; 3], pixels:u32) -> Result<&[Packet], NetworkError> {
+        if pixels==0 || !tint.into_iter().all(|v| v.is_finite() && v >= 0.) {
             return Err(NetworkError::Invalid("actual Source sprite tint"));
         }
         self.rows.clear();
@@ -523,7 +528,10 @@ impl Particles {
                     ],
                     [rgb[0], rgb[1], rgb[2], alpha],
                     [p.rotation.cos(), p.rotation.sin(), p.seed, kind as f64],
-                    [p.velocity[0], p.velocity[2], -p.velocity[1], k],
+                    // Spark width clamps to 0.8 physical pixels. Shader uses
+                    // the active camera's own projection, also in reflections.
+                    [p.velocity[0], p.velocity[2], -p.velocity[1],
+                        if kind==2 {1.6/f64::from(pixels)} else {k}],
                 ]
                 .map(|r| r.map(|v| v as f32));
                 if !row.iter().flatten().all(|v| v.is_finite()) {

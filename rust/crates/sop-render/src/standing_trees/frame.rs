@@ -13,6 +13,7 @@ pub(super) struct Packed {
 const _: () = assert!(size_of::<Packed>() == 128);
 #[derive(Clone, Copy)]
 pub struct Input {
+    pub outline:Option<CarOutline>,
     pub camera: sop_core::Camera,
     pub aspect: f32,
     pub detail: bool,
@@ -65,7 +66,7 @@ pub(super) struct Frame {
     last_canopy: bool,
     last_half: f64,
     last_active: bool,
-    pub uniform: [f32; 16],
+    pub uniform: [f32; 32],
 }
 impl Frame {
     pub fn new() -> Result<Self> {
@@ -84,7 +85,7 @@ impl Frame {
             last_canopy: false,
             last_half: 0.,
             last_active: false,
-            uniform: [0.; 16],
+            uniform: [0.; 32],
         })
     }
     pub fn cpu_bytes(&self) -> usize {
@@ -279,7 +280,7 @@ impl Frame {
         }
         let wind = [1.5 + 5. * input.storm, 0.6 + 2. * input.storm];
         let blow = (wind[0] * wind[0] + wind[1] * wind[1]).sqrt();
-        self.uniform = [
+        self.uniform[..16].copy_from_slice(&[
             input.season[0],
             input.season[1],
             input.season[2],
@@ -296,13 +297,14 @@ impl Frame {
             0.,
             0.,
             0.,
-        ];
+        ]);
+        CarOutline::write(input.outline,&mut self.uniform[16..]);
         if let Some(cut) = input.cut {
-            self.uniform[12..].copy_from_slice(&cut);
+            self.uniform[12..16].copy_from_slice(&cut);
         }
         self.status.wood_detail=input.wood_detail;
         if !changed {
-            self.status.upload_bytes = 64;
+            self.status.upload_bytes = FRAME_BYTES;
             return Ok(false);
         }
         let mut status = Status {
@@ -411,7 +413,7 @@ impl Frame {
             return Err(e);
         }
         status.packed = self.packed.len();
-        status.upload_bytes = 64 + self.packed.len() * size_of::<Packed>();
+        status.upload_bytes = FRAME_BYTES + self.packed.len() * size_of::<Packed>();
         self.status = status;
         self.last_eye = input.camera.eye;
         self.last_direction = direction;
@@ -478,6 +480,7 @@ mod tests {
         let owners = Arc::strong_count(&world);
         let h = world.ground(2.7, -184.);
         let mut input = Input {
+            outline:None,
             camera: sop_core::Camera {
                 eye: [2.7, h + 1.75, 184.],
                 target: [2.7, h + 1.75, 174.],
@@ -505,7 +508,7 @@ mod tests {
         let rebuilds = frame.status.rebuilds;
         assert!(!frame.prepare(input, &mut |v| v(&world))?);
         assert_eq!(frame.status.rebuilds, rebuilds);
-        assert_eq!(frame.status.upload_bytes, 64);
+        assert_eq!(frame.status.upload_bytes, FRAME_BYTES);
         let original=bytemuck::cast_slice::<Packed,u8>(&frame.packed).to_vec();
         let ranges=frame.ranges.clone();
         for wood in [0.5,0.75,1.] {input.wood_detail=wood;assert!(!frame.prepare(input,&mut |v|v(&world))?);assert_eq!(frame.status.wood_detail,wood);assert_eq!(frame.ranges,ranges);assert_eq!(bytemuck::cast_slice::<Packed,u8>(&frame.packed),original);assert_eq!(frame.status.rebuilds,rebuilds);}

@@ -48,7 +48,9 @@ pub struct BagPose {
     pub age: f64,
     pub model: [[f32; 4]; 4],
 }
+pub type CrashSink<'a> = dyn FnMut(native_motion::Smash<'_>, &mut dyn FnMut()->f64) + 'a;
 pub struct Inputs<'a> {
+    pub crash: Option<&'a mut CrashSink<'a>>,
     pub crowd: &'a mut NativeCrowd,
     pub graph: &'a WalkGraph,
     pub wardrobe: Wardrobe,
@@ -495,6 +497,9 @@ impl NativeCycleContacts {
     }
 }
 impl<G: Ground> CycleEffects for Step<'_, '_, G> {
+    fn smash(&mut self, hit:native_motion::Smash<'_>) {
+        if let Some(crash)=&mut self.input.crash { crash(hit,self.input.random); }
+    }
     #[cfg(feature="rapier-physics")]
     fn contact_support_pending(&self)->bool{self.owner.contact_support.is_some()}
     #[cfg(feature="rapier-physics")]

@@ -273,6 +273,7 @@ mod tests {
         let mut random = || panic!("contact support cannot draw Source RNG");
         let mut ready = |_: &Person| true;
         let mut input = Inputs {
+            crash: None,
             crowd: &mut crowd,
             graph: &graph,
             wardrobe: Wardrobe::default(),

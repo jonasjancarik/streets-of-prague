@@ -160,6 +160,16 @@ impl App {
                 height: p.view_height(),
                 lead: 0.25,
             }
+        } else if let Some((_, air)) = self.player_air.current() {
+            let [x,y]=air.point;
+            let surface=crate::GroundView::new(&mvp.world,self.streaming.as_ref()).ground(x,y);
+            Actor {
+                point: air.point,
+                velocity: air.velocity,
+                height: 130. + air.velocity[0].hypot(air.velocity[1])*2.5
+                    + (air.z-surface)/self.overhead_zoom.factor(),
+                lead: 0.7,
+            }
         } else if self.game.driving {
             let c = &self.game.car;
             Actor {
@@ -169,14 +179,20 @@ impl App {
                 lead: 0.7,
             }
         } else if let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
-            // Source passenger camera: seat() publishes the actual tram
-            // velocity onto Walker; the ride's scale controls overhead reach.
+            // seat() publishes the actual velocity onto Walker for both roles.
+            let (height,lead) = if owner.driving() {
+                let actual = owner.ride.actual(&owner.service)
+                    .map_err(|e|anyhow::anyhow!("driven tram viewpoint: {e:?}"))?;
+                (120. + actual.speed*3.4,0.7)
+            } else {
+                (125. + (owner.ride.scale - 1.) * 12.,0.5)
+            };
             let w = &self.game.walker;
             Actor {
                 point: [w.x, w.y],
                 velocity: [w.vx, w.vy],
-                height: 125. + (owner.ride.scale - 1.) * 12.,
-                lead: 0.5,
+                height,
+                lead,
             }
         } else {
             let w = &self.game.walker;
@@ -366,7 +382,7 @@ impl App {
         if !self.options.stream || !self.options.source_atmosphere {
             return Ok(());
         }
-        let street = self.render_detail();
+        let street = self.render_models();
         let Some(source) = self.street_lamp_source.as_ref() else {
             return Ok(());
         };

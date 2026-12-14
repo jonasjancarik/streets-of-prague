@@ -4,13 +4,16 @@ crate::antialiasing::visit::fields!(Ready; pipeline; owner,samples=>{owner.sampl
 mod filtering;
 pub mod assets;
 mod frame;
+mod car_outline;
+pub use car_outline::CarOutline;
+const FRAME_BYTES:usize=std::mem::size_of::<[f32;32]>();
 mod fine_leaves;
-pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
+pub const LOOK_CPU_BYTES:usize=std::mem::size_of::<CarOutline>()+std::mem::size_of::<(std::sync::Arc<sop_world::models::standing_trees::wood::PreparedWood>,wgpu::Buffer,wgpu::Buffer)>()+fine_leaves::CPU_BYTES + std::mem::size_of::<(Input,Status,bool,std::sync::Mutex<[bool;2]>)>();
 /// Complete immutable model, images and pose bank, unchanged by the leaf chip.
-pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+699_708+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+64) as u64;
+pub const GPU_RETAINED_BYTES:u64=assets::GPU_BYTES+699_708+sop_world::models::standing_trees::wood::GPU_BYTES as u64+(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 /// Cold image+geometry Queue staging (5,502,868B), including the temporary
 /// 32B mip uniforms, is smaller than the bounded once-per-render pose upload.
-pub const GPU_QUEUE_BYTES:u64=(frame::MAX_PACKED*128+64) as u64;
+pub const GPU_QUEUE_BYTES:u64=(frame::MAX_PACKED*128+FRAME_BYTES) as u64;
 pub const GPU_ALLOWANCE_BYTES:u64=GPU_RETAINED_BYTES+GPU_QUEUE_BYTES;
 const _:()=assert!(GPU_RETAINED_BYTES<=16*1024*1024&&GPU_ALLOWANCE_BYTES<512*1024*1024);
 use anyhow::{Context, Result, ensure};
@@ -165,7 +168,7 @@ impl crate::Renderer {
             + (source.vertices().len() * 108
                 + source.indices().len() * 4
                 + frame::MAX_PACKED * size_of::<frame::Packed>()
-                + 64 + sop_world::models::standing_trees::wood::GPU_BYTES) as u64;
+                + FRAME_BYTES + sop_world::models::standing_trees::wood::GPU_BYTES) as u64;
         ensure!(bytes == GPU_RETAINED_BYTES && bytes <= 16 * 1024 * 1024, "standing retained GPU cap/invoice");
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
@@ -181,7 +184,7 @@ impl crate::Renderer {
                 wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: std::num::NonZeroU64::new(64),
+                    min_binding_size: std::num::NonZeroU64::new(FRAME_BYTES as u64),
                 },
             ),
             (
@@ -231,7 +234,7 @@ impl crate::Renderer {
             });
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("standing actual season/weather/sway/cut"),
-            size: 64,
+            size: FRAME_BYTES as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -443,7 +446,7 @@ impl crate::Renderer {
     pub(crate) fn flush_standing_trees(&self)->Result<(u64,u64)>{
         let Some(ready)=&self.standing_trees else{return Ok((0,0));};ready.check(self)?;
         let mut dirty=ready.upload.lock().unwrap();let mut bytes=0;let mut calls=0;
-        if dirty[0]{self.queue.write_buffer(&ready.uniform,0,bytemuck::cast_slice(&ready.frame.uniform));bytes+=64;calls+=1;}
+        if dirty[0]{self.queue.write_buffer(&ready.uniform,0,bytemuck::cast_slice(&ready.frame.uniform));bytes+=FRAME_BYTES as u64;calls+=1;}
         if dirty[1]&&!ready.frame.packed.is_empty(){self.queue.write_buffer(&ready.poses,0,bytemuck::cast_slice(&ready.frame.packed));bytes+=(ready.frame.packed.len()*128) as u64;calls+=1;}
         *dirty=[false;2];Ok((bytes,calls))
     }
@@ -466,7 +469,7 @@ impl crate::Renderer {
                     + (r.source.vertices().len() * 108
                         + r.source.indices().len() * 4
                         + frame::MAX_PACKED * 128
-                        + 64 + sop_world::models::standing_trees::wood::GPU_BYTES) as u64,
+                        + FRAME_BYTES + sop_world::models::standing_trees::wood::GPU_BYTES) as u64,
             )
         })
     }

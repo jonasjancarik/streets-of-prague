@@ -70,19 +70,15 @@ impl App {
             .context("actual inspector figures unavailable")?;
         let world = GroundView::new(&mvp.world, Some(stream));
         let bodies = self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context());
+        let aspect=self.window.as_ref().map_or(1.,|w|{let s=w.inner_size();s.width.max(1)as f64/s.height.max(1)as f64});
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,self.overhead_zoom.offscreen_radius(camera.fov,aspect)?);
         let environment = native_police_main::Environment {
             world: &world,
             stream,
             signals: self.signal_head_placement.as_ref(),
             clock: self.progress.clock.t,
-            camera,
-            radius: self.overhead_zoom.offscreen_radius(
-                camera.fov,
-                self.window.as_ref().map_or(1., |w| {
-                    let s = w.inner_size();
-                    s.width.max(1) as f64 / s.height.max(1) as f64
-                }),
-            )?,
+            centre,
+            radius,
             nearby: Some(nearby),
         tracks:self.police.tracks.as_ref(),
         };

@@ -6,7 +6,7 @@ use anyhow::{Result, ensure};
 use sop_app::persistence::{
     Storage,
     preferences::{self, PersistenceOutcome},
-    radio_preferences::{ListenerId, RadioPreferences, ResourceError},
+    radio_preferences::{Change, EditError, ListenerId, Policy, PolicyEffects, RadioPreferences, ResourceError},
 };
 use std::{any::Any, io, sync::Arc};
 const MAX_CARS: usize = 1025;
@@ -26,7 +26,7 @@ pub struct Session {
     source: RadioOwner,
     media: media::Owner,
     workers: live_workers::Pool,
-    _preferences: RadioPreferences,
+    preferences: RadioPreferences,
     cars: Vec<Car>,
     played: [Option<source::StreamToken>; 2],
     intent: bool,
@@ -180,7 +180,7 @@ impl Prepared {
             source: owner,
             media: self.media,
             workers: self.workers,
-            _preferences: self.prefs,
+            preferences: self.prefs,
             cars: self.cars,
             played: [None; 2],
             intent,
@@ -280,6 +280,45 @@ impl Session {
         }
         self.cars.retain(|c| c.key != key);
         true
+    }
+    pub fn station_policy(&self) -> Policy {
+        self.preferences.policy()
+    }
+    pub fn edit_stations(
+        &mut self,
+        change: Change<'_>,
+        sound: &mut Sound,
+        store: &mut impl Storage,
+    ) -> Result<PersistenceOutcome, EditError> {
+        let target = self.source.controller().owner().map(|car| car.key);
+        let mut listener = StationListener {
+            owner: &mut self.source,
+            media: &mut self.media,
+            sound,
+            host: Host {
+                workers: &self.workers,
+                store,
+                cars: &mut self.cars,
+                target,
+                known_target: target.is_some(),
+                intent: &mut self.intent,
+                persistence: &mut self.persistence,
+                fail: &mut self.failed_station,
+                open: None,
+            },
+        };
+        let outcome = self.preferences.edit_with_writer(
+            change,
+            &mut listener,
+            PREFERENCE_RESERVE,
+            |listener, key, text| listener.host.store.set_item(key, text).is_ok(),
+        )?;
+        if let Some((stream, reservation)) = listener.host.open.take() {
+            let worker = self.media.worker(stream).expect("reserved live station generation");
+            self.workers.submit(reservation, stream, worker);
+        }
+        self.gate = None;
+        Ok(outcome)
     }
     /// SetStreaming belongs before foreground update; Update belongs after it,
     /// as in source Sound.update. Warm is a later HUD call with actual near-car
@@ -452,6 +491,36 @@ fn classify(http: http::Outcome, decode: mp3::Stop) -> Option<Failure> {
         (_, D::Cancelled) => Failure::Cancelled,
         _ => return None,
     })
+}
+struct StationListener<'a, S> {
+    owner: &'a mut RadioOwner,
+    media: &'a mut media::Owner,
+    sound: &'a mut Sound,
+    host: Host<'a, S>,
+}
+impl<S: Storage> PolicyEffects for StationListener<'_, S> {
+    type Permit = Option<facade::PreparedAction<media::Permit<Permit>>>;
+    fn prepare_change(
+        &mut self, policy: Policy, listeners: &[ListenerId],
+    ) -> Result<Self::Permit, ResourceError> {
+        if listeners != [self.owner.listener()] {
+            return Err(ResourceError::Listeners);
+        }
+        self.owner.prepare(
+            Command::PolicyChanged(policy), self.sound, &mut self.media.effects(&mut self.host),
+        ).map(Some).map_err(|error| match error {
+            facade::Error::Source(source::Error::Resource(reason)) => reason,
+            _ => ResourceError::Generation,
+        })
+    }
+    fn notify(&mut self, permit: &mut Self::Permit, listener: ListenerId, _: Policy) {
+        debug_assert_eq!(listener, self.owner.listener());
+        self.owner.commit(
+            permit.take().expect("single reserved radio listener"),
+            self.sound,
+            &mut self.media.effects(&mut self.host),
+        );
+    }
 }
 struct Host<'a, S> {
     workers: &'a live_workers::Pool,

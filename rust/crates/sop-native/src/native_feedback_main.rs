@@ -114,7 +114,7 @@ impl App {
             )?
         );
         let mut png = Vec::new();
-        if let Err(error) = self.capture_frame_sink(Path::new(""), true, Some(&mut png)) {
+        if let Err(error) = self.capture_frame_sink(Path::new(""), true, Some(&mut png),false) {
             // A timed-out readback may still retain the duplicate GPU kit.
             // Stop that actual device before its paid region can be refunded.
             if let Some((_, mut gpu)) = native_gpu_retirement::take(&mut self.gpu, &mut self.generation)

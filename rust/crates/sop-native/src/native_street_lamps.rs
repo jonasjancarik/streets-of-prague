@@ -247,6 +247,18 @@ fn matrix(p: Placed) -> Model {
     }
 }
 impl State {
+    /// Source offscreen() uses the smoothed map centre, even when the
+    /// rendered chase or cockpit eye is elsewhere. Lamp reach adds 10m.
+    pub(crate) fn city_view(&self,epoch:u32,camera:sop_core::Camera,fallback:f64)->([f64;2],f64){
+        if let Some(view)=self.view.filter(|_|self.origin.epoch()==Some(epoch)){
+            (view.point,view.radius-10.)
+        }else{
+            ([camera.eye[0],-camera.eye[2]],fallback)
+        }
+    }
+    pub(crate) fn models_above(&self,epoch:u32)->Option<View>{
+        self.view.filter(|v|self.origin.epoch()==Some(epoch) && v.height<=180.)
+    }
     pub fn for_profile(requested: bool) -> Result<Self> {
         if requested {
             return Self::new();
@@ -415,6 +427,7 @@ impl State {
     pub(crate) fn parking_live_epoch(&mut self,epoch:u32){self.origin.rebind_epoch(epoch);self.placement_epoch=Some(epoch);}
     pub(crate) fn parking_player_epoch(&mut self,epoch:u32,before:[f64;2],game:&sop_core::play::Game)->Result<()>{
         self.origin.rebind_player_epoch(epoch,before,player_point(game))?;
+        if self.origin.epoch().is_none(){self.view=None;}
         // Parking publication/rebind acknowledges the Source placement now;
         // a genuinely relocated camera remains cold until its new view runs.
         self.placement_epoch=Some(epoch);Ok(())
@@ -941,5 +954,29 @@ impl State{
 mod posts_tests;
 
 
+#[cfg(test)]
+mod city_view_tests {
+    use super::*;
+    #[test]
+    fn smoothed_centre_follows_actor_and_invalidates_on_scene_change() {
+        let mut state = State::new().unwrap();
+        let camera = sop_core::Camera {
+            eye: [20., 3., -15.], target: [0.;3], up: [0.,1.,0.], fov: 60., near: 0.1,
+        };
+        let actor = Actor { point: [50.,80.], velocity: [10.,0.], height: 100., lead: 0.5 };
+        let v = state.view(1, actor, 1., None, true, 60., 1.5, 0.05).unwrap();
+        let sample = state.city_view(1, camera, 430.);
+        assert_eq!(sample, ([51.,80.], v.radius - 10.));
+        assert!(state.models_above(1).is_some());
+        assert!(state.models_above(2).is_none());
+        state.view(1, actor, 1.8, None, false, 60., 1.5, 1.).unwrap();
+        assert_eq!(state.models_above(1).unwrap().height, 180.);
+        state.view(1, actor, 1.81, None, false, 60., 1.5, 1.).unwrap();
+        assert!(state.models_above(1).is_none());
+        assert_eq!(state.city_view(2, camera, 430.), ([20.,15.], 430.));
+        state.view(1, actor, 1., Some([70.,90.]), false, 60., 1.5, 0.).unwrap();
+        assert_eq!(state.city_view(1, camera, 430.).0, [70.,90.]);
+    }
+}
 /// The exact Source lamp actor used by ordinary walking/driving publication.
 pub(crate) fn player_point(game:&sop_core::play::Game)->[f64;2]{if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]}}

@@ -11,7 +11,7 @@ mod probe_anchor;
 use probe_anchor::ProbeAnchor;
 
 #[derive(Default)]
-pub(super) struct State { pub(super) request:Option<Request>, device_failed:bool }
+pub(super) struct State { pub(super) request:Option<Request>, shortcut:Option<Choice>, device_failed:bool }
 impl std::fmt::Debug for State{fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result{f.debug_struct("ManualQuality").field("pending",&self.request.is_some()).finish()}}
 pub(super) struct Request {
     prefs:GraphicsPrefs, inputs:Effective, previous:Option<Spacing>, clutter:bool,
@@ -27,6 +27,49 @@ impl State {
     pub(crate) fn cancel(&mut self){if let Some(r)=&mut self.request{r.cancel=true;}}
 }
 impl App {
+    // G shares the existing paid candidate, retained canvas, readiness,
+    // rollback and write-on-publication path. Auto keeps moving after admission.
+    pub(crate) fn cycle_graphics(&mut self) {
+        if self.game.paused || self.manual_quality_pending() || self.auto_quality_pending()
+            || self.graphics_settings.manual.shortcut.is_some() || !self.options.source_atmosphere
+            || self.city_continuation.is_some() || self.tram_service.frame_pending()
+            || self.pending_restore.is_some() || self.exit_requested { return; }
+        let choice=sop_app::settings::next_graphics_choice(self.audio_preferences.graphics().choice);
+        self.game.paused=true;
+        let receipt=if choice==Choice::Auto {
+            self.graphics_auto_quality()
+        } else {
+            self.graphics_manual_quality(choice)
+        };
+        if let Some(receipt)=receipt { self.settings_receipt=Some(receipt); }
+        self.graphics_settings.manual.shortcut=Some(choice);
+        if self.manual_quality_pending() {
+            self.clear_play_input();
+            self.physics.discard_wall_debt();
+        } else {
+            self.game.paused=false;
+        }
+        self.finish_graphics_shortcut();
+    }
+    pub(crate) fn shortcut_holds_picture(&self)->bool {
+        self.graphics_settings.manual.shortcut.is_some_and(|choice|choice!=Choice::Auto)
+            && self.manual_quality_pending()
+    }
+    pub(crate) fn cancel_graphics_shortcut(&mut self) {
+        if self.shortcut_holds_picture() { self.graphics_settings.manual.cancel(); }
+    }
+    pub(crate) fn finish_graphics_shortcut(&mut self) {
+        let Some(choice)=self.graphics_settings.manual.shortcut else { return };
+        if self.manual_quality_pending() || self.auto_quality_pending() { return; }
+        self.graphics_settings.manual.shortcut=None;
+        if choice!=Choice::Auto && !self.pause_menu.is_open() && !self.exit_requested
+            && !self.menu_loading && !self.start.screen.is_open() {
+            self.game.paused=false;
+        }
+        let accepted=self.audio_preferences.graphics().choice==choice;
+        let label=accepted.then(||sop_app::settings::choice_label(self.graphics_view()));
+        self.ticket_notice.graphics(label,self.pause_menu.status().language);
+    }
     /// Only the ordinary physical HUD changes over the retained accepted world.
     /// No support/camera/material refresh can publish an intermediate page.
     pub(crate) fn refresh_manual_quality_hud(&mut self){
@@ -35,12 +78,19 @@ impl App {
         let pause=self.pause_snapshot();
         self.sync_audio_state();
         let Some(gpu)=&mut self.gpu else{return;};
-        let layout=if let Some(settings)=settings{
+        let layout=if self.graphics_settings.manual.shortcut.is_some(){
+            let line=if self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs {
+                "PŘÍPRAVA GRAFIKY    ESC ZRUŠIT"
+            }else{
+                "PREPARING GRAPHICS    ESC CANCEL"
+            };
+            gpu.renderer.hud_with_layout(&[line.to_owned()],gpu.config.width,gpu.config.height)
+        }else if let Some(settings)=settings{
             let rows=self.settings_panel.rows(settings);
-            gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()),gpu.config.width,gpu.config.height)
+            gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),0),gpu.config.width,gpu.config.height)
         }else{
             let rows=self.pause_menu.rows(pause);
-            gpu.renderer.hud_with_layout(self.pad_hints.rows(rows,self.pad.using_pad()),gpu.config.width,gpu.config.height)
+            gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),13),gpu.config.width,gpu.config.height)
         };
         self.pointer.publish(panel,layout);
     }
@@ -190,7 +240,7 @@ impl App {
     }
     pub(crate) fn poll_manual_quality(&mut self){
         let Some(mut r)=self.graphics_settings.manual.request.take()else{return;};
-        if r.epoch!=self.scene_epoch||r.generation!=self.generation||!self.settings_panel.is_open(){r.cancel=true;}
+        if r.epoch!=self.scene_epoch||r.generation!=self.generation||(self.graphics_settings.manual.shortcut.is_none()&&!self.settings_panel.is_open()){r.cancel=true;}
         let Some(stream)=self.streaming.as_mut()else{return;};
         if !r.rollback&&(r.cancel||stream.ground_spacing_failed().is_some()){
             if let Some(error)=stream.ground_spacing_failed(){self.graphics_settings.refuse(Row::Quality,&anyhow::anyhow!("{error}"));}

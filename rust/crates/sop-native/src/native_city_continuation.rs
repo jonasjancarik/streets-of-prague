@@ -12,6 +12,7 @@ pub(crate) struct Prefix{
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
+    DriverImpact,
     PlayerAir,
     Police,
     Brigade,
@@ -42,6 +43,7 @@ pub(crate) struct ContactFrame {
     pub scope: (u64, u64),
     pub at: [f64; 2],
     pub camera: sop_core::Camera,
+    pub centre: [f64;2],
     pub radius: f64,
     pub receipt: crate::native_traffic::Receipt,
     pub initialized: bool,

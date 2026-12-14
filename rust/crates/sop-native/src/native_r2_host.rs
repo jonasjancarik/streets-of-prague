@@ -879,7 +879,8 @@ impl App {
         let walker_query=walker.as_ref().map(Snapshot::car_query);
         // Only zero-motion parking owners can transfer during this pass.
         // They are absent from movers() on both sides of that transfer.
-        let mut sweeps = parked_contacts::Sweeps::build(traffic, motion);
+        let mut index=parked_contacts::Index::build(traffic,motion);
+        let mut sweeps = parked_contacts::Sweeps::build(traffic, motion,index.as_ref());
         for (c,_) in original.into_iter().chain(owned) { sweeps.car(c); }
         for c in self.police.owner.iter().flat_map(|p| p.cars()) { sweeps.car(&c.vehicle.car); }
         for r in self.medical.owner.iter().flat_map(|m| m.rigs()) { sweeps.car(&r.vehicle.car); }
@@ -939,27 +940,28 @@ impl App {
         for b in funicular.iter().flat_map(|f|f.bodies.iter().flatten()) {
             sweeps.mark(b.point,b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05);
         }
-        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(&Car,Option<f64>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
+        let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(crate::native_physics::driver::ParkedProbe<'_>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
             let height=support.height;
-            if !sweeps.may_reach(car) {
-                if walker_query.as_ref().map(|query|query(car,height)).transpose()
+            let probe=crate::native_physics::driver::ParkedProbe::new(car,height);
+            if !sweeps.may_reach(probe) {
+                if walker_query.as_ref().map(|query|query(probe)).transpose()
                     .map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false) {
                     return Ok(true);
                 }
-                return props(car,height);
+                return props(probe);
             }
             if arriving_bus.is_some_and(|[x, y]| (car.x-x).hypot(car.y-y) <= 16. + car.dimensions().length) {
                 return Ok(true);
             }
             if original.into_iter().chain(owned).any(|(c,s)|crate::native_physics::driver::contact_query_reachable(c,s.height,car,height))
-                ||parked_contacts::reachable(index,traffic,motion,id,car,support,&world)
+                ||parked_contacts::reachable(index,traffic,motion,id,probe,support,&world)
                 ||self.police.owner.iter().flat_map(|p|p.cars()).any(|c|crate::native_physics::driver::contact_query_reachable(&c.vehicle.car,c.vehicle.support.height,car,height))
                 ||self.medical.owner.iter().flat_map(|m|m.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height))
                 ||self.fire.owner.iter().flat_map(|f|f.rigs()).any(|r|crate::native_physics::driver::contact_query_reachable(&r.vehicle.car,r.vehicle.support.height,car,height)){return Ok(true);}
             // Same actual interaction catchment used by finite nearby ownership;
             // no nearest-N filter, and no removal while a door/approach is active.
             if !self.game.driving&&!external_walker&&(car.x-me[0]).hypot(car.y-me[1])<=16.+car.dimensions().length{return Ok(true);}
-            if walker_query.as_ref().map(|query|query(car,height)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
+            if walker_query.as_ref().map(|query|query(probe)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
             if let Some(p) = first {
                 let reach = 8. + car.dimensions().length;
                 let near = |p: [f64; 2]| (car.x - p[0]).abs() <= reach && (car.y - p[1]).abs() <= reach;
@@ -967,14 +969,14 @@ impl App {
             }
             if let Some((a,delta,length_squared)) = camera_ray {
                 let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if length_squared>0.{((c-a).dot(delta)/length_squared).clamp(0.,1.)}else{0.};
-                if c.distance_squared(a+delta*t)<=crate::native_physics::driver::contact_radius(car).powi(2){return Ok(true);}
+                if c.distance_squared(a+delta*t)<=probe.radius().powi(2){return Ok(true);}
             }
             if rail.as_ref().is_some_and(|test|test(car,height)){return Ok(true);}
             if funicular.as_ref().is_some_and(|f|f.bodies.iter().flatten().any(|b|{
-                let radius=crate::native_physics::driver::contact_radius(car)+b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05;
+                let radius=probe.radius()+b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05;
                 !sop_core::driving::body_contact::apart(height,Some(b.height))&&(car.x-b.point[0]).hypot(car.y-b.point[1])<=radius
             })){return Ok(true);}
-            props(car,height)
+            props(probe)
         };
         // A taken car loses its Source tileCars association only at takeSeat;
         // an approach/cancellation retains it and the same reserved Motion owner.
@@ -983,7 +985,6 @@ impl App {
             // The mover index excludes exactly resting parking owners.
             // Handing one back cannot change the other movers or prop sweeps.
             // Release every immutable borrow before any ownership change.
-            let index=parked_contacts::Index::build(traffic,motion);
             let props=self.physics.parked_prop_queries(u64::from(self.scene_epoch));
             registry.select_handbacks(|id|{
                 let Some(v)=motion.vehicle(id)else{return Ok(false);};
@@ -1013,13 +1014,13 @@ impl App {
                 traffic.forget_parked_active_snapshot(id);
                 traffic.install_parked_sources(&stream.cache,stream.index(),self.scene_epoch,registry.banks())?;
             }}
+            index=parked_contacts::Index::build(traffic,motion);
         }
         // A genuine zero-census Registry may still use the primary pool. Only
         // an actual logical target requires its separately funded parked pool.
         let parked_ids=traffic.police_ids().parked_pool();
         let planned = {
             let props=self.physics.parked_prop_queries(u64::from(self.scene_epoch));
-            let index=parked_contacts::Index::build(traffic,motion);
             let mut wake_queries = parked_ids.as_ref()
                 .map(|ids| motion.sleeping_parked_contacts(self.scene_epoch, ids));
             let mut sleeping_overlap = |p: &sop_core::traffic::ParkedCar| {

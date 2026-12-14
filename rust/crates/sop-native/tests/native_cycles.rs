@@ -319,7 +319,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
         let before_graph=budget.usage().bytes;
         let mut last_draws=None;
         for _ in 0..2{
-            let error=bridge.collide_owned_with_cycles_after_bags(&mut motion,&mut traffic,&mut game,&world,&mut state,&mut cycles::Inputs{crowd:&mut crowd,graph:&walk,wardrobe,random:&mut r,ready:&mut |_|false},|_,_,_,_|{hook_calls.set(hook_calls.get()+1);Ok(())}).unwrap_err();
+            let error=bridge.collide_owned_with_cycles_after_bags(&mut motion,&mut traffic,&mut game,&world,&mut state,&mut cycles::Inputs{crash:None,crowd:&mut crowd,graph:&walk,wardrobe,random:&mut r,ready:&mut |_|false},|_,_,_,_|{hook_calls.set(hook_calls.get()+1);Ok(())}).unwrap_err();
             assert!(matches!(error,native_motion_bridge::Error::Held));
             assert!(bridge.fault().is_none()&&motion.fatal().is_none());
             assert_eq!(game.elapsed,before_elapsed);assert_eq!(traffic.step_sequence(),before_sequence);assert_eq!(ids.available(),before_ids);
@@ -352,6 +352,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
             &world,
             &mut state,
             &mut cycles::Inputs {
+                crash: None,
                 crowd: &mut crowd,
                 graph: &walk,
                 wardrobe,
@@ -473,6 +474,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
             &world,
             &mut state,
             &mut cycles::Inputs {
+                crash: None,
                 crowd: &mut crowd,
                 graph: &walk,
                 wardrobe,
@@ -549,6 +551,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
         &probe,
         &mut state,
         &mut cycles::Inputs {
+                crash: None,
             crowd: &mut crowd,
             graph: &walk,
             wardrobe,
@@ -589,6 +592,7 @@ fn cycle_contact_kind(fail_hook:bool,external:bool,mode:u8,kind:&str) {
             &probe,
             &mut state,
             &mut cycles::Inputs {
+                crash: None,
                 crowd: &mut crowd,
                 graph: &walk,
                 wardrobe,

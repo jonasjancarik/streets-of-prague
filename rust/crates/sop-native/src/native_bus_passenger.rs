@@ -2,7 +2,7 @@
 use crate::{native_buses::State,native_traffic::NativeTraffic};
 use anyhow::{Context,Result};
 use sop_app::progress::Progress;
-use sop_core::{Camera,network::{DriveGraph,DriveEdge},play::Ground,money::PidRide};
+use sop_core::{network::{DriveGraph,DriveEdge},play::Ground,money::PidRide};
 use std::sync::Arc;
 pub(crate) enum RecoveryLanding{Inactive,Preparing([f64;2]),Ready(PreparedRecoveryLanding)}
 pub(crate) struct PreparedRecoveryLanding{epoch:u32,landing:crate::native_buses::Landing,heading:f64}
@@ -77,12 +77,12 @@ pub fn board_eta(owner: &State) -> Option<f64> {
         .fold(f64::INFINITY, f64::min))
 }
 #[allow(clippy::too_many_arguments,reason="Source four waiting attempts use the actual accepted candidates/offscreen/RNG")]
-pub fn waiting_start(owner:&mut State,traffic:&NativeTraffic,graph:&DriveGraph,edges:&[Arc<DriveEdge>],world:&impl Ground,camera:Camera,radius:f64,random:&mut dyn FnMut()->f64)->Result<()>{
+pub fn waiting_start(owner:&mut State,traffic:&NativeTraffic,graph:&DriveGraph,edges:&[Arc<DriveEdge>],world:&impl Ground,centre:[f64;2],radius:f64,random:&mut dyn FnMut()->f64)->Result<()>{
  for _ in 0..4{
   if owner.board.ways.is_empty(){break;}
   let call=owner.board.ways[(random()*owner.board.ways.len()as f64).floor()as usize];
   let back=220.+random()*180.;let along=owner.assets.service.lines[call.line].stops[call.halt].along;
-  let mut avoid=|x:f64,y:f64|(x-camera.eye[0]).hypot(y+camera.eye[2])>radius&&(!world.ready(x,y)||world.base_cell(x,y)!=255);
+  let mut avoid=|x:f64,y:f64|(x-centre[0]).hypot(y-centre[1])>radius&&(!world.ready(x,y)||world.base_cell(x,y)!=255);
   if owner.select_at(traffic.core_traffic(),graph,call.line,(along-back).max(0.),edges,&mut avoid)?{break;}
  }Ok(())
 }

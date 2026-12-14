@@ -1,0 +1,329 @@
+//! Source main.ts health, tank, payments and ticket validity. This packet
+//! contains only visible results from the host's single progress sample.
+use super::{MAX_VERTICES, Vertex, glyph};
+use std::fmt::{self, Write};
+
+#[derive(Default, Clone, Copy, Debug, PartialEq)]
+pub struct Feedback {
+    pub hp: Option<u8>,
+    pub tank: Option<u8>,
+    pub hurt: f32,
+    pub earned: f64,
+    pub paid: f64,
+    /// Amount and whether the Source validity has switched to hours.
+    pub ticket: Option<(u32, bool)>,
+    pub czech: bool,
+    pub stars: u8,
+    pub blink_dim: bool,
+    /// Wrecked, busted and wasted, omitted in the street-foot layout.
+    pub tally: [u64; 3],
+}
+const GREEN: [f32; 3] = [0.212, 0.694, 0.254];
+const RED: [f32; 3] = [0.807, 0.051, 0.042];
+const BLUE: [f32; 3] = [0.159, 0.456, 0.807];
+const INK: [f32; 3] = [0.84, 0.776, 0.672];
+const PAPER: [f32; 3] = [0.007, 0.004, 0.004];
+
+struct Canvas<'a> {
+    out: &'a mut Vec<Vertex>,
+    extent: [f32; 2],
+    cursor: [f32; 2],
+    colour: [f32; 3],
+    scale: f32,
+}
+impl Canvas<'_> {
+    fn rect(&mut self, xy: [f32; 2], wh: [f32; 2], colour: [f32; 3], alpha: f32) -> fmt::Result {
+        if self.out.len() + 6 > MAX_VERTICES {
+            return Err(fmt::Error);
+        }
+        for [u, v] in [[0., 0.], [0., 1.], [1., 0.], [1., 0.], [0., 1.], [1., 1.]] {
+            self.out.push(Vertex {
+                position: [
+                    2. * (xy[0] + u * wh[0]) / self.extent[0] - 1.,
+                    1. - 2. * (xy[1] + v * wh[1]) / self.extent[1],
+                    0.,
+                ],
+                color: colour,
+                normal: [0., alpha, 0.],
+                uv: [0.; 2],
+            });
+        }
+        Ok(())
+    }
+    fn bar(&mut self, y: f32, n: u8, colour: [f32; 3], icon: [u8; 7]) -> fmt::Result {
+        self.rect([10., y], [150., 16.], PAPER, 0.85)?;
+        for (row, bits) in icon.into_iter().enumerate() {
+            for i in 0..7 {
+                if bits & (64 >> i) != 0 {
+                    self.rect(
+                        [14. + i as f32 * 2., y + 1. + row as f32 * 2.],
+                        [2.; 2],
+                        colour,
+                        1.,
+                    )?;
+                }
+            }
+        }
+        self.rect([33., y + 5.], [120., 6.], INK, 0.18)?;
+        self.rect([33., y + 5.], [1.2 * f32::from(n.min(100)), 6.], colour, 1.)
+    }
+    fn wanted(&mut self, y: f32, f: Feedback) -> fmt::Result {
+        self.rect([10., y], [120., 23.], PAPER, 0.85)?;
+        // Symmetric nine-row five-point star, with the Source inactive slots.
+        for i in 0..5 {
+            let on = i < f.stars;
+            let alpha = if !on {
+                0.22
+            } else if f.blink_dim {
+                0.25
+            } else {
+                1.
+            };
+            let x = 14. + f32::from(i) * 23.;
+            for (row, mask) in [16u16, 16, 56, 511, 254, 124, 124, 108, 198]
+                .into_iter()
+                .enumerate()
+            {
+                let mut offset = 0;
+                while offset < 9 {
+                    if mask & (1 << offset) == 0 {
+                        offset += 1;
+                        continue;
+                    }
+                    let from = offset;
+                    while mask & (1 << offset) != 0 {
+                        offset += 1;
+                    }
+                    self.rect(
+                        [x + 2. * from as f32, y + 2. + row as f32 * 2.],
+                        [2. * (offset - from) as f32, 2.],
+                        if on { RED } else { INK },
+                        alpha,
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn tally(&mut self, y: f32, f: Feedback) -> fmt::Result {
+        let [wrecked, busted, wasted] = f.tally;
+        let base = self.out.len();
+        self.rect([10., y], [1., 14.], PAPER, 0.72)?;
+        self.cursor = [16., y + 2.];
+        self.colour = INK;
+        let scale = self.scale;
+        self.scale = 1.;
+        if wrecked > 0 {
+            let label = match (f.czech, wrecked) {
+                (true, 1) => "rozbité auto",
+                (true, 2..=4) => "rozbitá auta",
+                (true, _) => "rozbitých aut",
+                (false, 1) => "car wrecked",
+                _ => "cars wrecked",
+            };
+            write!(self, "{wrecked} {label} ")?;
+        }
+        if busted > 0 {
+            write!(
+                self,
+                "{} {busted}x ",
+                if f.czech { "dostali tě" } else { "busted" }
+            )?;
+        }
+        if wasted > 0 {
+            write!(
+                self,
+                "{} {wasted}x",
+                if f.czech { "zabit" } else { "wasted" }
+            )?;
+        }
+        self.scale = scale;
+        let end = 2. * (self.cursor[0] + 4.) / self.extent[0] - 1.;
+        for i in [2, 3, 5] {
+            self.out[base + i].position[0] = end;
+        }
+        Ok(())
+    }
+    fn draw(&mut self, f: Feedback) -> fmt::Result {
+        if f.hurt > 0. {
+            self.rect(
+                [0., 0.],
+                self.extent,
+                [0.578, 0.007, 0.005],
+                f.hurt.min(1.) * 0.55,
+            )?;
+            let n = self.out.len();
+            for v in &mut self.out[n - 6..] {
+                v.normal[0] = 1.;
+            }
+        }
+        let mut y = self.cursor[1];
+        if f.stars > 0 {
+            self.wanted(y, f)?;
+            y += 23.;
+        }
+        if let Some(hp) = f.hp {
+            self.bar(
+                y,
+                hp,
+                if hp <= 30 { RED } else { GREEN },
+                [0, 54, 127, 127, 62, 28, 8],
+            )?;
+            y += 16.;
+        }
+        if let Some(water) = f.tank {
+            self.bar(y, water, BLUE, [8, 8, 28, 62, 62, 62, 28])?;
+            y += 16.;
+        }
+        if f.tally != [0; 3] {
+            self.tally(y, f)?;
+            y += 14.;
+        }
+        if f.earned == 0. && f.paid == 0. && f.ticket.is_none() {
+            return Ok(());
+        }
+        // Reserve the plate first, then fit it to the exact localized width.
+        let base = self.out.len();
+        self.rect([10., y], [1., 10. * self.scale + 4.], PAPER, 0.87)?;
+        self.cursor = [16., y + 2.];
+        if f.earned > 0. {
+            self.colour = GREEN;
+            write!(self, "+{:.0} Kč ", f.earned)?;
+        }
+        if f.paid > 0. {
+            self.colour = RED;
+            write!(self, "-{:.0} Kč ", f.paid)?;
+        }
+        if let Some((n, hours)) = f.ticket {
+            self.colour = INK;
+            write!(
+                self,
+                "{} {n} {}",
+                if f.czech { "JÍZDENKA" } else { "TICKET" },
+                if hours { "H" } else { "MIN" }
+            )?;
+        }
+        let end = 2. * (self.cursor[0] + 4.) / self.extent[0] - 1.;
+        for i in [2, 3, 5] {
+            self.out[base + i].position[0] = end;
+        }
+        Ok(())
+    }
+}
+impl Write for Canvas<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let d = self.scale;
+        for c in s.chars() {
+            for (row, bits) in glyph(c).rows().into_iter().enumerate() {
+                for i in 0..5 {
+                    if bits & (16 >> i) != 0 {
+                        self.rect(
+                            [
+                                self.cursor[0] + i as f32 * d,
+                                self.cursor[1] + row as f32 * d,
+                            ],
+                            [d, d],
+                            self.colour,
+                            1.,
+                        )?;
+                    }
+                }
+            }
+            self.cursor[0] += 6. * d;
+        }
+        Ok(())
+    }
+}
+pub(super) fn append(out: &mut Vec<Vertex>, f: Feedback, width: u32, height: u32, rows: usize) {
+    let before = out.len();
+    let mut canvas = Canvas {
+        out,
+        extent: [width as f32, height as f32],
+        cursor: [16., 18. + rows as f32 * 20.],
+        colour: INK,
+        scale: if width < 600 { 1. } else { 2. },
+    };
+    if canvas.draw(f).is_err() {
+        canvas.out.truncate(before);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn five_wanted_slots_dim_only_during_search_and_hide_at_zero() {
+        let mut v = Vec::new();
+        append(&mut v, Feedback::default(), 640, 480, 3);
+        assert!(v.is_empty());
+        for stars in 1..=5 {
+            for blink_dim in [false, true] {
+                v.clear();
+                append(
+                    &mut v,
+                    Feedback {
+                        stars,
+                        blink_dim,
+                        ..Default::default()
+                    },
+                    640,
+                    480,
+                    3,
+                );
+                let slots = &v[6..];
+                let per = slots.len() / 5;
+                assert!(per > 0);
+                assert_eq!(per * 5, slots.len());
+                for (i, chunk) in slots.chunks_exact(per).enumerate() {
+                    let alpha = if i >= usize::from(stars) {
+                        0.22
+                    } else if blink_dim {
+                        0.25
+                    } else {
+                        1.
+                    };
+                    assert!(chunk.iter().all(|v| v.normal[1] == alpha));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn same_hud_pipeline_for_opaque_letters_titles_and_hit_gradient() {
+        let code = include_str!("../../../shaders/hud.wgsl");
+        let shader = wgpu::naga::front::wgsl::parse_str(code).unwrap();
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&shader)
+        .unwrap();
+        let mut v = Vec::new();
+        let f = Feedback {
+            hp: Some(30),
+            tank: Some(47),
+            hurt: 0.6,
+            earned: 528.,
+            paid: 46.,
+            ticket: Some((89, false)),
+            czech: true,
+            stars: 3,
+            blink_dim: true,
+            tally: [2, 1, 1],
+        };
+        append(&mut v, f, 1280, 720, 5);
+        assert!(
+            v[..6]
+                .iter()
+                .all(|v| v.normal[0] == 1. && (v.normal[1] - 0.33).abs() < 0.0001)
+        );
+        for colour in [RED, GREEN, BLUE, INK] {
+            assert!(v[6..].iter().any(|v| v.color == colour));
+        }
+        let original = v[0];
+        v.resize(MAX_VERTICES - 36, original);
+        append(&mut v, f, 1280, 720, 5);
+        assert_eq!(v.len(), MAX_VERTICES - 36);
+    }
+}

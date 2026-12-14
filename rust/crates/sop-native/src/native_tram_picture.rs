@@ -2,7 +2,6 @@
 //! in Core Service; terrain is queried only from actual ready World support.
 use anyhow::{Result, ensure};
 use sop_core::{
-    Camera,
     network::{GraphBudget, GraphMemory},
     play::Ground,
     support::{self, Support},
@@ -141,7 +140,7 @@ impl Pictures {
         source: &PreparedTrams,
         service: &mut Service,
         world: &impl Ground,
-        camera: Camera,
+        centre: [f64;2],
         radius: f64,
         detail: bool,
         reach: f64,
@@ -153,8 +152,7 @@ impl Pictures {
         );
         renderer.trams_admission(source)?;
         ensure!(
-            camera
-                .eye
+            centre
                 .into_iter()
                 .chain([radius, reach, dt])
                 .all(f64::is_finite)
@@ -169,7 +167,7 @@ impl Pictures {
         for v in service.actors() {
             let line = service.line_for(v);
             let p = v.parts[1];
-            let distance = (p.x - camera.eye[0]).hypot(p.y + camera.eye[2]);
+            let distance = (p.x - centre[0]).hypot(p.y - centre[1]);
             if distance >= radius {
                 continue;
             }

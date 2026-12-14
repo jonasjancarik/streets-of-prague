@@ -469,15 +469,23 @@ pub(crate) fn prepare_with_limit(
     if let Some(e) = heights.error.get() {
         return Err(e);
     }
-    let (geometry, work) = result.map_err(|e| {
+    let (mut geometry, work) = result.map_err(|e| {
         if e == tram_wires::Error::Cancelled {
             Error::Cancelled
         } else {
             Error::Source(e)
         }
     })?;
-    let work = initial + work.work + heights.work.get();
+    let mut work = initial + work.work + heights.work.get();
     drop(heights);
+    // Source tiles.ts uses the tile-local shade sampler, including off-edge
+    // endpoints. Borrow the already decoded streets and outer rings.
+    let used = checked(&[old_staging, staging_bytes, geometry.retained_bytes()])?;
+    let extra = crate::christmas_lights::prepare(
+        &source, meta.drive.iter().chain(&meta.walk), |x,y|world.ground(x,y),
+        &cancelled, &mut work, limit-used, &mut geometry,
+    )?;
+    let staging_bytes = staging_bytes + extra;
     checked(&[
         old_staging,
         staging_bytes,

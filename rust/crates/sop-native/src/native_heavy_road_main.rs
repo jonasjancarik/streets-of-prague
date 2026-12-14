@@ -262,8 +262,9 @@ impl App {
             camera.fov,
             f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
         )?;
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let visible =
-            |p: [f64; 2]| (p[0] - camera.eye[0]).hypot(p[1] + camera.eye[2]) <= radius + 10.;
+            |p: [f64; 2]| (p[0] - centre[0]).hypot(p[1] - centre[1]) <= radius + 10.;
         let world = GroundView::new(&mvp.world, Some(stream));
         let eye = matches!(self.cockpit.map(|c| c.body), Some(CockpitBody::Heavy(_)));
         view.update(

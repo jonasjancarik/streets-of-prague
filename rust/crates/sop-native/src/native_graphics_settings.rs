@@ -273,6 +273,7 @@ impl App {
             }
             Edit::StreetDistance(chip)=>self.graphics_street_distance(chip),
             Edit::GroundFine(fine)=>self.graphics_ground_fine(fine),
+            Edit::Above(on)=>self.graphics_above(on),
             Edit::StreetDetail(on)=>self.graphics_street_detail(on),
             Edit::CloseRelief(on)=>self.graphics_close_relief(on),
             Edit::Shadows(change)=>self.graphics_shadows(change),
@@ -293,7 +294,7 @@ impl App {
                 Some(self.audio_preferences.set_water(on))
             }
             Edit::Look(on)=>self.graphics_look(on),
-            Edit::ManualQuality(_) | Edit::View(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
+            Edit::ManualQuality(_) | Edit::View(_) | Edit::CrashSlowMo(_) | Edit::MotionBlur(_) | Edit::Minimap(_) | Edit::Tunnels(_) => None,
         }
     }
     /// Source setCustom: Custom is chosen (from the level drawn, or the
@@ -432,6 +433,24 @@ impl App {
         })();
         match request{Ok(inputs)=>{let receipt=self.audio_preferences.set_close_relief(on);self.graphics_settings.read_inputs(Ok(inputs));self.graphics_settings.accepted();Some(receipt)},
             Err(error)=>{self.graphics_settings.refuse(Row::CloseRelief,&error);None}}
+    }
+    fn graphics_above(&mut self,on:bool)->Option<Persistence>{
+        let request=(||->Result<Effective>{
+            anyhow::ensure!(self.material_edit_available(),"Source material owner is busy or unavailable");
+            let next=self.audio_preferences.graphics().with_above(on).effective().map_err(anyhow::Error::msg)?;
+            let old=*self.graphics_settings.inputs();
+            anyhow::ensure!(Effective{tier:old.tier,..next}==old,"stored Custom requires other unprepared consumers");
+            Ok(next)
+        })();
+        match request {
+            Ok(inputs)=>{
+                let receipt=self.audio_preferences.set_above(on);
+                self.graphics_settings.read_inputs(Ok(inputs));
+                self.graphics_settings.accepted();
+                Some(receipt)
+            }
+            Err(error)=>{self.graphics_settings.refuse(Row::Above,&error);None}
+        }
     }
     fn graphics_street_detail(&mut self,on:bool)->Option<Persistence>{
         let request=(||->Result<Effective>{
@@ -635,7 +654,7 @@ impl App {
             sharpness_fixed:self.options.dpr.is_some_and(|r|r!=0.),
             filtering:sop_app::persistence::graphics::filtering_chip(renderer.map_or(self.graphics_settings.inputs.aniso,|r|r.texture_filtering().scale())),
             look_ready:self.look_edit_available(),
-            materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:sop_app::persistence::graphics::ground_fine_chip(c.ground_fine).unwrap_or(0),ground_flat:if c.ground_flat==8.{8}else{0},roofs:self.graphics_settings.inputs.roofs,clutter:self.graphics_settings.inputs.clutter,canopy:self.graphics_settings.inputs.canopy,lights:self.graphics_settings.inputs.lights}},
+            materials:{let c=self.graphics_settings.ground();sop_app::settings::Materials{above:self.audio_preferences.graphics().above(),look:c.look,close_relief:c.close_relief,street_detail:c.street_detail,ground_fine:sop_app::persistence::graphics::ground_fine_chip(c.ground_fine).unwrap_or(0),ground_flat:if c.ground_flat==8.{8}else{0},roofs:self.graphics_settings.inputs.roofs,clutter:self.graphics_settings.inputs.clutter,canopy:self.graphics_settings.inputs.canopy,lights:self.graphics_settings.inputs.lights}},
             shadows: {
                 let q=renderer.map_or_else(||self.effective_shadow_quality(),|r|r.shadow_quality());
                 sop_app::settings::Shadows{sun_size:q.sun_size,edges:if q.soft&&q.sun_blur==2.{2}else if !q.soft&&q.sun_blur==1.{0}else if !q.soft&&q.sun_blur==2.{1}else{3},every_frame:q.sun_every_frame,lamp_size:q.lamp_size,lamp_level:q.lamp_level,lamp_fixed:self.options.lamp_shadows.is_some()}
@@ -676,7 +695,7 @@ impl App {
             },
             "source_inputs": s.inputs,
             "source_input_error": s.input_error,
-            "material_controls":{"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"roof_detail":s.inputs.roofs,"roof_clutter":s.inputs.clutter,"roof_quality_ready":self.roof_edit_available(),"canopy":s.inputs.canopy,"canopy_ready":self.canopy_edit_available(),"light_fx_ready":self.light_fx_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_restore_target":s.stored_ground_target(prefs.choice),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
+            "material_controls":{"above":self.audio_preferences.graphics().above(),"look":s.ground.look,"close_relief":s.ground.close_relief,"street_detail":s.ground.street_detail,"ground_fine":s.ground.ground_fine,"ground_flat":s.ground.ground_flat,"ready":self.material_edit_available(),"roof_detail":s.inputs.roofs,"roof_clutter":s.inputs.clutter,"roof_quality_ready":self.roof_edit_available(),"canopy":s.inputs.canopy,"canopy_ready":self.canopy_edit_available(),"light_fx_ready":self.light_fx_edit_available(),"spacing_replacement_ready":self.material_edit_available()&&self.streaming.is_some(),"ground_restore_target":s.stored_ground_target(prefs.choice),"ground_replacement":self.streaming.as_ref().map(|s|s.ground_spacing_status()),"ground_edit_pending":s.pending_ground.is_some(),"ground_rollback":s.pending_ground.is_some_and(|p|p.rollback),"surveyed_granite_material_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()),"base_kerb_coordinate_ready":self.gpu.as_ref().is_some_and(|g|g.renderer.native_asphalt_ready()&&g.renderer.world_material_chunks()[29]>0),"street_detail_ready":self.street_detail_available(),"global_look_edit_ready":self.look_edit_available(),"global_look_consumers_ready":self.look_consumers_ready(),"car_shade":self.car_shade_status()},
             "car_probe":{"requested":s.inputs.probe,"content_ready":self.car_probe_content_ready(),"edit_pending":self.probe_request.pending(),"coverage":self.streaming.as_ref().map(|s|s.probe_interest_status(self.scene_epoch)),"live_ready":self.car_probe_edit_available(),"gpu":self.gpu.as_ref().map(|g|g.renderer.car_probe_status()),"browser_supported":false},
             "population":{"crowd_ready":self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Crowd),"traffic_ready":self.population_edit_available(sop_app::persistence::graphics::PopulationKind::Traffic),"crowd_factor":self.population_quality.crowd.factor(),"traffic_factor":self.population_quality.traffic,"constructor_room":self.population_quality.crowd.room(),"logical_capacity":self.population_quality.crowd.capacity(),"simple_capacity":self.population_quality.crowd.capacity()+64+2,"crowd_fixed":self.population_quality.crowd_override,"random_draws":self.random.draws(),"simple_gpu_credit":self.gpu.as_ref().and_then(|g|g.simple_people_credit.as_ref()).map(|p|p.bytes()),"simple_queue_ready":self.gpu.as_ref().map(|g|g.renderer.source_simple_queue_ready()),"browser_supported":false},
             "people_shadows":{"requested_simple":s.inputs.people_simple,"ready":self.people_shadows_edit_available(),"street_forces_full":true,"gpu_allowance_bytes":sop_render::simple_people::SHADOW_GPU_ALLOWANCE_BYTES},

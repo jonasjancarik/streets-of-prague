@@ -124,14 +124,15 @@ impl Snapshot {
     /// Same primitive/skin/swept bounds used by the sole-step query bank.
     /// A dormant logical car needs a body whenever this actual query can touch it.
     pub fn car_query_relevant(&self,car:&sop_core::driving::Car,height:Option<f64>)->Result<bool,Error>{
-        self.car_query()(car,height)
+        self.car_query()(super::driver::ParkedProbe::new(car,height))
     }
     /// Validate the same frozen walker geometry only once per roster pass.
     /// Propagate errors at the first actual query as in the scalar path.
-    pub fn car_query(&self)->impl Fn(&sop_core::driving::Car,Option<f64>)->Result<bool,Error> {
+    pub fn car_query(&self)->impl Fn(super::driver::ParkedProbe<'_>)->Result<bool,Error> {
         let bounds=self.query_aabb(0.05);
-        move |car,height|{
-        let bounds=bounds?;let radius=super::driver::contact_radius(car);
+        move |probe|{
+        let bounds=bounds?;
+        let (car,height,radius)=(probe.car(),probe.height(),probe.radius());
         if !radius.is_finite(){return Err(Error::Invalid);}
         let Some(height)=height else{return Ok(true);};if !height.is_finite(){return Err(Error::Invalid);}
         let centre=Vector::new(car.x,height,-car.y);let closest=centre.clamp(bounds.mins,bounds.maxs);

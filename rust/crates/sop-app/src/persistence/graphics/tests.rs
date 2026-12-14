@@ -95,6 +95,25 @@ impl Storage for Store {
         Ok(())
     }
 }
+#[test]
+fn overhead_uses_custom_only_and_leaves_the_street_tier_intact(){
+    let mut saved=store(&[("graphics","high")]);
+    let mut g=GraphicsPrefs::load(&saved);
+    assert!(!g.above());
+    let base=g.effective().unwrap().street;
+    g.edit_above(true,&mut saved);
+    let loaded=GraphicsPrefs::load(&saved);
+    assert!(loaded.above());
+    assert_eq!(loaded.effective().unwrap().street,base);
+    for (radius,reach) in [(42.49,40.),(42.5,45.),(139.,140.),(350.,140.)]{
+        let q=base.overhead(radius);
+        assert_eq!((q.car_reach,q.avatar_reach,q.castings),(reach,reach,reach));
+        assert_eq!(q.close_facades().unwrap().reach,reach.max(base.wall_reach));
+        assert_eq!((q.avatars,q.walls,q.few_reach),(base.avatars,base.walls,base.few_reach));
+    }
+    assert!(!loaded.with_above(false).above());
+    assert!(loaded.above());
+}
 fn store(pairs: &[(&str, &str)]) -> Store {
     Store {
         map: pairs

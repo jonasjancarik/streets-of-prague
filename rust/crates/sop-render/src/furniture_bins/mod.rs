@@ -297,13 +297,17 @@ pub struct ReadyBins {
     poses: wgpu::Buffer,
     options: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
-    material_bind: wgpu::BindGroup,
+    pub(crate) material_bind: wgpu::BindGroup,
     _texture: wgpu::Texture,
     pipelines: [crate::sun_shadows::Pipeline; 2],
     bounds: [[[f32; 3]; 2]; 2],
     frame: Frame,
 }
 impl ReadyBins {
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn terrace_layout(&self)->wgpu::BindGroupLayout{
+        self.pipelines[0].get_bind_group_layout(2)
+    }
     pub fn owns(&self, s: &PreparedBins, a: &CanonicalBinAtlas) -> bool {
         s.owns(&self.model) && Arc::ptr_eq(&self.atlas, &a.owner)
     }

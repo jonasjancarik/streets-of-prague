@@ -339,7 +339,7 @@ impl ReadyNearCityDrivers {
 }
 fn pipeline(
     r: &Renderer,
-    code: String,
+    code: &str,
     empty: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
@@ -499,16 +499,20 @@ impl Renderer {
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let legacy = pipeline(self, legacy_code, &empty_layout, None, 1);
-        let source = source_code.map(|code| {
-            pipeline(
-                self,
-                code,
-                &empty_layout,
-                shared,
-                near.scene.as_ref().unwrap().samples,
-            )
-        });
+        use crate::antialiasing::street_variants;
+        let (legacy, source, workers) = if let Some(code) = source_code {
+            let samples = near.scene.as_ref().unwrap().samples;
+            let ([legacy, source], workers) = street_variants::prepare(self, |slot| {
+                if slot == 0 {
+                    pipeline(self, &legacy_code, &empty_layout, None, 1)
+                } else {
+                    pipeline(self, &code, &empty_layout, shared, samples)
+                }
+            }, street_variants::pop);
+            (legacy, Some(source), workers)
+        } else {
+            (pipeline(self, &legacy_code, &empty_layout, None, 1), None, Vec::new())
+        };
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
@@ -518,6 +522,9 @@ impl Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        for checked in workers {
+            checked.await?;
+        }
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("complete traffic driver preparation: {e}");
         }

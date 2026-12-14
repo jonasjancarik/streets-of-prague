@@ -238,7 +238,8 @@ impl Car {
     }
     pub fn overturned(&self) -> bool {
         if let Some(state) = self.external_motion {
-            return state.up < 0.3;
+            // Same 60-degree threshold as PhysicalHandling.tipped.
+            return state.up < 0.5;
         }
         self.physical.as_ref().map_or_else(
             || {

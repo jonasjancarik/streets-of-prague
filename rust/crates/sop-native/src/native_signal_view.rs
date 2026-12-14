@@ -16,7 +16,7 @@ impl App {
         Ok(())
     }
     pub(super) fn update_signal_heads(&mut self) -> Result<()> {
-        let detail=self.render_detail();
+        let detail=self.render_models();
         self.signal_head_instances.clear();
         let (Some(camera), Some(gpu)) = (self.camera, self.gpu.as_mut()) else {
             return Ok(());
@@ -44,9 +44,13 @@ impl App {
             let placement = self.signal_head_placement.as_mut().unwrap();
             placement.sync_graph(graph, stream.navigation.revision())?;
             let aspect = gpu.config.width.max(1) as f32 / gpu.config.height.max(1) as f32;
-            // Same Source viewRadius default height, plus its signal-specific 10m.
-            let radius =
-                100. * (camera.fov.to_radians() / 2.).tan() * 1f64.hypot(f64::from(aspect)) + 25.;
+            // Source lamps and signals share camPos and viewRadius()+10.
+            let (eye,radius) = if let Some(view)=self.street_lamps.view {
+                ([view.point[0],camera.eye[1],-view.point[1]],view.radius)
+            } else {
+                (camera.eye,self.overhead_zoom.offscreen_radius(camera.fov,f64::from(aspect))
+                    .map_err(|e|anyhow::anyhow!("signal view radius: {e:?}"))?+10.)
+            };
             let world = GroundView::new(&mvp.world, Some(stream));
             let mut key_error = None;
             placement.update(
@@ -54,7 +58,7 @@ impl App {
                 stream.index(),
                 &world,
                 native_signal_placement::View {
-                    eye: camera.eye,
+                    eye,
                     radius,
                     now_ms: self.launched.elapsed().as_secs_f64() * 1000.,
                     clock_t: self.progress.clock.t,

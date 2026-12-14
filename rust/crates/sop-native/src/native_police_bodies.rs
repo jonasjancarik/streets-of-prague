@@ -114,6 +114,15 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
     fn game_mut(&mut self) -> &mut Game {
         self.base.game_mut()
     }
+    fn body_paint(&self,key:Key)->Option<&str>{
+        self.base.body_paint(key).or_else(|| {
+            let Key::City(id)=key else{return None};
+            self.police.as_deref().and_then(|p|p.vehicle(id))
+                .or_else(||self.medical.as_deref().and_then(|m|m.vehicle(id)))
+                .or_else(||self.fire.as_deref().and_then(|f|f.vehicle(id)))
+                .map(|v|v.paint())
+        })
+    }
     fn controlled_key(&self) -> Key {
         self.base.controlled_key()
     }

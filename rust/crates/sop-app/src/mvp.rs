@@ -456,6 +456,9 @@ pub enum Command {
     },
     Capture {
         path: String,
+        /// Diagnostic reference using the same view without building occlusion.
+        #[serde(default)]
+        all_street_chunks: bool,
     },
     /// Hold simulation until the streamed destination has collision/coarse data.
     Travel {

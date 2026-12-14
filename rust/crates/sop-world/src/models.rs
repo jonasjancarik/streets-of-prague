@@ -629,6 +629,8 @@ pub mod ambulance_service;
 pub mod lamp_banners;
 
 pub mod umbrellas;
+#[cfg(not(target_arch="wasm32"))]
+pub mod birds;
 
 pub mod refuse_bins;
 

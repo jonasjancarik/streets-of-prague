@@ -3,7 +3,8 @@ use crate::{native_motion::{self,HostBodies,Key,NativeMotion},native_traffic::{C
 use anyhow::{Context,Result,ensure};
 use sop_world::MapIndex;
 use std::{cell::RefCell,sync::Arc};
-use native_motion::loose_life::{Observation,Standing};
+use native_motion::loose_life::{Observation,Standing,Removal};
+use crate::native_traffic::OriginalRemoval;
 pub fn service_references(police:Option<&crate::native_police::State>,medical:Option<&crate::native_medical::State>,fire:Option<&crate::native_fire::State>,refuse:Option<&crate::native_refuse::State>,key:sop_core::fire::Key)->bool{
     fire.is_some_and(|f|f.references(key))||match key{sop_core::fire::Key::Original=>false,sop_core::fire::Key::City(id)=>police.is_some_and(|p|p.references_source_car(id))||medical.is_some_and(|m|m.references_source_car(id))||refuse.is_some_and(|r|r.references(id))}
 }
@@ -58,7 +59,7 @@ pub fn retire_scene(physics:&RefCell<&mut native_physics_main::State>,physical:O
     Ok(())
 }
 #[allow(clippy::too_many_arguments,reason="One borrowed Source life/Scene/lease/reference transaction, with no second owner")]
-pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,epoch:u32,physical:Option<(u64,u64)>,physics:&RefCell<&mut native_physics_main::State>,bodies:&B,traffic:&mut NativeTraffic,motion:&mut NativeMotion,bridge:&mut crate::native_motion_bridge::NativeMotionBridge,mut registry:Option<&mut Registry>,mut book:Option<&mut NativeSharedBikes>,mut sources:Option<&mut Sources>,mut fires:Option<&mut native_fires::State>,mission:Option<&NativeMissionRuntime>,mut reference:impl FnMut(sop_core::fire::Key)->bool,offscreen:&mut impl FnMut(f64,f64)->bool,prepare_original:&mut impl FnMut()->Result<SourceOriginalRetirement,crate::native_player_vehicle::Error>)->Result<Option<SourceOriginalRetirement>>{
+pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,epoch:u32,physical:Option<(u64,u64)>,physics:&RefCell<&mut native_physics_main::State>,bodies:&B,traffic:&mut NativeTraffic,motion:&mut NativeMotion,bridge:&mut crate::native_motion_bridge::NativeMotionBridge,mut registry:Option<&mut Registry>,mut book:Option<&mut NativeSharedBikes>,mut sources:Option<&mut Sources>,mut fires:Option<&mut native_fires::State>,mission:Option<&NativeMissionRuntime>,mut reference:impl FnMut(sop_core::fire::Key)->bool,offscreen:&mut impl FnMut(f64,f64)->bool,prepare_original:&mut impl FnMut()->Result<SourceOriginalRetirement,crate::native_player_vehicle::Error>)->Result<Option<(SourceOriginalRetirement,OriginalRemoval)>>{
     if !motion.source_loose_life_ready(life.sequence()).map_err(|e|anyhow::anyhow!("Source loose life receipt: {e:?}"))?{return Ok(None);}
     ensure!(physical.is_none_or(|s|s.0==u64::from(epoch)),"Source loose physical epoch");
     #[cfg(feature="rapier-physics")]
@@ -86,8 +87,16 @@ pub fn run<B:HostBodies>(life:&CityLife,index:&Arc<MapIndex>,cache:&sop_world::s
     let mut original_standing=motion.source_original_standing();
     let original=if let Some(b)=bodies.body(Key::Foreground){
         let current=bodies.game().driving&&bodies.controlled_key()==Key::Foreground;
-        if original_standing.round(Observation::car(b.car,false,at,current,offscreen(b.car.x,b.car.y))).is_some(){
-            match prepare_original(){Ok(p)=>Some(p),Err(crate::native_player_vehicle::Error::InvalidGame)=>None,Err(e)=>anyhow::bail!("Source Original retirement support: {e:?}")}
+        let observation=Observation::car(b.car,false,at,current,offscreen(b.car.x,b.car.y));
+        if let Some(reason)=original_standing.round(observation){
+            let receipt=OriginalRemoval{
+                epoch,life:life.sequence(),scene_step:physical.map(|s|s.1),
+                cause:match reason{Removal::Far=>"far",Removal::Towed=>"towed"},
+                distance:observation.distance,standing_seconds:original_standing.seconds(),
+                offscreen:observation.offscreen,speed:observation.speed,driving_original:current,
+                player:at,original:[b.car.x,b.car.y],
+            };
+            match prepare_original(){Ok(p)=>Some((p,receipt)),Err(crate::native_player_vehicle::Error::InvalidGame)=>None,Err(e)=>anyhow::bail!("Source Original retirement support: {e:?}")}
         }else{None}
     }else{None};
     // All count/ownership destinations were checked before the first splice.

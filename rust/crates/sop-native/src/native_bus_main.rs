@@ -460,8 +460,8 @@ impl App {
                         s.width.max(1) as f64 / s.height.max(1) as f64
                     }),
                 )?;
-                let camera = self.camera.unwrap();
-                crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,camera,radius,&mut||self.random.draw())?;
+                let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,self.camera.unwrap(),radius);
+                crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,centre,radius,&mut||self.random.draw())?;
             }
         }
         self.bus_service.pid.update(dt);
@@ -507,7 +507,7 @@ impl App {
             }
             return Ok(true);
         }
-        if self.game.walker.flight.is_some() || self.game.walker_support.level != Some(0) {
+        if !crate::native_interaction::street_level(&self.game) {
             return Ok(false);
         }
         let id = match (&self.bus_service.owner, &self.city_traffic, &self.gpu) {

@@ -55,6 +55,7 @@ pub struct Frame<'a> {
     sequence: u64,
     bodies: &'a [TramBody],
     rider: Option<TramId>,
+    driving: bool,
     rigid: Option<&'a dyn RigidContacts>,
 }
 impl<'a> Frame<'a> {
@@ -63,6 +64,10 @@ impl<'a> Frame<'a> {
     }
     pub fn riding(&self) -> bool {
         self.rider.is_some()
+    }
+    pub fn with_driver(mut self, driving: bool) -> Self {
+        self.driving = driving;
+        self
     }
     pub fn with_rigid(mut self, rigid: &'a dyn RigidContacts) -> Self {
         self.rigid = Some(rigid);
@@ -84,6 +89,7 @@ impl<'a> Frame<'a> {
             sequence,
             bodies,
             rider,
+            driving: false,
             rigid: None,
         }
     }
@@ -177,6 +183,20 @@ impl NativeMotion {
         world: &impl Ground,
         effects: &mut impl CycleEffects,
         frame: Frame<'_>,
+    ) -> Result<(), Error> {
+        self.collide_trams_with_releases(host, traffic, world, effects, frame, &mut |_,_,_,_,_| Ok(()))
+    }
+
+    /// The ridden line's controller decides whether the rider is the driver.
+    /// Notify at actual Traffic release, including a shove without an impact.
+    pub fn collide_trams_with_releases<H: HostBodies, T: TrafficAccess, E: CycleEffects>(
+        &mut self,
+        host: &mut H,
+        traffic: &mut T,
+        world: &impl Ground,
+        effects: &mut E,
+        frame: Frame<'_>,
+        released: &mut impl FnMut(&mut Self, &mut H, &mut T, &mut E, [f64; 2]) -> Result<(), Error>,
     ) -> Result<(), Error> {
         if let Some(e) = self.fatal {
             return Err(e);
@@ -281,7 +301,7 @@ impl NativeMotion {
                         cursor.retry = Some(key);
                         key
                     };
-                    self.tram_candidate(host, traffic, world, effects, frame, t, key)?;
+                    self.tram_candidate(host, traffic, world, effects, frame, t, key, released)?;
                     cursor.retry = None;
                     cursor.candidate += 1;
                 }
@@ -304,15 +324,16 @@ impl NativeMotion {
         clippy::too_many_arguments,
         reason = "Same Source tram callback owners and frozen body"
     )]
-    fn tram_candidate(
+    fn tram_candidate<H: HostBodies, T: TrafficAccess, E: CycleEffects>(
         &mut self,
-        host: &mut impl HostBodies,
-        traffic: &mut impl TrafficAccess,
+        host: &mut H,
+        traffic: &mut T,
         world: &impl Ground,
-        effects: &mut impl CycleEffects,
+        effects: &mut E,
         frame: Frame<'_>,
         t: &TramBody,
         key: Key,
+        released: &mut impl FnMut(&mut Self, &mut H, &mut T, &mut E, [f64; 2]) -> Result<(), Error>,
     ) -> Result<(), Error> {
         // Genuine retired snapshot members are skipped only through the existing
         // exact full-ID retirement witness, never inferred missing-body success.
@@ -434,6 +455,10 @@ impl NativeMotion {
             detached = Some(id);
             let car = &mut self.loose[i].vehicle.car;
             effects.throw_rider(key, car, t.velocity, 0)?;
+            if frame.driving && frame.rider == Some(t.key.id()) {
+                let at = [car.x, car.y];
+                released(self, host, traffic, effects, at).map_err(|_| Error::ContactCallback)?;
+            }
         }
         // Only a support-held body reaches here after the same canonical
         // footprint/pose was authenticated; resume no movement clock.
@@ -466,6 +491,9 @@ impl NativeMotion {
             )
             .map_err(Error::Contact)?
         };
+        if contact.impulse && contact.hit >= 1.2 {
+            effects.smash(Smash::Rail{point:contact.point,speed:contact.hit});
+        }
         if contact.hit >= 1. && !controlled {
             car.tip_cycle(car.x - contact.point[0], car.y - contact.point[1])
                 .map_err(|_| Error::Provider)?;

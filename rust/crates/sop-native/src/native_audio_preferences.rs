@@ -318,7 +318,18 @@ where
     pub fn set_tunnel_view(&mut self,mode:sop_core::source_cutaway::Mode)->Persistence{
         let outcome=self.prefs.edit(PreferenceEdit::TunnelView(mode),&mut self.store);self.persistence(outcome)
     }
-    /// Stored Source crashSlowMo, shown read-only; no native consumer yet.
+    pub fn toggle_help(&mut self) -> Persistence {
+        let edit = PreferenceEdit::HelpFolded(!self.prefs.help_folded);
+        let outcome = self.prefs.edit(edit, &mut self.store);
+        self.persistence(outcome)
+    }
+    pub fn help_folded(&self) -> bool {
+        self.prefs.help_folded
+    }
+    pub fn set_crash_slow_mo(&mut self,on:bool)->Persistence{
+        let outcome=self.prefs.edit(PreferenceEdit::CrashSlowMo(on),&mut self.store);
+        self.persistence(outcome)
+    }
     pub fn crash_slow_mo(&self) -> bool {
         self.prefs.crash_slow_mo
     }
@@ -386,6 +397,7 @@ where
         let outcome=self.prefs.edit(PreferenceEdit::Shadows(edit),&mut self.store);
         self.persistence(outcome)
     }
+    pub fn set_above(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Above(on),&mut self.store);self.persistence(outcome)}
     pub fn set_street_detail(&mut self,on:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::StreetDetail(on),&mut self.store);self.persistence(outcome)}
     pub fn set_view_distance(&mut self,chip:u8)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::StreetDistance(chip),&mut self.store);self.persistence(outcome)}
     pub fn set_textures(&mut self,half:bool)->Persistence{let outcome=self.prefs.edit(PreferenceEdit::Textures(half),&mut self.store);self.persistence(outcome)}

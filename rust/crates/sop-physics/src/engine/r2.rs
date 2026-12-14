@@ -12,6 +12,20 @@ pub(super) fn impact_scale(car: &sop_core::driving::Car) -> f64 {
     if car.two_wheel().is_some() { 1. } else { 0.85 }
 }
 
+/// car.ts physicalUpdate emits one landing before the move/wall hit.
+/// Damage uses raw closing speed. Dents, crash audio, jolt and the value
+/// returned to the driving controller all use the same scaled blow.
+pub(super) fn apply_landing(
+    car: &mut Car,
+    landing: Option<motion::Impact>,
+) -> Result<Option<motion::Impact>, Error> {
+    let Some(mut hit) = landing else { return Ok(None) };
+    car.damage += hit.speed * 2. * impact_scale(car);
+    hit.speed *= 2.2;
+    car.knock_dent(hit.x, hit.y, hit.speed, None).map_err(|_| Error::Invalid)?;
+    Ok(Some(hit))
+}
+
 #[path="fire_effects.rs"]
 mod fire_effects;
 #[path="player_air_effects.rs"]mod player_air_effects;
@@ -1128,6 +1142,7 @@ impl Scene {
                 let(v,w)=am.components();
                 let source_damage_before=p.vehicle.car.damage;
                 let(world_wall,landing)=self.solved_world_impacts(&mut p.vehicle.car,Some(id),body,v,w,landing,board_wall)?;
+                let landing=apply_landing(&mut p.vehicle.car,landing)?;
                 let prop_wins=prop_wall.is_some_and(|p|world_wall.is_none_or(|w|p.contact.closing_speed>=w.speed));
                 let world_wall=if prop_wins{r.npc_prop_effects.finish_car(slot,&mut p.vehicle.car,prop_wall)?;None}else{world_wall};
                 let car=&mut p.vehicle.car;let before=source_damage_before;
@@ -1135,12 +1150,11 @@ impl Scene {
                 let damage=world_wall.map_or(0.,|w|if w.kind==motion::ImpactKind::Post{0.}else{(w.speed-tough).max(0.)*impact_scale(car)});
                 if let Some(t)=self.trunks.as_mut(){t.finish(world_wall,true,damage);}
                 if let Some(hit)=world_wall&&hit.kind!=motion::ImpactKind::Post{car.damage+=damage;car.knock_dent(hit.x,hit.y,hit.speed,None).map_err(|_|Error::Invalid)?;}
-                if let Some(hit)=landing{car.damage+=hit.speed*2.*impact_scale(car);}
-                r.npc_prop_effects.intrinsic(slot,id,[landing.map(|mut hit|{hit.speed*=2.2;hit}),world_wall],before,car.damage)?;
+                r.npc_prop_effects.intrinsic(slot,id,[landing,world_wall],before,car.damage)?;
             }
             self.advance_tree_falls()?;
             r.npc_prop_effects.finish();
-            for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i]).map_err(|e|e.at("bench landing"))?{r.prop_effects.bench_landing(prop,hit,self.steps)?;}}
+            for(i,prop)in self.props.iter_mut().enumerate(){if let Some(hit)=super::benches::landing(&self.backend,prop,props[i]).map_err(|e|e.at("furniture landing"))?{r.prop_effects.furniture_landing(prop,hit,self.steps)?;}}
             for(i,prop)in self.props.iter_mut().enumerate(){super::wire_poles::landing(&self.backend,&mut self.pole_events,prop,props[i],self.steps)?;}
             for(i,prop)in self.props.iter_mut().enumerate(){super::lamp_posts::landing(&self.backend,&mut self.lamp_events,prop,props[i],self.steps)?;super::sign_posts::landing(&self.backend,&mut self.sign_events,prop,props[i],self.steps)?;}
             r.prop_effects.finish();
@@ -1211,6 +1225,7 @@ impl Scene {
                 landing_damage=landing.map_or(0., |l| l.speed * 2. * impact_scale(car)),
                 "cycle impact damage");
         }
+        let landing = apply_landing(car, landing)?;
         let collisions = u64::from(wall.is_some());
         let impact = wall
             .iter()
@@ -1222,17 +1237,8 @@ impl Scene {
             car.knock_dent(hit.x, hit.y, hit.speed, None)
                 .map_err(|_| Error::Invalid)?;
         }
-        if let Some(hit) = landing {
-            car.damage += hit.speed * 2. * impact_scale(car);
-        }
         let notices = if controls.is_some() {
-            [
-                landing.map(|mut l| {
-                    l.speed *= 2.2;
-                    l
-                }),
-                wall,
-            ]
+            [landing, wall]
         } else {
             [None; 2]
         };

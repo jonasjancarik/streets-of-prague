@@ -76,7 +76,9 @@ impl State {
         epoch: u32,
         sequence: u64,
         hit: &crate::native_physics::shelters::Shatter,
-        camera: sop_core::Camera,
+        centre: [f64;2],
+        particles: Option<&mut crate::native_fire_particles::Particles>,
+        paint:Option<&str>,
         events: &mut crate::native_audio::Events,
         listener: crate::audio::PassingListener,
         sound: Option<&mut crate::audio::Sound>,
@@ -116,8 +118,11 @@ impl State {
         let delivery = events
             .shelter_shatter(key, hit.speed, hit.point, listener, sound)
             .map_err(anyhow::Error::msg)?;
-        let near = (hit.point[0] - camera.eye[0]).hypot(hit.point[2] - camera.eye[2]) < 160.;
+        let near = (hit.point[0] - centre[0]).hypot(-hit.point[2] - centre[1]) < 160.;
         if near {
+            if let Some(particles)=particles {
+                particles.panel(hit,paint,&mut ||random.draw());
+            }
             self.chips.spill(
                 [hit.point[0], -hit.point[2], ground],
                 hit.velocity,

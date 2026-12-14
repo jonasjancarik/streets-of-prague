@@ -7,6 +7,7 @@ const NATIVE: Supports = Supports {
     people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: true,
+    crash_camera: true,
     motion_blur: true,
     minimap: true,
     glow: true,
@@ -22,6 +23,7 @@ const BROWSER: Supports = Supports {
     people_shadows:false,probe:false,
     roof_quality:false,canopy:false,light_fx:false,filtering:false,sharpness:false,antialiasing:false,textures:false,
     first_person: false,
+    crash_camera: false,
     motion_blur: false,
     minimap: false,
     glow: false,
@@ -116,6 +118,14 @@ fn select(p: &mut Panel, row: Row) {
         assert_eq!(p.input(Key::Down, snap()), Action::Consumed);
     }
     panic!("row {row:?} unreachable");
+}
+#[test]
+fn cycle_enters_every_preset_and_returns_to_auto() {
+    let mut current=Choice::Auto;
+    for next in [Choice::Ultra,Choice::High,Choice::Medium,Choice::Low,Choice::Lowest,Choice::Custom,Choice::Auto] {
+        current=next_graphics_choice(current);
+        assert_eq!(current,next);
+    }
 }
 fn graphics_page(p: &mut Panel) {
     p.open();
@@ -608,12 +618,13 @@ fn unsupported_and_gated_rows_never_invent_edits() {
         line(true, "Crash slow motion", "On"),
         "stored crash value preserved"
     );
-    for row in [Row::CarHandling, Row::CrashSlowMo] {
-        select(&mut p, row);
-        for key in [Key::Left, Key::Right, Key::Activate] {
-            assert_eq!(p.input(key, snap()), Action::Consumed, "native {row:?}");
-        }
+    select(&mut p,Row::CarHandling);
+    for key in [Key::Left, Key::Right, Key::Activate] {
+        assert_eq!(p.input(key,snap()),Action::Consumed);
     }
+    select(&mut p,Row::CrashSlowMo);
+    assert_eq!(p.input(Key::Activate,snap()),Action::Edit(Edit::CrashSlowMo(true)));
+    assert_eq!(p.input(Key::Activate,Snapshot{crash_slow_mo:true,..snap()}),Action::Edit(Edit::CrashSlowMo(false)));
     select(&mut p, Row::Graphics);
     p.input(Key::Activate, browser);
     for row in GRAPHICS_ORDER {
@@ -904,6 +915,21 @@ fn material_controls_preserve_pending_families_and_use_same_localized_pause_comm
 }
 
 #[test]
+fn overhead_models_use_materials_and_respect_pending_replacement(){
+    let mut p=Panel::default();graphics_page(&mut p);
+    let mut s=snap();s.supports.materials=true;
+    p.input(Key::Right,s);select(&mut p,Row::Above);
+    assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Above(true)));
+    s.graphics.materials.above=true;
+    for lang in [Lang::Cs,Lang::En]{
+        p.set_language(lang);
+        assert!(p.rows(s).iter().all(|l|l.chars().count()<=WIDTH));
+    }
+    assert_eq!(p.input(Key::Left,s),Action::Edit(Edit::Above(false)));
+    s.graphics.ground_preparing=true;
+    assert_eq!(p.input(Key::Activate,s),Action::Consumed);
+}
+#[test]
 fn street_detail_uses_same_material_page_and_refuses_without_actual_family(){let mut p=Panel::default();graphics_page(&mut p);let mut ready=snap();ready.supports.materials=true;ready.supports.street_detail=true;p.input(Key::Right,ready);assert_eq!(p.page(),Page::Materials);p.input(Key::Down,ready);p.input(Key::Down,ready);assert_eq!(p.selected(),Row::StreetDetail);assert_eq!(p.input(Key::Activate,ready),Action::Edit(Edit::StreetDetail(false)));ready.supports.street_detail=false;assert_eq!(p.input(Key::Activate,ready),Action::Consumed);}
 
 #[test]
@@ -929,8 +955,8 @@ fn ground_spacing_uses_source_chips_and_serializes_actual_pending_replacement(){
 fn roofs_use_real_source_rows_and_same_bounded_pointer_commands(){
  let mut p=Panel::default();graphics_page(&mut p);let mut s=snap();s.supports.materials=true;s.supports.roof_quality=true;s.supports.canopy=true;
  p.input(Key::Right,s);select(&mut p,Row::RoofControls);assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert_eq!(p.page(),Page::Roofs);
- let items=p.items(s);assert_eq!(items.row_count,8);assert_eq!(items.rows[0].row,Row::RoofDetail);assert_eq!(items.rows[1].row,Row::RoofClutter);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(false))));
- p.rows(s);assert_eq!(p.pointer_item(FIRST_ROW+8),None);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(false))));
+ let items=p.items(s);assert_eq!(items.row_count,9);assert_eq!(items.rows[7].row,Row::Antialiasing);assert_eq!(items.rows[8].row,Row::RoofBack);assert_eq!(items.rows[0].row,Row::RoofDetail);assert_eq!(items.rows[1].row,Row::RoofClutter);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Detail(false))));
+ p.rows(s);assert_eq!(p.pointer_item(FIRST_ROW+8),Some(8));assert_eq!(p.pointer_item(FIRST_ROW+9),None);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Roof(crate::persistence::graphics::RoofEdit::Clutter(false))));
  s.supports.roof_quality=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::Canopy(false)));s.supports.canopy=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);s.supports.light_fx=true;p.input(Key::Down,s);assert_eq!(p.input(Key::Activate,s),Action::Edit(Edit::LightFx(false)));s.supports.light_fx=false;assert_eq!(p.input(Key::Activate,s),Action::Consumed);assert!(p.back());assert_eq!(p.page(),Page::Materials);
 }
 
@@ -994,7 +1020,7 @@ fn actual_msaa_rows_keep_source_zero_four_order_and_secondary_host_gate(){
  }
  state.supports.antialiasing=false;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);
  panel.back();assert_eq!(panel.page(),Page::Materials);select(&mut panel,Row::StreetDistance);state.graphics.street_distance_ready=true;state.graphics.street_distance=Some(0);assert_eq!(panel.input(Key::Left,state),Action::Consumed);
- for chip in 0..6{state.graphics.street_distance=Some(chip);for lang in [Lang::Cs,Lang::En]{panel.set_language(lang);for line in panel.rows(state){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}let items=panel.items(state);assert_eq!(items.row_count,7);assert_eq!(items.rows[5].row,Row::StreetDistance);assert_eq!(panel.pointer_item(FIRST_ROW+5),Some(5));}assert_eq!(panel.input(Key::Right,state),if chip<5{Action::Edit(Edit::StreetDistance(chip+1))}else{Action::Consumed});}
+ for chip in 0..6{state.graphics.street_distance=Some(chip);for lang in [Lang::Cs,Lang::En]{panel.set_language(lang);for line in panel.rows(state){assert!(line.chars().count()<=WIDTH,"{lang:?}: {line}");}let items=panel.items(state);assert_eq!(items.row_count,9);assert_eq!(items.rows[6].row,Row::PopulationControls);assert_eq!(items.rows[7].row,Row::Above);assert_eq!(items.rows[8].row,Row::MaterialBack);assert_eq!(items.rows[5].row,Row::StreetDistance);assert_eq!(panel.pointer_item(FIRST_ROW+5),Some(5));}assert_eq!(panel.input(Key::Right,state),if chip<5{Action::Edit(Edit::StreetDistance(chip+1))}else{Action::Consumed});}
  state.graphics.street_distance=None;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);state.graphics.street_distance=Some(2);state.graphics.street_distance_ready=false;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);state.graphics.street_distance_ready=true;state.graphics.ground_preparing=true;assert_eq!(panel.input(Key::Activate,state),Action::Consumed);
 
 }

@@ -19,10 +19,11 @@ pub enum Rule {
     BenchDetachedBody,
     BenchStandingWall,
     BenchLanding,
+    BinLanding,
 }
 impl Rule {
     pub fn is_bench(self)->bool{matches!(self,Self::BenchDetachment|Self::BenchDetachedBody|Self::BenchStandingWall|Self::BenchLanding)}
-    pub fn landing(self)->bool{matches!(self,Self::BenchLanding)}
+    pub fn landing(self)->bool{matches!(self,Self::BenchLanding|Self::BinLanding)}
     pub fn standing(self)->bool{matches!(self,Self::StandingWall|Self::BenchStandingWall)}
     pub fn detachment(self)->bool{matches!(self,Self::Detachment|Self::BenchDetachment)}
 }
@@ -40,6 +41,7 @@ pub struct Receipt {
     pub source_digest: [u8; 32],
     pub rule: Rule,
     pub first_fixed_response: bool,
+    pub spill: u8,
     pub point: [f64; 3],
     pub normal: [f64; 3],
     pub impulse_to_prop: [f64; 3],
@@ -209,12 +211,33 @@ impl Default for Effects {
         }
     }
 }
+fn bin_spill(prop:&mut Prop,speed:f64,landing:bool)->u8 {
+    if !matches!(prop.source,super::PropSource::Bin(_)) {return 0;}
+    spill_count(&mut prop.spills,speed,landing)
+}
+fn spill_count(spills:&mut u8,speed:f64,landing:bool)->u8 {
+    if *spills>=2 || speed<=if landing{2.5}else{4.}{return 0;}
+    *spills+=1;
+    let n=if landing{14.+speed*3.}else{4.+speed*0.5};
+    n.min(120.).round() as u8
+}
+#[test]
+fn bin_spill_budget_obeys_detachment_landing_thresholds_and_caps() {
+    let mut n=0;
+    assert_eq!(spill_count(&mut n,4.,false),0);
+    assert_eq!(spill_count(&mut n,9.,false),9);
+    assert_eq!(spill_count(&mut n,2.5,true),0);
+    assert_eq!(spill_count(&mut n,4.,true),26);
+    assert_eq!(spill_count(&mut n,17.,true),0);
+    assert_eq!(spill_count(&mut 0,50.,true),120);
+}
 impl Effects {
-    pub(super) fn bench_landing(&mut self,prop:&mut Prop,hit:Solved,sequence:u64)->Result<(),Error>{
-        if !prop.is_bench()||!prop.detached||hit.closing<=2.5||prop.heard_step.is_some_and(|s|(sequence-s)as f64*super::DT<=0.25){return Ok(())}
+    pub(super) fn furniture_landing(&mut self,prop:&mut Prop,hit:Solved,sequence:u64)->Result<(),Error>{
+        if !(prop.is_bench()||matches!(prop.source,super::PropSource::Bin(_)))||!prop.detached||hit.closing<=2.5||prop.heard_step.is_some_and(|s|(sequence-s)as f64*super::DT<=0.25){return Ok(())}
         prop.heard_step=Some(sequence);
-        let heard=hit.closing*(super::benches::MASS/300.).sqrt().clamp(0.3,1.);
-        let receipt=Receipt{body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:Rule::BenchLanding,first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass:super::benches::MASS})};
+        let mass=prop.mass();
+        let heard=hit.closing*(mass/300.).sqrt().clamp(0.3,1.);
+        let receipt=Receipt{body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:if prop.is_bench(){Rule::BenchLanding}else{Rule::BinLanding},spill:bin_spill(prop,hit.closing,true),first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass})};
         // Same64-slot table. A row just heard against a car cannot emit here.
         // At saturation fold only an unheard, no-damage/no-dent diagnostic of
         // THIS row into its actual landing. No observable event is discarded.
@@ -268,7 +291,7 @@ impl Effects {
         })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"profile":"source_bin_rules_solved_cuboid_pairs","pending":self.pending,"contacts":self.total,"notices":self.notices,"damage":self.damage,"last":self.records[..self.len].iter().flatten().collect::<Vec<_>>(),"detached_policy":"source_against_notifications_once_per_pair","clock":"same_scene_fixed_steps","spill_notices":false})
+        serde_json::json!({"profile":"source_bin_rules_solved_cuboid_pairs","pending":self.pending,"contacts":self.total,"notices":self.notices,"damage":self.damage,"last":self.records[..self.len].iter().flatten().collect::<Vec<_>>(),"detached_policy":"source_against_notifications_once_per_pair","clock":"same_scene_fixed_steps","spill_notices":true})
     }
     /// At most one authenticated receipt per admitted prop per sole world step.
     #[allow(
@@ -388,6 +411,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
             source_digest: prop.digest,
             rule,
             first_fixed_response: fallback,
+            spill: fixing.map_or(0,|v|bin_spill(prop,v,false)),
             point: hit.point.to_array(),
             normal: hit.normal.to_array(),
             impulse_to_prop: hit.impulse.to_array(),
@@ -432,6 +456,7 @@ pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
             Rule::Detachment
         },
         first_fixed_response: false,
+        spill: 0,
         point: [80., 12., 206.],
         normal: [1., 0., 0.],
         impulse_to_prop: [150., 0., 0.],
@@ -496,6 +521,7 @@ pub(super) fn exercise_pair_fixture(
         body: pb,
         detached: false,
         heard_step: None,
+        spills: 0,
         pending_fixing: None,
         pending_fixing_by:None,
         source: super::PropSource::Bin(sop_world::native_bins::RigidSource::from_receipt(receipt, 905).unwrap()),
@@ -535,6 +561,7 @@ pub(super) fn exercise_pair_fixture(
     }
     let first = first.expect("real fixed pair never solved");
     assert!(first.first_fixed_response && prop.detached);
+    assert_eq!((first.spill,prop.spills),(7,1));
     assert_eq!(b.world.bodies[pb.body].body_type(), RigidBodyType::Dynamic);
     assert!(first.impulse_to_prop.iter().map(|v| v * v).sum::<f64>() > 0.);
     assert!((first.damage - 6. * bins::GIVE * 0.5 * 0.85).abs() < 1e-10);

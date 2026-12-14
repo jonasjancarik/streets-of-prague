@@ -21,7 +21,7 @@ impl App {
                         self.gpu.as_ref().unwrap().config.width,
                         self.gpu.as_ref().unwrap().config.height,
                     )?,
-                )?.with_source_street(self.render_detail()),
+                )?.with_source_street(self.render_models()),
         )
     }
     pub(super) fn static_tram_status(&self) -> serde_json::Value {

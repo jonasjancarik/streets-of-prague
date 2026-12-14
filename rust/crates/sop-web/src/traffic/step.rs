@@ -523,6 +523,7 @@ impl City {
             let mut person_ready = |p: &sop_core::crowd::Person| assets.person(mvp, p);
             let mut draw = || random.draw();
             let mut inputs = crate::native_motion_bridge::cycles::Inputs {
+                crash: None,
                 crowd: &mut self.crowd,
                 graph: &self.roads.walk,
                 wardrobe: scope.wardrobe,

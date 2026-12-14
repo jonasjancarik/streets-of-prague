@@ -621,6 +621,10 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             if !world.ready(p[0], p[1]) {
                 return None;
             }
+            let Some(key)=key else {
+                let z=sop_core::support::guess(world,p[0],p[1]).1;
+                return z.is_finite().then_some(z);
+            };
             let level = self.sources.level(key)?;
             let z = world.level_height(p[0], p[1], level);
             z.is_finite().then_some(z)

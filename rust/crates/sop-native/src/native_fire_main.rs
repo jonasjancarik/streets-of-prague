@@ -38,7 +38,7 @@ pub(crate) struct Prefix {
     pub dt: f64,
     pub stamp: u64,
     pub me: [f64; 2],
-    pub camera: Camera,
+    pub centre: [f64;2],
     pub radius: f64,
     pub conditions: sop_core::vehicle::RoadConditions,
 }
@@ -229,7 +229,7 @@ pub(crate) struct Environment<'a, 'b> {
     pub stream: &'a Streaming,
     pub renderer: Option<&'a Renderer>,
     pub assets: Option<&'a native_fire_assets::Assets>,
-    pub camera: Camera,
+    pub centre: [f64;2],
     pub radius: f64,
     pub signals: Option<&'a native_signal_placement::State>,
     pub clock: f64,
@@ -242,7 +242,7 @@ impl<'a, 'b> native_fire::Environment for Environment<'a, 'b> {
         self.world
     }
     fn offscreen(&self, p: [f64; 2]) -> bool {
-        (p[0] - self.camera.eye[0]).hypot(p[1] + self.camera.eye[2]) > self.radius
+        (p[0] - self.centre[0]).hypot(p[1] - self.centre[1]) > self.radius
     }
     fn pictures_ready(
         &self,
@@ -415,8 +415,9 @@ impl App {
             camera.fov,
             f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
         )?;
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let visible =
-            |p: [f64; 2]| (p[0] - camera.eye[0]).hypot(p[1] + camera.eye[2]) <= radius + 10.;
+            |p: [f64; 2]| (p[0] - centre[0]).hypot(p[1] - centre[1]) <= radius + 10.;
         let world = GroundView::new(&mvp.world, Some(stream));
         let eye = matches!(self.cockpit.map(|c| c.body), Some(CockpitBody::Fire(_)));
         view.update(
@@ -444,7 +445,7 @@ impl App {
                 .atmosphere
                 .tint;
             gpu.renderer
-                .update_fire_particles(&owner.assets().body, particles.packets(tint)?)?;
+                .update_fire_particles(&owner.assets().body, particles.packets(tint,gpu.config.height)?)?;
         }
         Ok(())
     }
@@ -483,12 +484,13 @@ impl App {
             camera.fov,
             f64::from(size.width.max(1)) / f64::from(size.height.max(1)),
         )?;
+        let (centre,radius)=self.street_lamps.city_view(self.scene_epoch,camera,radius);
         let env = Environment {
             world: &world,
             stream,
             renderer: Some(&gpu.renderer),
             assets:Some(assets),
-            camera,
+            centre,
             radius,
             signals: self.signal_head_placement.as_ref(),
             clock: self.progress.clock.t,
