@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R506 Ordinary traffic driver handoff (15 Dec 2026)
+
+The driver stays in the drawn cabin until the boarding eviction callback. The actual plate-selected seat, including dents, now feeds the matching civilian rig and the life-size FigureKit fallback through the open door. Exit time follows Crowd ticks, held actors freeze and generation or pose changes invalidate the old picture. Driver-side checks use current walker support and standing fence clearance. Rapier and pedestrian positions are unchanged by animation.
+
+Five renderer, four FigureKit and twelve host checks passed with real assets. Pulled and standing blends match TypeScript at 0.24 s. The old Van test expected blanket cockpit refusal despite Cabin::Ordinary support. It now checks refusal during entry and exact Van seating after handoff. Native and shared wasm lint passed. Live Eye, Third and overhead review, service drivers and player qualification remain open.
+
 ## R505 Unprompted courier calls (15 Dec 2026)
 
 Fofr now calls during eligible free time, including in an ordinary car. Source checks any prior completion key, including unknown or zero entries, plus failures. Calls use the same definition turn, random choices and acceptance flow as manual work. Bus and ferry passengers can receive a call while physical handoff remains blocked. No save fields added.

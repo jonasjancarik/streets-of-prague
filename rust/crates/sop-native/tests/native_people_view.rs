@@ -110,6 +110,32 @@ fn packed(v: &PeopleView) -> Vec<Snapshot> {
         .collect()
 }
 #[test]
+fn exit_uses_actual_getin_vat_and_never_moves_the_overhead_actor() {
+    let source = source();
+    let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 8).unwrap();
+    let owner = ids.allocate().unwrap();
+    let p = pose(owner.id(), 3);
+    let look = native_people_view::source_look(&mut None, p.appearance.look).unwrap();
+    let exit = sop_world::models::avatar::AvatarSeat {
+        seat: glam::DMat4::from_scale_rotation_translation(glam::DVec3::splat(0.7),
+            glam::DQuat::IDENTITY, glam::dvec3(3.,1.,-2.)),
+        door: [3.8,2.], elapsed:0., duration:0.48,
+    };
+    let show = |size| native_people_view::source_person_at_door(&source.model,p,look,size,Some(exit)).unwrap();
+    let street = show(1.);
+    assert_eq!(street.frame[3], [3.042,0.678,-2.,1.]);
+    assert!((street.figure_size-0.945).abs()<1e-6);
+    let getin = source.model.action_sample(ActionSample {
+        clip:"getin",time:Clip::Getin.duration(),from:None,from_time:0.,weight:0.,
+    }).unwrap();
+    assert_eq!(street.sample.rows,getin.rows);
+    let overhead = show(1.35);
+    let normal = native_people_view::source_person(&source.model,p,look,1.35).unwrap();
+    assert_eq!(overhead.frame,normal.frame);
+    assert_eq!(overhead.sample.rows,normal.sample.rows);
+    assert_eq!(overhead.sample.mix,normal.sample.mix);
+}
+#[test]
 fn actual_source_look_action_and_held_roots_need_no_cycle_banks_or_clock() {
     let s = source();
     let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 8).unwrap();

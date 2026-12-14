@@ -221,6 +221,7 @@ pub struct NativeCrowd {
     tram_spawn:Option<tram::Spawn>,
     _tram_memory:sop_core::network::GraphMemory,
     driver_reserved: bool,
+    driver_pictures: Vec<bus_driver::Picture>,
     tram_driver_reserved: bool,
     tram_reserved: usize,
     tram_wave:Option<sop_core::city_identity::ActorCapacity>,
@@ -298,6 +299,7 @@ impl NativeCrowd {
         // Prepay capacities before allocations, including the original preview.
         let records = std::mem::size_of::<Self>() + 64
             + capacity * (2 * std::mem::size_of::<Pose>() + std::mem::size_of::<PersonObstacle>() + std::mem::size_of::<bool>() + std::mem::size_of::<CityActorId>())
+            + capacity * std::mem::size_of::<bus_driver::Picture>()
             + ambient * std::mem::size_of::<CityActorId>()
             + 2048 * (std::mem::size_of::<(CityActorId,Velocity)>()+1)+32
             + 1025 * std::mem::size_of::<Threat>()
@@ -347,6 +349,7 @@ impl NativeCrowd {
             pending_mission: None,
             ambient_pending: None,
             waiting_spawn: None,
+            driver_pictures: Vec::with_capacity(capacity),
             driver_reserved: false,tram_spawn:None,_tram_memory:tram_memory,
             shared_people:[None;MAX_CIVILIANS],shared_admission:Default::default(),
         })
@@ -525,6 +528,7 @@ impl NativeCrowd {
             + self.ambient_actors.capacity() * std::mem::size_of::<CityActorId>()
             + self.held.capacity() * std::mem::size_of::<bool>()
             + self.held_ids.capacity() * std::mem::size_of::<CityActorId>()
+            + self.driver_picture_bytes()
             + self.indices.capacity() * std::mem::size_of::<u32>()
     }
     pub fn sync_graph(&mut self, graph: &WalkGraph, revision: u64) -> Result<(), NetworkError> {
@@ -875,6 +879,7 @@ impl NativeCrowd {
                 seen,
                 self.tours.as_deref_mut(),
             )?;
+            self.advance_driver_pictures(dt);
             if !defer_pose {
                 self.refresh(ground)?;
             }
@@ -931,6 +936,7 @@ impl NativeCrowd {
         for (i, person) in self.core.people().iter().enumerate() {
             self.indices[person.id().slot() as usize] = i as u32;
         }
+        self.retain_driver_pictures();
     }
     pub(crate) fn leap_contact(
         &mut self,

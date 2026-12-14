@@ -473,6 +473,7 @@ impl Cohort {
         size: f64,
         umbrella: bool,
         random: &mut sop_core::random::SessionRandom,
+        driver: Option<(usize,Option<sop_world::models::avatar::AvatarSeat>)>,
     ) -> Result<AvatarDrawPacket> {
         let donors=self.donors.clone();
         let prepared=donors.as_ref().and_then(|d|d.source(p.appearance.choice)).unwrap_or(prepared);
@@ -529,7 +530,7 @@ impl Cohort {
                     phase: a.phase,
                     foot_down: 0.,
                 },
-                seat: None,
+                seat: driver.and_then(|(_,seat)|seat),
                 dt: if p.held { 0. } else { dt },
                 camera_forward: forward.to_array(),
                 idle_choice: 0.,
@@ -541,7 +542,7 @@ impl Cohort {
             &prepared.source,
             slot.controller.evaluator(),
             slot.controller.state().root * glam::DMat4::from_scale(glam::DVec3::splat(size)),
-            prepared.wardrobe.wear(slot.outfit)?,
+            prepared.wardrobe.wear(if driver.is_some(){-1}else{slot.outfit})?,
             &prepared.phone,
             slot.controller.state().phone_visible,
         )?;
@@ -830,7 +831,7 @@ mod tests {
             let i = person.appearance.choice;
             let source = &models.sources[i].source;
             let packet = cohort.packet(
-                &p, sop_world::models::avatar::source_outfit, person, camera, 1. / 60., 1., true, &mut rng,
+                &p, sop_world::models::avatar::source_outfit, person, camera, 1. / 60., 1., true, &mut rng, None,
             ).unwrap();
             let hand = cohort.hand(&p, person.id, person.revision).unwrap().unwrap();
             let node = source.rig.nodes.iter().position(|n| n.name == "Bip01_L_Hand").unwrap();
@@ -838,6 +839,18 @@ mod tests {
             let model = glam::DMat4::from_cols_array_2d(&packet.uniform().body.model.map(|c| c.map(f64::from)));
             let joint = (model * controller.evaluator().globals()[node]).transform_point3(glam::DVec3::ZERO);
             assert_eq!(joint.to_array(), hand);
+            if matches!(i, 2 | 11) {
+                let exit = sop_world::models::avatar::AvatarSeat {
+                    seat: glam::DMat4::from_translation(glam::dvec3(3.,1.,-2.)),
+                    door: [3.8,2.], elapsed:0.24, duration:0.48,
+                };
+                let expected = exit.place(person.transform.render_matrix_f64(),models.sources[i].clips.seated_hips).unwrap();
+                let exiting = cohort.packet(
+                    &p, sop_world::models::avatar::source_outfit, person, camera, 1./60., 1., false, &mut rng, Some((i,Some(exit))),
+                ).unwrap();
+                let root=glam::Mat4::from_cols_array_2d(&exiting.uniform().body.model);
+                assert!(root.w_axis.truncate().distance(expected.w_axis.truncate().as_vec3()) < 1e-5);
+            }
             for serial in [i as u64, 1_010_188] {
                 let grip = umbrellas::gripped(serial, hand, 0.72).unwrap();
                 assert!(grip.transform_point3(glam::dvec3(0.1, 1.22, 0.)).distance(joint) < 1e-8);
@@ -898,6 +911,7 @@ mod tests {
                 1.,
                 false,
                 &mut random,
+                None,
             )
             .unwrap();
         let phase = cohort.slots[0].controller.state().phase;
@@ -912,6 +926,7 @@ mod tests {
                 1.,
                 false,
                 &mut random,
+                None,
             )
             .unwrap();
         assert_eq!(dry.uniform().body.model, paused.uniform().body.model);
@@ -927,6 +942,7 @@ mod tests {
                 1.,
                 true,
                 &mut random,
+                None,
             )
             .unwrap();
         assert!(

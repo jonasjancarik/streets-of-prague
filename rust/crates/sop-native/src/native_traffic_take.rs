@@ -120,7 +120,7 @@ impl State {
                 .play
                 .context("actual ordinary GetIn phase absent")?
                 .door();
-            match native_crowd::DriverExit::source_ready(&game.car, door, pulled, world)? {
+            match native_crowd::DriverExit::source_ready(&game.car, door, pulled, world, &game.walker, &game.walker_support)? {
                 native_crowd::DriverPlacement::Ready(exit) => p.exit = Some(exit),
                 native_crowd::DriverPlacement::Support(at) => {
                     p.region = Some([[at[0] - 8., at[1] - 8.], [at[0] + 8., at[1] + 8.]]);
@@ -133,6 +133,10 @@ impl State {
             let prepared=crowd.prepare_bus_driver(&mut p.driver,p.exit.unwrap(),graph,world,wardrobe,random,ready)?;
             p.region=if prepared{None}else{p.driver.pending().map(|person|[[person.x-8.,person.y-8.],[person.x+8.,person.y+8.]])};
             return Ok(prepared);
+        }
+        #[cfg(not(target_arch="wasm32"))]
+        if let Some(play) = game.boarding.play {
+            p.driver.prepare_door(&game.car, play.door(), p.exit.unwrap());
         }
         crowd
             .prepare_ordinary_driver(

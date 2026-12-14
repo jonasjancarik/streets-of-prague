@@ -9,6 +9,8 @@ pub const MAX_INSTANCES: usize = super::MAX_INSTANCES;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DriverRole {
     Civilian,
+    /// Controlled car, player still outside, original occupant at the wheel.
+    Entering,
     Officer,
 }
 #[derive(Clone, Copy)]
@@ -39,7 +41,14 @@ struct TaggedDriver {
     donor: usize,
     model: [[f32; 4]; 4],
 }
+#[derive(Clone, Copy, Debug)]
+pub struct EntrySeat {
+    pub id: CityActorId,
+    pub donor: usize,
+    pub seat: glam::DMat4,
+}
 struct DriverFrame {
+    entry: Option<EntrySeat>,
     roles: Vec<Role>,
     tagged: Vec<TaggedDriver>,
     packed: Vec<[[f32; 4]; 4]>,
@@ -52,6 +61,7 @@ struct DriverFrame {
 impl DriverFrame {
     fn new() -> Self {
         Self {
+            entry: None,
             roles: Vec::with_capacity(MAX_INSTANCES),
             tagged: Vec::with_capacity(MAX_INSTANCES),
             packed: Vec::with_capacity(MAX_INSTANCES),
@@ -63,6 +73,7 @@ impl DriverFrame {
         }
     }
     fn clear(&mut self) {
+        self.entry=None;
         self.pending=false;
         self.police=None;
         self.status = DriverStatus::default();
@@ -86,11 +97,12 @@ impl DriverFrame {
             "drivers require a successfully published near-car frame"
         );
         ensure!(roles.len() <= MAX_INSTANCES, "traffic driver role capacity");
+        self.entry = None;
         self.roles.clear();
         for role in roles {
             ensure!(
-                Some(role.id) != frame.player,
-                "controlled SELF cannot use a traffic driver donor"
+                (Some(role.id) == frame.player) == (role.role == DriverRole::Entering),
+                "traffic driver role does not match controlled vehicle"
             );
             ensure!(
                 frame.ids.binary_search(&role.id.encoded()).is_ok(),
@@ -136,6 +148,10 @@ impl DriverFrame {
                 model,
                 Some(body.dents.seat(l[9]-0.14,l[3]+0.205,-l[10],l[5])?),
             )?;
+            if self.roles[at].role == DriverRole::Entering {
+                ensure!(!body.occupied, "controlled SELF cannot use a traffic driver donor");
+                self.entry = Some(EntrySeat { id: body.id, donor, seat });
+            }
             self.tagged.push(TaggedDriver {
                 donor,
                 model: seat.as_mat4().to_cols_array_2d(),
@@ -594,6 +610,12 @@ impl Renderer {
             .as_ref()
             .is_some_and(|d| d.check(self).is_ok())
     }
+    pub fn near_city_entry_seat(&self) -> Option<EntrySeat> {
+        let drivers = &self.near_city_drivers.as_ref()?.frame;
+        let cars = &self.near_city_cars.as_ref()?.frame;
+        drivers.entry.filter(|e| !drivers.pending && !cars.pending
+            && drivers.sequence == cars.sequence && Some(e.id) == cars.player)
+    }
     pub fn near_city_driver_status(&self) -> Option<DriverStatus> {
         self.near_city_drivers.as_ref().map(|d| d.frame.status)
     }
@@ -713,6 +735,32 @@ mod tests {
         assert!(frame.prepare(&near,&c,p.seats(),&roles).unwrap_err().to_string().contains("driver role outside current near traffic ID cohort"));
         roles.pop();assert_eq!(frame.prepare(&near,&c,p.seats(),&roles).unwrap().0.visible,8);
         assert!(ids.is_live(bus)&&ids.owns(&leases[45]),"service driver selection cannot retire the actual Bus lease");
+    }
+    #[test]
+    fn entry_keeps_the_same_donor_until_eviction_but_never_overlaps_self() {
+        let p = prepared();
+        let c = cabins();
+        let ids = CityIds::new(&GraphBudget::new(GraphLimits::default()), 8).unwrap();
+        let lease = ids.allocate().unwrap();
+        let id = lease.id();
+        let mut near = super::super::Frame::new();
+        body(&mut near, id, 1, 123457);
+        let mut f = DriverFrame::new();
+        let entry = [DriverInstance { id, role: DriverRole::Entering }];
+        let traffic = [DriverInstance { id, role: DriverRole::Civilian }];
+        assert!(f.prepare(&near, &c, p.seats(), &entry).is_err());
+        f.prepare(&near, &c, p.seats(), &traffic).unwrap();
+        let original = f.packed[0];
+        near.player = Some(id);
+        assert!(f.prepare(&near, &c, p.seats(), &entry).is_err());
+        near.tagged[0].occupied = false;
+        assert!(f.prepare(&near, &c, p.seats(), &traffic).is_err());
+        assert_eq!(f.prepare(&near, &c, p.seats(), &entry).unwrap().0.visible, 1);
+        let held = f.entry.unwrap();
+        assert_eq!((held.id, held.donor), (id, 1));
+        assert_eq!(held.seat.as_mat4().to_cols_array_2d(), original);
+        assert_eq!(f.prepare(&near, &c, p.seats(), &[]).unwrap().0.visible, 0);
+        assert!(f.entry.is_none());
     }
     #[test]
     fn actual_donor_fits_use_every_real_cabin_and_explicit_roles_only() {

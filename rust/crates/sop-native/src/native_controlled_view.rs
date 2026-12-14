@@ -338,21 +338,19 @@ mod tests {
             let sedan = &source.get(FourWheelClass::Sedan).unwrap().cabin_layout;
             assert_ne!(layout[3], sedan[3]);
             assert_ne!(layout[5], sedan[5]);
-            // Van is genuine preformed detail, never a formed-Sedan cockpit.
-            assert!(
-                state
-                    .picture(
-                        &source,
-                        body,
-                        camera,
-                        1.5,
-                        NearView {
-                            cockpit: Some(lease.id()),
-                            ..view
-                        }
-                    )
-                    .is_err()
-            );
+            // Cabin::Ordinary uses the Van's own layout. Entry still cannot
+            // claim an occupied cockpit before the boarding handoff.
+            let eye = NearView { cockpit: Some(lease.id()), ..view };
+            let entering = ControlledFourWheel {
+                occupied: false, role: ControlledRole::Entering, ..body
+            };
+            let before = state.status();
+            assert!(state.picture(&source, entering, camera, 1.5, eye).is_err());
+            assert_eq!(state.status(), before);
+            state.picture(&source, body, camera, 1.5, eye).unwrap();
+            let seated = state.packet().unwrap();
+            assert_eq!(seated.id(), lease.id());
+            assert_eq!(seated.seat(&source, &seats).unwrap().unwrap().seat, expected);
         }
         for _ in 0..32 {
             state.picture(&source, body, camera, 1.5, view).unwrap();

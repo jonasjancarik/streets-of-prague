@@ -800,6 +800,7 @@ struct Cockpit {
 }
 struct CityView<'a> {
     held:bool,
+    entry: Option<&'a mut native_traffic_take::Pending>,
     /// Source CarPool.areaOf (reflections.ts kindAt) and the ground it reads.
     areas: &'a mut native_car_environment_main::CarAreas,
     ground: Option<&'a GroundView<'a>>,
@@ -7153,8 +7154,21 @@ impl App {
                         role: sop_render::near_city_drivers::DriverRole::Civilian,
                     });
                 }
+                if let Some(p) = view.entry.as_ref()
+                    && view.player.is_some_and(|body| body.id() == p.id && body.near())
+                {
+                    anyhow::ensure!(driver_roles.len() < driver_roles.capacity(), "entry driver role budget");
+                    driver_roles.push(sop_render::near_city_drivers::DriverInstance {
+                        id: p.id, role: sop_render::near_city_drivers::DriverRole::Entering,
+                    });
+                }
                 }
                 gpu.renderer.update_near_city_drivers(driver_roles)?;
+                if let Some(p) = view.entry && let Some(s) = gpu.renderer.near_city_entry_seat()
+                    && s.id == p.id
+                {
+                    p.driver.remember_seat(s.donor, s.seat);
+                }
             }
             if matches!(view.cockpit, Some(CockpitBody::OriginalHatch)) {
                 gpu.renderer.set_original_hatch_cockpit(true)?;
@@ -7206,6 +7220,7 @@ impl App {
             &mut self.traffic_driver_roles,
             CityView {
                 held:city_held,
+                entry:self.traffic_take.pending.as_deref_mut().filter(|_| self.game.boarding.entry_driver && !self.game.driving),
                 areas: &mut self.car_areas,
                 ground: ground.as_ref(),
                 cockpit: self.cockpit.map(|c| c.body),
@@ -10107,6 +10122,7 @@ impl App {
                 let (person,_)=crowd.contact_person(p.id).context("M013 actual umbrella person")?;
                 sop_world::models::umbrellas::eligible_with_override(person.state,person.serial,crowd.tour_umbrella_serial(p.id),rain,life_size,||weather.umbrella_sheltered(p.transform.origin[0],p.transform.origin[1],p.transform.origin[2]+1.8))},
             &mut roles,
+            &|p|self.city_crowd.as_ref()?.driver_picture(p.id,p.revision),
         )?;
         if let Some(selected)=view.natural_inspector_selected()&&let Some(i)=self.crowd_visuals.as_mut().and_then(|v|v.inspector.as_mut()){i.source_claim(selected);}
         Ok(())
@@ -12547,6 +12563,7 @@ impl ApplicationHandler<Event> for App {
                     &mut self.traffic_driver_roles,
                     CityView {
                         held:city_held,
+                        entry:self.traffic_take.pending.as_deref_mut().filter(|_| self.game.boarding.entry_driver && !self.game.driving),
                         areas: &mut self.car_areas,
                         ground: ground.as_ref(),
                         cockpit: self.cockpit.map(|c| c.body),

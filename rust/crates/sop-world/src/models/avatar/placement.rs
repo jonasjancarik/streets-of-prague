@@ -81,19 +81,23 @@ impl AvatarSeat {
     /// Returns placement BEFORE the caller multiplies strideYaw and source TURN.
     /// Ordinary source placement ignores target scale; seat scale eases to one.
     pub fn place(&self, target: DMat4, seated_hips: [f64; 3]) -> Result<DMat4> {
+        self.place_from(target, math::rotate(avatar_front(), DVec3::from_array(seated_hips)))
+    }
+    /// Source people.ts uses the FigureKit hips directly, with identity front.
+    pub fn place_figure(&self, target: DMat4) -> Result<DMat4> {
+        self.place_from(target, DVec3::new(-0.06, 0.46, 0.))
+    }
+    fn place_from(&self, target: DMat4, seated_hips: DVec3) -> Result<DMat4> {
         self.validate()?;
         ensure!(
-            matrix_valid(target) && seated_hips.iter().all(|v| v.is_finite()),
+            matrix_valid(target) && seated_hips.is_finite(),
             "invalid source avatar placement target"
         );
         let (position, turn, _) = math::decompose(target);
         let (_, facing, size) = math::decompose(self.seat);
         let u = math::smooth(self.progress(), 0., 1.);
         let back = 1. - u;
-        let start = self.seat.transform_point3(-math::rotate(
-            avatar_front(),
-            DVec3::from_array(seated_hips),
-        ));
+        let start = self.seat.transform_point3(-seated_hips);
         let door = DVec3::new(self.door[0], (start.y + position.y) * 0.5, -self.door[1]);
         let position = position * (u * u) + door * (2. * u * back) + start * (back * back);
         let turn = slerp(turn, facing, 1. - math::smooth(self.progress(), 0.20, 0.95));

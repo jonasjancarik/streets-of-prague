@@ -84,6 +84,16 @@ pub(crate) fn source_person(
     look: AvatarLook,
     figure_size: f32,
 ) -> Result<simple_people::Instance> {
+    source_person_at_door(model,p,look,figure_size,None)
+}
+
+pub(crate) fn source_person_at_door(
+    model: &Model,
+    p: PersonPose,
+    look: AvatarLook,
+    figure_size: f32,
+    seat: Option<sop_world::models::avatar::AvatarSeat>,
+) -> Result<simple_people::Instance> {
     let target = p.transform.render_matrix_f64();
     let frame = target.as_mat4().to_cols_array_2d();
     ensure!(
@@ -107,7 +117,22 @@ pub(crate) fn source_person(
         "unsupported native source figure size"
     );
     look.validate()?;
-    let a = p.animation;
+    let mut a = p.animation;
+    let (frame, figure_size) = if let Some(exit) = seat.filter(|_| figure_size < 1.35) {
+        let placed = exit.place_figure(target)?;
+        let (scale, rotation, position) = placed.to_scale_rotation_translation();
+        ensure!(scale.is_finite() && scale.min_element()>0. && scale.max_element()-scale.min_element()<1e-5,
+            "nonuniform driver seat scale");
+        // Preserve the rigid VAT input contract. Source caps the baked mesh at
+        // min(uSize, SCALE * seat scale) in its vertex shader.
+        let size = figure_size.min((sop_world::models::cycles::SOURCE_SCALE * scale.x) as f32);
+        a.from = Some(a.name);
+        a.ft = a.t;
+        a.name = sop_core::player::Clip::Getin;
+        a.t = a.name.duration() * exit.seated_phase();
+        a.w = exit.standing_weight();
+        (glam::DMat4::from_rotation_translation(rotation, position).as_mat4().to_cols_array_2d(), size)
+    } else { (frame, figure_size) };
     Ok(simple_people::Instance {
         id: p.id,
         frame,

@@ -3,7 +3,7 @@
 // resources on a frame. Main supplies actual view/quality/night and aggregates
 // the funded detailed cohort with the walking civilian in one renderer update.
 use crate::{
-    native_people_view::{source_look, source_person},
+    native_people_view::source_look,
     native_traffic::CyclePose,
 };
 use anyhow::{Context, Result, ensure};
@@ -165,6 +165,7 @@ pub struct Claim {
 }
 // Keep the existing public caller path while sharing the ordinary person DTO.
 pub use crate::native_people_view::PersonPose;
+pub type DriverLookup<'a> = dyn Fn(&PersonPose) -> Option<(usize, Option<sop_world::models::avatar::AvatarSeat>)> + 'a;
 struct Pending {
     claim: Claim,
     look: SourceLook,
@@ -683,10 +684,10 @@ impl CycleView {
     }
     #[allow(clippy::too_many_arguments,reason="One same-epoch Source body/people/area picture and current roof eligibility")]
     pub fn update_with_people_areas_and_hands(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>)->Result<()>{
-        self.update_global_people(model,poses,people,bags,dt,pack,umbrella,&mut|_,_|Ok(()))
+        self.update_global_people(model,poses,people,bags,dt,pack,umbrella,&mut|_,_|Ok(()),&|_|None)
     }
     #[allow(clippy::too_many_arguments,reason="One same-epoch Source picture, current umbrella eligibility and readonly role offers")]
-    pub fn update_global_people(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>,roles:&mut RoleVisit<'_>)->Result<()>{
+    pub fn update_global_people(&mut self,model:&Model,poses:impl IntoIterator<Item=CyclePose>,people:impl IntoIterator<Item=PersonPose>,bags:&[Bag],dt:f64,pack:&mut impl FnMut(CityActorId,[f64;2],u32)->Result<u32>,umbrella:&mut impl FnMut(&PersonPose)->Result<bool>,roles:&mut RoleVisit<'_>,driver:&DriverLookup<'_>)->Result<()>{
         #[cfg(target_arch="wasm32")]
         let _=&roles;
         ensure!(
@@ -697,7 +698,10 @@ impl CycleView {
         let input = self.input.context("plan actual cycle view before update")?;
         self.people.clear();
         self.crowd_ids.clear();
-        for p in people {
+        for mut p in people {
+            if let Some((choice,_))=driver(&p) {
+                p.appearance.choice=choice;
+            }
             if !self.include_ambient && p.is_ambient() {
                 continue;
             }
@@ -855,6 +859,8 @@ impl CycleView {
         }
         for n in 0..self.people.len() {
             let p = self.people[n];
+            let departing = driver(&p);
+            let seat = departing.and_then(|(_, seat)| seat);
             if !self.ready.basic() {
                 continue;
             }
@@ -881,10 +887,10 @@ impl CycleView {
             #[cfg(not(target_arch="wasm32"))]
             if let Some(n)=&mut self.natural{
                 if n.selected_person(&p){
-                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random)?;
+                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random,departing)?;
                     ensure!(self.mounted_packets.len()<DETAILED_RIDERS,"same M013 natural/mounted packet bank");
                     self.mounted_packets.push((p.id,packet));
-                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(source_person(model,p,look,self.figure_size as f32)?);}
+                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(crate::native_people_view::source_person_at_door(model,p,look,self.figure_size as f32,seat)?);}
                 continue;
             }
             let qualified = self.ready.detailed
@@ -942,7 +948,7 @@ impl CycleView {
                             phase: a.phase,
                             foot_down: 0.,
                         },
-                        seat: None,
+                        seat,
                         dt: if p.held { 0. } else { dt },
                         camera_forward: forward.to_array(),
                         idle_choice: 0.,
@@ -968,7 +974,7 @@ impl CycleView {
                     "native simple/ejected reservation capacity"
                 );
                 self.simple
-                    .push(source_person(model, p, look, self.figure_size as f32)?);
+                    .push(crate::native_people_view::source_person_at_door(model, p, look, self.figure_size as f32,seat)?);
             }
         }
         #[cfg(not(target_arch="wasm32"))]

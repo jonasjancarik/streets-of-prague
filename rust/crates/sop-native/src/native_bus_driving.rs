@@ -134,7 +134,12 @@ impl App {
             &self.mvp.as_ref().context("actual driver World")?.world,
             self.streaming.as_ref(),
         );
-        let exit = native_crowd::DriverExit::source(&self.game.car, door, pulled, &world)?;
+        let exit = match native_crowd::DriverExit::source_ready(
+            &self.game.car, door, pulled, &world, &self.game.walker, &self.game.walker_support,
+        )? {
+            native_crowd::DriverPlacement::Ready(exit) => exit,
+            native_crowd::DriverPlacement::Support(_) => return Ok(false),
+        };
         let graph = &self
             .streaming
             .as_ref()

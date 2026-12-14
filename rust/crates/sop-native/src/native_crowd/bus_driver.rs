@@ -1,7 +1,11 @@
 //! Actual Source evict/spawnAt in the same Crowd and eight-person budget.
 use super::*;
 use sop_core::{city_identity::ActorLease, interaction::Door};
+#[path = "driver_picture.rs"]
+mod picture;
+pub(super) use picture::Picture;
 pub(crate) struct Driver {
+    visual: Option<Box<picture::Visual>>,
     lease: Option<ActorLease>,
     parked: Option<crowd::ParkedPerson>,
     exit: Option<DriverExit>,
@@ -17,18 +21,19 @@ pub(crate) struct DriverExit {
 }
 pub(crate) enum DriverPlacement { Ready(DriverExit), Support([f64;2]) }
 impl DriverExit {
+    #[cfg(test)]
     pub fn source(
         car: &Car,
         door: Door,
         pulled: bool,
         world: &impl Ground,
     ) -> Result<Self, NetworkError> {
-        match Self::source_ready(car,door,pulled,world)? {
+        match Self::source_ready(car,door,pulled,world,&Default::default(),&Default::default())? {
             DriverPlacement::Ready(exit)=>Ok(exit),
             DriverPlacement::Support(_)=>Err(NetworkError::Invalid("driver actual exit support preparing")),
         }
     }
-    pub fn source_ready(car:&Car,door:Door,pulled:bool,world:&impl Ground)->Result<DriverPlacement,NetworkError>{
+    pub fn source_ready(car:&Car,door:Door,pulled:bool,world:&impl Ground,walker:&sop_core::player::Walker,support:&sop_core::support::Support)->Result<DriverPlacement,NetworkError>{
         let mut side = [-car.h.sin(), car.h.cos()];
         let forward = [car.h.cos(), car.h.sin()];
         let own = car
@@ -49,7 +54,13 @@ impl DriverExit {
         if !world.ready(point[0], point[1]) {
             return Ok(DriverPlacement::Support(point));
         }
-        if sop_core::play::foot_blocked(world, point[0], point[1]) {
+        let view = support.view(world);
+        for [dx,dy] in [[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]] {
+            let at=[point[0]+dx,point[1]+dy];
+            if !world.ready(at[0],at[1]) { return Ok(DriverPlacement::Support(at)); }
+        }
+        if view.walker_stencil(point[0],point[1]) ||
+            walker.fence_blocked(world,view.level==sop_core::support::ROOFTOP,point[0],point[1])? {
             side = [-side[0], -side[1]];
             if own.is_some() {
                 back -= 1.1;
@@ -79,7 +90,13 @@ impl DriverExit {
 impl NativeCrowd {
     pub(crate) fn reserve_ordinary_driver(&mut self,graph:&WalkGraph,mounted:usize,stop_waiting:bool,buses:bool)->Result<Driver,NetworkError>{
         if self.spare_ejections()<=self.ordinary_driver_protected(mounted,stop_waiting,buses){return Err(NetworkError::Limit("actual ordinary driver shared person capacity"));}
-        self.reserve_bus_driver(graph,mounted,stop_waiting)
+        #[cfg(not(target_arch="wasm32"))]
+        let visual = picture::Visual::reserve(graph)?;
+        #[allow(unused_mut)]
+        let mut driver = self.reserve_bus_driver(graph,mounted,stop_waiting)?;
+        #[cfg(not(target_arch="wasm32"))]
+        { driver.visual = Some(visual); }
+        Ok(driver)
     }
     /// Exact chosen Source spawnAt, resumed before the eviction callback can
     /// publish a person/knock/crime. No speculative side/fallback preloading.
@@ -103,7 +120,7 @@ impl NativeCrowd {
     pub(crate) fn reserve_tram_driver(&mut self,graph:&WalkGraph)->Result<Driver,NetworkError>{
         if self.driver_reserved||self.pending().is_some()||self.tram_available()==0{return Err(NetworkError::Limit("actual tram driver circulation capacity"));}
         self.core.preflight_spawn_at(graph,&self.ids)?;let lease=self.ids.allocate()?;self.driver_reserved=true;self.tram_driver_reserved=true;
-        Ok(Driver{lease:Some(lease),parked:None,exit:None})
+        Ok(Driver{visual:None,lease:Some(lease),parked:None,exit:None})
     }
     #[allow(clippy::too_many_arguments,reason="Actual linear Source tram driver constructor and support cursor")]
     pub(crate) fn prepare_tram_driver(&mut self,d:&mut Driver,cursor:&mut Option<crowd::SpawnAtCursor>,region:&mut Option<[[f64;2];2]>,exit:DriverExit,graph:&WalkGraph,world:&impl Ground,wardrobe:Wardrobe,random:&mut dyn FnMut()->f64,ready:&mut dyn FnMut(&Person)->bool)->Result<bool,NetworkError>{
@@ -132,6 +149,7 @@ impl NativeCrowd {
         let lease = self.ids.allocate()?;
         self.driver_reserved = true;
         Ok(Driver {
+            visual: None,
             lease: Some(lease),
             parked: None,
             exit: None,
@@ -239,6 +257,7 @@ impl NativeCrowd {
         self.held[i] = false;
         // Contacts run before the deferred pose refresh in this same phase.
         self.indices[id.slot() as usize] = i as u32;
+        self.publish_driver_picture(d, id, i);
         if let Some(role)=role{self.note_shared_person(id,role)?;}else{for row in &mut self.shared_people{if row.is_some_and(|(old,_)|old==id){*row=None;}}}self.tram_driver_reserved=false;
         self.driver_reserved = false;
         self.prepared = false;
@@ -275,7 +294,12 @@ mod tests {
         let before=ids.available();let revision=c.core.people()[0].pose_revision();
         let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Hatch,None).unwrap(),at.x,at.y,at.ang).unwrap();
         let exit=DriverExit::source(&car,car.interaction_geometry.doors[0],false,&Clear).unwrap();
+        let bytes = c.retained_bytes();
         let mut d=c.reserve_ordinary_driver(&graph,1024,false,false).unwrap();
+        let seat = glam::DMat4::from_translation(glam::dvec3(3., 1., 5.));
+        d.remember_seat(1, seat);
+        let door = car.interaction_geometry.doors[0];
+        d.prepare_door(&car, door, exit);
         let (mut cursor,mut region)=(None,None);let mut draws=0;
         assert!(!c.prepare_ordinary_driver(&mut d,&mut cursor,&mut region,exit,&graph,&Clear,Wardrobe::default(),&mut||{draws+=1;0.4},&mut |_|false).unwrap());
         assert!(draws>0);assert_eq!(c.core.people()[0].pose_revision(),revision);
@@ -287,6 +311,48 @@ mod tests {
         assert_eq!(c.core.people()[0].person().time,2.);
         assert!(c.publish_ordinary_driver(&mut d,&Clear,&mut||0.4).is_err());
         drop(d);assert_eq!(ids.available(),before,"unused reserved ID returns on same-person publication");
+        assert!(c.driver_picture(id,revision).is_none());
+        let next = c.core.people()[0].pose_revision();
+        let (choice, start) = c.driver_picture(id,next).unwrap();
+        assert_eq!(choice, 2);
+        let start = start.unwrap();
+        assert_eq!(start.seat, seat);
+        assert_eq!(start.door, car.interaction_vehicle().beside(door,0.06));
+        assert_eq!(start.duration, 0.62);
+        c.held_ids.push(id);
+        c.advance_driver_pictures(0.1);
+        assert_eq!(c.driver_picture(id,next).unwrap().1.unwrap().elapsed,0.);
+        c.held_ids.clear();
+        for _ in 0..37 { c.advance_driver_pictures(1./60.); }
+        assert!(c.driver_picture(id,next).unwrap().1.is_some());
+        c.advance_driver_pictures(1./60.);
+        assert!(matches!(c.driver_picture(id,next), Some((2,None))));
+        assert!(c.retire(id));
+        assert!(c.driver_picture(id,next).is_none());
+        assert_eq!(c.retained_bytes(),bytes);
+    }
+    #[test]
+    fn driver_side_uses_live_walker_fence_clearance_before_the_door_path() {
+        struct Fence;
+        impl Ground for Fence {
+            fn height(&self,_:f64,_:f64)->f64{0.}
+            fn solid(&self,_:f64,_:f64)->bool{false}
+            fn crowd_fence(&self,_:f64,y:f64,r:f64,up:f64,_:&dyn Fn(i32,i32)->bool)->Result<bool,NetworkError>{
+                assert_eq!(r,0.15);
+                Ok(y>1. && up<1.)
+            }
+        }
+        let car=Car::from_profile(sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Hatch,None).unwrap(),0.,0.,0.).unwrap();
+        let door=car.interaction_geometry.doors[0];
+        let probe=|y,z|{
+            let walker=sop_core::player::Walker{x:0.,y,z,..Default::default()};
+            let DriverPlacement::Ready(exit)=DriverExit::source_ready(&car,door,true,&Fence,&walker,&Default::default()).unwrap() else {panic!("missing support")};
+            exit.point
+        };
+        let open=probe(0.,1.1);
+        assert!(open[1]>1.);
+        assert_eq!(probe(0.,0.),[open[0]-1.1,-open[1]]);
+        assert_eq!(probe(1.5,0.),open);
     }
     struct Clear;
     impl Ground for Clear {
