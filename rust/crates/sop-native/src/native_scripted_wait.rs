@@ -98,6 +98,7 @@ pub fn validation(value: &mut Value) -> Value {
             "shape_limit_bytes",
             "static_collider_limit",
             "chunk_limit",
+            "prop_limit",
             "chunks",
             "props",
             "owned_bytes",

@@ -5,7 +5,7 @@ struct Camera {view_projection:mat4x4<f32>,eye:vec4<f32>};
 struct Material {control:vec4<f32>};
 @group(1) @binding(2) var<uniform> material:Material;
 @group(1) @binding(3) var emissive:texture_2d<f32>;
-struct Models {matrices:array<mat4x4<f32>,33>};
+struct Models {matrices:array<mat4x4<f32>,SIGN_MODEL_SLOTS>};
 @group(2) @binding(0) var<uniform> models:Models;
 struct Output {@builtin(position) clip:vec4<f32>,@location(0) normal:vec3<f32>,@location(1) color:vec3<f32>,@location(2) world:vec3<f32>,@location(3) uv:vec2<f32>,@location(4) depth:f32};
 @vertex fn vs_sign(@location(0) p:vec3<f32>,@location(1) n:vec3<f32>,@location(2) color:vec3<f32>,@location(3) uv:vec2<f32>,@builtin(instance_index) index:u32)->Output{

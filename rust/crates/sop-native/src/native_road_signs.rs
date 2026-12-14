@@ -9,10 +9,12 @@ use sop_world::{
     traffic_signs::{Source, post::Post},
 };
 use std::{mem::size_of, sync::Arc};
-const CAP: usize = 32;
+const CAP: usize = sop_render::road_signs::ACTORS;
+#[cfg(feature = "rapier-physics")]
+const _: () = assert!(CAP == crate::native_physics::sign_posts::CAPACITY);
 const PAGES: usize = 51;
 const COLD: usize = 128 * 1024 * 1024;
-const FRAME_GPU: usize = 3 * 33 * 64 + 16;
+const FRAME_GPU: usize = 3 * sop_render::road_signs::MODEL_UPLOAD_BYTES + 16;
 struct PageCredit {
     ticket: Ticket,
     _cpu: TemporaryCpu,
@@ -80,7 +82,7 @@ impl State {
             .context("traffic signs current/candidate/Queue shared GPU prepayment")
     }
     fn retained_bytes(gpu_bytes: u64) -> Result<usize> {
-        usize::try_from(gpu_bytes)?.checked_add(2 * 33 * 64)
+        usize::try_from(gpu_bytes)?.checked_add(2 * sop_render::road_signs::MODEL_UPLOAD_BYTES)
             .context("sign uniform Queue bound")
     }
     fn split_retired(&mut self, current: u64) -> Result<TemporaryGpu> {
@@ -459,7 +461,7 @@ impl State {
                 }
                 ensure!(
                     old.is_some() || wanted.len() < physics.sign_post_capacity(),
-                    "complete Source sign/gantry union exceeds shared32 props"
+                    "complete Source sign/gantry union exceeds the paid sign body pool"
                 );
                 let charge =
                     Self::cpu(cache, Post::reservation_bytes(p, part)? + size_of::<Kept>())?;
@@ -485,7 +487,7 @@ impl State {
         }
         ensure!(
             wanted.len() <= physics.sign_post_capacity(),
-            "complete sign Source retained/selected union exceeds shared32 props"
+            "complete sign Source retained/selected union exceeds the paid sign body pool"
         );
         // Prepay the genuine configured pool, including larger unselected Source
         // groups already encountered by this same scan, before any

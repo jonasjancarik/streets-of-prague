@@ -455,8 +455,8 @@ impl Scene {
         let benches=self.props.iter().filter_map(benches::of).count();let poles=self.props.iter().filter_map(wire_poles::of).count();
         let lamps=self.props.iter().filter_map(lamp_posts::of).count();let signs=self.props.iter().filter_map(sign_posts::of).count();
         le!("props.bins",bins,32);le!("props.boards",boards,16);le!("props.benches",benches,32);
-        le!("props.wire_poles",poles,32);le!("props.lamp_posts",lamps,32);le!("props.sign_posts",signs,32);
-        le!("props.base_pool",bins+boards+benches,32);le!("props.total",s.props,128);
+        le!("props.wire_poles",poles,32);le!("props.lamp_posts",lamps,32);le!("props.sign_posts",signs,sign_posts::CAPACITY);
+        le!("props.base_pool",bins+boards+benches,32);le!("props.total",s.props,NATIVE_R2_PROP_CAPACITY);
         eq!("props.authenticated_rosters",s.props,bins+boards+benches+poles+lamps+signs);
         self.with_render_poses(|_|()).map_err(|_|("props.bin_source_proofs",1,0))?;
         Ok(())

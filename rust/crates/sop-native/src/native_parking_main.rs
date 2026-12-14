@@ -398,13 +398,10 @@ impl App {
         if let Some((ticket, bytes)) = cohort.pending_cpu_request() {
             // The paused job still owns its initial reservation and Source
             // lane. Reserve only the measured remainder for this exact work.
-            let Some(permit) = stream.cache.reserve_temporary_cpu(bytes) else {
-                stream.parking_credit_refused(ticket, bytes);
-                return Ok(false);
-            };
-            if let Some(work) = cohort.retry_cpu(permit)? {
-                cohort.resume(&work, stream.index())?;
+            if let Some(work) = cohort.resume_cpu_if_funded(stream.index(), &stream.cache)? {
                 self.launch_parking_work(work, false);
+            } else {
+                stream.parking_credit_refused(ticket, bytes);
             }
             return Ok(false);
         }
@@ -464,7 +461,20 @@ impl App {
         let current = if let ResultKind::Complete(done) = &result {
             parking_posts_current(&self.street_lamps, &source.source, self.signal_head_placement.as_ref(), #[cfg(feature="rapier-physics")] &stream.wire_poles, &self.physics, stream, self.departures.prepared.as_ref(), done)?
         } else { None };
-        cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())
+        cohort.finish(result, stream.index(), &stream.cache, current, stream.navigation.drive.budget())?;
+        // A measured loan increase need not wait for the next redraw/input.
+        // Leave priority, stale homes and pressure to the regular poll path.
+        if let Some((ticket, _)) = cohort.pending_cpu_request()
+            && !stream.parking_should_yield()
+            && !stream.parking_cpu_donor_should_yield(true, true)
+            && cohort.tickets_current(&stream.cache)
+            && stream.parking_source_home_current(ticket)
+            && stream.parking_wire_receipt(ticket).is_some()
+            && let Some(work) = cohort.resume_cpu_if_funded(stream.index(), &stream.cache)?
+        {
+            self.launch_parking_work(work, false);
+        }
+        Ok(())
     }
 }
 fn parking_credit_refusal(error:&anyhow::Error)->bool{error.downcast_ref::<sop_core::network::NetworkError>().is_some_and(|e|matches!(e,sop_core::network::NetworkError::Limit(_)))}

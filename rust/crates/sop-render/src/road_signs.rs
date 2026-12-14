@@ -24,9 +24,15 @@ use std::{
 use wgpu::util::DeviceExt;
 pub type PostPose = (Arc<Post>, bool, [[f32; 4]; 4]);
 pub const PAGES: usize = 51;
-pub const ACTORS: usize = 32;
+pub const ACTORS: usize = 64;
 pub const CPU_BYTES: usize = 128 * 1024;
-const MODELS_BYTES: u64 = (33 * 64) as u64;
+// Slot zero is the standing tile mesh. Detached actors use first_instance i + 1.
+const MODEL_SLOTS: usize = ACTORS + 1;
+pub const MODEL_UPLOAD_BYTES: usize = size_of::<[[[f32; 4]; 4]; MODEL_SLOTS]>();
+const MODELS_BYTES: u64 = MODEL_UPLOAD_BYTES as u64;
+fn standing_models() -> [[[f32; 4]; 4]; MODEL_SLOTS] {
+    [glam::Mat4::IDENTITY.to_cols_array_2d(); MODEL_SLOTS]
+}
 /// New sign images are the same immutable decoded mip sources as on
 /// the synchronous path. Reserve the complete chain and the black fallback
 /// for every atlas that has no separate emissive picture.
@@ -130,9 +136,27 @@ pub fn shader() -> Result<String> {
     Ok(format!(
         "{prefix}\n{}",
         include_str!("../../../shaders/road_signs.wgsl")
+            .replace("SIGN_MODEL_SLOTS", &MODEL_SLOTS.to_string())
             .replace("GGX_BODY", ggx)
             .replace("STANDARD_BODY", &standard)
     ))
+}
+#[test]
+fn last_detached_sign_fits_shader_and_upload() {
+    use wgpu::naga::{TypeInner, front::wgsl};
+    let mut models = standing_models();
+    models[ACTORS][3][0] = 7.;
+    assert_eq!(models[0][3][0], 0.);
+    assert_eq!(models.last().unwrap()[3][0], 7.);
+    assert_eq!(size_of_val(&models), MODEL_UPLOAD_BYTES);
+    let code = shader().unwrap();
+    let module = wgsl::parse_str(&code).unwrap();
+    let (_, uniform) = module.global_variables.iter()
+        .find(|(_, var)| var.name.as_deref() == Some("models")).unwrap();
+    let TypeInner::Struct { span, .. } = module.types[uniform.ty].inner else {
+        panic!("missing sign transform uniform")
+    };
+    assert_eq!(span as usize, MODEL_UPLOAD_BYTES);
 }
 impl Ready {
     pub(crate) fn check(&self, r: &Renderer) -> Result<()> {
@@ -372,7 +396,7 @@ impl Renderer {
         let model_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("Source sign shared32-body transforms"),
+                label: Some("Source sign standing and rigid transforms"),
                 entries: &[wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::VERTEX,
@@ -388,7 +412,7 @@ impl Renderer {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Source sign standing and same rigid transforms"),
-                contents: bytemuck::cast_slice(&[glam::Mat4::IDENTITY.to_cols_array_2d(); 33]),
+                contents: bytemuck::cast_slice(&standing_models()),
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             });
         let model_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -863,7 +887,7 @@ impl Renderer {
             r.actors.len() == posts.len(),
             "sign same selected body draw roster"
         );
-        let mut matrices = [glam::Mat4::IDENTITY.to_cols_array_2d(); 33];
+        let mut matrices = standing_models();
         for p in &mut r.pages {
             for m in p.meshes.iter_mut().flatten() {
                 m.hidden.clear();

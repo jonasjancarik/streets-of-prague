@@ -480,7 +480,13 @@ pub(super) fn join(
             let mut proof = None;
             for (j, u) in candidates.iter().enumerate() {
                 meter.tick(4)?;
-                if !index.cut_terrain(u, owner) {
+                // An unchanged edge of a junction child can face either
+                // terrain or another draped road. Only the terrain step may
+                // use the projected XZ proof. Road pairs must agree in XYZ.
+                let road_pair = split && index.source_partition(u).is_some_and(|(o, _, kind)| {
+                    o == owner && kind == crate::physics_source::Kind::Road
+                });
+                if !road_pair && !index.cut_terrain(u, owner) {
                     continue;
                 }
                 for f in 0..3 {
@@ -500,11 +506,29 @@ pub(super) fn join(
                     let Some(a) = proof else { continue 'edge };
                     meter.tick(160)?;
                     let mut road = *t;
-                    road.points = draw.map(flat);
-                    let mut terrain = *u;
-                    terrain.points = u.points.map(flat);
-                    let Some(wedges) =
+                    road.points = draw;
+                    let wedges = if road_pair {
+                        // A millimetre child can border a multi-metre drape.
+                        // Test its endpoints on the longer original segment
+                        // instead of extrapolating the short line hundreds of
+                        // times beyond its own f64 rounding interval.
+                        let span = |p: Face, e: usize| {
+                            let q = p[(e + 1) % 3];
+                            (p[e][0] - q[0]).abs().max((p[e][2] - q[2]).abs())
+                        };
+                        meter.tick(12)?;
+                        if span(b, f) > span(a, 0) {
+                            super::bands_overlapping(u, f, b, &road, 0, a)
+                        } else {
+                            super::bands_overlapping(&road, 0, a, u, f, b)
+                        }
+                    } else {
+                        road.points = draw.map(flat);
+                        let mut terrain = *u;
+                        terrain.points = u.points.map(flat);
                         super::bands_overlapping(&road, 0, a.map(flat), &terrain, f, b.map(flat))
+                    };
+                    let Some(wedges) = wedges
                     else {
                         continue;
                     };

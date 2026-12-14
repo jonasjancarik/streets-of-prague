@@ -3,6 +3,7 @@
 use super::*;
 use crate::road_pose::{Bank, Mode};
 crate::antialiasing::visit::fields!(Proxy; pipeline);
+#[derive(Clone)]
 struct Proxy {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
@@ -194,6 +195,22 @@ impl Role {
             source,
         }))
     }
+    pub(crate) fn for_pose(&self, r: &Renderer, pose: &Bank) -> Self {
+        Self {
+            proxy: self.proxy.clone(),
+            indices: self.indices.clone(),
+            parts: self.parts.clone(),
+            positions: self.positions.clone(),
+            normals: self.normals.clone(),
+            count: self.count,
+            rows: self.rows,
+            bind: Self::binding(r, &self.layout, pose, &self.positions, &self.normals),
+            layout: self.layout.clone(),
+            empty: self.empty.clone(),
+            legacy: self.legacy.clone(),
+            source: self.source.clone(),
+        }
+    }
     fn binding(
         r: &Renderer,
         layout: &wgpu::BindGroupLayout,
@@ -251,7 +268,14 @@ impl Role {
             p.indices == self.indices
                 && p.parts == self.parts
                 && p.positions == self.positions
-                && p.normals == self.normals,
+                && p.normals == self.normals
+                && match (&p.shadow, &self.proxy) {
+                    (None, None) => true,
+                    (Some(shape), Some(proxy)) => {
+                        shape.vertices == proxy.vertices && shape.indices == proxy.indices
+                    }
+                    _ => false,
+                },
             "role FigureKit replaced before same-bank retirement"
         );
         Ok(())

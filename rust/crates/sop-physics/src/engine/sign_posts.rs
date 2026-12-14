@@ -1,4 +1,4 @@
-//! Source traffic sign posts and their SAME32-prop rigid handoff. No legacy mover.
+//! Source traffic sign posts and their same-body rigid handoff. No legacy mover.
 use super::*;
 use rapier3d_f64::{
     math::{Pose as RigidTransform, Rotation, Vector},
@@ -13,7 +13,7 @@ pub struct LiveSource<'a> {
 use std::{mem::size_of, sync::Weak};
 /// (detached, actual rigid delta, sleeping).
 pub type PostState = (bool, [[f32; 4]; 4], bool);
-pub const CAPACITY: usize = 32;
+pub const CAPACITY: usize = 64;
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -472,7 +472,7 @@ impl Scene {
         Ok(b)
     }
     pub fn sign_post_status(&self) -> serde_json::Value {
-        serde_json::json!({"same_prop_pool":CAPACITY,"records":Self::sign_post_record_capacity_bytes(),"pending_events":self.sign_events.records().map(|r|serde_json::json!({"kind":r.kind,"mass":r.mass,"by":r.by,"speed":r.speed,"point":r.point})).collect::<Vec<_>>(),"active":self.props.iter().filter_map(|p|{let s=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":s.key(),"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
+        serde_json::json!({"same_prop_pool":CAPACITY.min(self.limits.props),"records":Self::sign_post_record_capacity_bytes(),"pending_events":self.sign_events.records().map(|r|serde_json::json!({"kind":r.kind,"mass":r.mass,"by":r.by,"speed":r.speed,"point":r.point})).collect::<Vec<_>>(),"active":self.props.iter().filter_map(|p|{let s=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":s.key(),"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
     }
 }
 

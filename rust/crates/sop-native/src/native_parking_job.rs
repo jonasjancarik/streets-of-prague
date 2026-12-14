@@ -589,9 +589,20 @@ mod worker_invoice_tests{
         let required=Work::typed_credit(initial,lengths,None).unwrap();assert!(required>initial);
         cohort.finish(ResultKind::MoreCredit{work,bytes:required},&index,&cache,None,&graph).unwrap();
         assert_eq!(cohort.needed_cpu(),Some(required-initial));
-        let extra=cache.reserve_temporary_cpu(cohort.needed_cpu().unwrap()).unwrap();
-        let retry=cohort.retry_cpu(extra).unwrap().unwrap();assert!(retry.key.same(&key));
-        cohort.resume(&retry,&index).unwrap();assert_eq!(cohort.needed_cpu(),None);
+        let headroom=cache.cpu_headroom();
+        let other=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        assert!(cohort.resume_cpu_if_funded(&other,&cache).unwrap().is_none());
+        assert_eq!(cache.cpu_headroom(),headroom);
+        let pressure=cache.reserve_temporary_cpu(headroom).unwrap();
+        assert!(cohort.resume_cpu_if_funded(&index,&cache).unwrap().is_none());
+        assert_eq!(cohort.needed_cpu(),Some(required-initial));
+        drop(pressure);
+        let retry=cohort.resume_cpu_if_funded(&index,&cache).unwrap().unwrap();
+        assert_eq!(cache.cpu_headroom(),headroom-(required-initial));
+        assert!(retry.key.same(&key));
+        assert!(cohort.resume_cpu_if_funded(&index,&cache).unwrap().is_none());
+        assert!(cohort.owns_pending(&key,&index));
+        assert_eq!(cohort.needed_cpu(),None);
         assert_eq!(cohort.status()["wait"],"actual Source parked-car source worker");
         // Both the active input and the earlier/next private home remain CPU
         // demand, independently of any main/GPU interest.

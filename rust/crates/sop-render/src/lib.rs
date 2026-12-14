@@ -1073,14 +1073,17 @@ impl Renderer {
         self.hud.as_ref()?.state.layout()
     }
     pub fn gameplay_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32) {
-        let _ = self.update_labelled_hud(heading, lines, width, height);
+        let _ = self.update_labelled_hud(heading, lines, width, height, false);
+    }
+    pub fn transit_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32) {
+        let _ = self.update_labelled_hud(heading, lines, width, height, true);
     }
     fn update_hud(&mut self,lines:&[String],width:u32,height:u32)->Option<()> {
-        self.update_labelled_hud("", lines, width, height)
+        self.update_labelled_hud("", lines, width, height, false)
     }
-    fn update_labelled_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32) -> Option<()> {
+    fn update_labelled_hud(&mut self, heading: &str, lines: &[String], width: u32, height: u32, transit: bool) -> Option<()> {
         let hud = self.hud.as_mut()?;
-        if !hud.state.update_gameplay(heading,lines,width,height).ok()? {return Some(());}
+        if !hud.state.update_gameplay(heading,lines,width,height,transit).ok()? {return Some(());}
         let vertices = hud.state.vertices();
         self.queue
             .write_buffer(&hud.vertices, 0, bytemuck::cast_slice(vertices));

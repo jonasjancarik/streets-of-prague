@@ -114,6 +114,7 @@ pub(crate) struct State {
     count: usize,
     extent: (u32, u32),
     valid: bool,
+    transit: bool,
     placement:Option<HudPlacement>,
     status: HudStatus,
 }
@@ -125,6 +126,7 @@ impl State {
             count: 0,
             extent: (0, 0),
             valid: false,
+            transit: false,
             placement:None,
             status: HudStatus::default(),
         }
@@ -145,31 +147,32 @@ impl State {
         self.update_at(lines,width,height,None)
     }
     pub fn update_at(&mut self,lines:&[String],width:u32,height:u32,placement:Option<HudPlacement>)->Result<bool,HudRejection>{
-        self.update_text(lines, width, height, placement)
+        self.update_text(lines, width, height, placement, false)
     }
 
     /// Live gameplay only. Keep the underlying controls intact if the extra
     /// row would overflow the viewport or the prepaid text geometry.
-    pub fn update_gameplay(&mut self, heading: &str, lines: &[String], width: u32, height: u32) -> Result<bool, HudRejection> {
+    pub fn update_gameplay(&mut self, heading: &str, lines: &[String], width: u32, height: u32, transit: bool) -> Result<bool, HudRejection> {
         if heading.is_empty() || lines.len() >= MAX_ROWS
             || height < 16 + 20 * (lines.len() as u32 + 1)
         {
-            return self.update(lines, width, height);
+            return if transit { self.update_text(lines, width, height, None, true) } else { self.update(lines, width, height) };
         }
         let mut rows = [""; MAX_ROWS];
         rows[0] = heading;
         for (row, line) in rows[1..].iter_mut().zip(lines) {
             *row = line;
         }
-        match self.update_text(&rows[..=lines.len()], width, height, None) {
-            Err(HudRejection::VertexBudget | HudRejection::Columns) => self.update(lines, width, height),
+        match self.update_text(&rows[..=lines.len()], width, height, None, transit) {
+            Err(HudRejection::VertexBudget | HudRejection::Columns) => self.update_text(lines, width, height, None, transit),
             result => result,
         }
     }
 
-    fn update_text(&mut self, lines: &[impl AsRef<str>], width: u32, height: u32, placement: Option<HudPlacement>) -> Result<bool, HudRejection> {
+    fn update_text(&mut self, lines: &[impl AsRef<str>], width: u32, height: u32, placement: Option<HudPlacement>, transit: bool) -> Result<bool, HudRejection> {
         if placement.is_some_and(|p|!p.origin.iter().all(|v|v.is_finite()&&*v>=0.)||!p.scale.is_finite()||p.scale<=0.){return Err(HudRejection::Extent);}
         if self.valid
+            && self.transit == transit
             &&self.placement==placement
             && self.count == lines.len()
             && self.extent == (width, height)
@@ -185,7 +188,8 @@ impl State {
                 return Err(e);
             }
         };
-        build(&mut self.vertices, lines, width, height, &plan);
+        build(&mut self.vertices, lines, width, height, &plan, transit);
+        self.transit = transit;
         self.status.panel=placement.map(|p|{
             let ratio=p.scale/SCALE;
             for v in &mut self.vertices{
@@ -225,7 +229,7 @@ impl State {
             + self.lines.iter().map(String::capacity).sum::<usize>()
     }
 }
-fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u32, plan: &Plan) {
+fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u32, plan: &Plan, transit: bool) {
     debug_assert!(plan.vertices <= out.capacity());
     out.clear();
     let scale = SCALE;
@@ -247,14 +251,26 @@ fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u
             });
         }
     };
-    let chars = plan.columns;
-    quad(
-        ORIGIN,
-        ORIGIN,
-        (chars as f32 * 6. + 4.) * scale,
-        (lines.len() as f32 * 10. + 3.) * scale,
-        [0.012, 0.018, 0.024],
-    );
+    // The tram card reserves empty rows for doors and mission updates.
+    // Keep every cell in place, but leave the road visible through gaps.
+    // One background per nonempty line fits the same prepaid vertex bank.
+    // Near the cap retain the original one-quad backing for the entire card.
+    let colour = [0.012, 0.018, 0.024];
+    let mut expected = plan.vertices;
+    if transit && !lines.is_empty() && plan.vertices + 6 * (lines.len() - 1) <= MAX_VERTICES {
+        expected -= 6;
+        for (row, line) in lines.iter().enumerate() {
+            let count = line.as_ref().trim_end().chars().count();
+            if count == 0 { continue; }
+            let columns = count.max(24).next_multiple_of(6).min(plan.columns);
+            quad(ORIGIN, ORIGIN + row as f32 * 10. * scale,
+                (columns as f32 * 6. + 4.) * scale, 13. * scale, colour);
+            expected += 6;
+        }
+    } else {
+        quad(ORIGIN, ORIGIN, (plan.columns as f32 * 6. + 4.) * scale,
+            (lines.len() as f32 * 10. + 3.) * scale, colour);
+    }
     for (row, line) in lines.iter().enumerate() {
         for (col, ch) in line.as_ref().chars().enumerate() {
             for (y, bits) in glyph(ch).rows().iter().enumerate() {
@@ -272,7 +288,7 @@ fn build(out: &mut Vec<Vertex>, lines: &[impl AsRef<str>], width: u32, height: u
             }
         }
     }
-    debug_assert_eq!(out.len(), plan.vertices);
+    debug_assert_eq!(out.len(), expected);
 }
 #[derive(Clone, Copy)]
 struct Glyph {
@@ -604,19 +620,43 @@ mod tests {
         let cpu = state.retained_bytes();
         crate::city_cars::tests::ALLOCS.set(Some(0));
         for (n, name) in ["ÚJEZD", "JIRÁSKŮV MOST"].into_iter().enumerate() {
-            assert_eq!(state.update_gameplay(name, &lines, 960, 640), Ok(true));
-            assert_eq!(state.update_gameplay(name, &lines, 960, 640), Ok(false));
+            assert_eq!(state.update_gameplay(name, &lines, 960, 640, false), Ok(true));
+            assert_eq!(state.update_gameplay(name, &lines, 960, 640, false), Ok(false));
             assert_eq!(state.status().rebuilds, n as u64 + 1);
             let rows = state.lines().unwrap();
             assert_eq!(rows[0], name);
             assert_eq!(rows[1..], lines);
         }
-        assert_eq!(state.update_gameplay("ÚJEZD", &lines, 960, 60), Ok(true));
+        assert_eq!(state.update_gameplay("ÚJEZD", &lines, 960, 60, false), Ok(true));
         assert_eq!(state.lines().unwrap(), lines);
         assert_eq!(state.update(&lines, 960, 640), Ok(true));
         assert_eq!(state.layout().unwrap().cell_at(16., 12.), Some((0,0)));
         assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
         assert_eq!(state.retained_bytes(), cpu);
+    }
+    #[test]
+    fn transit_preserves_every_glyph_and_unmasks_the_windscreen() {
+        let mut state = State::new();
+        let mut lines = vec![String::new(); 17];
+        lines[0] = "TRAM 9".into();
+        lines[2] = "ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO".into();
+        lines[11] = "JEĎ NA DALŠÍ ZASTÁVKU (1 Z 5)".into();
+        lines[16] = "J  VZDÁT TO".into();
+        let cpu = state.retained_bytes();
+        assert_eq!(state.update(&lines, 960, 640), Ok(true));
+        let glyphs: Vec<_> = state.vertices()[6..].iter().map(|v| v.position).collect();
+        crate::city_cars::tests::ALLOCS.set(Some(0));
+        assert_eq!(state.update_gameplay("", &lines, 960, 640, true), Ok(true));
+        assert_eq!(state.update_gameplay("", &lines, 960, 640, true), Ok(false));
+        assert_eq!(crate::city_cars::tests::ALLOCS.replace(None), Some(0));
+        assert_eq!(state.retained_bytes(), cpu);
+        assert_eq!(state.lines(), Some(lines.as_slice()));
+        assert!(state.vertices()[24..].iter().map(|v| v.position).eq(glyphs));
+        for v in state.vertices()[..24].chunks_exact(6) {
+            assert!(v[2].position[0] < 0. || v[1].position[1] > 0.);
+        }
+        assert_eq!(state.update(&lines, 960, 640), Ok(true));
+        assert!(state.vertices()[2].position[0] > 0. && state.vertices()[1].position[1] < 0.);
     }
     #[test]
     fn published_cells_match_glyphs_clipping_and_rejected_updates(){

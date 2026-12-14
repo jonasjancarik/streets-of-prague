@@ -847,15 +847,37 @@ impl Renderer {
                 resource: pose.binding(),
             }],
         });
-        let (legacy, legacy_worker) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
-        let (source_pipelines, source_worker) = if let (Some(code), Some(scene)) = (source_code, scene.as_ref()) {
-            let (bank, worker) = pipelines(self, code, &pose_layout, &material_layout, shared_layout, scene.samples);
-            (Some(bank), worker)
+        // Installed service banks use identical explicit layouts for the same pose
+        // transport and capacity (the storage minimum is capacity-dependent).
+        // Share only immutable programs. Each actor keeps its own pose and materials.
+        #[cfg(not(target_arch="wasm32"))]
+        let sibling = self.police_people.iter().chain(&self.medical_people)
+            .chain(&self.fire_people).chain(&self.refuse_people).flatten().find(|role| {
+                role.owns_pose() && role.frame.status.capacity == capacity
+                    && (role.pose.buffer_bytes() != 0) == (mode == crate::road_pose::Mode::Storage)
+                    && role.check(self).is_ok()
+            });
+        #[cfg(target_arch="wasm32")]
+        let sibling: Option<&ReadyCityAvatars> = None;
+        let (legacy, source_pipelines, legacy_worker, source_worker) = if let Some(role) = sibling {
+            (role.legacy.clone(), role.source.clone(), Vec::new(), Vec::new())
         } else {
-            (None, Vec::new())
+            let (legacy, legacy_worker) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
+            let (source_pipelines, source_worker) = if let (Some(code), Some(scene)) = (source_code, scene.as_ref()) {
+                let (bank, worker) = pipelines(self, code, &pose_layout, &material_layout, shared_layout, scene.samples);
+                (Some(bank), worker)
+            } else {
+                (None, Vec::new())
+            };
+            (legacy, source_pipelines, legacy_worker, source_worker)
         };
         #[cfg(not(target_arch="wasm32"))]
-        let coarse=if role_fallback&&source.source.choice.index()!=9{crate::simple_people::role::Role::new(self,&pose,mode)?}else{None};
+        let coarse = if role_fallback && source.source.choice.index() != 9 {
+            match sibling.and_then(|role| role.coarse.as_ref()) {
+                Some(role) => Some(role.for_pose(self, &pose)),
+                None => crate::simple_people::role::Role::new(self, &pose, mode)?,
+            }
+        } else { None };
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);

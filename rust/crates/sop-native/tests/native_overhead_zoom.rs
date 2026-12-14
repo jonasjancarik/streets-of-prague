@@ -16,6 +16,66 @@ fn camera() -> Camera {
     }
 }
 #[test]
+fn driving_interpolates_real_speed_and_uses_one_height_for_draw_and_radius() {
+    let mut zoom = State::default();
+    let mut height = 100.;
+    for (speed, dt, want) in [
+        (Some(0.), 1. / 60., 120.),
+        (Some(15.), 0.05, 171.),
+        (Some(22.), 0., 194.8),
+        (Some(15.), 1., 171.),
+        (Some(5.), 0.05, 137.),
+        (None, 0.05, 100.),
+    ] {
+        let k: f64 = if want > height { 1.6 } else { 0.9 };
+        height += (want - height) * (dt * k).min(1.);
+        zoom.advance_drive(2, speed, dt).unwrap();
+        let top = zoom.frame(camera()).unwrap();
+        assert_eq!(top.target, camera().target);
+        assert!((top.eye[1] - top.target[1] - height).abs() < 1e-10);
+        let radius = height * (55f64.to_radians() / 2.).tan() * 1f64.hypot(1.5) + 15.;
+        assert!((zoom.offscreen_radius(55., 1.5).unwrap() - radius).abs() < 1e-10);
+    }
+    let before = zoom.height();
+    for (speed, dt) in [(f64::MAX, 1.), (-1., 0.), (5., f64::NAN), (f64::NAN, 1.)] {
+        assert!(zoom.advance_drive(2, Some(speed), dt).is_err());
+        assert_eq!(zoom.height(), before);
+    }
+    zoom.pad(2.).unwrap();
+    zoom.advance_drive(2, Some(10.), 0.).unwrap();
+    assert_eq!(zoom.height(), before);
+    zoom.advance_drive(2, Some(10.), 1.).unwrap();
+    assert_eq!(zoom.height(), 308.);
+    zoom.advance_drive(3, None, 0.).unwrap();
+    assert_eq!(zoom.height(), 200.);
+}
+
+#[test]
+fn driving_lead_follows_actual_velocity_and_selected_support_once_per_frame() {
+    let mut zoom = State::default();
+    let actor = [12., 9.];
+    let velocity = [20., -10.];
+    let floor = |x: f64, _: f64| Some(37.5 + (x - 12.) * 0.25);
+    zoom.advance_drive(3, Some(20f64.hypot(10.)), 0.05).unwrap();
+    zoom.follow_drive(actor, velocity, 0.05, floor).unwrap();
+    let p = zoom.frame(camera()).unwrap();
+    // 0.7 seconds ahead, lerp at 4/s and ground at 3/s.
+    for (a, b) in p.target.into_iter().zip([14.8, 37.605, -7.6]) {
+        assert!((a - b).abs() < 1e-10);
+    }
+    assert_eq!(p.eye[0], p.target[0]);
+    assert_eq!(p.eye[2], p.target[2] + 0.001);
+    zoom.follow_drive(actor, velocity, 0., floor).unwrap();
+    assert_eq!(zoom.frame(camera()).unwrap().eye, p.eye);
+    for unavailable in [None, Some(f64::NAN)] {
+        assert!(zoom.follow_drive(actor, velocity, 0.05, |_, _| unavailable).is_err());
+        assert_eq!(zoom.frame(camera()).unwrap().eye, p.eye);
+    }
+    zoom.advance_drive(4, Some(0.), 0.).unwrap();
+    assert_eq!(zoom.frame(camera()).unwrap().target, camera().target);
+}
+
+#[test]
 fn source_input_clamps_preserve_actual_ground_and_default_projection_without_resources() {
     let mut zoom = State::default();
     let base = camera();

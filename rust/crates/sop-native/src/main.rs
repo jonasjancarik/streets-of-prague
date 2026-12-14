@@ -6345,11 +6345,13 @@ impl App {
                         stage("gpu_lamps_facades");
                     if prepare_asphalt&&let Some(mvp)=&mvp{let i=&mvp.world.index;renderer.prepare_ground_relief(crate::streaming::GROUND_RELIEF_CAPACITY,[-i.origin[0],-i.origin[1],i.tile]).await.context("required Source ground relief/sky-view atlas")?;}
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,render_samples).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
+                        stage("gpu_asphalt");
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,render_samples).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         if let Err(error)=native_passages_main::prepare(&mut renderer,&mut passage_source,&material_assets,render_samples).await{passage_error=Some(format!("{error:#}"));tracing::warn!(%error,"native passage material unavailable; retaining blocked coarse scope");}
                         if let Err(error)=renderer.prepare_native_landmarks(render_samples).await{tracing::warn!(%error,"native authored landmarks unavailable; retaining actual coarse IPR");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_setts_main::prepare(&mut renderer,&mut setts_source,&material_assets,render_samples).await{setts_error=Some(format!("{error:#}"));tracing::warn!(%error,"native setts unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready()&&let Err(error)=renderer.prepare_land_use(render_samples).await{land_use_error=Some(format!("{error:#}"));tracing::warn!(%error,"native land patterns unavailable; retaining ground fallback");}
+                        stage("gpu_ground_materials");
                         if renderer.native_asphalt_ready()&&let Err(error)=native_water_main::prepare(&mut renderer,&mut water_source,&material_assets,render_samples).await{water_error=Some(format!("{error:#}"));tracing::warn!(%error,"native mapped water unavailable");}
                         if renderer.native_asphalt_ready()&&renderer.native_pavement_ready()&&let Err(error)=renderer.prepare_static_tram(render_samples).await{static_tram_error=Some(format!("{error:#}"));tracing::warn!(%error,"native static tram surfaces unavailable");}
                         if prepare_asphalt{renderer.prepare_precipitation(render_samples).await.context("required precipitation picture bank")?;if let Some(capacity)=umbrella_capacity{renderer.prepare_umbrellas(capacity,render_samples).await.context("required Source umbrella picture bank")?;}}
@@ -6474,11 +6476,13 @@ impl App {
                     };
                     if let Some(credit) = city_people_credit.as_mut() { credit.prepared(ready.retained_cpu_bytes(), usize::try_from(ready.retained_bytes())?)?;credit.actual_pose_queue(usize::try_from(ready.queue_bytes())?)?; }
                     renderer.install_city_avatars(ready, &source.source)?;
+                    stage("gpu_civilian");
                 }
                 if let Some(source) = cycle_source {
                     let model = &mvp.as_ref().context("cycle foreground model absent")?.avatar;
                     let ready = renderer.prepare_city_cycles_with_ridden(&source.bodies, &source.parts,external_bike,source.ridden_wheels.as_ref()).await?;
                     renderer.install_city_cycles(ready, &source.bodies)?;
+                    stage("gpu_cycles");
                     let ready = if let Some((capacity,budget))=&source_people {renderer.prepare_source_people(model,&source.figures,*capacity,budget).await?}else{renderer.prepare_simple_people(model,&source.figures).await?};
                     renderer.install_simple_people(ready, model)?;
                     let ready = renderer.prepare_ground_bags(&source.parts).await?;
@@ -6509,6 +6513,7 @@ impl App {
                         },
                     }
                 }
+                stage("gpu_city_cars");
                 if let Some(recovery) = &city_picture_recovery {
                     recovery.prepare(&mut renderer).await.context("complete retained city picture recovery")?;
                 }
@@ -8542,6 +8547,48 @@ impl App {
             self.camera = previous_camera;
             return;
         }
+        let driving_tram = self.tram_service.driving();
+        let speed = if self.game.driving {
+            Some(self.game.car.speed())
+        } else if driving_tram {
+            let Some(actual) = self.tram_service.owner.as_ref()
+                .and_then(|owner| owner.ride.actual(&owner.service).ok()) else {
+                self.overhead_zoom_error = Some(native_overhead_zoom::Error::Camera);
+                self.camera = previous_camera;
+                return;
+            };
+            Some(actual.speed)
+        } else {
+            None
+        };
+        let mut next_zoom = self.overhead_zoom;
+        if let Err(error) = next_zoom.advance_drive(self.scene_epoch, speed, camera_dt) {
+            self.overhead_zoom_error = Some(error);
+            self.camera = previous_camera;
+            return;
+        }
+        if speed.is_some() {
+            let (point, velocity, support) = if self.game.driving {
+                let c = &self.game.car;
+                ([c.x, c.y], [c.vx, c.vy], &self.game.car_support)
+            } else {
+                let w = &self.game.walker;
+                ([w.x, w.y], [w.vx, w.vy], &self.game.walker_support)
+            };
+            let view = support.view(&world);
+            let above = if support.level.is_some_and(|level| level < 0) && world.ready(point[0], point[1]) {
+                let terrain = world.terrain_height(point[0], point[1]);
+                support.height.filter(|z| terrain - z > sop_core::support::CLIMB).map(|z| terrain.max(z))
+            } else { None };
+            if let Err(error) = next_zoom.follow_drive(point, velocity, camera_dt, |x, y| {
+                above.or_else(|| world.ready(x, y).then(|| view.height(x, y)))
+            }) {
+                self.overhead_zoom_error = Some(error);
+                self.camera = previous_camera;
+                return;
+            }
+        }
+        self.overhead_zoom = next_zoom;
         if self.photo.active() {
             match self.photo.frame(self.scene_epoch, |x,y|world.ready(x,y).then(||world.ground(x,y))) {
                 Ok(Some(camera))=>self.camera=Some(camera),
@@ -8597,12 +8644,12 @@ impl App {
         } else {
             self.native_follow.rest();
             let mut camera = self.game.camera(&world, camera_dt);
-            if self.tram_service.active()&&self.game.view==View::Overhead {
+            if self.tram_service.active()&&!driving_tram&&self.game.view==View::Overhead {
                 let w=&self.game.walker;let floor=self.game.walker_support.view(&world).height(w.x,w.y);let x=w.x+w.vx*0.5;let y=w.y+w.vy*0.5;
                 camera.eye=[x,floor+100.,-y+0.001];camera.target=[x,floor,-y];
             }
             self.camera = if self.game.view == View::Overhead {
-                let zoomed = if self.tram_service.active() {
+                let zoomed = if self.tram_service.active() && !driving_tram {
                     self.overhead_zoom.tram_frame(camera,self.tram_service.owner.as_ref().unwrap().ride.scale)
                 } else { self.overhead_zoom.frame(camera) };
                 match zoomed {
@@ -9226,7 +9273,7 @@ impl App {
                 owner.boardable(g, traffic, &gpu.renderer).ok().flatten()
             } else { None };
             if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{departures:&self.departures,door,wait_scale:self.tram_service.wait_scale},passenger_hud,self.progress.wallet.balance,driven,mission){
-                gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
+                gpu.renderer.transit_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {
             let mission = if self.tram_service.owner.as_ref().is_some_and(|o|o.driving()) {
@@ -9238,7 +9285,7 @@ impl App {
             let driving=self.tram_service.driving();
             let riding=self.tram_service.active();
             if let Some(rows)=self.tram_service.rows(g,passenger_hud,self.progress.wallet.balance,mission){
-                gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding),gpu.config.width,gpu.config.height);
+                gpu.renderer.transit_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),true,driving,riding),gpu.config.width,gpu.config.height);
             }
         } else if !self.departures_hud.is_empty() {
             gpu.renderer.gameplay_hud(heading, self.pad_hints.rows(&self.departures_hud,self.pad.using_pad()), gpu.config.width, gpu.config.height);

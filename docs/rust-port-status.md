@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R478 results and R479 tram, camera and startup changes (14 Dec)
+
+R478 53c061589 opt3 61bcea89. Fixed High Lidická rain DX12 Immediate 960×640 completed 59.288 ticks/s at 92.133 FPS, frame p95 13.595 ms, sim 5.594 ms and aligned process CPU 17.488 ms/tick. Physical cars 30 to 54, peak 56. Parking 15 to 19, four handle changes in 469 adjacent matches, 35 across gaps among 142 seen. R476 measured 58.121 ticks/s, 89.533 FPS, 13.748 ms and 17.44 CPU ms/tick. First samples differed by two steps and two buses. No causal speedup claim. Auto 58.917 ticks/s, 91.233 FPS, 13.75 ms p95 and 17.682 CPU ms/tick had different initial RNG. Close shade retained 356,116 bytes for the same nine clusters, 106 faces and 115.4566 m².
+
+Wet 1797248686444-6396 passed 18 families and eight banks, estate drive and stop, exit, walk, gamepad, menu and fresh restore, both exits clean. 136.71 s total included 24.65 s stepping and roughly 16 s each from adapter to surface on initial device, recovery and fresh process. R479 shares compatible installed service avatar programs with independent bindings and resumes paid parking continuations on worker completion. No change to publication, RNG or simulation order.
+
+T15 #305 in 1797248285726-39600 served two stops before 32 active signs blocked the next physical admission. R479 admits 64 native signs with matching renderer and physics accounting. All 64 plus two bins passed a real Prague step within the existing 19/192 MiB limits. The observer separately checks 16 boards in the 32-prop base pool. Manual tram and car overhead now follow speed, support and velocity. Transit HUD leaves unused rows clear.
+
+Scripted wheel 1797248558846-20916 stayed at normal zoom. Normal inspector 1797248878306-5492 reached the second arrival and Decide after a 0.04515 roll, then failed rail projection in 53_69. Summer 1797248841121-24700 failed in 58_63. Both failures reproduced, then passed with same-owner junction edge certification and stable station evaluation, unchanged tolerances. Divadlo and 62 focused world checks passed. Also passed 38 host, 14 camera, 23 renderer (including the last detached sign uniform) and four physics checks. Native and shared portable strict passed. R474 stays delivered. No new closure.
+
 ## R477 results and R478 tram circulation, R2 roster and contact shade (14 Dec)
 
 R477 6d451ba3b opt3 cc5089cd. Inspector 1797245690598-36340 passed 50_68 through two station arrivals, the 0.04515 roll, Decide and device recovery. No witnessed fare arrest in the observer window. Paving 1797245927390-34320 passed wet walking, menu and fresh restore, two GPU recreations and clean exits. No blue seam seen. Close shade changed from eight keys and 40 faces to seven keys without a ready projection, then six and 34 faces on restart. T15 #305 in 1797246129708-35560 cleared the split rail but stopped after two of five arrivals at Národní třída. Doors waited 2,400 ticks with 1,389 crowd slots free. 252.6 s simulated in 323.35 s stepping, including 4,159 requests and 87 s of outer status work.

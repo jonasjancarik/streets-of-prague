@@ -328,7 +328,23 @@ impl Cohort {
     pub fn needed_cpu(&self) -> Option<usize> {
         self.pending_cpu_request().map(|(_, bytes)| bytes)
     }
-    pub fn retry_cpu(
+    /// Continue the existing worker only. This never selects a home, publishes
+    /// a recipe, allocates a City identity or advances the held fixed step.
+    pub fn resume_cpu_if_funded(
+        &mut self,
+        index: &Arc<MapIndex>,
+        cache: &Cache<PreparedTile>,
+    ) -> Result<Option<Work>> {
+        let Some((_, bytes)) = self.pending_cpu_request() else { return Ok(None) };
+        if !self.map.ptr_eq(&Arc::downgrade(index)) {
+            return Ok(None);
+        }
+        let Some(permit) = cache.reserve_temporary_cpu(bytes) else { return Ok(None) };
+        let work = self.retry_cpu(permit)?.context("missing parking CPU continuation")?;
+        self.resume(&work, index)?;
+        Ok(Some(work))
+    }
+    fn retry_cpu(
         &mut self,
         permit: sop_world::streaming::TemporaryCpu,
     ) -> Result<Option<Work>> {

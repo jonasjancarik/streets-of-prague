@@ -646,6 +646,18 @@ fn actual_praha_divadlo_rail_split() {
     exercise_praha_projection(&[false], Some(TileId(56,60)), true, true);
 }
 
+#[test]
+#[ignore = "actual full Prague Wenceslas startup receipt and matching production banks"]
+fn actual_praha_summer_cut() {
+    exercise_praha_projection(&[false], Some(TileId(58,63)), true, true);
+}
+
+#[test]
+#[ignore = "actual Hradcanska overhead, matching production banks"]
+fn actual_praha_inspector_cut() {
+    exercise_praha_projection(&[false], Some(TileId(53,69)), true, true);
+}
+
 fn actual_praha_source_seam_profiles(
     profiles: &[bool],
     only_home: Option<TileId>,
@@ -817,8 +829,12 @@ fn exercise_praha_projection(
     let mut failures = Vec::new();
     let (mut max_peak, mut max_bank, mut max_work) = (0, 0, 0);
     for &quality in profiles {
-        let build = |id| {
-            let captured = captured_tiles.contains(&id);
+        let build = |id: TileId| {
+            let captured = actual_reply.as_ref()
+                .and_then(|r| r["static_tram"]["layers"].as_array())
+                .and_then(|rows| rows.iter().find(|r| r["ticket"]["tile"] == serde_json::json!([id.0,id.1])))
+                .and_then(|r| r["r1_captured"].as_bool())
+                .unwrap_or_else(|| captured_tiles.contains(&id));
             let mut input = ready(TileBytes::fetch(&files, &index, id))
                 .unwrap()
                 .with_source_ground()
@@ -1061,13 +1077,14 @@ fn exercise_praha_projection(
             }
             tiles.entry(home).or_insert_with(|| build(home));
             let mut auxiliary_bytes = 0;
-            if divadlo {
+            let rail_only = divadlo || (canonical && sliced && home == TileId(58,63));
+            if rail_only {
                 let bank = tiles[&home].static_tram.as_ref().unwrap().as_ref().unwrap();
                 assert_eq!(bank.parts.len(), 1);
                 assert_eq!(bank.parts[0].kind, Kind::Rail);
-                assert_eq!(bank.parts[0].indices.len(), 6417);
+                assert_eq!(bank.parts[0].indices.len(), if divadlo { 6417 } else { 2880 });
             }
-            let kinds: &[Kind] = if divadlo { &[Kind::Rail] } else { &[Kind::Rail, Kind::Trambed] };
+            let kinds: &[Kind] = if rail_only { &[Kind::Rail] } else { &[Kind::Rail, Kind::Trambed] };
             for &kind in kinds {
                 let needed =
                     facade_shade::needed_tram_tiles(&tiles[&home], kind, Limits::default())

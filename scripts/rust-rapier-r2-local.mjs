@@ -37,13 +37,14 @@ export function adaptiveMemory(a){
   assert.equal(a.source_gpu_profile_bytes,gpu);
   return {cpu,gpu};
 }
-// Original base32 and each admitted post-family32 remain separate quotas.
-// Only the explicitly funded NativeCache49 profile owns their aggregate128.
+// Legacy Cache49 receipts fund 128. Only the current native Scene with
+// 160 paid slots has 64 signs. All other family quotas remain independent.
 export function scenePropCounts(p,{partial=false}={}){
-  const cache49=cache49Profile(p.memory_profile)&&p.scene?.memory_profile==='native_full_city_cache49',limit=cache49?32+3*32:32;
+  const cache49=cache49Profile(p.memory_profile)&&p.scene?.memory_profile==='native_full_city_cache49',limit=cache49&&p.scene.prop_limit===160?160:cache49?128:32;
+  if(p.scene?.prop_limit!==undefined)assert.equal(p.scene.prop_limit,limit,'unexpected physical Scene prop capacity');
   assert(Number.isSafeInteger(p.scene?.props)&&p.scene.props>=0&&p.scene.props<=limit,'declared Scene prop profile exceeded');
-  const count=(name,cap)=>{const a=p[name]?.active;if(p[name]!==undefined){assert(Array.isArray(a)&&a.length<=cap,'admitted '+name+' family exceeded');if(p[name].same_prop_pool!==undefined)assert.equal(p[name].same_prop_pool,32,'post family quota changed');}return p[name]===undefined?null:a.length;};
-  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',32),boards=count('boards',16),benches=count('benches',32);
+  const count=(name,cap,pool=cap)=>{const a=p[name]?.active;if(p[name]!==undefined){assert(Array.isArray(a)&&a.length<=cap,'admitted '+name+' family exceeded');if(p[name].same_prop_pool!==undefined)assert.equal(p[name].same_prop_pool,pool,'prop pool changed');if(p[name].capacity!==undefined)assert.equal(p[name].capacity,cap,'prop family quota changed');}return p[name]===undefined?null:a.length;};
+  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',limit===160?64:32),boards=count('boards',16,32),benches=count('benches',32);
   // Compact transport omits rosters; absence is unknown, never an empty family.
   const posts=[poles,lamps,signs].every(n=>n!==null)?poles+lamps+signs:null,base=posts===null?null:p.scene.props-posts;
   if(base!==null)assert(base>=0&&base<=32,'original bin/board/bench bank exceeded');
@@ -74,7 +75,7 @@ export function checkLocalR2(s,{ready=false}={}){
     // The measured Fire profile adds32 lifetime-only driver places. Host tables retain only actual
     // car/car receipts; people and rail keep their separate consumers.
     const railParts=4+(full?1326:0),airParts=e.player_air_query_slots??0;if(airParts)assert.equal(airParts,1024);
-    assert.deepEqual([e.road_peers,e.chase_peers,e.people,e.actors,e.car_bodies,e.pair_records,e.host_record_bytes,e.footprint_inputs],sparse?[1024,16,97,1122,1026,1653,128,2489+airParts+(cache49?128-32:0)]:full?(e.fire_driver_places===32?[32,16,97,154,58,1653,128,1521]:e.tram_circulation_places===8?[32,16,65,122,58,1653,128,1489]:[32,16,57,114,58,1653,128,1481]):[32,16,17,66,50,1225,128,32+5+66+railParts]);
+    assert.deepEqual([e.road_peers,e.chase_peers,e.people,e.actors,e.car_bodies,e.pair_records,e.host_record_bytes,e.footprint_inputs],sparse?[1024,16,97,1122,1026,1653,128,2489+airParts+(cache49?(p.scene?.prop_limit===160?160:128)-32:0)]:full?(e.fire_driver_places===32?[32,16,97,154,58,1653,128,1521]:e.tram_circulation_places===8?[32,16,65,122,58,1653,128,1489]:[32,16,57,114,58,1653,128,1481]):[32,16,17,66,50,1225,128,32+5+66+railParts]);
     if(full&&e.tram_circulation_places!==undefined){assert.equal(e.ordinary_civilian_places,8);assert.equal(e.tram_circulation_places,8);assert.equal(e.civilian_people,e.fire_driver_places===32?48:16);if(e.fire_driver_places!==undefined)assert.equal(e.fire_driver_places,32);}
     if(full){assert.deepEqual(e.reserved_medical,[4,16]);assert.deepEqual(e.reserved_fire,[4,24]);assert.equal(e.scheduled_tram_parts,1326);}
     if(sparse){assert.equal(e.solver_records,32768);const a=r.sparse_contact_admission;if(a){assert(a.solver<=32768&&a.host<=1653||!p.r2_ready,"sparse contact overflow was not held before solve");}}else assert.equal(e.pair_records,e.car_bodies*(e.car_bodies-1)/2);
