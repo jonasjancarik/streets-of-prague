@@ -613,7 +613,7 @@ fn bands(
     fe: usize,
     b: [[f64; 3]; 3],
 ) -> Option<[Cell; 2]> {
-    cast_band::<false,false>(coarse, ce, a, fine, fe, b)
+    cast_band::<false,false,false>(coarse, ce, a, fine, fe, b)
 }
 fn bands_overlapping(
     coarse: &GroundTriangle,
@@ -623,9 +623,30 @@ fn bands_overlapping(
     fe: usize,
     b: [[f64; 3]; 3],
 ) -> Option<[Cell; 2]> {
-    cast_band::<true,false>(coarse, ce, a, fine, fe, b)
+    cast_band::<true,false,false>(coarse, ce, a, fine, fe, b)
 }
-fn cast_band<const PARTIAL: bool,const CAST_PROVEN:bool>(
+// The dominant coordinate is usually sufficient. At an independently
+// clipped endpoint the two restored axes can round in opposite directions.
+// Require one common parameter in the intersection of the original XYZ
+// error intervals. Reconstruct and check every component with the same
+// bound as the direct calculation. As in line_station the proof is for
+// the line. cast_band clips back to the common interval of the two edges.
+fn endpoint_station(a:[f64;3],b:[f64;3],p:[f64;3])->Option<f64>{
+    if ![a,b].iter().any(|q|q.map(|x|x as f32)==p.map(|x|x as f32)){return None;}
+    let (mut lo,mut hi)=(f64::NEG_INFINITY,f64::INFINITY);
+    for k in 0..3{
+        let d=b[k]-a[k];
+        if d==0.{continue;}
+        let centre=(p[k]-a[k])/d;
+        let radius=round_bound(a[k],b[k],p[k])/d.abs();
+        lo=lo.max(centre-radius);
+        hi=hi.min(centre+radius);
+    }
+    if !lo.is_finite() || !hi.is_finite() || lo>hi{return None;}
+    let t=lo+(hi-lo)*0.5;
+    (0..3).all(|k|((b[k]-a[k]).mul_add(t,a[k])-p[k]).abs()<=round_bound(a[k],b[k],p[k])).then_some(t)
+}
+fn cast_band<const PARTIAL: bool,const CAST_PROVEN:bool,const JOINT:bool>(
     coarse: &GroundTriangle,
     ce: usize,
     a: [[f64; 3]; 3],
@@ -639,8 +660,9 @@ fn cast_band<const PARTIAL: bool,const CAST_PROVEN:bool>(
     let (a0, a1) = (a[ce], a[(ce + 1) % 3]);
     let (mut b0, mut b1) = (fine.points[fe], fine.points[(fe + 1) % 3]);
     let at_source = if PARTIAL { line_station } else { station };
-    let mut t0 = at_source(a0, a1, b[fe])?;
-    let mut t1 = at_source(a0, a1, b[(fe + 1) % 3])?;
+    let parameter=|p|at_source(a0,a1,p).or_else(|| if JOINT{endpoint_station(a0,a1,p)}else{None});
+    let mut t0 = parameter(b[fe])?;
+    let mut t1 = parameter(b[(fe + 1) % 3])?;
     // Once source collinearity is proved, an exactly shared final XYZ endpoint
     // is the same receiver vertex. Do not construct an artificial tiny end
     // edge from its independent pre-cast source interpolation station.
@@ -826,7 +848,7 @@ fn owns_proven_pair(c:&Cell,ce:usize,a:CastSource<'_>,fe:usize,b:CastSource<'_>,
     // The checked token carries its own immutable receiver. The API cannot
     // supply another receiver independently of that coupled proof.
     meter.tick(46)?;
-    contains_band(c,cast_band::<false,true>(a.ground,ce,a.points,b.ground,fe,b.points),meter)
+    contains_band(c,cast_band::<false,true,false>(a.ground,ce,a.points,b.ground,fe,b.points),meter)
 }
 fn contains_band(c:&Cell,w:Option<[Cell;2]>,meter:&mut Meter<'_>)->Result<Option<bool>>{
     if let Some(w)=w{
@@ -1201,7 +1223,16 @@ fn repair_union_mode<const REFINED:bool>(
                                     // may use the exact shared XY step edge.
                                     let mut c=*coarse;c.points=c.points.map(flat);
                                     let mut f=*fine;f.points=f.points.map(flat);
-                                    bands_overlapping(&c,ce,a.map(flat),&f,fe,b.map(flat))
+                                    let ordinary=bands_overlapping(&c,ce,a.map(flat),&f,fe,b.map(flat));
+                                    if ordinary.is_none()
+                                        && matches!(index.refined_curb_partition(coarse),Some((_,_,crate::physics_source::Kind::Kerb)))
+                                        && index.road_drape(fine).is_some(){
+                                        meter.tick(192)?;
+                                        let lift=|mut p:[f64;3]|{p[1]+=crate::kerb_height::KERB_HEIGHT;p};
+                                        let raised=b.map(lift);
+                                        let f=GroundTriangle{points:raised.map(|p|p.map(|x|f64::from(x as f32))),..*fine};
+                                        cast_band::<true,false,true>(coarse,ce,a,&f,fe,raised)
+                                    }else{ordinary}
                                 }else{bands_overlapping(coarse,ce,a,fine,fe,b)}
                             }else{meter.tick(64)?;bands(coarse,ce,a,fine,fe,b)};
                             if let Some(wedges) = wedges {
@@ -1251,6 +1282,9 @@ fn repair_union_mode<const REFINED:bool>(
         }
         if REFINED && !pending.is_empty() && !collapsed_end(pending,meter)? {
             collapsed::split_road(current,pending,candidates,index.ok_or(super::Error::Foreign)?,meter)?;
+            if !pending.is_empty() && !collapsed_end(pending,meter)? {
+                collapsed::road_cut(current,pending,candidates,index.ok_or(super::Error::Foreign)?,meter)?;
+            }
         }
         if REFINED && !pending.is_empty() && current.len()>checkpoint && collapsed_end(pending,meter)? {
             // Keep the unresolved end for finish_cells, including area and

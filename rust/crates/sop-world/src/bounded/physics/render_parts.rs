@@ -3,6 +3,7 @@
 //! This output MUST accompany the scratch World until the final ChunkArc commit.
 use super::*;
 mod border;
+mod junction;
 /// Snapshot of the real cold Source caller, after clipping/kerb scratch drops.
 /// Metadata/container estimates stay conservative; shared model data is billed once.
 #[derive(Clone,Copy,Debug)]
@@ -79,6 +80,10 @@ impl RenderParts {
             let available = scope.child()?.checked_sub(self.retained_bytes())
                 .and_then(|n| n.checked_sub(crate::pavement_laying::mesh_bytes(&mesh)))
                 .context("ground border worker overlap")?;
+            junction::conform(&mut mesh, available, cancel)?;
+            let available = scope.child()?.checked_sub(self.retained_bytes())
+                .and_then(|n| n.checked_sub(crate::pavement_laying::mesh_bytes(&mesh)))
+                .context("ground border after road junctions")?;
             border::append(&mut mesh, bounds, available, cancel)?;
         }
         self.stage(mesh,scope,profile,cancel)

@@ -609,6 +609,14 @@ fn actual_praha_wenceslas_rail_receiver() {
 }
 
 #[test]
+#[ignore = "recorded Hradcanska arrival and full Prague banks"]
+fn actual_praha_arrival_fan_and_cut_roads() {
+    for home in [TileId(49, 70), TileId(55, 69)] {
+        exercise_praha_projection(&[false], Some(home), true, true);
+    }
+}
+
+#[test]
 #[ignore = "full Prague banks and matching native 51_69 Hradcanska arrival"]
 fn actual_praha_hradcanska_bed() {
     exercise_praha_projection(&[false], Some(TileId(51, 69)), true, true);

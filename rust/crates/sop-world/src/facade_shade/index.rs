@@ -843,18 +843,47 @@ impl<'a> GroundIndex<'a> {
         }
         captured_points(self.owners, owner, tag - n + other).map(Some)
     }
-    /// Only immediate neighbours in the same authenticated terrain or road producer.
+    /// A cut TIN can leave a narrow wedge exactly one kerb lift above
+    /// adjacent road fragments. Require the actual three unrounded corners
+    /// from this same render owner, never a search in neighbouring tiles.
+    pub(super) fn lifted_terrain_face(
+        &self,owner:usize,face:[[f64;3];3],meter:&mut Meter<'_>,
+    )->Result<bool>{
+        use crate::physics_source::{Kind,Provenance};
+        let layers=self.owners.get(owner).filter(|o|o.render_proof)
+            .and_then(|o|o.world.render_ground_layers()).ok_or(Error::Invalid)?;
+        for layer in layers {
+            meter.tick(4)?;
+            if layer.level()!=0 || layer.kind()!=Kind::Terrain || layer.provenance()!=Provenance::TerrainTin {continue;}
+            let origin=layer.origin();
+            for ids in layer.triangles(){
+                meter.tick(24)?;
+                let raw=ids.map(|i|{
+                    let p=layer.positions()[i as usize];
+                    [origin[0]+p[0],origin[2]+p[2],-(origin[1]+p[1])]
+                });
+                if face.iter().all(|p|raw.iter().any(|q|{
+                    p[0]==q[0] && p[2]==q[2] && {
+                        let top=p[1]+crate::kerb_height::KERB_HEIGHT;
+                        (top-q[1]).abs()<=32.*f64::EPSILON*(top.abs()+q[1].abs()+1.)
+                            && (top as f32).to_bits()==(q[1] as f32).to_bits()
+                    }
+                })){return Ok(true);}
+            }
+        }
+        Ok(false)
+    }
+    /// Bounded neighbours in the same authenticated terrain or road producer.
     /// Adjacency in storage alone proves nothing about their shared edges.
-    pub(super) fn partition_neighbour(&self, t: &GroundTriangle, next: bool) -> Result<Option<[[f64; 3]; 3]>> {
+    pub(super) fn partition_neighbour(&self, t: &GroundTriangle, next: bool, distance:u32) -> Result<Option<[[f64; 3]; 3]>> {
         let Some((owner, layer, _)) = self.source_partition(t) else { return Ok(None) };
         let tag = t.source_code & SOURCE_MASK;
         if tag == BORE_SOURCE { return Ok(None); }
         let n = tag & TRIANGLE_MASK;
         let count = self.owners[owner].source_layers().ok_or(Error::Invalid)?[layer].triangles().len();
-        if n == 0 || (next && (n as usize >= count || n == TRIANGLE_MASK)) || (!next && n == 1) {
-            return Ok(None);
-        }
-        captured_points(self.owners, owner, if next { tag + 1 } else { tag - 1 }).map(Some)
+        let other=if next{n.checked_add(distance)}else{n.checked_sub(distance)};
+        let Some(other)=other.filter(|&k|n!=0&&k>0&&k<=TRIANGLE_MASK&&k as usize<=count)else{return Ok(None);};
+        captured_points(self.owners,owner,tag-n+other).map(Some)
     }
     /// Typed unrounded level-zero producers from one actual render packet.
     /// This is eligibility only: independent exact edge/opposite-interior and

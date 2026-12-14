@@ -349,9 +349,15 @@ fn visit<const UNION: bool, const KERB: bool>(
             let neighbours = [false, true].into_iter().flat_map(|next| {
                 (1..).map_while(move |distance| {
                     if KERB {
-                        index.curb_neighbour(fan, next, distance).transpose()
-                    } else if distance == 1 {
-                        index.partition_neighbour(fan, next).transpose()
+                        index
+                            .curb_neighbour(fan, next, distance)
+                            .map(|p| p.map(|p| (next, distance, p)))
+                            .transpose()
+                    } else if distance == 1 || UNION && kind == Kind::Road && distance <= 8 {
+                        index
+                            .partition_neighbour(fan, next, distance)
+                            .map(|p| p.map(|p| (next, distance, p)))
+                            .transpose()
                     } else {
                         None
                     }
@@ -359,10 +365,10 @@ fn visit<const UNION: bool, const KERB: bool>(
             });
             meter.tick(64)?;
             for raw in neighbours {
-                if KERB {
+                if KERB || UNION && kind == Kind::Road {
                     meter.tick(32)?;
                 }
-                let raw = raw?;
+                let (next, distance, raw) = raw?;
                 meter.tick(9)?;
                 if !collapsed_xz(raw) {
                     continue;
@@ -372,80 +378,171 @@ fn visit<const UNION: bool, const KERB: bool>(
                     let Some(face) = witness([b[i], b[j], b[(fe + 2) % 3]], raw) else {
                         continue;
                     };
-                    // Only the witness participates in the station and rounding
-                    // proof. Its PQ footprint is exactly the live PR footprint.
-                    let cast = GroundTriangle {
-                        points: face.map(|p| p.map(|v| f64::from(v as f32))),
-                        ..*fan
-                    };
-                    if side(cast.points[0], cast.points[1], fan.points[(fe + 2) % 3])
-                        * side(face[0], face[1], face[2])
-                        <= 0.
-                    {
-                        continue;
+                    // Successive clipped triangles can collapse to the
+                    // same spoke. Trace their shared XYZ edges, retaining
+                    // the first witness for its own interval too.
+                    let mut outer = face;
+                    if UNION && !KERB && kind == Kind::Road {
+                        for distance in distance + 1..=8 {
+                            meter.tick(128)?;
+                            let Some(other) = index.partition_neighbour(fan, next, distance)?
+                            else {
+                                break;
+                            };
+                            if let Some(joined) = witness(outer, other) {
+                                outer = joined;
+                            }
+                        }
                     }
-                    for (ci, other) in candidates.iter().enumerate() {
-                        meter.tick(4)?;
-                        let Some((other_owner, _, other_kind)) =
-                            index.refined_curb_partition(other)
-                        else {
-                            continue;
+                    for face in std::iter::once(face).chain((outer != face).then_some(outer)) {
+                        // Only the witness participates in the station and rounding
+                        // proof. Its PQ footprint is exactly the live PR footprint.
+                        let cast = GroundTriangle {
+                            points: face.map(|p| p.map(|v| f64::from(v as f32))),
+                            ..*fan
                         };
-                        if other.order == fan.order
-                            || other_owner != owner
-                            || (KERB && other_kind != Kind::Road)
+                        if side(cast.points[0], cast.points[1], fan.points[(fe + 2) % 3])
+                            * side(face[0], face[1], face[2])
+                            <= 0.
                         {
                             continue;
                         }
-                        for ce in 0..3 {
-                            meter.tick(16)?;
-                            if !near(edge(other, ce), meter)? {
-                                continue;
-                            }
-                            meter.tick(64)?;
-                            let Some(a) = index.source(other)? else {
-                                continue;
-                            };
-                            meter.tick(16)?;
-                            if !cast_matches(other, a) {
-                                continue;
-                            }
-                            // Same typed Source steps as the refined union. Prove
-                            // the XZ partition only for these pairs, then split
-                            // each piece back onto the two live XYZ planes.
-                            let stepped = UNION
-                                && matches!(
-                                    (kind, other_kind),
-                                    (Kind::Road, Kind::Kerb | Kind::Terrain)
-                                        | (Kind::Terrain | Kind::Kerb, Kind::Road)
-                                );
-                            let (other_cast, outer, a0, b0) = if stepped {
-                                let mut t = *other;
-                                t.points = t.points.map(super::flat);
-                                let mut f = cast;
-                                f.points = f.points.map(super::flat);
-                                (t, f, a.map(super::flat), face.map(super::flat))
-                            } else {
-                                (*other, cast, a, face)
-                            };
-                            let certify = if UNION {
-                                super::bands_overlapping
-                            } else {
-                                bands
-                            };
-                            meter.tick(if UNION { 224 } else { 128 })?;
-                            let Some(wedges) = certify(&other_cast, ce, a0, &outer, 0, b0)
-                                .or_else(|| certify(&outer, 0, b0, &other_cast, ce, a0))
+                        for (ci, other) in candidates.iter().enumerate() {
+                            meter.tick(4)?;
+                            let Some((other_owner, _, other_kind)) =
+                                index.refined_curb_partition(other)
                             else {
                                 continue;
                             };
-                            let band = Band {
-                                plane: ci,
-                                step: stepped.then_some((fi, a, ce)),
-                                wedges,
+                            if other.order == fan.order
+                                || other_owner != owner
+                                || (KERB && other_kind != Kind::Road)
+                            {
+                                continue;
+                            }
+                            for ce in 0..3 {
+                                meter.tick(16)?;
+                                if !near(edge(other, ce), meter)? {
+                                    continue;
+                                }
+                                meter.tick(64)?;
+                                let Some(a) = index.source(other)? else {
+                                    continue;
+                                };
+                                meter.tick(16)?;
+                                if !cast_matches(other, a) {
+                                    continue;
+                                }
+                                // Same typed Source steps as the refined union. Prove
+                                // the XZ partition only for these pairs, then split
+                                // each piece back onto the two live XYZ planes.
+                                let stepped = UNION
+                                    && matches!(
+                                        (kind, other_kind),
+                                        (Kind::Road, Kind::Kerb | Kind::Terrain)
+                                            | (Kind::Terrain | Kind::Kerb, Kind::Road)
+                                    );
+                                let (other_cast, outer, a0, b0) = if stepped {
+                                    let mut t = *other;
+                                    t.points = t.points.map(super::flat);
+                                    let mut f = cast;
+                                    f.points = f.points.map(super::flat);
+                                    (t, f, a.map(super::flat), face.map(super::flat))
+                                } else {
+                                    (*other, cast, a, face)
+                                };
+                                let certify = if UNION {
+                                    super::bands_overlapping
+                                } else {
+                                    bands
+                                };
+                                meter.tick(if UNION { 224 } else { 128 })?;
+                                let Some(wedges) = certify(&other_cast, ce, a0, &outer, 0, b0)
+                                    .or_else(|| certify(&outer, 0, b0, &other_cast, ce, a0))
+                                else {
+                                    continue;
+                                };
+                                let band = Band {
+                                    plane: ci,
+                                    step: stepped.then_some((fi, a, ce)),
+                                    wedges,
+                                };
+                                if apply(band, meter)? {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// A narrow TIN wedge between road receivers can collapse on upload.
+// The roads have the same Source step down from all three TIN corners.
+// Verify the actual lifted XYZ triangle and the exact station on the
+// opposite road before partitioning. Only the two live roads can win.
+pub(super) fn road_cut(
+    cells: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    for fine in candidates {
+        meter.tick(4)?;
+        let Some(owner) = index.road_drape(fine) else {
+            continue;
+        };
+        for (ci, coarse) in candidates.iter().enumerate() {
+            meter.tick(6)?;
+            if fine.order == coarse.order || index.road_drape(coarse) != Some(owner) {
+                continue;
+            }
+            for (ri, r) in fine.points.iter().enumerate() {
+                for (qi, q) in coarse.points.iter().enumerate() {
+                    meter.tick(3)?;
+                    if r != q {
+                        continue;
+                    }
+                    meter.tick(32)?;
+                    let (Some(a), Some(b)) = (index.source(fine)?, index.source(coarse)?) else {
+                        continue;
+                    };
+                    if super::flat(a[ri]) == super::flat(b[qi]) {
+                        continue;
+                    }
+                    for (pi, si) in [((ri + 1) % 3, (ri + 2) % 3), ((ri + 2) % 3, (ri + 1) % 3)] {
+                        meter.tick(120)?;
+                        let raw = [a[pi], b[qi], a[ri]];
+                        let Some(face) = witness([a[pi], a[ri], a[si]], raw) else {
+                            continue;
+                        };
+                        let cast = GroundTriangle {
+                            points: face.map(|p| p.map(|v| f64::from(v as f32))),
+                            ..*fine
+                        };
+                        if side(cast.points[0], cast.points[1], fine.points[si])
+                            * side(face[0], face[1], face[2])
+                            <= 0.
+                        {
+                            continue;
+                        }
+                        for e in [qi, (qi + 2) % 3] {
+                            meter.tick(128)?;
+                            let Some(wedges) = bands(coarse, e, b, &cast, 0, face) else {
+                                continue;
                             };
-                            if apply(band, meter)? {
-                                return Ok(());
+                            if !index.lifted_terrain_face(owner.0, face, meter)? {
+                                continue;
+                            }
+                            for w in wedges.iter().filter(|w| w.len >= 3) {
+                                subtract::<true>(pending, cells, w, ci, meter)?;
+                                if pending.is_empty() {
+                                    return Ok(());
+                                }
                             }
                         }
                     }
@@ -543,4 +640,42 @@ fn road_fan_52_67_requires_exact_shared_xyz_and_collapsed_footprint() {
     open[0] += 0.001;
     assert!(witness([p, r, s], [p, open, r]).is_none());
     assert!(witness([p, r, q], [p, q, r]).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn successive_spokes_require_the_middle_xyz_even_when_cast_xz_matches() {
+    let p = [-5020.554413481348, 38.250922287376056, -4595.469391737263];
+    let r = [-5020.646518698813, 38.23425826400664, -4596.646084996211];
+    let s = [-5020.286936751354, 38.299998168945315, -4591.992194247348];
+    let q = [-5020.646274988364, 38.2342670904135, -4596.646071683257];
+    let end = [-5020.646273246656, 38.23426715349253, -4596.646071588115];
+    let first = witness([p, r, s], [p, r, q]).unwrap();
+    assert_eq!(witness(first, [q, p, end]), Some([p, end, q]));
+    assert!(witness([p, r, s], [q, p, end]).is_none());
+    let mut broken = q;
+    broken[1] += 1e-8;
+    assert!(witness(first, [broken, p, end]).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn independently_clipped_endpoint_requires_one_parameter_for_all_axes() {
+    let a = [-3356.5514082589852, 47.920080287917095, -4405.585952494455];
+    let b = [-3356.619068286908, 47.937576313108195, -4405.871941041554];
+    let p = [
+        -3356.61906828698,
+        47.817576313107864 + crate::kerb_height::KERB_HEIGHT,
+        -4405.871941041537,
+    ];
+    let t = super::endpoint_station(a, b, p).unwrap();
+    for k in 0..3 {
+        assert!(
+            ((b[k] - a[k]).mul_add(t, a[k]) - p[k]).abs() <= super::round_bound(a[k], b[k], p[k])
+        );
+        let mut shifted = p;
+        shifted[k] += 1e-8;
+        assert!(super::endpoint_station(a, b, shifted).is_none());
+    }
+    assert!(super::endpoint_station(a, a, a).is_none());
 }
