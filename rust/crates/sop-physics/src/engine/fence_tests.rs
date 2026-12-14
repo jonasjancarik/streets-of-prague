@@ -1,0 +1,188 @@
+use super::super::{Limits, Ticket, bins, cook::CookLimits};
+use super::*;
+use rapier3d_f64::prelude::{ColliderBuilder, RigidBodyBuilder};
+use sop_world::{AssetSource, MapIndex, tile_job::TileBytes, tile_sources::TileSources};
+use std::sync::Arc;
+use std::{
+    future::Future,
+    path::PathBuf,
+    task::{Context, Poll, Waker},
+};
+struct Files(PathBuf);
+impl AssetSource for Files {
+    async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+        Ok(std::fs::read(self.0.join(p))?)
+    }
+    async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+        match std::fs::read(self.0.join(p)) {
+            Ok(v) => Ok(Some(v)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+fn ready<T>(f: impl Future<Output = T>) -> T {
+    let mut f = std::pin::pin!(f);
+    match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(v) => v,
+        _ => panic!("actual local Source file"),
+    }
+}
+
+#[test]
+fn material_thresholds_and_rail_slide_use_normal_velocity() {
+    for (kind, threshold, give) in [
+        (Kind::Fence, 1.5, 0.04),
+        (Kind::Railing, 1.5, 0.04),
+        (Kind::Chain, 1.5, 0.04),
+        (Kind::GuardRail, 14., 0.5),
+        (Kind::Hedge, 5., 0.2),
+    ] {
+        let s = Section {
+            endpoints: [-1., 0., 1., 0.],
+            kind: kind as u32,
+            ground: 0.,
+            height: 1.,
+            first: 0,
+        };
+        let probe = |speed| {
+            Touch::new(
+                &s,
+                Vector::ZERO,
+                if kind == Kind::GuardRail {
+                    Vector::X
+                } else {
+                    Vector::Z
+                },
+                -Vector::Z,
+                Vector::new(33., 0., speed),
+            )
+            .unwrap()
+        };
+        let mut through = false;
+        assert!(probe(-1.).is_none());
+        assert_eq!(probe(threshold).unwrap().give(&mut through), None);
+        assert_eq!(
+            probe(threshold + 0.001).unwrap().give(&mut through),
+            Some(give)
+        );
+        assert_eq!(through, kind == Kind::GuardRail);
+        if through {
+            assert_eq!(probe(1.).unwrap().give(&mut through), Some(0.));
+        }
+    }
+}
+
+#[test]
+#[ignore = "real Ujezd IR and genuine bin assets"]
+fn actual_fence_contact_replaces_only_hit_faces_and_reloads() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let sources = Arc::new(ready(TileSources::fetch(&files)).unwrap());
+    let tile = TileId(2, 1);
+    let build = || {
+        let input = ready(TileBytes::fetch(&files, &index, tile))
+            .unwrap()
+            .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested);
+        let prepared = input
+            .build_r1(index.clone(), Some(sources.clone()), None, || false)
+            .unwrap();
+        let cooked = super::super::Cooked::prepare(
+            prepared.physics.as_ref().unwrap().as_ref().unwrap(),
+            CookLimits::default(),
+            || false,
+        )
+        .unwrap();
+        (prepared, cooked)
+    };
+    let (prepared, cooked) = build();
+    let bank = prepared.world.fence_sections.get().unwrap();
+    let bins = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let mut scene = Scene::new(1, index.clone(), bins, Limits::default()).unwrap();
+    let ticket = Ticket {
+        tile,
+        generation: 1,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene.install(1, ticket, cooked).unwrap();
+    let faces = |scene: &Scene| {
+        let h = scene.chunks[0]
+            .colliders
+            .iter()
+            .find(|h| scene.backend.world.colliders[**h].user_data == TAG)
+            .unwrap();
+        scene.backend.world.colliders[*h]
+            .shape()
+            .as_trimesh()
+            .unwrap()
+            .indices()
+            .len()
+    };
+    let count = faces(&scene);
+    assert_eq!(count, bank.sections().len() * 4);
+    let (ordinal, s) = bank
+        .sections()
+        .iter()
+        .enumerate()
+        .find(|(_, s)| {
+            let [a, b, c, d] = s.endpoints;
+            (c - a).hypot(d - b) > 2. && s.height > 0.7
+        })
+        .unwrap();
+    let [a, b, c, d] = s.endpoints.map(f64::from);
+    let n = Vector::new(d - b, 0., c - a).normalize();
+    let centre = Vector::new((a + c) * 0.5, s.ground as f64 + 0.45, -(b + d) * 0.5);
+    let origin = centre - n * 0.25;
+    // A separate physical probe fixture against real tile geometry. No vehicle
+    // transform or contact is injected into the player or production journey.
+    let world = &mut scene.backend.world;
+    let rb = world.bodies.insert(
+        RigidBodyBuilder::dynamic()
+            .translation(origin)
+            .linvel(n * 1.49)
+            .build(),
+    );
+    let h = world.insert_collider(ColliderBuilder::ball(0.18).mass(1100.).build(), Some(rb));
+    let body = Body {
+        body: rb,
+        collider: h,
+    };
+    let mut car = Car::new(origin.x, -origin.z, (-n.z).atan2(n.x));
+    assert!(scene.break_fences(&mut car, body).unwrap().hit.is_none());
+    assert_eq!(bank.count(), 0);
+    scene.backend.world.bodies[rb].apply_impulse(n * (1100. * (9. - 1.49)), true);
+    let blow = scene.break_fences(&mut car, body).unwrap();
+    let impact = blow.apply(&mut car, None).unwrap();
+    assert_eq!(impact.kind, ImpactKind::Fence);
+    assert!((impact.speed - 0.36).abs() < 0.001);
+    assert!((scene.backend.world.bodies[rb].linvel().dot(n) - 8.64).abs() < 0.001);
+    assert_eq!(scene.backend.world.bodies[rb].translation(), origin);
+    assert_eq!(bank.count(), 1);
+    assert!(bank.fall(ordinal).is_some());
+    assert_eq!(faces(&scene), count - 4);
+    assert!(scene.break_fences(&mut car, body).unwrap().hit.is_none());
+    let (next, cooked) = build();
+    let page = next.mapped_fences.as_ref().unwrap().as_ref().unwrap();
+    assert!(scene.refresh_fence_page(2, page).is_err());
+    scene.refresh_fence_page(1, page).unwrap();
+    assert_eq!(page.standing.fall(ordinal), Some(Fall::Positive));
+    assert_eq!(page.standing.count(), 1);
+    assert_eq!(scene.fallen_sections(), 1);
+    let ticket = Ticket {
+        tile,
+        generation: 2,
+    };
+    scene.expect(1, ticket).unwrap();
+    scene.install(1, ticket, cooked).unwrap();
+    assert_eq!(
+        next.world.fence_sections.get().unwrap().fall(ordinal),
+        Some(Fall::Positive)
+    );
+    assert_eq!(faces(&scene), count - 4);
+}

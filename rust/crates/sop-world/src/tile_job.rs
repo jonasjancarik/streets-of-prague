@@ -868,6 +868,7 @@ impl TileBytes {
         let surfaces = crate::bounded::TileSurfaces {
             source_metadata_digest:crate::asset_hash::sha256(&decoded_metadata),original_ipr_digest,source_shelters_expected:shelter_inputs.has_glass()||shelter_inputs.opaque_count()>0,
             ground_spacing:self.ground_spacing,
+            section_fences:self.mapped_fences_request==crate::mapped_fences::Request::Requested,
             render_ground_witness:self.static_tram_request==crate::static_tram::Request::Requested,
             roof_clutter:Some(self.roof_clutter),
             marking_sources:sources.clone(),

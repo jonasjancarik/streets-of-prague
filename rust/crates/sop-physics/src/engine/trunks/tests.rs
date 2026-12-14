@@ -417,7 +417,7 @@ fn actual_52_61_two_tree_cold_cooks_clear_only_authored_wood_spans() {
     // a partial collider set or retaining another World owner.
     let source=Arc::new(source);
     let ticket=Ticket{tile:TileId(52,61),generation:1};
-    let chunks=[Chunk{panes:Vec::new(),ticket,world:tile.world.clone(),digest:tile.source_digest,colliders:Vec::new(),bytes:0}];
+    let chunks=[Chunk{fence_handle:None,panes:Vec::new(),ticket,world:tile.world.clone(),digest:tile.source_digest,colliders:Vec::new(),bytes:0}];
     let selected=[5,6].map(|ordinal|Some(Candidate{chunk:0,ticket,ordinal,matrix:trees.matrices[ordinal],year:trees.yearly[ordinal],kind:usize::from(ordinal>=broadleaf)}));
     let mut bank=Trunks::prepare(&source,CAPACITY).unwrap();
     let first=selected[0].unwrap();let second=selected[1].unwrap();

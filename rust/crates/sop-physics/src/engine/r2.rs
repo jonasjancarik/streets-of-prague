@@ -56,7 +56,8 @@ mod officer_bounds;
 mod person_witness;
 /// The existing fixed bank covers all actor primitives and one Scene-wide
 /// bicycle hull. The full bank stays charged even with fewer live peers.
-pub(super) const SHAPE_CAPACITY_BYTES: usize = (actors::PROXY_CAPACITY + 2) * 128;
+const PRIMITIVE_SHAPES:usize=(actors::PROXY_CAPACITY+2)*128;
+pub(super) const SHAPE_CAPACITY_BYTES:usize=PRIMITIVE_SHAPES+super::fences::HISTORY_BYTES;
 pub(super) const BICYCLE_HULL_BYTES: usize = 64 * 1024;
 const _: () = {
     use rapier3d_f64::parry::shape::{Capsule, Cuboid, Cylinder, RoundCuboid};
@@ -65,7 +66,7 @@ const _: () = {
     assert!(std::mem::size_of::<Cuboid>() + header <= 96);
     assert!(std::mem::size_of::<Cylinder>() + header <= 96);
     assert!(std::mem::size_of::<RoundCuboid>() + header <= 96);
-    assert!((actors::PROXY_CAPACITY + 2) * 96 + BICYCLE_HULL_BYTES <= SHAPE_CAPACITY_BYTES);
+    assert!((actors::PROXY_CAPACITY + 2) * 96 + BICYCLE_HULL_BYTES <= PRIMITIVE_SHAPES);
 };
 /// Logical static-source envelope inside the already prepaid collider arena.
 /// R33's five required tiles need 44 cooked layers,16 real stairs and5 bench banks.
@@ -99,7 +100,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + actors::contact_capacity::police_phase_bytes() // actual Source AI next-controls/readback table
         + 2*actors::CAPACITY*32 // retained and transactional native fall queue
         + actors::CAPACITY*64 // additional cold swept trunk bounds
-        + (actors::CAPACITY+2)*128 // presolve dynamic pair motion table
+        + (actors::CAPACITY+2)*128 // presolve dynamic pair motion and fence blows
         + 512
         + super::trunks::Trunks::scratch_bytes()
         + super::trunks::Trunks::records_bytes().saturating_sub(128*1024) // old host category, actual larger Native bank remainder
@@ -427,7 +428,7 @@ impl Scene {
     }
     pub fn r2_status(&self) -> serde_json::Value {
         self.r2.as_ref().map_or(serde_json::Value::Null,|r|serde_json::json!({"active":true,"sparse_contact_admission":r.contact_budget.counts(),"local_envelope":({let mut envelope=actors::contact_capacity::status();envelope["footprint_inputs"]=self.pins.body_capacity().into();envelope}),"pending_contacts":r.pending,"readback":r.last,
-            "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"body_handle":v.hatch.body().into_raw_parts(),"body":v.hatch.observation(&self.backend,self.epoch),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":SHAPE_CAPACITY_BYTES,"proxy_slots":actors::PROXY_CAPACITY,"rail_readbacks":r.proxies.rail_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"tram_readbacks":r.proxies.tram_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
+            "owned_four_wheel":r.owned.as_ref().filter(|v|v.hatch.wheel_count()==4).map(|v|serde_json::json!({"id":v.id,"class":v.hatch.four_wheel_class(),"body_handle":v.hatch.body().into_raw_parts(),"body":v.hatch.observation(&self.backend,self.epoch),"readback":v.last,"tires":v.hatch.tires_status()})),"owned_van":r.owned.as_ref().filter(|v|v.hatch.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Van)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"tires":v.hatch.tires_status()})),"owned_moto":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Moto)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"owned_bike":r.owned.as_ref().filter(|v|v.hatch.two_wheel_kind()==Some(sop_core::two_wheel::Kind::Bike)).map(|v|serde_json::json!({"id":v.id,"readback":v.last,"state":v.hatch.tires_status()})),"original_present":r.hatch.is_some(),"tires":r.hatch.as_ref().map(|h|h.tires_status()),"contacts":r.proxies.contacts().collect::<Vec<_>>(),"proxies":r.proxies.snapshots().collect::<Vec<_>>(),"body_handle":r.hatch.as_ref().map(|h|h.body().into_raw_parts()),"known_record_capacity_bytes":records_capacity_bytes(self.limits),"primitive_shape_capacity_bytes":PRIMITIVE_SHAPES,"fence_shape_history_bytes":super::fences::HISTORY_BYTES,"proxy_slots":actors::PROXY_CAPACITY,"rail_readbacks":r.proxies.rail_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"tram_readbacks":r.proxies.tram_readbacks(&self.backend).map(|(key,matrix)|serde_json::json!({"key":key,"matrix":matrix})).collect::<Vec<_>>(),"temporary_kinematic_mass_approximation":true,"legacy_proxy_friction":0.,"legacy_receipt":"accumulated_solver_normal_only",
             "nearby_four_wheel":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class().is_some()).map(|p|serde_json::json!({"id":p.id,"class":p.bike.four_wheel_class(),"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"nearby_sedans":r.riders.slots.iter().flatten().filter(|p|p.bike.four_wheel_class()==Some(sop_core::vehicle::FourWheelClass::Sedan)).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"ridden_bikes":r.riders.slots.iter().flatten().filter(|p|p.bike.two_wheel_kind().is_some()).map(|p|serde_json::json!({"id":p.id,"body_handle":p.bike.body().into_raw_parts(),"readback":p.bike.observation(&self.backend,self.epoch),"state":p.bike.tires_status()})).collect::<Vec<_>>(),"npc_prop_gameplay_notices":true,"npc_prop_impacts":r.npc_prop_effects.status(),"prop_impact_notices":true,"prop_impacts":r.prop_effects.status(),"pending_knock_confirmation":self.props.iter().filter(|p|p.pending_fixing.is_some()).count(),"tree_contacts":"canonical_mature_wood_with_explicit_remaining_guards","tree_fall":false}))
     }
     /// Borrowed equivalents of the existing Native R2/Scene resource and
@@ -462,7 +463,7 @@ impl Scene {
         let constants=&actors::contact_capacity::ROAD_PEERS;
         eq!("r2.road_peers",*constants,1024);eq!("r2.people",actors::contact_capacity::PEOPLE,97);
         eq!("r2.actors",actors::CAPACITY,1122);eq!("r2.proxy_slots",actors::PROXY_CAPACITY,3476);
-        eq!("r2.primitive_shape_capacity",SHAPE_CAPACITY_BYTES,(actors::PROXY_CAPACITY+2)*128);
+        eq!("r2.primitive_shape_capacity",PRIMITIVE_SHAPES,(actors::PROXY_CAPACITY+2)*128);
         eq!("r2.prop_slots",NATIVE_R2_PROP_CAPACITY,160);
         eq!("r2.footprint_inputs",self.pins.body_capacity(),actors::PROXY_CAPACITY+5+NATIVE_R2_PROP_CAPACITY);
         le!("r2.owner_records",records_capacity_bytes(self.limits),R2_OWNER_RECORD_BYTES-1);
@@ -1049,6 +1050,20 @@ impl Scene {
             if let(Some((car,_)),Some(body))=(original.as_mut(),chassis){self.shatter_shelters_body(car,None,body)?;}
             if let(Some((id,car,_)),Some(body))=(owned.as_mut(),peer){self.shatter_shelters_body(car,Some(*id),body)?;}
             for p in ridden.iter_mut().flatten(){let id=p.vehicle.id();let body=r.riders.bodies().find(|(actual,_)|*actual==id).ok_or(Error::ForeignSource)?.1;self.shatter_shelters_body(&mut p.vehicle.car,Some(id),body)?;}
+            const {
+                type MotionRow=Option<(Option<sop_core::city_identity::CityActorId>,Body,super::prop_impacts::Motion,f64)>;
+                assert!(size_of::<MotionRow>()+size_of::<super::fences::Blows>()<=128);
+                assert!(super::ridden::CAPACITY<=actors::CAPACITY);
+            }
+            let mut fence_a=super::fences::Blows::default();
+            let mut fence_b=super::fences::Blows::default();
+            let mut fence_riders=[super::fences::Blows::default();super::ridden::CAPACITY];
+            if let(Some((car,_)),Some(body))=(original.as_mut(),chassis){fence_a=self.break_fences(car,body)?;}
+            if let(Some((_,car,_)),Some(body))=(owned.as_mut(),peer){fence_b=self.break_fences(car,body)?;}
+            for (slot,p) in ridden.iter_mut().flatten().enumerate(){
+                let body=r.riders.bodies().find(|(actual,_)|*actual==p.vehicle.id()).ok_or(Error::ForeignSource)?.1;
+                fence_riders[slot]=self.break_fences(&mut p.vehicle.car,body)?;
+            }
             let am=chassis.map(|c|super::prop_impacts::Motion::sample(&self.backend,c)).transpose()?;
             let bm = peer
                 .map(|p| super::prop_impacts::Motion::sample(&self.backend, p))
@@ -1129,7 +1144,7 @@ impl Scene {
             }
             let a=if let Some((car,controls))=original.as_mut(){
                 let(v,w)=a_motion.unwrap();
-                Some(self.finish_r2_body(r.hatch.as_mut().unwrap().take_landing(),&mut r.prop_effects,None,car,*controls,before.unwrap(),chassis.unwrap(),am.unwrap(),&props,v,w)?)
+                Some(self.finish_r2_body(r.hatch.as_mut().unwrap().take_landing(),&mut r.prop_effects,None,car,*controls,before.unwrap(),chassis.unwrap(),am.unwrap(),&props,v,w,fence_a)?)
             }else{None};
             let other = if let Some((id, c, ctl)) = owned.as_mut() {
                 let (v, w) = peer_motion.unwrap();
@@ -1145,6 +1160,7 @@ impl Scene {
                     &props,
                     v,
                     w,
+                    fence_b,
                 )?)
             } else {
                 None
@@ -1171,6 +1187,7 @@ impl Scene {
                 let damage=world_wall.map_or(0.,|w|if w.kind==motion::ImpactKind::Post{0.}else{(w.speed-tough).max(0.)*impact_scale(car)});
                 if let Some(t)=self.trunks.as_mut(){t.finish(world_wall,true,damage);}
                 if let Some(hit)=world_wall&&hit.kind!=motion::ImpactKind::Post{car.damage+=damage;car.knock_dent(hit.x,hit.y,hit.speed,None).map_err(|_|Error::Invalid)?;}
+                let world_wall=fence_riders[slot].apply(car,world_wall);
                 r.npc_prop_effects.intrinsic(slot,id,[landing,world_wall],before,car.damage)?;
             }
             self.advance_tree_falls()?;
@@ -1209,6 +1226,7 @@ impl Scene {
         props: &[super::prop_impacts::Motion; NATIVE_R2_PROP_CAPACITY],
         velocity: Vector,
         omega: Vector,
+        fence:super::fences::Blows,
     ) -> Result<native_car::Step, Error> {
         let mut wall: Option<motion::Impact> = None;
         for (i, prop) in self.props.iter_mut().enumerate() {
@@ -1252,13 +1270,15 @@ impl Scene {
                 "cycle impact damage");
         }
         let landing = apply_landing(car, landing)?;
+        let physical_wall=wall;
+        let wall=fence.apply(car,wall);
         let collisions = u64::from(wall.is_some());
         let impact = wall
             .iter()
             .chain(landing.iter())
             .map(|r| r.speed)
             .fold(0., f64::max);
-        if let Some(hit) = wall && hit.kind!=motion::ImpactKind::Post {
+        if let Some(hit) = physical_wall && hit.kind!=motion::ImpactKind::Post {
             car.damage += wall_damage;
             car.knock_dent(hit.x, hit.y, hit.speed, None)
                 .map_err(|_| Error::Invalid)?;
@@ -1466,6 +1486,7 @@ mod tests {
     fn full_proxy_capacity_and_real_western_headroom_stay_inside_existing_scene() {
         let records = records_capacity_bytes(Limits::default());
         eprintln!("R2 production inline={} proxies_inline={} contact={} contact_heap={} scene_inline={}",size_of::<R2>(),size_of::<Proxies>(),size_of::<Option<actors::Contact>>(),Proxies::heap_capacity_bytes(),size_of::<Scene>());
+
         let bike = size_of::<super::super::bike::Bike>();
         let four = size_of::<super::super::hatch::Hatch>();
         let controller = size_of::<super::super::owned::Controller>();

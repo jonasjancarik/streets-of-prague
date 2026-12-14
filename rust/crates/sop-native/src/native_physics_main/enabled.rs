@@ -230,6 +230,11 @@ impl State {
         ensure!(self.r2_requested && self.epoch==epoch,"taxi R2 epoch");
         self.scene.as_deref_mut().context("taxi R2 scene")?.hire_taxi(epoch,graph,traffic,booking,draw).map_err(|e|anyhow::anyhow!("taxi refit: {e:?}"))
     }
+    pub fn fallen_sections(&self)->usize{self.scene.as_deref().map_or(0,Scene::fallen_sections)}
+    pub fn refresh_fence_page(&self,bank:&sop_world::mapped_fences::Prepared)->Result<()>{
+        if let Some(scene)=&self.scene{scene.refresh_fence_page(self.epoch,bank).map_err(|e|anyhow::anyhow!("Source fence reload {e:?}"))?;}
+        Ok(())
+    }
     pub fn has_scene(&self)->bool{self.scene.is_some()}
 
     pub fn plan_player_air_source(&mut self,epoch:u64,bounds:[[f64;2];2])->Result<()> {

@@ -117,6 +117,8 @@ fn plan_layers(source: &Prepared, sequential: bool, plans: &mut [LayerPlan; 64])
             let triangles = previous.triangles.checked_add(layer.triangles().len()).ok_or(CookError::Limit)?;
             let construction = layer_construction_bytes(vertices, triangles)?;
             if !surface_normals(first.kind()) && !surface_normals(layer.kind())
+                && first.provenance() != sop_world::physics_source::Provenance::MappedFence
+                && layer.provenance() != sop_world::physics_source::Provenance::MappedFence
                 && first.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
                 && layer.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
                 && first.origin().map(f64::to_bits) == layer.origin().map(f64::to_bits)
@@ -353,6 +355,7 @@ impl Cooked {
         // then restore the exact original Source order before any publication.
         let mut plans = [LayerPlan::default(); 64];
         let planned = plan_layers(source, sequential, &mut plans)?;
+        let fence_scratch=plans[..planned].iter().find(|p|source.layers()[p.source].provenance()==sop_world::physics_source::Provenance::MappedFence).map_or(0,|p|p.construction);
         let mut original_order=[0usize;64];
         // Pay the eagerly reserved complete collider Vec and final owner before
         // that allocation; shelter Cold/Record headers are in the same invoice.
@@ -418,6 +421,11 @@ impl Cooked {
                 .friction(0.7)
                 .restitution(0.25)
                 .build();
+            if layer.provenance()==sop_world::physics_source::Provenance::MappedFence {
+                let state=source.world().fence_sections.get().ok_or(CookError::Identity)?;
+                if state.sections().len()*4!=plan.triangles {return Err(CookError::Identity);}
+                collider.user_data=super::fences::TAG;
+            }
             if layer.provenance()==sop_world::physics_source::Provenance::BridgeGroundParapet {
                 collider.user_data=super::bridge_opening::parapet_tag(source.tile());
                 collider.set_active_hooks(rapier3d_f64::prelude::ActiveHooks::MODIFY_SOLVER_CONTACTS);
@@ -472,7 +480,8 @@ impl Cooked {
             digest: source.source_digest(),
             tile: source.tile(),
             colliders,
-            shape_bytes: stats.shape_reservation_bytes,
+            // The old BVH and its bounded replacement coexist at a break.
+            shape_bytes: stats.shape_reservation_bytes.checked_add(fence_scratch).ok_or(CookError::Limit)?,
             stats,
         })
     }

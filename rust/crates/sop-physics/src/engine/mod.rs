@@ -39,6 +39,7 @@ pub mod lamp_posts;
 pub mod sign_posts;
 pub mod benches;
 pub mod shelters;
+mod fences;
 pub mod pins;
 use backend::{Backend, Body};
 use glam::{DMat4, DQuat, DVec3};
@@ -152,6 +153,7 @@ impl PreparedInstall<'_> {
     }
 }
 struct Chunk {
+    fence_handle:Option<rapier3d_f64::prelude::ColliderHandle>,
     panes:Vec<shelters::Record>,
     ticket: Ticket,
     world: Arc<World>,
@@ -395,6 +397,7 @@ pub struct Scene {
     lamp_events:lamp_posts::Batch,
     sign_events:sign_posts::Batch,
     shelter_events:shelters::Batch,
+    fence_history:fences::History,
     steps: u64,
     fault: bool,
     // Last owner: all backend/collider fields above drop before their invoice.
@@ -457,6 +460,7 @@ impl Scene {
             pole_events: Default::default(),
             lamp_events:Default::default(),sign_events:Default::default(),
             shelter_events:Default::default(),
+            fence_history:Default::default(),
             steps: 0,
             fault: false,
             shape_credit:None,
@@ -524,6 +528,7 @@ impl Scene {
         cooked: Cooked,
     ) -> Result<PreparedInstall<'_>, Error> {
         let old = self.check_install(epoch, ticket, &cooked, None)?;
+        let cooked=self.fence_history.restore(cooked)?;
         Ok(PreparedInstall {
             scene: self,
             ticket,
@@ -555,6 +560,7 @@ impl Scene {
         backing: sop_world::streaming::ReplacementBacking<'a, sop_world::tile_job::PreparedTile>,
     ) -> Result<PreparedInstall<'a>, Error> {
         let old = self.check_install(epoch, ticket, &cooked, Some(&backing))?;
+        let cooked=self.fence_history.restore(cooked)?;
         Ok(PreparedInstall {
             scene: self,
             ticket,
@@ -585,6 +591,7 @@ impl Scene {
         if extra<need{return Err(Error::Funding);}
         let limit=self.limits.shape_bytes.checked_add(extra).filter(|b|*b<=if self.memory_profile==SceneMemoryProfile::NativeFullCityCache49{NATIVE_R2_FUNDED_SHAPE_BYTES}else{self.limits.shape_bytes}).ok_or(Error::Limit)?;
         let old=self.check_install_with_limit(epoch,ticket,&cooked,None,limit)?;
+        let cooked=self.fence_history.restore(cooked)?;
         Ok(PreparedInstall{scene:self,ticket,cooked,old,shape_credit:credit,_backing:None,_resident_cache:Some(cache)})
     }
     /// Full original admission preflight with only an explicitly paid Native
@@ -611,6 +618,7 @@ impl Scene {
         backing:sop_world::streaming::ReplacementBacking<'a,sop_world::tile_job::PreparedTile>,credit:Option<sop_world::streaming::TemporaryCpu>)->Result<PreparedInstall<'a>,Error>{
         self.can_install_staged_funded(epoch,ticket,&cooked,&backing,credit.as_ref())?;
         let old=self.chunks.iter().position(|c|c.ticket.tile==ticket.tile);
+        let cooked=self.fence_history.restore(cooked)?;
         Ok(PreparedInstall{scene:self,ticket,cooked,old,shape_credit:credit,_backing:Some(backing),_resident_cache:None})
     }
     /// Existing baseline and the Scene's own same-Cache supplement jointly
@@ -807,6 +815,7 @@ impl Scene {
             colliders.push(handle);
         }
         let next = Chunk {
+            fence_handle:colliders.iter().copied().find(|&h|self.backend.world.colliders[h].user_data==fences::TAG),
             panes,
             ticket,
             world: cooked.world,

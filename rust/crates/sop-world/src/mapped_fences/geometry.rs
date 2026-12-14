@@ -13,6 +13,11 @@ pub enum Kind {
     Chain,
 }
 impl Kind {
+    pub(crate) fn sections_for_length(self,len:f64)->usize {
+        if len < 0.05 {return 0;}
+        let span=match self { Self::Railing=>2.,Self::Chain=>2.8,_=>3. };
+        (len/span).ceil() as usize
+    }
     pub fn from_source(s: &str) -> Self {
         match s {
             "hedge" => Self::Hedge,
@@ -310,12 +315,7 @@ pub(super) fn build(
             }
             let dir = [(b[0] - a[0]) / len, (b[1] - a[1]) / len];
             let normal = [dir[1], -dir[0]];
-            let span = match kind {
-                Kind::Railing => 2.,
-                Kind::Chain => 2.8,
-                _ => 3.,
-            };
-            let n = (len / span).ceil() as usize;
+            let n = kind.sections_for_length(len);
             ensure!(
                 n <= limit.sections.saturating_sub(out.stats.sections),
                 "mapped fence sections limit"

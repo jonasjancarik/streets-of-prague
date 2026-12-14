@@ -80,6 +80,7 @@ pub struct TileSurfaces {
     /// Request policy for every receiver in the consumer's cohort, including
     /// tiles with no local rail geometry. Ordinary Source ground stays lean.
     pub render_ground_witness:bool,
+    pub section_fences:bool,
     pub roof_clutter:Option<bool>,
     pub marking_sources:Option<Arc<crate::tile_sources::TileSources>>,
     pub markings_requested:bool,
@@ -137,6 +138,7 @@ pub struct World {
     pub structure_triangles: usize,
     pub bounds: [f64; 4],
     cells: Vec<u8>,
+    fence_only:Vec<u64>,
     base_grid_digest:[u8;32],
     width: usize,
     height: usize,
@@ -467,6 +469,7 @@ impl World {
             bounds,
             standing_request:Default::default(),standing:None,standing_error:None,land_use_request:Default::default(),mapped_fences_request:Default::default(),fence_sections:Default::default(),static_tram_request:Default::default(),
             cells: vec![0; width * height],
+            fence_only:Vec::new(),
             base_grid_digest:[0;32],
             width,
             height,
@@ -759,8 +762,13 @@ impl World {
         }
         let landmark_cells=world.landmarks.raster_cells(&world)?;
         for cell in landmark_cells{world.cells[cell]=1;}
-        // Immutable barriers in the MVP. Their visible panels and collision raster
-        // share source segments; breakable fence state belongs to the later city port.
+        // Keep the pristine grid for constructors. Remember cells that had no
+        // prior obstacle, so a fallen panel can never open a wall or a building.
+        if surfaces.section_fences && world.tiles.iter().any(|t|!t.metadata.fences.is_empty()){
+            let words=world.cells.len().div_ceil(64);
+            world.fence_only.try_reserve_exact(words)?;
+            world.fence_only.resize(words,0);
+        }
         let mut barriers = Mesh::default();
         for tile in &world.tiles {
             for (i, barrier) in tile
@@ -786,6 +794,9 @@ impl World {
                     let a = pair[0];
                     let b = pair[1];
                     let len = (b[0] - a[0]).hypot(b[1] - a[1]);
+                    let sections=if surfaces.section_fences && i>=tile.metadata.walls.len(){
+                        crate::mapped_fences::Kind::from_source(&barrier.kind).sections_for_length(len)
+                    }else{0};
                     let steps = (len / 0.2).ceil().max(1.) as usize;
                     for n in 0..=steps {
                         let t = n as f64 / steps as f64;
@@ -794,7 +805,13 @@ impl World {
                         let col = ((x - bounds[0]) * 2.).floor() as isize;
                         let row = ((y - bounds[1]) * 2.).floor() as isize;
                         if col >= 0 && row >= 0 && col < width as isize && row < height as isize {
-                            world.cells[row as usize * width + col as usize] = 1;
+                            let cell=row as usize * width + col as usize;
+                            if sections>0 && world.cells[cell]==0{
+                                world.fence_only[cell/64]|=1<<(cell%64);
+                            }else if sections==0 && !world.fence_only.is_empty(){
+                                world.fence_only[cell/64]&=!(1<<(cell%64));
+                            }
+                            world.cells[cell] = 1;
                         }
                     }
                     if !perimeter && i < tile.metadata.walls.len() {
@@ -809,7 +826,9 @@ impl World {
                     };
                     let z = at(a);
                     let k = at(b);
-                    if let Some(c) = capture.as_deref_mut() {
+                    if let Some(c) = capture.as_deref_mut() && sections>0 {
+                        crate::mapped_fences::capture_sections(c,a,b,h,sections,at)?;
+                    }else if let Some(c) = capture.as_deref_mut() {
                         let source = [
                             [a[0], a[1], z],
                             [b[0], b[1], k],
@@ -1578,6 +1597,26 @@ impl World {
     pub fn blocked(&self,x:f64,y:f64)->bool{self.blocked_with_base(x,y,None)}
     pub fn blocked_with_base(&self,x:f64,y:f64,base:Option<bool>)->bool{base.unwrap_or_else(||self.base_blocked(x,y))||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))||self.standing_tree_blocked(x,y,0)||self.shelters.as_ref().is_some_and(|s|s.overlay_cell(0,x,y,0)==255)}
     fn base_blocked(&self, x: f64, y: f64) -> bool {
+        if !self.pristine_base_blocked(x,y){return false;}
+        if !self.fence_only.is_empty() && x>=self.bounds[0] && y>=self.bounds[1] && x<self.bounds[2] && y<self.bounds[3]{
+            let col=((x-self.bounds[0])*2.) as usize;
+            let row=((y-self.bounds[1])*2.) as usize;
+            let index=row*self.width+col;
+            if self.fence_only.get(index/64).is_some_and(|word|word&(1<<(index%64))!=0)
+                && let Some(state)=self.fence_sections.get() && state.count()>0
+            {
+                let cx=self.bounds[0]+(col as f64+0.5)*0.5;
+                let cy=self.bounds[1]+(row as f64+0.5)*0.5;
+                // The old point stroke can mark a corner up to sqrt(2)/4 m
+                // from the centre. Leave unrelated cells bit-for-bit intact.
+                if state.sections().iter().enumerate().any(|(i,s)|state.fall(i).is_some() && s.blocks(cx,cy,0.354,-1.)){
+                    return state.blocks(x,y,0.15,0.);
+                }
+            }
+        }
+        true
+    }
+    fn pristine_base_blocked(&self, x: f64, y: f64) -> bool {
         let margin = if self.perimeter { 0.5 } else { 0. };
         if !x.is_finite()
             || !y.is_finite()
@@ -1603,7 +1642,7 @@ impl World {
     /// lattice used by the actual f64 ground producer. This does not certify
     /// playable support outside a current tile/collider footprint.
     pub(crate) fn parking_source_height(&self,x:f64,y:f64)->f64{self.capture_height(x,y)}
-    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.base_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.pristine_blocked(x,y))}
+    pub fn parking_pristine_base_blocked(&self,x:f64,y:f64)->bool{self.pristine_base_blocked(x,y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.pristine_blocked(x,y))}
     pub(crate) fn parking_base_blocked(&self, x: f64, y: f64) -> bool {
         self.base_blocked(x, y)||self.traffic_signs.get().is_some_and(|s|s.occupancy.blocked(x,y))
     }
@@ -1876,7 +1915,7 @@ impl World {
             self.mesh.visibility.capacity() * std::mem::size_of::<crate::VisibilityRange>(),
             self.mesh.materials.capacity() * std::mem::size_of::<crate::MaterialRange>(),
             self.mesh.render_roles.capacity() * std::mem::size_of::<crate::render_roles::Range>(),
-            self.cells.capacity(),
+            self.cells.capacity(),self.fence_only.capacity()*size_of::<u64>(),
             self.passages.retained_bytes(),
             self.standing.as_ref().map_or(0,crate::standing_trees::Prepared::heap_bytes),
             self.standing_error.as_ref().map_or(0,String::capacity),

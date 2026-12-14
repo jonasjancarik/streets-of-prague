@@ -102,6 +102,7 @@ impl Scene {
             pole_events: Default::default(),
             lamp_events: Default::default(),sign_events:Default::default(),
             shelter_events: Default::default(),
+            fence_history: Default::default(),
             steps: 0,
             fault: false,
             shape_credit:None,

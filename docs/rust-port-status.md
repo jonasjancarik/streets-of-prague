@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R502 Section contacts in the Rapier scene (14 Dec 2026)
+
+Mapped panels now have their own Source IR layer with four faces per section, separate from walls, garden masonry and fixed furniture. R2 uses the current Rapier chassis and mesh BVH for material thresholds, normal impulses, damage, dents and crash notices. Only hit sections yield. The Scene retains their identities for resident views and physics re-entry. Pristine parking cells remain unchanged. Mesh replacement scratch and the 16,384-entry history are charged. The original primitive byte assertion caught a combined subtotal and is now checked separately. Updated the stale R479 record fixture for subsequent crowd and prop allocations, retaining exact byte checks and the 19 MiB cap.
+
+Eight world and eleven physics tests passed including real Újezd replacement, Anděl shelter, T15 density and the 1 MiB contact stack. The isolated physical probe held at 1.49 m/s and read 8.64 after 9 m/s with one of 196 panels down and no pose change. Native and shared wasm strict checks passed. Live driving, jump and hedge contact, high-speed approach, streamed re-entry and visual review remain open.
+
 ## R501 Fallen sections and close hedge ranges (14 Dec 2026)
 
 Source physicalStep calls move and fences.collide. Native already cooks static barriers. The new shared section state feeds crowd, pavement and boat queries and patches the same resident wgpu buffers before play and capture. Falling panels retain sloped feet and rotated normals, and flattened hedges lose only their own close skin and sprays. Ten position and normal hashes match TypeScript for both directions across all five kinds. Eight world tests passed with the genuine directed facade cache after the first invocation omitted its path. Native strict checks passed. Physical break triggers, base raster handling, re-entry and live visual and contact verification remain open. No qualification change.

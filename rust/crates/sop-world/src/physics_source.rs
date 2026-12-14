@@ -68,6 +68,7 @@ pub enum Provenance {
     Shed,
     OsmBuilding,
     FixedFurniture,
+    MappedFence,
 }
 impl Provenance {
     fn kind(self) -> Kind {
@@ -78,7 +79,7 @@ impl Provenance {
             Self::StepWall | Self::BridgeGroundParapet => Kind::StepWall,
             Self::SurveyedStair => Kind::SurveyedStair,
             Self::PristineIpr | Self::PassageLining | Self::Landmark | Self::OsmBuilding => Kind::Building,
-            Self::Barrier | Self::FixedFurniture => Kind::Barrier,
+            Self::Barrier | Self::FixedFurniture | Self::MappedFence => Kind::Barrier,
             Self::BridgeDeck => Kind::BridgeDeck,
             Self::BridgeWall => Kind::BridgeWall,
             Self::TunnelFloor => Kind::TunnelFloor,

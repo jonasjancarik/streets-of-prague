@@ -83,11 +83,17 @@ fn index_record_invoice_and_actual_cache_boundary_are_unchanged_ceiling(){
         // 32 additional event slots and 32 native query plus pin entries.
         let events = 32 * 104;
         let native_extra = events + 32 * 112;
-        assert_eq!(shared, 19_216_401 + roster::SCRATCH + header + events);
-        assert_eq!(native, 19_227_153 + roster::SCRATCH + header + native_extra);
+        // Post-R479 measured R2 layouts. Keep the prior ledger and 19 MiB cap.
+        let crowd_revisions=22_576-384;
+        let foot_sweep=5_120;
+        let loose_cues=11_520;
+        let inline_and_contact_growth=8_712;
+        let added=crowd_revisions+foot_sweep+loose_cues+inline_and_contact_growth;
+        assert_eq!(shared, 19_216_401 + roster::SCRATCH + header + events + added);
+        assert_eq!(native, 19_227_153 + roster::SCRATCH + header + native_extra + added);
         // Keep the entire previously measured auxiliary owner allocation.
         let aggregate = 19_738_124 - 19_231_625 + native;
-        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH + header + native_extra);
+        assert_eq!(aggregate, 19_733_652 + roster::SCRATCH + header + native_extra + added);
         assert!(aggregate < R2_OWNER_RECORD_BYTES);
     }
     let cache=Cache::<()>::new(Budget{cpu_bytes:CONTACT_MEMBERSHIP_SCRATCH_BYTES,..Default::default()}).unwrap();
