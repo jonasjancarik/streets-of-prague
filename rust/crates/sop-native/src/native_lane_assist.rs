@@ -22,7 +22,6 @@ enum Hold {
     OutsideMap,
     MissingTile(TileId),
     Budget,
-    UnsupportedBody,
     Invalid(&'static str),
     Limit(&'static str),
 }
@@ -136,10 +135,6 @@ impl State {
             self.release();
             self.body = Some(body);
         }
-        let Some(chassis) = game.car.four_wheel() else {
-            self.hold = Some(Hold::UnsupportedBody);
-            return controls;
-        };
         let Some((nav, coverage)) = source else {
             self.hold = Some(Hold::Navigation);
             return controls;
@@ -178,14 +173,7 @@ impl State {
             }
         }
         let car = &game.car;
-        let driver = Driver {
-            x: car.x,
-            y: car.y,
-            h: car.h,
-            forward_speed: car.vx * car.h.cos() + car.vy * car.h.sin(),
-            wheelbase: chassis.axles.front - chassis.axles.rear,
-            radius: chassis.physical_spec.radius,
-        };
+        let driver = Driver::from_car(car);
         let r = self.resources.as_mut().unwrap();
         let mut hold = None;
         let result = r.core.steer_with_preference(

@@ -12,7 +12,7 @@ const RIDE=new Function('return '+expression('src/twoWheel.ts','RIDE'))();
 const weatherLoss=new Function('S','WET','SNOW','STREET_SNOW','return '+expression('src/car.ts','weatherLoss'));
 const thrustOf=new Function('ctl','clamp','fx','fy','return '+expression('src/car.ts','thrust',s=>s.includes('ctl.cap')));
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),defaults={...D.DRIVE_TUNE};
-const profiles=['bike','moto'].map(kind=>{const s=C.TYPES[kind];return{kind,spec:{length:s.L,width:s.W,height:s.H,mass:s.mass,accel:s.accel,vmax:s.vmax,brake:s.brake??16,radius:s.radius??2.5,drag:s.drag??.6,weather:s.weather??1,toughness:s.tough??3},ride:RIDE[kind]};});
+const profiles=['bike','moto'].map(kind=>{const s=C.TYPES[kind];return{kind,spec:{length:s.L,width:s.W,height:s.H,mass:s.mass,accel:s.accel,vmax:s.vmax,turn:s.turn,brake:s.brake??16,radius:s.radius??2.5,drag:s.drag??.6,weather:s.weather??1,toughness:s.tough??3},ride:RIDE[kind]};});
 const rn=n=>Number.isInteger(n)?n+'.':String(n);const fields=o=>Object.entries(o).map(([k,v])=>`${k}:${rn(v)}`).join(',');
 writeFileSync(new URL('rust/crates/sop-core/src/two_wheel_profiles.rs',root),'// Generated from actual TYPES/RIDE by scripts/rust-reference-two-wheel.mjs.\n'+profiles.map(p=>`const ${p.kind.toUpperCase()}:Profile=Profile{kind:Kind::${p.kind==='bike'?'Bike':'Moto'},spec:Spec{${fields(p.spec)}},ride:Ride{${fields(p.ride)}}};`).join('\n')+'\n');
 const tunings=[{accel:1,vmax:1,brake:1,grip:1,radius:1,response:1,drag:1},{accel:.8,vmax:.9,brake:.7,grip:.85,radius:1.1,response:.75,drag:1.2}];

@@ -378,6 +378,23 @@ fn actual_assist_limit_intent_release_and_cached_rows_keep_player_keys() {
     assert!(hud.rows(i)[1].contains("30 KM/H") && hud.rows(i)[1].contains("RIGHT"));
     i.lane_assist = None;
     assert_eq!(hud.rows(i), manual);
+    for actor in [Actor::Bike, Actor::Moto] {
+        i.actor = actor;
+        i.lane_assist = Some((30., -1));
+        assert!(hud.picture_rows(i, false, false).iter().any(|r| r.contains("30 KM/H") && r.contains("RIGHT")));
+        assert!(hud.picture_rows(i, true, false).iter().any(|r| r.contains("RT/LT") && r.contains("LS TURN")));
+        i.lane_assist = None;
+        assert!(!hud.picture_rows(i, false, false).iter().any(|r| r.contains("LANE ASSIST")));
+        assert!(hud.picture_rows(i, false, false)[1].contains("SHIFT ASSIST"));
+        assert!(!hud.picture_rows(i, false, true)[1].contains("SHIFT ASSIST"));
+        assert!(hud.picture_rows(i, true, false)[1].contains("LB ASSIST"));
+        i.lang = Lang::Cs;
+        for pad in [false, true] {
+            let line = &hud.picture_rows(i, pad, false)[1];
+            assert!(line.contains("ASISTENT") && line.chars().count() <= WIDTH, "{line}");
+        }
+        i.lang = Lang::En;
+    }
     i.actor = Actor::Foot;
     assert!(!hud.rows(i)[1].contains("LANE ASSIST"));
     assert!(hud.rows(i).iter().all(|r| r.chars().count() <= WIDTH));

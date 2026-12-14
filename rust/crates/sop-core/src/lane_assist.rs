@@ -23,8 +23,33 @@ pub struct Driver {
     pub y: f64,
     pub h: f64,
     pub forward_speed: f64,
-    pub wheelbase: f64,
-    pub radius: f64,
+    pub steering: Steering,
+}
+#[derive(Clone, Copy, Debug)]
+pub enum Steering {
+    Chassis { wheelbase: f64, radius: f64 },
+    Rider(crate::two_wheel::Kind),
+}
+impl Driver {
+    pub fn from_car(car: &crate::driving::Car) -> Self {
+        let steering = match car.kind() {
+            crate::driving::VehicleKind::TwoWheel(kind) => Steering::Rider(kind),
+            crate::driving::VehicleKind::FourWheel(_) => {
+                let chassis = car.four_wheel().expect("four-wheel chassis");
+                Steering::Chassis {
+                    wheelbase: chassis.axles.front - chassis.axles.rear,
+                    radius: chassis.physical_spec.radius,
+                }
+            }
+        };
+        Self {
+            x: car.x,
+            y: car.y,
+            h: car.h,
+            forward_speed: car.vx * car.h.cos() + car.vy * car.h.sin(),
+            steering,
+        }
+    }
 }
 /// Source steerGuide.ts aimSteer, before lane-assist junction intent. This
 /// retains only which direction an almost-behind stick was already turning.
@@ -190,7 +215,9 @@ impl State {
         {
             return Err(Error::Invalid("lane assist driver"));
         }
-        steer_for_curvature(0., car.forward_speed.abs(), car.wheelbase, car.radius)?;
+        if let Steering::Chassis { wheelbase, radius } = car.steering {
+            steer_for_curvature(0., car.forward_speed.abs(), wheelbase, radius)?;
+        }
         let mut cursor = self.cursor.clone();
         if cursor.edge.as_ref().is_some_and(|e| !live(graph, e)) {
             cursor = Cursor::default();
@@ -354,7 +381,20 @@ fn steer(
         let alpha = turn(car.h, (target.y - car.y).atan2(target.x - car.x));
         let dist = (target.x - car.x).hypot(target.y - car.y);
         let dist = if dist == 0. { 1. } else { dist };
-        let wheel = steer_for_curvature(2. * alpha.sin() / dist, speed, car.wheelbase, car.radius)?;
+        let wheel = match car.steering {
+            Steering::Chassis { wheelbase, radius } => {
+                steer_for_curvature(2. * alpha.sin() / dist, speed, wheelbase, radius)?
+            }
+            // Source assist.ts uses the original TYPES yaw limit on two wheels.
+            // Only normalized input and a cap go to the physical controller.
+            Steering::Rider(kind) => {
+                let spec = crate::two_wheel::profile(kind).spec();
+                let yaw = 2. * alpha.sin() * speed.max(1.) / dist;
+                let fast = (speed / spec.vmax).clamp(0., 1.);
+                let max_w = (speed / 3.6).min(spec.turn * (1. - 0.35 * fast));
+                (yaw / if max_w == 0. { 1. } else { max_w }).clamp(-1., 1.)
+            }
+        };
         return Ok(Some(Output {
             steer: wheel
                 * if car.forward_speed == 0. {
@@ -381,6 +421,42 @@ mod tests {
         serde_json::from_value(serde_json::json!({"id":id,"u":u,"v":v,"pts":pts,"hw":"residential","width":6,"lanes":2})).unwrap()
     }
     #[test]
+    fn rider_source_steering_limits_and_turns() {
+        use crate::two_wheel::Kind::{Bike, Moto};
+        let mut graph = DriveGraph::with_budget(GraphBudget::new(GraphLimits::default()));
+        let mut entry = raw("in", "a", "b", [[0., 0.], [100., 0.]]);
+        entry.maxspeed = Some(30.);
+        let batch = graph.add_batch(vec![
+            entry,
+            raw("left", "b", "c", [[100., 0.], [100., 100.]]),
+            raw("right", "b", "d", [[100., 0.], [100., -100.]]),
+        ]).unwrap();
+        // Direct Source LaneAssist.steer using DriveGraph.add and TYPES.
+        for (kind, fast) in [(Bike, -0.07187545943120378), (Moto, -0.06167730736500645)] {
+            for (x, v, intent, expected, next) in [
+                (20., 0., 0., -0.08298755186721991, None),
+                (20., 5., 0., -0.11232449297971919, None),
+                (20., -5., 0., 0.11232449297971919, None),
+                (20., 11., 0., fast, None),
+                (96., 5., 1., 0.6413301662707844, Some("left")),
+                (96., 5., -1., -1., Some("right")),
+            ] {
+                let mut car = crate::driving::Car::from_two_wheel(kind, x, 0., 0.).unwrap();
+                car.vx = v;
+                let mut state = State::new(&graph).unwrap();
+                let out = state.steer(&graph, Driver::from_car(&car), intent, &mut |visit| {
+                    for edge in batch.edges() {
+                        visit(edge)?;
+                    }
+                    Ok(())
+                }).unwrap().unwrap();
+                assert!((out.steer - expected).abs() < 1e-12, "{kind:?} {x} {v} {out:?}");
+                assert_eq!(out.cap, 30. / 3.6);
+                assert_eq!(state.next().map(|e| e.raw().id.as_str()), next);
+            }
+        }
+    }
+    #[test]
     fn source_intent_retained_input_and_owner_retirement_are_bounded() {
         let budget = GraphBudget::new(GraphLimits::default());
         let mut g = DriveGraph::with_budget(budget.clone());
@@ -399,8 +475,7 @@ mod tests {
             y: g.get("in").unwrap().path().at(96.).y,
             h: 0.,
             forward_speed: 5.,
-            wheelbase: 2.42,
-            radius: 5.28,
+            steering: Steering::Chassis { wheelbase: 2.42, radius: 5.28 },
         };
         let near = |visit: &mut Visitor<'_>| {
             for e in batch.edges() {
@@ -471,8 +546,7 @@ mod tests {
             y: 0.,
             h: 0.,
             forward_speed: 0.,
-            wheelbase: 2.42,
-            radius: 5.28,
+            steering: Steering::Chassis { wheelbase: 2.42, radius: 5.28 },
         };
         assert!(
             s.steer(&g, c, 0., &mut |visit| {

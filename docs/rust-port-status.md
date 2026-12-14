@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R504 Rider lane assist (14 Dec 2026)
+
+Shift or LB now offers bicycles and motorcycles the same lane acquisition, intended turn and navigation preference as other drivers. Source uses the original TYPES yaw curve for these riders. The existing two-ray Rapier controller receives only normalized steering and the road limit. The HUD shows the control, active limit and selected turn in English and Czech.
+
+12 steering outputs matched TypeScript including reverse and junctions. Four physical 540-tick bends at an 18 km/h limit finished 0.013–0.099 m from the lane on the original bodies. All 63 regenerated two-wheel traces retained identical cases and 49,381 steps, with turn data added and source hashes refreshed. Core, physics, HUD and shared compilation checks passed. Ordinary street, visual and device qualification remains open.
+
 ## R503 Walking access and passenger departure (14 Dec 2026)
 
 Walking, landing, exits and contact recoil now separate standing fence sections from the solid foot stencil, preserving overlapping walls, height, escape and coverage checks. Mission access samples the Source centre and shoulders with section clearance and keeps the dry boat checks. Passenger approach and departure now publish the changed state and traffic velocity in the same tick. The ambulance test exposed a stale Walk snapshot after a genuine Flee departure.

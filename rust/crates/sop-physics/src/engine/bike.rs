@@ -756,6 +756,36 @@ mod tests {
     fn actual_bike_two_rays_drive_balance_and_park_on_the_same_body(){cycle_drive_balance_park(Kind::Bike);}
     #[test]
     fn actual_moto_two_rays_drive_balance_and_park_on_the_same_body(){cycle_drive_balance_park(Kind::Moto);}
+    #[test]
+    fn rider_assist_tracks_bends_on_the_same_rapier_body() {
+        use sop_core::{lane_assist::{Driver, State}, network::{DriveGraph, GraphBudget, GraphLimits}};
+        for kind in [Kind::Bike, Kind::Moto] {
+            for sign in [-1., 1.] {
+                let (mut b, mut v, mut c) = fixture(kind);
+                let body = v.body();
+                let mut graph = DriveGraph::with_budget(GraphBudget::new(GraphLimits::default()));
+                let batch = graph.add_batch(vec![serde_json::from_value(serde_json::json!({
+                    "id":"bend","u":"a","v":"b","hw":"residential","width":6,"lanes":2,"maxspeed":18,
+                    "pts":[[-20.,0.],[8.,0.],[18.,sign*2.],[30.,sign*7.],[85.,sign*30.]]
+                })).unwrap()]).unwrap();
+                let mut assist = State::new(&graph).unwrap();
+                for _ in 0..540 {
+                    let out = assist.steer(&graph, Driver::from_car(&c), 0.,
+                        &mut |visit| visit(&batch.edges()[0])).unwrap().unwrap();
+                    assert_eq!(out.cap, 5.);
+                    step(&mut b, &mut v, &mut c, Some(Controls {
+                        throttle: 0.8, steer: out.steer, cap: Some(out.cap), ..Default::default()
+                    }));
+                    assert_eq!(v.body(), body);
+                    assert!(v.fall.is_none());
+                }
+                let lane = &batch.edges()[0];
+                let p = sop_core::network::project(lane.path(), c.x, c.y, 0., lane.path().length());
+                eprintln!("{kind:?} bend {sign} x={} y={} v={} heading={} error={}",c.x,c.y,c.speed(),c.h,p.d);
+                assert!(c.x > 25. && sign*c.h > 0.2 && c.speed() <= 5.1 && p.d < 1.);
+            }
+        }
+    }
     fn cycle_drive_balance_park(kind:Kind) {
         let (mut b, mut v, mut c) = fixture(kind);
         let body = v.body();

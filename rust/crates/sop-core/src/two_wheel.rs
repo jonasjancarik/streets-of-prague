@@ -15,6 +15,7 @@ pub struct Spec {
     pub mass: f64,
     pub accel: f64,
     pub vmax: f64,
+    pub turn: f64,
     pub brake: f64,
     pub radius: f64,
     pub drag: f64,

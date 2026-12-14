@@ -415,6 +415,15 @@ impl State {
                 Actor::Bike | Actor::Moto => t("E DISMOUNT", "E SESEDNOUT"),
             });
         }
+        if k.streaming && matches!(k.actor, Actor::Bike | Actor::Moto) && k.lane_assist.is_none()
+            && !folded && k.phase == Phase::Active
+        {
+            self.picture[1].push_str(if pad {
+                t("   LB ASSIST", "   LB ASISTENT")
+            } else {
+                t("   SHIFT ASSIST", "   SHIFT ASISTENT")
+            });
+        }
         self.picture[1].push_str(match (pad,cs) {
             (false,_) if folded=>t("   H CONTROLS","   H OVLÁDÁNÍ"),
             (false,false)=>"   P PAUSE   F1 HELP   H HIDE",
@@ -477,7 +486,7 @@ impl State {
             });
             count += 1;
         }
-        if k.lane_assist.is_some() && k.actor == Actor::Car && k.streaming {
+        if k.lane_assist.is_some() && k.actor != Actor::Foot && k.streaming {
             self.picture[count].push_str(&self.lines[1]);
             if pad {
                 replace_hint(&mut self.picture[count], "  W/S ", "  RT/LT ");
@@ -634,7 +643,7 @@ impl State {
                 ),
             },
         });
-        if k.actor == Actor::Car && k.streaming {
+        if k.streaming && k.actor != Actor::Foot && (k.actor == Actor::Car || k.lane_assist.is_some()) {
             self.lines[1].clear();
             if let Some((limit, intent)) = k.lane_assist {
                 write!(
