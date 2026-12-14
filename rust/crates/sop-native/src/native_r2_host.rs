@@ -15,6 +15,43 @@ use sop_core::{
     presentation::car_transform,
 };
 
+// Source main.ts applies the two contact axes independently after the board
+// kick. Preserve its stencil and support, including the readiness boundary.
+pub fn foot_recoil(game:&mut Game,world:&impl Ground,before:[f64;2],delta:[f64;2]){
+    if delta==[0.;2] {return;}
+    let w=&mut game.walker;
+    let distance=(w.x-before[0]).hypot(w.y-before[1]);
+    let view=game.walker_support.view(world);
+    let point=unblocked_step([w.x,w.y],delta,&view);
+    w.x=point[0];
+    w.y=point[1];
+    game.distance_walked+=(w.x-before[0]).hypot(w.y-before[1])-distance;
+    game.walker_support.track(world,w.x,w.y);
+}
+fn unblocked_step(mut p:[f64;2],delta:[f64;2],view:&impl Ground)->[f64;2]{
+    for i in 0..2 {
+        if delta[i]==0.{continue;}
+        let mut next=p;
+        next[i]+=delta[i];
+        let [x,y]=next;
+        if [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]].iter().all(|d|view.ready(x+d[0],y+d[1]))
+            && !sop_core::play::foot_blocked(view,x,y){p=next;}
+    }
+    p
+}
+#[test]
+fn sweep_recoil_tests_each_axis_against_ready_foot_stencil(){
+    struct Corner;
+    impl Ground for Corner{
+        fn ready(&self,x:f64,_:f64)->bool{x>=-0.35}
+        fn solid(&self,x:f64,y:f64)->bool{x>0.35 && y>0.}
+        fn height(&self,_:f64,_:f64)->f64{0.}
+    }
+    assert_eq!(unblocked_step([0.,0.],[-0.1,0.2],&Corner),[0.,0.2]);
+    assert_eq!(unblocked_step([0.,0.],[0.1,0.2],&Corner),[0.1,0.]);
+    assert_eq!(unblocked_step([0.,0.2],[0.1,0.2],&Corner),[0.,0.4]);
+}
+
 /// Borrows the one solve through the later Source tram contact phase. The
 /// service's frozen circle centres/velocity must agree with all three sealed
 /// rigid snapshots; neither a missing group nor an old epoch means no contact.
@@ -498,7 +535,10 @@ impl App {
             }
         }
         if let Some(walker) = walker_snapshot {
-            let admitted=if self.player_air.flight_body().is_some(){input.push_flight(walker)}else{input.push(walker)};
+            let admitted=if self.player_air.flight_body().is_some(){input.push_flight(walker)}
+                else if self.game.walker.down<=0. && self.game.walker.z<0.5 && !self.game.boarding.active(){
+                    input.push_walking(walker)
+                }else{input.push(walker)};
             admitted.map_err(|e|anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
         }
         if self.options.funiculars {

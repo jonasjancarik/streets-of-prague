@@ -4,6 +4,9 @@ use super::{Error, Scene, bins, prop_impacts};
 use rapier3d_f64::math::Vector;
 use sop_core::player::Walker;
 
+mod sweep;
+pub use sweep::{Material,Strike};
+pub(super) use sweep::Sweep;
 const REACH: f64 = 0.35;
 const PAD: f64 = 0.45;
 pub const CASTOR_KICK: f64 = 3.;

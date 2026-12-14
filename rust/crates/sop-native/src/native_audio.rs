@@ -433,10 +433,25 @@ impl Events {
     }
     #[cfg(feature="rapier-physics")]
     pub fn bin_kick(&mut self,k:&crate::native_physics::foot_bin::Kick,listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
-        if !audio::crash::source_emits(k.speed,true){return;}
-        // crash(walker, null, ...): all bins share the genuine walker debounce key.
-        let input=audio::CrashInput{a:(self.epoch()<<32)|1,b:None,kind:if k.container{audio::CrashKind::Container}else{audio::CrashKind::Bin},
-            speed:k.speed,x:k.point[0],y:k.point[1],mass:crate::native_physics::foot_bin::PERSON};
+        let kind=if k.container{audio::CrashKind::Container}else{audio::CrashKind::Bin};
+        self.foot_crash(kind,k.speed,k.point,listener,sound);
+    }
+    #[cfg(feature="rapier-physics")]
+    pub fn foot_sweep(&mut self,k:crate::native_physics::foot_bin::Strike,listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
+        use crate::native_physics::foot_bin::Material;
+        let kind=match k.material{
+            Material::Furniture(family)=>furniture_sound(family),
+            Material::Post=>audio::CrashKind::Post,
+            Material::Board=>audio::CrashKind::Timber,
+        };
+        self.foot_crash(kind,k.speed,k.point,listener,sound);
+    }
+    #[cfg(feature="rapier-physics")]
+    fn foot_crash(&mut self,kind:audio::CrashKind,speed:f64,point:[f64;2],listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
+        if !audio::crash::source_emits(speed,true){return;}
+        // crash(walker, null, ...): standing and loose pieces share the walker key.
+        let input=audio::CrashInput{a:(self.epoch()<<32)|1,b:None,kind,
+            speed,x:point[0],y:point[1],mass:crate::native_physics::foot_bin::PERSON};
         let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:None,right:listener.right};
         self.sequence=self.sequence.checked_add(1).expect("native audio event sequence exhausted");
         self.crash_total=self.crash_total.checked_add(1).expect("native crash count exhausted");

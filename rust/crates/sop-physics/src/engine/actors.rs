@@ -263,6 +263,7 @@ pub struct Inputs {
     primary: usize,
     parked: u16,
     flight: bool,
+    walking: bool,
     namespace: Option<sop_core::city_identity::CityIds>,
 }
 impl Default for Inputs {
@@ -276,13 +277,14 @@ impl Default for Inputs {
             primary: 0,
             parked: 0,
             flight: false,
+            walking: false,
             namespace: None,
         }
     }
 }
 impl Inputs {
     pub const fn heap_capacity_bytes()->usize{PROXY_CAPACITY*std::mem::size_of::<Option<Snapshot>>()}
-    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.parked=0;self.flight=false;self.namespace=None;}
+    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.parked=0;self.flight=false;self.walking=false;self.namespace=None;}
     /// The actual Scene's primary allocation pool: cars and service people
     /// compete for these same leases. Secondary civilians stay independently
     /// bounded. Providers still authenticate actual body/person ownership;
@@ -318,6 +320,13 @@ impl Inputs {
                 ||self.iter().any(|old|old.key==s.key){return Err(Error::ForeignSource);}
         }
         for s in group{self.values[self.len]=Some(s);self.len+=1;}Ok(())
+    }
+    pub fn push_walking(&mut self,s:Snapshot)->Result<(),Error>{
+        // A just-recovered walker may still use the authored Getup box.
+        if s.key!=Key::Walker || self.flight || s.mass!=0. || !matches!(s.primitive,Primitive::Capsule{..}|Primitive::Box{..}){return Err(Error::ForeignSource);}
+        self.push(s)?;
+        self.walking=true;
+        Ok(())
     }
     /// Unlike a contact-only pedestrian, flight commits the actual solved
     /// capsule. Seal the role with the same input bank and identity.
@@ -426,6 +435,7 @@ pub(super) struct Proxies {
     len: usize,
     pending: bool,
     pub(super) flight: bool,
+    walking: bool,
 }
 impl Default for Proxies {
     fn default() -> Self {
@@ -439,6 +449,7 @@ impl Default for Proxies {
             len: 0,
             pending: false,
             flight: false,
+            walking: false,
         }
     }
 }
@@ -481,10 +492,12 @@ impl Proxies {
                 return Err(Error::ForeignSource);
             }
         }
+        let changed_foot=self.walking!=input.walking;
+        self.walking=input.walking;
         self.flight=input.flight;
         for slot in self.slots[..self.used_end].iter_mut() {
             if slot.is_some_and(|s| {
-                (takeoff && s.source.key==Key::Walker) || !input
+                ((takeoff || changed_foot) && s.source.key==Key::Walker) || !input
                     .iter()
                     .any(|n| n.key == s.source.key && n.primitive == s.source.primitive)
             }) {
@@ -536,7 +549,9 @@ impl Proxies {
                 // solved motion. Source owns the actual knock and fall.
                 b.world.insert(
                     RigidBodyBuilder::dynamic().gravity_scale(0.).lock_rotations().pose(s.pose()),
-                    collider.mass(75.).user_data(super::raycast_vehicle::PERSON_PROXY)
+                    collider.mass(75.).user_data(if self.walking && s.key==Key::Walker {
+                        super::raycast_vehicle::FOOT_PROXY
+                    } else {super::raycast_vehicle::PERSON_PROXY})
                         .active_hooks(ActiveHooks::FILTER_CONTACT_PAIRS|ActiveHooks::MODIFY_SOLVER_CONTACTS),
                 )
             } else {
@@ -552,7 +567,7 @@ impl Proxies {
     }
     /// No identity/shape mutation or resource allocation in the simulation step.
     pub fn before(&mut self, b: &mut Backend, input: &Inputs) -> Result<(), Error> {
-        if self.pending || self.flight!=input.flight || input.len() != self.slots[..self.used_end].iter().flatten().count() {
+        if self.pending || self.walking!=input.walking || self.flight!=input.flight || input.len() != self.slots[..self.used_end].iter().flatten().count() {
             return Err(Error::ForeignSource);
         }
         for s in input.iter() {
@@ -733,6 +748,10 @@ impl Proxies {
                 closing_speed:c.closing,mass,hatch_velocity:c.incoming.to_array(),other_velocity:c.other_incoming.to_array()});
             self.len+=1;
         }Ok(())
+    }
+    pub(super) fn walking_body(&self)->Option<Body>{
+        if !self.walking{return None;}
+        self.budget_slots().find_map(|(s,b)|(s.key==Key::Walker).then_some(b))
     }
     pub(super) fn budget_slots(&self)->impl Iterator<Item=(&Snapshot,Body)>{self.slots[..self.used_end].iter().flatten().map(|s|(&s.source,s.body))}
     pub(super) fn player_air_body(&self,key:sop_core::helicopter::Key)->Option<Body>{

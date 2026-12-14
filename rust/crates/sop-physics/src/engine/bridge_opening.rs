@@ -25,21 +25,26 @@ impl Hooks<'_>{
 }
 impl PhysicsHooks for Hooks<'_>{
     fn filter_contact_pair(&self,c:&PairFilterContext)->Option<SolverFlags>{
-        // Finite-mass contact proxies only participate in the vehicle pairs
-        // previously admitted by the kinematic person bridge. Source owns
-        // walking, ground support and person/person interactions.
-        use super::raycast_vehicle::PERSON_PROXY;
+        // Only a grounded, walking player can sweep loose furniture. Other
+        // people retain the vehicle-only bridge. Ground is still Source-owned.
+        use super::raycast_vehicle::{person_proxy,FOOT_PROXY,LOOSE_PROP};
         let a=c.colliders[c.collider1].user_data;
         let b=c.colliders[c.collider2].user_data;
-        if a==PERSON_PROXY || b==PERSON_PROXY {
-            let (tag,body)=if a==PERSON_PROXY {(b,c.rigid_body2)} else {(a,c.rigid_body1)};
-            return (tag>>64==SOURCE_ORIGIN>>64 && c.bodies.get(body?)?.is_dynamic())
+        if person_proxy(a) || person_proxy(b) {
+            let (who,tag,body)=if person_proxy(a) {(a,b,c.rigid_body2)} else {(b,a,c.rigid_body1)};
+            return ((tag>>64==SOURCE_ORIGIN>>64 || (who==FOOT_PROXY && tag==LOOSE_PROP)) && c.bodies.get(body?)?.is_dynamic())
                 .then_some(SolverFlags::COMPUTE_RIGID_IMPULSES);
         }
         super::trunks::root_proxy::Hooks.filter_contact_pair(c)
     }
     fn modify_solver_contacts(&self,c:&mut ContactModificationContext){
-        if [c.collider1,c.collider2].iter().any(|h|c.colliders[*h].user_data==super::raycast_vehicle::PERSON_PROXY) {
+        let tags=[c.collider1,c.collider2].map(|h|c.colliders[h].user_data);
+        if tags.contains(&super::raycast_vehicle::LOOSE_PROP) && tags.contains(&super::raycast_vehicle::FOOT_PROXY) {
+            // Let Rapier resolve penetration and the low-restitution foot impact.
+            if let Some(m)=c.rigid_mut(){*m.restitution=0.1;}
+            return;
+        }
+        if tags.into_iter().any(super::raycast_vehicle::person_proxy) {
             // A new Source pose may already overlap a vehicle. Keep every
             // manifold point and relative approach speed, but don't convert
             // that pre-existing overlap into a fresh push on each rebind.

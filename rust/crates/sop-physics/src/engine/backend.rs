@@ -149,6 +149,7 @@ impl Backend {
         // geometry revision advances once per detach, including reshaped posts.
         let body=&mut self.world.bodies[prop.body];
         body.user_data=u128::from(self.source_revision);
+        self.world.colliders[prop.collider].user_data=super::raycast_vehicle::LOOSE_PROP;
         body.set_body_type(RigidBodyType::Dynamic, true);
     }
     pub fn step(&mut self) {

@@ -812,6 +812,10 @@ impl State {
     pub fn board_pose(&self,epoch:u64,board:&sop_world::building_close::Board)->Result<Option<[[f64;4];4]>>{
         let Some(scene)=&self.scene else{return Ok(None);};scene.board_pose(epoch,board).map_err(|e|anyhow::anyhow!("actual board pose: {e:?}"))
     }
+    pub fn take_foot_sweep(&mut self,epoch:u64,emit:impl FnMut(crate::native_physics::foot_bin::Strike))->Result<[f64;2]>{
+        self.scene.as_deref_mut().context("missing R2 sweep owner")?
+            .take_foot_sweep(epoch,emit).map_err(|e|anyhow::anyhow!("R2 foot sweep: {e:?}"))
+    }
     pub fn kick_bins(&mut self,epoch:u64,walker:&sop_core::player::Walker,gz:Option<f64>,
         draw:&mut dyn FnMut()->f64,emit:impl FnMut(crate::native_physics::foot_bin::Kick,&mut dyn FnMut()->f64))->Result<()>{
         if let Some(scene)=&mut self.scene{

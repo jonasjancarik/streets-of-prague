@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R491 on-foot furniture contacts (14 Dec 2026)
+
+The R2 ground walker now contacts detached street furniture in the same Rapier solve as vehicles. Only that solver moves loose pieces. Readback supplies the blocked-axis walking response and material-specific sound with Source cooldown. The established 75 kg contact body stays common to vehicle and furniture contacts, while walker crash audio uses Source’s 80 kg. Focused solves distinguished a light stand from a heavy planter, excluded standing pieces and other decks, and checked debounce and one-shot drain. Native recoil, audio and map tests and strict release checks passed. Live crowd, mixed car contacts, landings and in-game sound remain unqualified.
+
 ## R490 native poster map (14 Dec 2026)
 
 The native start and destination maps now fetch Source OpenFreeMap vector tiles and Noto glyphs on a cancellable worker, paint the Prague layers and Czech labels, fit the city and pick rendered names at the tap scale. Local roads remain available while loading. A live two-tile pan reused 2,216 features and 29 labels and returned its reservation on close. A real Anděl tile retained Lidická and Smíchov. DX12 display and capture, focused map tests and strict native and shared checks passed. Simplified symbol placement, extended glyph coverage, offline recovery and in-game selection still need comparison and integrated verification.

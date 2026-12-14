@@ -3871,7 +3871,19 @@ impl App {
                     }
                 })?;
         }
+        #[cfg(feature="rapier-physics")]
+        let recoil=if self.options.rapier_r2 {
+            let active=!self.game.driving && !self.game.boarding.active() && !play_options.external_walker_motion
+                && self.game.walker.down<=0. && self.game.walker.flight.is_none() && self.game.walker.z<0.5;
+            let listener=traffic_listener(&self.game,self.camera,self.car_key());
+            let response=self.physics.take_foot_sweep(u64::from(self.scene_epoch),|hit|{
+                if active{self.audio_events.foot_sweep(hit,listener,self.sound.as_mut());}
+            })?;
+            active.then_some(response)
+        }else{None};
         self.physics.kick_boards(u64::from(self.scene_epoch),&self.game.walker,self.game.walker_support.level.unwrap_or(0),!self.game.driving&&!self.game.boarding.active()&&!play_options.external_walker_motion,&mut ||self.random.draw())?;
+        #[cfg(feature="rapier-physics")]
+        if let Some(delta)=recoil {native_r2_host::foot_recoil(&mut self.game,&world,foot_before,delta);}
         // Bind genuine notifications to the occupied actor before a fall/exit
         // returns that same body to loose ownership and restores the hatch.
         let impacts = self.game.take_native_impacts();

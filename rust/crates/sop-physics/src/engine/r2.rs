@@ -79,7 +79,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
     use std::mem::size_of;
     let bodies = limits.props + 1 + actors::PROXY_CAPACITY + 2;
     let colliders = limits.colliders + bodies;
-    size_of::<R2>()
+    size_of::<R2>() + foot_bin::Sweep::heap_bytes()
         + size_of::<super::player_air::Hull>() + 2*size_of::<usize>()
         + Proxies::heap_capacity_bytes()
         + super::sparse_contacts::Budget::heap_capacity_bytes()
@@ -131,6 +131,7 @@ pub(super) struct R2 {
     last: Option<Readback>,
     last_step: Option<u64>,
     prop_effects: super::prop_impacts::Effects,
+    pub(super) sweep:foot_bin::Sweep,
     npc_prop_effects: super::npc_prop_impacts::Effects,
 }
 struct OwnedVehicle {
@@ -752,6 +753,7 @@ impl Scene {
                 last: None,
                 last_step: None,
                 prop_effects: Default::default(),
+                sweep:Default::default(),
                 npc_prop_effects: Default::default(),
             }));
             if let Some((proxy, _)) = self.proxy {
@@ -1080,7 +1082,12 @@ impl Scene {
                 }
             }
             super::benches::castor_grip(&mut self.backend,&self.props);
+            let foot=r.proxies.walking_body().map(|body| {
+                super::prop_impacts::Motion::sample(&self.backend,body)
+                    .map(|motion|(body,motion,self.backend.world.bodies[body.body].translation()))
+            }).transpose()?;
             self.backend.step_with_sources(&self.chunks);
+            r.sweep.read(&self.backend,foot,&mut self.props,&props,self.steps+1)?;
             r.proxies.restore_frozen_sources(&mut self.backend)?;
             self.steps += 1;
             if !self.backend.finite() {
