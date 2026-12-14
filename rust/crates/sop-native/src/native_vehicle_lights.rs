@@ -171,7 +171,7 @@ pub(super) fn drawn(
     }))
 }
 
-fn in_view(view: sop_render::source_viewpoint::View, point: [f64; 2]) -> bool {
+pub(super) fn in_view(view: sop_render::source_viewpoint::View, point: [f64; 2]) -> bool {
     (point[0] - view.point[0]).abs() < view.radius + 2.
         && (point[1] - view.point[1]).abs() < view.radius + 2.
 }

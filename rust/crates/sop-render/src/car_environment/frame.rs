@@ -181,6 +181,9 @@ struct Entry {
 const _: () = assert!(size_of::<Entry>() == 40);
 pub struct AreaCache {
     entries: Vec<Entry>,
+    // Consecutive slots within a parked cohort usually arrive in ID order.
+    // Always check the full generation and slot, even within one picture.
+    next: usize,
     limit:usize,
     frame: u64,
     looked_up: usize,
@@ -199,12 +202,13 @@ pub struct AreaStats {
 }
 impl AreaCache {
     /// No allocation before a host can fund the real Source cache.
-    pub fn deferred()->Self{Self{entries:Vec::new(),limit:0,frame:0,looked_up:0,reused:0}}
+    pub fn deferred()->Self{Self{entries:Vec::new(),next:0,limit:0,frame:0,looked_up:0,reused:0}}
     pub fn new() -> Result<Self> {
         let mut entries = Vec::new();
         entries.try_reserve_exact(AREA_CAPACITY)?;
         Ok(Self {
             entries,
+            next: 0,
             limit:AREA_CAPACITY,
             frame: 0,
             looked_up: 0,
@@ -225,8 +229,9 @@ impl AreaCache {
         size_of::<Self>() + self.entries.capacity() * size_of::<Entry>()
     }
     /// One picture's lookups start here (counts reset; nothing is dropped).
-    pub fn reset_scene(&mut self){self.entries.clear();self.frame=0;self.looked_up=0;self.reused=0;}
+    pub fn reset_scene(&mut self){self.entries.clear();self.next=0;self.frame=0;self.looked_up=0;self.reused=0;}
     pub fn begin(&mut self) {
+        self.next = 0;
         self.frame += 1;
         self.looked_up = 0;
         self.reused = 0;
@@ -256,8 +261,14 @@ impl AreaCache {
         ensure!(self.limit>0&&self.entries.capacity()>=self.limit,"Source car area cache not funded");
         ensure!(x.is_finite() && y.is_finite(), "car area position");
         let frame = self.frame;
-        match self.entries.binary_search_by_key(&key, |e| e.key) {
+        let slot = if self.entries.get(self.next).is_some_and(|e| e.key == key) {
+            Ok(self.next)
+        } else {
+            self.entries.binary_search_by_key(&key, |e| e.key)
+        };
+        match slot {
             Ok(n) => {
+                self.next = n + 1;
                 let e = &mut self.entries[n];
                 e.seen = frame;
                 if (x - e.at[0]).abs() + (y - e.at[1]).abs() < REUSE {
@@ -289,6 +300,7 @@ impl AreaCache {
                     }
                 }
                 self.entries.insert(n, Entry { key, at: [x, y], kind, seen: frame });
+                self.next = n + 1;
                 self.looked_up += 1;
                 Ok(kind)
             }

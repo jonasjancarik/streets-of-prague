@@ -521,7 +521,20 @@ impl State {
         ensure!(epoch==self.epoch&&self.r2_requested,"R2 NPC prop owner absent");
         self.scene.as_deref_mut().context("R2 NPC prop Scene absent")?.take_r2_npc_prop_impacts(epoch).map_err(|e|anyhow::anyhow!("R2 NPC prop receipt: {e:?}"))
     }
-    pub fn consumer_wait_reason(&self) -> Option<&'static str> { self.r2_consumer_wait }
+    /// Attribution for the frame profiler only. Never feed an inferred wait
+    /// into the fixed-step continuation or the real consumer readiness gate.
+    pub fn consumer_wait_reason(&self, held: bool) -> Option<&'static str> {
+        if self.r2_consumer_wait.is_some() || !held { return self.r2_consumer_wait; }
+        if self.r2_hold.is_some() { return Some("r2_standing_source"); }
+        if self.pending.is_some() && !self.ready { return Some("r1_pending_cook"); }
+        if !self.ready { return Some("r1_source_or_bin"); }
+        if self.support_unready { return Some("r1_support_pose"); }
+        if self.pole_wait { return Some("r1_wire_pole"); }
+        if self.lamp_wait { return Some("r1_lamp"); }
+        if self.sign_wait { return Some("r1_sign"); }
+        if !self.ready() { return Some("r1_bench"); }
+        None
+    }
     pub fn r2_consumer_wait(&mut self,reason:Option<&'static str>){self.r2_consumer_wait=reason;if reason.is_some(){self.discard_wall_debt();}}
     /// Population resumes after its physical/contact work. Only the exact
     /// acknowledged frame may stop pinning far logical actors' old Cache

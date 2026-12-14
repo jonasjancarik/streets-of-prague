@@ -305,13 +305,12 @@ impl NativeCrowd {
         let indices = vec![u32::MAX; ids.address_end()];
         let mut velocities=std::collections::HashMap::new();velocities.try_reserve(1024).map_err(|_|NetworkError::Limit("crowd full-ID velocity reserve"))?;
         if velocities.capacity()>2048{return Err(NetworkError::Limit("crowd full-ID velocity capacity"));}
-        let mut core = Crowd::new(
-            graph,
-            crowd::Limits {
-                people: capacity,
-                ..Default::default()
-            },
-        )?;
+        let limits = if settings.is_some() {
+            crowd::Limits::streamed(graph, capacity)
+        } else {
+            crowd::Limits { people: capacity, ..Default::default() }
+        };
+        let mut core = Crowd::new(graph, limits)?;
         if let Some(s)=settings { core.set_source_room(s.constructor_count())?; }
         Ok(Self {
             #[cfg(feature="rapier-physics")]

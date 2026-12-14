@@ -69,11 +69,12 @@ impl App{
   // These cached floor/below scalars are the accepted Source support proof;
   // historical stopped readbacks are not a reason to query terrain again.
   self.parking.visit_accepted_light(&mut |id,car,body,ground,floor,below|{
-   if !pictured(r,id,car)? { return Ok(()); }
+   // The lamp view below is exactly the same strict box as the shade
+   // view. A rejected peer contributes to neither bank. Keep the driven
+   // exception and the separate cutaway check in accepted_ground.
+   if !out.shade_in_view(Key::City(id),[car.x,car.y]) || !pictured(r,id,car)? { return Ok(()); }
    accepted_ground(out,Key::City(id),car,ground,body.origin[2])?;
-   if let Some(view)=lamp_view
-    && (car.x-view.point[0]).abs()<view.radius+2.
-    && (car.y-view.point[1]).abs()<view.radius+2. {
+   if crate::native_vehicle_lights::in_view(shade_view, [car.x,car.y]) {
     let class=car.four_wheel().context("actual logical parked light class")?.class;
     let picture=if r.near_city_cars_ready(){r.city_light_picture(id,class)?}
      else{r.city_cars_ready().then_some((false,None))};

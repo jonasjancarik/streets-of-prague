@@ -1394,7 +1394,20 @@ impl Streaming {
             let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
             let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
             let map_scope=self.map_scope.clone();
-            let prepared=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_,_)|*t==ticket)).and_then(Option::take);
+            let mut prepared=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_,_)|*t==ticket)).and_then(Option::take);
+            // No change to demand, Scene admission or the order of the funded jobs.
+            // Retain the same IR a later mandatory replacement would have to rebuild.
+            let player=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+            let centre=[(f64::from(ticket.tile.0)+0.5)*index.tile-index.origin[0],
+                        (f64::from(ticket.tile.1)+0.5)*index.tile-index.origin[1]];
+            let warm=!capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
+                && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
+                && physics.as_deref().is_some_and(|p|p.requested())
+                && source.inner.dynamic_country().is_none() && !self.memory.pressure()
+                && self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none())
+                && worker_pool::near_source(player,centre,index.tile)
+                && prepared.as_mut().is_some_and(|(_,permit,budget)|
+                    worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()));
             let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);
             let permit=prepared.map(|(_,permit,_)|Arc::new(permit));
             anyhow::ensure!(source_worker==permit.is_some(),"Source worker reservation mismatch");
@@ -1405,7 +1418,11 @@ impl Streaming {
             if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
             let prior=previous.take();
             let job=runtime.spawn(async move {
-                let result=async {
+                let build=|capture:bool|{
+                    let facades=facades.clone();let index=index.clone();let sources=sources.clone();
+                    let catalogue=catalogue.clone();let cancel=cancel.clone();let source=source.clone();
+                    let map_scope=&map_scope;let permit=&permit;let retry_permit=&retry_permit;
+                    async move {
                     let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
                     let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
                     bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
@@ -1422,12 +1439,26 @@ impl Streaming {
                         let begin=Instant::now();
                         let result=if capture {bytes.with_worker_budget(worker_budget).build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))};
                         trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));
+                        if warm && capture {
+                            trace.span(format!("ir_lookahead_{}_{}",ticket.tile.0,ticket.tile.1),begin,
+                                result.as_ref().ok().and_then(|p|p.physics.as_ref().ok()?.as_ref()).map(|ir|ir.retained_bytes()));
+                        }
                         // A detached join destroys its result BEFORE these
                         // exact loans. Fetch/error paths retain the outer pins.
                         (result,build_scope,worker_pin,retained_pin)
                     }).await?;
                     result
-                }.await;
+                }};
+                let result=match build(capture||warm).await {
+                    Err(e) if warm && !cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire))=>{
+                        // Only the optional attempt may fall back to the original
+                        // render job. A subsequent Scene demand still requires IR.
+                        tracing::warn!("Source lookahead {:?}: {e:#}",ticket.tile);
+                        drop(e);
+                        build(false).await
+                    }
+                    result=>result,
+                };
                 let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
                 let permit=permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined Source worker still borrowed")));
                 let retry_permit=retry_permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined retained retry still borrowed")));

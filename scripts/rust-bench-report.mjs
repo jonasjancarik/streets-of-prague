@@ -11,7 +11,9 @@ if (process.argv[2] === '--interactive') {
     const run = read('result.json'), trace = read('metrics.json');
     if (!run.passed || run.exit.code !== 0 || trace.dropped_frames || trace.metadata.failure)
       throw Error('Incomplete interactive performance record in '+dir);
-    const obs = run.observations.filter(o => o.steps > 0 && o.state === 'walking');
+    const world = trace.frames.some(f => f.completed_world_steps != null);
+    const obs = run.observations.filter(o => o.steps > 0 && o.state === 'walking'
+      && (!world || o.completedWorldSteps == null || o.completedWorldSteps > 0));
     const elapsed = o => Date.parse(o.at) - Date.parse(run.startedAt);
     // The launcher, GPU profiler and game have independent time origins.
     // Synchronize at the first positive walking poll and its frame number.
@@ -19,6 +21,8 @@ if (process.argv[2] === '--interactive') {
     const first = read('first-completed.json');
     const anchor = trace.frames.find(f => f.frame === first.frames);
     if (!obs.length || !anchor || first.physics.scene.steps !== obs[0].steps ||
+        (world && (!(first.trams?.time?.world_steps > 0) ||
+          !(anchor.completed_world_steps >= first.trams.time.world_steps))) ||
         (Number.isInteger(anchor.physics_step) && anchor.physics_step < obs[0].steps))
       throw Error('No matching completed foot observation in '+dir);
     const start = anchor.at_ms + 10000, end = start + 30000;
@@ -30,11 +34,15 @@ if (process.argv[2] === '--interactive') {
     if (frames.length < 2 || polls.length < 2) throw Error('Insufficient interactive samples');
     const exact = frames.every(f => Number.isInteger(f.physics_step));
     const series = exact ? frames : polls;
-    const steps = series.map(s => exact ? s.physics_step : s.steps);
+    const solves = series.map(s => exact ? s.physics_step : s.steps);
+    const steps = world ? frames.map(f => f.completed_world_steps) : solves;
+    const valid = values => values.every((n,i) => Number.isSafeInteger(n) && n >= 0 && (!i || n >= values[i-1]));
+    if ((world && !exact) || !valid(steps) || !valid(solves))
+      throw Error('Incomplete or regressing step series in '+dir);
     const tiers = [...new Set(series.map(s => exact ? s.graphics_tier : s.quality))];
     const choice = polls[0].governor.demand.choice;
     const seconds = (exact ? frames.at(-1).at_ms - frames[0].at_ms : elapsed(polls.at(-1))-elapsed(polls[0]))/1000;
-    if (steps.some((n,i) => i>0 && n<steps[i-1]) || new Set(frames.map(f=>f.scene_epoch)).size>1 ||
+    if (new Set(frames.map(f=>f.scene_epoch)).size>1 ||
         polls.some(o=>o.governor.demand.choice!==choice) ||
         (choice !== 'auto' && choice !== 'custom' && (tiers.length !== 1 || tiers[0] !== choice)))
       throw Error('Scene or fixed quality mismatch in '+dir);
@@ -60,7 +68,8 @@ if (process.argv[2] === '--interactive') {
       unpresentedWorkMsPerTick:perTick('unpresented_work_ms'),
       unpresentedRedraws:frames.every(f=>Number.isSafeInteger(f.unpresented_redraws))
         ? frames.slice(1).reduce((n,f)=>n+f.unpresented_redraws,0) : null,
-      tickSource:exact?'submitted frames':'observed game status', ticksPerSecond:ticks/seconds,
+      physicsSteps:solves.at(-1)-solves[0],
+      tickSource:world?'completed world steps':exact?'submitted physics steps':'observed game status', ticksPerSecond:ticks/seconds,
       held:exact ? frames.filter(f=>f.fixed_step_held).length : null,
       blockedTiles:exact ? frames.filter(f=>f.required_tiles_missing>0).length : null,
       // The FIFO worker can overlap every host phase. Its duration

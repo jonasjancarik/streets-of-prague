@@ -1,6 +1,94 @@
 use super::*;
 
 #[test]
+fn actual_guide_world_and_metadata_walk_union_keeps_every_edge_and_segment() {
+    // The daylight guide at step 590 held 43 Worlds and 63 metadata tiles,
+    // with 78 distinct inputs. Preserve the graph's duplicate generation rules.
+    let tiles = "54_62 54_63 55_59 55_60 55_62 55_64 56_59 56_60 56_61 56_62 56_63 56_64
+        57_58 57_59 57_60 57_61 57_62 57_63 57_64 58_58 58_59 58_60 58_61 58_62 58_63 58_64
+        59_58 59_59 59_60 59_61 59_62 59_63 59_64 60_59 60_60 60_61 60_62 60_63 60_64 60_65
+        60_66 60_67 60_68 61_58 61_59 61_60 61_61 61_62 61_63 61_64 61_65 61_66 61_67 61_68
+        61_69 62_59 62_61 62_62 62_63 62_64 62_65 62_66 62_67 63_61 63_62 63_63 63_64 63_65
+        63_66 64_61 64_62 64_63 64_64 64_65 64_66 65_62 65_63 65_64";
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now/tiles");
+    let mut graph = WalkGraph::default();
+    let mut receipts = Vec::new();
+    let mut crowd = Crowd::new(&graph, Limits::streamed(&graph, 2416)).unwrap();
+    let before = crowd.retained_bytes();
+    for tile in tiles.split_whitespace() {
+        let bytes = std::fs::read(dir.join(format!("{tile}.json"))).unwrap();
+        let mut data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        receipts.push(graph.add_batch(serde_json::from_value(data["walk"].take()).unwrap()).unwrap());
+    }
+    assert_eq!(receipts.len(), 78);
+    assert_eq!(graph.edges().len(), 8210);
+    assert!(matches!(Crowd::new(&graph, Limits::default()), Err(Error::Limit("crowd indexed edges"))));
+    let used = graph.budget().usage().bytes;
+    crowd.sync_graph(&graph).unwrap();
+    assert_eq!(crowd.retained_bytes() - before, graph.budget().usage().bytes - used);
+    assert_eq!(crowd.segments.len(), 15382);
+    assert_eq!(crowd.indexed.len(), graph.edges().len());
+    assert!(crowd.indexed.iter().zip(graph.edges()).all(|(a,b)| Arc::ptr_eq(a,b)));
+    assert!(crowd.segments.windows(2).all(|p| {
+        let key = |s: &IndexedSegment| (s.cell, s.edge, s.point);
+        key(&p[0]) < key(&p[1])
+    }));
+    let edge = graph.edges().last().unwrap();
+    let p = edge.path().pts()[0];
+    assert!(crowd.nearest(&Clear, p[0], p[1]).unwrap().is_some());
+}
+
+#[test]
+fn graph_sync_expires_survivors_and_never_reuses_a_reloaded_street_measurement() {
+    let mut graph = WalkGraph::default();
+    let row = |id: &str| serde_json::from_value(serde_json::json!([
+        {"id":id,"u":"a","v":"b","hw":"footway","width":4,"pts":[[0,0],[20,0]]}
+    ])).unwrap();
+    let old = graph.add_batch(row("old")).unwrap();
+    let live = graph.add_batch(row("live")).unwrap();
+    let mut crowd = Crowd::new(&graph, Limits::streamed(&graph, 1)).unwrap();
+    for e in graph.edges() {
+        assert!(crowd.sides(&Queries::new(&Clear, 100000), e, true));
+    }
+    let old_key = old.edges()[0].serial().0;
+    let live_key = live.edges()[0].serial().0;
+    let bytes = crowd.cache_bytes;
+    graph.release(old).ok().unwrap();
+    let fresh = graph.add_batch(row("old")).unwrap();
+    let fresh_key = fresh.edges()[0].serial().0;
+    assert!(old_key < live_key && live_key < fresh_key);
+    crowd.sync_graph(&graph).unwrap();
+    assert_eq!(crowd.sides.len(), 1);
+    assert_eq!(crowd.sides[&live_key].at, f64::NEG_INFINITY);
+    assert_eq!(crowd.cache_bytes * 2, bytes);
+    assert!(crowd.sides(&Queries::new(&Clear, 100000), &fresh.edges()[0], true));
+    assert!(crowd.sides.contains_key(&fresh_key));
+    assert!(!crowd.sides.contains_key(&old_key));
+}
+
+#[test]
+fn streamed_bucket_order_survives_more_than_a_u16_of_segments() {
+    let mut graph = WalkGraph::default();
+    let mut inputs = Vec::new();
+    for i in 0..8 {
+        let y = if i == 7 { 0 } else { i * 128 };
+        let pts = (0..=8193).map(|x| [x, y]).collect::<Vec<_>>();
+        inputs.push(serde_json::json!({"id":format!("row{i}"),"u":format!("a{i}"),
+            "v":format!("b{i}"),"hw":"footway","width":4,"pts":pts}));
+    }
+    let _batch = graph.add_batch(serde_json::from_value(serde_json::Value::Array(inputs)).unwrap()).unwrap();
+    let limits = Limits::streamed(&graph, 1);
+    let mut crowd = Crowd::new(&graph, limits).unwrap();
+    assert_eq!(crowd.segments.len(), 65544);
+    let selected = crowd.nearest(&Clear, 8191.5, 0.).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&selected.edge, &graph.edges()[0]));
+    assert_eq!(selected.station, 8191.5);
+    assert!(matches!(Crowd::new(&graph, Limits { segments: 65543, ..limits }),
+        Err(Error::Limit("crowd indexed segments"))));
+}
+
+
+#[test]
 fn actual_prague_steps_support_covers_every_source_probe_without_unused_corner_tiles(){
     use std::{cell::{Cell,RefCell},path::PathBuf};
     let data=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");

@@ -14,6 +14,41 @@ pub(crate) async fn in_ticket_order<T>(packet: T, prior: Option<tokio::task::Joi
     packet
 }
 
+/// Capture the immutable collision source during the original, already
+/// scheduled city build. This is a lookahead of one tile from the player
+/// to the closest point on the tile, never a body or Scene membership rule.
+pub(crate) fn near_source(player: [f64; 2], centre: [f64; 2], side: f64) -> bool {
+    let edge = |axis: usize| ((player[axis] - centre[axis]).abs() - 0.5 * side).max(0.);
+    side > 0. && player.into_iter().chain(centre).all(f64::is_finite)
+        && edge(0).hypot(edge(1)) <= side
+}
+
+/// Upgrade only full loans after normal one/two-job admission. Leave the
+/// publication and required-job reserves intact even with both jobs live.
+/// A short funded retry must keep its own measured recipe.
+pub(crate) fn fund_lookahead<T>(
+    cache: &Cache<T>,
+    permit: &mut TemporaryCpu,
+    recipe: &mut sop_world::tile_job::physics_budget::WorkerBudget,
+    full: sop_world::tile_job::physics_budget::WorkerBudget,
+) -> bool {
+    use sop_world::tile_job::physics_budget::WorkerBudget;
+    if !matches!(full, WorkerBudget::Maximum | WorkerBudget::Generated)
+        || !(*recipe == full || *recipe == WorkerBudget::SourceGround)
+        || !cache.owns_temporary_cpu(permit) || permit.bytes() < recipe.bytes()
+    {
+        return false;
+    }
+    let gap = full.bytes().saturating_sub(permit.bytes());
+    if cache.cpu_headroom() < 2 * PHYSICS_BYTES + gap { return false; }
+    if gap != 0 {
+        let Some(mut loan) = cache.reserve_temporary_cpu(gap) else { return false; };
+        if loan.move_bytes_to(permit, gap).is_err() { return false; }
+    }
+    *recipe = full;
+    true
+}
+
 /// A second ordinary cook owns its entire reservation. Keep two maximum
 /// recipes free for publication overlap and the next required physics job.
 pub(crate) fn reserve_companion<T>(
@@ -899,6 +934,30 @@ mod tests {
         }
         assert_eq!(source_budget(true,false,false,true,false),WorkerBudget::Maximum);
         eprintln!("Continue actual Cache boundary: full={} ordinary={} missing_retained=[16728261,18206494] pool_metadata={}B",WorkerBudget::Generated.bytes(),recipe.bytes(),std::mem::size_of::<SourceWorkerPool>());
+    }
+    #[test]
+    fn lookahead_uses_actual_tile_bounds_and_pays_only_available_capture_gap() {
+        use sop_world::tile_job::physics_budget::WorkerBudget;
+        assert!(near_source([-150., 50.], [0., 0.], 100.));
+        assert!(!near_source([-150., 51.], [0., 0.], 100.));
+        assert!(!near_source([f64::NAN, 0.], [0., 0.], 100.));
+        let full = WorkerBudget::Generated;
+        let mut recipe = WorkerBudget::SourceGround;
+        let limit = 2 * PHYSICS_BYTES + full.bytes();
+        let cache = Cache::<()>::new(Budget { tiles: 2, jobs: 2, cpu_bytes: limit, gpu_bytes: 1 }).unwrap();
+        let mut loan = cache.reserve_temporary_cpu(recipe.bytes()).unwrap();
+        let held = cache.reserve_temporary_cpu(1).unwrap();
+        assert!(!fund_lookahead(&cache, &mut loan, &mut recipe, full));
+        assert_eq!(loan.bytes(), WorkerBudget::SourceGround.bytes());
+        drop(held);
+        let mut retry = WorkerBudget::source_ground_within(recipe.bytes() - 1).unwrap();
+        assert!(!fund_lookahead(&cache, &mut loan, &mut retry, full));
+        assert!(fund_lookahead(&cache, &mut loan, &mut recipe, full));
+        assert_eq!(recipe, full);
+        assert_eq!(loan.bytes(), full.bytes());
+        assert_eq!(cache.cpu_headroom(), 2 * PHYSICS_BYTES);
+        drop(loan);
+        assert_eq!(cache.cpu_headroom(), limit);
     }
     fn cache() -> Cache<()> {
         Cache::new(Budget {

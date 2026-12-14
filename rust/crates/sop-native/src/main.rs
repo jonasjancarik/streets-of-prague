@@ -6021,8 +6021,14 @@ impl App {
                 return;
             }
         };
+        let startup = self.profiler.trace.clone();
         self.runtime.spawn(async move {
             let result: Result<Gpu> = async {
+                let mut began = Instant::now();
+                let mut stage = |name: &'static str| {
+                    startup.span(name, began, None);
+                    began = Instant::now();
+                };
                 // Declared before Renderer: failed candidates drop resources first.
                 let mut target_credit=target_credit;
                 let mut auxiliary_credit=auxiliary_credit;
@@ -6046,6 +6052,7 @@ impl App {
                     &instance, Some(&surface),
                     if resident_pages { &empty_mesh } else { mesh }, profile,
                 ).await?;
+                stage("gpu_device_base");
                 anyhow::ensure!(!requested_probe||renderer.car_probe_supported(),"saved Source car reflection probe requires CubeArray/HDR capabilities on this Native adapter; request not silently disabled");
                 if resident_pages {
                     let tile = if let Some(mvp) = &mvp {
@@ -6102,6 +6109,7 @@ impl App {
                     if let Some([wall, soffit]) = &mvp.tunnel_finishes {
                         renderer.prepare_tunnel_finishes(wall, soffit).await?;
                     }
+                    stage("gpu_world");
                     renderer.prepare_foreground(&mvp.avatar, &mvp.car).await?;
                     renderer.prepare_canopy().await?;
                     if let Some(source) = &mvp.detailed_avatar {
@@ -6130,6 +6138,7 @@ impl App {
                         }
                     }
                 }
+                stage("gpu_player");
                 if prepare_city {
                     renderer.prepare_city_cars(mvp.as_ref().and_then(|m|m.traffic_bodies.as_deref()).context("ordinary traffic bodies absent")?).await?;
                 }
@@ -6194,7 +6203,8 @@ impl App {
                             )
                             .await?;
                         renderer.install_atmosphere(ready)?;
-                        if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),render_samples).await?;}
+                        stage("gpu_city_atmosphere");
+                    if let Some(source)=lamp_source {renderer.prepare_street_lamps(Arc::clone(&source.models),Arc::clone(&source.banners),render_samples).await?;}
                         if prepare_stone {
                             let stone = async {
                                 let encoded = assets::Assets::new(&material_assets)?
@@ -6304,7 +6314,8 @@ impl App {
                         // Source ground relief/sky view: its atlas is group 2 of every
                         // ground material below, so it is prepared first, at the
                         // streaming page capacity on the actual map tile grid.
-                        if prepare_asphalt&&let Some(mvp)=&mvp{let i=&mvp.world.index;renderer.prepare_ground_relief(crate::streaming::GROUND_RELIEF_CAPACITY,[-i.origin[0],-i.origin[1],i.tile]).await.context("required Source ground relief/sky-view atlas")?;}
+                        stage("gpu_lamps_facades");
+                    if prepare_asphalt&&let Some(mvp)=&mvp{let i=&mvp.world.index;renderer.prepare_ground_relief(crate::streaming::GROUND_RELIEF_CAPACITY,[-i.origin[0],-i.origin[1],i.tile]).await.context("required Source ground relief/sky-view atlas")?;}
                         if prepare_asphalt && let Err(error)=native_asphalt_main::prepare(&mut renderer,&mut asphalt_source,&material_assets,render_samples).await{asphalt_error=Some(format!("{error:#}"));tracing::warn!(%error,"native asphalt unavailable; retaining ground fallback");}
                         if renderer.native_asphalt_ready() && let Err(error)=native_pavement_main::prepare(&mut renderer,&mut pavement_source,&material_assets,render_samples).await{pavement_error=Some(format!("{error:#}"));tracing::warn!(%error,"native pavement unavailable; retaining ground fallback");}
                         if let Err(error)=native_passages_main::prepare(&mut renderer,&mut passage_source,&material_assets,render_samples).await{passage_error=Some(format!("{error:#}"));tracing::warn!(%error,"native passage material unavailable; retaining blocked coarse scope");}
@@ -6322,9 +6333,11 @@ impl App {
                     } else {
                         SourceProfile::BaseLightingNoPost
                     };
+                    stage("gpu_streets");
                     let ready = renderer.prepare_source_scene_with_samples(
                         profile, &packet, render_samples,
                     ).await?;
+                    stage("gpu_scene");
                     // Before the target: its bloom chain and sampled depth follow.
                     // Recovery reuses this order; failure keeps the plain grade.
                     if prepare_post {
@@ -6369,6 +6382,7 @@ impl App {
                     renderer.install_source_scene(ready)?;
                     if prepare_asphalt{let ironwork_assets=assets::Assets::new(&material_assets)?;native_street_ironwork::prepare(&mut renderer,&mut ironwork_source,&ironwork_assets,ironwork_cold).await.context("actual Source close ironwork")?;ironwork_credit.as_mut().context("ironwork candidate kit credit")?.prepared(&renderer)?;}
                     if prepare_asphalt{let castle_assets=assets::Assets::new(&material_assets)?;native_castle_horizon::prepare(&mut renderer,&mut castle_source,&castle_assets,castle_cold,castle_binding.context("castle accepted map binding")?).await.context("actual Source CastleHorizon")?;castle_credit.as_mut().context("castle candidate kit credit")?.prepared(&renderer)?;}
+                    stage("gpu_post_shadows");
                     // Spray authenticates the actual installed Source scene.
                     // This same preparation order is reused for GPU recovery.
                     if prepare_asphalt {
@@ -6419,6 +6433,7 @@ impl App {
                     let ready = renderer.prepare_native_wires().await?;
                     renderer.install_native_wires(ready)?;
                 }
+                stage("gpu_effects");
                 if let Some(source) = stop_sign_source {
                     let ready = renderer.prepare_stop_signs(&source).await?;
                     renderer.install_stop_signs(ready, &source)?;
@@ -6448,6 +6463,7 @@ impl App {
                     renderer.install_simple_people(ready, model)?;
                 }
                 if let Some(credit)=simple_people_credit.as_mut(){renderer.wait_source_preparation().await?;credit.prepared(&renderer)?;}
+                stage("gpu_people_and_transport");
                 let mut near_traffic_error=None;
                 let mut formed_sedan_error=None;
                 let mut formed_coupe_error=None;
@@ -6549,6 +6565,7 @@ impl App {
                 } else {
                     wgpu::PresentMode::Fifo
                 };
+                stage("gpu_retained_actors");
                 renderer.set_profiling(profiling, repeat);
                 surface.configure(&renderer.device, &config);
                 let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode,dx_wait)?;
@@ -12136,7 +12153,10 @@ impl ApplicationHandler<Event> for App {
                             #[cfg(feature="rapier-physics")]
                             {
                                 sample.physics_step = self.physics.scripted_sequence();
-                                sample.consumer_wait = self.physics.consumer_wait_reason();
+                                sample.consumer_wait = self.physics.consumer_wait_reason(self.r2_prefix.is_some() || self.city_continuation.is_some());
+                            }
+                            if self.options.trams || self.options.buses || self.options.funiculars || self.options.ferries {
+                                sample.completed_world_steps = Some(self.tram_service.completed_world_steps());
                             }
                             sample.graphics_choice = self.audio_preferences.graphics().choice.as_str();
                             sample.graphics_tier = self.graphics_settings.inputs().tier.as_str();
@@ -12373,7 +12393,10 @@ impl ApplicationHandler<Event> for App {
                     self.initializing || self.menu_loading || self.startup_pending()
                         // A retained real fixed credit still needs required
                         // preparation even after the menu/Cache gates clear.
-                        || self.r2_prefix.is_some() || self.city_continuation.is_some(),
+                        || self.r2_prefix.is_some() || self.city_continuation.is_some()
+                        // The resident page can still be drawable while its
+                        // mandatory successor needs actual per-frame uploads.
+                        || self.streaming.as_ref().is_some_and(|s| s.required_upload_pending()),
                     self.streaming.as_ref().map_or(0, |s| s.cache.counts().required_missing),
                 );
                 if settled {

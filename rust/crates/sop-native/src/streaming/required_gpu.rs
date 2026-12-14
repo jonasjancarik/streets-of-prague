@@ -16,6 +16,33 @@ pub(super) struct Tiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_base_does_not_throttle_the_paid_required_landmark_replacement() {
+        let old = Ticket { tile: TileId(56, 64), generation: 46 };
+        let next = Ticket { generation: 134, ..old };
+        let mut state = State::new();
+        state.base_complete = true;
+        let paid = r1_upgrade::RequiredRender {
+            ticket: old, next, bytes: Some(108_968_704), charged: true, render: true,
+        };
+        state.candidate = Some(paid);
+        assert!(!state.uploading_replacement(Some(old)));
+        state.tiles.add(old.tile).unwrap();
+        assert!(state.uploading_replacement(Some(old)));
+        assert!(!state.uploading_replacement(None));
+        assert!(!state.uploading_replacement(Some(next)));
+        for unpaid in [
+            r1_upgrade::RequiredRender { charged: false, ..paid },
+            r1_upgrade::RequiredRender { render: false, ..paid },
+            r1_upgrade::RequiredRender { bytes: None, ..paid },
+        ] {
+            state.candidate = Some(unpaid);
+            assert!(!state.uploading_replacement(Some(old)));
+        }
+        state.candidate = None;
+        assert!(!state.uploading_replacement(Some(old)));
+    }
     #[test]
     fn wire_height_donor_join_cannot_invent_a_required_image(){
         let tile=TileId(52,58);
@@ -142,6 +169,14 @@ impl State {
         self.scene_cpu_pending=false;
         self.candidate=None;
         self.tiles = Default::default();
+    }
+    // The old published page can be ready while a mandatory replacement
+    // still owns a charged upload. Ignore optional upgrades and stale pins.
+    fn uploading_replacement(&self, pin: Option<Ticket>) -> bool {
+        self.candidate.is_some_and(|c| {
+            c.charged && c.render && pin == Some(c.ticket) && self.protected(c.ticket)
+                && c.bytes.is_some_and(|bytes| bytes != 0)
+        })
     }
     pub fn protected(&self, ticket: Ticket) -> bool {
         self.tiles.contains(ticket.tile)
@@ -573,6 +608,9 @@ impl Streaming {
             if wanted { anyhow::ensure!(len<keep.len(),"Source parking semantic keep exceeds existing49 World owners");keep[len]=Some(id);len+=1; }
         }
         Ok(keep)
+    }
+    pub(crate) fn required_upload_pending(&self) -> bool {
+        self.required_gpu.uploading_replacement(self.upgrades.render_pin())
     }
     pub(super) fn required_gpu_status(&self) -> serde_json::Value {
         let s = &self.required_gpu;

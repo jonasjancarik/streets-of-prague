@@ -560,6 +560,25 @@ mod tests {
         assert_eq!(cache.stats().bodies, 1);
     }
     #[test]
+    fn area_cursor_preserves_reordered_slots_recycling_and_eviction() {
+        let mut c = AreaCache::deferred();
+        c.reserve_capacity(4).unwrap();
+        let recycled = 2 + (1_u64 << 32);
+        c.begin();
+        for n in 1..=4 {
+            c.area(n, 0., 0., |_, _| n as u8).unwrap();
+        }
+        c.begin();
+        assert_eq!(c.area(1, 0., 0., |_, _| panic!()).unwrap(), 1);
+        assert_eq!(c.area(recycled, 0., 0., |_, _| 5).unwrap(), 5);
+        assert_eq!(c.kind_of(2), None);
+        for n in [4, 3, 4, recycled] {
+            assert_eq!(c.area(n, 0., 0., |_, _| panic!()).unwrap(), if n == recycled { 5 } else { n as u8 });
+        }
+        assert_eq!((c.stats().looked_up, c.stats().reused), (1, 5));
+        assert!(c.area(6, 0., 0., |_, _| 1).is_err());
+    }
+    #[test]
     fn district_lookup_is_districts_ts_even_odd() {
         let square = District {
             name: "Josefov".into(),

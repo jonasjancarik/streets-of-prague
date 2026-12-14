@@ -86,6 +86,10 @@ pub struct Frame {
     // preparation. Only actual fixed-step readbacks count as progress.
     pub scene_epoch: u32,
     pub physics_step: Option<u64>,
+    // A held post-solve city continuation may have advanced Rapier while
+    // the same world step is still awaiting its remaining Source consumers.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub completed_world_steps: Option<u64>,
     pub graphics_choice: &'static str,
     pub graphics_tier: &'static str,
     pub fixed_step_held: bool,

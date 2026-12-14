@@ -79,7 +79,7 @@ pub struct WheelPicture {
     pub physical: bool,
 }
 impl WheelPicture {
-    fn validate(self) -> Result<()> {
+    fn validate(&self) -> Result<()> {
         self.dents.validate()?;
         ensure!(
             self.steering.is_finite() && self.travel.iter().all(|v| v.is_finite()),
@@ -268,7 +268,7 @@ impl Frame {
         );
         self.ids.clear();
         for i in instances {
-            if let Some(picture) = i.wheel_picture {
+            if let Some(picture) = &i.wheel_picture {
                 picture.validate()?;
             }
             super::validate_instance(super::Instance {
@@ -322,7 +322,7 @@ impl Frame {
             ..Default::default()
         };
         let mut cursor = 0;
-        for i in instances.iter().copied().chain(player.map(|p| p.instance)) {
+        for i in instances.iter().chain(player.map(|p| &p.instance)) {
             let class = super::class_index(i.class)?;
             // Parked rows usually arrive in issuer order. Only reuse a slot
             // on a full identity match. Births, handbacks and recycled IDs
@@ -384,10 +384,10 @@ impl Frame {
                     } else {
                         0.
                     };
-                    let actual=i.wheel_picture.and_then(|p|p.external);
-                    let physical = i.wheel_picture.is_some_and(|p| p.physical)||actual.is_some();
+                    let actual=i.wheel_picture.as_ref().and_then(|p|p.external);
+                    let physical = i.wheel_picture.as_ref().is_some_and(|p| p.physical)||actual.is_some();
                     let (steering, travel) = if physical {
-                        let picture = i.wheel_picture.unwrap();
+                        let picture = i.wheel_picture.as_ref().unwrap();
                         (picture.steering, picture.travel)
                     } else {
                         (inferred, [0.; 4])
@@ -404,7 +404,7 @@ impl Frame {
                         pose: HatchPose {
                             model: i.model,
                             paint: [i.paint[0], i.paint[1], i.paint[2], i.lamps as f32],
-                            doors: i.wheel_picture.map_or([0.; 4], |p| p.doors),
+                            doors: i.wheel_picture.as_ref().map_or([0.; 4], |p| p.doors),
                             roll: wheels.roll,
                             level: if physical {
                                 wheels.level
@@ -414,7 +414,7 @@ impl Frame {
                             shift: if physical { wheels.shift } else { [0.; 4] },
                         },
                         external,
-                        dents: i.wheel_picture.map_or_default(|p|p.dents),
+                        dents: i.wheel_picture.as_ref().map_or_default(|p|p.dents),
                         occupied: i.occupied,
                         forward_speed: i.forward_speed,
                     });
@@ -498,6 +498,23 @@ impl Frame {
         self.ranges = ranges;
         self.camera = Some(camera);
     }
+    fn retained(&self, id: CityActorId) -> Option<&History> {
+        self.history.binary_search_by_key(&id.encoded(), |h| h.id.encoded()).ok()
+            .map(|n| &self.history[n])
+    }
+
+    /// Stopped logical cars can number in the thousands. Both lists are
+    /// already sorted at publication. Retained wheel motion alone never
+    /// authorizes a light for a missing or recycled body.
+    fn light_history(&self, id: CityActorId, class: FourWheelClass) -> Result<Option<&History>> {
+        if self.ids.binary_search(&id.encoded()).is_err() {
+            return Ok(None);
+        }
+        let row = self.retained(id).context("current light body history absent")?;
+        ensure!(row.class == class, "vehicle light class/identity changed");
+        Ok(Some(row))
+    }
+
     fn publish_formed(&mut self, sedan: bool, coupe: bool, street: bool) {
         self.formed_active = sedan && !self.formed.is_empty();
         self.formed_coupe_active = coupe && street && !self.ranges[4].is_empty();
@@ -1260,16 +1277,9 @@ impl Renderer {
             return Ok(None);
         };
         n.check(self)?;
-        if n.frame.ids.binary_search(&id.encoded()).is_err() {
+        let Some(h) = n.frame.light_history(id, class)? else {
             return Ok(None);
-        }
-        let h = n
-            .frame
-            .history
-            .iter()
-            .find(|h| h.id == id)
-            .context("current light body history absent")?;
-        ensure!(h.class == class, "vehicle light class/identity changed");
+        };
         if h.near && class == FourWheelClass::Sedan && n.frame.formed_active {
             let f = self
                 .formed_sedan
@@ -1541,6 +1551,12 @@ mod tests {
         assert_eq!((status.candidates,status.near,status.far),(count,2,count-2));
         frame.commit(status,ranges,CameraUniform::new(camera(),1.));
         let accepted_sequence=frame.sequence;
+        for (i, row) in input.iter().enumerate().rev() {
+            let h = frame.light_history(row.id, FourWheelClass::Hatch).unwrap().unwrap();
+            assert_eq!(h.id, row.id);
+            assert_eq!(h.near, i < 2);
+            assert!(frame.light_history(row.id, FourWheelClass::Suv).is_err());
+        }
         let accepted_ids:Vec<_>=frame.history.iter().map(|h|h.id).collect();
         frame.install_logical(LogicalCapacity::new(count+1024).unwrap()).unwrap();
         assert_eq!(frame.sequence,accepted_sequence);
@@ -1978,6 +1994,8 @@ mod tests {
         commit(&mut f, &[car], view);
         let plate = f.packed[0].roll[3];
         commit(&mut f, &[], view);
+        assert!(f.retained(car.id).is_some());
+        assert!(f.light_history(car.id, CLASSES[0]).unwrap().is_none());
         car.position[0] = 2.;
         commit(&mut f, &[car], view);
         assert_eq!(f.packed[0].roll[3], plate);
@@ -2020,6 +2038,8 @@ mod tests {
         car.position[0] = 7.;
         commit(&mut f, &[car], view);
         assert_eq!(f.history.len(), 1);
+        assert!(f.light_history(fresh.id(), FourWheelClass::Suv).unwrap().is_none());
+        assert!(f.light_history(b.id(), CLASSES[0]).unwrap().is_some());
         assert_ne!(f.packed[0].roll[3], plate);
     }
     #[test]

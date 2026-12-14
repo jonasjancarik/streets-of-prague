@@ -324,11 +324,7 @@ impl Renderer {
             .near_city_cars
             .as_ref()
             .context("near body bank absent")?;
-        Ok(ready
-            .frame
-            .history
-            .iter()
-            .find(|h| h.id == id)
+        Ok(ready.frame.retained(id)
             .map(|h| ControlledMotion {
                 owner: source.identity(),
                 id,

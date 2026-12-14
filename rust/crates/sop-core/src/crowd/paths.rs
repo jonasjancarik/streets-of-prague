@@ -88,7 +88,7 @@ impl Crowd {
         for (edge, e) in graph.edges().iter().enumerate() {
             running += e.path().length();
             reach.push(running);
-            let edge = u16::try_from(edge).map_err(|_| Error::Limit("crowd index edge ordinal"))?;
+            let edge = u32::try_from(edge).map_err(|_| Error::Limit("crowd index edge ordinal"))?;
             let mut acc = 0.;
             for (point, p) in e.path().pts().windows(2).enumerate() {
                 let a = p[0];
@@ -101,20 +101,21 @@ impl Crowd {
                 segments.push(IndexedSegment {
                     cell,
                     edge,
-                    point: u16::try_from(point).map_err(|_| Error::Limit("crowd index point ordinal"))?,
-                    ordinal: u16::try_from(segments.len()).map_err(|_| Error::Limit("crowd index segment ordinal"))?,
+                    point: u32::try_from(point).map_err(|_| Error::Limit("crowd index point ordinal"))?,
                     start: acc,
                 });
                 acc += length;
             }
             indexed.push(e.clone());
         }
-        segments.sort_unstable_by_key(|s| (s.cell, s.ordinal));
-        self.sides
-            .retain(|serial, _| graph.edges().iter().any(|e| e.serial().0 == *serial));
-        for m in self.sides.values_mut() {
+        segments.sort_unstable_by_key(|s| (s.cell, s.edge, s.point));
+        // WalkGraph appends increasing serials and retains survivors in
+        // place. A retired and reloaded street has a different serial.
+        debug_assert!(indexed.windows(2).all(|pair| pair[0].serial().0 < pair[1].serial().0));
+        self.sides.retain(|serial, m| {
             m.at = f64::NEG_INFINITY;
-        }
+            indexed.binary_search_by_key(serial, |e| e.serial().0).is_ok()
+        });
         self.cache_bytes = self
             .sides
             .values()
@@ -134,9 +135,9 @@ impl Crowd {
     pub(super) fn segments_in_cell(&self, cell: [i32; 2]) -> impl Iterator<Item = Segment<'_>> {
         let start = self.segments.partition_point(|s| s.cell < cell);
         self.segments[start..].iter().take_while(move |s| s.cell == cell).map(|s| {
-            let edge = &self.indexed[usize::from(s.edge)];
+            let edge = &self.indexed[s.edge as usize];
             let points = edge.path().pts();
-            let point = usize::from(s.point);
+            let point = s.point as usize;
             Segment { edge, a: points[point], b: points[point + 1], start: s.start }
         })
     }
@@ -613,7 +614,10 @@ impl Crowd {
         };
         // Retained bounded candidates, exact adjacency order, no per-turn allocation.
         self.turn_opts.clear();
-        for (e, fwd) in graph.adjacent(node) {
+        // Keep only offsets into the immutable adjacency for this turn.
+        // Cloning the chosen edge is sufficient even with repeated endpoints.
+        let adjacent = graph.adjacent(node);
+        for (index, (e, _)) in adjacent.iter().enumerate() {
             if !q.charge() {
                 break;
             }
@@ -624,7 +628,11 @@ impl Crowd {
                 q.fault.set(Some(Error::Limit("crowd turn candidates")));
                 break;
             }
-            self.turn_opts.push((e.clone(), *fwd));
+            let Ok(index) = u32::try_from(index) else {
+                q.fault.set(Some(Error::Limit("crowd turn ordinal")));
+                break;
+            };
+            self.turn_opts.push(index);
         }
         let n = self.turn_opts.len();
         let mut x = q.random(r) * n as f64;
@@ -637,7 +645,7 @@ impl Crowd {
             k += 1;
         }
         if n > 0 {
-            let (e, fwd) = &self.turn_opts[k];
+            let (e, fwd) = &adjacent[self.turn_opts[k] as usize];
             p.edge = e.clone();
             p.forward = *fwd
         } else {

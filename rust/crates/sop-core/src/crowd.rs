@@ -37,6 +37,20 @@ pub struct Limits {
     pub cache_bytes: usize,
     pub work: usize,
 }
+impl Limits {
+    /// Streamed Worlds and metadata share the WalkGraph. Use its finite
+    /// production ceilings while charging only the actual resident index.
+    pub fn streamed(graph: &WalkGraph, people: usize) -> Self {
+        let limits = graph.budget().limits();
+        let ceiling = crate::network::GraphLimits::default();
+        Self {
+            people,
+            edges: limits.edges.min(ceiling.edges),
+            segments: limits.points.min(ceiling.points),
+            ..Self::default()
+        }
+    }
+}
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -207,13 +221,13 @@ struct Sides {
     _allocation: OwnedAllocation,
 }
 // Sorted by cell then original graph/point ordinal. Geometry remains in the
-// existing indexed Arc owner; all 65,536 allowed segments fit u16 ordinals.
+// existing indexed Arc owner. Two u32 ordinals fit the original 24 bytes.
 struct IndexedSegment {
     cell: [i32; 2],
     start: f64,
-    edge: u16,
-    point: u16,
-    ordinal: u16,
+    // The pair is the original insertion order, including equal-cell ties.
+    edge: u32,
+    point: u32,
 }
 const _: () = assert!(std::mem::size_of::<IndexedSegment>() == 24);
 struct Segment<'a> {
@@ -342,7 +356,7 @@ pub struct Crowd {
     // anywhere() total in its own summation order; same lease as `indexed`.
     reach: Vec<f64>,
     total_length: f64,
-    turn_opts: Vec<(Arc<WalkEdge>, bool)>,
+    turn_opts: Vec<u32>,
     index_allocation: Option<OwnedAllocation>,
     _allocation: OwnedAllocation,
     graph_budget: crate::network::GraphBudget,
@@ -364,8 +378,8 @@ impl Crowd {
     pub fn new(graph: &WalkGraph, limits: Limits) -> Result<Self, Error> {
         if limits.people == 0
             || limits.people > MAX_PEOPLE
-            || limits.edges > 8192
-            || limits.segments > 65_536
+            || limits.edges > crate::network::GraphLimits::default().edges
+            || limits.segments > crate::network::GraphLimits::default().points
             || limits.stations < 2
             || limits.stations > 4096
             || limits.cache_bytes > 16 * 1024 * 1024
@@ -386,6 +400,9 @@ impl Crowd {
         turn_opts
             .try_reserve_exact(limits.edges)
             .map_err(|_| Error::Limit("crowd turn allocation"))?;
+        if turn_opts.capacity() > limits.edges {
+            return Err(Error::Limit("crowd turn capacity"));
+        }
         let mut out = Self {
             hold_scope:waiting::new_scope()?,hold_generation:0,
             people,
@@ -430,7 +447,7 @@ impl Crowd {
     fn roster_bytes(limits: Limits) -> usize {
         std::mem::size_of::<Self>()
             + limits.people * (std::mem::size_of::<Civilian>() + std::mem::size_of::<i32>())
-            + limits.edges * std::mem::size_of::<(Arc<WalkEdge>, bool)>()
+            + limits.edges * std::mem::size_of::<u32>()
             + 64
     }
     pub fn capacity(&self) -> usize {

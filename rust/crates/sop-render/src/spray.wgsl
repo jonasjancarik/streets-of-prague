@@ -13,14 +13,14 @@ struct SprayOut{@builtin(position)clip:vec4<f32>,@location(0)q:vec2<f32>,@locati
  var across=0.;if alpha>0.&&view.z<0.{across=spray.control.y*1.4*.9*(.6+k)/(-view.z);}
  let q=quad[v];var o:SprayOut;o.clip=vec4(clip.xy+q*across/spray.control.xy*clip.w,clip.zw);o.q=q;o.alpha=alpha;o.depth=-view.z;
  // A flat depth-tested sprite slices a sharp chord through the road.
- // Feather near the tyre's emission plane. The original depth test is
- // authoritative on grades, bridges and around the rest of the car.
+ // Fade up from zero at the emission road plane to the full Source
+ // alpha at tyre height. The actual depth test still owns occlusion.
  let radius=1.4*.9*(.6+k)*spray.control.w;
  o.clearance=.25+age*(velocity.y-4.9*age)+dot(q,spray.view[1].xy)*radius;
  return o;
 }
 @fragment fn fs_spray(i:SprayOut)->@location(0)vec4<f32>{
- let alpha=i.alpha*(1.-smoothstep(.1,1.,length(i.q)))*.3*smoothstep(-.02,.12,i.clearance);if alpha<.004{discard;}
+ let alpha=i.alpha*(1.-smoothstep(.1,1.,length(i.q)))*.3*smoothstep(0.,.25,i.clearance);if alpha<.004{discard;}
  let colour=min(max(spray.tint.rgb*1.1,vec3(.26,.28,.3)),vec3(.9));
  return weather_effect_rgba(colour,alpha,i.depth,spray.tint.w);
 }

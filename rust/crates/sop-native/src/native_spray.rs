@@ -97,7 +97,11 @@ impl App {
         Some(serde_json::json!({"time":state.ring.time,"laid":tracks.laid,"rows":rows}))
     }
 
-    fn spray_body(&self, key: Key) -> Option<(&sop_core::driving::Car,&sop_core::support::Support)> {
+    fn spray_body<'a>(
+        &'a self,
+        key: Key,
+        parked: &mut impl Iterator<Item = &'a sop_core::traffic::ParkedCar>,
+    ) -> Option<(&'a sop_core::driving::Car, &'a sop_core::support::Support)> {
         match key {
             Key::Original => self
                 .player_vehicle
@@ -117,9 +121,13 @@ impl App {
                     .map(|v| (&v.car,&v.support))
                     // The accepted light picture also contains genuine logical
                     // parked cars, before their lease moves into Motion/Traffic.
-                    .or_else(|| self.parking.live.as_ref()
-                        .and_then(|r| r.logical().find(|p| p.id() == id))
-                        .map(|p| (p.car(),p.support())))
+                    // Shade and lights visit the current logical owners in
+                    // registry order. Walk that same iterator once, including
+                    // any gaps from the cutaway or radius. Retained wheel
+                    // histories and reordered pictures use the full lookup.
+                    .or_else(|| parked.find(|p| p.id() == id)
+                        .or_else(|| self.parking.live.as_ref()?.logical().find(|p| p.id() == id))
+                        .map(|p| (p.car(), p.support())))
             }
         }
     }
@@ -177,8 +185,8 @@ impl App {
                 state.epoch = self.scene_epoch;
                 state.map = Arc::downgrade(&map);
             }
-            state.ring.retain(|key| self.spray_body(key).is_some());
-            state.tracks.retain(|key| self.spray_body(key).is_some());
+            state.ring.retain(|key| self.spray_body(key, &mut std::iter::empty()).is_some());
+            state.tracks.retain(|key| self.spray_body(key, &mut std::iter::empty()).is_some());
             let weather=self.progress.weather.conditions();
             let snow=weather.cover*(1.-weather.cleared);
             let world=self.streaming.as_ref().context("skid world unavailable")?;
@@ -186,6 +194,7 @@ impl App {
             let cut = self.standing_tree_cut()?;
             // Source order: controlled, loose, traffic, police, fire, medical. Within a
             // family use the current actual picture order; never add an Original alias.
+            let mut parked = self.parking.live.iter().flat_map(|r| r.logical());
             for family in 0..6 {
                 let mut failure = None;
                 self.street_lamps.vehicles.spray_bodies(|key, ground, loose| {
@@ -200,7 +209,7 @@ impl App {
                     else if matches!(key, Key::City(id) if self.medical.owner.as_ref().is_some_and(|p| p.vehicle(id).is_some())) { 5 }
                     else { 2 };
                     if rank != family { return; }
-                    let Some((car,support)) = self.spray_body(key) else {
+                    let Some((car,support)) = self.spray_body(key, &mut parked) else {
                         failure = Some(anyhow::anyhow!("spray actual picture Car absent")); return;
                     };
                     if !crate::native_vehicle_lights::drawn(view, cut, controlled, [car.x,car.y], ground) {

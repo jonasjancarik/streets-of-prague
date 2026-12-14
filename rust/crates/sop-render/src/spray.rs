@@ -423,6 +423,30 @@ impl Ready {
 mod tests {
     use super::*;
     #[test]
+    fn descending_lidicka_drops_fade_before_the_flat_quad_hits_the_road() {
+        // Full-city estate, captured at 24 km/h. The low right drop's
+        // projected centre is only 14 cm above the emission road plane.
+        let now = 6.083_333_5_f32;
+        let clearance = |born: f32, up: f32| {
+            let age = now - born;
+            0.25 + age * (up - 4.9 * age)
+        };
+        let fade = |height: f32| {
+            let x = (height / 0.25).clamp(0., 1.);
+            x * x * (3. - 2. * x)
+        };
+        let low = clearance(5.680_121_4, 1.710_460_5);
+        assert!((0.13..0.15).contains(&low));
+        assert!((0.5..0.7).contains(&fade(low)));
+        assert_eq!(fade(0.), 0.);
+        assert!(fade(0.04) < 0.07);
+        assert_eq!(fade(clearance(5.930_576, 1.538_395)), 1.);
+        for code in [shader().unwrap(), vertex_shader().unwrap()] {
+            assert!(code.contains("smoothstep(0.,.25,i.clearance)"));
+            assert!(code.contains("smoothstep(.1,1.,length(i.q))"));
+        }
+    }
+    #[test]
     fn held_world_spray_reprojects_current_camera_and_recovery_without_advancing_ring() {
         use crate::{atmosphere::{SourceAtmosphereInput,source_sky},lighting::{SourceLightingInput,LightingWeather,LightTune,GradeTune}};
         let sky=source_sky(SourceAtmosphereInput{lighting:SourceLightingInput{sec_of_day:43200.,day_of_year:180.,weather:LightingWeather{cloud:0.6,mist:0.2,cover:0.,flash:0.},street:true,real_seconds:1.,curve:true},rain:0.6,storm:0.,snow:0.,sky_height:200.,eye_reach:500.,mist_haze:0.2,show_dome:true},LightTune::SOURCE,GradeTune::SOURCE).unwrap();

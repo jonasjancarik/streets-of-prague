@@ -35,7 +35,7 @@ impl Dents {
         }
         out
     }
-    pub fn validate(self) -> anyhow::Result<()> {
+    pub fn validate(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.rows.iter().flatten().flatten().all(|v| v.is_finite())
                 && self.rows.iter().all(|[p, d]| p[3] != 0. || d[3] == 0.),
