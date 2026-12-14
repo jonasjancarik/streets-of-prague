@@ -115,8 +115,8 @@ fn charge(work: &mut usize, n: usize) -> Result<(), Error> {
     *work -= n;
     Ok(())
 }
-/// Existing NativeKnown foot collision policy, with explicit missing support.
-/// It does not certify full Source fence/country/effective-ground equivalence.
+/// Source tiles.ts walkAccess for courier selection and handoff, with explicit
+/// support readiness before any choice or random draw.
 pub fn accessible(
     world: &impl Ground,
     a: [f64; 2],
@@ -160,10 +160,6 @@ pub fn accessible(
         }
         for [ox, oy] in [
             [0., 0.],
-            [0.3, 0.],
-            [-0.3, 0.],
-            [0., 0.3],
-            [0., -0.3],
             [nx, ny],
             [-nx, -ny],
         ] {
@@ -171,9 +167,13 @@ pub fn accessible(
             if !world.ready(x + ox, y + oy) {
                 return Err(Error::Unready("actual foot clearance coverage"));
             }
-            if world.cell_at(x + ox, y + oy, 0, z) != 0 {
+            if world.walker_cell_at(x + ox, y + oy, 0, z) != 0 {
                 return Ok(false);
             }
+        }
+        charge(work,1)?;
+        if world.crowd_fence(x,y,0.15,0.,&|_,_|true).map_err(|_|Error::Unready("foot fence coverage"))?{
+            return Ok(false);
         }
         previous = z;
     }

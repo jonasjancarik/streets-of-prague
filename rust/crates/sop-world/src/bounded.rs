@@ -1648,6 +1648,20 @@ impl World {
     }
     pub(crate) fn landmark_base_grid(&self) -> &[u8] { &self.cells }
     pub fn landmark_base_grid_digest(&self)->[u8;32]{self.base_grid_digest}
+    /// Registered fence sections have their own Source player probe. Keep the
+    /// pristine constructor grid and every overlapping non-fence solid intact.
+    pub fn walker_cell_with_base(&self,x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {
+        if base.is_none() && self.fence_sections.get().is_some() && self.fence_raster_only(x,y){
+            self.cell_at_base(x,y,level,z,Some(false))
+        }else{self.cell_at_base(x,y,level,z,base)}
+    }
+    fn fence_raster_only(&self,x:f64,y:f64)->bool{
+        if self.fence_only.is_empty() || !(x>=self.bounds[0]&&y>=self.bounds[1]&&x<self.bounds[2]&&y<self.bounds[3]){return false;}
+        let col=((x-self.bounds[0])*2.) as usize;
+        let row=((y-self.bounds[1])*2.) as usize;
+        let index=row*self.width+col;
+        self.fence_only.get(index/64).is_some_and(|word|word&(1<<(index%64))!=0)
+    }
     pub fn cell_at_with_base(&self, x:f64,y:f64,level:i32,z:f64,base:Option<bool>)->u8 {
         self.cell_at_base(x,y,level,z,base)
     }
@@ -2022,6 +2036,15 @@ impl sop_core::play::Ground for World {
     }
     fn has_levels(&self, _x: f64, _y: f64) -> bool {
         !self.levels.is_empty()
+    }
+    fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8 {
+        self.walker_cell_with_base(x,y,level,z,None)
+    }
+    fn crowd_fence(&self,x:f64,y:f64,r:f64,up:f64,include:&dyn Fn(i32,i32)->bool)->Result<bool,sop_core::network::NetworkError>{
+        Ok(self.fence_sections.get().is_some_and(|s|{
+            let tile=&self.tiles[0].metadata;
+            include(tile.i,tile.j) && s.blocks(x,y,r,up)
+        }))
     }
     fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
         self.cell_at(x, y, level, z)

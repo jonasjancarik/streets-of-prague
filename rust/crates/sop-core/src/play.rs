@@ -60,6 +60,11 @@ pub trait Ground {
     fn cell_at(&self, x: f64, y: f64, _level: i32, _z: f64) -> u8 {
         self.base_cell(x, y)
     }
+    /// Five-point on-foot stencil. Providers with independent standing sections
+    /// exclude only their own fence raster and preserve every other obstacle.
+    fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8 {
+        self.cell_at(x,y,level,z)
+    }
     fn revision(&self, _x: f64, _y: f64) -> u64 {
         0
     }
@@ -111,6 +116,9 @@ impl<T: Ground + ?Sized> Ground for std::sync::Arc<T> {
     }
     fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
         (**self).cell_at(x, y, level, z)
+    }
+    fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
+        (**self).walker_cell_at(x,y,level,z)
     }
     fn revision(&self, x: f64, y: f64) -> u64 {
         (**self).revision(x, y)
@@ -433,7 +441,7 @@ impl Game {
         };
         if self.driving {
             let view = car_support.view(ground);
-            let door = vehicle.exit_door(|[x, y]| !ready(x, y) || foot_blocked(&view, x, y))?;
+            let door = vehicle.exit_door(|[x, y]| !ready(x, y) || view.walker_stencil(x,y) || self.walker.fence_blocked(ground,view.level==crate::support::ROOFTOP,x,y).unwrap_or(true))?;
             let mut approach = vehicle.approach(door, [car.x, car.y]);
             approach.goal = approach.beside;
             Some(Plan::Exit {
@@ -462,7 +470,7 @@ impl Game {
             let view = walker_support.view(ground);
             let approach = vehicle
                 .entry_door([self.walker.x, self.walker.y], |[x, y]| {
-                    !ready(x, y) || foot_blocked(&view, x, y)
+                    !ready(x, y) || view.walker_stencil(x,y) || self.walker.fence_blocked(ground,view.level==crate::support::ROOFTOP,x,y).unwrap_or(true)
                 })
                 .map(|door| vehicle.approach(door, [self.walker.x, self.walker.y]));
             Some(Plan::Enter {
@@ -652,7 +660,7 @@ impl Game {
                 ctl,
                 &mut self.walker_support,
                 ground,
-                |x, y| foot_blocked(&walk_ground, x, y) || car_solid(x, y),
+                |x, y| walk_ground.walker_stencil(x,y) || car_solid(x, y),
                 crate::flight::MotionOptions {
                     figure_size: if self.view == View::Overhead {
                         1.35

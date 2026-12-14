@@ -71,18 +71,18 @@ fn foot_support(game: &Game, world: &impl Ground) -> Result<Support, Error> {
     }
     Ok(support)
 }
-fn exit_blocked(world: &impl Ground, support: &Support, p: [f64; 2]) -> Result<bool, Error> {
+fn exit_blocked(game:&Game,world: &impl Ground, support: &Support, p: [f64; 2]) -> Result<bool, Error> {
     let z = support.height.ok_or(Error::InvalidGame)?;
     for d in [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]] {
         let [x, y] = [p[0] + d[0], p[1] + d[1]];
         if !world.ready(x, y) {
             return Err(Error::Unready);
         }
-        if world.cell_at(x, y, support.level.unwrap_or(0), z) != 0 {
+        if world.walker_cell_at(x, y, support.level.unwrap_or(0), z) != 0 {
             return Ok(true);
         }
     }
-    Ok(false)
+    game.walker.fence_blocked(world,support.level==Some(ROOFTOP),p[0],p[1]).map_err(|_|Error::Unready)
 }
 pub(super) struct ExitPlacement {
     pub(super) point: [f64; 2],
@@ -111,7 +111,7 @@ pub(super) fn prepare_exit_at(game:&Game,world:&impl Ground,at:Option<[f64;2]>)-
     for side in if at.is_some(){&[][..]}else{&[1.,-1.][..]} {
         let offset = side * (c.dimensions().width / 2. + 0.8);
         let p = [c.x - c.h.sin() * offset, c.y + c.h.cos() * offset];
-        if !exit_blocked(world, &support, p)? {
+        if !exit_blocked(game,world, &support, p)? {
             point = Some(p);
             break;
         }
@@ -548,6 +548,14 @@ pub fn exit_readiness(game: &Game, world: &impl Ground) -> Result<Option<[f64; 2
 }
 struct ExitQuery<'a,G>{world:&'a G,missing:std::cell::Cell<Option<[f64;2]>>}
 impl<G:Ground> Ground for ExitQuery<'_,G> {
+    fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
+        self.world.walker_cell_at(x,y,level,z)
+    }
+    fn crowd_fence(&self,x:f64,y:f64,r:f64,up:f64,include:&dyn Fn(i32,i32)->bool)->Result<bool,sop_core::network::NetworkError>{
+        let hit=self.world.crowd_fence(x,y,r,up,include);
+        if hit.is_err()&&self.missing.get().is_none(){self.missing.set(Some([x,y]));}
+        hit
+    }
     fn ready_region(&self, bounds:[[f64;2];2])->bool {self.world.ready_region(bounds)}
     fn height(&self, x: f64, y: f64) -> f64 {
         self.world.height(x, y)

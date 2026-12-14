@@ -229,9 +229,8 @@ impl<G: Ground> Foot<'_, G> {
         self.charge(1)?;
         Ok(self.world.level_height(p[0], p[1], level))
     }
-    /// Source short-connector sampling/slope/shoulders, with the current native
-    /// player's five-point 0.3m foot clearance too. Full Source fences remain a
-    /// separate NativeKnown fidelity gap, never a forged ready registry.
+    /// Source walkAccess probes centre, both shoulders and standing sections.
+    /// Boat landing search additionally requires the entire dry foot stencil.
     #[expect(clippy::result_large_err, reason = "bounded synchronous command reply")]
     fn access(&self, a: Point, b: Point, level: i32) -> Result<bool, Reply> {
         if !valid(a) || !valid(b) {
@@ -263,15 +262,10 @@ impl<G: Ground> Foot<'_, G> {
             if !z.is_finite() || (z - previous).abs() > 0.75 {
                 return Ok(false);
             }
-            for [ox, oy] in [
-                [0., 0.],
-                [0.3, 0.],
-                [-0.3, 0.],
-                [0., 0.3],
-                [0., -0.3],
-                [nx, ny],
-                [-nx, -ny],
-            ] {
+            let shoulders=[[0.,0.],[nx,ny],[-nx,-ny]];
+            let dry=[[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3],[nx,ny],[-nx,-ny]];
+            let probes=if self.dry.is_some(){&dry[..]}else{&shoulders[..]};
+            for &[ox,oy] in probes {
                 let p = [x + ox, y + oy];
                 self.ready(p)?;
                 self.charge(1)?;
@@ -279,9 +273,13 @@ impl<G: Ground> Foot<'_, G> {
                     self.charge(1)?;
                     match water(p){Some(false)=>{},Some(true)=>return Ok(false),None=>return Err(Reply::Unready{revision:self.revision,point:p,reason:"boat approach water readiness"})}
                 }
-                if self.world.cell_at(p[0], p[1], level, z) != 0 {
+                if self.world.walker_cell_at(p[0], p[1], level, z) != 0 {
                     return Ok(false);
                 }
+            }
+            self.charge(1)?;
+            if self.world.crowd_fence(x,y,0.15,0.,&|_,_|true).map_err(|e|error(self.revision,e))?{
+                return Ok(false);
             }
             previous = z;
         }

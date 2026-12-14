@@ -452,7 +452,8 @@ impl NativeCrowd {
             .as_ref()
             .and_then(|r| r.active)
             .ok_or(NetworkError::Invalid("missing approaching person"))?;
-        self.core.source_passenger_approach(id, car)
+        self.core.source_passenger_approach(id, car)?;
+        self.publish_passenger_motion(id)
     }
     pub(crate) fn depart_mission(
         &mut self,
@@ -465,7 +466,24 @@ impl NativeCrowd {
             .as_ref()
             .and_then(|r| r.active)
             .ok_or(NetworkError::Invalid("missing departing person"))?;
-        self.core.source_passenger_depart(id, velocity)
+        self.core.source_passenger_depart(id, velocity)?;
+        self.publish_passenger_motion(id)
+    }
+    // Approach and departure change state and velocity without changing support.
+    // Publish before the next traffic query, including newly off-sidewalk actors.
+    fn publish_passenger_motion(&mut self, id: CityActorId) -> Result<(), NetworkError> {
+        let i = self.indices[id.slot() as usize] as usize;
+        let actor = self.core.people().get(i).filter(|a| a.id() == id)
+            .ok_or(NetworkError::Invalid("passenger motion identity"))?;
+        let pose = self.poses.get_mut(i).filter(|p| p.id == id)
+            .ok_or(NetworkError::Invalid("passenger motion pose"))?;
+        if !pose.held {
+            pose.revision = actor.pose_revision();
+            pose.state = actor.person().state;
+        }
+        self.prepared = false;
+        self.rebuild_people();
+        Ok(())
     }
     pub(crate) fn release_waiting_mission(&mut self, t: &MissionToken) -> Result<(), NetworkError> {
         self.check_mission(t)?;

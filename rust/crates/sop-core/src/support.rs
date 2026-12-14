@@ -311,6 +311,12 @@ pub struct View<'a, G: Ground> {
     pub level: i32,
     pub height: f64,
 }
+impl<G:Ground> View<'_,G>{
+    pub fn walker_stencil(&self,x:f64,y:f64)->bool {
+        [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]].into_iter()
+            .any(|[dx,dy]|self.world.walker_cell_at(x+dx,y+dy,self.level,self.height)!=0)
+    }
+}
 impl<G: Ground> Ground for View<'_, G> {
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.world.road_at(x, y)

@@ -320,14 +320,14 @@ impl Walker {
         if self.flight.is_some() {
             return;
         }
-        self.update_with_ledge(dt, ctl, figure_size, blocked, |_| false);
+        self.update_with_ledge(dt, ctl, figure_size, |_,x,y|blocked(x,y), |_| false);
     }
     pub(crate) fn update_with_ledge(
         &mut self,
         dt: f64,
         ctl: Controls,
         figure_size: f64,
-        blocked: impl Fn(f64, f64) -> bool,
+        blocked: impl Fn(&Self,f64, f64) -> bool,
         mut leave_ledge: impl FnMut(&mut Self) -> bool,
     ) {
         if self.down > 0. {
@@ -335,10 +335,10 @@ impl Walker {
             let k = (-4. * dt).exp();
             self.vx *= k;
             self.vy *= k;
-            if !blocked(self.x + self.vx * dt, self.y) {
+            if !blocked(self,self.x + self.vx * dt, self.y) {
                 self.x += self.vx * dt;
             }
-            if !blocked(self.x, self.y + self.vy * dt) {
+            if !blocked(self,self.x, self.y + self.vy * dt) {
                 self.y += self.vy * dt;
             }
             if self.down < 1.25 / 1.5 {
@@ -406,10 +406,10 @@ impl Walker {
         if self.jumping() && self.z > 0.45 && leave_ledge(self) {
             return;
         }
-        if !blocked(self.x + self.vx * dt, self.y) {
+        if !blocked(self,self.x + self.vx * dt, self.y) {
             self.x += self.vx * dt;
         }
-        if !blocked(self.x, self.y + self.vy * dt) {
+        if !blocked(self,self.x, self.y + self.vy * dt) {
             self.y += self.vy * dt;
         }
         let pace = if self.side.abs() > self.speed.abs() {

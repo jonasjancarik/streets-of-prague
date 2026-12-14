@@ -48,11 +48,16 @@ fn setup(second: bool, level: i32) -> (Navigation, Coverage) {
 struct Cells {
     level: i32,
     wall: bool,
+    fence:bool,
     missing: bool,
     missing_goal: bool,
     calls: Cell<usize>,
 }
 impl Ground for Cells {
+    fn crowd_fence(&self,x:f64,y:f64,r:f64,up:f64,_:&dyn Fn(i32,i32)->bool)->Result<bool,sop_core::network::NetworkError>{
+        assert_eq!((r,up),(0.15,0.));
+        Ok(self.fence&&x>440.&&y>52.)
+    }
     fn ready(&self, x: f64, y: f64) -> bool {
         !self.missing
             && !(self.missing_goal && x > 440. && y > 52.)
@@ -96,6 +101,7 @@ fn cells(level: i32) -> Cells {
     Cells {
         level,
         wall: false,
+        fence:false,
         missing: false,
         missing_goal: false,
         calls: Cell::new(0),
@@ -217,6 +223,15 @@ fn missing_graph_support_outside_and_known_blocked_goal_remain_distinct() {
         &serde_json::json!([450., 50.]),
         "blocked pin was advertised as walkable"
     );
+    let mut fenced=cells(0);
+    fenced.fence=true;
+    let stopped=serde_json::to_value(query(&nav,&coverage,&fenced,&me,goal())).unwrap();
+    assert_eq!(stopped["nearest_path"],true);
+    assert_eq!(stopped["gap"],5.);
+    fenced.fence=false;
+    let open=serde_json::to_value(query(&nav,&coverage,&fenced,&me,goal())).unwrap();
+    assert_eq!(open["nearest_path"],false);
+    assert_eq!(open["gap"],0.);
     let mut missing_pin = cells(0);
     missing_pin.missing_goal = true;
     assert!(
@@ -230,6 +245,11 @@ fn missing_graph_support_outside_and_known_blocked_goal_remain_distinct() {
 
 struct Files(std::path::PathBuf);
 impl sop_world::AssetSource for Files {
+    async fn read_optional(&self,p:&str)->anyhow::Result<Option<Vec<u8>>>{
+        match std::fs::read(self.0.join(p)){
+            Ok(v)=>Ok(Some(v)),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(e.into())
+        }
+    }
     async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
         Ok(std::fs::read(self.0.join(p))?)
     }
@@ -264,7 +284,11 @@ fn actual_andel_road_end_has_a_native_world_walking_path_not_a_driving_shortcut(
     };
     let tile = coverage.at(from).unwrap();
     assert_eq!(coverage.at([goal.x, goal.y]), Some(tile));
-    let prepared = immediate(TileBytes::fetch(&source, &index, tile))?.build(index)?;
+    let sources=Arc::new(immediate(sop_world::tile_sources::TileSources::fetch(&source))?);
+    let prepared = immediate(TileBytes::fetch(&source, &index, tile))?
+        .with_mapped_fences_request(sop_world::mapped_fences::Request::Requested)
+        .build_with_sources(index,Some(sources))?;
+    assert!(prepared.mapped_fences.as_ref().is_ok_and(Option::is_some));
     let world = prepared.world.clone();
     let mut cache = Cache::new(Budget {
         tiles: 1,

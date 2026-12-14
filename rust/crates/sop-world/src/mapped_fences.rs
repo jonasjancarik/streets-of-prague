@@ -530,6 +530,18 @@ mod tests {
             assert!(p.check(&tile.world, wrong).is_err());
             assert_eq!(p.sections().len(), sections);
             assert_eq!(p.stats.vertices, counts);
+            if id==TileId(2,1){
+                use sop_core::play::Ground;
+                let world=&tile.world;
+                assert!(p.sections().iter().any(|s|{
+                    let [a,b,c,d]=s.endpoints.map(f64::from);
+                    let (x,y)=((a+c)*0.5,(b+d)*0.5);
+                    let z=world.ground(x,y);
+                    world.cell_at(x,y,0,z)==255 && world.walker_cell_at(x,y,0,z)==0
+                        && world.crowd_fence(x,y,0.15,0.,&|_,_|true)==Ok(true)
+                        && world.crowd_fence(x,y,0.15,9.,&|_,_|true)==Ok(false)
+                }),"real fence-only raster cell and jump-clear section");
+            }
             if capture {
                 let rock=tile.physics.as_ref().unwrap().as_ref().unwrap();
                 let layer=rock.layers().iter().find(|l|l.provenance()==crate::physics_source::Provenance::MappedFence).unwrap();

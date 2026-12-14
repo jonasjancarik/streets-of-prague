@@ -22,20 +22,22 @@ pub fn foot_recoil(game:&mut Game,world:&impl Ground,before:[f64;2],delta:[f64;2
     let w=&mut game.walker;
     let distance=(w.x-before[0]).hypot(w.y-before[1]);
     let view=game.walker_support.view(world);
-    let point=unblocked_step([w.x,w.y],delta,&view);
+    let point=unblocked_step([w.x,w.y],delta,world,|from,[x,y]|{
+        view.walker_stencil(x,y)||w.fence_from(world,view.level==sop_core::support::ROOFTOP,from,[x,y]).unwrap_or(true)
+    });
     w.x=point[0];
     w.y=point[1];
     game.distance_walked+=(w.x-before[0]).hypot(w.y-before[1])-distance;
     game.walker_support.track(world,w.x,w.y);
 }
-fn unblocked_step(mut p:[f64;2],delta:[f64;2],view:&impl Ground)->[f64;2]{
+fn unblocked_step(mut p:[f64;2],delta:[f64;2],view:&impl Ground,blocked:impl Fn([f64;2],[f64;2])->bool)->[f64;2]{
     for i in 0..2 {
         if delta[i]==0.{continue;}
         let mut next=p;
         next[i]+=delta[i];
         let [x,y]=next;
         if [[0.,0.],[0.3,0.],[-0.3,0.],[0.,0.3],[0.,-0.3]].iter().all(|d|view.ready(x+d[0],y+d[1]))
-            && !sop_core::play::foot_blocked(view,x,y){p=next;}
+            && !blocked(p,next){p=next;}
     }
     p
 }
@@ -47,9 +49,10 @@ fn sweep_recoil_tests_each_axis_against_ready_foot_stencil(){
         fn solid(&self,x:f64,y:f64)->bool{x>0.35 && y>0.}
         fn height(&self,_:f64,_:f64)->f64{0.}
     }
-    assert_eq!(unblocked_step([0.,0.],[-0.1,0.2],&Corner),[0.,0.2]);
-    assert_eq!(unblocked_step([0.,0.],[0.1,0.2],&Corner),[0.1,0.]);
-    assert_eq!(unblocked_step([0.,0.2],[0.1,0.2],&Corner),[0.,0.4]);
+    let blocked=|_:[f64;2],[x,y]:[f64;2]|sop_core::play::foot_blocked(&Corner,x,y);
+    assert_eq!(unblocked_step([0.,0.],[-0.1,0.2],&Corner,blocked),[0.,0.2]);
+    assert_eq!(unblocked_step([0.,0.],[0.1,0.2],&Corner,blocked),[0.1,0.]);
+    assert_eq!(unblocked_step([0.,0.2],[0.1,0.2],&Corner,blocked),[0.,0.4]);
 }
 
 /// Borrows the one solve through the later Source tram contact phase. The

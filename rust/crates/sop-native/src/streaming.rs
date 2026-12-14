@@ -2298,8 +2298,11 @@ impl<'a> PreparedGround<'a> {
     }
 }
 impl Ground for PreparedGround<'_> {
+    fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
+        self.world(x,y).map_or(255,|w|w.walker_cell_at(x,y,level,z))
+    }
     fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
-        self.stream.map_or(Ok(false), |s| s.standing_fence(x,y,radius,up,include))
+        self.stream.map_or_else(||self.bounded.crowd_fence(x,y,radius,up,include), |s| s.standing_fence(x,y,radius,up,include))
     }
     fn road_at(&self, x: f64, y: f64) -> Option<bool> {
         self.world(x, y).and_then(|w| w.road_at(x, y))
@@ -2383,6 +2386,9 @@ impl<'a> GroundView<'a> {
     }
 }
 impl Ground for GroundView<'_> {
+    fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
+        match self {Self::Stream(w)=>w.walker_cell_at(x,y,level,z),Self::Bounded(w)=>w.walker_cell_at(x,y,level,z)}
+    }
     fn crowd_cell(&self,x:f64,y:f64)->u8 {
         match self { Self::Stream(w)=>w.crowd_cell(x,y), Self::Bounded(w)=>w.crowd_cell(x,y) }
     }
@@ -2473,6 +2479,26 @@ impl GroundView<'_> {
         match self {Self::Bounded(w)=>w.ready_region(bounds),Self::Stream(w)=>w.source_crowd_region_ready(bounds)}
     }
 }
+impl Streaming {
+    fn overlay_cell_at(&self, x: f64, y: f64, level: i32, z: f64,walker:bool) -> u8 {
+        if self
+            .coverage
+            .at([x, y])
+            .is_none_or(|id| self.cache.resident(id).is_none_or(|r| r.payload.is_none()))
+        {
+            return 255;
+        }
+        if level == sop_core::support::ROOFTOP {
+            return if (self.rooftop_at(x, y) - z).abs() <= sop_core::support::CLIMB {
+                0
+            } else {
+                255
+            };
+        }
+        let base=match self.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
+        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(self.world(x,y).map_or(255,|w|if walker{w.walker_cell_with_base(x,y,level,z,base)}else{w.cell_at_with_base(x,y,level,z,base)}),x,y,level),x,y,level)
+    }
+}
 impl Ground for Streaming {
     fn crowd_cell(&self,x:f64,y:f64)->u8 {
         let Some(world)=self.world(x,y) else { return 255; };
@@ -2554,23 +2580,11 @@ impl Ground for Streaming {
     fn has_levels(&self, x: f64, y: f64) -> bool {
         self.world(x, y).is_some_and(|w| w.has_levels(x, y))
     }
-    fn cell_at(&self, x: f64, y: f64, level: i32, z: f64) -> u8 {
-        if self
-            .coverage
-            .at([x, y])
-            .is_none_or(|id| self.cache.resident(id).is_none_or(|r| r.payload.is_none()))
-        {
-            return 255;
-        }
-        if level == sop_core::support::ROOFTOP {
-            return if (self.rooftop_at(x, y) - z).abs() <= sop_core::support::CLIMB {
-                0
-            } else {
-                255
-            };
-        }
-        let base=match self.landmark_base_cell(x,y){landmarks::BaseCell::Unready=>return 255,landmarks::BaseCell::Unchanged=>None,landmarks::BaseCell::Authored(blocked)=>Some(blocked)};
-        self.benches.overlay_cell(&self.cache,self.close.overlay_cell(self.world(x,y).map_or(255,|w|w.cell_at_with_base(x,y,level,z,base)),x,y,level),x,y,level)
+    fn walker_cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8 {
+        self.overlay_cell_at(x,y,level,z,true)
+    }
+    fn cell_at(&self,x:f64,y:f64,level:i32,z:f64)->u8{
+        self.overlay_cell_at(x,y,level,z,false)
     }
     fn revision(&self, x: f64, y: f64) -> u64 {
         if self.coverage.at([x,y]).is_some_and(|id|self.landmark_ground_required(id)){return self.joined;}

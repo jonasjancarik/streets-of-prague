@@ -19,6 +19,7 @@ mod native_motion_bridge;
 #[allow(dead_code)]
 #[path = "../src/native_traffic.rs"]
 mod native_traffic;
+mod native_player_vehicle { pub use sop_app::road_player::OriginalRetired; }
 use native_crowd::NativeCrowd;
 use native_mission_passenger::{ActualCar, Context, NativeMissionPassenger, RenderReady};
 use native_motion::Key;
@@ -1011,5 +1012,8 @@ fn ambulance_patient_dropoff_uses_same_actual_city_body_and_source_thirty_metre_
     assert_eq!(provider.tick(1,PassengerStep::Dropoff,plan,Some(key),0.1,&mut context).unwrap(),Outcome::Done{cargo:None});
     assert_eq!(context.crowd.poses().len(),1);assert!(ids.is_live(vehicle.id()));
     assert_eq!(context.crowd.poses()[0].state,sop_core::crowd::State::Flee);
+    let [patient] = context.crowd.pre_traffic() else { panic!("expected one departing patient") };
+    assert_eq!(patient.id, context.crowd.poses()[0].id);
+    assert_eq!([patient.vx, patient.vy], [0., -1.6]);
     provider.release(context.crowd).unwrap();assert!(ids.is_live(vehicle.id()),"passenger cleanup cannot retire the actual ambulance");
 }

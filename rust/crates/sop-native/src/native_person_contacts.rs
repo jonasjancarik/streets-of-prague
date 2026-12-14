@@ -510,13 +510,11 @@ impl NativePersonContacts {
             self.charge()?;
             let x = point[0] + d[0];
             let y = point[1] + d[1];
-            if !ground.ready(x, y) || ground.cell_at(x, y, level, z) != 0 {
+            if !ground.ready(x, y) || ground.walker_cell_at(x, y, level, z) != 0 {
                 return Ok(false);
             }
         }
-        // Same native foot collision/support policy; complete source fences
-        // remain an explicit NativeKnown fidelity gap.
-        Ok(true)
+        Ok(!game.walker.fence_blocked(ground,level==ROOFTOP,point[0],point[1])?)
     }
     /// Once per successful actual Traffic/body frame. Call before final crowd,
     /// avatar/camera extraction and consume ordered effects in this same step.

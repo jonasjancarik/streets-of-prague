@@ -9,6 +9,9 @@ use crate::{
     support::{self, Support},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+#[path="walker_fence_tests.rs"]
+mod walker_fence_tests;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Flight {
     pub height: f64,
@@ -73,6 +76,17 @@ fn water_surface(world: &impl Ground, x: f64, y: f64) -> Result<f64, Waiting> {
     if h.is_finite() { Ok(h) } else { Err([x, y]) }
 }
 impl Walker {
+    /// Source Player.blocked uses current feet height and allows escape from
+    /// inside a rail. The second axis observes any accepted first-axis move.
+    pub fn fence_blocked(&self,world:&impl Ground,roof:bool,x:f64,y:f64)->Result<bool,crate::network::NetworkError>{
+        self.fence_from(world,roof,[self.x,self.y],[x,y])
+    }
+    pub fn fence_from(&self,world:&impl Ground,roof:bool,from:[f64;2],[x,y]:[f64;2])->Result<bool,crate::network::NetworkError>{
+        if roof || self.perch>=0.3{return Ok(false);}
+        let standing=|a,b|world.crowd_fence(a,b,0.15,self.z,&|_,_|true);
+        Ok(standing(x,y)? && !standing(from[0],from[1])?)
+    }
+
     /// Host supplies an actual static upward contact close to this canonical
     /// landing. No policy step, timer, random draw or animation is replayed.
     pub fn land_flight_from_static(&mut self,world:&impl Ground,support:&mut Support)->Result<PlayerOutcomes,[f64;2]>{
@@ -194,11 +208,12 @@ impl Walker {
                 self.fly(dt, ctl, world, support, options.allow_deploy)?
             } else {
                 let waiting = std::cell::Cell::new(None);
+                let roof=support.level==Some(crate::support::ROOFTOP);
                 self.update_with_ledge(
                     dt,
                     ctl,
                     options.figure_size,
-                    |x, y| {
+                    |walker,x, y| {
                         if [[0., 0.], [0.3, 0.], [-0.3, 0.], [0., 0.3], [0., -0.3]]
                             .iter()
                             .any(|d| !world.ready(x + d[0], y + d[1]))
@@ -206,7 +221,10 @@ impl Walker {
                             waiting.set(Some([x, y]));
                             true
                         } else {
-                            blocked(x, y)
+                            blocked(x,y) || walker.fence_blocked(world,roof,x,y).unwrap_or_else(|_|{
+                                waiting.set(Some([x,y]));
+                                true
+                            })
                         }
                     },
                     |w| {

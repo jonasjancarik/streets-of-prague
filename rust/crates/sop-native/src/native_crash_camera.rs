@@ -61,7 +61,7 @@ impl<G: Ground> Sight for Ray<'_, G> {
                 return true;
             };
             if !g.is_finite()
-                || (!water && (g > z - 0.2 || (w.cell_at(x, y, 0, g) != 0 && g + 2.5 > z)))
+                || (!water && (g > z - 0.2 || (w.walker_cell_at(x, y, 0, g) != 0 && g + 2.5 > z)))
             {
                 return true;
             }

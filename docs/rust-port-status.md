@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R503 Walking access and passenger departure (14 Dec 2026)
+
+Walking, landing, exits and contact recoil now separate standing fence sections from the solid foot stencil, preserving overlapping walls, height, escape and coverage checks. Mission access samples the Source centre and shoulders with section clearance and keeps the dry boat checks. Passenger approach and departure now publish the changed state and traffic velocity in the same tick. The ambulance test exposed a stale Walk snapshot after a genuine Flee departure.
+
+Focused checks passed for three movement cases, eight mapped fence tests, nine native contact and streaming checks, 53 passenger suite cases and 15 walking suite cases including the actual swan approach. Native and shared wasm lint passed. Live street, job and responder journeys remain open. R483 remains delivered.
+
 ## R502 Section contacts in the Rapier scene (14 Dec 2026)
 
 Mapped panels now have their own Source IR layer with four faces per section, separate from walls, garden masonry and fixed furniture. R2 uses the current Rapier chassis and mesh BVH for material thresholds, normal impulses, damage, dents and crash notices. Only hit sections yield. The Scene retains their identities for resident views and physics re-entry. Pristine parking cells remain unchanged. Mesh replacement scratch and the 16,384-entry history are charged. The original primitive byte assertion caught a combined subtotal and is now checked separately. Updated the stale R479 record fixture for subsequent crowd and prop allocations, retaining exact byte checks and the 19 MiB cap.

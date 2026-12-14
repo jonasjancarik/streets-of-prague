@@ -171,7 +171,7 @@ impl State {
             f.intent,
             &mut support,
             world,
-            |x, y| sop_core::play::foot_blocked(&walk_ground, x, y),
+            |x, y| walk_ground.walker_stencil(x,y),
             sop_core::flight::MotionOptions {
                 figure_size: f.figure_size,
                 allow_deploy: canopy,
