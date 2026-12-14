@@ -195,6 +195,19 @@ impl State {
     pub fn owns(&self, graph: &DriveGraph) -> bool {
         graph.owns_identity(&self.owner)
     }
+    pub(crate) fn arrival_ready(&self) -> bool {
+        self.credit.is_none() && self.pending.is_none()
+    }
+    /// fire.ts reset clears the blaze map. Blame is a WeakSet and survives
+    /// for cars still owned after teleportTo, including the player's car.
+    pub(crate) fn reset_for_arrival(&mut self) {
+        debug_assert!(self.arrival_ready());
+        self.entries.clear();
+        self.added.clear();
+        self.index = 0;
+        self.stage = Stage::Scan;
+        self.hold = None;
+    }
     pub fn finished(&self,stamp:u64)->bool{self.completed==Some(stamp)}
     /// Only actual Source object retirement/GC may forget blame. Withdrawing
     /// a fine draw, Scene body or blaze outside700m does not retire the car.
@@ -490,6 +503,21 @@ mod tests{
         fn retired(&mut self,_:Key)->Result<bool,NetworkError>{Ok(self.collected)}
     }
     #[test]
+    fn arrival_clears_the_blaze_and_preserves_a_surviving_cars_blame() {
+        let graph=DriveGraph::default();
+        let mut state=State::new(&graph,16).unwrap();
+        let body=Body{key:Key::Original,point:[0.;2],ground:0.,heading:0.,length:3.9,width:1.75,height:1.5,
+            state:fire::Body{damage:90.,burnt:false,pedal_bike:false,driven:true}};
+        state.blame(Key::Original).unwrap();
+        state.check(body).unwrap();
+        assert!(state.contains(Key::Original));
+        state.reset_for_arrival();
+        assert!(!state.contains(Key::Original));
+        assert_eq!(state.blamed, [Key::Original]);
+        state.check(body).unwrap();
+        assert!(state.contains(Key::Original));
+    }
+    #[test]
     fn driver_capacity_defers_before_fuse_and_chosen_birth_holds_one_prefix(){
         let graph=DriveGraph::default();let mut state=State::new(&graph,1024).unwrap();
         let mut host=Callback{body:Body{key:Key::Original,point:[0.;2],ground:0.,heading:0.,length:3.9,width:1.75,height:1.5,
@@ -499,12 +527,14 @@ mod tests{
         assert_eq!(state.entries[0].blaze.fuse,-1.);assert_eq!(host.particle_steps,1);
         host.defer=false;
         assert!(!state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
+        assert!(!state.arrival_ready(), "cannot erase a suspended fire callback");
         let fuse=state.entries[0].blaze.fuse;assert!((4. ..=6.).contains(&fuse));
         assert!(!state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
         assert_eq!(state.entries[0].blaze.fuse,fuse);assert_eq!(host.particle_steps,1);
         host.ready=true;
         assert!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random).unwrap());
         assert!(state.finished(2));
+        assert!(state.arrival_ready());
         assert!(matches!(state.update(1,2,1./60.,[0.;2],40.,&mut host,&mut random),Err(NetworkError::Invalid("fire Source prefix already consumed"))));
         assert_eq!(host.ignites,1);assert_eq!(host.particle_steps,2);
         state.blame(Key::Original).unwrap();host.collected=true;host.body.point=[800.,0.];

@@ -890,6 +890,23 @@ impl State {
         self.stage = Stage::Send;
         Ok(())
     }
+    /// Source refuse.reset clears rounds but leaves the dispatch countdown
+    /// and logical crew sequence running in the same scene.
+    pub(crate) fn reset_for_arrival(&mut self, traffic:&mut NativeTraffic, motion:&mut NativeMotion, host:&mut impl HostBodies) -> Result<(),NetworkError> {
+        let (deadline, completed) = (self.spawn_t, self.completed);
+        self.reset(traffic, motion, host)?;
+        self.spawn_t = deadline;
+        self.completed = completed;
+        Ok(())
+    }
+    pub(crate) fn release_retained_flags(&self, cars: &mut [sop_core::traffic::CityVehicle]) {
+        for v in cars {
+            if self.references(v.id()) {
+                v.car.working = false;
+                v.car.bin_round = false;
+            }
+        }
+    }
     pub fn lit_ids(&self)->impl Iterator<Item=u64>+'_ {self.rounds.iter().filter(|r|r.policy.lit()).map(|r|r.token.id().encoded())}
     pub fn references(&self,id:CityActorId)->bool{self.rounds.iter().any(|r|r.token.id()==id&&r.policy.phase!=Phase::Gone)}
     pub fn next_crew(&self) -> u64 {

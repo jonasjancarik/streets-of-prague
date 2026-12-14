@@ -160,6 +160,7 @@ mod native_metro_network;
 mod native_metro_trip;
 mod native_metro_arrival;
 mod native_onfoot_arrival;
+mod native_hospital_arrival;
 mod native_metro_trip_main;
 mod native_lane_assist;
 mod native_satnav;
@@ -1073,6 +1074,7 @@ struct App {
     wrecked: u64,
     random: sop_core::random::SessionRandom,
     hospital_placing: bool,
+    hospital: native_hospital_arrival::Hospital,
     hospital_error: Option<String>,
     desktop:native_desktop::Desktop,
     mouse_position: Option<(f64, f64)>,
@@ -2848,6 +2850,7 @@ impl App {
         self.wrecked = 0;
         self.visibility_loss = 0.;
         self.hospital_placing = false;
+        self.hospital = Default::default();
         self.hospital_error = None;
         self.audio_events
             .reset(self.scene_epoch, self.sound.as_mut());
@@ -5852,13 +5855,11 @@ impl App {
                 Some("hospital target needs available streamed map coverage".into());
             return;
         }
-        self.game.walker.end_flight();
+        if let Err(e) = self.hospital_prefix(target.local) {
+            self.failure = Some(format!("hospital arrival prefix: {e:#}"));
+            return;
+        }
         self.street = None;
-        self.game.walker.x = target.local[0];
-        self.game.walker.y = target.local[1];
-        self.game.walker.vx = 0.;
-        self.game.walker.vy = 0.;
-        self.game.walker_support = Default::default();
         self.game.camera.fresh = true;
         if let Some(stream) = &mut self.streaming {
             stream.invalidate();
@@ -5883,6 +5884,14 @@ impl App {
             .at(target.local)
             .is_some_and(|id| stream.cache.playable(id))
         {
+            return;
+        }
+        if self.hospital.arrival.is_some() {
+            if let Err(e)=self.hospital_population() {
+                let why=format!("hospital population: {e:#}");
+                self.hospital_error=Some(why.clone());
+                self.failure=Some(why);
+            }
             return;
         }
         let snapshot = saves::restore::CollisionSnapshot {
@@ -10172,6 +10181,7 @@ impl App {
             value["contact_audio"] = self.contact_audio.status(self.sound.as_ref());
             value["vehicle_damage"] = self.vehicle_damage_status();
             value["hospital_error"] = serde_json::json!(self.hospital_error);
+            value["hospital_arrival"] = serde_json::json!({"hold":self.hospital.hold,"pending":self.hospital.arrival.is_some(),"completed":self.hospital.completed,"traffic_released":self.hospital.released});
             value["presentation_frame_ready"] = self.presentation_frame_ready.into();
             value["traffic_signals"] = self.traffic_signals.status();
             value["street_lamps"]=self.street_lamp_status();
@@ -11254,12 +11264,6 @@ impl ApplicationHandler<Event> for App {
                 self.recovery.pending = None;
                 match result {
                     Ok([x, y]) => {
-                        if let Some(paused) = self.audio_settings.close() {
-                            self.game.paused = paused;
-                        }
-                        if let Some(paused) = self.first_person_settings.close() {
-                            self.game.paused = paused;
-                        }
                         if let Some(police)=&mut self.police.owner && let Err(error)=police.reset_for_arrival(){self.fail(event_loop,format!("police hospital cleanup: {error:?}"));return;}
                         self.game.walker.x = x;
                         self.game.walker.y = y;
@@ -11267,11 +11271,8 @@ impl ApplicationHandler<Event> for App {
                             let world = GroundView::new(&mvp.world, self.streaming.as_ref());
                             self.game.walker_support.place(&world, x, y, 0);
                         }
-                        self.game.camera.fresh = true;
-                        self.native_follow
-                            .reset()
-                            .expect("native camera lifetime available");
-                        self.camera = None;
+                        self.finish_hospital();
+                        return;
                     }
                     Err(error) => {
                         tracing::warn!(%error,"hospital placement failed");
@@ -12237,7 +12238,7 @@ impl ApplicationHandler<Event> for App {
                                 .pending_restore
                                 .as_ref()
                                 .filter(|_| self.menu_loading)
-                                .map(|r| r.target).or_else(||self.police.demand()),
+                                .map(|r| r.target).or_else(||self.police.demand()).or_else(||self.hospital.arrival.as_ref().map(|a|a.target)),
                         },
                         self.city_traffic
                             .iter()
@@ -13398,6 +13399,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         wrecked: 0,
         random: sop_core::random::SessionRandom::default(),
         hospital_placing: false,
+        hospital: Default::default(),
         hospital_error: None,
         desktop:Default::default(),
         mouse_position: None,

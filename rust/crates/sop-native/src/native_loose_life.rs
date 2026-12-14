@@ -10,37 +10,123 @@ pub fn service_references(police:Option<&crate::native_police::State>,medical:Op
 }
 fn referenced(mission:Option<&NativeMissionRuntime>,key:Key)->bool{mission.is_some_and(|m|m.references_source_car(key))}
 fn key(id:sop_core::city_identity::CityActorId)->sop_core::fire::Key{sop_core::fire::Key::City(id)}
-/// Source teleportTo releases Traffic membership, not references owned by
-/// a fire, service or mission. Preflight the complete retirement cohort
-/// before detaching its first actual vehicle. No new car, ID or RNG draw.
+#[test]
+fn arrival_preflights_real_parked_lease_before_resetting_fire_and_traffic() {
+    crate::native_traffic::pavement_cache_tests::parked_arrival(|native, graph, ids, id| {
+            let mut motion=crate::native_motion::NativeMotion::with_graph(Default::default(), &sop_core::network::GraphBudget::new(Default::default())).unwrap();
+            let mut game=sop_core::play::Game::default();
+            let mut player=crate::native_player_vehicle::NativePlayerVehicle::default();
+            let mut base=player.bodies(&mut game);
+            let mut fires=crate::native_fires::State::new(graph,1).unwrap();
+            let v=native.vehicle(id).unwrap();
+            let key=sop_core::fire::Key::City(id);
+            let mut body=crate::native_fire_sources::Sources::checked_body(key,&v.car,&v.support).unwrap();
+            body.state.damage=90.;
+            fires.check(body).unwrap();
+            assert!(fires.contains(key));
+            let mut fire=crate::native_fire_main::State::default();
+            fire.fires=Some(Box::new(fires));
+            let mut medical=crate::native_medical_main::State::default();
+            let mut refuse=crate::native_refuse_main::State::default();
+            let mut release=|n:&mut NativeTraffic,f:&mut crate::native_fire_main::State|
+                crate::native_loose_life::release_arrival(n,f,None,&mut medical,&mut refuse,None,&mut motion,&mut base);
+            assert!(release(native,&mut fire).is_err());
+            assert!(ids.is_live(id) && native.vehicle(id).is_some());
+            assert!(fire.fires.as_ref().unwrap().contains(key));
+            assert_eq!(native.poses()[0].id,id);
+            fire.sources=Some(Box::new(crate::native_fire_sources::Sources::new(graph,1).unwrap()));
+            assert_eq!(release(native,&mut fire).unwrap(),1);
+            assert!(!fire.fires.as_ref().unwrap().contains(key));
+            assert!(fire.sources.as_ref().unwrap().retired().is_empty());
+
+    });
+}
+
+/// Source teleportTo: release traffic, reset the four services and clear
+/// blazes/debris before the first destination scatter draw. The same callback
+/// serves Metro and arrest. It is called once even across scatter holds.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn release_arrival(
-    traffic:&mut NativeTraffic,
-    fire:&mut crate::native_fire_main::State,
-    police:Option<&crate::native_police::State>,
-    medical:Option<&crate::native_medical::State>,
-    refuse:Option<&crate::native_refuse::State>,
-    mission:Option<&NativeMissionRuntime>,
-)->Result<usize>{
-    let references=|id|service_references(police,medical,fire.owner.as_deref(),refuse,key(id))
-        ||referenced(mission,Key::City(id));
-    let mut count=0;
-    for a in traffic.agents(){
-        let v=a.vehicle();
+    traffic: &mut NativeTraffic,
+    fire: &mut crate::native_fire_main::State,
+    mut police: Option<&mut crate::native_police::State>,
+    medical: &mut crate::native_medical_main::State,
+    refuse: &mut crate::native_refuse_main::State,
+    mission: Option<&NativeMissionRuntime>,
+    motion: &mut NativeMotion,
+    base: &mut impl HostBodies,
+) -> Result<usize> {
+    ensure!(fire.credit.is_none() && fire.cannon_credit.is_none() && !fire.birth.pending()
+        && fire.fires.as_deref().is_none_or(native_fires::State::arrival_ready)
+        && fire.sources.as_deref().is_none_or(|s| s.pending_damage().next().is_none())
+        && medical.credit.is_none() && refuse.credit.is_none()
+        && refuse.navigation_scope.is_none() && refuse.driver.is_none()
+        && refuse.owner.as_deref().is_none_or(|r| !r.pending() && !r.has_birth()),
+        "arrival during unfinished service prefix");
+    if let Some(p) = police.as_deref() { p.preflight_arrival()?; }
+    if let Some(f) = fire.owner.as_deref() { f.preflight_arrival()?; }
+    if let Some(m) = medical.owner.as_deref() { m.preflight_arrival()?; }
+
+    // Retain every real reference through the reset boundary. No table
+    // growth, replacement leases or rerolls are allowed during publication.
+    let mut count = 0;
+    let cars = traffic.agents().iter().map(|a| a.vehicle())
+        .chain(police.as_deref().into_iter().flat_map(|p| p.cars().iter().map(|c| &c.vehicle)))
+        .chain(fire.owner.iter().flat_map(|f| f.rigs().iter().map(|r| &r.vehicle)))
+        .chain(medical.owner.iter().flat_map(|m| m.rigs().iter().map(|r| &r.vehicle)));
+    for v in cars {
         ensure!(v.has_road_peer_owner(traffic.police_ids()),"arrival foreign road owner");
-        if references(v.id())||fire.fires.as_deref().is_some_and(|f|f.contains(key(v.id()))){
+        let k = key(v.id());
+        if service_references(police.as_deref(), medical.owner.as_deref(), fire.owner.as_deref(), refuse.owner.as_deref(), k)
+            || referenced(mission, Key::City(v.id())) || fire.fires.as_deref().is_some_and(|f| f.contains(k)) {
             fire.sources.as_deref().context("arrival retained Source storage absent")?.preflight_retire_actual(v.id())?;
-            count+=1;
+            count += 1;
         }
     }
-    if let Some(s)=fire.sources.as_deref(){s.preflight_retire_count(count)?;}
-    Ok(traffic.release_agents_with(|v|{
-        let id=v.id();
-        if let Some(s)=fire.sources.as_deref_mut(){
-            let driven=s.driven(key(id));
-            s.retire_source(v,fire.fires.as_deref_mut(),references(id),driven)?;
-        }else if let Some(f)=fire.fires.as_deref_mut(){f.forget_retired(key(id))?;}
+    if let Some(s) = fire.sources.as_deref() { s.preflight_retire_count(count)?; }
+    let released = traffic.release_agents_with(|v| {
+        let id = v.id();
+        let held = service_references(police.as_deref(), medical.owner.as_deref(), fire.owner.as_deref(), refuse.owner.as_deref(), key(id))
+            || referenced(mission, Key::City(id));
+        if let Some(s) = fire.sources.as_deref_mut() {
+            let driven = s.driven(key(id));
+            s.retire_source(v, fire.fires.as_deref_mut(), held, driven)?;
+        } else if let Some(f) = fire.fires.as_deref_mut() { f.forget_retired(key(id))?; }
         Ok(())
-    })?)
+    })?;
+    // The remaining service arrays cannot run a simulation step between
+    // resets. Mission cars and live fire-map keys still need their leases.
+    let mut retire = |v: sop_core::traffic::CityVehicle| {
+        let id = v.id();
+        if let Some(s) = fire.sources.as_deref_mut() {
+            let driven = s.driven(key(id));
+            s.retire_source(v, fire.fires.as_deref_mut(), referenced(mission, Key::City(id)), driven)?;
+        } else if let Some(f) = fire.fires.as_deref_mut() { f.forget_retired(key(id))?; }
+        Ok(())
+    };
+    if let Some(p) = police.as_deref_mut() { p.reset_for_arrival_with(&mut retire)?; }
+    if let Some(f) = fire.owner.as_deref_mut() { f.reset_for_arrival(&mut retire)?; }
+    if let Some(m) = medical.owner.as_deref_mut() { m.reset_for_arrival(retire)?; }
+    if let (Some(r), Some(s)) = (refuse.owner.as_deref(), fire.sources.as_deref_mut()) {
+        r.release_retained_flags(s.retired_mut());
+    }
+    let mut host = crate::native_police::Bodies::optional(base, police)?;
+    if let Some(r) = refuse.owner.as_deref_mut() {
+        r.reset_for_arrival(traffic, motion, &mut host)?;
+    }
+    refuse.waits = Default::default();
+    if let Some(f) = fire.fires.as_deref_mut() { f.reset_for_arrival(); }
+    if let Some(particles) = fire.particles.as_deref_mut() { particles.reset_debris(); }
+    if let Some(s) = fire.sources.as_deref_mut() {
+        s.invalidate_arrival();
+        s.prune_source_retired(fire.fires.as_deref_mut(), |k| match k {
+            sop_core::fire::Key::City(id) => referenced(mission, Key::City(id)),
+            sop_core::fire::Key::Original => true,
+        })?;
+    }
+    fire.waits = Default::default();
+    medical.waits = Default::default();
+    Ok(released)
 }
 
 fn decision(motion:&NativeMotion,registry:Option<&Registry>,i:usize,at:[f64;2],offscreen:&mut impl FnMut(f64,f64)->bool)->Result<(Standing,Option<native_motion::loose_life::Removal>,bool)>{

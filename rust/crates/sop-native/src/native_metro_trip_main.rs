@@ -289,7 +289,7 @@ impl App {
                 return Ok(false);
             }
             if let Some(i)=&mut self.police.inspector{i.reset_for_teleport();}
-            native_metro_arrival::step_with_reset(
+            native_metro_arrival::step_with_services(
                 &mut self.metro_trip,
                 &mut self.game,
                 &stream.navigation,
@@ -302,11 +302,11 @@ impl App {
                     .as_mut()
                     .context("Metro traffic owner absent")?,
                 &mut || self.random.draw(),
-                &mut |traffic|{
-                    let n=crate::native_loose_life::release_arrival(traffic,&mut self.fire,self.police.owner.as_ref(),
-                        self.medical.owner.as_deref(),self.refuse.owner.as_deref(),self.missions.as_ref())?;
-                    if let Some(police)=&mut self.police.owner{police.reset_for_arrival()?;}
-                    Ok(n)
+                &mut |traffic,game| {
+                    let (motion,_) = self.city_motion.as_mut().context("Metro arrival motion")?;
+                    let mut base = self.player_vehicle.bodies(game);
+                    crate::native_loose_life::release_arrival(traffic, &mut self.fire, self.police.owner.as_mut(),
+                        &mut self.medical, &mut self.refuse, self.missions.as_ref(), motion, &mut base)
                 },
             )
         })();

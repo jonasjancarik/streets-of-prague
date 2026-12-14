@@ -625,7 +625,7 @@ impl State {
         }
         Ok(())
     }
-    pub fn reset_for_arrival(&mut self) -> Result<(), NetworkError> {
+    pub(crate) fn preflight_arrival(&self) -> Result<(), NetworkError> {
         // Source teleportTo releases these actual owners outside update(),
         // before the next finite-body census. Preserve their full-ID retirement
         // receipts until that census, just as ordinary finish_cars does.
@@ -634,6 +634,13 @@ impl State {
         {
             return Err(NetworkError::Limit("police arrival retirement events"));
         }
+        Ok(())
+    }
+    pub fn reset_for_arrival(&mut self) -> Result<(), NetworkError> {
+        self.reset_for_arrival_with(|_| Ok(()))
+    }
+    pub(crate) fn reset_for_arrival_with(&mut self, mut retire: impl FnMut(CityVehicle) -> Result<(), NetworkError>) -> Result<(), NetworkError> {
+        self.preflight_arrival()?;
         for mut o in self.officers.drain(..) {
             let role = o.role();
             #[cfg(feature="rapier-physics")]
@@ -649,7 +656,7 @@ impl State {
                 car: self.cars[i].vehicle.id(),
             })?;
         }
-        self.cars.clear();
+        for chase in self.cars.drain(..) { retire(chase.vehicle)?; }
         self.pending = None;
         self.pending_chaser = None;
         if let Some(source)=&mut self.source_storage{source.car_prefix=None;source.early_prefix=None;source.staged_patrol=None;source.staged_block=None;}

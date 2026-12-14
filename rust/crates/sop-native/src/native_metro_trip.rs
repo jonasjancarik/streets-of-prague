@@ -634,6 +634,7 @@ impl State {
         }
         Ok(None)
     }
+    #[cfg(not(target_arch="wasm32"))]
     pub fn destination_name(&self) -> Result<&str> {
         let data = self.prepared.as_ref().context("Metro arrival owner")?;
         Ok(&data.network.stations()[self.to.context("Metro destination")?].name)

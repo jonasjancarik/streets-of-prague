@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R486 destination transitions (14 Dec 2026)
+
+Metro, custody and full-city hospital recovery now share destination placement, traffic release and emergency, refuse and fire resets before crowd scatter. Service vehicles publish retirement IDs and real mission references retain their leases. Debris clears independently of smoke and surviving-car blame. Focused refusal/retry, support, recovery, fire, police and Metro tests passed. Live arrivals with crews, hospital recovery and contact continuity still require integrated verification.
+
 ## R485 map and Metro (14 Dec 2026)
 
 The start and navigation maps now use Prague’s exterior mask, Source zoom, road casings and screen-space street picking on known roads. Metro now posts actual dwell and arrival names and clears stale police sight at arrival. DX12 compilation, the real outline test and both Malostranská–Staroměstská timetable directions passed. Integrated visuals, full poster layers, wider transit and service resets remain open. No qualification change.

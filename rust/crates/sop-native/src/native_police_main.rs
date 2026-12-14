@@ -580,17 +580,20 @@ impl App {
                 .city_crowd
                 .as_mut()
                 .context("actual arrest arrival Crowd absent")?;
-            scene.arrive(
+            scene.arrive_with_services(
                 owner,
-                bodies.game_mut(),
+                &mut self.game,
                 &stream.navigation,
                 &stream.coverage,
                 &world,
                 crowd,
                 traffic,
                 &mut || self.random.draw(),
-                &mut |traffic,police|crate::native_loose_life::release_arrival(traffic,&mut self.fire,Some(police),
-                    self.medical.owner.as_deref(),self.refuse.owner.as_deref(),self.missions.as_ref()),
+                &mut |traffic,police,game| {
+                    let mut base = self.player_vehicle.bodies(game);
+                    crate::native_loose_life::release_arrival(traffic,&mut self.fire,Some(police),
+                        &mut self.medical,&mut self.refuse,self.missions.as_ref(),motion,&mut base)
+                },
             )?;
         }
         self.input = Default::default();

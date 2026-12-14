@@ -251,6 +251,42 @@ impl State {
         else if driving_fire{let _=write!(self.notice,"{} {:.0}%   F {}",if czech{"VODA"}else{"WATER"},(cannon.tank/sop_core::cannon::TANK*100.).ceil().clamp(0.,100.),if czech{"VODNÍ DĚLO"}else{"WATER CANNON"});}
         (!self.notice.is_empty()).then_some(self.notice.as_str())
     }
+    pub(crate) fn preflight_arrival(&self) -> Result<(), NetworkError> {
+        if let Some(e) = self.fault { return Err(e); }
+        if !self.can_rebind_physics() || self.dispatch.is_some() {
+            return Err(NetworkError::Invalid("brigade unfinished arrival prefix"));
+        }
+        let count = self.rigs.len();
+        if count > self.retired.iter().filter(|id| id.is_none()).count()
+            || count > self.events.capacity() - self.events.len()
+            || self.totals[3].checked_add(count as u64).is_none()
+        {
+            return Err(NetworkError::Limit("brigade arrival retirements"));
+        }
+        Ok(())
+    }
+    /// Source brigade.reset dismisses the crew and removes service-owned
+    /// cars. The next R2 census consumes the same full IDs as normal exits.
+    pub(crate) fn reset_for_arrival(&mut self, mut retire: impl FnMut(CityVehicle) -> Result<(), NetworkError>) -> Result<(), NetworkError> {
+        self.preflight_arrival()?;
+        while let Some(person) = self.crew.pop() {
+            self.retire_person(person.id());
+        }
+        #[cfg(feature="rapier-physics")]
+        self.local_skins.clear();
+        self.calls.clear();
+        self.hold = None;
+        self.r2_movers = None;
+        self.stage = Stage::Start;
+        self.gear.clear();
+        while !self.rigs.is_empty() {
+            let id = self.rigs[0].vehicle.id();
+            *self.retired.iter_mut().find(|s| s.is_none()).expect("preflighted arrival") = Some(id);
+            self.event(Event::Retired { car: id })?;
+            retire(self.rigs.remove(0).vehicle)?;
+        }
+        Ok(())
+    }
     pub fn rigs(&self) -> &[Rig] {
         &self.rigs
     }

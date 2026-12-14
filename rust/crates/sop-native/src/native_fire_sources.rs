@@ -581,6 +581,13 @@ impl Sources {
             drop(vehicle);Ok(())
         }
     }
+    pub(crate) fn invalidate_arrival(&mut self) {
+        debug_assert!(self.pending_damage().next().is_none());
+        self.stamp = None;
+        self.complete = false;
+        self.entries.clear();
+        self.near.clear();
+    }
     pub fn pending_damage(&self) -> impl Iterator<Item = (Key, f64)> + '_ {
         self.entries
             .iter()

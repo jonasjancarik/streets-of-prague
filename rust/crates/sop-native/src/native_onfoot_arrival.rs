@@ -41,6 +41,20 @@ pub struct Arrival {
     source_scatter:bool,
 }
 impl Arrival {
+    /// Source teleportTo changes the streaming location before loadNow.
+    /// No scatter, placement or simulation credit runs in this prefix.
+    pub fn begin(&mut self, game: &mut Game) -> Result<()> {
+        ensure!(!game.driving&&!game.boarding.active()&&self.target.into_iter().all(f64::is_finite),"Source on-foot placement actual role/target");
+        if !self.began {
+            game.walker.end_flight();
+            game.walker_support.invalidate_teleport_position();
+            [game.walker.x, game.walker.y] = self.target;
+            game.walker.vx = 0.;
+            game.walker.vy = 0.;
+            self.began = true;
+        }
+        Ok(())
+    }
     pub fn new(target: [f64; 2]) -> Self {
         Self {
             target,
@@ -55,15 +69,7 @@ impl Arrival {
 /// The authentic teleportTo placement prefix, also used when the Source
 /// foreground has no population owners. No Scene, actor or density is made.
 pub fn place(at:&mut Arrival,hold:&mut Option<&'static str>,game:&mut Game,ground:&impl Ground)->Result<bool>{
-    ensure!(!game.driving&&!game.boarding.active()&&at.target.into_iter().all(f64::is_finite),"Source on-foot placement actual role/target");
-    if !at.began {
-        game.walker.end_flight();
-        game.walker_support.invalidate_teleport_position();
-        [game.walker.x, game.walker.y] = at.target;
-        game.walker.vx = 0.;
-        game.walker.vy = 0.;
-        at.began = true;
-    }
+    at.begin(game)?;
     if !at.placed {
         // All broad reads are real existing NativeKnown collision cells. Refuse on
         // first unready query; no missing cell becomes empty or a guessed height.
@@ -116,6 +122,21 @@ mod placement_tests {
             if level == 1 { 6. } else { 0. }
         }
         fn has_levels(&self, _: f64, _: f64) -> bool { true }
+    }
+    #[test]
+    fn hospital_prefix_preserves_the_pending_target_across_loading() {
+        let mut game=Game::default();
+        game.walker.vx=2.;
+        game.walker.vy=-3.;
+        let mut at=Arrival::new([0.,2.]);
+        at.begin(&mut game).unwrap();
+        assert_eq!([game.walker.x,game.walker.y],at.target);
+        assert_eq!([game.walker.vx,game.walker.vy],[0.;2]);
+        assert!(at.began && !at.placed && at.crowd.is_none() && !at.source_scatter);
+        assert!(place(&mut at,&mut None,&mut game,&Deck(6.)).unwrap());
+        at.begin(&mut game).unwrap();
+        assert_eq!(game.walker_support.level,Some(1));
+        assert!(at.placed);
     }
     #[test]
     fn arrival_deck_waits_on_unresolved_footprint_then_tracks_once() {
@@ -186,11 +207,11 @@ pub fn step_with_reset(
     random: &mut dyn FnMut() -> f64,
     before_scatter: &mut dyn FnMut() -> Result<()>,
 ) -> Result<bool> {
-    step_with_density(at,hold,footfall,index,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic|{let n=traffic.release_agents_for_arrival()?;before_scatter()?;Ok(n)})
+    step_with_density(at,hold,footfall,index,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic,_|{let n=traffic.release_agents_for_arrival()?;before_scatter()?;Ok(n)})
 }
 #[allow(clippy::too_many_arguments,reason="Same Source arrival owners; only the borrowed authenticated density provider varies")]
 pub fn step_with_density<F:Density+?Sized>(
-    at:&mut Arrival,hold:&mut Option<&'static str>,footfall:&F,index:&Arc<MapIndex>,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic) -> Result<usize>,
+    at:&mut Arrival,hold:&mut Option<&'static str>,footfall:&F,index:&Arc<MapIndex>,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic, &mut Game) -> Result<usize>,
 )->Result<bool>{
     ensure!(
         footfall.owns(index, &nav.walk),
@@ -219,7 +240,7 @@ pub fn step_with_density<F:Density+?Sized>(
             let n=near.walk_shared().count();let _stage=nav.walk.budget().reserve_memory(n*size_of::<Arc<WalkEdge>>()+64)?;
             let mut edges=Vec::new();edges.try_reserve_exact(n)?;edges.extend(near.walk_shared().cloned());
             let sampler=sop_core::crowd::population::Sampler::new(&nav.walk,&edges,|edge|Ok(edge.path().length()*footfall.pull(index,&nav.walk,edge)?))?;
-            at.traffic_released=release_and_reset(traffic)?;
+            at.traffic_released=release_and_reset(traffic, game)?;
             crowd.make_source_pass(&nav.walk,sampler,want,false,centre)?;at.source_scatter=true;
         }
         if !crowd.advance_source_scatter(&nav.walk,ground,crowd.source_wardrobe(),random,&mut |_|false,
@@ -276,7 +297,7 @@ pub fn step_with_density<F:Density+?Sized>(
         let sampler = sop_core::footfall::PeopleSampler::prepare_with_pull(&nav.walk,&edges,&mut|edge|footfall.pull(index,&nav.walk,edge))?;
         // Geometry/graph/budget preflight is complete before Source releases agents
         // or consumes placement RNG. The actual kept person remains on its own route.
-        at.traffic_released = release_and_reset(traffic)?;
+        at.traffic_released = release_and_reset(traffic, game)?;
         at.crowd = Some(crowd.relocate_for_arrival(&sampler, ground, random)?);
     }
     if !crowd.arrival_support_ready(at.crowd.as_ref().unwrap(), ground)? {

@@ -25,6 +25,10 @@ pub fn step(
 }
 #[allow(clippy::too_many_arguments)]
 pub fn step_with_reset(state:&mut State,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic) -> Result<usize>)->Result<bool>{
+    step_with_services(state,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic,_|release_and_reset(traffic))
+}
+#[allow(clippy::too_many_arguments)]
+pub fn step_with_services(state:&mut State,game:&mut Game,nav:&Navigation,coverage:&Coverage,ground:&impl Ground,crowd:&mut NativeCrowd,traffic:&mut NativeTraffic,random:&mut dyn FnMut()->f64,release_and_reset:&mut dyn FnMut(&mut NativeTraffic, &mut Game) -> Result<usize>)->Result<bool>{
     if state.phase() != Some(Phase::Arriving) {
         return Ok(false);
     }

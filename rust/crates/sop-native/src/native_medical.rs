@@ -223,6 +223,42 @@ impl State {
             _memory: memory,
         })
     }
+    pub(crate) fn preflight_arrival(&self) -> Result<(), NetworkError> {
+        if let Some(e) = self.fault { return Err(e); }
+        if !self.can_rebind_physics() || self.dispatch.is_some() {
+            return Err(NetworkError::Invalid("ambulance unfinished arrival prefix"));
+        }
+        let count = self.rigs.len();
+        if count > self.retired.iter().filter(|id| id.is_none()).count()
+            || count > self.events.capacity() - self.events.len()
+            || self.totals[5].checked_add(count as u64).is_none()
+        {
+            return Err(NetworkError::Limit("ambulance arrival retirements"));
+        }
+        Ok(())
+    }
+    /// Source ambulance.reset dismisses the crew and removes service-owned
+    /// cars. The next R2 census consumes the same full IDs as normal exits.
+    pub(crate) fn reset_for_arrival(&mut self, mut retire: impl FnMut(CityVehicle) -> Result<(), NetworkError>) -> Result<(), NetworkError> {
+        self.preflight_arrival()?;
+        while let Some(person) = self.crew.pop() {
+            self.retire_person(person.id());
+        }
+        #[cfg(feature="rapier-physics")]
+        self.local_skins.clear();
+        self.calls.clear();
+        self.hold = None;
+        self.r2_movers = None;
+        self.stage = Stage::Scan;
+        self.last_case = None;
+        while !self.rigs.is_empty() {
+            let id = self.rigs[0].vehicle.id();
+            *self.retired.iter_mut().find(|s| s.is_none()).expect("preflighted arrival") = Some(id);
+            self.event(Event::Retired { car: id })?;
+            retire(self.rigs.remove(0).vehicle)?;
+        }
+        Ok(())
+    }
     pub fn rigs(&self) -> &[Rig] {
         &self.rigs
     }

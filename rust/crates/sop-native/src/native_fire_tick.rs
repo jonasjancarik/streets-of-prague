@@ -484,7 +484,7 @@ impl State {
             people,
         })
     }
-    fn retire_person(&mut self, id: CityActorId) {
+    pub(super) fn retire_person(&mut self, id: CityActorId) {
         #[cfg(feature = "rapier-physics")]
         self.r2_people.retired(id);
         #[cfg(not(feature = "rapier-physics"))]

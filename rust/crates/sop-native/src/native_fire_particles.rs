@@ -85,6 +85,15 @@ impl Particles {
             _memory: memory,
         })
     }
+    /// debris.ts reset removes sparks and chips only. Smoke, glow and
+    /// cannon spray keep their original lifetimes and random streams.
+    pub(crate) fn reset_debris(&mut self) {
+        self.lists[2].clear();
+        self.lists[3].clear();
+        self.rows.clear();
+    }
+    #[cfg(test)]
+    fn counts(&self) -> [usize;5] { self.lists.each_ref().map(VecDeque::len) }
     fn cosmetic(&mut self) -> f64 {
         self.cosmetic ^= self.cosmetic << 13;
         self.cosmetic ^= self.cosmetic >> 17;
@@ -551,4 +560,19 @@ impl Particles {
                 .sum::<usize>()
             + self.rows.capacity() * std::mem::size_of::<Packet>()
     }
+}
+
+#[test]
+fn arrival_resets_only_sparks_and_chips_without_draws() {
+    let graph = DriveGraph::default();
+    let mut p = Particles::new(&graph, 1).unwrap();
+    let before = p.actual_bytes();
+    for kind in 0..5 {
+        p.add(kind,Puff::new(None,[0.;3],1.,1.,[1.;3],1.));
+    }
+    let seed = p.cosmetic;
+    p.reset_debris();
+    assert_eq!(p.counts(), [1,1,0,0,1]);
+    assert_eq!(p.cosmetic, seed);
+    assert_eq!(p.actual_bytes(), before);
 }

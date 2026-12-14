@@ -222,6 +222,7 @@ impl<F:Density> Scene<F> {
         clippy::too_many_arguments,
         reason = "Borrow the same real arrival World/Crowd/Traffic/graph/RNG owners"
     )]
+    #[cfg(target_arch="wasm32")]
     pub fn arrive(
         &mut self,
         police: &mut State,
@@ -233,6 +234,25 @@ impl<F:Density> Scene<F> {
         traffic: &mut NativeTraffic,
         random: &mut dyn FnMut() -> f64,
         release:&mut dyn FnMut(&mut NativeTraffic,&State)->anyhow::Result<usize>,
+    ) -> anyhow::Result<bool> {
+        self.arrive_with_services(police,game,nav,coverage,ground,crowd,traffic,random,&mut |traffic,police,_|{
+            let n=release(traffic,police)?;
+            police.reset_for_arrival()?;
+            Ok(n)
+        })
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn arrive_with_services(
+        &mut self,
+        police: &mut State,
+        game: &mut sop_core::play::Game,
+        nav: &Navigation,
+        coverage: &Coverage,
+        ground: &impl Ground,
+        crowd: &mut NativeCrowd,
+        traffic: &mut NativeTraffic,
+        random: &mut dyn FnMut() -> f64,
+        release:&mut dyn FnMut(&mut NativeTraffic,&mut State,&mut sop_core::play::Game)->anyhow::Result<usize>,
     ) -> anyhow::Result<bool> {
         let Some(at) = &mut self.arrival else {
             return Ok(false);
@@ -249,7 +269,7 @@ impl<F:Density> Scene<F> {
             crowd,
             traffic,
             random,
-            &mut |traffic|{let n=release(traffic,police)?;police.reset_for_arrival()?;Ok(n)},
+            &mut |traffic,game|release(traffic, police, game),
         )?;
         if ready {
             self.arrival = None;
