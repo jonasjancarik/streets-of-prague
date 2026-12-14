@@ -1,6 +1,7 @@
 //! Actual N/pointer map choice; no actor, route query side effects or clock.
 mod hits;
 mod tiles;
+mod touch;
 use crate::{native_minimap, navigation::Navigation};
 use anyhow::{Context, Result, ensure};
 use sop_app::persistence::preferences::Lang;
@@ -139,6 +140,7 @@ impl Prepared {
 pub struct State {
     prepared: Option<Prepared>,
     maps:tiles::Maps,
+    contacts:touch::Contacts,
     active: bool,
     was_paused: bool,
     centre: [f64; 2],
@@ -285,6 +287,7 @@ impl State {
                 p.search.close();
             }
             self.active = false;
+            self.cancel_touch();
             self.maps=tiles::Maps::default();
             self.frame = None;
         } else {

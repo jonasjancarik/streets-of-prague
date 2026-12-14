@@ -724,6 +724,50 @@ impl App {
         use sop_app::mvp::PointerInput as P;
         let panel = self.pointer_panel();
         let modal = !matches!(panel, Panel::None | Panel::Taxi);
+        let poster=self.navigation_map.active() && matches!(panel,Panel::None|Panel::StartMap)
+            && !self.navigation_map.search_active() && !self.suspended && !self.occluded;
+        if !poster || matches!(event,WindowEvent::Resized(_)|WindowEvent::ScaleFactorChanged{..}
+            |WindowEvent::Focused(false)|WindowEvent::Occluded(true)|WindowEvent::KeyboardInput{..}){
+            self.navigation_map.cancel_touch();
+        }
+        if poster{
+            match event {
+                WindowEvent::Touch(t)=>{
+                    let Some(frame)=self.navigation_map.picture().map(|p|p.frame) else{return true};
+                    if !self.window.as_ref().is_some_and(|w|{
+                        let size=w.inner_size(); (size.width,size.height)==(frame.width,frame.height)
+                    }){ self.navigation_map.cancel_touch(); return true; }
+                    let pos=[t.location.x,t.location.y];
+                    if !self.navigation_map.touching() && frame.point(pos).ok().flatten().is_none(){
+                        // Keep platform pointer translation for the HUD outside the map.
+                        return true;
+                    }
+                    if t.phase==winit::event::TouchPhase::Started{
+                        self.pointer.invalidate();
+                        self.pad.keyboard_used();
+                        self.audio_gesture();
+                    }
+                    if let Some([x,y])=self.navigation_map.touch(t.phase,t.id,pos)
+                        && let Err(error)=self.map_pointer(x,y){
+                        tracing::debug!(%error,"map touch refused");
+                    }
+                    if let Some(w)=&self.window{w.request_redraw();}
+                    return true;
+                }
+                WindowEvent::PinchGesture{delta,phase,..}=>{
+                    if *phase!=winit::event::TouchPhase::Cancelled && !self.navigation_map.touching()
+                        && let Some(p)=self.pointer.position && self.navigation_map.gesture(p,p,1.+delta)
+                        && let Some(w)=&self.window{
+                        self.pointer.invalidate();
+                        w.request_redraw();
+                    }
+                    return true;
+                }
+                WindowEvent::CursorMoved{..}|WindowEvent::MouseInput{..}|WindowEvent::MouseWheel{..}
+                    if self.navigation_map.touching()=>return true,
+                _=>{}
+            }
+        }
         let input = match event {
             WindowEvent::CursorMoved { position, .. } => Some(P::Move {
                 x: position.x,
@@ -744,7 +788,7 @@ impl App {
                 ..
             } if modal => Some(P::Cancel),
             WindowEvent::MouseInput { .. } if modal => return true,
-            WindowEvent::MouseWheel { .. } if self.navigation_map.active() && !modal => {
+            WindowEvent::MouseWheel { .. } if poster => {
                 self.pointer.invalidate();
                 return false;
             }

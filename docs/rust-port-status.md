@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R495 native map gestures (14 Dec 2026)
+
+Fixed a native input regression where the start panel swallowed mouse wheels before the shared map handler. Both maps accept native touch taps, one-finger drags, two-finger pan and pinch without rotation, and trackpad magnification. Zoom preserves the moving midpoint at both scale limits. A multi-contact gesture cannot turn into a destination tap on release. Focus loss, resize, keyboard takeover, closure and cancellation drop contact ownership.
+
+Strict native compilation and 27 map, pointer, search and controller checks passed, including either finger lifting first, movement before redraw, extra contacts, cancelled taps and foreign ids. Hardware gesture delivery and visual verification remain open. No new qualification claim.
+
 ## R494 map labels and zoom (14 Dec 2026)
 
 The start and N maps follow bends per glyph with upright reading order, enforce street-name angle limits and wrap long place labels at word boundaries without splitting the pick. Glyph requests follow the names and faces in the actual view with bounded BMP ranges, credits, cancellation and cache charges. Wheel zoom retains the point under the cursor. Reopening retains camera scale with the Source minimum zoom 15 around a selected spot or actor. Closing still releases sheet resources.
