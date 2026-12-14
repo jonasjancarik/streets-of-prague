@@ -177,7 +177,6 @@ pub struct ReadyHeavyRoad {
     amber:wgpu::Buffer,
     amber_led:crate::antialiasing::Pipeline,
     bind: wgpu::BindGroup,
-    environment_bind: wgpu::BindGroup,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
     geometry: [Range<u32>; DRAWS],
@@ -203,21 +202,24 @@ impl ReadyHeavyRoad {
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
-        self.draw_inner(p, Some(shared), stats)
+        self.draw_inner(p, environment, Some(shared), stats)
     }
     pub(crate) fn draw_sun_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
-        self.draw_inner(p, None, stats)
+        self.draw_inner(p, environment, None, stats)
     }
     fn draw_inner<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         shared: Option<&'a wgpu::BindGroup>,
         stats: &mut DrawStats,
     ) {
@@ -225,7 +227,7 @@ impl ReadyHeavyRoad {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.environment_bind, &[]);
+        p.set_bind_group(2, environment, &[]);
         if let Some(s) = shared {
             p.set_bind_group(3, s, &[]);
         }
@@ -517,7 +519,6 @@ impl Renderer {
                 wgpu::BindGroupEntry{binding:2,resource:amber.as_entire_binding()},
             ],
         });
-        let environment_bind=environment.bind.clone();
         let pipeline_layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -577,7 +578,6 @@ impl Renderer {
             _fittings: fitted,
             amber,amber_led,
             bind,
-            environment_bind,
             opaque,
             glass,
             geometry,

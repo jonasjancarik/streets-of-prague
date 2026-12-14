@@ -2450,16 +2450,16 @@ impl Renderer {
                 pass.set_bind_group(1, &source.empty, &[]);
                 pass.set_bind_group(2, &source.empty, &[]);
             }
-            if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-            if let Some(p)=&self.heavy_road{p.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-            if let Some(body)=&self.ambulance_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-            if let Some(body)=&self.fire_service{body.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(buses)=&self.bus_service{buses.draw(&mut pass,&self.car_environment()?.bind,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(p)=&self.heavy_road{p.draw(&mut pass,&self.car_environment()?.bind,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(body)=&self.ambulance_service{body.draw(&mut pass,&self.car_environment()?.bind,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(body)=&self.fire_service{body.draw(&mut pass,&self.car_environment()?.bind,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(trams) = &self.tram_service {
-                trams.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
+                trams.draw(&mut pass,&self.car_environment()?.bind,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);
                 pass.set_bind_group(1,&source.empty,&[]);
                 pass.set_bind_group(2,&source.empty,&[]);
             }
-            if let Some(f)=&self.funicular{f.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+            if let Some(f)=&self.funicular{f.draw(&mut pass,&self.car_environment()?.bind,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(f)=&self.ferry_service{f.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(air)=&self.police_air{air.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
             if let Some(f)=&self.river_boats{f.draw(&mut pass,&self.shared_atmosphere.as_ref().unwrap().bind,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
@@ -2836,8 +2836,8 @@ pub(crate) struct MirrorFacades<'a> {
 }
 
 /// Both passes consume the same Source MIRROR layer and genuine material banks.
-/// Probe capture hides every car-environment reader, so no bind group in the
-/// capture references any subresource of the whole cube array being written.
+/// Tram panes read the prior completed cube pair during capture. A separate
+/// face attachment is copied into the working cube after the pass.
 struct SecondaryTarget<'a>{
  colour:&'a wgpu::TextureView,resolve:Option<&'a wgpu::TextureView>,depth:&'a wgpu::TextureView,shared:&'a wgpu::BindGroup,
  #[cfg(not(target_arch="wasm32"))]probe:Option<&'a crate::car_probe::Ready>,
@@ -2860,10 +2860,10 @@ impl SecondaryTarget<'_>{
   h.draw_cues_from(p,d,b,None);
  }
 
- fn draw_trams<'a>(&'a self,t:&'a crate::tram_service::ReadyTrams,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
+ fn draw_trams<'a>(&'a self,t:&'a crate::tram_service::ReadyTrams,environment:&'a wgpu::BindGroup,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
   #[cfg(not(target_arch="wasm32"))]
-  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trams{t.draw_with(p,self.shared,d,Some(rows.each_ref().map(|r|&r.one)));}return;}
-  t.draw(p,self.shared,d);
+  if let Some(probe)=self.probe{if let Some(rows)=&probe.pipelines.trams{t.draw_with(p,&probe.capture_environment,self.shared,d,Some(rows.each_ref().map(|r|&r.one)));}return;}
+  t.draw(p,environment,self.shared,d);
  }
  fn draw_trees<'a>(&'a self,t:&'a crate::standing_trees::Ready,p:&mut wgpu::RenderPass<'a>,d:&mut DrawStats){
   #[cfg(not(target_arch="wasm32"))]
@@ -2896,7 +2896,8 @@ impl Renderer {
   let families=if let Some(face)=camera{
    let families=probe.camera.prepare_families(&self.device,&face.frame,kits.stone.map(|(kit,frame,_)|(kit,frame)),self.signal_heads.as_ref())?;
    let shared=probe.shared.lock().map_err(|_|anyhow::anyhow!("Source probe atmosphere bindings poisoned"))?;
-   self.encode_secondary(encoder,source,&probe.camera,SecondaryTarget{colour:&probe.faces[face.layer as usize],resolve:None,depth:&probe.depth,shared:&shared,probe:Some(probe)},&face.frame,&families,packet,kits,stats)?;
+   self.encode_secondary(encoder,source,&probe.camera,SecondaryTarget{colour:&probe.colour,resolve:None,depth:&probe.depth,shared:&shared,probe:Some(probe)},&face.frame,&families,packet,kits,stats)?;
+   probe.finish_face(encoder,face.layer);
    Some(families)
   }else{None};
   Ok(Some(crate::car_probe::Advance{next,camera,families,lamp,sun}))
@@ -2996,12 +2997,12 @@ impl Renderer {
   if let Some(cars)=&self.police_cars{cars.draw(&mut pass,&mut d,true,false);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_formed_sedan(&mut pass,&mut d,false){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   if self.draw_formed_coupe(&mut pass,&mut d,false){pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  if let Some(p)=&self.bus_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  if let Some(p)=&self.heavy_road{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  if let Some(p)=&self.ambulance_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
-  if let Some(p)=&self.fire_service{p.draw(&mut pass,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.bus_service{p.draw(&mut pass,&self.car_environment()?.bind,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.heavy_road{p.draw(&mut pass,&self.car_environment()?.bind,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.ambulance_service{p.draw(&mut pass,&self.car_environment()?.bind,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.fire_service{p.draw(&mut pass,&self.car_environment()?.bind,shared,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   }
-  if let Some(p)=&self.tram_service{secondary.draw_trams(p,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
+  if let Some(p)=&self.tram_service{secondary.draw_trams(p,&self.car_environment()?.bind,&mut pass,&mut d);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
   // Two-wheelers (CarPool's bikes/motorbikes and their parcels) and cycleCranks.
   if !secondary.is_probe(){
   if let Some(cycles)=&self.city_cycles{cycles.draw(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
@@ -3094,12 +3095,12 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(c)=self.canopy.as_ref().filter(|c|c.visible){pass.set_pipeline(&source.shadow_canopy);pass.set_bind_group(1,&c.bind,&[]);pass.set_vertex_buffer(0,c.wing.slice(..));pass.draw(0..84,0..1);d.actor_draws+=1;d.triangles+=28;}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.bus_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
-  if let Some(p)=&self.heavy_road{p.draw_sun_shadow(&mut pass,&mut d);}
+  if let Some(p)=&self.bus_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.heavy_road{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.tram_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.tram_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.funicular{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.funicular{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.ferry_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
@@ -3107,9 +3108,9 @@ impl Renderer {
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
   if let Some(p)=&self.police_air{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.fire_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.fire_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
-  if let Some(p)=&self.ambulance_service{p.draw_sun_shadow(&mut pass,&shared.shadow_bind,&mut d);}
+  if let Some(p)=&self.ambulance_service{p.draw_sun_shadow(&mut pass,&self.car_environment()?.bind,&shared.shadow_bind,&mut d);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let (Some(p),Some(n))=(&self.formed_coupe,&self.near_city_cars)&&n.formed_coupe_active(){for glass in [false,true]{let counts=p.ready.draw_sun_shadow(&mut pass,n,glass);d.actor_draws+=counts.draws;d.triangles+=counts.triangles;}}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.near_city_drivers{p.draw_sun_shadow(&mut pass,&mut d,true);}
   pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);if let Some(p)=&self.city_cycles{p.draw_sun_shadow(&mut pass,&mut d,true,Some(&self.car_environment.as_ref().expect("checked cycle environment").bind));}

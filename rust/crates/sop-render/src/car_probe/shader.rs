@@ -54,6 +54,14 @@ pub(crate) fn installed<'a>(source: Cow<'a, str>) -> Result<Cow<'a, str>> {
         };
         push(end, end, world)?;
     }
+    // Tram and funicular panes use carStreet directly, without carCoat.
+    const RAIL: &str = "car_street_soft(reflect(-v,n),1.,0.)";
+    if let Some(at) = source.find(RAIL) {
+        ensure!(calls == 0 && source.matches(RAIL).count() == 1, "rail glass probe consumer");
+        let end = at + RAIL.len() - 1;
+        push(end, end, ",i.world")?;
+        calls += 1;
+    }
     ensure!(
         calls > 0,
         "Source car probe has no actual material consumer"

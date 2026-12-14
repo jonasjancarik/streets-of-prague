@@ -53,7 +53,7 @@ pub struct Ready {
     indices: wgpu::Buffer,
     poses: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    empty: wgpu::BindGroup,
+    environment: Arc<()>,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
     input: Vec<Instance>,
@@ -66,6 +66,7 @@ impl Ready {
         r.device_loss.check_owner(&r.lighting_owner)?;
         let scene = r.source_scene.as_ref().context("funicular source scene")?;
         r.check_source_owner(scene)?;
+        ensure!(Arc::ptr_eq(&self.environment,&r.car_environment()?.token),"rail environment owner replaced");
         ensure!(
             Arc::ptr_eq(&self.renderer, &r.hatch_owner)
                 && self.generation == r.source_generation
@@ -78,6 +79,7 @@ impl Ready {
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
@@ -85,7 +87,7 @@ impl Ready {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, environment, &[]);
         p.set_bind_group(3, shared, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -106,6 +108,7 @@ impl Ready {
     pub(crate) fn draw_sun_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         _shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
@@ -113,7 +116,7 @@ impl Ready {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, environment, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for glass in [false, true] {
@@ -140,12 +143,13 @@ pub fn shader() -> Result<String> {
     let start = tram.find("// wear.ts").unwrap();
     let end = tram.find("@fragment fn fs_tram").unwrap();
     Ok(format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
         &tram[start..end],
+        crate::car_environment::frame::wgsl(),
         include_str!("funicular.wgsl")
     ))
 }
@@ -219,6 +223,7 @@ impl Renderer {
         ensure!(bytes <= GPU_LIMIT, "fixed funicular GPU byte bound");
         let code=shader()?;
         let atmosphere=&self.shared_atmosphere.as_ref().context("funicular atmosphere")?.layout;
+        let environment = self.car_environment()?;
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let vertices = self
@@ -266,17 +271,6 @@ impl Renderer {
                 resource: poses.as_entire_binding(),
             }],
         });
-        let empty_layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("funicular unused binding group"),
-                entries: &[],
-            });
-        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("funicular unused binding"),
-            layout: &empty_layout,
-            entries: &[],
-        });
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -284,15 +278,15 @@ impl Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&frame_layout),
-                    Some(&empty_layout),
+                    Some(&environment.layout),
                     Some(atmosphere),
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = self.create_car_shader(wgpu::ShaderModuleDescriptor {
                 label: Some("authentic funicular materials"),
                 source: wgpu::ShaderSource::Wgsl(code.into()),
-            },self.shadow_quality());
+            });
         let opaque = pipeline(self, &module, &layout, scene.sample_count(), false);
         let glass = pipeline(self, &module, &layout, scene.sample_count(), true);
         // wgpu scopes are a LIFO stack; create both pop futures before waiting.
@@ -318,7 +312,7 @@ impl Renderer {
             indices,
             poses,
             bind,
-            empty,
+            environment: environment.token.clone(),
             opaque,
             glass,
             input: Vec::with_capacity(PARTS),

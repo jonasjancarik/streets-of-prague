@@ -6,6 +6,7 @@ pub const SIZE: u32 = 128;
 pub const FAR:f64=150.;
 pub const EVERY: u64 = 3;
 pub const CUBE_BYTES: u64 = 6 * SIZE as u64 * SIZE as u64 * 8;
+pub const FACE_BYTES: u64 = CUBE_BYTES / 6;
 pub const CUBES_BYTES: u64 = 3 * CUBE_BYTES;
 pub const DEPTH_BYTES: u64 = SIZE as u64 * SIZE as u64 * 4;
 #[repr(C)]
@@ -59,6 +60,7 @@ impl Input {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Face {
     pub layer: u32,
+    pub previous: Uniform,
     pub frame: crate::source_mirror::MirrorFrame,
 }
 #[derive(Clone, Copy, Debug)]
@@ -113,6 +115,8 @@ impl State {
             self.at = input.at;
         }
         let face = Face {
+            // The sixth face still sees the previous pair before publication.
+            previous: self.uniform,
             layer: self.roles[2] * 6 + self.face,
             frame: cube_frame(self.at, self.face, origin)?,
         };
@@ -222,6 +226,20 @@ pub(crate) fn assert_source_rules() {
     assert_eq!(state.completed(), 2);
     assert_eq!(state.uniform.layers, [1, 2, 0, 0]);
     assert_eq!(state.uniform.fade, [0., 1.2, 70., 35.]);
+    let mut third = state;
+    for tick in 37..=54 {
+        if let Some(face) = third.next(Input::from_source([0.,0.],0.,7,true).unwrap(), [0.;3]).unwrap() {
+            assert_eq!(face.previous.layers, [1,2,0,0]);
+            assert_eq!(face.previous.at[3], 1.);
+            assert_eq!(face.layer, tick / 3 - 13);
+            if tick == 54 {
+                assert_eq!(face.previous.fade[0], 1.);
+                assert_eq!(third.uniform.layers, [0,1,0,0]);
+                assert_eq!(third.uniform.fade[0], 0.);
+            }
+        }
+    }
+    assert_eq!(third.completed(), 3);
     let before = state;
     let mut unpublished = state;
     assert!(

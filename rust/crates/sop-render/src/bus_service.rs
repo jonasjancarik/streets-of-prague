@@ -211,7 +211,6 @@ pub struct ReadyBuses {
     poses: crate::road_pose::Bank,
     _fittings: wgpu::Buffer,
     bind: wgpu::BindGroup,
-    environment_bind: wgpu::BindGroup,
     labels: wgpu::Texture,
     roofs: wgpu::Texture,
     opaque: crate::sun_shadows::Pipeline,
@@ -241,6 +240,7 @@ impl ReadyBuses {
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
@@ -248,7 +248,7 @@ impl ReadyBuses {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.environment_bind, &[]);
+        p.set_bind_group(2, environment, &[]);
         p.set_bind_group(3, shared, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -275,6 +275,7 @@ impl ReadyBuses {
     pub(crate) fn draw_sun_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         _shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
@@ -282,7 +283,7 @@ impl ReadyBuses {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.environment_bind, &[]);
+        p.set_bind_group(2, environment, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         p.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
         for glass in [false, true] {
@@ -637,7 +638,6 @@ impl Renderer {
                 },
             ],
         });
-        let environment_bind=environment.bind.clone();
         let shared = &self
             .shared_atmosphere
             .as_ref()
@@ -707,7 +707,6 @@ impl Renderer {
             poses,
             _fittings: fitted,
             bind,
-            environment_bind,
             labels,
             roofs,
             opaque,

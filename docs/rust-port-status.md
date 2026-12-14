@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R512 Live vehicle reflections and rail glazing (15 Dec 2026)
+
+Buses, trucks and emergency bodies now use the current environment binding on every draw, including after deferred Ultra preparation. Tram and Petřín panes read the Source area-one street atlas and live probe. During capture, reflective tram panes see the prior completed pair through the pre-swap fade. One prepaid HDR face (131072 B) and 48 B of prior roles plus queue credit avoid sampling a render attachment. Twenty-two renderer checks, installed tram anchors and strict native and shared wasm passed. Real Ultra capture, switching, timing, recovery and views remain unverified.
+
 ## R511 Vehicle highlights under street shadows (15 Dec 2026)
 
 CarPool, tram shell and StreetVehicleMesh sun receivers now apply the same cloud and directional visibility to diffuse and Phong highlights. Bus, heavy and emergency finishes reuse a single lamp lookup for coat and diffuse. Tram panes and fleet numbers are separate meshes, unlike the funicular's grouped glass. Eleven checks passed including shared and portable shader validation, with the installed tram anchor fixture skipped. Integrated daylight, night and recovery views pending.

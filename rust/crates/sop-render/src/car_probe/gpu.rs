@@ -25,7 +25,7 @@ pub const OFF_CPU_BYTES: usize = size_of::<Option<Box<Ready>>>()
 const SAMPLING_GPU: u64 = frame::CUBES_BYTES + 2 * frame::UNIFORM_BYTES;
 const VIEW_BYTES: u64 = crate::source_mirror::OWNER_BUFFER_BYTES;
 const CAPTURE_GPU: u64 =
-    frame::DEPTH_BYTES + 2 * (VIEW_BYTES + crate::street_lamps::UNIFORM_BYTES + 80);
+    frame::DEPTH_BYTES + frame::FACE_BYTES + 2 * (frame::UNIFORM_BYTES + VIEW_BYTES + crate::street_lamps::UNIFORM_BYTES + 80);
 const SAMPLING_CPU: usize =
     size_of::<Sampling>() + ARC_HEADER + size_of::<Mutex<Credit>>() + ARC_HEADER;
 const CAPTURE_CPU: usize =
@@ -152,7 +152,7 @@ impl Sampling {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: SCENE_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
@@ -219,7 +219,10 @@ fn reserve_family_join<T>(cache:&Cache<T>,sampling:&Credit,capture:&Credit)->Res
     Ok(cache.reserve_temporary_cpu(FAMILY_JOIN_CPU))
 }
 pub(crate) struct Ready {
-    pub faces: [wgpu::TextureView; 18],
+    pub capture_environment: wgpu::BindGroup,
+    capture_uniform: wgpu::Buffer,
+    face: wgpu::Texture,
+    pub colour: wgpu::TextureView,
     _depth: wgpu::Texture,
     pub depth: wgpu::TextureView,
     pub camera: crate::source_mirror::ReadyMirror,
@@ -265,9 +268,19 @@ pub struct Status {
     pub size: u32,
 }
 impl Ready {
+    // Capture can itself read earlier cubes via tram glass. Sampling a view
+    // spanning all 18 layers while attaching one of them is invalid in wgpu.
+    pub fn finish_face(&self, encoder: &mut wgpu::CommandEncoder, layer: u32) {
+        let mut destination = self.sampling.texture.as_image_copy();
+        destination.origin.z = layer;
+        encoder.copy_texture_to_texture(self.face.as_image_copy(), destination, self.face.size());
+    }
     pub fn upload(&self, r: &Renderer, advance: &Advance) -> (u64, u64) {
         let (mut bytes, mut calls) = (frame::UNIFORM_BYTES, 1);
         if let Some(face) = advance.camera {
+            r.queue.write_buffer(&self.capture_uniform, 0, bytemuck::bytes_of(&face.previous));
+            bytes += frame::UNIFORM_BYTES;
+            calls += 1;
             bytes += self.camera.upload(&r.queue, &face.frame);
             calls += 1;
             if let Some(families) = &advance.families {
@@ -457,13 +470,15 @@ impl Renderer {
                 &self.queue,
                 Some(Arc::clone(&reservation.sampling)),
             );
-            let faces = std::array::from_fn(|layer| {
-                sampling.texture.create_view(&wgpu::TextureViewDescriptor {
-                    dimension: Some(wgpu::TextureViewDimension::D2),
-                    base_array_layer: layer as u32,
-                    array_layer_count: Some(1),
-                    ..Default::default()
-                })
+            let face = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Source HDR working probe face"),
+                size: wgpu::Extent3d { width: frame::SIZE, height: frame::SIZE, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: SCENE_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
             });
             let depth = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source probe one-sample face depth128"),
@@ -544,9 +559,23 @@ impl Renderer {
                 c.ready
                     .stage_filtering(&self.device, sampler.unwrap(), &environment)
             });
+            let capture_uniform = buffer("Source probe prior cube roles", frame::UNIFORM_BYTES);
+            let capture_environment = {
+                let mut entries = environment.binding_entries(&[]);
+                entries.iter_mut().find(|e| e.binding == 11)
+                    .context("Source rail probe uniform binding")?.resource = capture_uniform.as_entire_binding();
+                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("Source rail reflections during probe capture"),
+                    layout: &environment.layout,
+                    entries: &entries,
+                })
+            };
             let ready = Ready {
+                capture_environment,
+                capture_uniform,
                 sampling,
-                faces,
+                colour: face.create_view(&Default::default()),
+                face,
                 _depth: depth,
                 depth: depth_view,
                 camera,
@@ -631,13 +660,13 @@ impl Renderer {
             reserved_gpu_bytes: ready.map_or(0, |_| SAMPLING_GPU + CAPTURE_GPU),
             retained_gpu_bytes: ready.map_or(0, |_| {
                 frame::CUBES_BYTES
-                    + frame::DEPTH_BYTES
-                    + frame::UNIFORM_BYTES
+                    + frame::DEPTH_BYTES + frame::FACE_BYTES
+                    + 2 * frame::UNIFORM_BYTES
                     + VIEW_BYTES
                     + crate::street_lamps::UNIFORM_BYTES
                     + 80
             }),
-            recurring_queue_bytes: frame::UNIFORM_BYTES
+            recurring_queue_bytes: 2 * frame::UNIFORM_BYTES
                 + VIEW_BYTES
                 + crate::street_lamps::UNIFORM_BYTES
                 + 80,
@@ -688,6 +717,7 @@ pub(crate) fn validate_adapter(adapter: &wgpu::Adapter) -> Result<()> {
     ensure!(
         format.allowed_usages.contains(
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST
         ) && format
             .flags
             .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE),

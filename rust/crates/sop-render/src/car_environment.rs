@@ -300,7 +300,9 @@ impl crate::Renderer {
             return Ok(());
         };
         ensure!(
-            self.ambulance_service.is_none()
+            self.tram_service.is_none()
+                && self.funicular.is_none()
+                && self.ambulance_service.is_none()
                 && self.fire_service.is_none()
                 && self.heavy_road.is_none()
                 && self.bus_service.is_none()
@@ -473,6 +475,21 @@ mod tests {
         }
         if name=="coupe"{assert_eq!(source.matches("out.finish=round(fract(painted)*16.);").count(),1,"actual Coupe finish varying");}
     }
+    #[test]
+    fn rail_glazing_samples_source_area_one_and_native_probe() {
+        for (name, source) in [("tram", crate::tram_service::shader().unwrap()),
+                               ("funicular", crate::funicular::shader().unwrap())] {
+            assert!(source.contains("car_street_soft(reflect(-v,n),1.,0.)"));
+            validate(name, &source);
+            #[cfg(not(target_arch="wasm32"))]
+            {
+                let active = crate::car_probe::installed_shader(source.into()).unwrap();
+                assert!(active.contains("car_street_soft(reflect(-v,n),1.,0.,i.world)"));
+                assert!(active.contains("source_car_probe(c0,r,world)"));
+            }
+        }
+    }
+
     #[test]
     fn every_production_car_family_reads_the_environment_and_validates() {
         for profile in [

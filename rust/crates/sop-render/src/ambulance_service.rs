@@ -69,7 +69,6 @@ pub struct ReadyAmbulances {
     _mounts: wgpu::Buffer,
     _texture: wgpu::Texture,
     bind: wgpu::BindGroup,
-    environment_bind: wgpu::BindGroup,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
     led: crate::sun_shadows::Pipeline,
@@ -101,6 +100,7 @@ impl ReadyAmbulances {
     pub(crate) fn draw<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
@@ -109,7 +109,7 @@ impl ReadyAmbulances {
         }
         stats.ambulance_instances += self.ids.len() as u64;
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.environment_bind, &[]);
+        p.set_bind_group(2, environment, &[]);
         p.set_bind_group(3, shared, &[]);
         for material in 0..2 {
             p.set_pipeline(if material == 0 {
@@ -152,6 +152,7 @@ impl ReadyAmbulances {
     pub(crate) fn draw_sun_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         _shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
@@ -160,7 +161,7 @@ impl ReadyAmbulances {
         }
         stats.ambulance_instances += self.ids.len() as u64;
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.environment_bind, &[]);
+        p.set_bind_group(2, environment, &[]);
         for material in 0..2 {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if material == 0 {
                 &self.opaque
@@ -572,7 +573,6 @@ impl Renderer {
                 },
             ],
         });
-        let environment_bind=environment.bind.clone();
         let shared = &self
             .shared_atmosphere
             .as_ref()
@@ -622,7 +622,6 @@ impl Renderer {
             _mounts: mounts,
             _texture: texture,
             bind,
-            environment_bind,
             opaque,
             glass,
             led,

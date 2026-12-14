@@ -215,7 +215,7 @@ pub struct ReadyTrams {
     vertices: wgpu::Buffer,
     poses: crate::road_pose::Bank,
     bind: wgpu::BindGroup,
-    empty: wgpu::BindGroup,
+    environment: Arc<()>,
     _texture: wgpu::Texture,
     opaque: crate::sun_shadows::Pipeline,
     glass: crate::sun_shadows::Pipeline,
@@ -229,6 +229,7 @@ pub struct Admission<'a> {
 impl ReadyTrams {
     fn check(&self, r: &Renderer) -> Result<()> {
         r.device_loss.check_owner(&r.lighting_owner)?;
+        ensure!(Arc::ptr_eq(&self.environment,&r.car_environment()?.token),"rail environment owner replaced");
         let scene = r
             .source_scene
             .as_ref()
@@ -242,10 +243,11 @@ impl ReadyTrams {
         );
         Ok(())
     }
-    pub(crate) fn draw<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,shared:&'a wgpu::BindGroup,stats:&mut DrawStats){self.draw_with(p,shared,stats,None);}
+    pub(crate) fn draw<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,environment:&'a wgpu::BindGroup,shared:&'a wgpu::BindGroup,stats:&mut DrawStats){self.draw_with(p,environment,shared,stats,None);}
     pub(crate) fn draw_with<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
         probe:Option<[&'a wgpu::RenderPipeline;3]>,
@@ -255,7 +257,7 @@ impl ReadyTrams {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, environment, &[]);
         p.set_bind_group(3, shared, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         for transparent in [false, true] {
@@ -302,6 +304,7 @@ impl ReadyTrams {
     pub(crate) fn draw_sun_shadow<'a>(
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
+        environment: &'a wgpu::BindGroup,
         _shared: &'a wgpu::BindGroup,
         stats: &mut DrawStats,
     ) {
@@ -309,7 +312,7 @@ impl ReadyTrams {
             return;
         }
         p.set_bind_group(1, &self.bind, &[]);
-        p.set_bind_group(2, &self.empty, &[]);
+        p.set_bind_group(2, environment, &[]);
         p.set_vertex_buffer(0, self.vertices.slice(..));
         for transparent in [false, true] {
             p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(if transparent {
@@ -359,11 +362,12 @@ pub fn shader() -> Result<String> {
         .find("@vertex fn vs_main")
         .context("tram Source vertex seam")?;
     Ok(format!(
-        "{}\n{}",
+        "{}\n{}\n{}",
         s[..at].replace(
             "struct Camera { view_projection: mat4x4<f32> }",
             "struct Camera{view_projection:mat4x4<f32>,eye:vec4<f32>}"
         ),
+        crate::car_environment::frame::wgsl(),
         include_str!("tram_service.wgsl")
     ))
 }
@@ -480,7 +484,8 @@ impl Renderer {
             ensure!(l.max_texture_dimension_2d>=crate::road_pose::WIDTH&&q.resident_gpu>=q.upload_gpu&&(q.resident_gpu-q.upload_gpu)/4096<=u64::from(l.max_texture_dimension_2d),"tram Uint pose texture limits");
             let frame=pose_layout_entries(mode);let camera=crate::camera_layout_entries();let portable=crate::shared_atmosphere::layout_entries_portable();let storage=crate::shared_atmosphere::layout_entries();
             let atmosphere=if crate::shadow_quality::portable::needed(&self.device){&portable[..]}else{&storage[..]};
-            crate::shadow_quality::portable::layout_limits(&l,&[&camera,&frame,&[],atmosphere])?;
+            let environment=self.car_environment()?.material_layout_entries(&[]);
+            crate::shadow_quality::portable::layout_limits(&l,&[&camera,&frame,&environment,atmosphere])?;
         }
         Ok(q)
     }
@@ -511,6 +516,7 @@ impl Renderer {
             .context("tram actual atmosphere")?
             .layout;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let environment = self.car_environment()?;
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let vertices = self
             .device
@@ -615,17 +621,6 @@ impl Renderer {
                 },
             ],
         });
-        let empty_layout = self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("tram unused group"),
-                entries: &[],
-            });
-        let empty = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tram unused group"),
-            layout: &empty_layout,
-            entries: &[],
-        });
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -633,15 +628,15 @@ impl Renderer {
                 bind_group_layouts: &[
                     Some(&self.camera_layout),
                     Some(&frame_layout),
-                    Some(&empty_layout),
+                    Some(&environment.layout),
                     Some(shared),
                 ],
                 immediate_size: 0,
             });
-        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+        let module = self.create_car_shader(wgpu::ShaderModuleDescriptor {
                 label: Some("Source tram moving parts/materials"),
                 source: wgpu::ShaderSource::Wgsl(shader_for(mode)?.into()),
-            },self.shadow_quality());
+            });
         let opaque = pipeline(self, &module, &layout, scene.sample_count(), false, false);
         let glass = pipeline(self, &module, &layout, scene.sample_count(), true, false);
         let fleet = pipeline(self, &module, &layout, scene.sample_count(), false, true);
@@ -670,7 +665,7 @@ impl Renderer {
             vertices,
             poses,
             bind,
-            empty,
+            environment: environment.token.clone(),
             _texture: texture,
             opaque,
             glass,
