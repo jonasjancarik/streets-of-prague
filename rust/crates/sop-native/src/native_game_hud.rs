@@ -415,15 +415,10 @@ impl State {
                 Actor::Bike | Actor::Moto => t("E DISMOUNT", "E SESEDNOUT"),
             });
         }
-        if k.streaming && matches!(k.actor, Actor::Bike | Actor::Moto) && k.lane_assist.is_none()
-            && !folded && k.phase == Phase::Active
-        {
-            self.picture[1].push_str(if pad {
-                t("   LB ASSIST", "   LB ASISTENT")
-            } else {
-                t("   SHIFT ASSIST", "   SHIFT ASISTENT")
-            });
-        }
+        let assist_prompt=if pad {t("   LB ASSIST","   LB ASISTENT")}else{t("   SHIFT ASSIST","   SHIFT ASISTENT")};
+        let suggest_assist=k.streaming && k.actor!=Actor::Foot && k.offer.is_none() && k.lane_assist.is_none()
+            && !folded && k.phase==Phase::Active;
+        if suggest_assist && k.beacon.is_none(){self.picture[1].push_str(assist_prompt);}
         self.picture[1].push_str(match (pad,cs) {
             (false,_) if folded=>t("   H CONTROLS","   H OVLÁDÁNÍ"),
             (false,false)=>"   P PAUSE   F1 HELP   H HIDE",
@@ -436,6 +431,7 @@ impl State {
             self.picture[1].push_str(t("E EXIT  X BLUE LIGHTS: ","E VYSTOUPIT  X MAJÁKY: "));
             self.picture[1].push_str(match beacon{sop_core::driving::Beacon::Lights=>t("LIGHTS","SVĚTLA"),sop_core::driving::Beacon::Siren=>t("SIREN","SIRÉNA"),sop_core::driving::Beacon::Off=>t("OFF","VYPNUTO")});
         }
+        if suggest_assist && k.beacon.is_some(){self.picture[1].push_str(assist_prompt);}
         // Only these authored portions are keys. Never tokenize a notice,
         // station or other content as controller input.
         if pad {
@@ -581,7 +577,7 @@ impl State {
                 Radio::Off => RadioKey::Off,
                 Radio::Station { name, loading } => RadioKey::Station(Text::new(name), loading),
             },
-            rental: input.rental.map(|r| {
+            rental: input.rental.filter(|r|r.parked || input.lane_assist.is_none()).map(|r| {
                 (
                     Text::new(r.name),
                     Number::new(sop_core::money::js_round(r.seconds / 60.).max(1.)),
@@ -950,7 +946,29 @@ mod tests {
                 }
             }
         }
+        input.offer=None;
+        input.radio=Radio::Off;
+        for actor in [Actor::Car,Actor::Bike,Actor::Moto] {
+            input.actor=actor;
+            for pad in [false,true] {
+                let rows=state.picture_rows(input,pad,false);
+                assert!(rows[1].contains(if pad {"LB ASISTENT"}else{"SHIFT ASISTENT"}));
+                assert!(rows[1].chars().count()<=WIDTH);
+            }
+        }
+        input.actor=Actor::Bike;
+        input.rental=Some(Rental{name:"Rekola",seconds:75.,paid:30.,parked:false});
+        assert!(state.picture_rows(input,false,false).iter().any(|r|r.contains("REKOLA")));
+        input.lane_assist=Some((18.,1));
+        let assisted=state.picture_rows(input,false,false);
+        assert!(assisted.iter().any(|r|r.contains("18 KM/H")));
+        assert!(!assisted.iter().any(|r|r.contains("REKOLA")));
+        input.lane_assist=None;
+        assert!(state.picture_rows(input,false,false).iter().any(|r|r.contains("REKOLA")));
+        input.rental=None;
+        input.actor=Actor::Car;
         input.beacon=Some(sop_core::driving::Beacon::Siren);
+        assert!(state.picture_rows(input,true,false)[1].contains("LB ASISTENT"));
         input.offer=Some(FootPrompt::Overturned(true));
         assert!(state.picture_rows(input,false,false)[1].starts_with("PŘEVRÁCENO"));
         input.offer=Some(FootPrompt::Overturned(false));

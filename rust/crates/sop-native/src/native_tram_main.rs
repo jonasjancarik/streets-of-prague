@@ -314,9 +314,11 @@ impl State {
             let _ = write!(self.rows[0], "   {:.0} KM/H", (v.speed * 3.6).round());
             if o.driving(){
                 self.rows[1].push_str(if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
-                self.rows[2].push_str(if cs{"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT"}else{"A / D TURN   X DOORS   Q BELL   E GET OFF"});
                 let d=v.manual.as_ref()?;
-                if crate::native_transit_input::junction(d.junction,d.options.len()){
+                let junction=crate::native_transit_input::junction(d.junction,d.options.len());
+                hud.tram_controls(&mut self.rows[2],junction,o.passengers.at.is_some(),
+                    o.passengers.vehicle.is_some()||o.passengers.open_pending());
+                if junction{
                     let distance=crate::native_transit_input::distance(d.junction);
                     let _=write!(self.rows[3],"{} {distance:.0} M",if cs{"KŘIŽOVATKA ZA"}else{"JUNCTION IN"});
                     for (i,turn) in [1,0,-1].into_iter().enumerate(){

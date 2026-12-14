@@ -75,6 +75,8 @@ pub struct Completed {
     result: Result<(Arc<native_bus_assets::Prepared>, Arc<std::sync::Mutex<TemporaryCpu>>), String>,
 }
 pub struct Platform<'a> {
+    pub driven_stop: Option<&'a str>,
+    pub assist: Option<(f64,i8)>,
     pub wait_scale: f64,
     pub departures: &'a crate::native_departures::State,
     pub door: Option<sop_core::city_identity::CityActorId>,
@@ -196,6 +198,9 @@ impl State {
     ) -> Option<&[String]> {
         let owner = self.owner.as_ref()?;
         crate::native_bus_hud::rows(owner,traffic,hud.lang,balance,driven,&self.pid,&mut self.rows)?;
+        if let Some((_,_,open))=driven {
+            hud.bus_controls(&mut self.rows,platform.driven_stop,open,platform.assist);
+        }
         if driven.is_none() && !owner.active() {
             let cs = hud.lang == sop_app::persistence::preferences::Lang::Cs;
             let destination = platform.door.and_then(|id| owner.route_of(id)).map(|route| {

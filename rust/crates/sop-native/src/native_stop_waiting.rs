@@ -491,6 +491,12 @@ impl State {
     }
     pub(crate) fn take_closed_bus(&mut self)->Option<CityActorId>{self.closing.take()}
     pub(crate) fn driven_doors_open(&self,id:CityActorId)->bool{self.mine==Some((id,false))}
+    #[cfg(not(target_arch="wasm32"))]
+    pub(crate) fn driven_stop(&self,c:&sop_core::driving::Car)->Option<&str>{
+        // main.ts busAtStop is a wider prompt threshold than openDoors.
+        if c.speed()>=1. {return None;}
+        self.queues.iter().find(|q|Self::by_bus(&q.stop,c)).map(|q|q.stop.name.as_str())
+    }
     pub(crate) fn toggle_driven_doors(&mut self,id:CityActorId,c:&mut sop_core::driving::Car)->DoorAction<'_>{
         if self.driven_doors_open(id){self.mine=None;c.passenger_doors(false);return DoorAction::Closed;}
         let Some(q)=self.queues.iter().find(|q|Self::by_bus(&q.stop,c)) else{return DoorAction::NoStop;};
@@ -1168,9 +1174,17 @@ mod tests{
         let bus=sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Bus,None).unwrap();
         let mut car=sop_core::driving::Car::from_profile(bus,stop.point[0],stop.point[1],stop.angle).unwrap();
         car.vx=0.31;
+        assert_eq!(state.driven_stop(&car),None);
         assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::NoStop);
         state.queues.push(Queue{stop,spots:vec![],waiters:vec![],want:0,want_at:0.,next:0.,seen:0,at:None,arrived:0.,leaving:0,leave_at:0.});
+        assert_eq!(state.driven_stop(&car),Some("Újezd"));
         assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::Moving);
+        car.vx=1.;
+        assert_eq!(state.driven_stop(&car),None);
+        car.vx=0.;
+        car.h=std::f64::consts::PI;
+        assert_eq!(state.driven_stop(&car),None);
+        car.h=0.;
         car.vx=0.3;
         assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::Opened("Újezd"));
         assert_eq!(car.door.unwrap()[6..],[1.45;2]);

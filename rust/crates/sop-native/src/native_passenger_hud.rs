@@ -120,6 +120,57 @@ impl PassengerHud {
         }
     }
 
+    // Build driver prompts directly from the live seat. Only the current
+    // controls are localized, never text in the map's station or route names.
+    pub(crate) fn tram_controls(self, line: &mut String, junction: bool, at_stop: bool, open: bool) {
+        line.clear();
+        if junction {
+            line.push_str(if self.pad { self.text("LS TURN   ", "LS SMĚR   ") }
+                else { self.text("A/D TURN   ", "A/D SMĚR   ") });
+        }
+        if at_stop || open {
+            line.push_str(if self.pad { "R3 " } else { "X " });
+            line.push_str(if open { self.text("CLOSE DOORS   ", "ZAVŘÍT DVEŘE   ") }
+                else { self.text("OPEN DOORS   ", "OTEVŘÍT DVEŘE   ") });
+        }
+        line.push_str(if self.pad { self.text("Y BELL   X GET OFF", "Y ZVONEK   X VYSTOUPIT") }
+            else { self.text("Q BELL   E GET OFF", "Q ZVONEK   E VYSTOUPIT") });
+    }
+
+    pub(crate) fn bus_controls(self, rows: &mut [String; 12], stop: Option<&str>, open: bool, assist: Option<(f64, i8)>) {
+        rows[1].clear();
+        rows[2].clear();
+        let line = &mut rows[1];
+        if open || stop.is_some() {
+            line.push_str(if self.pad { "R3 " } else { "X " });
+            line.push_str(if open { self.text("CLOSE DOORS", "ZAVŘÍT DVEŘE") }
+                else { self.text("OPEN DOORS   ", "OTEVŘÍT DVEŘE   ") });
+        }
+        if !open {
+            line.push_str(self.interact());
+            line.push_str(self.text(" GET OUT", " VYSTOUPIT"));
+            if stop.is_none() && assist.is_none() {
+                line.push_str(if self.pad { "   LB " } else { "   SHIFT " });
+                line.push_str(self.text("LANE ASSIST", "ASISTENT"));
+            }
+        }
+        let status=&mut rows[2];
+        if let Some(name)=stop {
+            status.push_str(if open { self.text("DOORS OPEN AT ", "DVEŘE OTEVŘENY: ") }
+                else { self.text("AT ", "ZASTÁVKA ") });
+            status.extend(name.chars().take(64-status.chars().count()));
+        } else if open {
+            status.push_str(self.text("WAITING FOR PASSENGERS", "ČEKÁNÍ NA CESTUJÍCÍ"));
+        } else if let Some((limit,intent))=assist {
+            let arrow=match intent.cmp(&0) {
+                std::cmp::Ordering::Greater=>self.text("   LEFT","   VLEVO"),
+                std::cmp::Ordering::Less=>self.text("   RIGHT","   VPRAVO"),
+                std::cmp::Ordering::Equal=>"",
+            };
+            write!(status,"{} {:.0} KM/H{arrow}",self.text("LANE ASSIST","ASISTENT"),sop_core::money::js_round(limit)).unwrap();
+        }
+    }
+
     pub fn boat(
         self,
         rows: &mut [String; 4],
@@ -329,6 +380,41 @@ impl PassengerHud {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn driver_controls_follow_stop_doors_and_live_junction_in_both_languages() {
+        let name="E X Muzeum ".repeat(9);
+        let mut rows:[String;12]=std::array::from_fn(|_|String::with_capacity(256));
+        rows[3].push_str("X LINE");
+        rows[4].push_str("J JOB");
+        for lang in [Lang::Cs,Lang::En] {
+            for pad in [false,true] {
+                let h=PassengerHud{lang,pad,decision:None};
+                let door=if pad {"R3 "} else {"X "};
+                for junction in [false,true] {
+                    for (at,open) in [(true,true),(true,false),(false,false)] {
+                        h.tram_controls(&mut rows[2],junction,at,open);
+                        assert_eq!(rows[2].starts_with(if pad{"LS "}else{"A/D "}),junction);
+                        assert_eq!(rows[2].contains(if pad {"R3 "} else {"X "}),at);
+                        assert!(rows[2].contains(if pad {"Y "}else{"Q "}));
+                        assert!(rows[2].chars().count()<=64);
+                        h.bus_controls(&mut rows,at.then_some(&name),open,None);
+                        assert_eq!(rows[1].starts_with(door)&&rows[1].contains(h.text("DOORS","DVEŘE")),at);
+                        assert_eq!(rows[1].contains(h.text("GET OUT","VYSTOUPIT")),!open);
+                        assert_eq!(rows[2].contains("E X Muzeum"),at);
+                        assert!(rows[2].chars().count()<=64);
+                    }
+                }
+                h.bus_controls(&mut rows,None,false,Some((50.,-1)));
+                assert!(rows[2].contains("50 KM/H"));
+                assert!(rows[2].ends_with(h.text("RIGHT","VPRAVO")));
+                assert!(!rows[1].contains("ASSIST"));
+                assert_eq!(rows[3],"X LINE");
+                assert_eq!(rows[4],"J JOB");
+                assert!(rows.iter().all(|r|r.capacity()==256));
+            }
+        }
+    }
 
     fn rows() -> [String; 12] {
         std::array::from_fn(|_| String::with_capacity(128))

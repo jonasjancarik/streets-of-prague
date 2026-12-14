@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R509 Live driver control prompts (15 Dec 2026)
+
+Bus controls follow the actual aligned stop queue and door exchange. The Source prompt appears under 1 m/s and opening still requires at most 0.3 m/s. Tram drivers see the turn choice only at a real junction and the current open or close action at stops. Keyboard and controller prompts use the live seat in both languages. Lane-assist hints now reach ordinary cars, service cars and driven buses. An active assisted rental temporarily hides its price reminder as in main.ts.
+
+Strict native and 28 focused checks passed. The first test launch lacked SOP_NATIVE_FUN_BANK. Supplying the candidate's actual bank to the same executable passed the full catalogue and credit checks, including the additional Praha bus fixture. Camera readability, actual device and live transit checks remain open.
+
 ## R508 Transit wait and inspection randomness (15 Dec 2026)
 
 The native host supplied Metro waits and fare checks from the same fixed-seed generator as camera shake. With no intervening draws the first surface stop sampled 0.000086, below 5% on every launch. Source metro.ts and main.ts use ambient Math.random here, separate from the seeded city. Native now draws from a process-randomized stream for transit only, once per line wait, reached stop transition or unpaid Metro arrival. Camera sampling cannot change the sequence. No forced encounter, seed override or change to the city RNG. Status records counts and the latest fare draw.

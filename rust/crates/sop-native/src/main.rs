@@ -9715,7 +9715,10 @@ impl App {
             let choices=if !riding || driven.is_some(){None}else{
                 self.bus_service.owner.as_ref().zip(self.city_traffic.as_ref()).and_then(|(o,t)|native_transit_input::Choices::bus(o,t))
             };
-            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{departures:&self.departures,door,wait_scale:self.tram_service.wait_scale},passenger_hud,self.progress.wallet.balance,driven,mission){
+            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{
+                departures:&self.departures,door,wait_scale:self.tram_service.wait_scale,
+                driven_stop:driven.and_then(|_|self.stop_waiting.driven_stop(&g.car)),assist:self.lane_assist.hint(),
+            },passenger_hud,self.progress.wallet.balance,driven,mission){
                 let rows=self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding);
                 gpu.renderer.transit_hud(heading,rows,gpu.config.width,gpu.config.height);
                 transit_card=native_transit_input::Card::published(&gpu.renderer,rows,choices);
