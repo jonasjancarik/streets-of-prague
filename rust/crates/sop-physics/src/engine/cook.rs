@@ -102,36 +102,75 @@ struct LayerPlan {
     triangles: usize,
     construction: usize,
 }
+fn plan_layers(source: &Prepared, sequential: bool, plans: &mut [LayerPlan; 64]) -> Result<usize, CookError> {
+    let mut planned=0usize;
+    for (i,layer) in source.layers().iter().enumerate().filter(|(_,l)|l.role()==Role::Solid){
+        // Source provenance layers need not be distinct rigid owners.
+        // Native small groups retain every original vertex/index in order
+        // at their identical exact origin: no welding or coordinate change.
+        // The prepaid per-source cold envelope decides admission.
+        // Parapet hooks and later mutable shelter glass remain separate.
+        let previous = planned.checked_sub(1).map(|p| plans[p]);
+        if sequential && let Some(previous) = previous {
+            let first = &source.layers()[previous.source];
+            let vertices = previous.vertices.checked_add(layer.positions().len()).ok_or(CookError::Limit)?;
+            let triangles = previous.triangles.checked_add(layer.triangles().len()).ok_or(CookError::Limit)?;
+            let construction = layer_construction_bytes(vertices, triangles)?;
+            if !surface_normals(first.kind()) && !surface_normals(layer.kind())
+                && first.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
+                && layer.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
+                && first.origin().map(f64::to_bits) == layer.origin().map(f64::to_bits)
+                && construction <= 8 * 1024 * 1024
+            {
+                let group = &mut plans[planned - 1];
+                group.end = i + 1;
+                group.vertices = vertices;
+                group.triangles = triangles;
+                group.construction = construction;
+                continue;
+            }
+        }
+        *plans.get_mut(planned).ok_or(CookError::Limit)?=LayerPlan{source:i,end:i+1,ordinal:planned,vertices:layer.positions().len(),triangles:layer.triangles().len(),construction:layer_construction_bytes(layer.positions().len(),layer.triangles().len())?};planned+=1;
+    }
+    if sequential {
+        for plan in &mut plans[..planned] {
+            if surface_normals(source.layers()[plan.source].kind()) {
+                plan.construction = surface_construction_bytes(plan.vertices, plan.triangles)?;
+            }
+        }
+    }
+    if sequential {plans[..planned].sort_unstable_by_key(|p|(std::cmp::Reverse(p.construction),p.ordinal));}
+    Ok(planned)
+}
+
 impl CookLimits {
     pub fn for_source(source: &Prepared) -> Self {
         let limits = Self::item_limits(source);
         #[cfg(not(target_arch="wasm32"))]
         if source.capture_profile() == sop_world::ground_work::Profile::NativeFullCityCache49 {
-            // Largest scratch is built first. Quote only its simultaneous
-            // conversion, shelter and owner headers above the normal target.
-            // Both native workers must secure the full loan before cooking.
+            // Use the same ordered groups as construction. Scratch is transient,
+            // but tunnel floors, roofs and earlier road normals remain live.
+            // Both native workers must secure the loan before allocating it.
             let quote = || -> Option<usize> {
-                let peak = source.layers().iter()
-                    .filter(|l| l.role() == Role::Solid && surface_normals(l.kind()))
-                    .map(|l| surface_construction_bytes(l.positions().len(), l.triangles().len()))
-                    .try_fold(0usize, |n, b| Some(n.max(b.ok()?)))?;
+                let mut plans = [LayerPlan::default(); 64];
+                let planned = plan_layers(source, true, &mut plans).ok()?;
+                let mut retained = 0usize;
+                let mut peak = 0usize;
+                for plan in &plans[..planned] {
+                    peak = peak.max(retained.checked_add(plan.construction)?);
+                    let mut keep = layer_construction_bytes(plan.vertices, plan.triangles).ok()?;
+                    if surface_normals(source.layers()[plan.source].kind()) {
+                        let count = plan.triangles.checked_mul(3)?.checked_add(plan.vertices)?;
+                        keep = keep.checked_add(count.checked_mul(std::mem::size_of::<Vector>())?)?;
+                    }
+                    retained = retained.checked_add(keep)?;
+                }
                 let shelter = super::shelters::invoice(source.world()).ok()?;
                 let header = std::mem::size_of::<Cooked>() + limits.layers *
                     (std::mem::size_of::<rapier3d_f64::prelude::Collider>() +
                      std::mem::size_of::<LayerPlan>() + std::mem::size_of::<usize>());
-                let first = peak.checked_add(header)?.checked_add(shelter.metadata)?
-                    .checked_add(shelter.construction)?.checked_add(Cooked::conversion_bytes(source).ok()?)?;
-                // Later groups coexist with retained road normals. Pay for
-                // one vector per vertex and three vectors per triangle in
-                // addition to the prior construction allowance. Never reuse
-                // scratch as permanent Scene capacity.
-                let later = source.layers().iter()
-                    .filter(|l| l.role() == Role::Solid && l.kind() == Kind::Road)
-                    .try_fold(limits.reservation_bytes, |total, l| {
-                        let count = l.triangles().len().checked_mul(3)?.checked_add(l.positions().len())?;
-                        total.checked_add(count.checked_mul(std::mem::size_of::<Vector>())?)
-                    })?;
-                Some(first.max(later))
+                peak.max(retained).checked_add(header)?.checked_add(shelter.metadata)?
+                    .checked_add(shelter.construction)?.checked_add(Cooked::conversion_bytes(source).ok()?)
             };
             let max = sop_world::tile_job::physics_budget::WORKER_BYTES;
             return Self { reservation_bytes: quote().unwrap_or(max).clamp(limits.reservation_bytes, max), ..limits };
@@ -312,43 +351,8 @@ impl Cooked {
         }else{stats.converted_input_bytes};
         // Native cold construction is private. Build largest scratch first,
         // then restore the exact original Source order before any publication.
-        let mut plans=[LayerPlan::default();64];let mut planned=0usize;
-        for (i,layer) in source.layers().iter().enumerate().filter(|(_,l)|l.role()==Role::Solid){
-            // Source provenance layers need not be distinct rigid owners.
-            // Native small groups retain every original vertex/index in order
-            // at their identical exact origin: no welding or coordinate change.
-            // The prepaid per-source cold envelope decides admission.
-            // Parapet hooks and later mutable shelter glass remain separate.
-            let previous = planned.checked_sub(1).map(|p| plans[p]);
-            if sequential && let Some(previous) = previous {
-                let first = &source.layers()[previous.source];
-                let vertices = previous.vertices.checked_add(layer.positions().len()).ok_or(CookError::Limit)?;
-                let triangles = previous.triangles.checked_add(layer.triangles().len()).ok_or(CookError::Limit)?;
-                let construction = layer_construction_bytes(vertices, triangles)?;
-                if !surface_normals(first.kind()) && !surface_normals(layer.kind())
-                    && first.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
-                    && layer.provenance() != sop_world::physics_source::Provenance::BridgeGroundParapet
-                    && first.origin().map(f64::to_bits) == layer.origin().map(f64::to_bits)
-                    && construction <= 8 * 1024 * 1024
-                {
-                    let group = &mut plans[planned - 1];
-                    group.end = i + 1;
-                    group.vertices = vertices;
-                    group.triangles = triangles;
-                    group.construction = construction;
-                    continue;
-                }
-            }
-            plans[planned]=LayerPlan{source:i,end:i+1,ordinal:planned,vertices:layer.positions().len(),triangles:layer.triangles().len(),construction:layer_construction_bytes(layer.positions().len(),layer.triangles().len())?};planned+=1;
-        }
-        if sequential {
-            for plan in &mut plans[..planned] {
-                if surface_normals(source.layers()[plan.source].kind()) {
-                    plan.construction = surface_construction_bytes(plan.vertices, plan.triangles)?;
-                }
-            }
-        }
-        if sequential {plans[..planned].sort_unstable_by_key(|p|(std::cmp::Reverse(p.construction),p.ordinal));}
+        let mut plans = [LayerPlan::default(); 64];
+        let planned = plan_layers(source, sequential, &mut plans)?;
         let mut original_order=[0usize;64];
         // Pay the eagerly reserved complete collider Vec and final owner before
         // that allocation; shelter Cold/Record headers are in the same invoice.

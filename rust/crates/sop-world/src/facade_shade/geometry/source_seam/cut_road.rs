@@ -299,6 +299,131 @@ fn uncut_road_edge(
     Ok(found)
 }
 
+// The road render pass can insert an existing station from the opposite
+// chain after the f64 witness is sealed. A split child loses its triangle
+// tag. Require both unchanged boundary endpoints, and authenticate the
+// third corner on the OTHER parent leg in the same drape layer.
+fn junction_child(parent: Face, neighbour: Face, draw: Face) -> bool {
+    if cast(parent[0]) != draw[0]
+        || cast(parent[1]) != draw[1]
+        || cast(neighbour[0]) != draw[2]
+        || side(parent[0], parent[1], parent[2]) * side(draw[0], draw[1], draw[2]) <= 0.
+    {
+        return false;
+    }
+    for i in [0, 1] {
+        let start = parent[i];
+        let end = parent[2];
+        if cast(neighbour[1]) == draw[i]
+            && station(start, end, neighbour[1]) == Some(0.)
+            && station(start, end, neighbour[0]).is_some_and(|t| t > 0. && t < 1.)
+            && side(start, end, neighbour[2]) * side(start, end, parent[1 - i]) < 0.
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn junction_edge(
+    index: &GroundIndex<'_>,
+    owner: usize,
+    draw: Face,
+    meter: &mut Meter<'_>,
+) -> Result<Option<Face>> {
+    use crate::physics_source::{Kind, Provenance};
+    let Some(layers) = index.bore_layers(owner) else {
+        return Ok(None);
+    };
+    let mut found = None;
+    for layer in layers {
+        meter.tick(3)?;
+        if layer.level() != 0
+            || layer.kind() != Kind::Road
+            || layer.provenance() != Provenance::RoadDrape
+        {
+            continue;
+        }
+        let o = layer.origin();
+        let mut parent = None;
+        let mut neighbours = [None; 2];
+        for ids in layer.triangles() {
+            meter.tick(36)?;
+            let raw = ids.map(|id| {
+                let p = layer.positions()[id as usize];
+                [o[0] + p[0], o[2] + p[2], -(o[1] + p[1])]
+            });
+            let pts = raw.map(cast);
+            for i in 0..3 {
+                if pts[i] != draw[0] && pts[i] != draw[2] {
+                    continue;
+                }
+                meter.tick(32)?;
+                for j in [1, 2] {
+                    let k = (i + j) % 3;
+                    let face = [raw[i], raw[k], raw[(i + 3 - j) % 3]];
+                    if pts[i] == draw[0] && pts[k] == draw[1] {
+                        if side(pts[i], pts[k], cast(face[2])) * side(draw[0], draw[1], draw[2])
+                            > 0.
+                            && parent.replace(face).is_some()
+                        {
+                            return Ok(None);
+                        }
+                    } else if pts[i] == draw[2]
+                        && draw[..2].contains(&pts[k])
+                        && side(pts[i], pts[k], cast(face[2]))
+                            * side(
+                                pts[i],
+                                pts[k],
+                                if pts[k] == draw[0] { draw[1] } else { draw[0] },
+                            )
+                            < 0.
+                        && neighbours[usize::from(pts[k] == draw[1])]
+                            .replace(face)
+                            .is_some()
+                    {
+                        return Ok(None);
+                    }
+                }
+            }
+        }
+        let Some(a) = parent else { continue };
+        for b in neighbours.into_iter().flatten() {
+            meter.tick(180)?;
+            if junction_child(a, b, draw) && found.replace([a[0], a[1], b[0]]).is_some() {
+                return Ok(None);
+            }
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn divadlo_split_preserves_only_the_untouched_road_edge() {
+    let a = [-3310.8922022860957, 18.292734230906174, -2067.6695471090125];
+    let b = [-3310.87, 18.257142762145467, -2069.64];
+    let c = [-3312.08198009077, 18.29367907986868, -2067.3770721382134];
+    let m = [-3312.078653625139, 18.293676438192573, -2067.3778898605938];
+    let d = [-3312.081667393972, 18.293765961782693, -2067.372336185951];
+    let parent = [a, b, c];
+    let neighbour = [m, a, d];
+    let draw = [a, b, m].map(cast);
+    assert!(junction_child(parent, neighbour, draw));
+    assert!(junction_child([b, a, c], neighbour, [b, a, m].map(cast)));
+    for k in 0..3 {
+        let mut wrong = neighbour;
+        wrong[0][k] += 1e-8;
+        assert_eq!(cast(wrong[0]), draw[2]);
+        assert!(!junction_child(parent, wrong, draw));
+        let mut displaced = draw;
+        displaced[0][k] = f64::from((draw[0][k] as f32).next_up());
+        assert!(!junction_child(parent, neighbour, displaced));
+    }
+    assert!(!junction_child(parent, [m, a, b], draw));
+    assert!(!junction_child(parent, [m, c, d], draw));
+    assert!(!junction_child(parent, [c, a, d], parent.map(cast)));
+}
+
 // The exact RoadDrape/terrain step may span several shorter terrain
 // edges. Keep the original drawn planes, splitting each fragment at
 // the common pre-cast XZ edge inside the existing union transaction.
@@ -311,23 +436,40 @@ pub(super) fn join(
     meter: &mut Meter<'_>,
 ) -> Result<()> {
     use super::{flat, near_pending};
-    if !index.has_bore_sources() {
-        return Ok(());
-    }
     let mut mask = None;
     for (i, t) in candidates.iter().enumerate() {
         meter.tick(1)?;
-        if !t.has_bore_source() {
+        let split = !t.has_source();
+        if !split && !t.has_bore_source() {
             continue;
         }
         let owner = (t.source_code >> 28) as usize;
         'edge: for e in 0..3 {
-            if !near_pending(pending, candidates, i, e, &mut mask, edges, meter)? {
-                continue;
-            }
-            meter.tick(96)?;
-            let Some(cut) = index.bore_source(t)? else {
-                continue;
+            let cut = if split {
+                let mut near = false;
+                for c in pending.iter() {
+                    meter.tick(2 * c.len as u64 + 2)?;
+                    let centre = [0, 1].map(|k| {
+                        c.points[..c.len].iter().map(|p| p[k]).sum::<f64>() / c.len as f64
+                    });
+                    if edges.near(centre, t, i, e, meter)? {
+                        near = true;
+                        break;
+                    }
+                }
+                if !near {
+                    continue;
+                }
+                t.points
+            } else {
+                if !near_pending(pending, candidates, i, e, &mut mask, edges, meter)? {
+                    continue;
+                }
+                meter.tick(96)?;
+                let Some(cut) = index.bore_source(t)? else {
+                    continue;
+                };
+                cut
             };
             let rotate = |p: Face| [p[e], p[(e + 1) % 3], p[(e + 2) % 3]];
             let draw = rotate(t.points);
@@ -349,7 +491,11 @@ pub(super) fn join(
                         continue;
                     };
                     if proof.is_none() {
-                        proof = uncut_road_edge(index, owner, cut, meter)?;
+                        proof = if split {
+                            junction_edge(index, owner, cut, meter)?
+                        } else {
+                            uncut_road_edge(index, owner, cut, meter)?
+                        };
                     }
                     let Some(a) = proof else { continue 'edge };
                     meter.tick(160)?;

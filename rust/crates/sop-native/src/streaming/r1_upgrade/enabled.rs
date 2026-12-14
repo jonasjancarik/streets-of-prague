@@ -502,7 +502,9 @@ impl Streaming {
         let stale_capture=self.upgrades.pending.as_ref().is_some_and(|p|{
             !p.scene_expected && !p.charged && p.uploaded==0 && p.gpu_owner.is_none()
                 && p.candidate.is_some() && source_priority::defer_capture_refresh(
-                    scene_cpu,p.key.scene,p.key.capture,self.required_gpu.protected(p.key.replacement.old()))
+                    scene_cpu, p.key.scene, p.key.capture,
+                    p.needs_render_claim(&self.cache, self.required_gpu.protected(p.key.replacement.old()),
+                        self.ground_spacing, self.roof_clutter))
         });
         if stale_capture || quality_wait || self.upgrades.preempt_for_required_cpu(scene_cpu||self.required_coarse_cpu()||self.actor_gpu_waiting())
             ||self.upgrades.preempt_for_parking(self.parking_wire_cpu_need()?,self.cache.cpu_headroom()){
@@ -960,8 +962,7 @@ impl Streaming {
             let capture=scene||matches!(&p.physics,Ok(Some(_)));
             // Match joined-candidate preemption: do not reclaim the sole lane
             // for work that the next update must cancel for the same CPU need.
-            if !source_priority::prepare_source(source_cpu_priority,scene,capture)
-                || source_priority::defer_capture_refresh(scene_cpu,scene,capture,self.required_gpu.protected(r.ticket)){continue;}
+            if !source_priority::prepare_source(source_cpu_priority,scene,capture){continue;}
             if let Some(scope)=continuation&&(!scene||!physics.continuation_source_current(scope,r.ticket.tile)?){continue;}
             if self.upgrades.fallback_ticket(&self.cache,r.ticket).is_some(){continue;}
             // Finish actual new required/actor/render packets before borrowing
@@ -978,6 +979,12 @@ impl Streaming {
             // credit or evict its neighbors during a held scene replacement.
             // Actual body support and required chosen/donor pages still qualify.
             let quality_needed=p.world.render_spacing!=self.ground_spacing||p.world.render_roof_clutter!=self.roof_clutter;
+            // A capture uses a physics worker, never a plain SourceGround
+            // claim. Only a quality change or a pending passage with donors
+            // can make its non-Scene replacement mandatory on a protected page.
+            let mandatory = self.required_gpu.protected(r.ticket) && (quality_needed
+                || !p.world.passages.pending_ground_neighbors().is_empty());
+            if source_priority::defer_capture_refresh(scene_cpu,scene,capture,mandatory){continue;}
             if required_coarse && source_priority::quality_waits_for_union(&self.cache,
                 scene && quality_needed, |t| self.required_gpu.protected(t)) {continue;}
             // An unfinished opening retains its CPU ticket after the camera or

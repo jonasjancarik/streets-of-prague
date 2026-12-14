@@ -26,11 +26,11 @@ pub(crate) fn prepare_source(cpu_needed: bool, scene: bool, capture: bool) -> bo
 }
 
 /// A captured old packet may still have collision data even though the
-/// current Scene no longer needs that tile. A refresh outside the required
-/// image union must yield the shared cook lane, or it waits for the very
-/// Scene preparation it is preventing. Keep the old live Page and IR intact.
-pub(crate) fn defer_capture_refresh(scene_cpu: bool, scene: bool, capture: bool, protected: bool) -> bool {
-    scene_cpu && !scene && capture && !protected
+/// current Scene no longer needs that tile. A protected old page can already
+/// satisfy the image union. Only a mandatory successor may then hold the
+/// shared lane while Scene preparation prevents optional publication.
+pub(crate) fn defer_capture_refresh(scene_cpu: bool, scene: bool, capture: bool, mandatory: bool) -> bool {
+    scene_cpu && !scene && capture && !mandatory
 }
 
 /// A quality change must publish image and Scene together. The old image

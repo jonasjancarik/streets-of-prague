@@ -640,6 +640,12 @@ fn actual_praha_large_deck() {
     exercise_praha_projection(&[false], Some(TileId(61, 64)), true, true);
 }
 
+#[test]
+#[ignore = "full Prague banks and matching native 56_60 T15 approach"]
+fn actual_praha_divadlo_rail_split() {
+    exercise_praha_projection(&[false], Some(TileId(56,60)), true, true);
+}
+
 fn actual_praha_source_seam_profiles(
     profiles: &[bool],
     only_home: Option<TileId>,
@@ -761,7 +767,10 @@ fn exercise_praha_projection(
     eprintln!("TRAM_DIAGNOSTIC_SCOPE={diagnostic}");
     // R235 error0 startup had only52_61 physical; every other receiver was
     // ordinary. Existing seven-captured preparation remains a separate scope.
-    let captured_tiles: &[TileId] = if canonical {
+    let divadlo = canonical && sliced && only_home == Some(TileId(56,60));
+    let captured_tiles: &[TileId] = if divadlo {
+        &[TileId(55,60),TileId(56,60),TileId(56,61)]
+    } else if canonical {
         &[TileId(52, 61)]
     } else {
         &[
@@ -947,6 +956,9 @@ fn exercise_praha_projection(
                 if let Some([row, markings_row, paint_row]) =
                     native_reference_rows(reply, id, required)
                 {
+                    if divadlo {
+                        assert_eq!(row["r1_captured"], captured);
+                    }
                     assert_eq!(
                         row["source_digest"],
                         serde_json::to_value(tile.source_digest).unwrap()
@@ -1049,7 +1061,14 @@ fn exercise_praha_projection(
             }
             tiles.entry(home).or_insert_with(|| build(home));
             let mut auxiliary_bytes = 0;
-            for kind in [Kind::Rail, Kind::Trambed] {
+            if divadlo {
+                let bank = tiles[&home].static_tram.as_ref().unwrap().as_ref().unwrap();
+                assert_eq!(bank.parts.len(), 1);
+                assert_eq!(bank.parts[0].kind, Kind::Rail);
+                assert_eq!(bank.parts[0].indices.len(), 6417);
+            }
+            let kinds: &[Kind] = if divadlo { &[Kind::Rail] } else { &[Kind::Rail, Kind::Trambed] };
+            for &kind in kinds {
                 let needed =
                     facade_shade::needed_tram_tiles(&tiles[&home], kind, Limits::default())
                         .unwrap();

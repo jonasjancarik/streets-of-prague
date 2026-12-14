@@ -154,6 +154,7 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     let mut worker=cache.reserve_temporary_cpu(available).unwrap();
     let candidate=build(true);let billed=candidate.cpu_budget_bytes;
     let border = joined_border_invoice(&candidate);
+    let candidate_indices = candidate.chunks.iter().map(|c| c.indices.len()).sum::<usize>();
     let candidate_world=Arc::downgrade(&candidate.world);
     let source=candidate.physics.as_ref().unwrap().as_ref().unwrap();
     let cooked=crate::native_physics::Cooked::prepare(source,crate::native_physics::CookLimits::for_source(source),||false).unwrap();
@@ -189,8 +190,12 @@ fn actual_joined_capture_funds_shapes_and_queue_from_its_own_paid_spare(){
     assert_eq!(cache.counts().cpu_bytes,before-loan);drop(pressure);drop(scene_owner);
     assert_eq!(cache.counts().cpu_bytes,old_bytes);
     eprintln!("ACTUAL_JOINED_CAPTURE loan={loan} shape={shape} queue={RETIRE_CPU} next={remainder} exact_staging_spare={spare} no_live_refund=true billed={billed}");
-    assert_eq!(billed, 21_453_210);
-    assert_eq!(billed.checked_sub(border), Some(21_412_026), "exact R282 base plus seam-only geometry");
+    // The render-only road junction pass splits 90 triangles on 54_58.
+    // These cuts reuse existing vertices. The border invoice above is unchanged.
+    assert_eq!(candidate_indices, 257_286);
+    let junction = 90 * std::mem::size_of::<[u32; 3]>();
+    assert_eq!(billed, 21_453_210 + junction);
+    assert_eq!(billed.checked_sub(border + junction), Some(21_412_026), "exact R282 base plus border and junction geometry");
 }
 #[test]
 fn selected_old_render_descriptor_does_not_block_its_actual_paid_capture_recipe(){
@@ -403,6 +408,21 @@ fn actual_neighbor_worker_keeps_old_owner_and_permit_through_candidate_and_stale
     assert!(!retained.preempt_for_required_cpu(false),"a renderer hold is not actual required CPU/cook work");
     assert_eq!(retained.preempt_for_required_cpu(true),!capture,"only an already-joined optional candidate can release the Source lane");
     retained.wait=Some("required_render_union");
+    if capture {
+        // Fresh paving restore 54_60 g22. The old image was protected and
+        // current. A non-Scene refresh held the only job waiting on itself.
+        let p = retained.pending.as_mut().unwrap();
+        p.key.scene = false;
+        let old = cache.resident(p.key.replacement.old().tile).unwrap().payload.as_ref().unwrap();
+        let spacing = old.world.render_spacing;
+        let roof = old.world.render_roof_clutter;
+        let claim = p.needs_render_claim(&cache, true, spacing, roof);
+        assert!(!claim);
+        assert!(source_priority::defer_capture_refresh(true, p.key.scene, p.key.capture, claim));
+        assert!(!source_priority::defer_capture_refresh(true, false, true,
+            p.needs_render_claim(&cache, true, spacing, !roof)));
+        p.key.scene = true;
+    }
     assert_eq!(retained.preempt_for_required_cpu(true),!capture,"a private joined candidate yields before a GPU attempt, not only after primary admission fails");
     retained.wait=Some("primary_gpu_admission");
     {

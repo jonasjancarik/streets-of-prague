@@ -747,6 +747,12 @@ fn actual_praha_49_58_native_capture_cooks_inside_charged_worker() {
 
 #[cfg(not(target_arch="wasm32"))]
 #[test]
+fn actual_praha_50_68_stacked_tunnel_cooks_inside_charged_worker() {
+    check_native_dense_tile(TileId(50,68));
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[test]
 fn actual_praha_horejsi_road_contact() {
     check_native_tile(TileId(53,58), false);
 }
@@ -792,7 +798,11 @@ fn check_native_tile(tile_id: TileId, dense: bool) {
         .map(|l| 24*l.positions().len()+72*l.triangles().len()).sum();
     let ordinary=CookLimits::default().reservation_bytes;
     assert_eq!((limits.vertices,limits.layers,limits.source_bytes,ordinary),(262_144,64,32*1024*1024,64*1024*1024));
-    assert_eq!(limits.reservation_bytes,ordinary+road_bytes);
+    assert!(limits.reservation_bytes >= ordinary);
+    if tile_id == TileId(50,68) {
+        assert_eq!(stats.triangles, 403_325);
+        assert!(limits.reservation_bytes > ordinary + road_bytes);
+    }
     let conversion=Cooked::conversion_bytes(&source).unwrap();
     assert!(tile.cpu_budget_bytes+conversion+limits.reservation_bytes<=worker.bytes());
     assert!(matches!(Cooked::prepare_with_conversion(&source,limits,conversion,||true),Err(CookError::Cancelled)));
@@ -802,7 +812,15 @@ fn check_native_tile(tile_id: TileId, dense: bool) {
     eprintln!("{tile_id:?} cooked {:?}; conversion={conversion}",cooked.stats());
     assert_exact_source_groups(&source,&cooked);
     let peak = cooked.stats().construction_live_peak_bytes;
-    assert!(peak.saturating_sub(road_bytes) <= ordinary);
+    assert!(peak <= limits.reservation_bytes);
+    if tile_id == TileId(50,68) {
+        assert!(peak > ordinary + road_bytes);
+        assert!(matches!(Cooked::prepare_with_conversion(&source,
+            CookLimits { reservation_bytes: ordinary + road_bytes, ..limits },
+            conversion, ||false), Err(CookError::Limit)));
+    } else {
+        assert!(peak.saturating_sub(road_bytes) <= ordinary);
+    }
     assert!(cooked.staging_floor().unwrap() >= peak + conversion);
     if dense {
         assert!(matches!(Cooked::prepare_with_conversion(&source,
