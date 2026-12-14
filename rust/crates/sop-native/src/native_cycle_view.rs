@@ -227,7 +227,9 @@ pub struct CycleView {
     pending: Vec<Pending>,
     claims_finished: bool,
     input: Option<Input>,
-    figure_size: f32,
+    // Source accepts exactly 1 or 1.35 for rig evaluation. Narrow only
+    // when writing a render instance, never round-trip through f32.
+    figure_size: f64,
     ready: Ready,
     next_ordinal: u64,
     first_rider: Option<CityActorId>,
@@ -760,7 +762,7 @@ impl CycleView {
                     cycle::crank_matrices(
                         frame,
                         p.ride.map_or(0.25, |r| r.crank_phase()),
-                        f64::from(size),
+                        size,
                     )
                     .map_err(|e| anyhow::anyhow!("actual source crank: {e:?}"))?,
                 )
@@ -779,7 +781,7 @@ impl CycleView {
                     p.braking,
                     sop_core::interaction::distance(p.vx, p.vy),
                 )})?,
-                figure_size: size,
+                figure_size: size as f32,
                 cranks,
             });
             let Some(rider) = p.rider else {
@@ -809,7 +811,7 @@ impl CycleView {
                 let outfit=(self.detailed.resolver)(&prepared.wardrobe.matching,look);
                 let packet=prepared.mounted_packet(&mut self.mounted_evaluator,state.weights,AvatarAction{
                     name:ride.name(),time:ride.time,from:None,from_time:0.,from_weight:0.,looped:true,from_looped:false,blend:false,gait:0.,phase:0.,foot_down:ride.foot_down,
-                },frame,f64::from(size),outfit)?;
+                },frame,size,outfit)?;
                 self.mounted_packets.push((p.id,packet));
             } else {
                 if !simple_ids.contains(&Some(p.id)) {continue;}
@@ -828,7 +830,7 @@ impl CycleView {
                         weight: 0.,
                     })?,
                     look,
-                    figure_size: size,
+                    figure_size: size as f32,
                 });
             }
         }
@@ -860,10 +862,10 @@ impl CycleView {
             #[cfg(not(target_arch="wasm32"))]
             if let Some(n)=&mut self.natural{
                 if n.selected_person(&p){
-                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,f64::from(self.figure_size),umbrella(&p)?,&mut self.random)?;
+                    let packet=n.packet(&self.detailed.prepared,self.detailed.resolver,p,input.camera,dt,self.figure_size,umbrella(&p)?,&mut self.random)?;
                     ensure!(self.mounted_packets.len()<DETAILED_RIDERS,"same M013 natural/mounted packet bank");
                     self.mounted_packets.push((p.id,packet));
-                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(source_person(model,p,look,self.figure_size)?);}
+                }else{ensure!(self.simple.len()<self.cohort_limit,"native same simple person fallback room");self.simple.push(source_person(model,p,look,self.figure_size as f32)?);}
                 continue;
             }
             let qualified = self.ready.detailed
@@ -935,7 +937,7 @@ impl CycleView {
                     &prepared.source,
                     self.detailed.controller.evaluator(),
                     self.detailed.controller.state().root
-                        * glam::DMat4::from_scale(glam::DVec3::splat(f64::from(self.figure_size))),
+                        * glam::DMat4::from_scale(glam::DVec3::splat(self.figure_size)),
                     prepared.wardrobe.wear(self.detailed.outfit)?,
                     &prepared.phone,
                     self.detailed.controller.state().phone_visible,
@@ -947,7 +949,7 @@ impl CycleView {
                     "native simple/ejected reservation capacity"
                 );
                 self.simple
-                    .push(source_person(model, p, look, self.figure_size)?);
+                    .push(source_person(model, p, look, self.figure_size as f32)?);
             }
         }
         #[cfg(not(target_arch="wasm32"))]

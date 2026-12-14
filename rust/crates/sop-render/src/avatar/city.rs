@@ -665,7 +665,7 @@ fn pipelines(
     material: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> ([crate::sun_shadows::Pipeline; 2], Option<impl Future<Output = Result<()>> + use<>>) {
+) -> ([crate::sun_shadows::Pipeline; 2], Vec<impl Future<Output = Result<()>> + use<>>) {
     let mut layouts = vec![Some(&renderer.camera_layout), Some(pose), Some(material)];
     if let Some(shared) = shared {
         layouts.push(Some(shared));
@@ -852,7 +852,7 @@ impl Renderer {
             let (bank, worker) = pipelines(self, code, &pose_layout, &material_layout, shared_layout, scene.samples);
             (Some(bank), worker)
         } else {
-            (None, None)
+            (None, Vec::new())
         };
         #[cfg(not(target_arch="wasm32"))]
         let coarse=if role_fallback&&source.source.choice.index()!=9{crate::simple_people::role::Role::new(self,&pose,mode)?}else{None};

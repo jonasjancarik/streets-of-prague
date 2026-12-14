@@ -1,3 +1,4 @@
+mod native_player_vehicle { pub use sop_app::road_player::OriginalRetired; }
 #[allow(dead_code)]
 #[path="../src/native_avatar_donor_data.rs"]
 mod native_avatar_donor_data;
@@ -178,16 +179,21 @@ mod native_cycle_view {
             let mut cars:Vec<_>=(0usize..5).map(|i|car(if i.is_multiple_of(2){Kind::Bike}else{Kind::Moto},3.+i as f64,None)).collect();
             let poses=|cars:&[Car]|cars.iter().enumerate().map(|(i,c)|pose(leases[i].id(),c)).collect::<Vec<_>>();
             v.plan_claims(poses(&cars),input(),ready()).unwrap();
-            for(i,c)in cars.iter_mut().enumerate(){v.commit_claim(leases[i].id(),c).unwrap();}v.finish_claims().unwrap();
+            for(i,c)in cars.iter_mut().enumerate(){v.commit_claim(leases[i].id(),c).unwrap();}
+            assert_eq!(v.claims().count(), 5);
+            v.finish_claims().unwrap();
             // Same shared FigureKit path for an alighter, real ambient refill
             // and F driver. IDs are genuine independent allocator leases.
-            let people:Vec<_>=(0..3).map(|i|PersonPose{id:leases[5+i].id(),appearance:sop_core::crowd::Appearance{
+            let people:Vec<_>=(0..3).map(|i|PersonPose{id:leases[5+i].id(),revision:Default::default(),appearance:sop_core::crowd::Appearance{
                 group:1,person:1+i,choice:13,look:cars[i].rider.unwrap()},rider_seed:None,
                 animation:sop_core::player::AnimationState::default(),transform:Transform{origin:[5.+i as f64,1.,5.5],axes:[[1.,0.,0.],[0.,1.,0.],[0.,0.,1.]]},held:false}).collect();
             let capacity=v.retained_bytes();let tables=(v.people.capacity(),v.pending.capacity(),v.simple.capacity());
-            assert_eq!(tables,(MAX_COHORT,MAX_MOUNTED,MAX_COHORT+2));assert_eq!(v.people_capacity(),MAX_COHORT);
+            assert_eq!(tables,(crate::native_people_view::MAX_PEOPLE,MAX_MOUNTED,MAX_COHORT+2));
+            assert_eq!(tables.0 + SIMPLE_RIDERS, MAX_COHORT);assert_eq!(v.people_capacity(),MAX_COHORT);
             for street in [true,false]{let mut tier=input();tier.street=street;
-                v.plan_claims(poses(&cars),tier,ready()).unwrap();v.finish_claims().unwrap();
+                v.plan_claims(poses(&cars),tier,ready()).unwrap();
+                assert!(v.claims().next().is_none());
+                v.finish_claims().unwrap();
                 let mut queried=Vec::new();
                 v.update_with_people_and_areas(&a.model,poses(&cars),people.iter().copied(),&[],1./60.,&mut |id,at,lamps|{
                     queried.push((id,at,lamps));

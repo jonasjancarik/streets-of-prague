@@ -397,7 +397,7 @@ impl crate::Renderer {
         crate::gpu_ready::wait(&self.device, &self.queue, submission, &self.device_loss, &self.lighting_owner, Duration::from_secs(30), "bounded native_asphalt resource preparation").await?;
         let validation = validation.await;
         let oom = oom.await;
-        if let Some(errors) = worker { errors.await?; }
+        for errors in worker { errors.await?; }
         self.device_loss
             .poll_and_check(&self.device, &self.lighting_owner)?;
         ensure!(

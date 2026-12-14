@@ -84,6 +84,26 @@ fn input() -> Input<'static> {
 }
 
 #[test]
+fn pad_save_map_and_job_hints_keep_the_status_and_fit_together() {
+    let mut hud = State::default();
+    for lang in [Lang::En, Lang::Cs] {
+        for save in [Save::Ready, Save::Disabled, Save::Resumed, Save::Queued,
+            Save::Saving, Save::FinishingExit, Save::ExitCancelled, Save::Saved,
+            Save::Failed, Save::StorageFull, Save::Unavailable] {
+            for map_available in [false, true] {
+                let i = Input { lang, save, map_available, jobs_available: true, ..input() };
+                let keyboard = hud.picture_rows(i, false)[2].clone();
+                let pad = &hud.picture_rows(i, true)[2];
+                assert_eq!(*pad, keyboard.replace("F5 ", "MENU ")
+                    .replace("   N ", " MENU>L3 ").replace("   J ", "  DPAD> "));
+                assert_eq!(pad.contains("MENU>L3"), map_available);
+                assert!(pad.chars().count() <= WIDTH);
+            }
+        }
+    }
+}
+
+#[test]
 fn pad_picture_adapts_only_controls_and_caches_input_changes() {
     let mut hud = State::default();
     for (lang, pause, job, prev) in [
@@ -95,7 +115,9 @@ fn pad_picture_adapts_only_controls_and_caches_input_changes() {
         let keyboard = hud.picture_rows(i, false).to_vec();
         let pad = hud.picture_rows(i, true);
         assert!(pad[1].starts_with("X ") && pad[1].contains(pause));
-        assert!(pad[2].ends_with(job) && pad[2].contains("F5"));
+        assert!(pad[2].ends_with(job) && pad[2].contains("MENU>L3 MAP"));
+        assert!(!pad[2].contains("F5") && keyboard[2].contains("F5"));
+        assert!(pad[2].starts_with(if lang == Lang::En { "SAVED   MENU SAVE AGAIN" } else { "ULOŽENO   MENU ZNOVU ULOŽIT" }));
         assert_eq!(pad[3], "E J P   R NEXT");
         assert_eq!(hud.picture_rows(i, false), keyboard);
         i.actor = Actor::Car;

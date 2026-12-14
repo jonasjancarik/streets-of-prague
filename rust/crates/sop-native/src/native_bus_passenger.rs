@@ -41,6 +41,36 @@ pub fn follow_seat(owner:&State,traffic:&NativeTraffic,game:&mut sop_core::play:
   [game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(world,seat.position[0],seat.position[1]);
  }Ok(())
 }
+/// Source main.ts has one waiting ramp for the departure board and an
+/// approaching taxi. A ride temporarily owns the scale used for world steps.
+pub fn wait_frame(previous: f64, dt: f64, eta: Option<f64>, coming: bool, held: bool, movement: f64) -> (f64, bool) {
+    let waiting = (coming || eta.is_some_and(|s| s > 8.)) && held && movement == 0.;
+    let target = if waiting { 12. } else { 1. };
+    let next = previous + (target - previous) * (dt * if waiting { 1.5 } else { 4. }).min(1.);
+    let scale = if (next - target).abs() < 0.02 { target } else { next };
+    (scale, waiting)
+}
+
+/// Preserve the existing shared bus-only caller. Native combines all
+/// waiting and ride choices in the host before taking any world steps.
+#[cfg(target_arch = "wasm32")]
+#[allow(clippy::too_many_arguments, reason = "Existing shared bus frame inputs")]
+pub fn scale(
+    owner: &mut State, traffic: &NativeTraffic, coverage: &sop_world::streaming::Coverage,
+    world: &impl Ground, dt: f64, tram_priority: bool, handbrake: bool, throttle: f64,
+    run: bool, wait_scale: &mut f64, pid: &mut PidRide,
+) -> Result<f64> {
+    pid.update(dt);
+    let eta = if tram_priority { None } else { board_eta(owner) };
+    *wait_scale = wait_frame(*wait_scale, dt, eta, false, handbrake, throttle).0;
+    Ok(if owner.active() {
+        owner.ride.speed_up(traffic.core_traffic(), dt, run,
+            &mut |x, y| coverage.at([x, y]).is_some() && world.ready(x, y))?
+    } else {
+        *wait_scale
+    })
+}
+
 pub fn board_eta(owner: &State) -> Option<f64> {
     owner.board.selected.as_ref()?;
     Some(owner.board.due.iter().filter(|d| d.mine).map(|d| d.eta)

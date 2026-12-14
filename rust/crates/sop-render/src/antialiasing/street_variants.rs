@@ -1,58 +1,70 @@
-//! Independent, pre-funded street and actor material variants. Return the original
-//! slot order even when the second half finishes first. Each worker owns
-//! its own wgpu scopes, and installation still waits for both scopes.
+//! Independent, pre-funded material variants. Assign each expensive pipeline
+//! once, keeping its original slot even when different shaders compile at
+//! very different rates. Every worker owns its own wgpu error scopes.
 use anyhow::Result;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn split<const N: usize, T: Send, E: Send>(
-    concurrent: bool,
+fn split<const N: usize, T: Send + Sync, E: Send>(
+    lanes: usize,
     build: impl Fn(usize) -> T + Sync,
-    worker: impl FnOnce(&mut dyn FnMut()) -> E + Send,
-) -> ([T; N], Option<E>) {
-    if !concurrent || N < 2 {
-        return (std::array::from_fn(build), None);
+    worker: impl Fn(&mut dyn FnMut()) -> E + Sync,
+) -> ([T; N], Vec<E>) {
+    use std::sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let lanes = lanes.min(N).min(4);
+    if lanes < 2 {
+        return (std::array::from_fn(build), Vec::new());
     }
-    let mut second: [Option<T>; N] = std::array::from_fn(|_| None);
-    let at = N / 2;
-    let (mut first, errors) = std::thread::scope(|scope| {
-        let make = &build;
-        let tail = &mut second[at..];
-        let job = std::thread::Builder::new()
-            .name("sop-pipelines".into())
-            .spawn_scoped(scope, move || {
-                worker(&mut || {
-                    for (offset, slot) in tail.iter_mut().enumerate() {
-                        *slot = Some(make(at + offset));
-                    }
+    let slots: [OnceLock<T>; N] = std::array::from_fn(|_| OnceLock::new());
+    let next = AtomicUsize::new(0);
+    let fill = || loop {
+        let i = next.fetch_add(1, Ordering::Relaxed);
+        if i >= N {
+            break;
+        }
+        assert!(slots[i].set(build(i)).is_ok());
+    };
+    let checks = std::thread::scope(|scope| {
+        let mut jobs = Vec::with_capacity(lanes - 1);
+        for _ in 1..lanes {
+            let Ok(job) = std::thread::Builder::new()
+                .name("sop-pipelines".into())
+                .spawn_scoped(scope, || {
+                    let mut drain = fill;
+                    worker(&mut drain)
                 })
-            })
-            .ok();
-        let limit = if job.is_some() { at } else { N };
-        let first: [Option<T>; N] = std::array::from_fn(|i| (i < limit).then(|| build(i)));
-        (
-            first,
-            job.map(|j| j.join().unwrap_or_else(|p| std::panic::resume_unwind(p))),
-        )
+            else {
+                // All outstanding slots stay in the shared queue.
+                break;
+            };
+            jobs.push(job);
+        }
+        fill();
+        jobs.into_iter()
+            .map(|job| job.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
     });
-    let slots = std::array::from_fn(|i| {
-        first[i]
-            .take()
-            .or_else(|| second[i].take())
-            .expect("complete pipeline range")
-    });
-    (slots, errors)
+    (
+        slots.map(|slot| slot.into_inner().expect("complete pipeline range")),
+        checks,
+    )
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn prepare<const N: usize, T: Send, E: Send>(
+pub(crate) fn prepare<const N: usize, T: Send + Sync, E: Send>(
     renderer: &crate::Renderer,
     build: impl Fn(usize) -> T + Sync,
-    pop: impl FnOnce(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Send,
-) -> ([T; N], Option<E>) {
-    let enable = renderer.adapter.get_info().backend == wgpu::Backend::Dx12
-        && std::thread::available_parallelism().is_ok_and(|n| n.get() >= 4);
+    pop: impl Fn(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E + Sync,
+) -> ([T; N], Vec<E>) {
+    let lanes = if renderer.adapter.get_info().backend == wgpu::Backend::Dx12 {
+        std::thread::available_parallelism().map_or(1, |n| n.get() / 2)
+    } else {
+        1
+    };
     let device = &renderer.device;
-    split(enable, build, move |run| {
+    split(lanes, build, |run| {
         let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let check = device.push_error_scope(wgpu::ErrorFilter::Validation);
         run();
@@ -65,8 +77,8 @@ pub(crate) fn prepare<const N: usize, T, E>(
     _: &crate::Renderer,
     build: impl Fn(usize) -> T,
     _: impl FnOnce(wgpu::ErrorScopeGuard, wgpu::ErrorScopeGuard) -> E,
-) -> ([T; N], Option<E>) {
-    (std::array::from_fn(build), None)
+) -> ([T; N], Vec<E>) {
+    (std::array::from_fn(build), Vec::new())
 }
 
 pub(crate) fn pop(
@@ -91,10 +103,10 @@ mod tests {
     #[test]
     fn exact_slot_order_once_with_or_without_worker() {
         use std::sync::atomic::{AtomicUsize, Ordering};
-        for enable in [false, true] {
+        for lanes in [0, 1, 2, 3, 4, 8, 24] {
             let counts = [const { AtomicUsize::new(0) }; 23];
             let (out, check): ([usize; 23], _) = super::split(
-                enable,
+                lanes,
                 |i| {
                     counts[i].fetch_add(1, Ordering::Relaxed);
                     i
@@ -106,8 +118,9 @@ mod tests {
             );
             assert_eq!(out, std::array::from_fn(|i| i));
             assert!(counts.into_iter().all(|n| n.into_inner() == 1));
-            if let Some(value) = check {
-                assert!(enable);
+            assert!(check.len() <= lanes.min(4usize).saturating_sub(1));
+            for value in check {
+                assert!(lanes >= 2);
                 assert_eq!(value, 19);
             }
         }

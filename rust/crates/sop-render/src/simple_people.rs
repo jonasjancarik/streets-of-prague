@@ -718,7 +718,7 @@ impl Renderer {
             }, street_variants::pop);
             (legacy, Some(source), worker)
         } else {
-            (pipeline(self, &legacy_code, &layout, &empty_layout, None, 1), None, None)
+            (pipeline(self, &legacy_code, &layout, &empty_layout, None, 1), None, Vec::new())
         };
         #[cfg(not(target_arch="wasm32"))]
         let shadow=shadow_shape.as_ref().map(|s|shadows::Proxy::new(self,&layout,s));
@@ -731,7 +731,7 @@ impl Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
-        if let Some(result) = worker { result.await?; }
+        for result in worker { result.await?; }
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("simple people preparation: {e}");
         }

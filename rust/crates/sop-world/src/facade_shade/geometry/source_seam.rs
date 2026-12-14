@@ -1135,7 +1135,7 @@ fn repair_union_mode<const REFINED:bool>(
         // longer seam. Certify these first so each remaining piece gets
         // its own near-edge query. The same rollback covers all pieces.
         if REFINED && !collapsed_end(pending, meter)? {
-            collapsed::join(original, current, pending, candidates, index.ok_or(super::Error::Foreign)?, meter)?;
+            collapsed::join::<false>(original, current, pending, candidates, index.ok_or(super::Error::Foreign)?, meter)?;
         }
         if REFINED && !collapsed_end(pending, meter)? {
             cut_road::join(current,pending,candidates,index.ok_or(super::Error::Foreign)?,edges,meter)?;
@@ -1242,6 +1242,9 @@ fn repair_union_mode<const REFINED:bool>(
                     keep_fragment(current,part,meter)?;
                 }
             }
+        }
+        if REFINED && !pending.is_empty() && !collapsed_end(pending,meter)? {
+            collapsed::join::<true>(original,current,pending,candidates,index.ok_or(super::Error::Foreign)?,meter)?;
         }
         if REFINED && !pending.is_empty() && current.len()>checkpoint && !collapsed_end(pending,meter)? {
             collapsed::road_join(current,pending,candidates,index.ok_or(super::Error::Foreign)?,meter)?;

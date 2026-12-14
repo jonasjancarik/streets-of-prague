@@ -1,4 +1,4 @@
-//! A terrain or road fan can lose one face to an exact final XZ collapse. Its original
+//! A terrain, road or kerb fan can lose one face to an exact final XZ collapse. Its original
 //! outer edge can still certify a cast band. Never emit the collapsed plane.
 use super::super::GroundIndex;
 use super::{
@@ -187,7 +187,7 @@ struct Band {
     wedges: [Cell; 2],
 }
 
-fn visit<const UNION: bool>(
+fn visit<const UNION: bool, const KERB: bool>(
     c: Cell,
     candidates: &[GroundTriangle],
     index: &GroundIndex<'_>,
@@ -217,7 +217,14 @@ fn visit<const UNION: bool>(
     };
     for (fi, fan) in candidates.iter().enumerate() {
         meter.tick(4)?;
-        let Some((owner, _, kind)) = index.source_partition(fan) else {
+        let producer = if KERB {
+            index
+                .refined_curb_partition(fan)
+                .filter(|p| p.2 == Kind::Kerb)
+        } else {
+            index.source_partition(fan)
+        };
+        let Some((owner, _, kind)) = producer else {
             continue;
         };
         for fe in 0..3 {
@@ -232,11 +239,25 @@ fn visit<const UNION: bool>(
             if !cast_matches(fan, b) {
                 continue;
             }
-            for next in [false, true] {
-                meter.tick(32)?;
-                let Some(raw) = index.partition_neighbour(fan, next)? else {
-                    continue;
-                };
+            // Unlike road fans, adjacent kerb faces can be far apart in
+            // emission order. Stop at the first feature boundary on each side.
+            let neighbours = [false, true].into_iter().flat_map(|next| {
+                (1..).map_while(move |distance| {
+                    if KERB {
+                        index.curb_neighbour(fan, next, distance).transpose()
+                    } else if distance == 1 {
+                        index.partition_neighbour(fan, next).transpose()
+                    } else {
+                        None
+                    }
+                })
+            });
+            meter.tick(64)?;
+            for raw in neighbours {
+                if KERB {
+                    meter.tick(32)?;
+                }
+                let raw = raw?;
                 meter.tick(9)?;
                 if !collapsed_xz(raw) {
                     continue;
@@ -265,7 +286,10 @@ fn visit<const UNION: bool>(
                         else {
                             continue;
                         };
-                        if other.order == fan.order || other_owner != owner {
+                        if other.order == fan.order
+                            || other_owner != owner
+                            || (KERB && other_kind != Kind::Road)
+                        {
                             continue;
                         }
                         for ce in 0..3 {
@@ -288,7 +312,7 @@ fn visit<const UNION: bool>(
                                 && matches!(
                                     (kind, other_kind),
                                     (Kind::Road, Kind::Kerb | Kind::Terrain)
-                                        | (Kind::Terrain, Kind::Road)
+                                        | (Kind::Terrain | Kind::Kerb, Kind::Road)
                                 );
                             let (other_cast, outer, a0, b0) = if stepped {
                                 let mut t = *other;
@@ -328,7 +352,7 @@ fn visit<const UNION: bool>(
 }
 
 // Feed the existing transactional union. Never commit partial coverage here.
-pub(super) fn join(
+pub(super) fn join<const KERB: bool>(
     c: Cell,
     cells: &mut Vec<Cell>,
     pending: &mut Vec<Cell>,
@@ -336,7 +360,7 @@ pub(super) fn join(
     index: &GroundIndex<'_>,
     meter: &mut Meter<'_>,
 ) -> Result<()> {
-    visit::<true>(c, candidates, index, meter, |band, meter| {
+    visit::<true, KERB>(c, candidates, index, meter, |band, meter| {
         for w in band.wedges.iter().filter(|w| w.len >= 3) {
             let start = cells.len();
             subtract::<true>(pending, cells, w, band.plane, meter)?;
@@ -368,7 +392,7 @@ pub(in super::super) fn repair(
         if c.winner.is_some() || super::zero_extent(&c, meter)? {
             continue;
         }
-        visit::<false>(c, candidates, index, meter, |band, meter| {
+        visit::<false, false>(c, candidates, index, meter, |band, meter| {
             if let Some((n, covered)) = cover(cells, pending, at, band.plane, &band.wedges, meter)?
             {
                 count += n;
@@ -379,6 +403,24 @@ pub(in super::super) fn repair(
         })?;
     }
     Ok((count, area))
+}
+
+#[cfg(test)]
+#[test]
+fn hradcanska_kerb_spoke_requires_both_live_endpoints_and_the_outer_edge() {
+    let p = [-4341.223127583369, 48.99859667806591, -4198.858253022331];
+    let q = [-4341.2304020668735, 48.99872391854696, -4198.85615517708];
+    let r = [-4341.2303915397915, 48.99872485305231, -4198.85612162463];
+    let s = [-4341.207435131802, 49.000124224949836, -4198.803837912344];
+    let road = [-4341.22999703678, 48.973869728481155, -4198.856271981312];
+    assert_eq!(witness([p, r, s], [q, r, p]), Some([p, q, r]));
+    let flat = super::flat;
+    assert!(super::station(flat(p), flat(q), flat(road)).is_some());
+    assert!(super::station(flat(p), flat(r), flat(road)).is_none());
+    let mut broken = r;
+    broken[1] += 1e-8;
+    assert!(witness([p, r, s], [q, broken, p]).is_none());
+    assert!(witness([p, r, q], [q, r, p]).is_none());
 }
 
 #[cfg(test)]

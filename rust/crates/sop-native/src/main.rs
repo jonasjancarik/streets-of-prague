@@ -3745,7 +3745,23 @@ impl App {
         if self.options.rapier_r2 {
             if let(Some(police),Some((motion,_)))=(&mut self.police.owner,&mut self.city_motion){native_r2_police::retirements(&mut self.physics,motion,police,u64::from(self.scene_epoch))?;}
             if self.police.arrest.as_ref().is_some_and(|s|s.arrival.is_some()){self.physics.r2_consumer_wait(Some("actual_arrest_arrival"));self.physics.discard_wall_debt();return Ok(false);}
-            if !self.begin_r1_fixed(dt)?||!self.prepare_r2_tick()?{self.physics.discard_wall_debt();return Ok(false);}
+            if !self.begin_r1_fixed(dt)? {
+                self.physics.discard_wall_debt();
+                return Ok(false);
+            }
+            if !self.prepare_r2_tick()? {
+                // A new swept footprint can be the first consumer of an
+                // already cooked resident. Retry only the pre-solve work, on
+                // the retained controls and dt, never the Source prefix.
+                let restored = match &self.streaming {
+                    Some(s) => self.physics.reinstall_missing_support(&s.cache)?,
+                    None => false,
+                };
+                if !restored || !self.begin_r1_fixed(dt)? || !self.prepare_r2_tick()? {
+                    self.physics.discard_wall_debt();
+                    return Ok(false);
+                }
+            }
         }
         let world=GroundView::new(&mvp.world,self.streaming.as_ref());
         let play_options=self.play_options();
@@ -8890,6 +8906,7 @@ impl App {
         let settings_now = self.settings_panel.is_open().then(|| self.settings_snapshot());
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_hud");
+        let hud_phase = native_cpu_phase("hud_prompt_sky");
         let foot_prompt=self.foot_prompt(&world);
         let pointer_panel=self.pointer_panel();
         let pad_camera = self.pad.using_pad() && self.first_person_settings.is_open()
@@ -8943,6 +8960,8 @@ impl App {
         );
         let progress_hud = self.progress.hud();
         let clock = &self.progress.clock;
+        drop(hud_phase);
+        let hud_phase = native_cpu_phase("hud_foreground");
         if let Some(poses) = &mut self.poses {
             poses.transit_floor=self.funicular.standing.or(self.ferries.standing);
             poses.hidden_transit_avatar=self.player_air.active()||self.ferries.active()||self.boats.active();
@@ -8979,6 +8998,8 @@ impl App {
             };
             result.expect("prepared detailed foreground ownership and finite source inputs");
         }
+        drop(hud_phase);
+        let hud_phase = native_cpu_phase("hud_departures");
         if self.options.departures.is_some() {
             if let Some(prepared) = &mut self.departures.prepared
                 && let Some(stream) = &self.streaming
@@ -9054,6 +9075,8 @@ impl App {
         if self.options.boats&&let Err(e)=self.boats.picture(&mut gpu.renderer,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.boats.gpu_error=Some(format!("{e:#}"));}
         if self.options.funiculars&&let Err(e)=self.funicular.picture(&mut gpu.renderer,&world,self.progress.clock.t,self.camera.unwrap(),render_detail,self.graphics_settings.inputs().street){self.funicular.gpu_error=Some(format!("{e:#}"));}
         let c = &g.car;
+        drop(hud_phase);
+        let hud_phase = native_cpu_phase("hud_panels");
         let heading = self.hud_heading.format(
             gpu.config.width,
             self.street.as_ref().map_or(mvp.world.index.area.as_str(), |s| s.name.as_ref()),
@@ -9314,9 +9337,12 @@ impl App {
         if let Some(view)=&mut self.crowd_visuals && let Err(error)=view.picture_scale(if self.photo.active(){1.35}else{1.}) {
             self.cycle_error=Some(format!("civilian picture scale: {error:#}"));
         }
+        drop(hud_phase);
+        let hud_phase = native_cpu_phase("hud_cycle_view");
         if let Err(error) = self.refresh_cycle_view(camera_dt) {
             self.cycle_error = Some(format!("{error:#}"));
         }
+        drop(hud_phase);
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_police");
         // Police effects and player/patrol aircraft write the same funded
@@ -9511,16 +9537,22 @@ impl App {
         motion
             .visit_cycle_cars_mut(&mut claim)
             .map_err(|e| anyhow::anyhow!("loose cycle claim: {e:?}"))?;
+        // Pre-claim poses already include the advanced rider clock. The
+        // visits above only write a seed for an actual pending claim. Keep
+        // both owner checks and finish even when no rider changed.
+        let claimed = view.claims().next().is_some();
         view.finish_claims()?;
-        bridge
-            .refresh_poses_owned_with_cycles(
-                motion,
-                traffic,
-                &mut self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context()),
-                &world,
-                contacts,
-            )
-            .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
+        if claimed {
+            bridge
+                .refresh_poses_owned_with_cycles(
+                    motion,
+                    traffic,
+                    &mut self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context()),
+                    &world,
+                    contacts,
+                )
+                .map_err(|e| anyhow::anyhow!("cycle post-claim poses: {e:?}"))?;
+        }
         let rain=self.progress.weather.conditions().rain;let weather=self.weather.borrow();
         // Same Source first16 Refuse roots, prepared once before the selection
         // pass. No actor, support or action is reconstructed from a coarse slot.

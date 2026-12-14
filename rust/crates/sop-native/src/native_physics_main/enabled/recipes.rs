@@ -68,6 +68,21 @@ impl State {
         }
     }
 
+    /// One resident recipe only, after unwinding the complete R2 preflight.
+    /// No worker dispatch or time advance. The caller must recertify every
+    /// source and rebuild all actor queries before admitting the step.
+    pub fn reinstall_missing_support(&mut self, cache: &Cache<PreparedTile>) -> Result<bool> {
+        if !self.r2_requested || !self.support_unready || self.before.is_none()
+            || self.pending.is_some() || self.error.is_some()
+        {
+            return Ok(false);
+        }
+        let prior = self.reused;
+        let work = self.plan_stream_cook(cache, false, None)?;
+        ensure!(work.is_none(), "retained support dispatched a worker");
+        Ok(self.reused != prior && self.sources_ready(cache))
+    }
+
     fn retain_recipe(&mut self, recipe: Reusable) {
         let end = self
             .reusable

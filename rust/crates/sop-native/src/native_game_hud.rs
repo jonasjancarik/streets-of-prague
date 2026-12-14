@@ -382,8 +382,18 @@ impl State {
             }
         }
         self.picture[2].push_str(&self.lines[6]);
-        if pad && k.jobs_available {
-            replace_hint(&mut self.picture[2], "   J ", "   DPAD> ");
+        if pad {
+            // Save is the second pause row. L3 opens the map only after
+            // Menu (during gameplay L3 tunes the radio). Exit cancellation
+            // still needs the window's Escape key while the writer drains.
+            let shortcuts = &mut self.picture[2];
+            replace_hint(shortcuts, "F5 ", "MENU ");
+            if k.map_available {
+                replace_hint(shortcuts, "   N ", " MENU>L3 ");
+            }
+            if k.jobs_available {
+                replace_hint(shortcuts, "   J ", "  DPAD> ");
+            }
         }
         let mut count = 3;
         if k.phase != Phase::Active {

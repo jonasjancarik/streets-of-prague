@@ -741,7 +741,7 @@ impl Renderer {
         let oom = oom.pop();
         let validation = validation.await;
         let oom = oom.await;
-        if let Some(result) = worker { result.await?; }
+        for result in worker { result.await?; }
         if let Some(error) = validation.or(oom) {
             anyhow::bail!("complete avatar GPU preparation: {error}");
         }

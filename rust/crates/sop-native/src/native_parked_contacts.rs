@@ -21,30 +21,67 @@ fn movers<'a>(
 
 // A fixed scratch window keeps allocation out of the tick. Larger rosters
 // and invalid bounds always run the complete original scan.
+#[derive(Clone, Copy)]
+struct Mover<'a> {
+    vehicle: &'a CityVehicle,
+    x: f64,
+    y: f64,
+    radius: f64,
+}
 pub(super) struct Index<'a> {
-    slots: [Option<&'a CityVehicle>; 256],
+    slots: [Option<Mover<'a>>; 256],
     len: usize,
     radius: f64,
 }
 impl<'a> Index<'a> {
     pub(super) fn build(traffic: &'a NativeTraffic, motion: &'a NativeMotion) -> Option<Self> {
+        Self::from_movers(movers(traffic, motion))
+    }
+    fn from_movers(vehicles: impl Iterator<Item = &'a CityVehicle>) -> Option<Self> {
         let mut index = Self {
             slots: [None; 256],
             len: 0,
             radius: 0.,
         };
-        for v in movers(traffic, motion) {
+        for v in vehicles {
             let radius = driver::contact_radius(&v.car);
-            if !radius.is_finite() || !v.car.x.is_finite() {
+            let (x, y) = (v.car.x, v.car.y);
+            if !radius.is_finite() || !x.is_finite() || !y.is_finite() {
                 return None;
             }
-            *index.slots.get_mut(index.len)? = Some(v);
+            *index.slots.get_mut(index.len)? = Some(Mover {
+                vehicle: v,
+                x,
+                y,
+                radius,
+            });
             index.len += 1;
             index.radius = index.radius.max(radius);
         }
-        index.slots[..index.len]
-            .sort_unstable_by(|a, b| a.unwrap().car.x.total_cmp(&b.unwrap().car.x));
+        index.slots[..index.len].sort_unstable_by(|a, b| a.unwrap().x.total_cmp(&b.unwrap().x));
         Some(index)
+    }
+    // Keep the search on contiguous bounds until a pair can actually
+    // reach both axes. Both exact paths start with these same radii.
+    fn any(&self, car: &Car, test: impl Fn(&CityVehicle) -> bool) -> Option<bool> {
+        let radius = driver::contact_radius(car);
+        let r = self.radius + radius;
+        if !r.is_finite() || !car.x.is_finite() || !car.y.is_finite() {
+            return None;
+        }
+        let rows = &self.slots[..self.len];
+        let start = rows.partition_point(|v| v.unwrap().x - car.x < -r);
+        for row in rows[start..].iter().flatten() {
+            let dx = row.x - car.x;
+            if dx > r {
+                break;
+            }
+            let reach = row.radius + radius;
+            if dx.abs() <= reach && (row.y - car.y).abs() <= reach && test(row.vehicle) {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 }
 pub(super) fn reachable(
@@ -67,18 +104,70 @@ pub(super) fn reachable(
         }
         driver::parking::reachable(&v.car, &v.support, car, support, world)
     };
-    if let Some(ix) = index {
-        let r = ix.radius + driver::contact_radius(car);
-        if r.is_finite() && car.x.is_finite() {
-            let rows = &ix.slots[..ix.len];
-            // Use the same subtraction as the exact test, including equality.
-            let start = rows.partition_point(|v| v.unwrap().car.x - car.x < -r);
-            return rows[start..]
-                .iter()
-                .flatten()
-                .take_while(|v| v.car.x - car.x <= r)
-                .any(|v| test(v));
+    index
+        .and_then(|ix| ix.any(car, test))
+        .unwrap_or_else(|| movers(traffic, motion).any(test))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swept_window_matches_exact_queries_including_boundaries_and_fallback() {
+        let budget = sop_core::network::GraphBudget::new(Default::default());
+        let ids = sop_core::city_identity::CityIds::new(&budget, 16).unwrap();
+        let mut vehicles = Vec::new();
+        for (x, y, speed, spin) in [
+            (0., 0., 0., 0.),
+            (19., 3., 47., 2.),
+            (-10., -4., 10., 0.),
+            (0., 81., 0., 0.),
+            (-10., 5., 0., 6.),
+        ] {
+            let profile =
+                sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van, None).unwrap();
+            let car = Car::from_profile(profile, x, y, 0.).unwrap();
+            let mut vehicle = CityVehicle::from_restored_four_wheel(
+                &budget,
+                &ids,
+                car,
+                Default::default(),
+                "#123456",
+            )
+            .unwrap();
+            vehicle.car.vx = speed;
+            vehicle.car.w = spin;
+            vehicles.push(vehicle);
         }
+        let index = Index::from_movers(vehicles.iter()).unwrap();
+        let mut parked = Car::from_profile(
+            sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Van, None).unwrap(),
+            0.,
+            0.,
+            0.,
+        )
+        .unwrap();
+        let r = driver::contact_radius(&parked) + driver::contact_radius(&vehicles[0].car);
+        for (x, y) in [(r, 0.), (-r, 0.), (0., r), (0., -r)] {
+            parked.x = x;
+            parked.y = y;
+            assert_eq!(
+                index.any(&parked, |v| v.id() == vehicles[0].id()),
+                Some(true)
+            );
+        }
+        for x in -60..60 {
+            for y in -24..24 {
+                parked.x = f64::from(x) * 0.5;
+                parked.y = f64::from(y) * 0.5;
+                let test =
+                    |v: &CityVehicle| driver::contact_query_reachable(&v.car, None, &parked, None);
+                assert_eq!(index.any(&parked, test), Some(vehicles.iter().any(test)));
+            }
+        }
+        parked.y = f64::NAN;
+        assert_eq!(index.any(&parked, |_| true), None);
+        assert!(Index::from_movers(std::iter::repeat_n(&vehicles[0], 257)).is_none());
     }
-    movers(traffic, motion).any(test)
 }

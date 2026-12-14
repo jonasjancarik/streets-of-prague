@@ -932,7 +932,7 @@ impl Renderer {
             }, street_variants::pop);
             (Some(bank), worker)
         } else {
-            (None, None)
+            (None, Vec::new())
         };
         let validation = validation.pop();
         let oom = oom.pop();

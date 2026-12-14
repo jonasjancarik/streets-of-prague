@@ -1112,7 +1112,14 @@ fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
     assert!(!state.demands().iter().any(|d| d.tile == ticket.tile));
     assert!(state.plan_lookahead(&cache).is_none());
     state.add_demand(ticket.tile).unwrap();
-    assert!(state.plan(&cache, 2).unwrap().is_none());
+    assert!(!state.reinstall_missing_support(&cache).unwrap());
+    state.support_unready = true;
+    state.ready = false;
+    assert!(!state.reinstall_missing_support(&cache).unwrap());
+    state.before = Some(glam::DMat4::IDENTITY.to_cols_array_2d());
+    assert!(state.reinstall_missing_support(&cache).unwrap());
+    assert!(state.support_unready && !state.ready(), "still requires full preflight");
+    assert!(!state.reinstall_missing_support(&cache).unwrap());
     assert_eq!(state.reused, 1);
     assert!(state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
     assert_eq!(state.scene.as_ref().unwrap().steps(), 0);

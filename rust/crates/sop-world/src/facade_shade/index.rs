@@ -826,6 +826,23 @@ impl<'a> GroundIndex<'a> {
         }
         Ok(false)
     }
+    /// Kerb top triangles can be emitted in separate clipped runs. Search
+    /// only within the contiguous, authenticated feature of the live face.
+    /// The caller meters every lookup and proves actual XYZ adjacency.
+    pub(super) fn curb_neighbour(
+        &self, t: &GroundTriangle, next: bool, distance: u32,
+    ) -> Result<Option<[[f64; 3]; 3]>> {
+        let Some((owner, feature)) = self.curb_feature(t) else { return Ok(None) };
+        let tag = t.source_code & SOURCE_MASK;
+        let n = tag & TRIANGLE_MASK;
+        let other = if next { n.checked_add(distance) } else { n.checked_sub(distance) };
+        let Some(other) = other.filter(|k| (1..=TRIANGLE_MASK).contains(k)) else { return Ok(None) };
+        let layer = (tag >> TRIANGLE_BITS) as usize;
+        if self.owners[owner].world.render_ground_feature(layer, (other - 1) as usize) != Some(feature) {
+            return Ok(None);
+        }
+        captured_points(self.owners, owner, tag - n + other).map(Some)
+    }
     /// Only immediate neighbours in the same authenticated terrain or road producer.
     /// Adjacency in storage alone proves nothing about their shared edges.
     pub(super) fn partition_neighbour(&self, t: &GroundTriangle, next: bool) -> Result<Option<[[f64; 3]; 3]>> {

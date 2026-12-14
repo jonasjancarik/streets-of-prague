@@ -547,7 +547,7 @@ impl crate::Renderer {
             "tram prepare {validation:?} {oom:?}"
         );
         let (pipelines,layout,cut,ground,projection,worker)=result?;
-        if let Some(errors) = worker { errors.await?; }
+        for errors in worker { errors.await?; }
         self.static_tram = Some(Ready {
             overlays: Vec::new(),
             owner: self.lighting_owner.clone(),

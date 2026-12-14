@@ -443,7 +443,19 @@ impl State {
         scene.set_r2_ridden_footprints(ridden).map_err(|e|anyhow::anyhow!("R2 ridden support pins: {e:?}"))?;
         match scene.prepare_r2_support_original(original,owned.map(|(_,c,m)|(c,m))){
             Ok(())=>{},
-            Err(crate::native_physics::Error::Support(_))=>{self.refresh_demands(anchor)?;self.hold_support();return Ok(false);},
+            Err(crate::native_physics::Error::Support(_))=>{
+                self.refresh_demands(anchor)?;
+                // Return the input buffer and cancel external contact staging
+                // before installing anything. The host can retry this exact
+                // fixed step once if an already paid recipe satisfies the pin.
+                if cache.is_some() && self.before.is_some() {
+                    self.support_unready = true;
+                    self.ready = false;
+                } else {
+                    self.hold_support();
+                }
+                return Ok(false);
+            },
             Err(e)=>anyhow::bail!("R2 actual complete support admission: {e:?}"),
         }
         let funding=if let Some(cache)=cache{Some((cache,self._charge.as_deref().context("actual retained Scene shape scope")?))}else{None};

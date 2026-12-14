@@ -608,7 +608,10 @@ impl App {
             let owner = self.player_air.owner.as_deref_mut().context("aircraft retained owner")?;
             if !owner.geometry_current(revision)
                 && (self.physics.r2_next_sequence()? != credit.sequence
-                    || !owner.reprepare_empty(credit, revision, &world)?
+                    || !owner.reprepare_unselected(credit, revision, &world,
+                        |key, s| self.physics.player_air_relevant(key, s.point)
+                            .map_err(|_| sop_core::helicopter::Error::Invalid),
+                        |key, from, to| self.physics.cast_player_air(key, from, to))?
                     || !owner.geometry_current(revision))
             {
                 hold!("actual_player_air_static_owner_refined");
@@ -905,6 +908,16 @@ impl App {
         let arriving_bus = self.bus_service.owner.as_ref()
             .filter(|bus| bus.pending_origin() != Some(crate::native_buses::Origin::Refill))
             .and_then(|bus| bus.spawn_point());
+        // Neither the aircraft roster nor the camera changes across the
+        // handback and promotion scans. In particular, avoid rebuilding a
+        // distant aircraft snapshot for every parked car when none is near.
+        let mut centres = self.player_air.owner.iter().flat_map(|o| o.contact_centres(me));
+        let first = centres.next();
+        let camera_ray = self.camera.map(|camera| {
+            let a = glam::DVec3::from_array(camera.eye);
+            let delta = glam::DVec3::from_array(camera.target) - a;
+            (a, delta, delta.length_squared())
+        });
         let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(&Car,Option<f64>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
             let height=support.height;
             if arriving_bus.is_some_and(|[x, y]| (car.x-x).hypot(car.y-y) <= 16. + car.dimensions().length) {
@@ -919,10 +932,13 @@ impl App {
             // no nearest-N filter, and no removal while a door/approach is active.
             if !self.game.driving&&!external_walker&&(car.x-me[0]).hypot(car.y-me[1])<=16.+car.dimensions().length{return Ok(true);}
             if walker_query.as_ref().map(|query|query(car,height)).transpose().map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false){return Ok(true);}
-            if self.player_air.owner.iter().flat_map(|o|o.contact_centres(me)).any(|p|(car.x-p[0]).abs()<=8.+car.dimensions().length&&(car.y-p[1]).abs()<=8.+car.dimensions().length){return Ok(true);}
-            if let Some(camera)=self.camera{
-                let a=glam::DVec3::from_array(camera.eye);let b=glam::DVec3::from_array(camera.target);let delta=b-a;
-                let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if delta.length_squared()>0.{((c-a).dot(delta)/delta.length_squared()).clamp(0.,1.)}else{0.};
+            if let Some(p) = first {
+                let reach = 8. + car.dimensions().length;
+                let near = |p: [f64; 2]| (car.x - p[0]).abs() <= reach && (car.y - p[1]).abs() <= reach;
+                if near(p) || centres.clone().any(near) { return Ok(true); }
+            }
+            if let Some((a,delta,length_squared)) = camera_ray {
+                let c=glam::DVec3::new(car.x,height.unwrap_or(a.y),-car.y);let t=if length_squared>0.{((c-a).dot(delta)/length_squared).clamp(0.,1.)}else{0.};
                 if c.distance_squared(a+delta*t)<=crate::native_physics::driver::contact_radius(car).powi(2){return Ok(true);}
             }
             if rail.as_ref().is_some_and(|test|test(car,height)){return Ok(true);}

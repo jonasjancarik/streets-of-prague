@@ -5,15 +5,7 @@ pub fn wait_held(brake: bool, space: bool, flight: bool) -> bool {
     brake || (space && !flight)
 }
 
-/// Source main.ts has one waiting ramp for the departure board and an
-/// approaching taxi. A ride temporarily owns the scale used for world steps.
-pub fn wait_frame(previous: f64, dt: f64, eta: Option<f64>, coming: bool, held: bool, movement: f64) -> (f64, bool) {
-    let waiting = (coming || eta.is_some_and(|s| s > 8.)) && held && movement == 0.;
-    let target = if waiting { 12. } else { 1. };
-    let next = previous + (target - previous) * (dt * if waiting { 1.5 } else { 4. }).min(1.);
-    let scale = if (next - target).abs() < 0.02 { target } else { next };
-    (scale, waiting)
-}
+pub use crate::native_bus_passenger::wait_frame;
 
 pub fn stop_step(key: KeyCode) -> Option<i32> {
     match key {

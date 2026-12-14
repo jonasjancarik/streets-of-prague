@@ -12,6 +12,20 @@ use std::{
     sync::{Arc, Weak},
 };
 const CARS: usize = crate::native_vehicle_lights::MAX_BODIES;
+fn emitter(key: Key, ground: f64, car: &sop_core::driving::Car) -> Emitter<Key> {
+    let d = car.dimensions();
+    Emitter {
+        key,
+        point: [car.x, car.y],
+        heading: car.h,
+        ground,
+        velocity: [car.vx, car.vy],
+        dimensions: [d.length, d.width],
+        two: car.two_wheel().is_some(),
+        bike: matches!(car.kind(), sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike)),
+    }
+}
+
 pub struct State {
     ring: spray::State<Key>,
     tracks: skids::Tracks<Key>,
@@ -219,20 +233,14 @@ impl App {
                     if state.cars.len() == state.cars.capacity() {
                         failure = Some(anyhow::anyhow!("spray actual visible Car capacity")); return;
                     }
-                    let d = car.dimensions();
-                    let two=car.two_wheel().is_some();
-                    let bike=matches!(car.kind(), sop_core::driving::VehicleKind::TwoWheel(sop_core::two_wheel::Kind::Bike));
-                    let tyre=skids::Car{key,point:[car.x,car.y],heading:car.h,dimensions:[d.length,d.width],
-                        speed:car.vx.hypot(car.vy),back:car.skid_back,front:car.skid_front,two,bike,traffic:rank==2};
+                    let row = emitter(key, ground, car);
+                    let tyre=skids::Car{key,point:row.point,heading:row.heading,dimensions:row.dimensions,
+                        speed:car.vx.hypot(car.vy),back:car.skid_back,front:car.skid_front,two:row.two,bike:row.bike,traffic:rank==2};
                     if let Err(e)=state.tracks.update(now,snow,tyre,|x,y|{
                         use sop_core::play::Ground;
                         world.ready(x,y).then(||support.view(world).height(x,y))
                     }){failure=Some(e);return;}
-                    state.cars.push(Emitter {
-                        key, point: [car.x,car.y], heading: car.h, ground,
-                        velocity: [car.vx,car.vy], dimensions: [d.length,d.width],
-                        two, bike,
-                    });
+                    state.cars.push(row);
                 });
                 if let Some(e) = failure {
                     return Err(e);
@@ -270,5 +278,78 @@ impl App {
         state.error = result.as_ref().err().map(|e| format!("{e:#}"));
         self.streaming.as_mut().unwrap().spray = Some(state);
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_core::{driving::Car, two_wheel, vehicle::{self, FourWheelClass}};
+
+    // Exercise the real picture adapter with the authored dimensions for
+    // every body. Use the fixed Source clock, independent of render rate.
+    fn wheel_origins(mut car: Car, dimensions: vehicle::Dimensions, two: bool, bike: bool) {
+        let fx = car.h.cos();
+        let fy = car.h.sin();
+        for sign in [1., -1.] {
+            car.vx = sign * 18. * fx;
+            car.vy = sign * 18. * fy;
+            let row = emitter(Key::Original, 17.5, &car);
+            assert_eq!(row.two, two);
+            assert_eq!(row.bike, bike);
+            let mut ring = spray::State::new(1, 0x53505259).unwrap();
+            let mut steps = spray::PictureSteps::default();
+            let dt = 1. / 60.;
+            let mut t = 0.;
+            for tick in 1..=15 {
+                t += dt;
+                steps.record(t, dt).unwrap();
+                if tick % 3 == 0 {
+                    ring.update_steps(&mut steps, t, 1., 1., &[row]).unwrap();
+                }
+            }
+            if bike {
+                assert_eq!((ring.emitted, ring.owners()), (0, 0));
+                continue;
+            }
+            assert_eq!(ring.emitted, 22, "{}", car.body_key());
+            let mut sides = [false; 2];
+            for drop in &ring.drops[..ring.next] {
+                let dx = f64::from(drop.from[0]) - car.x;
+                let dy = -f64::from(drop.from[2]) - car.y;
+                let trail = -(dx * fx + dy * fy) * sign;
+                let across = dy * fx - dx * fy;
+                assert!((trail - (dimensions.length / 2. - 0.6)).abs() < 3e-6);
+                let width = if two { 0. } else { dimensions.width / 2. - 0.25 };
+                assert!((across.abs() - width).abs() < 3e-6);
+                sides[usize::from(across > 0.)] = true;
+                assert_eq!(drop.from[1], 17.75);
+                assert!((0. ..=0.25).contains(&drop.born));
+                assert!((1. ..=3.).contains(&drop.velocity[1]));
+                let along = f64::from(drop.velocity[0]) * fx - f64::from(drop.velocity[2]) * fy;
+                assert!((0.35..=0.60).contains(&(along * sign / 18.)));
+            }
+            assert!(two || sides == [true, true]);
+        }
+    }
+
+    #[test]
+    fn wet_picture_profiles_forward_reverse_and_two_wheel_rules() {
+        use FourWheelClass::*;
+        let extra = [Bus, Minibus, Ambulance, Fire, Truck, Artic, Garbage];
+        let mut keys = std::collections::BTreeSet::new();
+        let mut count = 0;
+        for profile in vehicle::profiles().chain(extra.map(|c| vehicle::profile(c, None).unwrap())) {
+            keys.insert(profile.body_key());
+            let dimensions = profile.dimensions();
+            wheel_origins(Car::from_profile(profile, 10., -20., 0.75).unwrap(), dimensions, false, false);
+            count += 1;
+        }
+        assert_eq!(keys.len(), 17);
+        for kind in [two_wheel::Kind::Bike, two_wheel::Kind::Moto] {
+            wheel_origins(Car::from_two_wheel(kind, 10., -20., 0.75).unwrap(),
+                two_wheel::profile(kind).dimensions(), true, kind == two_wheel::Kind::Bike);
+        }
+        eprintln!("Source spray verified {count} four-wheel profiles plus bike and moto");
     }
 }
