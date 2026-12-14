@@ -51,6 +51,7 @@ pub struct Status {
     pub pubs: f64,
 }
 pub struct State {
+    first_job: bool,
     scope: Scope,
     sequence: u64,
     progress: Progress,
@@ -82,6 +83,7 @@ impl State {
         Self {
             scope,
             sequence: 0,
+            first_job: seed.first_job(),
             progress: seed.progress(),
             standing: seed.standing(),
             changed: Changed::default(),
@@ -94,6 +96,9 @@ impl State {
             fire_done:None,
             tram_done:None,
         }
+    }
+    pub(crate) fn first_job(&self) -> bool {
+        self.first_job && !self.changed.any()
     }
     pub fn new_with_courier(seed: Seed, scope: Scope) -> Result<Self, Error> {
         let done = seed.courier_done().map_err(|_| Error::Invalid)?;

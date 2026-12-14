@@ -185,6 +185,8 @@ mod native_mission_walk;
 mod native_bag_placement;
 #[allow(dead_code, reason = "Source mission runtime retains narrow host APIs")]
 mod native_mission_runtime;
+#[cfg(test)]
+mod native_mission_lifecycle_tests;
 mod native_mission_tour;
 mod native_mission_fetch;
 mod native_mission_fire;
@@ -4528,7 +4530,7 @@ impl App {
                             let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
                             let retired_cars=&[];
                             let mut fire_jobs=Some(native_fire_jobs::Jobs{epoch:u64::from(self.scene_epoch),fires:effect_fires,sources:effect_sources,physics:&mission_physics,offscreen:&job_offscreen});
-                            native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame{retired_parked:None,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None,fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs),placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("aircraft actual mission wasted"))?;
+                            native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame{retired_parked:None,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None,fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs),placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,handoff_blocked:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("aircraft actual mission wasted"))?;
                         }
                         Action::MissionWasted{active:false}=>{},Action::LeaveFunicular=>{self.funicular.owner.leave();self.funicular.permit=None;},Action::LeaveFerry=>{self.ferries.owner.as_mut().ok_or(NetworkError::Invalid("aircraft ferry owner"))?.leave();self.ferries.permit=None;self.ferries.standing=None;},Action::LeavePid=>{if context.funicular{self.funicular.pid.leave();}
                         if context.ferry{self.ferries.pid.leave();}},
@@ -4642,7 +4644,7 @@ impl App {
                                                 let mut effects=policy_fire.borrow_mut();let(effect_sources,effect_fires)=&mut*effects;
                                                 let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
                                                 let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),effect_fires.as_deref_mut(),effect_sources.as_deref_mut(),&policy_physics,&job_offscreen);
-                                                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("shot actual mission wasted"))?;
+                                                native_mission_host::run_with_work(native_mission_host::Action::Interrupted(true),runtime,projection,native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,handoff_blocked:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}}).map_err(|_|NetworkError::Invalid("shot actual mission wasted"))?;
                                             }else{return Err(NetworkError::Invalid("shot live mission owner unavailable"));}
                                         }
                                         Action::MissionWasted{active:false}=>{},
@@ -4697,7 +4699,7 @@ impl App {
                         let mut effects=policy_fire.borrow_mut();let(effect_sources,effect_fires)=&mut*effects;
                         let job_offscreen=|p:[f64;2]|offscreen(p[0],p[1]);
                         let (mut fire_jobs,retired_cars,retired_parked)=native_fire_jobs::borrow_complete(u64::from(self.scene_epoch),effect_fires.as_deref_mut(),effect_sources.as_deref_mut(),&policy_physics,&job_offscreen);
-                        native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
+                        native_mission_host::run_with_work(native_mission_host::Action::Interrupted(false),runtime,projection,native_mission_host::Frame {retired_parked,parked:self.parking.live.as_deref_mut(),retired:retired_cars,tram:None, fire:fire_jobs.as_mut().map(|j|j as &mut dyn native_mission_fire::FireJobs), placement:None,epoch:u64::from(self.scene_epoch),ground:&world,graph:&stream.navigation.walk,crowd,bodies:host,traffic,motion,model:&mvp.avatar,figures,renderer:Some(&gpu.renderer),places,wardrobe,random,busy:false,handoff_blocked:false,allowed:true},&mut self.progress.wallet,native_mission_host::CourierResources{carried:&mut self.carried_bag,ready:&mut carry_ready,mode:courier_mode},native_mission_host::TourResources{sights:self.mission_sights.as_ref(),navigation:native_mission_host::FootNavigation{navigation:&stream.navigation,coverage:&stream.coverage}})
                             .map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual mission interruption"))?;
                     }
                     let permit=if let native_motion::Key::City(id)=host.controlled_key(){Some(native_player_vehicle::ScriptReturn::new(bridge.pre_snapshot_return(motion,u64::from(self.scene_epoch),stamp,id).map_err(|_|sop_core::network::NetworkError::Invalid("arrest actual pre-snapshot return"))?,u64::from(self.scene_epoch),stamp))}else{None};
@@ -5084,10 +5086,11 @@ impl App {
                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                     crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                     places, wardrobe, random:&mut random,
-                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || self.taxi.busy() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || startup_pending
+                    handoff_blocked:self.bus_service.active() || self.ferries.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
+                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.taxi.busy() || self.funicular.active() || self.boats.active() || self.metro_trip.active() || mission_body_busy || self.menu_loading || startup_pending
                         || self.recovery.pending.is_some() || self.progress.health.dead()
                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
-                        || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
+                        || self.pause_menu.is_open() || self.transfer.is_open(),
                     // JOBS.taxi has no minimum-standing requirement.
                     allowed:true,
                 },&mut self.progress.wallet,native_mission_host::CourierResources {
@@ -5144,10 +5147,11 @@ impl App {
                                     epoch:u64::from(self.scene_epoch), ground:&world, graph:&stream.navigation.walk,
                                     crowd:input.crowd, bodies:host, traffic, motion, model:&mvp.avatar, figures, renderer:Some(&gpu.renderer),
                                     places, wardrobe, random:input.random,
-                                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.bus_service.active() || self.taxi.busy() || (self.funicular.active()||self.ferries.active()||self.boats.active()) || mission_body_busy || self.menu_loading || startup_pending
+                                    handoff_blocked:self.bus_service.active() || self.ferries.active() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
+                                    busy:self.tram_service.active()&&!self.tram_service.driving() || self.taxi.busy() || self.funicular.active() || self.boats.active() || self.metro_trip.active() || mission_body_busy || self.menu_loading || startup_pending
                                         || self.recovery.pending.is_some() || self.progress.health.dead()
                                         || self.audio_settings.is_open() || self.first_person_settings.is_open()
-                                        || self.pause_menu.is_open() || self.transfer.is_open() || self.police.inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide),
+                                        || self.pause_menu.is_open() || self.transfer.is_open(),
                                     allowed:true,
                                 },&mut self.progress.wallet,native_mission_host::CourierResources {
                                     carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,
@@ -8022,7 +8026,7 @@ impl App {
             epoch:u64::from(self.scene_epoch), ground:&ground, graph:&stream.navigation.walk,
             crowd, bodies:&mut bodies, traffic, motion, model:&mvp.avatar, figures, renderer:gpu.map(|g|&g.renderer),
             places, wardrobe:sop_core::crowd::Wardrobe { cold:season.cold, warm:season.shares()[1] },
-            random:&mut ||self.random.draw(), busy, allowed:true,
+            random:&mut ||self.random.draw(), busy, handoff_blocked:false, allowed:true,
         };
         let resources = native_mission_host::CourierResources {
             carried:&mut self.carried_bag, ready:&mut carry_ready, mode:courier_mode,

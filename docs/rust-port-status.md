@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R505 Unprompted courier calls (15 Dec 2026)
+
+Fofr now calls during eligible free time, including in an ordinary car. Source checks any prior completion key, including unknown or zero entries, plus failures. Calls use the same definition turn, random choices and acceptance flow as manual work. Bus and ferry passengers can receive a call while physical handoff remains blocked. No save fields added.
+
+Direct TypeScript at 1/16 s offered on eligible step 1,681 or 6,721 with two draws, 20 s to answer and 260 Kč base on the fixture. All 17 core scheduler tests and 29 native checks passed, including automatic offer through delivery, earnings, save projection and reset, plus real hospital indexes. The previously stale mission carrier now uses the native module graph and runs by default in host tests. Native and shared wasm lint passed. Live jobs including T15 remain open.
+
 ## R504 Rider lane assist (14 Dec 2026)
 
 Shift or LB now offers bicycles and motorcycles the same lane acquisition, intended turn and navigation preference as other drivers. Source uses the original TYPES yaw curve for these riders. The existing two-ray Rapier controller receives only normalized steering and the road limit. The HUD shows the control, active limit and selected turn in English and Czech.

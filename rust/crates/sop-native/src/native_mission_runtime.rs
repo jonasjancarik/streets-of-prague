@@ -153,6 +153,8 @@ impl<'a> Receipt<'a> {
 /// Must resolve the actual SAME live car body, even when it is no longer driven.
 /// Unknown/missing body is a typed error, never a false burnt shortcut.
 pub trait CargoLookup {
+    // A bus or ferry passenger may receive a call, but cannot meet a sender.
+    fn offer_busy(&self) -> Option<bool> { None }
     fn tram(&self)->Option<sop_core::tram_mission::Observation<'_>>{None}
     fn wanted_ready(&self)->bool{false}
     fn request_wanted(&mut self,_stars:u8)->Result<(),Error>{Err(Error::Unready("actual wanted owner"))}
@@ -188,7 +190,7 @@ impl<G> Context<'_, G> {
             me: self.me,
             vehicle: self.vehicle,
             car: self.car.as_ref().map(|c| core::Car { key: c.key }),
-            busy: self.busy,
+            busy: self.cargo.offer_busy().unwrap_or(self.busy),
             allowed: self.allowed,
         }
     }
@@ -514,6 +516,9 @@ impl NativeMissionRuntime {
     pub fn pointer_card(&self) -> Option<(u64,bool)> {
         let s=self.snapshot();
         (s.state!=State::Idle && !self.dialog_active()).then_some((self.card_sequence,s.sure>0.))
+    }
+    pub(crate) fn set_free_job_context(&mut self, first: Option<bool>) {
+        self.scheduler.set_free_job_context(first);
     }
     pub fn snapshot(&self) -> Snapshot<Key> {
         self.scheduler.snapshot()
@@ -1465,7 +1470,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             .courier
             .as_ref()
             .ok_or(Error::Unready("classic courier inputs"))?;
-        if c.mode == CourierMode::SourceFootEye && self.foot_prepared.is_none() {
+        if !self.context.busy && c.mode == CourierMode::SourceFootEye && self.foot_prepared.is_none() {
             let foot = self
                 .foot
                 .ok_or(Error::Unready("Source pedestrian Eye courier handoff"))?;
@@ -1534,7 +1539,7 @@ impl<G: Ground> Host<Key> for Adapter<'_, '_, '_, G> {
             .courier
             .as_ref()
             .ok_or(Error::Unready("actual Courier inputs"))?;
-        if courier.mode == CourierMode::Classic {
+        if self.context.busy || courier.mode == CourierMode::Classic {
             return Ok(None);
         }
         self.foot_prepared

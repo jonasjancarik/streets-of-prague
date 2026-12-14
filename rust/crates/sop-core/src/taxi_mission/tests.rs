@@ -425,6 +425,46 @@ fn pedestrian_recipe_keeps_source_one_line_rates_and_failed_handoff_without_rewa
 }
 
 #[test]
+fn unsolicited_courier_obeys_source_eligibility_history_turn_and_rng() {
+    for (first, threshold) in [(true, 105), (false, 420)] {
+        let mut m = controller(0.);
+        m.enable_classic_courier_after_stop(0.).unwrap();
+        let mut h = TestHost::new();
+        let mut wallet = Wallet::default();
+        // Keep the ordinary car. Source vehicle() returns null for it.
+        let ordinary = Input { vehicle: None, ..input() };
+        let busy = Input { busy: true, ..ordinary };
+        m.set_free_job_context(Some(first));
+        for _ in 0..threshold * 4 {
+            m.update(0.25, ordinary, &mut h, &mut wallet).unwrap();
+        }
+        assert_eq!(m.free, threshold as f64);
+        m.update(0.25, busy, &mut h, &mut wallet).unwrap();
+        m.update(0.25, input(), &mut h, &mut wallet).unwrap();
+        m.set_free_job_context(None);
+        m.update(0.25, ordinary, &mut h, &mut wallet).unwrap();
+        m.set_free_job_context(Some(first));
+        m.auto = false;
+        m.update(0.25, ordinary, &mut h, &mut wallet).unwrap();
+        m.auto = true;
+        assert_eq!(m.free, threshold as f64);
+        h.classic = false;
+        m.update(0.25, ordinary, &mut h, &mut wallet).unwrap();
+        assert_eq!((h.draws, m.turn, m.snapshot().state), (0, 0, State::Idle));
+        h.classic = true;
+        m.update(0.25, ordinary, &mut h, &mut wallet).unwrap();
+        assert_eq!(m.plan().unwrap().family(), Family::Courier);
+        assert_eq!((m.free, m.turn, m.snapshot().state), (0., 1, State::Offer));
+        assert_eq!(h.draws, 2);
+        for _ in 0..80 {
+            m.update(0.25, ordinary, &mut h, &mut wallet).unwrap();
+        }
+        assert_eq!((m.free, m.turn, m.snapshot().state), (0., 1, State::Idle));
+        assert_eq!(h.draws, 2);
+    }
+}
+
+#[test]
 fn classic_courier_uses_same_scheduler_real_carry_cleanup_and_wallet_order() {
     let mut m = controller(0.);
     m.enable_classic_courier_after_stop(1.).unwrap();

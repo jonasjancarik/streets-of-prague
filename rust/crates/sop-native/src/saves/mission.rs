@@ -83,6 +83,7 @@ fn normalize(n: f64) -> f64 {
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Seed {
+    has_done_keys: bool,
     progress: Progress,
     standing: Standing,
     courier_done: Result<f64, Unavailable>,
@@ -97,6 +98,7 @@ pub struct Seed {
 impl Seed {
     pub fn fresh() -> Self {
         Self {
+            has_done_keys: false,
             progress: Progress::default(),
             standing: Standing { values: [None; 3] },
             courier_done: Ok(0.),
@@ -112,6 +114,11 @@ impl Seed {
     /// Worker only. Read individual known fields without UTF-8/Value-decoding
     /// opaque sibling keys, other job counts or arbitrary future metadata.
     pub fn read(data: &SaveData) -> Result<Self, Unavailable> {
+        // Source tests Object.keys(done), including unknown and zero counters.
+        // Look only at the first non-whitespace byte after the object opener.
+        let has_done_keys = data.field_raw(&["jobs", "done"]).map_err(|_| Unavailable::Raw)?
+            .is_some_and(|raw| raw.get().trim_start().strip_prefix('{')
+                .is_some_and(|rest| rest.trim_start().starts_with('"')));
         let done = match data
             .field_raw(&["jobs", "done", "taxi"])
             .map_err(|_| Unavailable::Raw)?
@@ -131,6 +138,7 @@ impl Seed {
                 .map(normalize);
         }
         Ok(Self {
+            has_done_keys,
             progress: Progress {
                 done,
                 failed,
@@ -162,6 +170,9 @@ impl Seed {
                 Err(_) => Err(Unavailable::Raw),
             },
         })
+    }
+    pub(crate) fn first_job(&self) -> bool {
+        !self.has_done_keys && self.progress.failed == 0.
     }
     pub fn progress(&self) -> Progress {
         self.progress

@@ -495,6 +495,8 @@ struct Run<K, D> {
 }
 pub struct TaxiMission<K: Copy + Eq, D> {
     pub auto: bool,
+    free: f64,
+    first_free_job: Option<bool>,
     progress: Progress,
     offer: Option<(Plan, f64)>,
     run: Option<Run<K, D>>,
@@ -535,6 +537,8 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         }
         Ok(Self {
             auto: true,
+            free: 0.,
+            first_free_job: None,
             progress,
             offer: None,
             run: None,
@@ -678,6 +682,10 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
         self.progress = progress;
         Ok(())
     }
+    /// None while wanted or outside a host with actual mission history.
+    pub fn set_free_job_context(&mut self, first: Option<bool>) {
+        self.first_free_job = first;
+    }
     pub fn fault(&self) -> Option<Error> {
         self.fault
     }
@@ -814,6 +822,25 @@ impl<K: Copy + Eq, D> TaxiMission<K, D> {
                 let family=match input.vehicle{Some(Vehicle::Tram)=>Family::Tram,Some(Vehicle::Ambulance)=>Family::Ambulance,Some(Vehicle::Fire)=>Family::Fire,_=>Family::Taxi};
                 self.asked_in = true;
                 self.propose(input, host, true, family)?;
+                return Ok(());
+            }
+            // missions.ts idle branch. Ordinary cars do not count as a job
+            // vehicle. The only unprompted definition in jobs.ts is Courier.
+            if input.vehicle.is_none() && self.courier_done.is_some()
+                && let Some(first) = self.first_free_job
+            {
+                self.free += dt;
+                if input.allowed && self.free > if first { 105. } else { 420. } {
+                    let turn = self.turn.checked_add(1).ok_or(Error::Limit("mission definition turn"))?;
+                    // Wait for real foot coverage before the first random draw.
+                    match host.classic_courier() {
+                        Err(Error::Unready(_)) => return Ok(()),
+                        result => result?,
+                    }
+                    self.free = 0.;
+                    self.turn = turn;
+                    self.propose(input, host, true, Family::Courier)?;
+                }
             }
             return Ok(());
         }

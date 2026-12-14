@@ -58,6 +58,7 @@ pub struct Frame<'a, G, B> {
     pub wardrobe: Wardrobe,
     pub random: &'a mut dyn FnMut() -> f64,
     pub busy: bool,
+    pub handoff_blocked: bool,
     pub allowed: bool,
 }
 #[derive(Debug)]
@@ -76,6 +77,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 struct Cargo<'a,'j, G, B> {
+    offer_busy: bool,
     parked: Option<&'a crate::native_parking_registry::Registry>,
     retired_parked:Option<&'a crate::native_fire_sources::Sources>,
     tram:Option<sop_core::tram_mission::Observation<'a>>,
@@ -95,6 +97,7 @@ struct Cargo<'a,'j, G, B> {
     motion: &'a mut NativeMotion,
 }
 impl<G: Ground, B: HostBodies> CargoLookup for Cargo<'_,'_, G, B> {
+    fn offer_busy(&self) -> Option<bool> { Some(self.offer_busy) }
     fn tram(&self)->Option<sop_core::tram_mission::Observation<'_>>{self.tram}
     fn wanted_ready(&self)->bool{self.bodies.mission_stars().is_some()}
     fn police_lost(&self)->Result<bool,mission::Error>{self.bodies.mission_stars().map(|s|s==0).ok_or(mission::Error::Unready("actual wanted owner"))}
@@ -471,12 +474,16 @@ fn run_impl<G: Ground, B: HostBodies>(
         Err(mission::Error::Unready("actual mounted NPC owners"))
     };
     let busy = frame.busy || runtime.dialog_active() || air.is_some();
+    runtime.set_free_job_context(
+        (frame.bodies.mission_stars() == Some(0) && courier.is_some()).then(|| progress.first_job())
+    );
     let mut pictures = Pictures {
         renderer: frame.renderer,
         model: frame.model,
         figures: frame.figures,
     };
     let mut cargo = Cargo {
+        offer_busy: busy,
         parked:frame.parked.as_deref(),retired_parked:frame.retired_parked,
         tram:frame.tram,
         epoch: frame.epoch,
@@ -501,7 +508,7 @@ fn run_impl<G: Ground, B: HostBodies>(
         me,
         car,
         vehicle,
-        busy,
+        busy: busy || frame.handoff_blocked,
         allowed: frame.allowed,
         wardrobe: frame.wardrobe,
         random: frame.random,

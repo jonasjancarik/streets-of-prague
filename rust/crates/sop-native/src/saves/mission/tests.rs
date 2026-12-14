@@ -12,6 +12,19 @@ fn raw() -> SaveData {
     ]).unwrap()
 }
 #[test]
+fn first_offer_uses_source_key_presence_including_opaque_history() {
+    assert!(Seed::fresh().first_job());
+    for (jobs, first) in [
+        (r#"{"done":{   },"failed":0,"earned":0}"#, true),
+        (r#"{"done":{"taxi":0},"failed":0,"earned":0}"#, false),
+        (r#"{"done":{ "\ud800":0},"failed":0,"earned":0}"#, false),
+        (r#"{"done":{},"failed":1,"earned":0}"#, false),
+    ] {
+        let data = capture(&game()).patched([SavePatch::from_raw(&["jobs"], jobs)]).unwrap();
+        assert_eq!(Seed::read(&data).unwrap().first_job(), first);
+    }
+}
+#[test]
 fn tram_award_patches_only_its_source_counter_and_earnings(){
     let data=raw();let seed=Seed::read(&data).unwrap();assert_eq!(seed.tram_done(),Ok(0.));
     let before=data.field_raw(&["jobs","extra"]).unwrap().unwrap().get().to_owned();
