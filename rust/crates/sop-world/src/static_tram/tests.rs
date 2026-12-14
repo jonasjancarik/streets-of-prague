@@ -615,6 +615,12 @@ fn actual_praha_hradcanska_bed() {
 }
 
 #[test]
+#[ignore = "full Prague banks and matching native 54_69 Hradcanska east arrival"]
+fn actual_praha_hradcanska_east_bed() {
+    exercise_praha_projection(&[false], Some(TileId(54, 69)), true, true);
+}
+
+#[test]
 #[ignore = "full Prague banks and matching native 61_63 guide tram bed"]
 fn actual_praha_guide_bed() {
     exercise_praha_projection(&[false], Some(TileId(61, 63)), true, true);

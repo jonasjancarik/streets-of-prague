@@ -26,6 +26,8 @@ mod physics;
 #[cfg(feature="rapier-physics")]
 #[path="native_tram_parking.rs"]
 mod parking;
+#[cfg(feature="rapier-physics")]
+pub(crate) const PARKING_REACH: f64 = 8.;
 /// Fixed native runtime envelope for the authenticated 442-actor/2,552-halt bank.
 /// Additional candidate storage is charged while it coexists with the live owner.
 pub const RUNTIME_STAGING_BYTES: usize = 16 * 1024 * 1024;
@@ -281,7 +283,7 @@ impl State {
     /// Conservative pre-solve activation over the SAME real Source service
     /// poses; no visibility, route/RNG advancement or body installation.
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn road_contacts<const PARKING: bool>(&self, at: [f64; 2]) -> impl Fn(&sop_core::driving::Car, Option<f64>) -> bool + '_ {
+    pub(crate) fn road_contacts<const PARKING: bool>(&self, at: [f64; 2], mut observe: impl FnMut(&sop_core::trams::Actor)) -> impl Fn(&sop_core::driving::Car, Option<f64>) -> bool + '_ {
         // The schedule and retained body set are immutable for this entire
         // admission pass. Select freeze_bodies(at, 430)'s cohort only once.
         let actors = self.service.actors();
@@ -293,9 +295,12 @@ impl State {
         let mut count = 0;
         if actors.len() <= local.len() {
             for v in actors.iter().filter(|v| eligible(v)) {
+                observe(v);
                 local[count] = Some(v);
                 count += 1;
             }
+        } else if PARKING {
+            for v in actors.iter().filter(|v| eligible(v)) { observe(v); }
         }
         move |car, height| {
             let car_radius = crate::native_physics::driver::contact_radius(car);

@@ -30,6 +30,54 @@ fn area(v: [Vertex; 3]) -> f64 {
         * 0.5
 }
 #[test]
+#[ignore = "requires full Prague data and Source shell inputs"]
+fn actual_praha_wenceslas_equipment_stays_out_of_wall_masks() -> Result<()> {
+    use crate::{facade_route::FacadeFamily, streaming::TileId,
+        tile_job::{TileBytes, physics_budget::WorkerBudget}, tile_sources::TileSources};
+    let files = Files(PathBuf::from(std::env::var_os("SOP_ACTUAL_PRAHA").unwrap()));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json"))?)?);
+    let sources = Arc::new(ready(TileSources::fetch(&files))?);
+    let mut baseline = None;
+    for enabled in [true, false] {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, TileId(58,61)))?;
+        ready(bytes.fetch_shell(&files, &index, Request::Requested));
+        let tile = bytes.with_source_ground()
+            .with_ground_work(crate::ground_work::Profile::NativeFullCityCache49)
+            .with_worker_budget(WorkerBudget::Generated).with_roof_clutter(enabled)
+            .build_r1(index.clone(), Some(sources.clone()), None, || false)?;
+        let shell = tile.shell.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?.as_ref().unwrap();
+        assert!(shell.owns(&index));
+        let stats = &shell.stats.roof_clutter;
+        assert!(stats.flat_parts > 0 && stats.flat_chunks > 0);
+        let chunks = &tile.facade_chunks;
+        let equipment = chunks.iter().filter(|c| c.family == FacadeFamily::FlatEquipment);
+        assert_eq!(equipment.clone().count(), stats.flat_chunks);
+        let mut vertices = Vec::new();
+        for c in equipment {
+            let g = &c.geometry;
+            assert_eq!(g.visibility, crate::Visibility::default());
+            for &i in &g.indices {
+                vertices.push(g.vertices[i as usize].position.map(f32::to_bits));
+            }
+        }
+        assert_eq!(vertices.len(), stats.flat_triangles * 3);
+        assert_eq!(chunks.iter().any(|c| c.family == FacadeFamily::RoofClutter), enabled);
+        let close = shell.close.as_ref().map_err(|e| anyhow::anyhow!("{e}"))?;
+        let masks = crate::building_close::masked_indices(close, chunks, &[])?;
+        let walls = chunks.iter().filter(|c| matches!(c.family,FacadeFamily::Shell|FacadeFamily::OsmBuilding));
+        assert_eq!(masks.len(), walls.clone().count());
+        for (m, base) in masks.iter().zip(walls) {
+            assert_eq!(m.indices, base.geometry.indices);
+        }
+        eprintln!("58_61 roof equipment {} parts {} triangles, {} mask bytes avoided",
+            stats.flat_parts, stats.flat_triangles, vertices.len()*4);
+        if let Some(first) = &baseline { assert!(*first == vertices); }
+        baseline = Some(vertices);
+    }
+    Ok(())
+}
+
+#[test]
 fn actual_praha_passage_roofs_publish_cut_geometry_with_both_quality_values(){
     use crate::{tile_job::{TileBytes,physics_budget::WorkerBudget},tile_sources::TileSources,streaming::{Budget,Cache,TileId}};
     let public=std::env::var_os("SOP_NATIVE_PUBLIC").map(PathBuf::from).unwrap_or_else(||PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public"));

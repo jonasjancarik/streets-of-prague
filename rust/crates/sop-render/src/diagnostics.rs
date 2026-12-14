@@ -27,6 +27,10 @@ pub struct DrawStats {
     pub roof_surface_triangles:u64,
     pub roof_clutter_draws:u64,
     pub roof_clutter_triangles:u64,
+    pub flat_equipment_draws: u64,
+    pub flat_equipment_triangles: u64,
+    pub flat_equipment_fallback_draws: u64,
+    pub sun_shadow_flat_equipment_draws: u64,
     /// Source post: passes encoded (bloom, GTAO), output through post (0/1), motion blur
     /// active (0/1), ambient shading (GTAO + denoise) drawn (0/1).
     pub post_passes:u64,pub post_output:u64,pub post_motion_blur:u64,pub post_ambient:u64,

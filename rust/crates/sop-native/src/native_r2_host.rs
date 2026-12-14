@@ -642,7 +642,7 @@ impl App {
             // roster. Fund the same rider and bag before the solve even if
             // no other road vehicle reaches this section of track.
             let rail_at=self.player_air.effects.as_ref().map_or(me,|c|c.me);
-            let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts::<false>(rail_at));
+            let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts::<false>(rail_at, |_| {}));
             let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
                 .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
                 .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(selected(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
@@ -877,7 +877,20 @@ impl App {
         let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
         let rail_at=self.player_air.effects.as_ref().map(|c|c.me).or_else(||self.player_air.current().map(|(_,s)|s.point)).unwrap_or(if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]});
         let walker_query=walker.as_ref().map(Snapshot::car_query);
-        let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts::<true>(rail_at));
+        // Only zero-motion parking owners can transfer during this pass.
+        // They are absent from movers() on both sides of that transfer.
+        let mut sweeps = parked_contacts::Sweeps::build(traffic, motion);
+        for (c,_) in original.into_iter().chain(owned) { sweeps.car(c); }
+        for c in self.police.owner.iter().flat_map(|p| p.cars()) { sweeps.car(&c.vehicle.car); }
+        for r in self.medical.owner.iter().flat_map(|m| m.rigs()) { sweeps.car(&r.vehicle.car); }
+        for r in self.fire.owner.iter().flat_map(|f| f.rigs()) { sweeps.car(&r.vehicle.car); }
+        if !self.game.driving && !external_walker { sweeps.approach(me,16.); }
+        let rail = self.tram_service.owner.as_ref().map(|t| t.road_contacts::<true>(rail_at, |v| {
+            let reach = crate::native_tram_service::PARKING_REACH + 2.5 * v.speed.abs() / 60. + 0.05;
+            for p in &v.parts {
+                sweeps.mark([p.x,p.y], if p.angle.is_finite() { reach } else { f64::INFINITY });
+            }
+        }));
         let funicular=self.funicular.contact_frame();
         let fire_relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,registry:&crate::native_parking_registry::Registry|->Result<bool>{
             let height=support.height;
@@ -918,8 +931,23 @@ impl App {
             let delta = glam::DVec3::from_array(camera.target) - a;
             (a, delta, delta.length_squared())
         });
+        if let Some(p) = arriving_bus { sweeps.approach(p,16.); }
+        for p in first.into_iter().chain(centres.clone()) { sweeps.approach(p,8.); }
+        if let Some((a,delta,_)) = camera_ray {
+            sweeps.mark([a.x,-a.z],delta.x.abs().max(delta.z.abs()));
+        }
+        for b in funicular.iter().flat_map(|f|f.bodies.iter().flatten()) {
+            sweeps.mark(b.point,b.length/2.+b.width/2.+2.5*b.velocity[0].hypot(b.velocity[1])/60.+0.05);
+        }
         let relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,props:&dyn Fn(&Car,Option<f64>)->Result<bool>,index:Option<&parked_contacts::Index<'_>>|->Result<bool>{
             let height=support.height;
+            if !sweeps.may_reach(car) {
+                if walker_query.as_ref().map(|query|query(car,height)).transpose()
+                    .map_err(|e|anyhow::anyhow!("parked actual Walker query: {e:?}"))?.unwrap_or(false) {
+                    return Ok(true);
+                }
+                return props(car,height);
+            }
             if arriving_bus.is_some_and(|[x, y]| (car.x-x).hypot(car.y-y) <= 16. + car.dimensions().length) {
                 return Ok(true);
             }

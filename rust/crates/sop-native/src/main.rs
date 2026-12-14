@@ -561,6 +561,10 @@ struct Options {
     /// Reproduce a recorded first-start instant in silent scripted runs only.
     #[arg(long, requires_all=["scripted","mute"])]
     test_initial_time_ms: Option<i64>,
+    /// Replay only the pre-resume population's civil instant for live diagnostics.
+    /// The save, wall clock, mixer and all real-time ticks still use normal paths.
+    #[arg(long, requires_all=["test_port","metrics_out","resume"], conflicts_with_all=["scripted","mute","test_initial_time_ms"])]
+    profile_population_time_ms: Option<i64>,
     /// Retain the prior queue self-redraw policy for a controlled scripted A/B.
     #[arg(long, requires_all=["scripted","mute","test_render_hz"])]
     test_queue_redraw: bool,
@@ -2304,7 +2308,7 @@ impl App {
             game.walker.h=stock.heading().context("startup heading absent")?;
             anyhow::ensure!(stock.ready(stream.index(),&stream.navigation,u64::from(self.scene_epoch.checked_add(1).context("startup epoch exhausted")?),resume.target,&world)?,"Source startup readiness changed");Default::default()
         }else{Default::default()};
-        let progress = if let Some(cold)=&source_cold {cold.progress.clone()}else {let now=if let Some(ms)=self.options.test_initial_time_ms {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?};sop_app::progress::Progress::new(now.time,f64::from(now.season_day))?};
+        let progress = if let Some(cold)=&source_cold {cold.progress.clone()}else {let now=if let Some(ms)=self.options.test_initial_time_ms.or(self.options.profile_population_time_ms) {self.civil_clock.at_millis(ms)?} else {self.civil_clock.now()?};sop_app::progress::Progress::new(now.time,f64::from(now.season_day))?};
         let mut startup_random=source_startup.then_some(source_cold.as_ref().map_or((self.random.draws(),self.random),|c|(c.before,c.random)));
         let trams=if let Some(cold)=&mut source_cold{cold.trams.take()}else if let Some((_,random))=&mut startup_random{self.construct_tram_candidate(self.scene_epoch.checked_add(1).context("tram epoch exhausted")?,&progress.clock,random)?}else{None};
         let starter=if let Some((_,random))=&mut startup_random{
@@ -4374,7 +4378,15 @@ impl App {
                 #[cfg(feature="rapier-physics")]
                 let policy_ids=traffic.police_ids().clone();
                 let environment=native_police_main::FullEnvironment{base:native_police_main::Environment{world:&world,stream,signals:self.signal_head_placement.as_ref(),clock:phase.clock,camera:phase.camera,radius:phase.radius,nearby:Some(nearby),tracks:self.police.tracks.as_ref()},#[cfg(feature="rapier-physics")]physics:&policy_physics,#[cfg(feature="rapier-physics")]ids:&policy_ids,#[cfg(feature="rapier-physics")]scope:(self.scene_epoch,stamp),lifetime:std::marker::PhantomData};
-                let mut target=if let Some(target)=police.air_frame_target(){target}else if let Some(target)=self.player_air.target(&world)?{target}else{native_police_main::target(&base_bodies,&world)?};target.riding=self.tram_service.active()||self.bus_service.active();
+                let target = if let Some(target) = police.air_frame_target() {
+                    // A suspended police phase owns the original observation.
+                    target
+                } else if let Some(target) = self.player_air.target(&world)? {
+                    target
+                } else {
+                    native_police_main::target(&base_bodies, &world, self.tram_service.active(),
+                        self.bus_service.active(), self.taxi.riding())?
+                };
                 let mounted=traffic.mounted_riders().checked_add(motion.mounted_riders()).context("actual police protected actors")?;
                 let protected=crowd.primary_actor_protection(traffic.police_ids(),mounted)?;
                 let legacy=native_police_view::Ready{renderer:Some(&gpu.renderer),bodies:native_police_view::View::body_count(police,traffic,motion)+usize::from(matches!(base_bodies.controlled_key(),native_motion::Key::City(_))&&base_bodies.body(base_bodies.controlled_key()).is_some_and(|b|sop_core::traffic::CityVehicle::supported_police_body(b.car)))};
@@ -13239,6 +13251,23 @@ mod startup_tests {
         eprintln!("Native production physicsScene={} R2Contact={} propBatch={} npcPropBatch={}",size_of::<super::native_physics::Scene>(),size_of::<Option<super::native_physics::actors::Contact>>(),size_of::<super::native_physics::prop_impacts::Batch>(),size_of::<super::native_physics::npc_prop_impacts::Batch>());
     }
 
+    #[test]
+    fn live_population_replay_requires_instrumented_audible_resume() {
+        let args = ["sop-native", "--save-dir", "private", "--resume", "auto", "--test-port", "41999",
+            "--metrics-out", "live.json", "--profile-population-time-ms", "1797232486000"];
+        let opt = Options::try_parse_from(args).unwrap();
+        assert_eq!(opt.profile_population_time_ms, Some(1797232486000));
+        assert_eq!(opt.test_initial_time_ms, None);
+        for remove in [1, 3, 5, 7] {
+            let mut missing = args.to_vec();
+            missing.drain(remove..remove+2);
+            assert!(Options::try_parse_from(missing).is_err());
+        }
+        for conflict in ["--scripted", "--mute"] {
+            assert!(Options::try_parse_from(args.into_iter().chain([conflict])).is_err());
+        }
+        assert_eq!(Options::try_parse_from(["sop-native"]).unwrap().profile_population_time_ms, None);
+    }
     #[test]
     fn silent_scripted_batch_cli_is_explicit_and_bounded(){
         let ordinary=Options::try_parse_from(["sop-native"]).unwrap();assert_eq!(ordinary.test_step_budget_ms,None);

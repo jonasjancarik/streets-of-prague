@@ -1022,7 +1022,66 @@ impl App {
     }
 }
 
-pub fn target(host:&impl native_motion::HostBodies,world:&impl Ground)->Result<sop_core::police::Target,NetworkError>{
+pub fn target(host:&impl native_motion::HostBodies,world:&impl Ground,tram:bool,bus:bool,taxi:bool)->Result<sop_core::police::Target,NetworkError>{
     let body=if host.game().driving{Some(host.body(host.controlled_key()).ok_or(NetworkError::Invalid("police actual controlled target"))?)}else{None};
-    native_police::target_body(host.game(),body.map(|b|(b.car,b.support)),world)
+    let me=native_police::target_body(host.game(),body.map(|b|(b.car,b.support)),world)?;
+    Ok(transit_target(me, tram, bus, taxi))
+}
+
+// main.ts police.update treats both roles on a tram and bus/taxi passengers
+// as riding for pursuit decay and out of reach for officer contact.
+fn transit_target(mut me: sop_core::police::Target, tram: bool, bus: bool, taxi: bool) -> sop_core::police::Target {
+    me.riding = tram || bus || taxi;
+    me.air |= me.riding;
+    me
+}
+
+#[cfg(test)]
+mod transit_tests {
+    use super::transit_target;
+    use sop_core::{arrest::Officer, city_identity::{CityActorId, CityIds}, driving::Car,
+        network::{GraphBudget, GraphLimits, NetworkError}, player::AnimationState,
+        police::{FootFrame, FootScene, FootState, OtherOfficer, Target, walk_officer},
+        vehicle::{FourWheelClass, profile}};
+    type Point = [f64; 2];
+    struct Street;
+    impl FootScene for Street {
+        fn blocked(&mut self, _: Point) -> Result<bool, NetworkError> { Ok(false) }
+        fn clear(&mut self, _: Point, _: Point) -> Result<bool, NetworkError> { Ok(true) }
+        fn body_at(&mut self, _: Point, _: f64, _: Option<CityActorId>) -> Result<bool, NetworkError> { Ok(false) }
+        fn officers(&self, _: &mut dyn FnMut(OtherOfficer)) {}
+        fn offscreen(&self, _: Point) -> bool { false }
+    }
+
+    #[test]
+    fn officer_cannot_grip_riders_and_must_regain_hold_after_exit() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new(&budget, 2).unwrap();
+        let lease = ids.allocate().unwrap();
+        let car = Car::from_profile(profile(FourWheelClass::Police, None).unwrap(), 5., 0., 0.).unwrap();
+        let foot = Target { point: [0.; 2], z: 0., level: 0, velocity: [0.; 2], speed: 0.,
+            in_car: false, air: false, riding: false, duty: false };
+        let roof = transit_target(Target { air: true, ..foot }, false, false, false);
+        assert!(roof.air && !roof.riding);
+        for (tram, bus, taxi) in [(true,false,false), (false,true,false), (false,false,true)] {
+            let mut actor = Officer { point: [1.2,0.], heading: 0., velocity: [0.;2], led: false,
+                animation: AnimationState::default() };
+            let mut state = FootState::new(0,1).unwrap();
+            let mut caught = None;
+            for step in 0..360 {
+                let aboard = (78..240).contains(&step);
+                let me = transit_target(foot, tram && aboard, bus && aboard, taxi && aboard);
+                assert_eq!((me.riding,me.air),(aboard,aboard));
+                if step == 78 { assert!(state.grip() > 0.); }
+                let frame = FootFrame { me, goal: me.point, live: true, target_car: None,
+                    own_car: &car, own_key: lease.id(), own_ride: true, height: 0.,
+                    heat: 2.25, moved: 0., arresting: false };
+                let result = walk_officer(&mut state, &mut actor, &budget, frame,
+                    1./60., &mut Street, &mut || 0.5).unwrap();
+                if aboard { assert_eq!(state.grip(),0.); }
+                if let Some(tackle) = result.busted { caught = Some((step,tackle)); break; }
+            }
+            assert!(matches!(caught,Some((323..=324,false))), "{caught:?}");
+        }
+    }
 }

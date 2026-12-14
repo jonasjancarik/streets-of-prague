@@ -2218,7 +2218,7 @@ impl Renderer {
                         let typed = match chunk.family {
                             sop_world::facade_route::FacadeFamily::Stone => stone.is_some(),
                             sop_world::facade_route::FacadeFamily::Display => display.is_some(),
-                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter|sop_world::facade_route::FacadeFamily::RoofSurface|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding=> windows.is_some(),
+                            sop_world::facade_route::FacadeFamily::Atlas | sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter|sop_world::facade_route::FacadeFamily::RoofSurface|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding|sop_world::facade_route::FacadeFamily::FlatEquipment=> windows.is_some(),
                             sop_world::facade_route::FacadeFamily::Masonry => masonry.is_some(),
                             sop_world::facade_route::FacadeFamily::Metal => metals.is_some(),
                             sop_world::facade_route::FacadeFamily::Finish => finish.is_some(),
@@ -2236,7 +2236,7 @@ impl Renderer {
                                     kit.bind(&mut pass, stone);
                                 }
                                 sop_world::facade_route::FacadeFamily::Shell |sop_world::facade_route::FacadeFamily::Shelter if typed => {let(kit,_,stone)=windows.unwrap();kit.bind_shell(&mut pass,stone);}
-                                sop_world::facade_route::FacadeFamily::RoofSurface|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
+                                sop_world::facade_route::FacadeFamily::RoofSurface|sop_world::facade_route::FacadeFamily::RoofClutter|sop_world::facade_route::FacadeFamily::OsmBuilding|sop_world::facade_route::FacadeFamily::FlatEquipment if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof(&mut pass,stone);}
                                 sop_world::facade_route::FacadeFamily::Atlas if typed => {
                                     let (kit, _, stone) = windows.unwrap();
                                     kit.bind(&mut pass, stone);
@@ -2295,6 +2295,10 @@ impl Renderer {
                             stats.world_paint_fallback_draws += u64::from(!typed);
                         } else if matches!(chunk.family,sop_world::facade_route::FacadeFamily::Shell|sop_world::facade_route::FacadeFamily::OsmBuilding) {
                             stats.world_shell_draws+=1;stats.world_shell_fallback_draws+=u64::from(!typed);
+                        } else if chunk.family==sop_world::facade_route::FacadeFamily::FlatEquipment {
+                            stats.flat_equipment_draws += 1;
+                            stats.flat_equipment_triangles += u64::from(chunk.count) / 3;
+                            stats.flat_equipment_fallback_draws += u64::from(!typed);
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::RoofSurface {
                             stats.roof_surface_draws+=1;stats.roof_surface_triangles+=u64::from(chunk.count)/3;
                         } else if chunk.family==sop_world::facade_route::FacadeFamily::RoofClutter {
@@ -2881,7 +2885,7 @@ impl Renderer {
    use sop_world::facade_route::FacadeFamily as F;
    // A typed kit projects through its group-2 StoneTransforms: only with the
    // reflected copy bound, else the plain world material (group 0) draws it.
-   let typed=facade_bind.is_some()&&match chunk.family{F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofSurface|F::RoofClutter|F::OsmBuilding=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
+   let typed=facade_bind.is_some()&&match chunk.family{F::Stone=>stone.is_some(),F::Display=>display.is_some(),F::Atlas|F::Shell|F::Shelter|F::RoofSurface|F::RoofClutter|F::OsmBuilding|F::FlatEquipment=>windows.is_some(),F::Masonry=>masonry.is_some(),F::Metal=>metals.is_some(),F::Finish=>finish.is_some(),F::Paint=>paint.is_some(),F::ShopSign=>shop_signs.is_some()};
    let state=(chunk.family,typed);
    if facade_state!=Some(state){
     // wgpu validates set_pipeline immediately: never bind the scene4x
@@ -2892,14 +2896,14 @@ impl Renderer {
     let pipeline:Option<&wgpu::RenderPipeline>=secondary.probe.map(|probe|{
      let p=&probe.pipelines;if !typed{&p.world.one}else{match chunk.family{
       F::Stone=>&p.stone.as_ref().unwrap()[0].one,F::Display=>&p.display.as_ref().unwrap()[0].one,
-      F::Shell|F::Shelter=>&p.windows.as_ref().unwrap()[1].one,F::RoofSurface|F::RoofClutter|F::OsmBuilding=>&p.windows.as_ref().unwrap()[2].one,F::Atlas=>&p.windows.as_ref().unwrap()[0].one,
+      F::Shell|F::Shelter=>&p.windows.as_ref().unwrap()[1].one,F::RoofSurface|F::RoofClutter|F::OsmBuilding|F::FlatEquipment=>&p.windows.as_ref().unwrap()[2].one,F::Atlas=>&p.windows.as_ref().unwrap()[0].one,
       F::Masonry=>&p.masonry.as_ref().unwrap()[0].one,F::Metal=>&p.metals.as_ref().unwrap()[0].one,F::Finish=>&p.finish.as_ref().unwrap()[0].one,F::Paint=>&p.paint.as_ref().unwrap()[0].one,F::ShopSign=>&p.shops.as_ref().unwrap()[0].one}}
     });
     match chunk.family{
      F::Stone if typed=>stone.unwrap().0.bind_for_pass(&mut pass,pipeline),
      F::Display if typed=>{let(kit,_,stone)=display.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
      F::Shell|F::Shelter if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_shell_for_pass(&mut pass,stone,pipeline);}
-     F::RoofSurface|F::RoofClutter|F::OsmBuilding if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof_for_pass(&mut pass,stone,pipeline);}
+     F::RoofSurface|F::RoofClutter|F::OsmBuilding|F::FlatEquipment if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_roof_for_pass(&mut pass,stone,pipeline);}
      F::Atlas if typed=>{let(kit,_,stone)=windows.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
      F::Masonry if typed=>{let(kit,stone)=masonry.unwrap();kit.bind_for_pass(&mut pass,stone,pipeline);}
      F::Metal if typed=>{let(kit,stone,windows)=metals.unwrap();kit.bind_for_pass(&mut pass,stone,windows,pipeline);}
@@ -3061,6 +3065,7 @@ impl Renderer {
 
   }
   {let mut counts=maps.counts.lock().unwrap();counts[0]=counts[0].saturating_add(1);counts[1]=d.sun_shadow_world_draws+d.sun_shadow_close_draws+d.sun_shadow_landmark_draws+d.world_draws;counts[2]=d.actor_draws;counts[3]=d.sun_shadow_vegetation_draws;counts[4]=d.umbrella_instances;}
+  stats.sun_shadow_flat_equipment_draws = d.sun_shadow_flat_equipment_draws;
   stats.sun_shadow_passes=1;stats.sun_shadow_world_draws=d.sun_shadow_world_draws;stats.sun_shadow_close_draws=d.sun_shadow_close_draws;stats.sun_shadow_landmark_draws=d.sun_shadow_landmark_draws;stats.sun_shadow_actor_draws=d.actor_draws;stats.sun_shadow_vegetation_draws=d.sun_shadow_vegetation_draws;stats.sun_shadow_triangles=d.sun_shadow_triangles+d.triangles;
   Ok(())
  }

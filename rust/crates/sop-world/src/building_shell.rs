@@ -315,7 +315,7 @@ impl Prepared {
         chunks.extend(self.surface_chunks.into_iter().map(|geometry|crate::facade_route::FacadeChunk{family:crate::facade_route::FacadeFamily::RoofSurface,geometry}));
         // Source inserts unconditional flat equipment before the separately
         // optional pitched clutter; both use the already retained roof kit.
-        chunks.extend(self.roof_chunks.into_iter().enumerate().map(|(i,geometry)|crate::facade_route::FacadeChunk{family:if i<flat_chunks{crate::facade_route::FacadeFamily::OsmBuilding}else{crate::facade_route::FacadeFamily::RoofClutter},geometry}));
+        chunks.extend(self.roof_chunks.into_iter().enumerate().map(|(i,geometry)|crate::facade_route::FacadeChunk{family:if i<flat_chunks{crate::facade_route::FacadeFamily::FlatEquipment}else{crate::facade_route::FacadeFamily::RoofClutter},geometry}));
         mesh.visibility.sort_unstable_by_key(|r| r.vertices.start);
         Ok((
             Receipt {

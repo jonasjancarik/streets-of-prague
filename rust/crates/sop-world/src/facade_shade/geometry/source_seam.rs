@@ -1249,6 +1249,9 @@ fn repair_union_mode<const REFINED:bool>(
         if REFINED && !pending.is_empty() && current.len()>checkpoint && !collapsed_end(pending,meter)? {
             collapsed::road_join(current,pending,candidates,index.ok_or(super::Error::Foreign)?,meter)?;
         }
+        if REFINED && !pending.is_empty() && !collapsed_end(pending,meter)? {
+            collapsed::split_road(current,pending,candidates,index.ok_or(super::Error::Foreign)?,meter)?;
+        }
         if REFINED && !pending.is_empty() && current.len()>checkpoint && collapsed_end(pending,meter)? {
             // Keep the unresolved end for finish_cells, including area and
             // final raster validation. Only the certified pieces earn credit.

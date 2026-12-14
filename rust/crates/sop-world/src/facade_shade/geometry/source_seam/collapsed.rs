@@ -107,7 +107,112 @@ pub(super) fn road_join(
     Ok(())
 }
 
-// witness requires different original vertices q,r with bit-identical
+// A draped road can split the opposite edge of a collapsed spoke across
+// multiple triangles. Their published order need not follow the fan. Look
+// up the actual intervening face by all three *uncast* XYZ vertices, then
+// use the same station and opposite-interior proof on each live interval.
+pub(super) fn split_road(
+    cells: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    for fan in candidates {
+        meter.tick(4)?;
+        let Some(owner) = index.road_drape(fan) else {
+            continue;
+        };
+        for opposite in candidates {
+            meter.tick(4)?;
+            if fan.order == opposite.order || index.road_drape(opposite) != Some(owner) {
+                continue;
+            }
+            for (ri, r) in fan.points.iter().enumerate() {
+                for (qi, q) in opposite.points.iter().enumerate() {
+                    meter.tick(2)?;
+                    if super::flat(*r) != super::flat(*q) {
+                        continue;
+                    }
+                    meter.tick(36)?;
+                    let (Some(a), Some(b)) = (index.source(fan)?, index.source(opposite)?) else {
+                        continue;
+                    };
+                    if super::flat(a[ri]) == super::flat(b[qi]) {
+                        continue;
+                    }
+                    for (pi, si) in [((ri + 1) % 3, (ri + 2) % 3), ((ri + 2) % 3, (ri + 1) % 3)] {
+                        meter.tick(128)?;
+                        let raw = [a[pi], b[qi], a[ri]];
+                        let Some(face) = witness([a[pi], a[ri], a[si]], raw) else {
+                            continue;
+                        };
+                        let cast = GroundTriangle {
+                            points: face.map(|p| p.map(|x| f64::from(x as f32))),
+                            ..*fan
+                        };
+                        if side(cast.points[0], cast.points[1], fan.points[si])
+                            * side(face[0], face[1], face[2])
+                            <= 0.
+                        {
+                            continue;
+                        }
+                        // Demand a live sub-edge at Q before searching the
+                        // producer. A rounded endpoint alone earns no credit.
+                        if ![(qi + 1) % 3, (qi + 2) % 3].into_iter().any(|i| {
+                            super::station(face[0], face[1], b[i]).is_some_and(|t| t > 0. && t < 1.)
+                        }) || !index.road_between(fan, opposite, face, meter)?
+                        {
+                            continue;
+                        }
+                        for (ci, t) in candidates.iter().enumerate() {
+                            meter.tick(14)?;
+                            if t.order == fan.order || index.road_drape(t) != Some(owner) {
+                                continue;
+                            }
+                            let Some(source) = index.source(t)? else {
+                                continue;
+                            };
+                            for e in 0..3 {
+                                meter.tick(112)?;
+                                let Some(wedges) =
+                                    super::bands_overlapping(&cast, 0, face, t, e, source)
+                                else {
+                                    continue;
+                                };
+                                for w in wedges.iter().filter(|w| w.len >= 3) {
+                                    subtract::<true>(pending, cells, w, ci, meter)?;
+                                    if pending.is_empty() {
+                                        return Ok(());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn split_road_requires_exact_stations_including_height() {
+    let p = [-3637.88, 44.50124534905313, -4350.39];
+    let q = [-3637.8816005300946, 44.50120774631678, -4350.389842201259];
+    let r = [-3637.8815634863668, 44.50121251238554, -4350.389652285869];
+    let s = [-3637.880927648389, 44.501294319689784, -4350.386392478487];
+    let mut at = [-3637.8807871165627, 44.50122685659447, -4350.389922396959];
+    assert_eq!(witness([p, r, s], [r, p, q]), Some([p, q, r]));
+    let t = super::station(p, q, at).unwrap();
+    assert!(t > 0. && t < 1.);
+    assert!(super::station(p, r, at).is_none());
+    at[1] += 1e-8;
+    assert!(super::station(p, q, at).is_none());
+}
+
+// The witness requires different original vertices q,r with bit-identical
 // final XZ. A noncollapsed neighbour cannot witness either orientation.
 fn collapsed_xz(face: Face) -> bool {
     let [a, b, c] = face.map(|p| [0, 2].map(|i| (p[i] as f32).to_bits()));

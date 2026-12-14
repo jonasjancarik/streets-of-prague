@@ -19,6 +19,111 @@ fn movers<'a>(
     )
 }
 
+// A 2 KiB occupancy mask over all real swept road and rail envelopes. Aliasing
+// across the 2048 m period can only add exact tests. Never use a camera or a
+// distance from the player as a proxy for road contacts. Exceptional queries
+// always run the full scan. Props, sleeping contacts, fire and walker validation
+// remain independent of this mask.
+pub(super) struct Sweeps {
+    rows: [u128; 128],
+    full: bool,
+}
+
+impl Sweeps {
+    const PARKED_RADIUS: f64 = 8.;
+    const PARKED_LENGTH: f64 = 16.;
+    const CELL: f64 = 16.;
+
+    pub(super) fn build(traffic: &NativeTraffic, motion: &NativeMotion) -> Self {
+        let mut mask = Self {
+            rows: [0; 128],
+            full: false,
+        };
+        for v in movers(traffic, motion) {
+            mask.car(&v.car);
+        }
+        mask
+    }
+
+    pub(super) fn car(&mut self, car: &Car) {
+        self.mark([car.x, car.y], driver::contact_radius(car));
+    }
+
+    pub(super) fn approach(&mut self, point: [f64; 2], distance: f64) {
+        self.mark(point, distance + Self::PARKED_LENGTH);
+    }
+
+    pub(super) fn mark(&mut self, [x, y]: [f64; 2], sweep: f64) {
+        if self.full {
+            return;
+        }
+        if !Self::valid(x, y) || !(0. ..=128.).contains(&sweep) {
+            self.full = true;
+            return;
+        }
+        // Extra metre keeps the indexing boundary strictly outside the
+        // narrow phase even at a negative cell edge or different sum order.
+        let reach = sweep + Self::PARKED_RADIUS + 1.;
+        let [left, right, bottom, top] =
+            [x - reach, x + reach, y - reach, y + reach].map(Self::cell);
+        let bits = ((1u128 << (right - left + 1)) - 1).rotate_left((left & 127) as u32);
+        for row in bottom..=top {
+            self.rows[(row & 127) as usize] |= bits;
+        }
+    }
+
+    fn valid(x: f64, y: f64) -> bool {
+        x.abs() <= 1e7 && y.abs() <= 1e7
+    }
+
+    fn cell(v: f64) -> i32 {
+        (v / Self::CELL).floor() as i32
+    }
+
+    pub(super) fn may_reach(&self, car: &Car) -> bool {
+        self.full
+            || !Self::valid(car.x, car.y)
+            || self.rows[(Self::cell(car.y) & 127) as usize] & (1u128 << (Self::cell(car.x) & 127))
+                != 0
+            || !(0. ..=Self::PARKED_LENGTH).contains(&car.dimensions().length)
+            || !(0. ..=Self::PARKED_RADIUS).contains(&driver::contact_radius(car))
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn road_mask_covers_cell_edges_wrapping_sweeps_and_full_fallback() {
+    let mut car = Car::new(0., 0., 0.);
+    for x in [-4096., -2048.1, -16., -0.01, 0., 15.99, 2048., 4302.7] {
+        for speed in [0., 13., 73.] {
+            let mut other = Car::new(x, -x, 0.2);
+            other.vy = speed;
+            other.w = 5.;
+            let mut mask = Sweeps {
+                rows: [0; 128],
+                full: false,
+            };
+            mask.car(&other);
+            for (dx, dy) in [(0., 1.), (1., 0.), (0., -1.), (-1., 0.)] {
+                for step in 0..65 {
+                    car.x = x + dx * f64::from(step) / 4.;
+                    car.y = -x + dy * f64::from(step) / 4.;
+                    if driver::contact_query_reachable(&other, None, &car, None) {
+                        assert!(mask.may_reach(&car));
+                    }
+                }
+            }
+            car.x = x + 224.;
+            assert!(!mask.may_reach(&car));
+            car.vx = 800.;
+            assert!(mask.may_reach(&car));
+            car.vx = 0.;
+            mask.mark([x, -x], f64::INFINITY);
+            assert!(mask.may_reach(&car));
+        }
+    }
+}
+
 // A fixed scratch window keeps allocation out of the tick. Larger rosters
 // and invalid bounds always run the complete original scan.
 #[derive(Clone, Copy)]

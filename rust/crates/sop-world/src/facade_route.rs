@@ -35,6 +35,8 @@ pub enum FacadeFamily {
     Finish,
     OsmBuilding,
     RoofSurface,
+    /// Unconditional IPR equipment has no coarse wall parent to mask.
+    FlatEquipment,
 }
 /// Both streams and the FlatLit fallback travel under one tile ticket.
 pub struct FacadeChunk {

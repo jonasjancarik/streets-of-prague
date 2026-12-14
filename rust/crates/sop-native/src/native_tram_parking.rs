@@ -4,8 +4,10 @@ pub(super) const HALF_WIDTH: f64 = crate::native_motion::trams::BODY_RADIUS;
 pub(super) const ROOF_LIMIT: f64 = 5.;
 const HALF_LENGTH: f64 = SECTION / 2.;
 const _: () = assert!(super::ALONG[6] + HALF_WIDTH <= HALF_LENGTH);
-const _: () =
-    assert!(HALF_LENGTH * HALF_LENGTH + ROOF_LIMIT * ROOF_LIMIT + HALF_WIDTH * HALF_WIDTH < 64.);
+const _: () = assert!(
+    HALF_LENGTH * HALF_LENGTH + ROOF_LIMIT * ROOF_LIMIT + HALF_WIDTH * HALF_WIDTH
+        < super::PARKING_REACH * super::PARKING_REACH
+);
 
 /// Both the seven Source disks and the pitched Rapier box fit this rectangle.
 /// The matrix is yaw * pitch, so even the highest roof corner stays inside
@@ -17,7 +19,7 @@ pub(super) fn reachable(dx: f64, dy: f64, yaw: f64, margin: f64) -> bool {
     if !margin.is_finite() || !dx.is_finite() || !dy.is_finite() || !yaw.is_finite() {
         return true;
     }
-    if dx.abs() > 8. + margin || dy.abs() > 8. + margin {
+    if dx.abs() > super::PARKING_REACH + margin || dy.abs() > super::PARKING_REACH + margin {
         return false;
     }
     let (sin, cos) = yaw.sin_cos();

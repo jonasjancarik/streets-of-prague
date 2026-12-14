@@ -101,7 +101,38 @@ mod picture_tests {
     }
 }
 
-struct Home { cars: Vec<Entry>, recipe: Recipe, builder:Option<Builder>, bank:Option<Arc<Bank>>, _header_memory:Arc<TemporaryCpu> }
+// Home rows never move or change chassis. Transfers only vacate a slot or
+// give it back. Keep the Source order and read current owners on both passes.
+fn cycle_rows(expected: usize, two_wheel: impl Iterator<Item=bool>) -> Result<Vec<usize>> {
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(expected)?;
+    ensure!(rows.capacity() == expected, "parking cycle row memory");
+    for (row, is_cycle) in two_wheel.enumerate() {
+        if is_cycle {
+            ensure!(rows.len() < expected, "parking cycle row overflow");
+            rows.push(row);
+        }
+    }
+    ensure!(rows.len() == expected, "parking cycle census changed");
+    Ok(rows)
+}
+
+#[test]
+fn cycle_rows_keep_source_order_across_empty_slots_and_reject_wrong_census() {
+    let kinds = [false, true, true, false, false, true];
+    let rows = cycle_rows(3, kinds.into_iter()).unwrap();
+    assert_eq!(rows, [1,2,5]);
+    for active in [Some(1), Some(2), Some(5), None] {
+        let visible = |i: &usize| Some(*i) != active;
+        assert!(rows.iter().copied().filter(visible)
+            .eq((0..kinds.len()).filter(|&i| kinds[i]).filter(visible)));
+    }
+    assert!(cycle_rows(2, kinds.into_iter()).is_err());
+    assert!(cycle_rows(4, kinds.into_iter()).is_err());
+    assert!(cycle_rows(0, std::iter::empty()).unwrap().is_empty());
+}
+
+struct Home { cars: Vec<Entry>, cycle_rows: Vec<usize>, recipe: Recipe, builder:Option<Builder>, bank:Option<Arc<Bank>>, _header_memory:Arc<TemporaryCpu> }
 pub(crate) struct EpochStop{next:u32,banks:[Option<Arc<Bank>>;49],grounds:Vec<(usize,usize,AcceptedGround)>,_ground_memory:TemporaryCpu}
 #[cfg(feature="rapier-physics")]
 pub(crate) struct Handback {home:usize,row:usize,id:CityActorId,bank:Arc<Bank>,ground:AcceptedGround}
@@ -158,13 +189,13 @@ impl Registry {
     pub fn mission_body(&self,id:CityActorId)->Option<crate::native_motion::Body<'_>>{
         use crate::native_motion::RestingBodies;self.resting_body(id).ok().flatten()
     }
-    pub fn header_bytes(homes:usize,cars:usize)->Result<usize>{
-        sop_world::streaming::checked_bytes([size_of::<Self>(),observation::SCRATCH_BYTES,homes*(size_of::<Home>()+size_of::<(Vec<Entry>,Builder)>()),cars*size_of::<Entry>(),1024*size_of::<Promotion>(),size_of::<TemporaryCpu>()+4*size_of::<usize>()])
+    pub fn header_bytes(homes:usize,cars:usize,motos:usize)->Result<usize>{
+        sop_world::streaming::checked_bytes([size_of::<Self>(),observation::SCRATCH_BYTES,homes*(size_of::<Home>()+size_of::<(Vec<Entry>,Vec<usize>,Builder)>()),cars*size_of::<Entry>(),motos*size_of::<usize>(),1024*size_of::<Promotion>(),size_of::<TemporaryCpu>()+4*size_of::<usize>()])
     }
     pub fn prepare(source:&mut Option<Box<Cohort>>,index:&Arc<MapIndex>,cache:&Cache<PreparedTile>,ids:&CityIds)->Result<Self>{
         let cohort=source.as_deref().context("parking completed cohort absent")?;
         let census=cohort.census(index,cache)?;ensure!(cohort.recipes().count()==cohort.tickets().len(),"parking exact completed Source cohort");
-        let memory=cache.reserve_temporary_cpu(Self::header_bytes(49,census.accepted)?).ok_or(sop_core::network::NetworkError::Limit("parking actual registry header credit"))?;
+        let memory=cache.reserve_temporary_cpu(Self::header_bytes(49,census.accepted,census.moto)?).ok_or(sop_core::network::NetworkError::Limit("parking actual registry header credit"))?;
         let memory=Arc::new(memory);
         let pool=ids.parked_pool().or_else(||(census.accepted==0).then(||ids.clone())).context("parking actual census-funded pool absent")?;
         ensure!(pool.available()>=census.accepted,"parking accepted census capacity");
@@ -195,12 +226,14 @@ impl Registry {
                 cars.push(Entry{picture:Default::default(),fire:Default::default(),standing:Default::default(),owner:None,active:None,pavement:None,pose,paint:crate::native_traffic::paint(parked.paint)?,ground:AcceptedGround{pose,floor,below},#[cfg(feature="rapier-physics")]selected:false});
             }
             let circles=recipe.output.cars.cars.iter().try_fold(0usize,|sum,p|sum.checked_add(Builder::circle_count(&p.car)?).ok_or(sop_core::network::NetworkError::Limit("parked query circle census")))?;
-            staging.push((cars,Builder::reserve(cache,recipe.output.cars.cars.len(),circles)?));
+            let rows = cycle_rows(recipe.output.counts.moto,
+                recipe.output.cars.cars.iter().map(|p| p.car.two_wheel().is_some()))?;
+            staging.push((cars,rows,Builder::reserve(cache,recipe.output.cars.cars.len(),circles)?));
         }
         let mut cohort=*source.take().context("parking prepared cohort disappeared")?;
-        for (i,(cars,builder)) in staging.into_iter().enumerate(){
+        for (i,(cars,cycle_rows,builder)) in staging.into_iter().enumerate(){
             let recipe=cohort.take_recipe(i).context("parking completed recipe vanished")?;
-            homes.push(Home{cars,recipe,builder:Some(builder),bank:None,_header_memory:memory.clone()});
+            homes.push(Home{cars,cycle_rows,recipe,builder:Some(builder),bank:None,_header_memory:memory.clone()});
         }
         // Every new inline vector exists and is paid before any identity is issued.
         for home in &mut homes{
@@ -295,7 +328,7 @@ impl Registry {
         self.homes.iter().flat_map(|h| &h.cars).filter_map(Entry::parked_instance)
     }
     pub fn cycle_poses(&self)->impl Iterator<Item=crate::native_traffic::CyclePose>+'_ {
-        self.homes.iter().flat_map(|h|h.cars.iter()).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
+        self.homes.iter().flat_map(|h|h.cycle_rows.iter().map(|&i| &h.cars[i])).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
             Some(crate::native_traffic::CyclePose{id:p.id(),kind,courier:c.courier,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,angular_velocity:0.,loose:true,braking:false,transform:e.pose,ride:c.cycle_animation(),rider:None,wheels:c.external_cycle_wheels()})})
     }
     pub fn visit_accepted_light(&self,visit:&mut AcceptedLightVisitor<'_>)->Result<()>{
@@ -367,7 +400,7 @@ impl Registry {
             let mut count=0;let mut circles=0;
             for e in &home.cars{let car=if let Some(p)=&e.owner{Some(p.car())}else{e.active.and_then(|id|motion.vehicle(id).map(|v|&v.car))};if let Some(c)=car{count+=1;circles+=Builder::circle_count(c)?;}}
             let mut b=Builder::reserve(cache,count,circles)?;
-            for (row,e) in home.cars.iter().enumerate(){if let Some(p)=&e.owner{b.push_stopped_at(row,p.id(),p.car(),p.support())?;}else if let Some(id)=e.active{let v=motion.vehicle(id).context("parked stop actual return owner")?;let Some(g)=Self::current_ground(index,cache,&v.car,&v.support,world)?else{return Ok(None);};grounds.push((h,row,g));b.push_stopped_at(row,id,&v.car,&v.support)?;}}
+            for (row,e) in home.cars.iter().enumerate(){if let Some(p)=&e.owner{b.push_stopped_at(row,p.id(),p.car(),p.support())?;}else if let Some(id)=e.active{let v=motion.vehicle(id).context("parked stop actual return owner")?;ensure!(home.cycle_rows.binary_search(&row).is_ok()==v.car.two_wheel().is_some(),"parking stopped chassis changed");let Some(g)=Self::current_ground(index,cache,&v.car,&v.support,world)?else{return Ok(None);};grounds.push((h,row,g));b.push_stopped_at(row,id,&v.car,&v.support)?;}}
             banks[h]=Some(b.finish(index,next,&self.ids)?);
         }Ok(Some(EpochStop{next,banks,grounds,_ground_memory:ground_memory}))
     }
@@ -393,7 +426,7 @@ impl Registry {
         ensure!(self.owns(index,self.epoch)&&ParkedCar::settled_ready(vehicle,&self.ids,u64::from(self.epoch),sequence),"parked same-lease settled handback");
         let Some(ground)=Self::current_ground(index,cache,&vehicle.car,&vehicle.support,world)?else{return Ok(None);};
         let (home,row)=self.homes.iter().enumerate().find_map(|(h,v)|v.cars.iter().position(|e|e.active==Some(vehicle.id())).map(|r|(h,r))).context("parked actual active tile association")?;
-        let h=&self.homes[home];let count=h.cars.iter().filter(|e|e.owner.is_some()).count()+1;
+        let h=&self.homes[home];ensure!(h.cycle_rows.binary_search(&row).is_ok()==vehicle.car.two_wheel().is_some(),"parking handback chassis changed");let count=h.cars.iter().filter(|e|e.owner.is_some()).count()+1;
         let circles=h.cars.iter().filter_map(|e|e.owner.as_ref()).try_fold(Builder::circle_count(&vehicle.car)?,|n,p|n.checked_add(Builder::circle_count(p.car())?).context("parked handback circle census"))?;
         // Both actual immutable DTO banks remain credited through publication.
         let mut builder=Builder::reserve(cache,count,circles)?;
