@@ -55,7 +55,7 @@ struct Building {
     #[serde(default, rename = "noIpr")]
     no_ipr: bool,
 }
-struct OrderedRoads(Vec<(String, Vec<crate::bounded::Polygon>)>);
+pub(crate) struct OrderedRoads(pub(crate) Vec<(String, Vec<crate::bounded::Polygon>)>);
 impl<'de> Deserialize<'de> for OrderedRoads {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct Ordered;

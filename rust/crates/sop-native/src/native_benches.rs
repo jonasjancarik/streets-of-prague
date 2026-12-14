@@ -82,7 +82,7 @@ impl State {
         })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":32,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":32,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"castor_foot_kick":true,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"family":k.source.family(),"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
     }
     fn prepare_metadata(&mut self,cache:&Cache<PreparedTile>,renderer:&Renderer,model:&PreparedBenches)->Result<()>{
         if self._metadata.is_none() {

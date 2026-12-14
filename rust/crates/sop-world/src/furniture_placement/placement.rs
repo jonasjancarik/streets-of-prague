@@ -839,8 +839,17 @@ pub fn prepare_enabled(
     height: &mut impl Height,
     limits: Limits,
 ) -> Result<Output, Error> {
+    prepare_indexed(input,height,limits,None)
+}
+pub(super) fn prepare_indexed(
+    input: Input<'_>,
+    height: &mut impl Height,
+    limits: Limits,
+    mut accepted: Option<&mut Vec<u32>>,
+) -> Result<Output, Error> {
     let mut b = Budget::new(limits)?;
     preflight(&input, &mut b)?;
+    if let Some(rows)=accepted.as_deref_mut(){*rows=b.vector(input.mapped.len())?;}
     let mut spots = infer(&input, height, &mut b)?;
     if !input.mapped.is_empty() || !input.surveyed_trees.is_empty() {
         let on_road = Polys::new(
@@ -856,7 +865,7 @@ pub fn prepare_enabled(
             &mut b,
         )?;
         if !input.mapped.is_empty() {
-            let mapped = mapped(input.mapped, |_| {}, input.buildings, &on_road, height, &mut b)?;
+            let mapped = mapped(input.mapped, |i| {if let Some(rows)=accepted.as_mut(){rows.push(i as u32);}}, input.buildings, &on_road, height, &mut b)?;
             merge(&mut spots, &mapped, &mut b)?;
         }
         grates((&input).into(), &on_road, height, &mut b, &mut spots)?;

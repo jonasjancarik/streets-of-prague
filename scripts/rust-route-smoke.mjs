@@ -361,7 +361,7 @@ function checkBinErrors(s) {
 function binsReady(s) {
   checkBinErrors(s);const b=s.bins,c=b?.cpu;
   const t=c?.tiles?.find(t=>t.ticket.tile[0]===2&&t.ticket.tile[1]===1);
-  return c?.requested&&c.profile==='mapped_bins_only'&&c.catalogue_rows>0&&c.catalogue_bytes>0
+  return c?.requested&&c.profile==='source_furniture_bins'&&c.catalogue_rows>0&&c.catalogue_bytes>0
     &&t?.ready&&t.rows.includes(905)&&t.rows.includes(906)&&!t.rows.includes(826)
     &&b.source_cpu_bytes>0&&b.gpu?.ready&&b.gpu.bytes===1642836+60144+190512+4096*64&&b.gpu.cpu_bytes>0;
 }
@@ -404,7 +404,7 @@ function binWalkInput(w,target) {
 }
 function selfTestBins() {
   const ref=readBinReference();assert.deepEqual(ref.rows[1].point,[Math.fround(81.3),Math.fround(-214.2)]);
-  const s={bins:{source_error:null,view_error:null,source_cpu_bytes:1200000,cpu:{requested:true,profile:'mapped_bins_only',
+  const s={bins:{source_error:null,view_error:null,source_cpu_bytes:1200000,cpu:{requested:true,profile:'source_furniture_bins',
     catalogue_error:null,catalogue_rows:100,catalogue_bytes:2000,tiles:[{ticket:{tile:[2,1]},ready:true,rows:[905,906]}]},
     gpu:{ready:true,error:null,bytes:2155636,cpu_bytes:340000,frame:{fixed_candidates:[0,0,1],fixed_visible:[0,0,1],paving_candidates:[1,28],paving_visible:[0,5],visible:2,rows:[905,906,0,0,0,0,0,0],street:true}}},
     capture_samples:4,capture_draw:{furniture_bin_draws:1,furniture_bin_instances:2,furniture_fixed_draws:1,furniture_fixed_instances:1,furniture_paving_draws:1,furniture_paving_instances:5}};

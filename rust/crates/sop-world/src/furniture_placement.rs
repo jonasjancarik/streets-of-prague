@@ -7,6 +7,7 @@ mod zones;
 pub use placement::{
     Height, Input, Line, Passage, Source, Walk, Zones, prepare_enabled, prepare_mapped_only,
 };
+pub(crate) use zones::prepare_complete_indexed;
 pub use zones::{CompleteInput, PreparedZones, ZoneError, prepare_complete_enabled, prepare_zones};
 pub const KINDS: usize = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,6 +197,7 @@ pub struct Output {
 /// Explicit mapped-only stage: never proof that inferred furniture/tree zones exist.
 pub struct MappedOutput(Output, usize, Vec<u32>);
 impl MappedOutput {
+    pub(crate) fn into_indexed(self)->(Output,Vec<u32>){(self.0,self.2)}
     pub fn spots(&self) -> &[Spot] {
         &self.0.spots
     }

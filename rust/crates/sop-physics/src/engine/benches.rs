@@ -690,7 +690,7 @@ impl Scene {
         })
     }
     pub fn bench_status(&self) -> serde_json::Value {
-        serde_json::json!({"kind":0,"mass":MASS,"tough":TOUGH,"give":GIVE,"standing_foot_kick":false,"records":Self::bench_record_capacity_bytes(self.limits),"static":self.benches.as_ref().map(|b|serde_json::json!({"tiles":b.records.len(),"colliders":b.count(),"bytes":b.bytes(),"excluded":b.excluded.len()})),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"row":b.row(),"tile":b.ticket().tile,"digest":b.source_digest(),"centre":c,"rotation":q,"detached":p.detached,"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
+        serde_json::json!({"kind":0,"mass":MASS,"tough":TOUGH,"give":GIVE,"standing_foot_kick":false,"records":Self::bench_record_capacity_bytes(self.limits),"static":self.benches.as_ref().map(|b|serde_json::json!({"tiles":b.records.len(),"colliders":b.count(),"bytes":b.bytes(),"excluded":b.excluded.len()})),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"family":b.family(),"mass":p.mass(),"spills":p.spills,"row":b.row(),"tile":b.ticket().tile,"digest":b.source_digest(),"centre":c,"rotation":q,"detached":p.detached,"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
     }
 }
 

@@ -1,5 +1,5 @@
-//! Shared mapped Source furniture on an actual prepared native tile. No inference,
-//! collision/knockability, assets or GPU readiness is implied by this receipt.
+//! Source furniture placement on a prepared tile. Production uses the complete
+//! zone pass with standing trees. Mapped-only fixtures retain their own scope.
 use crate::{
     MapIndex,
     asset_hash::sha256,
@@ -12,6 +12,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{io::Read, mem::size_of, sync::Arc};
 mod rigid;
+mod inference;
 pub use rigid::{MAX_RIGID_BINS, RigidPose, RigidSource};
 const MAX_JSON: usize = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 65536;
@@ -37,6 +38,7 @@ pub struct Catalogue {
     hash: [u8; 32],
     survey_hash: [u8; 32],
     survey_rows: usize,
+    lamps: Vec<[f32;2]>,
 }
 #[derive(Deserialize)]
 struct RawCatalogue {
@@ -84,7 +86,7 @@ impl Catalogue {
     /// absence receipt for that authenticated zero-grid owner, never a fallback.
     pub fn source_anywhere_absent(index:Arc<MapIndex>)->Result<Self>{
         ensure!(index.is_source_anywhere()&&index.countryside.as_ref().is_some_and(|c|c.dynamic_source().is_some()),"furniture absence requires Source anywhere domain");
-        Ok(Self{index,rows:Vec::new(),counts:[0; furniture::KINDS],hash:sha256(b"Source anywhere: no furniture file"),survey_hash:sha256(b"Source anywhere: no survey file"),survey_rows:0})
+        Ok(Self{index,rows:Vec::new(),counts:[0; furniture::KINDS],hash:sha256(b"Source anywhere: no furniture file"),survey_hash:sha256(b"Source anywhere: no survey file"),survey_rows:0,lamps:Vec::new()})
     }
 
     /// Both actual map-wide files are required by source furnitureEnabled. The
@@ -118,6 +120,12 @@ impl Catalogue {
                 .all(|b| f32::from_le_bytes(*b).is_finite()),
             "bin lamp survey nonfinite"
         );
+        let mut lamps=Vec::new();
+        lamps.try_reserve_exact(count)?;
+        lamps.extend(decoded[4..4+count*8].as_chunks::<8>().0.iter().map(|b|[
+            f32::from_le_bytes(b[..4].try_into().unwrap()),f32::from_le_bytes(b[4..].try_into().unwrap())
+        ]));
+        lamps.sort_unstable_by(|a,b| a[0].total_cmp(&b[0]));
         let raw: RawCatalogue = serde_json::from_slice(json)?;
         ensure!(
             raw.kinds.len() <= 256
@@ -164,10 +172,11 @@ impl Catalogue {
             hash: sha256(json),
             survey_hash: sha256(survey),
             survey_rows: count,
+            lamps,
         })
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + self.rows.capacity() * size_of::<Row>()
+        size_of::<Self>() + self.rows.capacity() * size_of::<Row>() + self.lamps.capacity()*size_of::<[f32;2]>()
     }
     pub fn mapped_bins(&self) -> usize {
         self.counts[furniture::Kind::Bin as usize]
@@ -191,7 +200,11 @@ struct RawTile {
     #[serde(default)]
     buildings: Vec<Building>,
     solid: Option<Vec<Polygon>>,
-    roads: Roads,
+    roads: crate::standing_trees::OrderedRoads,
+    #[serde(default)]
+    walk: Vec<furniture::Walk>,
+    #[serde(default)]
+    passages: Vec<furniture::Passage>,
     #[serde(default)]
     trees: Vec<Vec<f64>>,
 }
@@ -202,15 +215,6 @@ struct Building {
     minh: Option<f64>,
     #[serde(default, rename = "noIpr")]
     no_ipr: Option<bool>,
-}
-#[derive(Deserialize)]
-struct Roads {
-    #[serde(default)]
-    road: Vec<Polygon>,
-    #[serde(default)]
-    sett: Vec<Polygon>,
-    #[serde(default)]
-    dirt: Vec<Polygon>,
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Instance {
@@ -244,6 +248,7 @@ pub struct Receipt {
     source_digest: [u8; 32],
     metadata_hash: [u8; 32],
     instances: Vec<Instance>,
+    inferred: Option<[usize;3]>,
     mapped: Vec<MappedInstance>,
     grates: Vec<[f32;16]>,
     work: u64,
@@ -265,6 +270,9 @@ impl Receipt {
     pub fn metadata_hash(&self) -> [u8; 32] {
         self.metadata_hash
     }
+    /// Bins, benches and planters added before the surviving survey rows.
+    /// None denotes an explicitly unrequested zone pass.
+    pub fn inferred(&self)->Option<[usize;3]>{self.inferred}
     pub fn instances(&self) -> &[Instance] {
         &self.instances
     }
@@ -316,7 +324,7 @@ pub(crate) fn prepare(
         json.len().checked_mul(16).is_some_and(|n| n <= MAX_PREP),
         "bin preparation JSON reservation cap"
     );
-    let raw: RawTile = serde_json::from_slice(json)?;
+    let mut raw: RawTile = serde_json::from_slice(json)?;
     let meta = &world.tiles[0].metadata;
     let tile = TileId(raw.i, raw.j);
     ensure!(
@@ -354,13 +362,6 @@ pub(crate) fn prepare(
     buildings.extend(solids.map(|rings| crate::tree_land::Building {
         rings: rings.clone(),
     }));
-    let roads: Vec<_> = raw
-        .roads
-        .road
-        .into_iter()
-        .chain(raw.roads.sett)
-        .chain(raw.roads.dirt)
-        .collect();
     let [x0, y0, x1, y1] = raw.r#box;
     let west=catalogue.rows.partition_point(|r| f64::from(r.x)<x0);
     let east=catalogue.rows.partition_point(|r| f64::from(r.x)<x1);
@@ -385,6 +386,19 @@ pub(crate) fn prepare(
             Err(furniture::Error::Unready)
         }
     };
+    ensure!(raw.trees.len()<=crate::standing_trees::MAX_TREES,"tree grate survey bound");
+    let complete=world.standing_request==crate::standing_trees::Request::Requested && !world.index.is_source_anywhere();
+    let (out,ordinals,grates,staging_bytes)=if complete{
+        let mut ordinals=Vec::new();
+        let mut output=inference::Inputs{
+            world:&world,json,context,catalogue:&catalogue,tile,rows:&rows,buildings:&buildings,
+            roads:&raw.roads.0,walk:&raw.walk,passages:&raw.passages,trees:&raw.trees,reserve,
+        }.place(&mut height,&mut ordinals)?;
+        let grates=std::mem::take(&mut output.matrices[furniture::Kind::TreeGrate as usize]);
+        output.spots.truncate(output.spots.len().checked_sub(grates.len()).context("tree grate suffix")?);
+        (output,ordinals,grates,MAX_PREP)
+    }else{
+        let roads:Vec<_>=["road","sett","dirt"].into_iter().flat_map(|name|raw.roads.0.iter_mut().find(|(k,_)|k==name).map(|(_,v)|std::mem::take(v)).unwrap_or_default()).collect();
     let out = furniture::prepare_mapped_only(
         &rows,
         &buildings,
@@ -396,38 +410,6 @@ pub(crate) fn prepare(
             ..Default::default()
         },
     )?;
-    out.validate_native_data()?;
-    use furniture::Kind;
-    let bins=out.matrices()[Kind::Bin as usize].len();
-    use crate::models::furniture_solids::{ALL,Family};
-    let seats:usize=ALL.into_iter().map(|f|out.matrices()[f.kind() as usize].len()).sum();
-    ensure!(bins<=MAX_BINS && seats<=crate::native_benches::MAX_INSTANCES,"mapped bin/bench tile count cap");
-    let mut instances = Vec::new();
-    instances.try_reserve_exact(bins)?;
-    let mut benches=Vec::new();
-    benches.try_reserve_exact(seats)?;
-    let mut mapped=Vec::new();
-    mapped.try_reserve_exact(out.spots().len()-bins-out.matrices()[Kind::Bench as usize].len())?;
-    let mut cursors=[0;furniture::KINDS];
-    for (p,&ordinal) in out.spots().iter().zip(out.source_indices()) {
-        let row=selected[ordinal as usize].index;
-        let k=p.kind as usize;
-        let matrix=out.matrices()[k][cursors[k]];
-        cursors[k]+=1;
-        let spot=[p.x,p.y,p.z,p.angle];
-        if let Some(family)=Family::from_kind(p.kind) {
-            benches.push(crate::native_benches::Instance{family,row,matrix,spot});
-        }
-        match p.kind {
-            Kind::Bin=>instances.push(Instance{row,matrix}),
-            Kind::Bench=>{},
-            kind=>mapped.push(MappedInstance{row,kind,matrix,spot}),
-        }
-    }
-    ensure!(!cancelled(), "mapped furniture preparation cancelled");
-    // The tile worker supplies the effective polygons (including applied
-    // paving patches) and surveyed trees, independent of instance culling.
-    ensure!(raw.trees.len()<=crate::standing_trees::MAX_TREES,"tree grate survey bound");
     let (grates,grate_bytes,grate_work)=furniture::prepare_grates(
         &raw.trees,raw.r#box,&meta.areas,&roads,&mut height,furniture::Limits{
             bytes:MAX_PREP-reserve-out.preparation_bytes(),
@@ -435,9 +417,51 @@ pub(crate) fn prepare(
             spots:crate::standing_trees::MAX_TREES,
             ..Default::default()
         })?;
+        let staging=reserve+out.preparation_bytes()+grate_bytes;
+        let (mut output,ordinals)=out.into_indexed();
+        output.work+=grate_work;
+        (output,ordinals,grates,staging)
+    };
+    out.validate_native_data()?;
+    use furniture::Kind;
+    let bins=out.matrices[Kind::Bin as usize].len();
+    use crate::models::furniture_solids::{ALL,Family};
+    let seats:usize=ALL.into_iter().map(|f|out.matrices[f.kind() as usize].len()).sum();
+    ensure!(bins<=MAX_BINS && seats<=crate::native_benches::MAX_INSTANCES,"mapped bin/bench tile count cap");
+    let mut instances = Vec::new();
+    instances.try_reserve_exact(bins)?;
+    let mut benches=Vec::new();
+    benches.try_reserve_exact(seats)?;
+    let mut mapped=Vec::new();
+    mapped.try_reserve_exact(out.spots.len()-bins-out.matrices[Kind::Bench as usize].len())?;
+    let mut cursors=[0;furniture::KINDS];
+    let inferred=out.spots.len().checked_sub(ordinals.len()).context("mapped furniture suffix")?;
+    for (i,p) in out.spots.iter().enumerate() {
+        let row=if i<inferred{inference::row(p)?}else{selected[ordinals[i-inferred] as usize].index};
+        let k=p.kind as usize;
+        let matrix=out.matrices[k][cursors[k]];
+        cursors[k]+=1;
+        let spot=[p.x,p.y,p.z,p.angle];
+        if let Some(family)=Family::from_kind(p.kind) {
+            benches.push(crate::native_benches::Instance{family,row,matrix,spot});
+        }
+        match p.kind {
+            Kind::Bin=>instances.push(Instance{row,matrix}),
+            Kind::Bench|Kind::Planter=>{},
+            kind=>mapped.push(MappedInstance{row,kind,matrix,spot}),
+        }
+    }
+    ensure!(!cancelled(), "mapped furniture preparation cancelled");
+    let inferred=complete.then(||{
+        let mut counts=[0;3];
+        for p in &out.spots[..inferred]{
+            counts[match p.kind {Kind::Bin=>0,Kind::Bench=>1,_=>2}]+=1;
+        }
+        counts
+    });
     let bins=Receipt {
-        world,catalogue,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
-        grates,work:out.work()+grate_work,staging_bytes: reserve+out.preparation_bytes()+grate_bytes,
+        world,catalogue,inferred,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
+        grates,work:out.work,staging_bytes,
     };
     let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches)?;
     ensure!(!cancelled(), "bench preparation cancelled");
@@ -471,6 +495,46 @@ mod tests {
         }
     }
     #[test]
+    #[ignore="actual production sources and complete furniture worker"]
+    fn prague_furniture_zones_preserve_survey_ordinals_and_unique_lattice_ownership(){
+        use crate::models::furniture_solids::Family;
+        let files=Files(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index=Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        let c=Arc::new(Catalogue::decode(index.clone(),&ready(files.read("street-furniture.json")).unwrap(),&ready(files.read("lamps.bin.gz")).unwrap()).unwrap());
+        let source=Arc::new(ready(TileSources::fetch(&files)).unwrap());
+        let mut keys=std::collections::BTreeSet::new();
+        let mut totals=[0;3];
+        for id in [TileId(52,60),TileId(53,64),TileId(54,62),TileId(51,62),TileId(55,65)]{
+            let tile=ready(TileBytes::fetch(&files,&index,id)).unwrap().with_source_ground()
+                .with_standing_request(crate::standing_trees::Request::Requested)
+                .build_with_sources_and_coverage_and_bins(index.clone(),Some(source.clone()),&[],Some(c.clone()),||false).unwrap();
+            let bins=tile.bins.as_ref().map_err(|e|format!("{id:?} {e}")).unwrap().as_ref().unwrap();
+            let seats=tile.benches.as_ref().unwrap().as_ref().unwrap();
+            let before=totals;
+            for (row,k,x,y) in bins.instances().iter().map(|b|(b.row,0,b.matrix[12],-b.matrix[14]))
+                .chain(seats.instances().iter().map(|s|(s.row,if s.family==Family::Planter{2}else{1},s.matrix[12],-s.matrix[14]))){
+                assert!(keys.insert(row));
+                if row & 0x4000_0000 !=0{
+                    totals[k]+=1;
+                    assert_eq!((row & 32767) as i32-16384,(x/14.).floor() as i32);
+                    assert_eq!(((row>>15)&32767) as i32-16384,(y/14.).floor() as i32);
+                    if k!=2{
+                        let close=|a:f32,b:f32|(a-x).hypot(b-y)<12.;
+                        assert!(!bins.instances().iter().any(|b|k==0 && b.row<65536 && close(b.matrix[12],-b.matrix[14])));
+                        assert!(!seats.instances().iter().any(|s|k==1 && s.row<65536 && s.family==Family::Bench && close(s.matrix[12],-s.matrix[14])));
+                    }
+                }else{
+                    let original=c.rows.iter().find(|r|r.index==row).unwrap();
+                    assert_eq!((original.x,original.y),(x,y));
+                }
+            }
+            let delta=std::array::from_fn::<_,3,_>(|i|totals[i]-before[i]);
+            assert_eq!(bins.inferred(),Some(delta));
+            eprintln!("{id:?} inferred bins, benches, planters {:?}, grates {}, work {}",std::array::from_fn::<_,3,_>(|i|totals[i]-before[i]),bins.grates().len(),bins.work());
+        }
+        assert_eq!(totals,[2,2,1]);
+    }
+    #[test]
     #[ignore = "actual local Ujezd data; CPU worker only, not native/GPU acceptance"]
     fn actual_route_bins_keep_source_exclusion_height_owner_and_old_entry_unrequested() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -494,6 +558,7 @@ mod tests {
             .unwrap();
         let r = p.bins.as_ref().unwrap().as_ref().unwrap();
         assert!(r.owns(&p.world, &c));
+        assert_eq!(r.inferred(),None);
         // Source mappedSpots, treeGrates and furnitureMatrices on 2_1.
         assert_eq!(r.mapped().iter().map(|m|(m.row,m.kind as u8)).collect::<Vec<_>>(),[
             (690,4),(708,4),(821,3),(822,3),(829,7),(830,8),(833,12),(848,4),

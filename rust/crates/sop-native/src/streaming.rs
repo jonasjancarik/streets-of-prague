@@ -623,6 +623,7 @@ impl Streaming {
                     bytes += receipt.retained_bytes();
                     instances += receipt.instances().len();
                     rows.push(serde_json::json!({"ticket":resident.ticket,"ready":true,
+                        "inferred_bins_benches_planters":receipt.inferred(),
                         "rows":receipt.instances().iter().map(|instance|instance.row).collect::<Vec<_>>(),
                         "bytes":receipt.retained_bytes()}));
                 }
@@ -632,7 +633,7 @@ impl Streaming {
                 Ok(None) => {}
             }
         }
-        serde_json::json!({"profile":"mapped_bins_only",
+        serde_json::json!({"profile":"source_furniture_bins",
             "requested":self.bin_catalogue.is_some()||self.bin_catalogue_error.is_some(),
             "catalogue_error":self.bin_catalogue_error,
             "catalogue_bytes":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.retained_bytes()),

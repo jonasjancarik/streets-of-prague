@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R489 inferred street furniture (14 Dec 2026)
+
+The production worker now paints the Source furniture zones from ordered roads, effective paving, clearance outlines, clipped decks, standing trees and reserved lamp positions. It merges surveyed rows after inference, retaining original survey IDs and assigning separate stable 14 m cell identities to new props. The mapped-only test path remains explicit. Five real Prague tiles produced two additional bins, two benches and a courtyard planter with unique identities and the 12 m replacement check. The Újezd mapped test, zone regressions, CPU observer and strict native and shared checks passed. Citywide capacity, device views and actual interactions still await integration.
+
 ## R488 recycling containers (14 Dec 2026)
 
 Paper, plastic, carton and metal containers and both glass bells now use Source meshes, collision boxes, mass, impact materials and spill limits. Upright castors change Rapier friction from actual orientation. The player can kick wheeled containers above 3 m/s while ordinary bins retain 5 m/s. Hard landings deliver debris before sound, including quiet impacts. The Újezd fixture now has 19 loose rows. Its metal container received one real foot impulse, one spin draw and a six-piece spill. Focused world, Rapier, renderer, debris and host checks and strict native and shared checks passed. Live interaction, density and appearance remain unqualified.

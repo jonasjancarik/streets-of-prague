@@ -87,6 +87,16 @@ pub fn prepare_complete_enabled(
     height: &mut impl super::Height,
     limits: Limits,
 ) -> Result<super::Output, ZoneError> {
+    prepare_complete_indexed(input,height,limits,None)
+}
+/// Accepted ordinals follow the mapped segment, after inference and before grates.
+/// In particular, a wall post box may move away from its original survey position.
+pub(crate) fn prepare_complete_indexed(
+    input: CompleteInput<'_>,
+    height: &mut impl super::Height,
+    limits: Limits,
+    accepted: Option<&mut Vec<u32>>,
+) -> Result<super::Output, ZoneError> {
     let mut overlap = Budget::new(limits)?;
     overlap.bytes(size_of::<CompleteInput<'_>>())?;
     if input.buildings.len() > limits.polygons
@@ -138,7 +148,7 @@ pub fn prepare_complete_enabled(
         work: limits.work - spent,
         ..limits
     };
-    let mut output = super::prepare_enabled(
+    let mut output = super::placement::prepare_indexed(
         super::Input {
             source: input.source,
             zones: &zones,
@@ -149,6 +159,7 @@ pub fn prepare_complete_enabled(
         },
         height,
         placement_limits,
+        accepted,
     )?;
     output.work += spent;
     Ok(output)

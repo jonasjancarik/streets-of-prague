@@ -16,6 +16,69 @@ const RAW: &[u8] = include_bytes!("../../../../assets/charles-lamp-boundaries-v1
 pub const RETAINED_BYTES: usize = 128 * 1024;
 pub const PREPARATION_BYTES: usize = 8 * 1024 * 1024;
 const MAX_RAILS: usize = 2048;
+fn clipped_input(world:&World,metadata:&[u8],phase:usize)->Result<Option<(Bridge,Input)>>{
+    let Some(bridge) = Bridge::prepare(&world.index)? else {
+        return Ok(None);
+    };
+    ensure!(world.tiles.len() == 1, "Charles single actual tile");
+    let tile = &world.tiles[0].metadata;
+    if !bridge.overlaps(tile.r#box) {
+        return Ok(None);
+    }
+    ensure!(
+        RAW.len() <= 32768 && phase >= PREPARATION_BYTES,
+        "Charles remaining cold phase"
+    );
+    ensure!(
+        sha256(RAW)
+            == [
+                251, 161, 208, 13, 218, 170, 104, 78, 92, 117, 170, 220, 48, 92, 18, 176, 0, 165,
+                221, 242, 218, 126, 245, 63, 45, 0, 165, 65, 106, 116, 59, 88
+            ],
+        "Charles canonical topology checksum"
+    );
+    let c: Canonical = serde_json::from_slice(RAW)?;
+    ensure!(
+        c.format == 1 && c.tiles.len() == 3 && Some(c.bbox) == world.index.bbox_wgs84,
+        "Charles canonical map source"
+    );
+    let Some(input) = c.tiles.into_iter().find(|t| t.id == [tile.i, tile.j]) else {
+        return Ok(None);
+    };
+    // Both map editions have identical clipped boundaries. Each authenticates
+    // the entire original metadata byte stream, including any utility rows.
+    let expected = if tile.utility.is_empty() {
+        input.input_hash
+    } else {
+        survey::input_hash(input.id).context("Charles surveyed tile identity")?
+    };
+    ensure!(
+        expected == sha256(metadata) && input.bounds == tile.r#box,
+        "Charles exact tile input digest"
+    );
+    let source = c
+        .source
+        .get("src/charlesBridge.json")
+        .context("Charles source hash")?;
+    let hash = bridge.source_hash().map(|b| format!("{b:02x}")).concat();
+    ensure!(source == &hash, "Charles canonical bridge source changed");
+    Ok(Some((bridge,input)))
+}
+
+/// Use the same authenticated clipDecks boundary for the furniture zone mask.
+pub(crate) fn furniture_decks(world:&World, metadata:&[u8], phase:usize)->Result<Vec<Polygon>>{
+    let tile=&world.tiles[0].metadata;
+    let clipped=if requested(world){clipped_input(world,metadata,phase)?}else{None};
+    let mut result=Vec::new();
+    for (i,s) in tile.structures.iter().enumerate(){
+        let changed=clipped.as_ref().and_then(|(_,input)|input.structures.iter().find(|r|r.ordinal==i));
+        if let Some(row)=changed{
+            ensure!(row.level==s.level && s.kind==crate::levels::Kind::Bridge,"Charles furniture deck identity");
+            result.extend_from_slice(&row.polys);
+        }else{result.extend_from_slice(&s.polys);}
+    }
+    Ok(result)
+}
 pub fn requested(world: &World) -> bool {
     world
         .tiles
@@ -107,51 +170,7 @@ pub fn prepare(
     cancelled: &impl Fn() -> bool,
 ) -> Result<Option<Prepared>> {
     ensure!(!cancelled(), "Charles query cancelled");
-    let Some(bridge) = Bridge::prepare(&world.index)? else {
-        return Ok(None);
-    };
-    ensure!(world.tiles.len() == 1, "Charles single actual tile");
-    let tile = &world.tiles[0].metadata;
-    if !bridge.overlaps(tile.r#box) {
-        return Ok(None);
-    }
-    ensure!(
-        RAW.len() <= 32768 && phase >= PREPARATION_BYTES,
-        "Charles remaining cold phase"
-    );
-    ensure!(
-        sha256(RAW)
-            == [
-                251, 161, 208, 13, 218, 170, 104, 78, 92, 117, 170, 220, 48, 92, 18, 176, 0, 165,
-                221, 242, 218, 126, 245, 63, 45, 0, 165, 65, 106, 116, 59, 88
-            ],
-        "Charles canonical topology checksum"
-    );
-    let c: Canonical = serde_json::from_slice(RAW)?;
-    ensure!(
-        c.format == 1 && c.tiles.len() == 3 && Some(c.bbox) == world.index.bbox_wgs84,
-        "Charles canonical map source"
-    );
-    let Some(input) = c.tiles.iter().find(|t| t.id == [tile.i, tile.j]) else {
-        return Ok(None);
-    };
-    // Both map editions have identical clipped boundaries. Each authenticates
-    // the entire original metadata byte stream, including any utility rows.
-    let expected = if tile.utility.is_empty() {
-        input.input_hash
-    } else {
-        survey::input_hash(input.id).context("Charles surveyed tile identity")?
-    };
-    ensure!(
-        expected == sha256(metadata) && input.bounds == tile.r#box,
-        "Charles exact tile input digest"
-    );
-    let source = c
-        .source
-        .get("src/charlesBridge.json")
-        .context("Charles source hash")?;
-    let hash = bridge.source_hash().map(|b| format!("{b:02x}")).concat();
-    ensure!(source == &hash, "Charles canonical bridge source changed");
+    let Some((bridge,input))=clipped_input(world,metadata,phase)? else{return Ok(None);};
     let mut rails = Vec::new();
     rails.try_reserve_exact(MAX_RAILS)?;
     let bytes =
