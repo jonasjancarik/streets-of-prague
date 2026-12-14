@@ -56,9 +56,10 @@ impl Input {
         self.uniform.shadow = [
             f32::from(level),
             1.5 * texel,
-            f32::from(level >= 2),
+            f32::from(level > 0),
             1.5 * 40. / (self.map_size as f32 * 0.5),
         ];
+        self.uniform.near = [0.; 4];
         if level >= 2
             && let Some((eye, ahead)) = eye
         {
@@ -72,9 +73,13 @@ impl Input {
             } else {
                 [0.; 2]
             };
+            // lamps.ts targetNear is two square maps side by side. Keep the
+            // sampling grid fixed between texel crossings, including west of zero.
+            let step = 40. / (f64::from(self.map_size) * 0.5);
+            let snap = |x: f64| (((x / step + 0.5).floor()) * step) as f32;
             self.uniform.near = [
-                (eye[0] + direction[0] * 12.) as f32,
-                (eye[2] - direction[1] * 12.) as f32,
+                snap(eye[0] + direction[0] * 12.),
+                snap(eye[2] - direction[1] * 12.),
                 1. / 20.,
                 1.,
             ];
@@ -161,6 +166,25 @@ pub fn floodlights_at(seconds:f64)->Result<f64>{ensure!(seconds.is_finite(),"Sou
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn open_reference_and_near_grid_follow_source_tiers() {
+        for size in [1024, 2048] {
+            let frame = Input::from_source_with_size([0.;2],100.,None,0.,1.,0.,true,size).unwrap();
+            let step = 80. / f64::from(size);
+            let eye = Some(([-12. - 1.5 * step, 0., 2.49 * step], [1., 0.]));
+            for level in 0..=3 {
+                let input = frame.with_shadows(level, eye).unwrap();
+                assert_eq!(input.uniform.shadow[2], f32::from(level > 0));
+                if level >= 2 {
+                    assert_eq!(input.uniform.near, [-step as f32, (2. * step) as f32, 0.05, 1.]);
+                    assert_eq!(input.with_shadows(level, None).unwrap().uniform.near, [0.;4]);
+                } else {
+                    assert_eq!(input.uniform.near, [0.;4]);
+                }
+            }
+        }
+    }
+
     #[test]
     fn current_frame_keeps_integer_empty_slots_and_rejects_float_overflow() {
         let input = Input::from_source([-4191.708683119387, 2248.0276864637276], 118.85, None, 100., 0., 43200., true).unwrap();

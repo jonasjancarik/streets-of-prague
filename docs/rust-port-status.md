@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R510 Landmark floodlights and night map alignment (15 Dec 2026)
+
+Source webgpu/buildings.ts and lamps.ts light surveyed walls and roofs irrespective of their upward normals. Native landmarks now use that 10–62 m fade and 1.1 luminance ceiling on both decks. Level 1 reads the unobstructed OPEN height and colour, levels 2–3 snap the near map to the actual half-width texel grid, and the kept correction carries no reference height. Thirteen focused renderer checks and strict native and shared wasm compilation passed. Pending live eye/overhead comparison and motion. The existing level 2–3 vehicle and wall bands remain unexplained.
+
 ## R509 Live driver control prompts (15 Dec 2026)
 
 Bus controls follow the actual aligned stop queue and door exchange. The Source prompt appears under 1 m/s and opening still requires at most 0.3 m/s. Tram drivers see the turn choice only at a real junction and the current open or close action at stops. Keyboard and controller prompts use the live seat in both languages. Lane-assist hints now reach ordinary cars, service cars and driven buses. An active assisted rental temporarily hides its price reminder as in main.ts.

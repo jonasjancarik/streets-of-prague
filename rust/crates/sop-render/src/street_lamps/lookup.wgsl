@@ -44,8 +44,11 @@ fn source_lamp_low(w:vec3<f32>,at:vec2<f32>,n:vec3<f32>,has_normal:bool)->Source
  // Source lampLight clamps the posed subtraction before height and wall rolloff.
  return SourceLampLow(vec4(max(l.rgb,vec3(0.)),l.a),reference);
 }
+// webgpu/lamps.ts TALL. Only the surveyed landmark material opts in.
+const source_lamp_tall = false;
 fn source_lamp_from(l:vec4<f32>,reference:vec4<f32>,world_y:f32,normal_y:f32,roofs:bool,low:vec2<f32>)->vec3<f32>{
  let dy=world_y-(reference.a/max(dot(reference.rgb,vec3(.3,.59,.11)),.0001)+lamp_frame.control.x);
+ if source_lamp_tall {return l.rgb*(1.-smoothstep(10.,62.,dy))*smoothstep(low.x,low.y,dy);}
  let facing=select(vec2(.5,.8),vec2(.34,.57),roofs);let over=select(vec2(3.5,5.5),vec2(1.2,2.2),roofs);
  let k=(1.-smoothstep(3.,11.,dy))*smoothstep(low.x,low.y,dy)*(1.-smoothstep(facing.x,facing.y,normal_y)*smoothstep(over.x,over.y,dy));return l.rgb*k;
 }
@@ -60,5 +63,7 @@ fn source_lamp_base(w:vec3<f32>,n:vec3<f32>,has_normal:bool,roofs:bool)->vec3<f3
 }
 fn source_lamp_particle(w:vec3<f32>)->vec3<f32>{return source_lamp_base(w,vec3(0.,-1.,0.),false,false);}
 fn source_lamp_light(w:vec3<f32>,n:vec3<f32>,roofs:bool)->vec3<f32>{
- let c=source_lamp_base(w,n,true,roofs);return c/(1.+dot(c,vec3(.3,.59,.11))/.85*(1.-smoothstep(.3,.7,n.y)));
+ let c=source_lamp_base(w,n,true,roofs);
+ if source_lamp_tall {return c/(1.+dot(c,vec3(.3,.59,.11))/1.1);}
+ return c/(1.+dot(c,vec3(.3,.59,.11))/.85*(1.-smoothstep(.3,.7,n.y)));
 }

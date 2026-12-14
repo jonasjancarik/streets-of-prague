@@ -5,6 +5,11 @@ pub fn shader() -> Result<String> {
         .find("@fragment")
         .context("landmark actual Source World prefix")?]
         .to_owned();
+    // Both landmark walls and roofs receive the floodlight up to the top.
+    // Specialize the shared lookup so OPEN, NEAR and posed shadows stay identical.
+    const PLAIN: &str = "const source_lamp_tall = false;";
+    ensure!(source.matches(PLAIN).count() == 1, "landmark lamp profile");
+    source = source.replace(PLAIN, "const source_lamp_tall = true;");
     let at = source
         .find("struct Output")
         .context("landmark Source output")?;
@@ -33,4 +38,20 @@ pub fn shader() -> Result<String> {
         );
     source.push_str(include_str!("../../../../shaders/native_landmarks.wgsl"));
     Ok(source)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_landmarks_use_the_tall_profile_on_both_decks() {
+        let landmark = super::shader().unwrap();
+        let world = crate::source_shaders::atmosphere_shader(crate::source_shaders::Family::World).unwrap();
+        assert!(world.contains("const source_lamp_tall = false;"));
+        assert!(landmark.contains("const source_lamp_tall = true;"));
+        assert!(landmark.contains("color*source_lamp_light(world,n,false)"));
+        assert!(landmark.contains("source_lamp_from(low.light,low.reference"));
+        assert!(landmark.contains("source_lamp_from(h,h"));
+        assert!(landmark.contains("smoothstep(10.,62.,dy)"));
+        assert!(landmark.contains("dot(c,vec3(.3,.59,.11))/1.1"));
+    }
 }
