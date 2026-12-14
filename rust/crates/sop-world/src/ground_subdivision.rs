@@ -273,8 +273,22 @@ fn prepare_with<E>(
         extra_bytes,
         extra_work,
         false,
+        |_| Ok(()),
     )
 }
+/// Constant-spacing subdivision on the native deck worker. Keep the same
+/// midpoint table and face order across cooperative cancellation points.
+pub(crate) fn prepare_uniform<E>(
+    geometry: Geometry,
+    max: f64,
+    limits: Limits,
+    checkpoint: impl FnMut(u64) -> Result<(), Error<E>>,
+) -> Result<Prepared, Error<E>> {
+    type Refine<E> = fn(&mut (), &[[f64; 3]], usize, usize, f64, &mut Budget) -> Result<bool, Error<E>>;
+    prepare_state(geometry, max, &mut (), |_, _| Ok(()), None::<Refine<E>>,
+        limits, 0, 0, false, checkpoint)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prepare_state<S, E>(
     mut g: Geometry,
@@ -288,6 +302,7 @@ fn prepare_state<S, E>(
     extra_bytes: usize,
     extra_work: usize,
     cache_settled:bool,
+    mut checkpoint: impl FnMut(u64) -> Result<(), Error<E>>,
 ) -> Result<Prepared, Error<E>> {
     let hard = Limits::default();
     if limits.vertices > hard.vertices
@@ -351,6 +366,9 @@ fn prepare_state<S, E>(
         let mut next_settled=Vec::<u8>::new();
         let mut split = false;
         for t in (0..g.indices.len()).step_by(3) {
+            if (t / 3).is_multiple_of(1024) {
+                checkpoint(b.work)?;
+            }
             let [a, c, d] = [g.indices[t], g.indices[t + 1], g.indices[t + 2]];
             b.take(1)?;
             if cache_settled{
@@ -442,6 +460,30 @@ fn prepare_state<S, E>(
         peak_bytes: b.peak,
         passes,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn uniform_deck_yields_inside_a_pass_without_changing_midpoint_order() {
+    let source = || Geometry {
+        positions: vec![[0.,0.,0.],[128.,0.,0.],[128.,0.,128.],[0.,0.,128.]],
+        indices: vec![0,1,2,2,3,0],
+        extra: Some(vec![0.,1.,2.,3.]),
+    };
+    let ordinary=prepare::<()>(source(),2.,None::<fn(&[[f64;3]],usize,usize,f64)->Result<bool,()>>,Limits::default()).unwrap();
+    let mut checkpoints=Vec::new();
+    let sliced=prepare_uniform::<()>(source(),2.,Limits::default(),|at|{checkpoints.push(at);Ok(())}).unwrap();
+    assert!(checkpoints.len()>sliced.passes as usize);
+    assert!(checkpoints.windows(2).all(|p|p[0]<p[1]));
+    assert_eq!(ordinary.geometry.positions,sliced.geometry.positions);
+    assert_eq!(ordinary.geometry.indices,sliced.geometry.indices);
+    assert_eq!(ordinary.geometry.extra,sliced.geometry.extra);
+    assert_eq!(ordinary.work,sliced.work);
+    let cancel_at=checkpoints[checkpoints.len()-2];
+    let result=prepare_uniform::<()>(source(),2.,Limits::default(),|at|{
+        if at>=cancel_at {Err(Error::Cancelled)} else {Ok(())}
+    });
+    assert!(matches!(result,Err(Error::Cancelled)));
 }
 
 #[cfg(test)]

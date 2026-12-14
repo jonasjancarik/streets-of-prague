@@ -306,7 +306,7 @@ pub(super) fn append(
     out.parts.last_mut().unwrap().hold = Some(hold);
     m.phase(out.retained_bytes())?;
     ensure!(
-        out.retained_bytes() <= OUTPUT_BYTES.min(m.budget.retained_bytes),
+        out.retained_bytes() <= m.output_limit(),
         "deck paint remaining packet"
     );
     Ok(())

@@ -1324,7 +1324,7 @@ impl TileBytes {
                 let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;
                 let preparation_bytes=worker_bytes.checked_sub(live).context("static tram remaining worker phase")?.min(crate::static_tram::PREPARATION_BYTES);
                 let retained_bytes=if capture_physics{physics_budget::RETAINED_BYTES.checked_sub(cpu_budget_bytes.checked_sub(coverage_bytes).context("temporary donor pin accounting")?).context("static tram remaining R1 packet")?}else{preparation_bytes};
-                Ok(Some(Box::new(crate::static_tram::prepare(&world,source_digest,crate::static_tram::Budget{preparation_bytes,retained_bytes},&cancelled)?)))
+                Ok(Some(Box::new(crate::static_tram::prepare_with_profile(&world,source_digest,crate::static_tram::Budget{preparation_bytes,retained_bytes},&cancelled,self.ground_work)?)))
             })().map_err(|e|format!("{e:#}"))
         }else{Ok(None)};
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,static_tram.as_ref().map_or_else(|e|e.capacity(),|p|p.as_ref().map_or(0,|p|p.retained_bytes()))])?;

@@ -57,8 +57,8 @@ pub struct Part {
     /// Source held paint offsets (east, minus north, real strip width), measured
     /// after final ground finishing. Other families do not allocate this stream.
     pub hold: Option<Vec<[f32; 3]>>,
-    /// The subdivision kernel admits at most 32768 vertices per part. Preserve
-    /// every index exactly in its sufficient-width retained/upload format.
+    /// Deck vertices may use the full u16 address space. The narrowing
+    /// conversion validates every index against its actual part.
     pub indices: Vec<u16>,
     pub bounds: [[f32; 3]; 2],
     pub kind: Kind,
@@ -213,11 +213,24 @@ pub struct Budget {
 }
 pub(super) struct Meter<'a> {
     pub budget: Budget,
+    profile: crate::ground_work::Profile,
     pub stats: Stats,
     pub cancel: &'a dyn Fn() -> bool,
     pub external_bytes: usize,
 }
 impl Meter<'_> {
+    fn native(&self) -> bool {
+        self.profile != crate::ground_work::Profile::Shared
+    }
+    fn work_limit(&self) -> u64 {
+        if self.native() { crate::facade_shade::SLICE_WORK * crate::facade_shade::MAX_SLICES } else { WORK }
+    }
+    fn output_limit(&self) -> usize {
+        // The extra capacity can only come from the already admitted worker.
+        // Its retained result transfers at cost into the same shared tile cache.
+        let hard = if self.native() { 2 * OUTPUT_BYTES } else { OUTPUT_BYTES };
+        hard.min(self.budget.retained_bytes)
+    }
     fn work(&mut self, n: u64) -> Result<()> {
         ensure!(!(self.cancel)(), "static tram cancelled");
         self.stats.work = self
@@ -225,7 +238,7 @@ impl Meter<'_> {
             .work
             .checked_add(n)
             .context("static tram work overflow")?;
-        ensure!(self.stats.work <= WORK, "static tram work limit");
+        ensure!(self.stats.work <= self.work_limit(), "static tram work limit");
         Ok(())
     }
     fn phase(&mut self, n: usize) -> Result<()> {
@@ -246,6 +259,16 @@ pub fn prepare(
     budget: Budget,
     cancel: &dyn Fn() -> bool,
 ) -> Result<Prepared> {
+    prepare_with_profile(world, digest, budget, cancel, crate::ground_work::Profile::Shared)
+}
+
+pub(crate) fn prepare_with_profile(
+    world: &Arc<World>,
+    digest: [u8; 32],
+    budget: Budget,
+    cancel: &dyn Fn() -> bool,
+    profile: crate::ground_work::Profile,
+) -> Result<Prepared> {
     ensure!(
         budget.preparation_bytes <= PREPARATION_BYTES,
         "static tram preparation bound"
@@ -253,6 +276,7 @@ pub fn prepare(
     ensure!(world.tiles.len() == 1, "static tram single actual tile");
     let t = &world.tiles[0].metadata;
     let mut m = Meter {
+        profile,
         budget,
         stats: Stats::default(),
         cancel,
@@ -316,6 +340,7 @@ pub fn prepare(
     out.parts.sort_by_key(|p| p.order);
     let mut mask_levels = Vec::new();
     for p in &out.parts {
+        let mut upload = p.bytes();
         if p.level != 0 && !mask_levels.contains(&p.level) {
             let mask = out.mask(world, p)?.context("static tram deck mask")?;
             ensure!(
@@ -323,15 +348,20 @@ pub fn prepare(
                 "static tram deck mask dimensions"
             );
             m.stats.mask_bytes += mask.cells.len() + 16;
+            upload += mask.cells.len() + 16;
             mask_levels.push(p.level);
+        }
+        if p.level != 0 && m.native() {
+            ensure!(upload <= crate::models::landmarks::upload_budget::FRAME_BYTES,
+                "static tram deck part exceeds a complete upload frame");
         }
     }
     out.stats = m.stats;
     out.stats.parts = out.parts.len();
     out.stats.retained_bytes = out.retained_bytes();
     ensure!(
-        out.stats.retained_bytes <= OUTPUT_BYTES.min(budget.retained_bytes),
-        "static tram remaining packet: actual={} limit={} budget={}", out.stats.retained_bytes, OUTPUT_BYTES, budget.retained_bytes
+        out.stats.retained_bytes <= m.output_limit(),
+        "static tram remaining packet: actual={} limit={} budget={}", out.stats.retained_bytes, m.output_limit(), budget.retained_bytes
     );
     ensure!(!cancel(), "static tram cancelled");
     Ok(out)

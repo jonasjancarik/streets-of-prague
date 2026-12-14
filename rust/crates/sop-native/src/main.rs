@@ -791,6 +791,16 @@ struct CityView<'a> {
     cockpit: Option<CockpitBody>,
     player: Option<&'a sop_render::near_city_cars::player::DrivenInstance>,
 }
+impl Gpu {
+    // When two submitted frames still await ACK and a fixed interval
+    // has elapsed, the next FIFO image may use a separate paid pose slot.
+    // Keep fast frames shallow. No change to surface latency or pacing.
+    fn third_pose_image(&self, last: Option<Instant>) -> bool {
+        self.config.present_mode == wgpu::PresentMode::Fifo
+            && self.config.desired_maximum_frame_latency == 2
+            && last.is_some_and(|t| t.elapsed() >= Duration::from_secs_f64(1. / 60.))
+    }
+}
 struct Gpu {
     // Drain the single pending presentation wait before renderer teardown.
     surface: native_surface::Surface,
@@ -11581,7 +11591,8 @@ impl ApplicationHandler<Event> for App {
                     else if self.started.is_none()||self.menu_loading||self.startup_pending(){native_auto_metrics::Blocked::Loading}
                     else{native_auto_metrics::Blocked::Ready};
                 let mut timing_frame=self.gpu.as_ref().and_then(|g|g.auto_metrics.as_ref().map(|m|m.begin_source(
-                    native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0))));
+                    native_auto_metrics::Context{device:self.generation,scene:self.scene_epoch,viewport:[g.config.width,g.config.height]},timing_block,now,dt*1000.,self.streaming.as_ref().is_some_and(|s|s.cache.counts().pending_jobs>0||s.optional_source_jobs()>0),
+                    self.audio_preferences.graphics().choice==sop_app::persistence::graphics::Choice::Auto)));
                 self.poll_gamepad(event_loop, dt);
                 if self.started.is_some()
                     && self.gpu.is_some()
@@ -11939,7 +11950,9 @@ impl ApplicationHandler<Event> for App {
                 }
                 // Poll BEFORE this pending gate. A skipped draw submits no old
                 // buffer with the latest CPU count; simulation stays unchanged.
-                let poses = &self.gpu.as_ref().unwrap().renderer;
+                let gpu = self.gpu.as_ref().unwrap();
+                let poses = &gpu.renderer;
+                let third = gpu.third_pose_image(self.last_redraw);
                 let mut pose_loan = None;
                 self.pose_credit_wait = false;
                 let pose_ready = {
@@ -11948,12 +11961,12 @@ impl ApplicationHandler<Event> for App {
                 };
                 match pose_ready {
                     Ok(true)=>{},
-                    Ok(false) if !self.options.scripted && (poses.resident_pose_slot_free() || {
+                    Ok(false) if !self.options.scripted && !poses.pose_staging_full(third) && (poses.resident_pose_slot_free() || {
                         pose_loan = self.streaming.as_ref().and_then(|stream| poses.source_pose_loan(&stream.cache));
                         pose_loan.is_some()
                     }) => {let _phase = stream_phase("pose_overlap");},
                     Ok(false)=>{
-                        self.pose_credit_wait = !self.options.scripted && !poses.pose_staging_full();
+                        self.pose_credit_wait = !self.options.scripted && !poses.pose_staging_full(third);
                         let _phase = stream_phase(if self.pose_credit_wait { "pose_credit_wait" } else { "pose_pending" });
                         if let Some(timing)=timing_frame.take(){timing.preparing();}
                         if self.source_queue_needs_redraw(){window.request_redraw();}
@@ -12129,6 +12142,8 @@ impl ApplicationHandler<Event> for App {
                             return;
                         }
                         if self.profiler.trace.enabled {
+                            sample.pose_uploads_after_present = gpu.renderer.outstanding_pose_uploads();
+                            sample.latest_queue_ack = gpu.auto_metrics.as_ref().and_then(|m| m.latest_ack());
                             sample.scene_epoch = self.scene_epoch;
                             #[cfg(feature="rapier-physics")]
                             { sample.physics_step = self.physics.scripted_sequence(); }
@@ -12321,7 +12336,7 @@ impl ApplicationHandler<Event> for App {
                 // still pump the ACK without submitting additional writes.
                 Ok(false) if !self.options.scripted && self.presentation_frame_ready
                     && !self.suspended && !self.occluded && !self.exit_requested
-                    && !self.pose_credit_wait && !gpu.renderer.pose_staging_full()
+                    && !self.pose_credit_wait && !gpu.renderer.pose_staging_full(gpu.third_pose_image(self.last_redraw))
                     && self.window.as_ref().is_some_and(|w| w.is_minimized()!=Some(true)
                         && w.inner_size().width>0 && w.inner_size().height>0) => {},
                 Ok(false) => {

@@ -109,15 +109,16 @@ pub(super) fn append(
     } else {
         None
     };
+    let vertices = if deck.is_some() && m.native() { usize::from(u16::MAX) + 1 } else { 32768 };
     let limits = g::Limits {
-        vertices: 32768,
-        indices: 196608,
+        vertices,
+        indices: vertices * 6,
         bytes: m
             .budget
             .preparation_bytes
             .saturating_sub(out.retained_bytes())
             .saturating_sub(m.external_bytes),
-        work: WORK.saturating_sub(m.stats.work),
+        work: m.work_limit().saturating_sub(m.stats.work),
     };
     ensure!(
         limits.bytes >= geometry.retained_bytes(),
@@ -132,12 +133,15 @@ pub(super) fn append(
         terrain_fallback_samples: std::cell::Cell::new(0),
     };
     let p = if deck.is_some() {
-        kernel(g::prepare::<anyhow::Error>(
-            geometry,
-            2.,
-            None::<fn(&[[f64; 3]], usize, usize, f64) -> Result<bool>>,
-            limits,
-        ))?
+        let mut slice = m.stats.work / crate::facade_shade::SLICE_WORK;
+        kernel(g::prepare_uniform::<anyhow::Error>(geometry, 2., limits, |work| {
+            let at = (m.stats.work + work) / crate::facade_shade::SLICE_WORK;
+            if m.native() && at != slice {
+                slice = at;
+                std::thread::yield_now();
+            }
+            if (m.cancel)() { Err(g::Error::Cancelled) } else { Ok(()) }
+        }))?
     } else {
         kernel(g::prepare_refined(
             geometry,
@@ -172,7 +176,7 @@ pub(super) fn append(
     m.work(arrays.work)?;
     m.phase(out.retained_bytes() + arrays.peak_bytes)?;
     let n = arrays.positions.len();
-    ensure!(n <= 32768, "static tram retained index vertex bound");
+    ensure!(n <= limits.vertices, "static tram retained index vertex bound");
     m.phase(out.retained_bytes() + arrays.positions.capacity()*12 + arrays.normals.capacity()*12
         + arrays.alpha.as_ref().map_or(0,|v|v.capacity()*4) + arrays.indices.capacity()*4
         + arrays.indices.len()*2 + n*16 + size_of::<Part>())?;
@@ -284,8 +288,8 @@ pub(super) fn append(
     m.stats.indices += part.indices.len();
     out.parts.push(part);
     ensure!(
-        out.retained_bytes() <= OUTPUT_BYTES.min(m.budget.retained_bytes),
-        "static tram remaining packet: actual={} limit={} budget={}", out.retained_bytes(), OUTPUT_BYTES, m.budget.retained_bytes
+        out.retained_bytes() <= m.output_limit(),
+        "static tram remaining packet: actual={} limit={} budget={}", out.retained_bytes(), m.output_limit(), m.budget.retained_bytes
     );
     Ok(())
 }

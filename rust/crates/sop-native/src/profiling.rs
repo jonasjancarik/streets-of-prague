@@ -89,6 +89,8 @@ pub struct Frame {
     pub graphics_choice: &'static str,
     pub graphics_tier: &'static str,
     pub fixed_step_held: bool,
+    pub pose_uploads_after_present: u32,
+    pub latest_queue_ack: Option<(u64, f64)>,
     pub required_tiles_missing: usize,
     pub driver_ms: f64,
     pub stream_install_ms: f64,

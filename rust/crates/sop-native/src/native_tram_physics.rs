@@ -27,18 +27,18 @@ impl Physics{
         for(i,k)in models.metadata.kinds.iter().enumerate(){
             let mut bottom=f64::INFINITY;let mut roof=f64::NEG_INFINITY;
             for s in &k.sections{bottom=bottom.min(s.layout["bottom"].as_f64().context("actual tram body bottom")?);roof=roof.max(s.layout["roof"].as_f64().context("actual tram body roof")?);}
-            ensure!([bottom,roof].into_iter().all(f64::is_finite)&&bottom>=0.&&roof>bottom&&roof<5.,"actual tram body vertical profile");
+            ensure!([bottom,roof].into_iter().all(f64::is_finite)&&bottom>=0.&&roof>bottom&&roof<parking::ROOF_LIMIT,"actual tram body vertical profile");
             // Source has three collision sections even for the two-body T3.
             // Missing visual-middle correspondence uses that authentic kind's
             // enclosing body floor/roof, never pantograph draw bounds.
-            profiles[i].fill(Profile{half:[SECTION/2.,(roof-bottom)/2.,1.25],offset:[0.,(roof+bottom)/2.,0.]});
+            profiles[i].fill(Profile{half:[SECTION/2.,(roof-bottom)/2.,parking::HALF_WIDTH],offset:[0.,(roof+bottom)/2.,0.]});
             let mut bands:[Option<(f64,f64)>;3]=[None;3];
             for s in &k.sections{
                 let c=k.length/2.-s.front-s.length/2.;let part=(((c/STEP).round()as i32)+1).clamp(0,2)as usize;
                 let b=s.layout["bottom"].as_f64().unwrap();let r=s.layout["roof"].as_f64().unwrap();
                 let(old_b,old_r)=bands[part].unwrap_or((b,r));bands[part]=Some((old_b.min(b),old_r.max(r)));
             }
-            for(part,band)in bands.into_iter().enumerate(){if let Some((b,r))=band{profiles[i][part]=Profile{half:[SECTION/2.,(r-b)/2.,1.25],offset:[0.,(r+b)/2.,0.]};}}
+            for(part,band)in bands.into_iter().enumerate(){if let Some((b,r))=band{profiles[i][part]=Profile{half:[SECTION/2.,(r-b)/2.,parking::HALF_WIDTH],offset:[0.,(r+b)/2.,0.]};}}
         }
         let bytes=2*MAX_TRAMS*size_of::<Retained>()+3*MAX_TRAMS*size_of::<[f64;4]>();
         let memory=budget.reserve_memory(bytes)?;

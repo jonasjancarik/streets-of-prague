@@ -323,5 +323,6 @@ fn prepare_refined_mode<P:RefinementSource>(g:Geometry,settings:RefinementSettin
         extra_bytes,
         boxes.len() + 1,
         cache_settled,
+        |_| Ok(()),
     )
 }

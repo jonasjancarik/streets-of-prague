@@ -23,6 +23,9 @@ mod physics_tests;
 #[cfg(feature="rapier-physics")]
 #[path="native_tram_physics.rs"]
 mod physics;
+#[cfg(feature="rapier-physics")]
+#[path="native_tram_parking.rs"]
+mod parking;
 /// Fixed native runtime envelope for the authenticated 442-actor/2,552-halt bank.
 /// Additional candidate storage is charged while it coexists with the live owner.
 pub const RUNTIME_STAGING_BYTES: usize = 16 * 1024 * 1024;
@@ -280,7 +283,7 @@ impl State {
     /// Conservative pre-solve activation over the SAME real Source service
     /// poses; no visibility, route/RNG advancement or body installation.
     #[cfg(feature="rapier-physics")]
-    pub(crate) fn road_contacts(&self, at: [f64; 2]) -> impl Fn(&sop_core::driving::Car, Option<f64>) -> bool + '_ {
+    pub(crate) fn road_contacts<const PARKING: bool>(&self, at: [f64; 2]) -> impl Fn(&sop_core::driving::Car, Option<f64>) -> bool + '_ {
         // The schedule and retained body set are immutable for this entire
         // admission pass. Select freeze_bodies(at, 430)'s cohort only once.
         let actors = self.service.actors();
@@ -299,13 +302,17 @@ impl State {
         move |car, height| {
             let car_radius = crate::native_physics::driver::contact_radius(car);
             let touches = |v: &sop_core::trams::Actor| {
-                let radius = car_radius + ALONG[ALONG.len()-1] + crate::native_motion::trams::BODY_RADIUS
-                    + 2.5 * v.speed.abs() / 60. + 0.05;
+                let travel = 2.5 * v.speed.abs() / 60.;
                 v.parts.iter().enumerate().any(|(i, p)| {
-                    let dx = (car.x - p.x).abs();
-                    let dy = (car.y - p.y).abs();
-                    dx <= radius && dy <= radius && dx*dx + dy*dy <= radius*radius
-                        && parked_part_relevant(height, i, |part| self.body_height(v.id, part))
+                    let dx = car.x - p.x;
+                    let dy = car.y - p.y;
+                    let reachable = if PARKING {
+                        parking::reachable(dx, dy, p.angle, car_radius + travel + 0.05)
+                    } else {
+                        let radius = car_radius + ALONG[ALONG.len()-1] + crate::native_motion::trams::BODY_RADIUS + travel + 0.05;
+                        dx.abs() <= radius && dy.abs() <= radius && dx*dx + dy*dy <= radius*radius
+                    };
+                    reachable && parked_part_relevant(height, i, |part| self.body_height(v.id, part))
                 })
             };
             if actors.len() > local.len() {

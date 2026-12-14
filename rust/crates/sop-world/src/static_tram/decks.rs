@@ -261,7 +261,7 @@ pub(super) fn prepare(
         );
         m.work(rs.iter().map(|r| r.pts.len() as u64).sum())?;
     }
-    let (level_lines, work) = world.tram_level_lines((WORK - m.stats.work) as usize)?;
+    let (level_lines, work) = world.tram_level_lines((m.work_limit() - m.stats.work) as usize)?;
     m.work(work as u64)?;
     let scratch = tracks.capacity() * size_of::<Vec<Vec<Point>>>()
         + tracks

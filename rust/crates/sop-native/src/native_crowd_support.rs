@@ -23,6 +23,7 @@ pub(super) struct SupportPins {
     map: Weak<MapIndex>,
     tickets: Vec<Ticket>,
     published: bool,
+    scatter_start: Option<u8>,
     _memory: GraphMemory,
 }
 impl SupportPins {
@@ -40,6 +41,7 @@ impl SupportPins {
             map: Arc::downgrade(map),
             tickets,
             published: false,
+            scatter_start: None,
             _memory: memory,
         })
     }
@@ -75,7 +77,40 @@ impl SupportPins {
             tickets: &self.tickets,
         })
     }
-    pub(super) fn clear(&mut self) { self.tickets.clear(); }
+    // The constructor and Traffic prefix is immutable. A spawn cursor can
+    // query whole edges, reject an indoor path, then place on another edge.
+    // Once the batch has updated the roster, only the actual support probes
+    // need those extra tickets through handoff. The next unconsumed region
+    // remains independently cpu_required by Streaming, including on a hold.
+    pub(super) fn begin_scatter(&mut self) {
+        self.scatter_start.get_or_insert(self.tickets.len() as u8);
+    }
+    pub(super) fn finish_scatter_batch<T>(
+        &mut self,
+        cache: &Cache<T>,
+        coverage: &Coverage,
+        positions: impl Iterator<Item = [f64; 2]>,
+    ) -> Result<()> {
+        ensure!(!self.published, "cannot shrink published scatter support");
+        let start = usize::from(self.scatter_start.ok_or_else(||anyhow::anyhow!("scatter support phase"))?);
+        ensure!(start <= self.tickets.len(), "scatter support prefix");
+        self.capture(cache, coverage, None)?;
+        let mut live = [false; CAPACITY];
+        live[..start].fill(true);
+        // Same 8 m as native_crowd::source_support_ready. Include held and
+        // unpictured people. Validate all footprints before changing membership.
+        for [x, y] in positions {
+            for tile in coverage.source_support([[x-8., y-8.], [x+8., y+8.]])? {
+                if let Some(i) = self.tickets.iter().position(|t|t.tile == tile) {
+                    live[i] = true;
+                }
+            }
+        }
+        let mut keep = live.into_iter();
+        self.tickets.retain(|_| keep.next().unwrap());
+        Ok(())
+    }
+    pub(super) fn clear(&mut self) { self.tickets.clear(); self.scatter_start=None; }
     /// Once only at ready && was_constructing, before initial live support.
     /// Parking's real recipe homes have independent current claims by then.
     pub(super) fn release_constructor_membership<T>(&mut self,cache:&Cache<T>,map:&Arc<MapIndex>,epoch:u32)->Result<()>{

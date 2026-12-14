@@ -639,7 +639,7 @@ impl App {
             // roster. Fund the same rider and bag before the solve even if
             // no other road vehicle reaches this section of track.
             let rail_at=self.player_air.effects.as_ref().map_or(me,|c|c.me);
-            let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts(rail_at));
+            let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts::<false>(rail_at));
             let requests=traffic.into_iter().flat_map(|t|t.agents().iter().map(move|a|(a.vehicle(),t.actor_held(a.vehicle().id()),false)))
                 .chain(motion.into_iter().flat_map(|m|m.loose().iter().map(|a|(a.vehicle(),a.held(),true))))
                 .filter(|(v,held,loose)|v.car.cycle_rider().is_some()&&!held&&Some(v.id())!=owned_id&&(selected(v.id())||*loose||near(v.car.x,v.car.y,v.car.speed())
@@ -874,7 +874,7 @@ impl App {
         let me=self.player_air.current().map_or([self.game.walker.x,self.game.walker.y],|(_,s)|s.point);
         let rail_at=self.player_air.effects.as_ref().map(|c|c.me).or_else(||self.player_air.current().map(|(_,s)|s.point)).unwrap_or(if self.game.driving{[self.game.car.x,self.game.car.y]}else{[self.game.walker.x,self.game.walker.y]});
         let walker_query=walker.as_ref().map(Snapshot::car_query);
-        let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts(rail_at));
+        let rail=self.tram_service.owner.as_ref().map(|t|t.road_contacts::<true>(rail_at));
         let funicular=self.funicular.contact_frame();
         let fire_relevant=|id:sop_core::city_identity::CityActorId,car:&Car,support:&sop_core::support::Support,motion:&crate::native_motion::NativeMotion,traffic:&crate::native_traffic::NativeTraffic,registry:&crate::native_parking_registry::Registry|->Result<bool>{
             let height=support.height;

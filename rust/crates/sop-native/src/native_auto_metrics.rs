@@ -18,7 +18,7 @@ pub(crate) enum Event { Frame{interval_ms:f64,busy:bool},Work(f64) }
 const EVENTS:usize=SAMPLES+CALLBACKS;
 struct State {
     credit:TemporaryCpu,
-    context:Option<Context>, blocked:Blocked, epoch:u64, frame:u64,
+    context:Option<Context>, blocked:Blocked, automatic:bool, epoch:u64, frame:u64,
     hold_until:Instant, skipped:bool, submitted:bool, latest:Option<Sample>,
     samples:[Sample;SAMPLES], count:usize, write:usize, pending:usize,
     completed:u64, stale:u64, full:u64,
@@ -39,14 +39,18 @@ pub(crate) const CPU_BYTES:usize=size_of::<Owner>()+2*size_of::<usize>()+size_of
     +CALLBACKS*(size_of::<Completion>()+size_of::<Box<dyn FnOnce()+Send>>());
 
 impl State {
-    fn event(&mut self,at:Instant,event:Event){if self.event_count==EVENTS{self.full=self.full.saturating_add(1);self.invalidate(at);return;}let i=(self.event_read+self.event_count)%EVENTS;self.events[i]=Some((at,event));self.event_count+=1;}
+    fn event(&mut self,at:Instant,event:Event){
+        // Fixed presets have no policy consumer. Keep their measured samples
+        // without filling the Auto event ring and resetting timing every 120 frames.
+        if !self.automatic { return; }
+        if self.event_count==EVENTS{self.full=self.full.saturating_add(1);self.invalidate(at);return;}let i=(self.event_read+self.event_count)%EVENTS;self.events[i]=Some((at,event));self.event_count+=1;}
     fn clear(&mut self){self.count=0;self.write=0;self.latest=None;self.submitted=false;self.skipped=false;self.events.fill(None);self.event_read=0;self.event_count=0;}
     fn invalidate(&mut self, now:Instant){self.epoch=self.epoch.checked_add(1).expect("frame timing epoch exhausted");self.clear();self.hold_until=now+Duration::from_secs(4);}
 }
 impl Metrics {
     pub(crate) fn new<T>(cache:&Cache<T>)->Result<Self>{
         let credit=cache.reserve_temporary_cpu(CPU_BYTES).context("bounded actual frame/Queue timing CPU credit")?;
-        Ok(Self{owner:Arc::new(Owner{state:Mutex::new(State{credit,context:None,blocked:Blocked::Loading,epoch:0,frame:0,
+        Ok(Self{owner:Arc::new(Owner{state:Mutex::new(State{credit,context:None,blocked:Blocked::Loading,automatic:true,epoch:0,frame:0,
             hold_until:Instant::now(),skipped:false,submitted:false,latest:None,samples:[Sample::default();SAMPLES],count:0,write:0,pending:0,completed:0,stale:0,full:0,events:[None;EVENTS],event_read:0,event_count:0})})})
     }
     /// Existing incoming Cache boundary: prepay the SAME allocation and all its
@@ -62,11 +66,18 @@ impl Metrics {
     }
     #[cfg(test)]
     pub(crate) fn begin(&self,context:Context,blocked:Blocked,began:Instant,interval_ms:f64)->Frame{
-        self.begin_source(context,blocked,began,interval_ms,false)
+        self.begin_source(context,blocked,began,interval_ms,false,true)
     }
-    pub(crate) fn begin_source(&self,context:Context,blocked:Blocked,began:Instant,interval_ms:f64,busy:bool)->Frame{
+    pub(crate) fn begin_source(&self,context:Context,blocked:Blocked,began:Instant,interval_ms:f64,busy:bool,automatic:bool)->Frame{
         let mut s=self.owner.state.lock().unwrap();
         if s.context!=Some(context)||s.blocked!=blocked{s.invalidate(began);s.context=Some(context);s.blocked=blocked;}
+        if s.automatic != automatic {
+            // Retire old mode callbacks by epoch. The quality policy and
+            // existing visibility warmup retain their original deadlines.
+            s.epoch=s.epoch.checked_add(1).expect("frame timing epoch exhausted");
+            s.clear();
+            s.automatic=automatic;
+        }
         s.frame=s.frame.checked_add(1).expect("frame timing sequence exhausted");
         // ACKs normally arrive on the next poll. Keep their genuine completed
         // frame ID; never substitute a pending frame's latency or an FPS guess.
@@ -76,6 +87,11 @@ impl Metrics {
     }
     pub(crate) fn drain(&self,mut visit:impl FnMut(u64,Instant,Event)){let mut s=self.owner.state.lock().unwrap();while s.event_count>0{let i=s.event_read;let (at,event)=s.events[i].take().expect("funded timing event");s.event_read=(i+1)%EVENTS;s.event_count-=1;visit(s.epoch,at,event);}}
     pub(crate) fn block(&self,blocked:Blocked){let mut s=self.owner.state.lock().unwrap();s.invalidate(Instant::now());s.blocked=blocked;}
+    // The profile can observe a real ACK that arrived during a deferred
+    // redraw. Include its own capture index to distinguish repeated reads.
+    pub(crate) fn latest_ack(&self) -> Option<(u64, f64)> {
+        self.owner.state.lock().unwrap().latest.map(|m| (m.frame, m.queue_ms))
+    }
     pub(crate) fn status(&self,current:Context,allowed:bool)->serde_json::Value{
         let s=self.owner.state.lock().unwrap();let now=Instant::now();
         let active=allowed&&s.context==Some(current)&&s.submitted&&s.blocked==Blocked::Ready&&now>=s.hold_until;
@@ -156,12 +172,40 @@ mod tests{
         let mut events=Vec::new();metrics.drain(|_,_,event|events.push(event));assert_eq!(events.len(),4);
         assert!(matches!(events[0],Event::Frame{interval_ms:16.,busy:false}));assert!(matches!(events[1],Event::Frame{interval_ms:16.,busy:false}));
         assert!(matches!(events[2],Event::Work(6.)));assert!(matches!(events[3],Event::Work(26.)));
-        let busy=metrics.begin_source(context(),Blocked::Ready,now+Duration::from_millis(32),16.,true).submitted(now+Duration::from_millis(33)).unwrap();busy.complete(now+Duration::from_millis(35));
+        let busy=metrics.begin_source(context(),Blocked::Ready,now+Duration::from_millis(32),16.,true,true).submitted(now+Duration::from_millis(33)).unwrap();busy.complete(now+Duration::from_millis(35));
         let mut count=0;metrics.drain(|_,_,event|{if matches!(event,Event::Frame{busy:true,..}){count+=1;}});assert_eq!(count,1,"busy is a skip input, not a visibility/load epoch reset");
         let hidden=metrics.status(context(),false);assert_eq!(hidden["active"],false);assert_eq!(hidden["sample_count"],0);assert!(hidden["latest"].is_null());
         drop(metrics.begin(context(),Blocked::Ready,now+Duration::from_millis(40),16.));
         let s=metrics.owner.state.lock().unwrap();assert_eq!(s.count,0);assert!(s.latest.is_none());assert!(!s.submitted);
     }
+    #[test]
+    fn fixed_timing_rolls_without_auto_overflow_or_cross_mode_work() {
+        let c = cache(CPU_BYTES);
+        let metrics = Metrics::new(&c).unwrap();
+        let now = ready(&metrics,Instant::now());
+        let fixed = |at| metrics.begin_source(context(),Blocked::Ready,at,16.,false,false);
+        for i in 0..600 {
+            let at = now+Duration::from_millis(i*16);
+            fixed(at).submitted(at).unwrap().complete(at+Duration::from_millis(8));
+        }
+        let status = metrics.status(context(),true);
+        assert_eq!(status["completed"],600);
+        assert_eq!(status["capacity_refusals"],0);
+        assert_eq!(metrics.latest_ack().unwrap().1,8.);
+        metrics.drain(|_,_,_|panic!("fixed sample entered Auto"));
+        let at = now+Duration::from_secs(10);
+        let old = fixed(at).submitted(at).unwrap();
+        let auto = metrics.begin(context(),Blocked::Ready,at,16.).submitted(at).unwrap();
+        old.complete(at+Duration::from_millis(45));
+        assert!(metrics.latest_ack().is_none());
+        auto.complete(at+Duration::from_millis(47));
+        let mut events=Vec::new();
+        metrics.drain(|_,_,event| events.push(event));
+        assert_eq!(events.len(),2);
+        assert!(matches!(events[0],Event::Frame{busy:false,..}));
+        assert!(matches!(events[1],Event::Work(ms) if ms == 47.));
+    }
+
     #[test]
     fn retries_do_not_sample_or_discard_submitted_work() {
         let c=cache(CPU_BYTES);

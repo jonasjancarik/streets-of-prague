@@ -402,3 +402,56 @@ fn accepted_constructor_cohort_is_frozen_unknown_solid_and_never_promises_a_floo
     assert!(cohort.constructor_ground(&cache, &coverage, &Grid).is_err());
     cohort.clear();assert!(cohort.tickets().is_empty());assert_eq!(budget.usage().bytes,paid);
 }
+
+#[test]
+fn scatter_keeps_traffic_and_boundary_floors_but_releases_spent_edge_probes() -> anyhow::Result<()> {
+    use sop_core::network::{GraphBudget, GraphLimits};
+    use sop_world::{MapIndex, streaming::{Budget, Cache, Coverage, Demand, TileId}};
+    use std::{path::PathBuf, sync::Arc};
+    let data = std::env::var_os("SOP_TEST_DATA").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let map = Arc::new(MapIndex::decode(&std::fs::read(data.join("index.json"))?)?);
+    let coverage = Coverage::new(&map);
+    let budget = GraphBudget::new(GraphLimits { bytes: 128 * 1024 * 1024, ..Default::default() });
+    let mut pins = support::SupportPins::new(2, &map, &budget)?;
+    let paid = budget.usage().bytes;
+    // R467 inspector startup. Reproduce the full ticket pressure, using a
+    // controlled set of poses and a real four-tile support boundary.
+    let tiles = [
+        (52,67),(53,67),(52,65),(52,66),(53,66),(54,66),(54,67),(53,65),(51,65),
+        (51,64),(52,64),(55,66),(56,66),(52,68),(54,62),(54,63),(55,62),(55,63),
+        (54,65),(55,65),(51,66),(53,64),(52,63),(53,68),(56,65),(50,67),(51,67),
+        (54,64),(55,67),(55,64),(54,68),(53,63),(50,65),(54,61),(55,61),(54,69),
+        (55,68),(55,69),(56,68),(56,69),(51,68),(50,63),(51,63),(50,64),(56,67),
+        (52,69),(53,69),(56,64),(57,64),
+    ].map(|(i,j)| TileId(i,j));
+    let mut cache = Cache::new(Budget {tiles:49,jobs:2,cpu_bytes:1024,gpu_bytes:1024})?;
+    let row = |tile| Demand { tile, required:false, cpu_required:true, gpu_requested:false, priority:0 };
+    cache.reconcile(tiles.map(row))?;
+    loop {
+        let requests = cache.requests();
+        if requests.is_empty(){ break; }
+        for t in requests { assert!(cache.finish(t,Ok((1_u8,1)))); }
+    }
+    let tickets = tiles.map(|t| cache.resident(t).unwrap().ticket);
+    pins.add(tickets[0])?;
+    pins.begin_scatter();
+    for &ticket in &tickets[1..45] { pins.add(ticket)?; }
+    pins.begin_scatter(); // next partial publication cannot extend Traffic
+    let before = pins.tickets().to_vec();
+    let corner = [55.*map.tile-map.origin[0]+1.,63.*map.tile-map.origin[1]-1.];
+    assert!(pins.finish_scatter_batch(&cache,&coverage,[corner,[f64::NAN,0.]].into_iter()).is_err());
+    assert_eq!(pins.tickets(),before);
+    pins.finish_scatter_batch(&cache,&coverage,[corner].into_iter())?;
+    assert_eq!(pins.tickets(), &[tickets[0],tickets[14],tickets[15],tickets[16],tickets[17]]);
+    let mut required: Vec<_> = pins.tickets().iter().chain(&tickets[45..]).map(|t|row(t.tile)).collect();
+    coverage.require_source_support(&mut required,[[-4186.66,2664.61],[-4132.53,2804.6]])?;
+    cache.reconcile(required)?;
+    assert!(cache.requests().iter().any(|t| t.tile == TileId(52,62)));
+    pins.capture(&cache,&coverage,None)?;
+    pins.publish(2)?;
+    assert!(pins.finish_scatter_batch(&cache,&coverage,std::iter::empty()).is_err());
+    assert_eq!(pins.tickets().len(),5);
+    assert_eq!(budget.usage().bytes,paid);
+    Ok(())
+}
