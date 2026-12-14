@@ -426,7 +426,7 @@ impl App {
         self.funicular.ticket_was = ticket;
         let at = self.funicular.owner.poses[id].stop;
         if self.funicular.at == Some(None) && at.is_some() {
-            let roll = self.camera_random.draw();
+            let roll = self.transit_random.check();
             if self.funicular.pid.check(sop_core::money::CHECK_STOP, roll) {
                 self.police
                     .inspector

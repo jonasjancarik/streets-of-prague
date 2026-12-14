@@ -483,7 +483,7 @@ impl App {
             self.bus_service.ride_at = None;
             return Ok(());
         };
-        crate::native_bus_passenger::finish(owner,self.city_traffic.as_mut().context("bus actual Traffic")?,&mut self.bus_service.pid,self.bus_service.permit.as_ref(),self.police.inspector.as_mut(),&mut self.bus_service.ticket_was,&mut self.bus_service.ride_at,&mut self.progress,u64::from(self.scene_epoch),[self.game.walker.x,self.game.walker.y],&mut||self.camera_random.draw())
+        crate::native_bus_passenger::finish(owner,self.city_traffic.as_mut().context("bus actual Traffic")?,&mut self.bus_service.pid,self.bus_service.permit.as_ref(),self.police.inspector.as_mut(),&mut self.bus_service.ticket_was,&mut self.bus_service.ride_at,&mut self.progress,u64::from(self.scene_epoch),[self.game.walker.x,self.game.walker.y],&mut||self.transit_random.check())
     }
 
     pub(super) fn bus_interact(&mut self) -> Result<bool> {

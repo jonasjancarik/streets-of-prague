@@ -92,6 +92,7 @@ mod native_people_view;
 mod native_departures;
 mod native_departures_io;
 mod native_crash_camera;
+mod native_transit_random;
 #[cfg(feature="rapier-physics")]
 mod native_bridge;
 mod native_driver_impact;
@@ -1182,6 +1183,7 @@ struct App {
     last_person_crash: Option<audio::CrashSubmission>,
     camera_shake: f64,
     camera_jitter: [f64; 2],
+    transit_random: native_transit_random::TransitRandom,
     camera_random: sop_core::random::SessionRandom,
     crowd_visuals: Option<native_crowd_view::CivilianView>,
     avatar_donor_warm:Option<Box<native_avatar_donors::Warm>>,
@@ -13635,6 +13637,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         last_person_crash: None,
         camera_shake: 0.,
         camera_jitter: [0.; 2],
+        transit_random: Default::default(),
         camera_random: Default::default(),
         crowd_visuals: None,avatar_donor_warm:None,
         cycle_visuals: None,

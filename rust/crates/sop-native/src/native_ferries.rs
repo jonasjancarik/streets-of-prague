@@ -582,7 +582,7 @@ impl App {
             .pose(id)
             .context("actual ferry ride")?;
         if self.ferries.at == Some(None) && pose.stop.is_some() {
-            let roll = self.camera_random.draw();
+            let roll = self.transit_random.check();
             if self.ferries.pid.check(sop_core::money::CHECK_STOP, roll) {
                 self.police
                     .inspector

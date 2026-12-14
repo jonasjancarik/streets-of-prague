@@ -795,7 +795,7 @@ impl App {
             Ok(inspector.as_ref().is_some_and(|i|i.core.phase==sop_core::inspector::Phase::Decide&&i.core.place==sop_core::inspector::Where::Tram))
         };
         let alight=sop_app::tram_passenger::Frame{service:&mut owner.service,ride:&owner.ride,pid:&mut owner.pid,ticket_was:&mut self.tram_service.ticket_was,ride_at:&mut self.tram_service.ride_at,ticket_capture:&mut self.progress.ticket_capture}
-            .finish(&mut self.progress.wallet,self.progress.clock.t,&mut||self.camera_random.draw(),Some(&mut inspect))?;
+            .finish(&mut self.progress.wallet,self.progress.clock.t,&mut||self.transit_random.check(),Some(&mut inspect))?;
         if alight {
             self.tram_alight(false)?;
         }

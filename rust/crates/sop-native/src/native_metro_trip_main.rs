@@ -227,7 +227,7 @@ impl App {
             &mut self.progress,
             &world,
             ready.as_ref(),
-            &mut || self.camera_random.draw(),
+            &mut || self.transit_random.wait(),
         )?;
         if self.metro_trip.phase() == Some(Phase::Arriving) {
             self.tick_metro_trip(0.)?;
@@ -317,7 +317,7 @@ impl App {
                     if let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}
                     self.ticket_notice.metro_station(self.metro_trip.destination_name()?);
                     let dodging=self.metro_trip.take_dodging_arrival().context("Metro actual completion receipt absent")?;
-                    if let Some(i)=&mut self.police.inspector{i.arrived(dodging,dodging.then(||self.camera_random.draw()),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"actual inspector owner absent");}
+                    if let Some(i)=&mut self.police.inspector{i.arrived(dodging,dodging.then(||self.transit_random.check()),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"actual inspector owner absent");}
                     self.native_follow
                         .reset()
                         .map_err(|e| anyhow::anyhow!("Metro follow reset: {e:?}"))?;
@@ -405,6 +405,7 @@ impl App {
     }
     pub(super) fn metro_trip_status(&self) -> serde_json::Value {
         let mut status = self.metro_trip.status();
+        status["transit_random"] = self.transit_random.status();
         status["fares"] = self.metro_trip.fare_status(&self.progress.wallet);
         status["requested"] = self.streaming.is_some().into();
         let readiness = self.metro_trip_readiness();

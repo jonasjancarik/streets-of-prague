@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R508 Transit wait and inspection randomness (15 Dec 2026)
+
+The native host supplied Metro waits and fare checks from the same fixed-seed generator as camera shake. With no intervening draws the first surface stop sampled 0.000086, below 5% on every launch. Source metro.ts and main.ts use ambient Math.random here, separate from the seeded city. Native now draws from a process-randomized stream for transit only, once per line wait, reached stop transition or unpaid Metro arrival. Camera sampling cannot change the sequence. No forced encounter, seed override or change to the city RNG. Status records counts and the latest fare draw.
+
+Source money.ts paid/unpaid thresholds and repeat checks matched. Nine native checks passed including real Prague fares and both trip directions, inspector admission and late settlement. Strict native passed. The previous early catch remains recorded. Live call and arrest outcomes are open.
+
 ## R507 Private startup terrain preparation (15 Dec 2026)
 
 R498 fixed High finished 15 neighbour cooks at 3.60 s, GPU setup at 12.19 s and reached walking at 21.24 s. The next eight CPU requests were all in the border of the initial 16 homes. Full-city startup can now prepare that border during GPU setup. Private jobs share the existing job window, worker loans and graphics memory policy. They create no resident, navigation event, Scene or parking home. Live demand still needs its own ticket, admission, matching map, ground profile and worker credit. Capture and retry retain their ordinary paths. Unused payloads release under pressure or on leaving startup.
