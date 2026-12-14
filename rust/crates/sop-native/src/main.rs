@@ -12108,12 +12108,7 @@ impl ApplicationHandler<Event> for App {
                 let sync_phase=stream_phase("physics_sync");
                 if let Err(e)=self.synchronize_r1(){self.fail(event_loop,format!("R1 source admission: {e:#}"));return;}
                 drop(sync_phase);
-                if self.generation==0 && self.initializing && self.gpu.is_none() && !self.exit_requested
-                    && !self.suspended && !self.menu_loading && self.startup_pending()
-                    && let Some(stream)=&mut self.streaming
-                    && let Err(e)=stream.pump_cold_view(&self.game,&self.physics,&self.runtime,&self.proxy){
-                    self.fail(event_loop,format!("cold World preparation: {e:#}"));return;
-                }
+
                 let from=self.navigation_actor().point;
                 let city_phase=stream_phase("stream_city");
                 let play_options = self.play_options();
@@ -12212,7 +12207,7 @@ impl ApplicationHandler<Event> for App {
                     let constructor_required=true; // Current accepted constructor cohort, then real scatter support.
                     if let Err(error)=self.parking.follow_published(stream){self.fail(event_loop,format!("parking source support publication: {error:#}"));return;}
                     let pins=self.source_crowd.sync_support(stream,self.scene_epoch,self.menu_candidate.as_ref().map(|c|c.epoch),population_region)
-                        .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets,constructor_required));
+                        .and_then(|tickets|stream.set_crowd_constructor_tickets(tickets,constructor_required,self.startup_stock.as_ref().and_then(|stock|stock.load_now_target())));
                     if let Err(e)=pins{self.fail(event_loop,format!("Source constructor support: {e:#}"));return;}
                     if let Some(bounds)=population_region { stream.set_source_crowd_support(bounds); }
                     else if let Some(bounds)={#[cfg(feature="rapier-physics")]{prefix_support.filter(|p|p.cpu_only()).map(|p|p.region).or_else(||self.city_continuation.filter(|p|p.epoch==self.scene_epoch).and_then(|_|stream.consumer_support()))}#[cfg(not(feature="rapier-physics"))]{None}} {stream.set_consumer_support(bounds);}
@@ -12754,6 +12749,15 @@ impl ApplicationHandler<Event> for App {
         self.check_look();
         self.latch_scripted_product_error();
         if self.failure.is_some() { event_loop.exit(); return; }
+        // No regular redraw is requested until gpu.is_some(). Adapter and
+        // worker events still reach this boundary. Refill the same CPU job
+        // window after those events without polling or advancing the game.
+        if self.generation==0 && self.initializing && self.gpu.is_none() && !self.exit_requested
+            && !self.suspended && !self.menu_loading && self.startup_pending()
+            && let Some(stream)=&mut self.streaming
+            && let Err(e)=stream.pump_cold_view(&self.game,&self.physics,&self.runtime,&self.proxy){
+            self.fail(event_loop,format!("cold World preparation: {e:#}"));return;
+        }
         if self.options.lifecycle_smoke
             && let Some(start) = self.started
         {

@@ -129,6 +129,7 @@ pub struct Streaming {
     rider_support:Option<SupportRegion>,
     constructor_tickets:[Option<Ticket>;CPU_WORLDS],
     constructor_required:bool,
+    load_now_target:Option<[f64;2]>,
     constructor_replacement: Option<sop_world::streaming::Replacement>,
     pub(super) close:crate::native_close_facades::State,
     pub(super) benches:crate::native_benches::State,
@@ -347,10 +348,14 @@ impl Streaming {
         self.wires.receipt(&self.cache,ticket).or_else(||self.cache.resident(ticket.tile).filter(|r|r.ticket==ticket).and_then(|r|r.payload.as_ref()).and_then(|p|p.wires.as_ref().ok()))
     }
     pub(crate) fn cancel_city_source(&mut self){self.navigation.cancel_city();self.rider_support=None;self.clear_parking_source_claims();}
-    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool)->Result<()> {
+    pub(crate) fn set_crowd_constructor_tickets(&mut self,tickets:&[Ticket],required:bool,load_now_target:Option<[f64;2]>)->Result<()> {
         anyhow::ensure!(tickets.len()<=CPU_WORLDS,"Source constructor support ticket envelope");
         let mut next=[None;CPU_WORLDS];for (n,ticket) in tickets.iter().enumerate(){
             anyhow::ensure!(self.cache.resident(ticket.tile).is_some_and(|r|r.ticket==*ticket&&r.payload.is_some()),"Source constructor support owner retired");next[n]=Some(*ticket);
+        }
+        if self.load_now_target!=load_now_target {
+            self.load_now_target=load_now_target;
+            self.last_demand=None;
         }
         if next!=self.constructor_tickets||required!=self.constructor_required{self.constructor_tickets=next;self.constructor_required=required;self.last_demand=None;}
         // sync_support has consumed the opaque transfer, or the real cold
@@ -735,6 +740,7 @@ impl Streaming {
             rider_support:None,
             constructor_tickets:[None;CPU_WORLDS],
             constructor_required:true,
+            load_now_target:None,
             constructor_replacement:None,
             ground_spacing:None,
             ground_spacing_synced:None,roof_clutter:true,roof_clutter_synced:None,
@@ -1288,6 +1294,18 @@ impl Streaming {
             if self.bridge_rims.is_some() && game.driving && game.car_support.level.is_some_and(|l|l>0) {
                 for tile in crate::native_bridge::owners(&self.coverage,game,self.index.tile)? {
                     demand.push(sop_world::streaming::Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false});
+                }
+            }
+            // main.ts awaits loadNow(380) before constructor RNG. This is a CPU
+            // World obligation, independent of the current lens and GPU tier.
+            if let Some(target)=self.load_now_target {
+                let mut nearby=sop_world::streaming::NearbyTiles::new(128)?;
+                self.coverage.around(target,380.,&mut nearby)?;
+                for &(_,tile) in nearby.entries() {
+                    let owner=sop_world::streaming::Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false};
+                    if let Some(old)=demand.iter_mut().find(|row|row.tile==tile) {
+                        merge_demand_role(old,owner);
+                    } else {demand.push(owner);}
                 }
             }
             // Source anywhere loads its real initial380m cohort before Crowd,

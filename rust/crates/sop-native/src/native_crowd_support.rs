@@ -47,14 +47,18 @@ impl SupportPins {
     }
     /// Accepted CPU owners only, no new tile demand or speculative catchment.
     /// Membership uses the existing prepaid CPU ticket vector.
-    pub(super) fn capture_cohort<T>(&mut self, cache: &Cache<T>) -> Result<()> {
+    pub(super) fn capture_cohort<T>(&mut self, cache: &Cache<T>, homes:&[sop_world::streaming::TileId]) -> Result<()> {
         ensure!(
             self.tickets.is_empty() && !self.published,
             "Source constructor cohort already captured"
         );
-        for resident in cache.residents().filter(|r| r.payload.is_some()) {
-            self.add(resident.ticket)?;
+        // Optional view pages and the previous scene cannot change random draws.
+        ensure!(!homes.is_empty() && homes.len()<=CAPACITY,"Source loadNow tile count");
+        for (i,&tile) in homes.iter().enumerate() {
+            ensure!(!homes[..i].contains(&tile) && cache.resident(tile).is_some_and(|r|r.payload.is_some()),
+                "duplicate or missing Source loadNow World at constructor admission");
         }
+        self.tickets.extend(homes.iter().map(|&tile|cache.resident(tile).expect("preflighted loadNow World").ticket));
         Ok(())
     }
     pub(super) fn constructor_ground<'a, G: sop_core::play::Ground, T>(

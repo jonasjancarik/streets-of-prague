@@ -119,9 +119,27 @@ impl Navigation {
     pub(crate) fn built_up_receipts(&self)->impl Iterator<Item=(&Arc<sop_world::MapIndex>,&sop_world::built_up::Receipt)>{
         self.tiles.values().filter_map(|t|t.built_up.as_ref().map(|r|(&t.index,r)))
     }
-    pub(crate) fn world_walk_edges(&self) -> impl Iterator<Item=&Arc<sop_core::network::WalkEdge>> {
-        self.walk.edges().iter().filter(|edge| self.tiles.values().any(|receipt|
-            receipt.worlds > 0 && receipt.batches.1.edges().iter().any(|e| Arc::ptr_eq(e, edge))))
+    /// Keep graph insertion order, once per edge. A walk can have several
+    /// homes, and a routing-only receipt can already own its graph entry.
+    pub(crate) fn constructor_walk(&self, homes:&[TileId])
+        -> anyhow::Result<(sop_core::network::GraphMemory,Vec<Arc<sop_core::network::WalkEdge>>)> {
+        let batches=|| homes.iter().filter_map(|tile| self.tiles.get(tile))
+            .filter(|r| r.worlds>0).map(|r|r.batches.1.edges());
+        let count=batches().try_fold(0usize,|n,edges| n.checked_add(edges.len()))
+            .ok_or_else(||anyhow::anyhow!("Source walk batch size"))?;
+        let _scratch=self.walk.budget().reserve_memory(sop_world::streaming::checked_bytes([
+            count.checked_mul(size_of::<u64>()).ok_or_else(||anyhow::anyhow!("Source walk serial capacity"))?,64])?)?;
+        let mut ids=Vec::new();
+        ids.try_reserve_exact(count)?;
+        ids.extend(batches().flatten().map(|edge|edge.serial().0));
+        ids.sort_unstable();
+        ids.dedup();
+        let credit=self.walk.budget().reserve_memory(ids.len()*size_of::<Arc<sop_core::network::WalkEdge>>()+64)?;
+        let mut edges=Vec::new();
+        edges.try_reserve_exact(ids.len())?;
+        edges.extend(self.walk.edges().iter().filter(|e|ids.binary_search(&e.serial().0).is_ok()).cloned());
+        anyhow::ensure!(edges.len()==ids.len(),"Source walk graph lost a current World edge");
+        Ok((credit,edges))
     }
     pub(crate) fn city_is_held(&self)->bool {self.city_hold.stamp.is_some()}
     pub(crate) fn city_hold_ready(&self)->bool {self.receipts.len()<=CITY_WORLD_RECEIPTS}
@@ -282,6 +300,9 @@ impl Navigation {
             .near(&self.nearby)
             .map_err(|_| Error::Missing(Missing::GraphCoverage))?;
         sound_surface::tyre_surface(x, y, true, near.drive())
+    }
+    pub(crate) fn owns_world(&self, ticket:Ticket)->bool {
+        self.receipts.get(&ticket)==Some(&ticket.tile)
     }
     pub fn next_ticket(&self) -> Option<Ticket> {
         self.pending.front().copied()
@@ -623,6 +644,36 @@ pub(crate) mod tests {
         // slot; it never installs an old epoch's result into another prefix.
         nav.reconcile_metadata(index,6,&[TileId(0,0)]).unwrap();let work=nav.next_metadata_work().unwrap().unwrap();nav.hold_city((6,8)).unwrap();assert_eq!(nav.complete_metadata(work.prepare(metadata_bytes(TileId(0,0)))).unwrap(),MetadataCompletion::Deferred);
         nav.cancel_city();assert_eq!(nav.pending_metadata_jobs(),0);assert!(nav.city_hold.finished.is_none());assert!(!nav.tiles.contains_key(&TileId(0,0)));assert!(nav.release_city((6,8)).is_err());
+    }
+    #[test]
+    fn load_now_excludes_optional_walk_edges_in_both_completion_orders() {
+        for reverse in [false,true] {
+            let mut cache=cache();
+            cache.reconcile([demand(0),demand(1)]).unwrap();
+            let mut tickets=cache.requests();
+            if reverse {tickets.reverse();}
+            let mut nav=Navigation::default();
+            let homes=[TileId(0,0)];
+            let mut installed=false;
+            for ticket in tickets {
+                let mut p=payload(ticket.tile,false);
+                if ticket.tile.0==1 {
+                    p.navigation.as_mut().unwrap().walk[0].id="optional".into();
+                }
+                cache.finish(ticket,Ok((p,1)));
+                nav.queue(ticket);
+                assert!(!nav.owns_world(ticket));
+                nav.install_next(&cache);
+                assert!(nav.owns_world(ticket));
+                installed |= ticket.tile==homes[0];
+                assert_eq!(nav.constructor_walk(&homes).unwrap().1.len(),usize::from(installed));
+            }
+            assert_eq!(nav.walk.edges().len(),2);
+            let (_credit,edges)=nav.constructor_walk(&homes).unwrap();
+            let edge=&edges[0];
+            assert_eq!(edge.raw().id,"shared");
+            assert_eq!(nav.constructor_walk(&[TileId(0,0),TileId(1,0)]).unwrap().1.len(),2);
+        }
     }
     #[test]
     fn metadata_and_world_share_one_receipt_through_real_cache_generations_and_retirement() {

@@ -314,7 +314,10 @@ impl State {
     fn close(&mut self, note: Notice) {
         *self = Self {
             note,
-            note_t: 5.,
+            // The marker animation clock belongs to Taxis across orders.
+            marker_clock: self.marker_clock,
+            scale: 1.,
+            note_t: if matches!(note,Notice::None|Notice::Arrived){0.}else{5.},
             ..Default::default()
         };
     }
@@ -398,12 +401,13 @@ impl App {
                 {
                     self.taxi = State {
                         phase: Phase::Menu,
+                        marker_clock:self.taxi.marker_clock,
                         scale: 1.,
                         ..Default::default()
                     };
                 }
                 Phase::Off => return false,
-                Phase::Menu => self.taxi = Default::default(),
+                Phase::Menu => self.taxi.close(Notice::None),
                 Phase::Riding => {}
                 _ => self.taxi.pending = Some(Action::Cancel),
             }
@@ -611,6 +615,7 @@ impl App {
             self.game.walker_support.track(&world, w.x, w.y);
             if let Some((firm, cost)) = fare {
                 let paid = self.progress.wallet.take(cost.into(), "taxi");
+                self.ticket_notice.taxi_fare(firm,paid,self.pause_menu.status().language);
                 payment = Some((firm, paid));
             }
             self.eye_camera = Default::default();
@@ -652,9 +657,11 @@ impl App {
         if dt <= 0. {
             return Ok(None);
         }
-        self.taxi.note_t -= dt;
-        if matches!(self.taxi.phase, Phase::Coming | Phase::Waiting) {
-            self.taxi.marker_clock += dt;
+        if !self.taxi.preparing() {
+            self.taxi.note_t -= dt;
+            if matches!(self.taxi.phase, Phase::Coming | Phase::Waiting) {
+                self.taxi.marker_clock += dt;
+            }
         }
         if !self.taxi.busy() {
             return Ok(None);
@@ -832,7 +839,7 @@ impl State {
         let enter = if pad { "X" } else { "E" };
         match self.phase {
             Phase::Off => {
-                self.note.write(&mut self.rows[1], self.paid, cs);
+                self.note.write(&mut self.rows[1], None, cs);
                 return Some(&self.rows[..2]);
             }
             Phase::Menu => {
@@ -851,11 +858,15 @@ impl State {
                 {
                     let _ = write!(
                         self.rows[i + 1],
-                        "{} {}  {name}   {} Kč + {} Kč/km",
+                        "{} {}  {name}   {} Kč + {} Kč/km{}",
                         if self.selected == i { ">" } else { " " },
                         i + 1,
                         FIRMS[i].start(),
-                        [36, 24, 26][i]
+                        [36, 24, 26][i],
+                        match (FIRMS[i].app(),cs) {
+                            (true,true)=>"  Aplikace, jede rychle",(true,false)=>"  App, drives fast",
+                            (false,true)=>"  Mávni na taxi",(false,false)=>"  Hail a passing cab",
+                        }
                     );
                 }
                 return Some(&self.rows[..4]);
@@ -867,8 +878,8 @@ impl State {
         let c = &a.vehicle().car;
         let _ = write!(
             self.rows[0],
-            "   {:?}   {:.0} km/h",
-            order.firm,
+            "   {}   {:.0} km/h",
+            match order.firm {Firm::Street=>if cs{"Pouliční"}else{"Street"},Firm::Zipp=>"Zipp",Firm::Hopla=>"Hopla"},
             (a.speed() * 3.6).round()
         );
         if self.riding() {
@@ -953,17 +964,35 @@ impl State {
             } else if distance < 7. {
                 let _ = write!(
                     self.rows[1],
-                    "{enter} {}",
+                    "{}   {enter} {}",
+                    if cs { "Taxi čeká u chodníku" } else { "Waiting at the kerb" },
                     if cs { "Nastoupit" } else { "Get in" }
                 );
             } else {
                 self.rows[1].push_str(if cs {
-                    "Dojděte k taxi"
+                    "Taxi čeká u chodníku. Dojdi ke žluté značce"
                 } else {
-                    "Walk up to your taxi"
+                    "Waiting at the kerb. Walk to the yellow marker"
                 });
             }
             Some(&self.rows[..2])
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn closing_a_booking_keeps_the_beacon_phase_and_separates_notes_from_fares() {
+        let mut state=State { phase:Phase::Riding,marker_clock:4.25,scale:6.,metres:250.,..Default::default() };
+        for note in [Notice::Arrived,Notice::None,Notice::Crash,Notice::Broke,Notice::Cancelled] {
+            state.close(note);
+            assert!(!state.busy());
+            assert_eq!(state.scale,1.);
+            assert_eq!(state.metres,0.);
+            assert_eq!(state.marker_clock,4.25);
+            assert_eq!(state.note_t,if matches!(note,Notice::Arrived|Notice::None){0.}else{5.});
         }
     }
 }

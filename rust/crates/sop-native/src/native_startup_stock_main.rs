@@ -213,6 +213,10 @@ impl App {
                 kind,
             )?);
         }
+        if self.startup_stock.as_ref().unwrap().wanted().iter().any(|&tile|
+            !stream.cache.resident(tile).is_some_and(|r|r.payload.is_some() && stream.navigation.owns_world(r.ticket))) {
+            return Ok(false);
+        }
         if stream.index().is_source_anywhere()&&self.startup_stock.as_ref().unwrap().wanted().iter().any(|t|!stream.cache.playable(*t)){
             return Ok(false);
         }

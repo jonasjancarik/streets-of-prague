@@ -140,6 +140,9 @@ impl State {
     pub fn needed_position(&self) -> Option<[f64; 2]> {
         if self.committed { None } else { self.needed }
     }
+    pub fn load_now_target(&self) -> Option<[f64;2]> {
+        (!self.committed).then_some(self.target)
+    }
     pub fn wanted(&self) -> &[TileId] {
         if self.committed {
             &[]

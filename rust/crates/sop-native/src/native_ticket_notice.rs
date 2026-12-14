@@ -35,6 +35,16 @@ impl TicketNotice {
         self.style=Banner::Alert;
         self.left=3.5;
     }
+    pub fn taxi_fare(&mut self,firm:sop_core::traffic::taxi::Firm,paid:f64,lang:Lang){
+        use sop_core::traffic::taxi::Firm;
+        use std::fmt::Write;
+        let name=match firm{Firm::Street=>"Taxi",Firm::Zipp=>"Zipp",Firm::Hopla=>"Hopla"};
+        let cs=lang==Lang::Cs;
+        self.show(if cs{"Jízdné "}else{""});
+        self.text.push_str(name);
+        if !cs {self.text.push_str(" fare");}
+        write!(self.text,": {}",sop_core::money::kc(paid,cs)).unwrap();
+    }
     pub fn radio_failed(&mut self,station:&str,lang:Lang){
         self.show(station);
         self.text.push_str(if lang==Lang::Cs{" teď nehraje"}else{" isn’t playing right now"});
@@ -238,6 +248,26 @@ mod tests {
                 notice.advance(0.61);
                 assert_eq!(notice.message(), None);
             }
+        }
+    }
+
+    #[test]
+    fn taxi_banner_uses_actual_wallet_payment_and_the_shared_notice_lifetime(){
+        use sop_core::traffic::taxi::Firm;
+        let mut notice=TicketNotice::default();
+        for (firm,lang,expected) in [
+            (Firm::Street,Lang::En,"Taxi fare: 37 Kč"),
+            (Firm::Zipp,Lang::Cs,"Jízdné Zipp: 37 Kč"),
+            (Firm::Hopla,Lang::En,"Hopla fare: 37 Kč"),
+        ]{
+            let mut p=progress();
+            p.wallet.balance=37.;
+            let paid=p.wallet.take(f64::from(firm.fare(1000.).unwrap()),"taxi");
+            notice.taxi_fare(firm,paid,lang);
+            assert_eq!(p.wallet.balance,0.);
+            assert_eq!(notice.message(),Some(expected));
+            notice.advance(2.61);
+            assert_eq!(notice.message(),None);
         }
     }
 

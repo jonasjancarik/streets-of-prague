@@ -15,7 +15,7 @@ fn completed_parking_constructor_view_retires_once_before_new_scatter_pins(){
     let homes=[TileId(51,61),TileId(52,61)];
     cache.reconcile(homes.map(|tile|Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false})).unwrap();
     let tickets=cache.requests();for t in &tickets{assert!(cache.finish(*t,Ok((1,1))));}
-    pins.capture_cohort(&cache).unwrap();let original=pins.tickets().to_vec();
+    pins.capture_cohort(&cache,&homes).unwrap();let original=pins.tickets().to_vec();
     let claimed:Vec<_>=tickets.iter().copied().map(Some).collect();
     let current=|t|support::claimed_source_home(&cache,&claimed,t,|p|*p==1);
     assert!(!support::parking_constructor_inputs_ready(true,tickets.iter().copied(),|_|panic!("unfinished parking must not inspect/publish")));
@@ -358,9 +358,13 @@ fn accepted_constructor_cohort_is_frozen_unknown_solid_and_never_promises_a_floo
     let tickets = cache.requests();
     assert!(cache.finish(tickets[0], Ok((1, 100))));
     assert!(cache.coarse_ready(tickets[0], 100));
-    cohort.capture_cohort(&cache).unwrap();
+    let homes=[tickets[0].tile];
+    assert!(cohort.capture_cohort(&cache,&[tickets[0].tile,tickets[1].tile]).is_err());
+    assert!(cohort.capture_cohort(&cache,&[tickets[0].tile,tickets[0].tile]).is_err());
+    assert!(cohort.tickets().is_empty());
+    cohort.capture_cohort(&cache,&homes).unwrap();
     assert_eq!(cohort.tickets(), [tickets[0]]);
-    assert!(cohort.capture_cohort(&cache).is_err());
+    assert!(cohort.capture_cohort(&cache,&homes).is_err());
     // Later unrelated completion cannot expand this already chosen Source view.
     assert!(cache.finish(tickets[1], Ok((1, 100))));
     assert!(cache.coarse_ready(tickets[1], 100));

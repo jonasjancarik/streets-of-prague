@@ -47,10 +47,10 @@ impl State {
         self.cold=None;self.support=None;self.parking_epoch=None;
         self.attempt=None;self.error=None;self.wait=None;
     }
-    pub(super) fn begin_parking_support(&mut self,stream:&Streaming,epoch:u32)->Result<()>{
+    pub(super) fn begin_parking_support(&mut self,stream:&Streaming,epoch:u32,homes:&[sop_world::streaming::TileId])->Result<()>{
         if self.support.as_ref().is_some_and(|s|s.matches(epoch,stream.index())){self.parking_epoch=Some(epoch);return Ok(());}
         let mut pins=support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?;
-        pins.capture_cohort(&stream.cache)?;self.support=Some(pins);self.parking_epoch=Some(epoch);Ok(())
+        pins.capture_cohort(&stream.cache,homes)?;self.support=Some(pins);self.parking_epoch=Some(epoch);Ok(())
     }
     pub(super) fn constructing(&self) -> bool { self.cold.as_ref().is_some_and(|c| !c.crowd.source_constructors_complete()) }
     pub(super) fn sync_support(&mut self, stream: &Streaming, epoch: u32,
@@ -199,14 +199,15 @@ impl App {
             self.source_crowd.cold = None;
             self.source_crowd.support = None;
         }
+        let homes=self.startup_stock.as_ref().context("Source constructor loadNow scope")?.wanted();
         if self.source_crowd.cold.is_none() {
             let memory = stream.navigation.drive.budget().reserve_memory(std::mem::size_of::<Cold>() + 2 * std::mem::size_of::<usize>())?;
-            let count = stream.navigation.world_walk_edges().count();
-            if count == 0 {anyhow::ensure!(!stream.index().is_source_anywhere(),"Source anywhere completed cohort has no walkable edges");return Ok(false);}
+            let (_list,edges)=stream.navigation.constructor_walk(homes)?;
+            if edges.is_empty() {anyhow::ensure!(!stream.index().is_source_anywhere(),"Source anywhere completed cohort has no walkable edges");return Ok(false);}
             // Source constructs synchronously against this accepted cohort.
             // Missing neighbors are solid, not new asynchronous tile requests.
             let mut support=if self.source_crowd.parking_epoch==Some(epoch){self.source_crowd.support.take().context("parking constructor support owner absent")?}else{support::SupportPins::new(epoch,stream.index(),stream.navigation.drive.budget())?};
-            if self.source_crowd.parking_epoch!=Some(epoch){support.capture_cohort(&stream.cache)?;}
+            if self.source_crowd.parking_epoch!=Some(epoch){support.capture_cohort(&stream.cache,homes)?;}
             let ids = self.fresh_city_ids(stream.navigation.drive.budget())?;
             let mut random = self.random;
             let before = random.draws();
@@ -218,11 +219,6 @@ impl App {
             self.parking.bind_queries(stream,epoch,&mut traffic,&mut people)?;
             let mut crowd = native_crowd::NativeCrowd::new_source(&stream.navigation.walk, ids.clone(),
                 native_crowd::local_capacity(self.options.trams, self.options.fire_brigade), self.source_crowd_settings())?;
-            let count = stream.navigation.world_walk_edges().count();
-            if count == 0 { return Ok(false); }
-            let _list = stream.navigation.drive.budget().reserve_memory(count * std::mem::size_of::<Arc<sop_core::network::WalkEdge>>() + 64)?;
-            let mut edges = Vec::new(); edges.try_reserve_exact(count)?;
-            edges.extend(stream.navigation.world_walk_edges().cloned());
             crowd.set_source_coverage(&stream.coverage,stream.index())?;
             crowd.set_source_constructor_topology(sop_core::crowd::PopulationTopology::prepare(&stream.navigation.walk, &edges)?)?;
             self.source_crowd.support = Some(support);

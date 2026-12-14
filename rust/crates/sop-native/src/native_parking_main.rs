@@ -319,28 +319,22 @@ impl App {
         if !live&&self.parking.candidate_ids(epoch, target).is_some() { return self.prepare_parking_picture_capacity(); }
         let Some(signals)=self.traffic_signals.source().cloned()else{self.parking.wait=Some("actual parking signal catalogue");return Ok(false);};
         if !self.prepare_parking_lamp_source()? { return Ok(false); }
-        // Continue has released the start choice, but the menu camera still
-        // belongs to the old picture. Its render pins are not parking births
-        // for the pending scene. Use the same loadNow cohort as menu restore.
-        // Live additions and retirements still use the full semantic view.
-        let continuing = !live && self.start.screen.is_open() && self.start.released
-            && self.pending_restore.as_ref().is_some_and(|r| r.target == target);
-        let keep=if continuing { None } else { self.parking_semantic_keep(Some(target))? };
-        if keep.is_none()&&live {self.parking.wait=Some("Source parking semantic view pending");return Ok(false);}
-        let (Some(stream), Some(mvp)) = (&mut self.streaming, &self.mvp) else { return Ok(false); };
-        let keep=if let Some(keep)=keep{keep}else{
-            // Cold construction has its genuine loadNow target even before a
-            // camera exists. Retained CPU collision pages elsewhere are not births.
-            let mut selected=[None;49];let mut len=0;
-            for r in stream.cache.residents().filter(|r|r.payload.is_some()){
-                if stream.coverage.source_keeps_tile(r.ticket.tile,target,380.)? {
-                    anyhow::ensure!(len < selected.len(), "cold parking Source view exceeds 49 homes");
-                    selected[len]=Some(r.ticket.tile);
-                    len+=1;
-                }
-            }
+        // Use the same loadNow list as the Crowd constructors. Only live
+        // parking includes mirrors, menu holds and the moving camera.
+        let homes=self.startup_stock.as_ref().map(|stock|stock.wanted()).unwrap_or_default();
+        let keep=if live {
+            let Some(keep)=self.parking_semantic_keep(Some(target))? else {
+                self.parking.wait=Some("Source parking semantic view pending");
+                return Ok(false);
+            };
+            keep
+        } else {
+            anyhow::ensure!(!homes.is_empty() && homes.len()<=49,"cold parking Source view outside home capacity");
+            let mut selected=[None;49];
+            for (slot,&tile) in selected.iter_mut().zip(homes){*slot=Some(tile);}
             selected
         };
+        let (Some(stream), Some(mvp)) = (&mut self.streaming, &self.mvp) else { return Ok(false); };
         if self.parking.cold.as_ref().is_some_and(|c|if live{!c.same_scene(stream.index(),epoch)||!self.parking.live_mode}else{!c.matches(stream.index(),epoch,target)||self.parking.live_mode}) { self.parking.cancel_candidate(Some(&mut *stream)); }
         if self.signal_head_placement.is_none(){self.signal_head_placement=Some(native_signal_placement::State::new(signals,stream.index(),&stream.navigation.drive)?);}
         self.signal_head_placement.as_mut().unwrap().sync_graph(&stream.navigation.drive,stream.navigation.revision())?;
@@ -353,7 +347,7 @@ impl App {
                 let Some(next)=Cohort::live(stream.index(),&stream.cache,stream.navigation.drive.budget(),(epoch,target,night,self.parking.serial),&known,&keep)?else{return Ok(true);};
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=true;
             }else{
-                self.source_crowd.begin_parking_support(stream, epoch)?;
+                self.source_crowd.begin_parking_support(stream, epoch,homes)?;
                 let mut next=Cohort::new(stream.index(), epoch, target, night, &stream.cache, stream.navigation.drive.budget(),&keep)?;next.seed_serial(self.parking.serial)?;
                 self.parking.cold=Some(Box::new(next));self.parking.live_mode=false;
             }
