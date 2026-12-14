@@ -5,7 +5,7 @@ use crate::{
     city_cars::near::dents::Dents,
     diagnostics::DrawStats,
     source_scene::{SCENE_FORMAT, SourceProfile},
-    source_shaders::{self, Family},
+    source_shaders,
 };
 use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, heavy_road::PreparedHeavyRoad};
@@ -267,7 +267,7 @@ pub fn frame_cpu_bytes() -> usize {
         + MAX_INSTANCES * (size_of::<Packed>() + size_of::<Instance>() + size_of::<(u64, u32)>())
 }
 pub fn shader() -> Result<String> {
-    let s = source_shaders::atmosphere_shader(Family::World)?;
+    let s = source_shaders::vehicle_atmosphere()?;
     let at = s
         .find("@vertex fn vs_main")
         .context("heavy Source shader seam")?;

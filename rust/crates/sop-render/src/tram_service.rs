@@ -5,7 +5,7 @@ use crate::{
     Renderer,
     diagnostics::DrawStats,
     source_scene::{SCENE_FORMAT, SourceProfile},
-    source_shaders::{self, Family},
+    source_shaders,
 };
 use anyhow::{Context, Result, ensure};
 use sop_world::models::{ModelIdentity, tram_service::PreparedTrams};
@@ -354,7 +354,7 @@ impl ReadyTrams {
     }
 }
 pub fn shader() -> Result<String> {
-    let s = source_shaders::atmosphere_shader(Family::World)?;
+    let s = source_shaders::vehicle_atmosphere()?;
     let at = s
         .find("@vertex fn vs_main")
         .context("tram Source vertex seam")?;

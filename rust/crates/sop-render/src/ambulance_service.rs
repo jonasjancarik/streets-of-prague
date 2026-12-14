@@ -7,7 +7,7 @@ use crate::{
     diagnostics::DrawStats,
     hatch::{ExternalWheels, HatchPose},
     source_scene::{SCENE_FORMAT, SourceProfile},
-    source_shaders::{self, Family},
+    source_shaders,
 };
 use anyhow::{Context, Result, ensure};
 use sop_core::city_identity::CityActorId;
@@ -271,7 +271,7 @@ impl ReadyAmbulances {
     }
 }
 pub fn shader() -> Result<String> {
-    let s = source_shaders::atmosphere_shader(Family::World)?;
+    let s = source_shaders::vehicle_atmosphere()?;
     let at = s
         .find("@vertex fn vs_main")
         .context("medical Source shader seam")?;

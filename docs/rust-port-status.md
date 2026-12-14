@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R511 Vehicle highlights under street shadows (15 Dec 2026)
+
+CarPool, tram shell and StreetVehicleMesh sun receivers now apply the same cloud and directional visibility to diffuse and Phong highlights. Bus, heavy and emergency finishes reuse a single lamp lookup for coat and diffuse. Tram panes and fleet numbers are separate meshes, unlike the funicular's grouped glass. Eleven checks passed including shared and portable shader validation, with the installed tram anchor fixture skipped. Integrated daylight, night and recovery views pending.
+
 ## R510 Landmark floodlights and night map alignment (15 Dec 2026)
 
 Source webgpu/buildings.ts and lamps.ts light surveyed walls and roofs irrespective of their upward normals. Native landmarks now use that 10–62 m fade and 1.1 luminance ceiling on both decks. Level 1 reads the unobstructed OPEN height and colour, levels 2–3 snap the near map to the actual half-width texel grid, and the kept correction carries no reference height. Thirteen focused renderer checks and strict native and shared wasm compilation passed. Pending live eye/overhead comparison and motion. The existing level 2–3 vehicle and wall bands remain unexplained.

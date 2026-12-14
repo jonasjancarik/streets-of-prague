@@ -311,6 +311,27 @@ pub fn atmosphere_shader(f: Family) -> Result<String> {
     s=s.replace("source_cloud(world),1.)", "source_cloud(world)*source_sun_visibility(world,n),1.)");
     Ok(format!("{ATMOSPHERE_BINDINGS}\n{lamp}\n{sun}\n{s}"))
 }
+/// CarPool pages and rail vehicles use the same direct light for the
+/// Lambert and Phong terms. A separate tram pane does not inherit the
+/// shell's receiveShadow, whereas both StreetVehicleMesh groups do.
+pub(crate) fn vehicle_atmosphere() -> Result<String> {
+    let mut source = atmosphere_shader(Family::World)?;
+    let at = source.find("@vertex fn vs_main").context("vehicle lighting seam")?;
+    source.insert_str(at, r#"
+struct VehicleLight { diffuse: vec3<f32>, lamps: vec3<f32>, direct: f32 };
+fn vehicle_light(c:vec3<f32>,n:vec3<f32>,w:vec3<f32>,receiver:bool,lamp_lit:bool)->VehicleLight {
+    var direct=source_cloud(w);
+    if receiver {direct*=source_sun_visibility(w,n);}
+    var lamps=vec3(0.);
+    if lamp_lit {lamps=source_lamp_light(w,n,false);}
+    let hemi=base_hemi(n,light.sky.xyz,light.ground.xyz);
+    let diffuse=base_lambert(c,n,light.sun.xyz,light.radiance.xyz,hemi,direct,1.)+c*lamps;
+    return VehicleLight(diffuse,lamps,direct);
+}
+"#);
+    Ok(source)
+}
+
 /// Exact clamp-to-edge linear compositing of the finished UNORM world canvas.
 /// No additional OETF/grade, sampler or bind-group slot is introduced.
 pub const OUTPUT_SCALE_WGSL:&str=r#"
@@ -508,6 +529,8 @@ mod tests {
             ("NearCars",crate::near_city_cars::shader(Some(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
             ("Coupe",crate::formed_coupe::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost)),
             ("Sedan",Ok(crate::formed_sedan::shader(crate::source_scene::SourceProfile::BaseLightingAtmosphereNoPost))),
+            ("TramService",crate::tram_service::shader()),
+            ("Funicular",crate::funicular::shader()),
             ("Bus",crate::bus_service::shader()),
             ("Heavy",crate::heavy_road::shader()),
             ("Medical",crate::ambulance_service::shader()),
@@ -556,6 +579,14 @@ mod tests {
                 assert!(source.contains("@location(5) wear_original:vec3<f32>"),"{family} preserves original color");
             }
             if matches!(family,"SimplePeople"|"SimplePeopleBase"|"SimplePeopleLegacy"|"GroundBags"|"GroundBagsBase"|"GroundBagsLegacy"){assert!(!source.contains("@fragment fn fs_traffic("),"{family} has no car fragment");assert!(source.contains("@fragment fn fs_main("));}
+            if matches!(family,"TramService"|"Funicular"|"Bus"|"Heavy"|"Medical"|"Fire") {
+                assert_eq!(source.matches("direct*=source_sun_visibility(w,n)").count(),1);
+                assert!(source.contains("illumination.direct)"),"{family} shared Phong visibility");
+                assert!(source.contains("illumination.diffuse"));
+                assert!(!source.contains("source_cloud(i.world)"));
+                if family=="TramService" {assert!(source.contains("i.surface!=2u&&i.surface!=4u,i.surface<2u"));}
+                if family=="Funicular" {assert!(source.contains("i.role!=4u,i.role<2u"));}
+            }
             if family=="Landmarks"{assert!(source.contains("out.wear_original=vec3(1.);"));assert!(source.contains("traffic_out.wear_original=color;"));}
             if matches!(family,"ShelterChips"|"ShelterChipsBase"){assert_eq!(source.matches("in.world),in.alpha)").count(),2);assert!(source.contains("source_lambert(source_world_color(in),normalize(in.normal),in.world),1.)"));}
             if family=="LandUse"{assert!(source.contains("@location(6) lay:f32"));assert!(source.contains("@location(4) wear_local:vec3<f32>"));assert!(source.contains("@location(5) wear_original:vec3<f32>"));}
