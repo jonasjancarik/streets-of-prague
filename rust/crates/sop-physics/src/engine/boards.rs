@@ -125,7 +125,7 @@ impl Scene {
     pub fn board_status(&self) -> serde_json::Value {
         serde_json::json!({"capacity":CAPACITY,"same_prop_pool":32,"body_mass":MASS,"tough":TOUGH,"give":GIVE,"records_bytes":Self::board_record_capacity_bytes(),"active":self.props.iter().filter_map(|p|{let b=of(p)?;let(c,q)=self.backend.pose(p.body);Some(serde_json::json!({"source":{"ticket":b.key().ticket,"wall":b.key().wall,"bay":b.ordinal(),"digest":b.key().digest},"centre":c,"rotation":q,"detached":p.detached,"sleeping":self.backend.sleeping(p.body),"body_handle":p.body.body.into_raw_parts()}))}).collect::<Vec<_>>()})
     }
-    pub fn remaining_board_capacity(&self)->usize{CAPACITY.min(self.base_prop_capacity()-self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)|PropSource::Board(_))).count()).min(self.limits.props-self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count())}
+    pub fn remaining_board_capacity(&self)->usize{CAPACITY.min(self.base_prop_capacity()-(self.base_prop_count()-self.board_count())).min(self.limits.props-self.props.iter().filter(|p|!matches!(p.source,PropSource::Board(_))).count())}
     pub fn board_count(&self) -> usize {
         self.props.iter().filter(|p|matches!(p.source,PropSource::Board(_))).count()
     }

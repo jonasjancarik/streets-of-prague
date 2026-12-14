@@ -41,7 +41,7 @@ export function check(s){
  assert(p?.requested&&p.compiled&&p.r2_requested&&p.profile===profile&&p.ready&&p.r2_ready&&!p.error&&!p.scene?.fault,'real R2 owner/readiness unavailable');
  sceneBudget(p);
  const props=scenePropCounts(p);
- assert(p.home_rows.length+props.boards+props.benches<=32&&p.scene.props===p.home_rows.length+props.boards+props.benches+props.posts&&p.poses.length===p.home_rows.length);
+ assert(p.home_rows.length+props.boards+(p.scene.furniture_pool===undefined?props.benches:0)<=32&&p.scene.props===p.home_rows.length+props.boards+props.benches+props.posts&&p.poses.length===p.home_rows.length);
  assert.deepEqual(p.poses.map(x=>x.row),p.home_rows);assert(p.required.some(t=>same(t,p.home)),'same Scene lost genuine source support');
  if(!p.scene.steps){assert(p.r2===null||p.r2.active);return p;}
  if(s.player_vehicle?.original_present===false&&!s.game.driving){

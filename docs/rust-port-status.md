@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R499 Dense street furniture and population replay (14 Dec 2026)
+
+R498 frozen 0bc7d92d took 338 s optimized. On T15 #304 (1797284617558-27732), one stop served before a genuine stall at tick 14645. Seven bins and 25 street items consumed the old joint 32 while posts used 31 of the other slots. The R483 crowd boundary remains untested. Native Cache49 now borrows unused slots within the existing 160, retaining other bodies, the bin/board limit, post limits and detached ownership. Rigid exclusions, GPU staging and CPU invoices cover the same pool. Three real Praha tiles supported 158 concurrent handoffs plus two bins, cancellation, over-cap rejection and standing return. The shared profile stays at 32.
+
+Inspector 1797284872784-20988 caught the player and collected 1200 Kč before escalation. No arrest proof. DX12 Immediate Lidická High/Auto reached play in 21.24/23.11 s (GPU 12.19/12.99), 98.10/97.73 FPS, p95 13.39/13.38 ms, 59.33/59.44 ticks/s, simulation 5.56/5.58 ms per tick. Physical first/peak/end 53/67/61 and 30/66/56, changed parking handles 8/474 and 8/483. Process CPU was not sampled. The same 16 homes accepted 1983 instead of 2157. Pre-resume parking saw local night at seconds 82197/82265, unlike R483 at 71180/71259. Diagnostic resume now uses the population replay time for parking too. Confirm the roster before speed comparisons. No promotion or closure.
+
 ## R498 Prague bus timetable and line 227 (14 Dec 2026)
 
 Both the staged and public Praha buses.json have 602 routes without platform IDs or declared timetable files. An isolated build_buses.py run on the cached PID feed produced 598 routes, 64 shards and 101 line 227 trips on five shapes. Only 429 route records match after ignoring platform IDs. Do not mix the editions. The current native and signing banks remain on their authenticated 602-route feed.

@@ -1,6 +1,17 @@
 //! Cold startup-stock and existing metadata-union adapters. No tick or live mover.
 use crate::*;
 
+/// Only diagnostic resume replays the pre-load population. The save and
+/// subsequent live tile constructors must continue to use their own clocks.
+pub(super) fn parking_night(
+    civil: &civil_time::PragueClock,
+    replay: Option<i64>,
+    current: bool,
+) -> Result<bool> {
+    let Some(ms) = replay else { return Ok(current) };
+    Ok(sop_core::clock::Clock::new(Default::default(), civil.at_millis(ms)?.time).night())
+}
+
 pub(super) fn prepare_starter(
     stock: &mut native_startup_stock::State,
     nav: &navigation::Navigation,
@@ -228,7 +239,10 @@ impl App {
             &GroundView::new(&mvp.world, Some(stream)),
         )?;
         if !ready{return Ok(false);}
-        if !self.poll_parking_constructors(u32::try_from(epoch)?,target,self.progress.clock.night())?{return Ok(false);}
+        let replay = (kind != native_startup_stock::Kind::FreshFoot)
+            .then_some(self.options.profile_population_time_ms).flatten();
+        let night = parking_night(&self.civil_clock, replay, self.progress.clock.night())?;
+        if !self.poll_parking_constructors(u32::try_from(epoch)?,target,night)?{return Ok(false);}
         if self.options.crowd {self.poll_source_constructors(u32::try_from(epoch)?,target,kind)}else{Ok(true)}
     }
 }

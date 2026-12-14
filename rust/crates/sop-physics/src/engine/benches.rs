@@ -60,12 +60,13 @@ pub(super) struct Bank {
     records: Vec<Record>,
     excluded: Vec<Excluded>,
 }
+const _: () = assert!(super::NATIVE_R2_PROP_CAPACITY == sop_world::native_benches::MAX_RIGID_ROWS);
 impl Bank {
-    fn new(cap: usize) -> Result<Self, Error> {
+    fn new(cap: usize, props: usize) -> Result<Self, Error> {
         let mut records = Vec::new();
         records.try_reserve_exact(cap).map_err(|_| Error::Limit)?;
         let mut excluded = Vec::new();
-        excluded.try_reserve_exact(32).map_err(|_| Error::Limit)?;
+        excluded.try_reserve_exact(props).map_err(|_| Error::Limit)?;
         Ok(Self { records, excluded })
     }
     pub(super) fn bytes(&self) -> usize {
@@ -327,7 +328,7 @@ impl Scene {
     fn bench_cold_metadata_bytes(&self) -> usize {
         Self::bench_record_capacity_bytes(self.limits)
             + self.limits.chunks * size_of::<New>()
-            + 32 * (size_of::<Arc<Bench>>() + size_of::<Excluded>())
+            + self.limits.props * (size_of::<Arc<Bench>>() + size_of::<Excluded>())
     }
     /// Read-only invoice from the SAME current Source rows/exclusions and
     /// pinned cooker recipe. Reused static banks require no mesh construction.
@@ -341,7 +342,7 @@ impl Scene {
             if input.ticket.generation==0||sources[..i].iter().any(|s|s.ticket.tile==input.ticket.tile)||!input.receipt.owns(input.world,input.receipt.catalogue())||!self.chunks.iter().any(|c|c.ticket==input.ticket&&c.digest==input.receipt.source_digest()&&Arc::ptr_eq(&c.world,input.world)){return Err(Error::ForeignSource);}
             let selected=wanted.iter().filter(|b|b.ticket().tile==input.ticket.tile);
             let count=selected.clone().count();
-            if count>32||selected.clone().any(|b|!b.owns_map(&self.map)||!b.owns_model(model)||b.source_digest()!=input.receipt.source_digest()||!input.receipt.instances().iter().any(|r|r.row==b.row())){return Err(Error::ForeignSource);}
+            if count>self.limits.props||selected.clone().any(|b|!b.owns_map(&self.map)||!b.owns_model(model)||b.source_digest()!=input.receipt.source_digest()||!input.receipt.instances().iter().any(|r|r.row==b.row())){return Err(Error::ForeignSource);}
             let old=self.benches.as_ref().and_then(|bank|bank.records.iter().find(|r|r.ticket==input.ticket&&r.digest==input.receipt.source_digest()&&r.world.ptr_eq(&Arc::downgrade(input.world))&&model.owns(&r.model)));
             let unchanged=old.is_some()&&self.benches.as_ref().is_some_and(|bank|bank.excluded.iter().filter(|e|e.tile==input.ticket.tile).count()==count&&selected.clone().all(|b|bank.excluded.contains(&Excluded{tile:input.ticket.tile,row:b.row()})));
             if unchanged{continue;}
@@ -357,9 +358,9 @@ impl Scene {
         Ok(bytes)
     }
     pub fn bench_record_capacity_bytes(limits: Limits) -> usize {
-        2 * (size_of::<Bank>() + limits.chunks * size_of::<Record>() + 32 * size_of::<Excluded>())
-            + 32 * 16
-            + 32 * size_of::<Arc<Bench>>()
+        2 * (size_of::<Bank>() + limits.chunks * size_of::<Record>() + limits.props * size_of::<Excluded>())
+            + limits.props * 16
+            + limits.props * size_of::<Arc<Bench>>()
     }
     pub fn bench_plan_current(&self, sources: &[Source<'_>], wanted: &[Arc<Bench>]) -> bool {
         let Some(bank) = &self.benches else {
@@ -391,8 +392,9 @@ impl Scene {
                 })
     }
     pub fn bench_capacity(&self) -> usize {
-        (self.base_prop_capacity()-self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)|PropSource::Bench(..))).count()).min(self.limits.props
-            - self.props.iter().filter(|p| !matches!(p.source, PropSource::Bench(..))).count())
+        // A replacement plan can reuse its own slots, never an incumbent
+        // bin, board, post or detached body from another family.
+        self.limits.props - (self.props.len() - self.bench_count())
     }
     pub fn benches_current(&self) -> bool {
         self.chunks.iter().all(|c| {
@@ -536,7 +538,7 @@ impl Scene {
         if cold_meta > work.scratch.bytes() {
             return Err(Error::Limit);
         }
-        let mut bank = Bank::new(self.limits.chunks)?;
+        let mut bank = Bank::new(self.limits.chunks, self.limits.props)?;
         let mut new = Vec::new();
         new.try_reserve_exact(sources.len())
             .map_err(|_| Error::Limit)?;
@@ -697,6 +699,7 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod dense;
     use sop_world::{
         AssetSource,
         streaming::{Budget, Demand, TileId},

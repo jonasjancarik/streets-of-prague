@@ -13758,6 +13758,12 @@ mod startup_tests {
             "--metrics-out", "live.json", "--profile-population-time-ms", "1797232486000"];
         let opt = Options::try_parse_from(args).unwrap();
         assert_eq!(opt.profile_population_time_ms, Some(1797232486000));
+        let civil = crate::civil_time::PragueClock::new().unwrap();
+        let night = crate::native_startup_stock_main::parking_night;
+        assert!(!night(&civil, opt.profile_population_time_ms, true).unwrap());
+        assert!(night(&civil, Some(1797284997146), false).unwrap());
+        assert!(night(&civil, None, true).unwrap());
+        assert!(!night(&civil, None, false).unwrap());
         assert_eq!(opt.test_initial_time_ms, None);
         for remove in [1, 3, 5, 7] {
             let mut missing = args.to_vec();

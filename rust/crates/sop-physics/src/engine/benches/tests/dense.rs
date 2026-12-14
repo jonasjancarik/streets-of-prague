@@ -1,0 +1,214 @@
+use super::*;
+
+/// R498 stopped at scene step 14645 on the tram across the river. Use actual
+/// tiles from that frame, including both long bollard rows and genuine bins.
+#[test]
+#[ignore = "requires full Praha street furniture and tile data"]
+fn t15_standing_and_rigid_rows_share_paid_slots() {
+    let files =
+        Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+    let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+    let context = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+    let catalogue = Arc::new(
+        sop_world::native_bins::Catalogue::decode(
+            index.clone(),
+            &ready(files.read("street-furniture.json")).unwrap(),
+            &ready(files.read("lamps.bin.gz")).unwrap(),
+        )
+        .unwrap(),
+    );
+    let assets = Arc::new(
+        bins::Assets::prepare(Arc::new(
+            sop_world::models::furniture_bins::PreparedBins::prepare().unwrap(),
+        ))
+        .unwrap(),
+    );
+    let limits = Limits {
+        props: NATIVE_R2_PROP_CAPACITY,
+        chunks: NATIVE_R2_SOURCE_CHUNKS,
+        shape_bytes: NATIVE_R2_SHAPE_BYTES,
+        ..Default::default()
+    };
+    assert_eq!(
+        NATIVE_R2_PROP_CAPACITY,
+        BASE_PROP_CAPACITY + wire_poles::CAPACITY + lamp_posts::CAPACITY + sign_posts::CAPACITY
+    );
+    assert!(
+        matches!(
+            Scene::new(2, index.clone(), assets.clone(), limits),
+            Err(Error::Limit)
+        ),
+        "Shared32 stays unchanged"
+    );
+    assert!(matches!(
+        Scene::new_with_memory_profile(
+            2,
+            index.clone(),
+            assets.clone(),
+            Limits {
+                props: NATIVE_R2_PROP_CAPACITY + 1,
+                ..limits
+            },
+            SceneMemoryProfile::NativeFullCityCache49
+        ),
+        Err(Error::Limit)
+    ));
+    let mut scene = Scene::new_with_memory_profile(
+        2,
+        index.clone(),
+        assets.clone(),
+        limits,
+        SceneMemoryProfile::NativeFullCityCache49,
+    )
+    .unwrap();
+    scene.configure_r2_budget().unwrap();
+    let mut cache = Cache::new(Budget {
+        jobs: 3,
+        cpu_bytes: 2 * 1024 * 1024 * 1024,
+        ..Default::default()
+    })
+    .unwrap();
+    let scope = cache
+        .reserve_temporary_cpu(NATIVE_R2_SHAPE_BYTES + R2_OWNER_RECORD_BYTES)
+        .unwrap();
+    let _source_credit = cache
+        .reserve_temporary_cpu(
+            index.retained_bytes().unwrap()
+                + context.retained_bytes()
+                + catalogue.retained_bytes()
+                + assets.source_bytes(),
+        )
+        .unwrap();
+    cache
+        .reconcile(
+            [TileId(52, 62), TileId(52, 61), TileId(54, 61)].map(|tile| Demand {
+                cpu_required: false,
+                gpu_requested: true,
+                tile,
+                priority: 0,
+                required: true,
+            }),
+        )
+        .unwrap();
+    for ticket in cache.requests() {
+        let mut bytes = ready(TileBytes::fetch(&files, &index, ticket.tile))
+            .unwrap()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49);
+        ready(bytes.fetch_traffic_signs(&files, &index, &context, Default::default(), &|| false))
+            .unwrap();
+        let tile = bytes
+            .build_r1(
+                index.clone(),
+                Some(context.clone()),
+                Some(catalogue.clone()),
+                || false,
+            )
+            .unwrap();
+        let source = tile.physics.as_ref().unwrap().as_ref().unwrap();
+        let construction = cache
+            .reserve_temporary_cpu(
+                Cooked::conversion_bytes(source).unwrap()
+                    + CookLimits::for_source(source).reservation_bytes,
+            )
+            .unwrap();
+        let cooked = Cooked::prepare(source, CookLimits::for_source(source), || false).unwrap();
+        scene.expect(2, ticket).unwrap();
+        scene.prepare_install(2, ticket, cooked).unwrap().publish();
+        drop(construction);
+        let n = tile.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((tile, n))));
+    }
+    let home = cache
+        .resident(TileId(52, 61))
+        .unwrap()
+        .payload
+        .as_ref()
+        .unwrap();
+    let bins = home.bins.as_ref().unwrap().as_ref().unwrap();
+    assert!(bins.instances().len() >= 2);
+    for row in bins.instances().iter().take(2) {
+        scene
+            .add_bin(
+                2,
+                bins::Seed::from_receipt(bins.clone(), row.row, &assets).unwrap(),
+            )
+            .unwrap();
+    }
+
+    let model = PreparedBenches::prepare().unwrap();
+    let _models = cache.reserve_temporary_cpu(model.retained_bytes()).unwrap();
+    let sources: Vec<_> = cache
+        .residents()
+        .map(|r| {
+            let tile = r.payload.as_ref().unwrap();
+            Source {
+                ticket: r.ticket,
+                receipt: tile.benches.as_ref().unwrap().as_ref().unwrap(),
+                world: &tile.world,
+            }
+        })
+        .collect();
+    let mut all = Vec::new();
+    for source in &sources {
+        for row in source.receipt.instances() {
+            all.push(
+                Bench::from_receipt(source.receipt, source.world, source.ticket, row.row, &model)
+                    .unwrap(),
+            );
+        }
+    }
+    let capacity = NATIVE_R2_PROP_CAPACITY - 2;
+    let high = capacity.min(all.len());
+    assert!(high > 32);
+    assert_eq!(scene.bench_capacity(), capacity);
+    if all.len() > capacity {
+        assert_eq!(
+            scene.bench_preparation_bytes(2, &sources, &all[..=capacity], &model),
+            Err(Error::Limit)
+        );
+    }
+    for n in [25, high, 31, 0] {
+        let wanted = &all[..n];
+        let bytes = scene
+            .bench_preparation_bytes(2, &sources, wanted, &model)
+            .unwrap();
+        let scratch = cache.reserve_temporary_cpu(bytes).unwrap();
+        let before = scene.status().props;
+        drop(
+            scene
+                .prepare_benches(
+                    2,
+                    &sources,
+                    wanted,
+                    &model,
+                    Work::prepare(&cache, &scope, &scratch).unwrap(),
+                )
+                .unwrap(),
+        );
+        assert_eq!(scene.status().props, before);
+        scene
+            .prepare_benches(
+                2,
+                &sources,
+                wanted,
+                &model,
+                Work::prepare(&cache, &scope, &scratch).unwrap(),
+            )
+            .unwrap()
+            .publish();
+        assert_eq!(scene.status().props, 2 + n);
+        assert_eq!(scene.base_prop_count(), 2);
+        assert_eq!(scene.bench_capacity(), capacity);
+        assert_eq!(scene.benches.as_ref().unwrap().excluded.len(), n);
+        assert!(scene.bench_plan_current(&sources, wanted));
+        assert!(scene.benches_current());
+        assert!(scene.status().owned_bytes <= R2_OWNER_RECORD_BYTES);
+        for b in wanted {
+            assert!(scene.retains_bench(b));
+        }
+    }
+    eprintln!(
+        "T15 actual {} eligible, {high} concurrent plus two bins, cancellation and standing return",
+        all.len()
+    );
+}

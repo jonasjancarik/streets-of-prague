@@ -1,5 +1,8 @@
 //! Authentic mapped kind-zero benches. CPU receipt, standing raster and typed
 //! actor provenance; no renderer or body is installed by producing this data.
+/// Upper bound for authenticated rigid exclusions across the native pool.
+/// A scene still needs one paid physical slot for every excluded row.
+pub const MAX_RIGID_ROWS: usize = 160;
 use crate::models::furniture_solids::Family;
 use crate::{
     MapIndex,
@@ -415,7 +418,7 @@ impl Receipt {
             ticket.generation > 0
                 && ticket.tile == self.tile
                 && self.owns(world, &self.catalogue)
-                && excluded.len() <= 32,
+                && excluded.len() <= MAX_RIGID_ROWS,
             "bench collision actual Source owner/prop envelope"
         );
         let mut ids = Vec::new();

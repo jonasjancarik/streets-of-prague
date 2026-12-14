@@ -66,7 +66,8 @@ pub const NATIVE_R2_FUNDED_SHAPE_BYTES:usize=NATIVE_R2_SHAPE_BYTES+sop_world::ti
 /// Same finite Native page-owner ceiling; item room does not grant shape bytes.
 pub const NATIVE_R2_SOURCE_CHUNKS:usize=49;
 /// Original bin/board/bench bank and the three already admitted32-post families.
-/// Aggregate storage, not a larger per-family or Shared admission cap.
+/// Cache49 can lend spare aggregate slots to the wider street furniture
+/// catalogue. Bins and boards retain their existing shared bank.
 pub const BASE_PROP_CAPACITY:usize=32;
 pub const NATIVE_R2_PROP_CAPACITY:usize=BASE_PROP_CAPACITY+wire_poles::CAPACITY+lamp_posts::CAPACITY+sign_posts::CAPACITY;
 /// A finite host memory contract, independent of solver/actor/source rules.
@@ -219,6 +220,7 @@ pub struct Status {
     pub chunks: usize,
     pub chunk_limit: usize,
     pub prop_limit: usize,
+    pub furniture_pool: usize,
     pub props: usize,
     pub static_collider_limit: usize,
     pub detached: usize,
@@ -833,7 +835,13 @@ impl Scene {
                     && Arc::ptr_eq(&c.world, source.world())
             })
     }
-    fn base_prop_count(&self)->usize{self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..))).count()}
+    fn base_prop_count(&self) -> usize {
+        self.props.iter().filter(|p| match p.source {
+            PropSource::Pole(..) | PropSource::Lamp(..) | PropSource::Sign(..) => false,
+            PropSource::Bench(..) => self.limits.props <= BASE_PROP_CAPACITY,
+            _ => true,
+        }).count()
+    }
     fn base_prop_capacity(&self)->usize{BASE_PROP_CAPACITY.min(self.limits.props)}
     /// Real allocated vectors; host prepays the Native-only delta before construction.
     pub fn prop_record_capacity_bytes(props:usize)->Result<usize,Error>{
@@ -1115,6 +1123,7 @@ impl Scene {
             chunks: self.chunks.len(),
             chunk_limit:self.limits.chunks,
             prop_limit:self.limits.props,
+            furniture_pool:self.limits.props,
             props: self.props.len(),
             static_collider_limit: self.limits.colliders,
             detached: self.props.iter().filter(|p| p.detached).count(),

@@ -11,7 +11,7 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 
-const ACTORS: usize = 32;
+const ACTORS: usize = sop_world::native_benches::MAX_RIGID_ROWS;
 const TILES: usize = 64;
 
 pub use sop_world::native_benches::LiveSource as Source;
@@ -82,7 +82,7 @@ impl State {
         })
     }
     pub fn status(&self) -> serde_json::Value {
-        serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":32,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"castor_foot_kick":true,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"family":k.source.family(),"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
+        serde_json::json!({"error":self.error,"kind":0,"same_prop_pool":ACTORS,"transactions":self.transactions,"cold_construction_bytes":self.cold_bytes,"preparation_cpu_bytes":self.preparation_cpu_bytes(),"published_tiles":self.published,"standing_foot_kick":false,"castor_foot_kick":true,"actor_cpu_bytes":self.kept.iter().map(|k|k._charge.bytes()).sum::<usize>(),"metadata_bytes":self._metadata.as_ref().map_or(0,TemporaryCpu::bytes),"actors":self.kept.iter().map(|k|serde_json::json!({"family":k.source.family(),"row":k.source.row(),"tile":k.source.ticket().tile,"digest":k.source.source_digest(),"detached":k.detached})).collect::<Vec<_>>()})
     }
     fn prepare_metadata(&mut self,cache:&Cache<PreparedTile>,renderer:&Renderer,model:&PreparedBenches)->Result<()>{
         if self._metadata.is_none() {
@@ -271,6 +271,7 @@ impl State {
                 world: &tile.world,
             });
         }
+        let capacity = physics.bench_capacity().min(ACTORS);
         let interested = physics.bench_queries();
         let mut wanted = Vec::<Arc<Bench>>::with_capacity(ACTORS);
         for k in &mut self.kept {
@@ -297,8 +298,8 @@ impl State {
                     continue;
                 }
                 ensure!(
-                    wanted.len() < physics.bench_capacity(),
-                    "complete genuine bench contact interest exceeds shared32 props"
+                    wanted.len() < capacity,
+                    "street furniture needs more than {capacity} available physical slots"
                 );
                 let b = if let Some(old) = old {
                     old.source.clone()

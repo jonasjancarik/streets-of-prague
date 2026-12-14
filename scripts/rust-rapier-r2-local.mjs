@@ -44,10 +44,15 @@ export function scenePropCounts(p,{partial=false}={}){
   if(p.scene?.prop_limit!==undefined)assert.equal(p.scene.prop_limit,limit,'unexpected physical Scene prop capacity');
   assert(Number.isSafeInteger(p.scene?.props)&&p.scene.props>=0&&p.scene.props<=limit,'declared Scene prop profile exceeded');
   const count=(name,cap,pool=cap)=>{const a=p[name]?.active;if(p[name]!==undefined){assert(Array.isArray(a)&&a.length<=cap,'admitted '+name+' family exceeded');if(p[name].same_prop_pool!==undefined)assert.equal(p[name].same_prop_pool,pool,'prop pool changed');if(p[name].capacity!==undefined)assert.equal(p[name].capacity,cap,'prop family quota changed');}return p[name]===undefined?null:a.length;};
-  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',limit===160?64:32),boards=count('boards',16,32),benches=count('benches',32);
+  // New Cache49 scenes can use every otherwise free paid prop slot for
+  // rigid furniture. Historical receipts keep their original joint bound.
+  const elastic=p.scene.furniture_pool!==undefined;
+  if(elastic)assert.equal(p.scene.furniture_pool,limit,'unfunded furniture capacity');
+  const poles=count('wire_poles',32),lamps=count('lamp_posts',32),signs=count('traffic_sign_posts',limit===160?64:32),boards=count('boards',16,32),benches=count('benches',elastic?limit:32);
   // Compact transport omits rosters; absence is unknown, never an empty family.
   const posts=[poles,lamps,signs].every(n=>n!==null)?poles+lamps+signs:null,base=posts===null?null:p.scene.props-posts;
-  if(base!==null)assert(base>=0&&base<=32,'original bin/board/bench bank exceeded');
+  if(base!==null)assert(base>=0&&base<=(elastic?limit:32),'joint physical prop bank exceeded');
+  if(elastic&&base!==null&&benches!==null)assert(base>=benches&&base-benches<=32,'bin/board bank exceeded');
   if(p.poses!==undefined)assert(Array.isArray(p.poses)&&p.poses.length<=32,'actual bin subset exceeded');
   const complete=posts!==null&&boards!==null&&benches!==null&&Array.isArray(p.poses);
   if(!partial&&p.r2?.active&&(p.poses!==undefined||[poles,lamps,signs,boards,benches].some(n=>n!==null)))assert(complete,'full Scene prop ownership rosters absent');

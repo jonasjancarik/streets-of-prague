@@ -337,7 +337,7 @@ impl Renderer {
         rigid: &[RigidPose<'_>],
     ) -> Result<PreparedFrame<'r>> {
         ensure!(
-            rigid.len() <= 32 && wear.is_finite() && (0. ..=1.).contains(&wear),
+            rigid.len() <= sop_world::native_benches::MAX_RIGID_ROWS && wear.is_finite() && (0. ..=1.).contains(&wear),
             "bench actual rigid/view bounds"
         );
         let checked = crate::formed_sedan::Frame::new(camera, aspect, 0., 0.)?;
