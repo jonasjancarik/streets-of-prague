@@ -181,6 +181,178 @@ fn cover(
     Ok(None)
 }
 
+struct Band {
+    plane: usize,
+    step: Option<(usize, Face, usize)>,
+    wedges: [Cell; 2],
+}
+
+fn visit<const UNION: bool>(
+    c: Cell,
+    candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>,
+    meter: &mut Meter<'_>,
+    mut apply: impl FnMut(Band, &mut Meter<'_>) -> Result<bool>,
+) -> Result<()> {
+    use crate::physics_source::Kind;
+    meter.tick(2 * c.len as u64)?;
+    let centre = [0, 1].map(|k| c.points[..c.len].iter().map(|p| p[k]).sum::<f64>() / c.len as f64);
+    // A very short spoke may lie between two other certified intervals
+    // without approaching the centre or any vertex of the whole gap.
+    meter.tick(4 * c.len as u64)?;
+    let bounds = [0, 1].map(|i| {
+        c.points[..c.len]
+            .iter()
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |[lo, hi], p| {
+                [lo.min(p[i]), hi.max(p[i])]
+            })
+    });
+    let near = |e: super::Edge, meter: &mut Meter<'_>| -> Result<bool> {
+        meter.tick(16)?;
+        Ok(if UNION {
+            (0..2).all(|k| bounds[k][0] <= e.bounds[k + 2] && bounds[k][1] >= e.bounds[k])
+        } else {
+            e.near(centre)
+        })
+    };
+    for (fi, fan) in candidates.iter().enumerate() {
+        meter.tick(4)?;
+        let Some((owner, _, kind)) = index.source_partition(fan) else {
+            continue;
+        };
+        for fe in 0..3 {
+            meter.tick(16)?;
+            if !near(edge(fan, fe), meter)? {
+                continue;
+            }
+            meter.tick(64)?;
+            let Some(b) = index.source(fan)? else {
+                continue;
+            };
+            if !cast_matches(fan, b) {
+                continue;
+            }
+            for next in [false, true] {
+                meter.tick(32)?;
+                let Some(raw) = index.partition_neighbour(fan, next)? else {
+                    continue;
+                };
+                meter.tick(9)?;
+                if !collapsed_xz(raw) {
+                    continue;
+                }
+                for (i, j) in [(fe, (fe + 1) % 3), ((fe + 1) % 3, fe)] {
+                    meter.tick(96)?;
+                    let Some(face) = witness([b[i], b[j], b[(fe + 2) % 3]], raw) else {
+                        continue;
+                    };
+                    // Only the witness participates in the station and rounding
+                    // proof. Its PQ footprint is exactly the live PR footprint.
+                    let cast = GroundTriangle {
+                        points: face.map(|p| p.map(|v| f64::from(v as f32))),
+                        ..*fan
+                    };
+                    if side(cast.points[0], cast.points[1], fan.points[(fe + 2) % 3])
+                        * side(face[0], face[1], face[2])
+                        <= 0.
+                    {
+                        continue;
+                    }
+                    for (ci, other) in candidates.iter().enumerate() {
+                        meter.tick(4)?;
+                        let Some((other_owner, _, other_kind)) =
+                            index.refined_curb_partition(other)
+                        else {
+                            continue;
+                        };
+                        if other.order == fan.order || other_owner != owner {
+                            continue;
+                        }
+                        for ce in 0..3 {
+                            meter.tick(16)?;
+                            if !near(edge(other, ce), meter)? {
+                                continue;
+                            }
+                            meter.tick(64)?;
+                            let Some(a) = index.source(other)? else {
+                                continue;
+                            };
+                            meter.tick(16)?;
+                            if !cast_matches(other, a) {
+                                continue;
+                            }
+                            // Same typed Source steps as the refined union. Prove
+                            // the XZ partition only for these pairs, then split
+                            // each piece back onto the two live XYZ planes.
+                            let stepped = UNION
+                                && matches!(
+                                    (kind, other_kind),
+                                    (Kind::Road, Kind::Kerb | Kind::Terrain)
+                                        | (Kind::Terrain, Kind::Road)
+                                );
+                            let (other_cast, outer, a0, b0) = if stepped {
+                                let mut t = *other;
+                                t.points = t.points.map(super::flat);
+                                let mut f = cast;
+                                f.points = f.points.map(super::flat);
+                                (t, f, a.map(super::flat), face.map(super::flat))
+                            } else {
+                                (*other, cast, a, face)
+                            };
+                            let certify = if UNION {
+                                super::bands_overlapping
+                            } else {
+                                bands
+                            };
+                            meter.tick(if UNION { 224 } else { 128 })?;
+                            let Some(wedges) = certify(&other_cast, ce, a0, &outer, 0, b0)
+                                .or_else(|| certify(&outer, 0, b0, &other_cast, ce, a0))
+                            else {
+                                continue;
+                            };
+                            let band = Band {
+                                plane: ci,
+                                step: stepped.then_some((fi, a, ce)),
+                                wedges,
+                            };
+                            if apply(band, meter)? {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// Feed the existing transactional union. Never commit partial coverage here.
+pub(super) fn join(
+    c: Cell,
+    cells: &mut Vec<Cell>,
+    pending: &mut Vec<Cell>,
+    candidates: &[GroundTriangle],
+    index: &GroundIndex<'_>,
+    meter: &mut Meter<'_>,
+) -> Result<()> {
+    visit::<true>(c, candidates, index, meter, |band, meter| {
+        for w in band.wedges.iter().filter(|w| w.len >= 3) {
+            let start = cells.len();
+            subtract::<true>(pending, cells, w, band.plane, meter)?;
+            if let Some((fi, a, ce)) = band.step {
+                for at in start..cells.len() {
+                    super::partition(cells, at, band.plane, fi, a, ce, meter)?;
+                }
+                if cells.len() + pending.len() - 1 > super::super::MAX_CELLS {
+                    return Err(super::super::capacity_limit("seam step union partition"));
+                }
+            }
+        }
+        Ok(pending.is_empty())
+    })
+}
+
 pub(in super::super) fn repair(
     cells: &mut Vec<Cell>,
     pending: &mut Vec<Cell>,
@@ -196,96 +368,15 @@ pub(in super::super) fn repair(
         if c.winner.is_some() || super::zero_extent(&c, meter)? {
             continue;
         }
-        meter.tick(2 * c.len as u64)?;
-        let centre =
-            [0, 1].map(|k| c.points[..c.len].iter().map(|p| p[k]).sum::<f64>() / c.len as f64);
-        'owned: for fan in candidates {
-            meter.tick(4)?;
-            let Some((owner, _, _)) = index.source_partition(fan) else {
-                continue;
-            };
-            for fe in 0..3 {
-                meter.tick(16)?;
-                if !edge(fan, fe).near(centre) {
-                    continue;
-                }
-                meter.tick(64)?;
-                let Some(b) = index.source(fan)? else {
-                    continue;
-                };
-                if !cast_matches(fan, b) {
-                    continue;
-                }
-                for next in [false, true] {
-                    meter.tick(32)?;
-                    let Some(raw) = index.partition_neighbour(fan, next)? else {
-                        continue;
-                    };
-                    meter.tick(9)?;
-                    if !collapsed_xz(raw) {
-                        continue;
-                    }
-                    for (i, j) in [(fe, (fe + 1) % 3), ((fe + 1) % 3, fe)] {
-                        meter.tick(96)?;
-                        let Some(face) = witness([b[i], b[j], b[(fe + 2) % 3]], raw) else {
-                            continue;
-                        };
-                        // Only the witness participates in the station and rounding
-                        // proof. Its PQ footprint is exactly the live PR footprint.
-                        let cast = GroundTriangle {
-                            points: face.map(|p| p.map(|v| f64::from(v as f32))),
-                            ..*fan
-                        };
-                        if side(cast.points[0], cast.points[1], fan.points[(fe + 2) % 3])
-                            * side(face[0], face[1], face[2])
-                            <= 0.
-                        {
-                            continue;
-                        }
-                        for (ci, other) in candidates.iter().enumerate() {
-                            meter.tick(4)?;
-                            if other.order == fan.order
-                                || index
-                                    .refined_curb_partition(other)
-                                    .is_none_or(|p| p.0 != owner)
-                            {
-                                continue;
-                            }
-                            for ce in 0..3 {
-                                meter.tick(16)?;
-                                if !edge(other, ce).near(centre) {
-                                    continue;
-                                }
-                                meter.tick(64)?;
-                                let Some(a) = index.source(other)? else {
-                                    continue;
-                                };
-                                meter.tick(64)?;
-                                // Either fan can carry the longer edge. The live
-                                // counterpart supplies the real plane in both cases.
-                                let wedges = match bands(other, ce, a, &cast, 0, face) {
-                                    Some(w) => w,
-                                    None => {
-                                        meter.tick(64)?;
-                                        let Some(w) = bands(&cast, 0, face, other, ce, a) else {
-                                            continue;
-                                        };
-                                        w
-                                    }
-                                };
-                                if let Some((n, covered)) =
-                                    cover(cells, pending, at, ci, &wedges, meter)?
-                                {
-                                    count += n;
-                                    area += covered;
-                                    break 'owned;
-                                }
-                            }
-                        }
-                    }
-                }
+        visit::<false>(c, candidates, index, meter, |band, meter| {
+            if let Some((n, covered)) = cover(cells, pending, at, band.plane, &band.wedges, meter)?
+            {
+                count += n;
+                area += covered;
+                return Ok(true);
             }
-        }
+            Ok(false)
+        })?;
     }
     Ok((count, area))
 }

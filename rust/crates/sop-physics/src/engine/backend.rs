@@ -131,6 +131,18 @@ impl Backend {
             normal: normal.to_array(),
         })
     }
+    pub(super) fn detach_reshaped_post(&mut self, prop: Body) {
+        // Rapier 0.36.1 caches minimum CCD thickness on collider attachment.
+        // set_shape and mass recomputation alone leave the wider standing
+        // proxy's threshold. Rebind the same centred collider before solving.
+        // No physics step or observer can see an unparented collider.
+        let world = &mut self.world;
+        debug_assert_eq!(world.colliders[prop.collider].position_wrt_parent(), Some(&Pose::IDENTITY));
+        world.colliders.set_parent(prop.collider, None, &mut world.bodies);
+        world.colliders.set_parent(prop.collider, Some(prop.body), &mut world.bodies);
+        self.detach(prop);
+        self.world.bodies[prop.body].recompute_mass_properties_from_colliders(&self.world.colliders);
+    }
     pub fn detach(&mut self, prop: Body) {
         self.source_changed();
         self.world.bodies[prop.body].set_body_type(RigidBodyType::Dynamic, true);
@@ -199,6 +211,73 @@ mod tests {
             .unwrap()
             .build(),
         )
+    }
+    // The standing proxy is a half-metre-radius compound. The thinner
+    // detached body must retain both Rapier handles and its original mass.
+    fn standing_post(world: &mut Backend, at: [f64; 3], rotation: [f64; 4]) -> Body {
+        let (body, collider) = world.world.insert(
+            RigidBodyBuilder::fixed().pose(pose(at, rotation)),
+            ColliderBuilder::new(SharedShape::compound(vec![
+                (Pose::IDENTITY, SharedShape::cylinder(1.7, 0.5)),
+            ])).mass(25.),
+        );
+        world.step();
+        Body { body, collider }
+    }
+
+    fn release_post(world: &mut Backend, body: Body, half: [f64; 3]) {
+        let collider = &mut world.world.colliders[body.collider];
+        collider.set_shape(SharedShape::cuboid(half[0], half[1], half[2]));
+        collider.set_mass(25.);
+        world.detach_reshaped_post(body);
+        let rb = &world.world.bodies[body.body];
+        assert_eq!(rb.colliders(), &[body.collider]);
+        assert!((rb.mass() - 25.).abs() < 1e-10);
+    }
+
+    #[test]
+    fn released_sign_cannot_cross_a_facade_between_solves() {
+        // Thin side of Prague group 20 and the minimum Source half-width.
+        for half in [0.07080078125, 0.05] {
+            let mut world = Backend::new();
+            let wall = ColliderBuilder::trimesh(
+                vec![
+                    Vector::new(0., -5., -5.), Vector::new(0., 5., -5.),
+                    Vector::new(0., -5., 5.), Vector::new(0., 5., 5.),
+                ],
+                vec![[0, 2, 1], [1, 2, 3]],
+            ).unwrap().build();
+            world.insert_static(wall);
+            let body = standing_post(&mut world, [-0.105, 2., 0.], [0., 0., 0., 1.]);
+            release_post(&mut world, body, [half, 1.71, 0.2475]);
+            let j = 1.15 * (16. * 0.7) / (1. / 1300. + 1. / 25.);
+            world.world.bodies[body.body].apply_impulse(Vector::new(j, j * 0.04, 0.), true);
+            assert!(world.velocity(body)[0] * DT > 0.105 + half);
+            for _ in 0..12 {
+                world.step();
+                assert!(world.pose(body).0[0] < 0., "sign escaped the wall, half={half}");
+            }
+        }
+    }
+    #[test]
+    fn falling_thin_props_cannot_cross_the_support_mesh_between_ticks() {
+        // Fallen 52_58 sign dimensions, then a thinner board. A one-tick
+        // fall can exceed the full thickness before the next discrete test.
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        for half in [[0.07080078125, 1.7099995613098145, 0.24749755859375], [0.05, 0.7, 0.3]] {
+            for height in [1.71, 2.12, 3.4, 4.5, 5.2, 6.4, 8.0] {
+                let mut world = Backend::new();
+                floor(&mut world);
+                let body = standing_post(&mut world, [2., height, 1.], [0., 0., s, s]);
+                release_post(&mut world, body, half);
+                for tick in 0..240 {
+                    world.step();
+                    let y = world.pose(body).0[1];
+                    assert!(y > 0., "height={height} tick={tick} y={y} half={half:?}");
+                }
+                assert!((world.pose(body).0[1] - half[0]).abs() < 0.01);
+            }
+        }
     }
     #[test]
     fn rapier_owns_fall_and_sleep_without_render_or_game_clock() {

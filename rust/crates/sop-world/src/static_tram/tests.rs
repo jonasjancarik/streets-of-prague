@@ -600,10 +600,25 @@ fn native_reference_requires_anchor_rows_and_scopes_unavailable_neighbors() {
             .is_err()
     );
 }
+#[test]
+#[ignore = "full Prague banks and matching native startup reference, no GPU"]
+fn actual_praha_wenceslas_rail_receiver() {
+    exercise_praha_projection(&[false], Some(TileId(59, 60)), true, true);
+}
+
 fn actual_praha_source_seam_profiles(
     profiles: &[bool],
     only_home: Option<TileId>,
     canonical: bool,
+) {
+    exercise_praha_projection(profiles, only_home, canonical, false);
+}
+
+fn exercise_praha_projection(
+    profiles: &[bool],
+    only_home: Option<TileId>,
+    canonical: bool,
+    sliced: bool,
 ) {
     use crate::{
         AssetSource, MapIndex,
@@ -1014,6 +1029,39 @@ fn actual_praha_source_seam_profiles(
                         ground
                     })
                     .collect::<Vec<_>>();
+                if sliced {
+                    let cap = 4 * 1024 * 1024;
+                    let header = 2 * std::mem::size_of::<usize>();
+                    let result = facade_shade::prepare_tram_sliced(
+                        &source, &grounds, cap - header, &|| false, &|_| std::thread::yield_now(),
+                    );
+                    if kind == Kind::Rail {
+                        let unproven = needed.iter().map(|&id| {
+                            Ground::from_tile(ticket_for(id), &tiles[&id]).unwrap()
+                        }).collect::<Vec<_>>();
+                        assert!(matches!(
+                            facade_shade::prepare_tram_sliced(
+                                &source, &unproven, cap - header, &|| false, &|_| {},
+                            ),
+                            Err(facade_shade::Error::Foreign)
+                        ));
+                        assert!(matches!(
+                            facade_shade::prepare(&source, &unproven, Limits::default(), &|| false),
+                            Err(facade_shade::Error::Uncovered { .. })
+                        ));
+                    }
+                    match result {
+                        Ok(projected) => {
+                            auxiliary_bytes += projected.retained_bytes() + header;
+                            assert!(auxiliary_bytes <= cap);
+                            eprintln!("TRAM_SLICED {home:?} {kind:?} bytes={auxiliary_bytes} work={}",projected.metrics().work);
+                            assert!(!projected.sources().is_empty());
+                            assert!(projected.metrics().source_seam_cells > 0);
+                        }
+                        Err(e) => failures.push((home,kind,e)),
+                    }
+                    continue;
+                }
                 let result = facade_shade::prepare(&source, &grounds, Limits::default(), &|| false);
                 eprintln!(
                     "TRAM_PROJECTION quality={quality} home={home:?} kind={kind:?} needed={needed:?} result={:?}",

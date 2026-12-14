@@ -552,11 +552,12 @@ pub(super) fn detach(
             RigidTransform::from_parts(Vector::from_array(centre), Rotation::IDENTITY),
             true,
         );
-        body.set_body_type(RigidBodyType::Dynamic, true);
-        body.recompute_mass_properties_from_colliders(&backend.world.colliders);
     }
+    backend.detach_reshaped_post(prop.body);
     backend.world.bodies[car.body].set_linvel(slowed, true);
-    let impulse = 1.15 * (speed * 0.5) / (1. / car_mass + 1. / lamp.mass());
+    // signFalls.start supplies neither keep nor by. looseFurniture.launch
+    // uses its own defaults here. Lamp and wire posts explicitly set keep.
+    let impulse = sign_impulse(speed, lamp.mass());
     let at = Vector::new(
         centre[0] - direction.x * half[0] * 0.5,
         lamp.ground() + 0.5,
@@ -569,6 +570,10 @@ pub(super) fn detach(
     );
     prop.detached = true;
     Ok(())
+}
+
+fn sign_impulse(speed: f64, mass: f64) -> f64 {
+    1.15 * (speed * 0.7) / (1. / 1300. + 1. / mass)
 }
 
 #[allow(clippy::too_many_arguments)]

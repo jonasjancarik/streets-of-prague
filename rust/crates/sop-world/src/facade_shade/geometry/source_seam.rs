@@ -1131,6 +1131,12 @@ fn repair_union_mode<const REFINED:bool>(
         let checkpoint = current.len();
         pending.clear();
         keep_fragment(pending, original, meter)?;
+        // A collapsed fan can supply one or several intervals of a
+        // longer seam. Certify these first so each remaining piece gets
+        // its own near-edge query. The same rollback covers all pieces.
+        if REFINED && !collapsed_end(pending, meter)? {
+            collapsed::join(original, current, pending, candidates, index.ok_or(super::Error::Foreign)?, meter)?;
+        }
         // After single-band repair the absence bitmap can be reused. A
         // complete subtraction consumes this ordered pair on every pending
         // piece. Descendants are subsets: clipping against it again can

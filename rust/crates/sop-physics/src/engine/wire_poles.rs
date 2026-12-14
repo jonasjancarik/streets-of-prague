@@ -599,9 +599,8 @@ pub(super) fn detach(
             RigidTransform::from_parts(Vector::from_array(centre), Rotation::IDENTITY),
             true,
         );
-        body.set_body_type(RigidBodyType::Dynamic, true);
-        body.recompute_mass_properties_from_colliders(&backend.world.colliders);
     }
+    backend.detach_reshaped_post(prop.body);
     backend.world.bodies[car.body].set_linvel(slowed, true);
     let impulse = 1.15 * (speed * 0.5) / (1. / 1300. + 1. / MASS);
     let at = Vector::new(

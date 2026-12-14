@@ -851,17 +851,18 @@ impl Renderer {
     #[cfg(not(target_arch="wasm32"))]
     pub fn source_simple_residency_bytes(&self)->Option<(usize,usize)>{self.simple_people.as_ref().filter(|b|b.scene.is_some()).map(|b|((b.parts.size()+b.instances.size())as usize,b.instances.size() as usize))}
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn flush_source_simple_people(&self, reservation: Option<PoseLoan>)->Result<()>{
+    pub(crate) fn submit_with_source_people(
+        &self, reservation: Option<PoseLoan>, command: wgpu::CommandBuffer,
+    ) -> Result<wgpu::SubmissionIndex> {
         use std::sync::atomic::Ordering;
-        let Some(bank)=self.simple_people.as_ref().filter(|b|b.scene.is_some())else{return Ok(());};
+        let Some(bank)=self.simple_people.as_ref().filter(|b|b.scene.is_some())else{return Ok(self.queue.submit([command]));};
         let source=bank.source_queue.as_ref().expect("Source queue owner");
-        if !source.dirty.load(Ordering::Acquire){return Ok(());}
+        if !source.dirty.load(Ordering::Acquire){return Ok(self.queue.submit([command]));}
         let paid = reservation.as_ref().is_some_and(|loan|
             loan.cpu.bytes() >= SOURCE_QUEUE_CPU_BYTES
                 && self.source_pose_bytes().is_some_and(|bytes| loan.gpu.bytes() >= bytes));
         let slot = staging_slot(source.pending.load(Ordering::Acquire), paid)
             .context("Source simple people prior Queue write is pending")?;
-        source.dirty.store(false,Ordering::Release);
         let mut wrote=self.flush_source_civilian_pose()?;wrote|=self.flush_source_foreground_pose()?;
         wrote |= self.flush_source_police_bodies();
         wrote |= self.flush_source_officers();
@@ -870,16 +871,15 @@ impl Renderer {
             let bytes=bytemuck::cast_slice(&bank.frame.packed);self.queue.write_buffer(&bank.instances,0,bytes);wrote=true;
             if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=bytes.len() as u64;u.1+=1;}
         }
+        source.dirty.store(false,Ordering::Release);
+        // Queue writes precede the command buffer in the same submission.
+        // Retire each staging credit only after that submission completes.
+        // A draw refused before encoding reaches here has made no pose writes.
         if wrote {
-            // The prepaid prefix owns the staging copies, not the resident
-            // buffers. Submit the funded pose families together before encoding
-            // shadows and HDR. Their callback can retire staging independently
-            // of the render pass. Queue order still places the draw after these
-            // writes and before the next frame's writes to the same buffers.
             let pending = source.pending.clone();
             let prior = pending.fetch_or(slot, Ordering::AcqRel);
             debug_assert_eq!(prior & slot, 0);
-            self.queue.submit([]);
+            let submitted = self.queue.submit([command]);
             if slot == EXTRA {
                 let loan = reservation.expect("second pose write must have a staging loan");
                 self.queue.on_submitted_work_done(move || {
@@ -889,8 +889,10 @@ impl Renderer {
             } else {
                 self.queue.on_submitted_work_done(move || finish_slot(&pending, BASE));
             }
+            Ok(submitted)
+        } else {
+            Ok(self.queue.submit([command]))
         }
-        Ok(())
     }
     pub fn simple_people_ready(&self) -> bool {
         self.simple_people

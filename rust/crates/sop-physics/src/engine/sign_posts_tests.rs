@@ -38,17 +38,36 @@ fn ready<F: Future>(f: F) -> F::Output {
 #[test]
 #[ignore = "requires actual Home original Source/IPR; Root runs the focused real Scene filter"]
 fn actual_home_sign_same_body_knock_grid_release_and_retirement() {
-    actual_sign_strike(false);
+    actual_sign_strike(false, None);
 }
 
 #[test]
 #[ignore = "requires actual Praha original Source gantry"]
 fn actual_praha_fixed_gantry_applies_one_wall_impact() {
-    actual_sign_strike(true);
+    actual_sign_strike(true, None);
 }
 
-fn actual_sign_strike(gantry: bool) {
-    let area = if gantry { "praha_now" } else { "ujezd_now" };
+#[test]
+#[ignore = "requires actual Prague 52_58 sign and terrain"]
+fn actual_lidicka_detached_sign_retains_road_contact() {
+    // Production group 20, including a diagonal approach toward the frontage
+    // and both grazing sides. Only initial car inputs vary.
+    for (heading, offset) in [(0., -1.15), (0., 0.75), (5.18, 0.), (4.92, 0.)] {
+        actual_sign_strike(false, Some((heading, offset)));
+    }
+}
+
+#[test]
+fn signs_use_default_furniture_launch_parameters() {
+    // src/signFalls.ts passes no override for by or keep.
+    for mass in [25., 60.] {
+        let expected = 1.15 * 7. / (1. / 1300. + 1. / mass);
+        assert_eq!(sign_impulse(10., mass), expected);
+    }
+}
+
+fn actual_sign_strike(gantry: bool, lidicka: Option<(f64, f64)>) {
+    let area = if gantry || lidicka.is_some() { "praha_now" } else { "ujezd_now" };
     let files = Files(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../../public/data")
@@ -88,7 +107,7 @@ fn actual_sign_strike(gantry: bool) {
         .reconcile([Demand {
             cpu_required: false,
             gpu_requested: true,
-            tile: if gantry { TileId(49, 57) } else { TileId(2, 1) },
+            tile: if lidicka.is_some() { TileId(52, 58) } else if gantry { TileId(49, 57) } else { TileId(2, 1) },
             priority: 0,
             required: true,
         }])
@@ -121,7 +140,9 @@ fn actual_sign_strike(gantry: bool) {
         tile.world.traffic_signs_error.get()
     );
     let receipt = tile.world.traffic_signs.get().expect("actual Source signs");
-    let (group, part) = if gantry {
+    let (group, part) = if lidicka.is_some() {
+        (20, sop_world::traffic_signs::post::Part::Knock(20))
+    } else if gantry {
         let i = receipt
             .worker()
             .directions
@@ -167,7 +188,7 @@ fn actual_sign_strike(gantry: bool) {
     )
     .unwrap();
     assert_eq!(strong, Arc::strong_count(&tile.world));
-    if !gantry {
+    if !gantry && lidicka.is_none() {
         assert_eq!((post.mass(), post.tough(), post.give()), (25., 3.5, 0.06));
     }
     let scratch = cache
@@ -259,12 +280,24 @@ fn actual_sign_strike(gantry: bool) {
     }
     assert!(!receipt.occupancy.group_down(group));
     let root = post.root();
-    let mut car = sop_core::driving::Car::new(root[0] + 3., -root[2], std::f64::consts::PI);
-    car.vx = -14.;
+    let mut car = if let Some((h, offset)) = lidicka {
+        let mut c = sop_core::driving::Car::new(
+            root[0] - h.cos() * 4. - h.sin() * offset,
+            -root[2] - h.sin() * 4. + h.cos() * offset,
+            h,
+        );
+        c.vx = 13. * h.cos();
+        c.vy = 13. * h.sin();
+        c
+    } else {
+        let mut c = sop_core::driving::Car::new(root[0] + 3., -root[2], std::f64::consts::PI);
+        c.vx = -14.;
+        c
+    };
     let mut support = sop_core::support::Support::default();
     let inputs = actors::Inputs::default();
     let mut detached = None;
-    for _ in 0..90 {
+    for tick in 0..if lidicka.is_some() { 145 } else { 90 } {
         support.track(&*tile.world, car.x, car.y);
         let m = sop_core::presentation::car_transform(&car, &support, &*tile.world)
             .unwrap()
@@ -293,11 +326,21 @@ fn actual_sign_strike(gantry: bool) {
         scene.take_r2_prop_impacts(1).unwrap();
         scene.acknowledge_r2(1).unwrap();
         if detached.is_some() {
-            break;
+            if lidicka.is_none() {
+                break;
+            }
+            assert_eq!(scene.props[0].body.body, body.body);
+            let pos = scene.backend.pose(body).0;
+            assert!(pos[1] > root[1] - 2., "sign escaped the street at tick {tick}: {pos:?}");
         }
     }
     let (speed, mass) = detached.expect("actual canonical Hatch must detach actual Source sign");
     assert!(speed > post.tough());
+    if lidicka.is_some() {
+        assert_eq!(scene.backend.world.bodies[body.body].colliders(), &[body.collider]);
+        assert!(receipt.occupancy.group_down(group));
+        return;
+    }
     assert_eq!(
         mass, 30.,
         "Source signFalls crash defaults its explicit30kg mass"

@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R466 delivered and R467 physical props, tram seams and pose submission (14 Dec)
+
+R466 b9de93fbd, fa99b076ebc4, replaced the R462 preview after the full 18-family/eight-bank drive, brake, exit, walk, GPU recovery, save, restore and ordinary Windows session (1797216639773-18032 and R466 batch). DX12 street search, map and Photo controls worked. All 13 held umbrella rigs matched. The count was 173 on identical cover grids and 172 after an intermediate grid shift.
+
+Rainy Lidická High DX12 FIFO 960×640, 10 s warmup, 30 s sample, R465 → R466 reached 48.18 → 49.55 ticks/s and 21.57 → 22.27 FPS, frame p95 86.37 → 85.74 ms. R466 averaged 14.08 ms profiled redraw work and 21.12 ms process CPU per tick. Physical cars grew 38 → 66 with two handle changes over 609 consecutive parking pairs. Auto fell from R462's 47.74 ticks/s and 23.37 FPS to 44.06 and 18.57. Supplemental exact weather comparison refused the first step's snow clearing value (0.756 vs 0 with zero snow cover). These are observations, no performance pass.
+
+R466 drying (1797217201015-33004) reached zero rain with the game clock reference before an escaped sign stopped play at step 3754. R467 refreshes Rapier's cached collider thickness on the same body and collider at post detachment and restores Source looseFurniture defaults for signs. Floor and wall regressions failed before the fix. All 14 focused physics tests now pass including actual 52_58 group 20. Pose uploads share the drawing submission with their prepaid staging retained through completion.
+
+The R466 guide failed before play on 59_60 (1797216915256-22672). R467 lets certified collapsed fan intervals participate in the existing transactional seam union before live receiver searches. Original XYZ witnesses, typed step partitions, cancellation, area and raster checks remain mandatory. Real sliced rail and bed projection passed with 672930 bytes combined and rejected missing producers. The legacy unsliced path exhausted its 10M work budget on the bed during investigation. The native worker used 7.01M and 13.06M metered work respectively. Native and shared strict checks passed. Integrated guide, drying, performance and release remain open.
+
 ## R466 DX12 map, upload overlap, controller camera and passenger turns (14 Dec)
 
 R465 opt3 973c534f remains private. On fixed High DX12 FIFO at rainy Lidická, 960×640, 10 s warmup and 30 s sample, R464 → R465 improved 40.06 → 48.18 ticks/s. Profiled CPU redraw work including skipped draws and excluding acquisition fell 21.10 → 15.72 ms/tick. FPS 21.40 → 21.57, frame p95 87.47 → 86.37 ms, GPU encoder 9.21 → 8.90 ms. Both started at 38 four-wheelers and ended at 57 → 65, including 21 → 30 parked origins, 10 → 13 awake and 7 → 9 slow. Adjacent sampled handle changes 4/556 → 0/591. Police waits fell to zero. Sign actor uploads occupied 2.53 s and 805 redraws went unpresented.
