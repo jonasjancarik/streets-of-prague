@@ -146,6 +146,16 @@ impl<H: HostBodies> HostBodies for Bodies<'_, H> {
             else{self.fire.as_deref()?.rigs().get(i-medical.len()).map(|r|Key::City(r.vehicle.id()))}
         }
     }
+    fn crowd_responder_key(&self, index: usize) -> Option<Key> {
+        let n = self.base.external_count();
+        if index < n { return self.base.crowd_responder_key(index); }
+        let i = index - n;
+        if let Some(car) = self.cars().get(i) { return Some(Key::City(car.vehicle.id())); }
+        let i = i - self.cars().len();
+        let fire = self.fire.as_deref().map_or(&[][..], |f| f.rigs());
+        if let Some(rig) = fire.get(i) { return Some(Key::City(rig.vehicle.id())); }
+        self.medical.as_deref()?.rigs().get(i-fire.len()).map(|r| Key::City(r.vehicle.id()))
+    }
     fn external_active(&self, key: Key) -> bool {
         if self.fire_index(key).is_some(){return true;}
         if self.medical_index(key).is_some(){return true;}

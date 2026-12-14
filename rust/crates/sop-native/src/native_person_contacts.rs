@@ -188,6 +188,20 @@ pub struct Receipt {
     pub held: usize,
     pub work: usize,
 }
+// The snapshot and retirement mask are immutable for the civilian loop.
+// Source SpatialHash.near enumerates whole cells. Two matching ranges
+// therefore have the same ordered IDs even after a tram pushed a person.
+// Only share the broad phase. Test each capsule against the live person.
+#[derive(Clone, Copy)]
+struct Neighbors {
+    cells: [[i32; 2]; 2],
+    work: usize,
+    len: usize,
+    keys: [Key; 8],
+}
+const NEIGHBOR_SLOTS: usize = 128;
+const _: () = assert!(std::mem::size_of::<Option<Neighbors>>() * NEIGHBOR_SLOTS <= 20 * 1024);
+
 pub struct NativePersonContacts {
     _memory: Option<sop_core::network::GraphMemory>,
     logical_memory:Option<sop_world::streaming::TemporaryCpu>,
@@ -387,6 +401,31 @@ impl NativePersonContacts {
     pub(crate) fn owns_roof_perch(&self, height: f64) -> bool {
         self.fault.is_none() && self.last_sequence.is_some() && height.is_finite()
             && height > 0. && self.roof_perch == height
+    }
+    fn civilian_query(&mut self, traffic: &NativeTraffic, at: [f64; 2],
+        local: &mut [Option<Neighbors>; NEIGHBOR_SLOTS]) -> Result<(), NetworkError> {
+        let Ok(cells) = traffic.person_cells(at) else { return self.query(traffic, at, true); };
+        let [[x,y],_] = cells;
+        let slot = &mut local[(x.wrapping_mul(23).wrapping_add(y) as usize) % NEIGHBOR_SLOTS];
+        if let Some(row) = slot && row.cells == cells && row.work <= self.limits.work - self.last.work {
+            self.last.queries += 1;
+            self.last.work += row.work;
+            self.last.candidates += row.len;
+            self.candidates.clear();
+            self.candidates.extend_from_slice(&row.keys[..row.len]);
+            return Ok(());
+        }
+        // Retain original per-circle fault order on a short budget. A dense
+        // cell runs the full query regardless of the small memo capacity.
+        let before = self.last.work;
+        self.query(traffic, at, true)?;
+        let len = self.candidates.len();
+        let mut keys = [Key::Foreground; 8];
+        if len <= keys.len() {
+            keys[..len].copy_from_slice(&self.candidates);
+            *slot = Some(Neighbors { cells, work: self.last.work - before, len, keys });
+        }
+        Ok(())
     }
     fn query(&mut self, traffic: &NativeTraffic, at: [f64; 2], include_rigid: bool) -> Result<(), NetworkError> {
         self.charge()?;
@@ -727,6 +766,7 @@ impl NativePersonContacts {
                 if self.civilian_ids.len() == self.civilian_ids.capacity() { return Err(NetworkError::Limit("Source person contact snapshot")); }
                 self.civilian_ids.push(id);
             }
+            let mut neighbors = [None; NEIGHBOR_SLOTS];
             for person_index in 0..self.civilian_ids.len() {
                 let id = self.civilian_ids[person_index];
                 self.charge()?;
@@ -756,7 +796,7 @@ impl NativePersonContacts {
                     }
                 }}
                 let(p,_)=crowd.contact_person(id).ok_or(NetworkError::Invalid("funicular civilian remained owned"))?;
-                self.query(traffic, [p.x, p.y], true)?;
+                self.civilian_query(traffic, [p.x, p.y], &mut neighbors)?;
                 for i in 0..self.candidates.len() {
                     self.charge()?;
                     let body = self.body(self.candidates[i],traffic)?;
@@ -943,6 +983,49 @@ fn key(key: Key) -> u64 {
     match key {
         Key::Foreground => 2,
         Key::City(id) => id.encoded(),
+    }
+}
+#[cfg(test)]
+mod contact_lookup_tests {
+    use super::*;
+    use sop_core::{city_identity::CityIds, network::DriveGraph};
+
+    #[test]
+    fn civilian_cells_preserve_order_counts_boundaries_dense_fallback_and_exhaustion() {
+        let graph = DriveGraph::default();
+        let ids = CityIds::new(graph.budget(), 1024).unwrap();
+        let leases: Vec<_> = (0..12).map(|_| ids.allocate().unwrap()).collect();
+        let cars: Vec<_> = leases.iter().enumerate().map(|(i,l)| {
+            (l.id(), Car::new(if i < 4 { 0. } else { 13. }, -0.1, 0.))
+        }).collect();
+        let mut traffic = NativeTraffic::new(&graph, ids, Default::default()).unwrap();
+        traffic.test_person_snapshot(&cars);
+        let mut memo = [None; NEIGHBOR_SLOTS];
+        let mut fast = NativePersonContacts::new(Default::default()).unwrap();
+        let mut original = NativePersonContacts::new(Default::default()).unwrap();
+        for state in [&mut fast, &mut original] {
+            for (id, car) in &cars {
+                state.insert(Key::City(*id), car, Some(0.), Role::Traffic).unwrap();
+            }
+        }
+        for x in [-4.99, -0.5, 0., 4.999, 5., 5.2, 1280., 1281., -1., 1.] {
+            let at = [x, 0.1];
+            original.query(&traffic, at, true).unwrap();
+            fast.civilian_query(&traffic, at, &mut memo).unwrap();
+            assert_eq!(fast.candidates, original.candidates);
+            assert_eq!(fast.last.work, original.last.work);
+            assert_eq!(fast.last.queries, original.last.queries);
+            assert_eq!(fast.last.candidates, original.last.candidates);
+            if x == 5. { assert!(fast.candidates.len() > 8); }
+            if x == 0. { assert_eq!(fast.candidates.len(), 4); }
+        }
+        fast.limits.work = fast.last.work + 4;
+        original.limits.work = fast.limits.work;
+        let error = original.query(&traffic, [1.,0.1], true).unwrap_err();
+        assert_eq!(fast.civilian_query(&traffic, [1.,0.1], &mut memo), Err(error));
+        assert_eq!(fast.candidates, original.candidates);
+        assert_eq!(fast.last.work, original.last.work);
+        assert_eq!(fast.last.candidates, original.last.candidates);
     }
 }
 #[cfg(test)]

@@ -120,7 +120,7 @@ impl App {
             return Ok(());
         };
         match self.runtime.block_on(async {
-            let ready = gpu.renderer.prepare_charles_stone(source).await?;
+            let ready = gpu.renderer.prepare_charles_stone_with_programs(source, gpu.bridge_programs.demand(&gpu.renderer, &stream.cache)?).await?;
             gpu.renderer.install_charles_stone(ready, source)
         }) {
             Ok(()) => {

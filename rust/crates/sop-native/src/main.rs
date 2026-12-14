@@ -263,6 +263,7 @@ mod native_police_assets;
 mod native_player_air;
 mod native_player_air_main;
 mod native_charles_arches;
+mod native_charles_programs;
 mod native_charles_statues;
 mod native_charles_stone;
 mod native_police_routes;
@@ -847,6 +848,7 @@ struct Gpu {
     city_people_credit: Option<native_gpu_retirement::CityPeopleCredit>,
     foreground_credit:Option<native_service_gpu::Credit>,
     foreground_candidate_credit:Option<native_service_gpu::Credit>,
+    bridge_programs: native_charles_programs::Warm,
     donor_credit:Option<native_avatar_donors::GpuCredit>,
     service_credit:[Option<native_service_gpu::Credit>;4],
     service_candidate_credit:[Option<native_service_gpu::Credit>;4],
@@ -863,6 +865,7 @@ struct Gpu {
 impl Gpu {
     fn destroy_device(&mut self) {
         self.surface.retire();
+        self.bridge_programs.retire();
         self.renderer.device.destroy();
     }
     fn resize<T>(&mut self, size: PhysicalSize<u32>, runtime: &tokio::runtime::Runtime,cache:Option<&sop_world::streaming::Cache<T>>,device_ratio:f64) -> Result<()> {
@@ -4771,7 +4774,7 @@ impl App {
         }
         if !contacts_resume&&initialized&&receipt.updated&&let Some(crowd)=&mut self.city_crowd {
             let scope=contact_frame.map(|f|f.scope).or(self.police.navigation_scope).or(self.refuse.navigation_scope).unwrap_or((u64::from(self.scene_epoch),traffic.step_sequence()));
-            if !crowd.update_tours(&stream.navigation.walk,stream,&world,scope,dt,at,self.progress.clock.t,self.progress.weather.conditions().rain,&mut random,&mut offscreen,|seed|sop_world::models::umbrellas::bright_serial(seed).map_err(|_|sop_core::network::NetworkError::Invalid("Source Tours bright umbrella")))?{
+            if !crowd.update_tours(&stream.navigation.walk,stream.index(),&stream.cache,stream.joined(),&world,scope,dt,at,self.progress.clock.t,self.progress.weather.conditions().rain,&mut random,&mut offscreen,|seed|sop_world::models::umbrellas::bright_serial(seed).map_err(|_|sop_core::network::NetworkError::Invalid("Source Tours bright umbrella")))?{
                 self.contact_prefix=Some(native_city_continuation::ContactPrefix{frame:native_city_continuation::ContactFrame{epoch:self.scene_epoch,dt,scope,at,camera,radius,receipt,initialized},population,source_frame:source_frame.take()});
                 self.city_continuation=Some(native_city_continuation::CityContinuation{epoch:self.scene_epoch,dt,phase:native_city_continuation::Phase::Tours});
                 #[cfg(feature="rapier-physics")]
@@ -5969,6 +5972,17 @@ impl App {
             "vulkan" => descriptor.backends = wgpu::Backends::VULKAN,
             _ => {}
         }
+        // FIFO still paces Present at the configured queue depth. On DX12
+        // the additional pre-acquire wait stalled every other frame on
+        // Lidická. Keep the waitable path available for driver comparisons.
+        let dx_wait = immediate || mailbox || matches!(
+            wgpu::Dx12UseFrameLatencyWaitableObject::from_env(),
+            Some(wgpu::Dx12UseFrameLatencyWaitableObject::Wait)
+        );
+        if !dx_wait {
+            descriptor.backend_options.dx12.latency_waitable_object =
+                wgpu::Dx12UseFrameLatencyWaitableObject::None;
+        }
         let instance = wgpu::Instance::new(descriptor);
         let size = window.inner_size();
         let device_ratio=window.scale_factor();
@@ -6534,7 +6548,7 @@ impl App {
                 };
                 renderer.set_profiling(profiling, repeat);
                 surface.configure(&renderer.device, &config);
-                let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode)?;
+                let surface = native_surface::Surface::new(surface,renderer.adapter.get_info().backend,config.present_mode,dx_wait)?;
                 let depth = if source_target.is_some() {
                     None
                 } else {
@@ -6580,7 +6594,7 @@ impl App {
                     signal_head_error,
                     metro_error,
                     traffic_driver_error,
-                    city_people_credit,foreground_credit,foreground_candidate_credit:None,donor_credit:None,service_credit:std::array::from_fn(|_|None),service_candidate_credit:std::array::from_fn(|_|None),simple_people_credit,
+                    city_people_credit,foreground_credit,foreground_candidate_credit:None,bridge_programs:Default::default(),donor_credit:None,service_credit:std::array::from_fn(|_|None),service_candidate_credit:std::array::from_fn(|_|None),simple_people_credit,
                     police_credit:None,police_air_credit:None,police_air_failed_credit:None,
                     indicator_credit,
                     parking_picture_cpu,parking_picture_gpu,
@@ -8323,8 +8337,14 @@ impl App {
         self.update_satnav(0.);
         self.refresh_navigation_line();
         if let Err(error)=self.refresh_navigation_map(){tracing::debug!(%error,"map picture is preparing");}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_bridge_arches");
         if let Err(error)=self.prepare_charles_arches(){self.charles_arches.error=Some(format!("{error:#}"));}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_bridge_statues");
         if let Err(error)=self.prepare_charles_statues(){self.charles_statues.error=Some(format!("{error:#}"));}
+        drop(extract_phase);
+        let extract_phase = native_cpu_phase("extract_bridge_stone");
         if let Err(error)=self.prepare_charles_stone(){self.charles_stone.error=Some(format!("{error:#}"));}
         drop(extract_phase);
         let extract_phase = native_cpu_phase("extract_responders");

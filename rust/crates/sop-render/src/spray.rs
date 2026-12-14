@@ -32,7 +32,7 @@ impl Frame {
     ) -> Result<(Self, CameraUniform)> {
         ensure!(extent[0] > 0 && extent[1] > 0, "spray actual extent");
         let aspect = extent[0] as f32 / extent[1] as f32;
-        let (_, view) = camera.matrices(aspect);
+        let (projection, view) = camera.matrices(aspect);
         let f = Self {
             view: view.as_mat4().to_cols_array_2d(),
             tint: [
@@ -41,7 +41,9 @@ impl Frame {
                 sky.atmosphere.tint[2] as f32,
                 sky.lighting.exposure as f32,
             ],
-            control: [extent[0] as f32, extent[1] as f32, time as f32, 0.],
+            // Reciprocal vertical scale converts the Source quad's screen
+            // radius to metres at the actual depth, including camera zoom.
+            control: [extent[0] as f32, extent[1] as f32, time as f32, projection.y_axis.y.recip() as f32],
         };
         ensure!(
             bytemuck::cast_slice::<Frame, f32>(&[f])
@@ -439,7 +441,11 @@ mod tests {
         // A recreated GPU bank stages this same retained CPU ring and sequence
         // at its new extent; no emitter/car lookup is needed to reconstruct it.
         let (recovered,witness)=Frame::new(top,[1600,1000],ring.time,&sky).unwrap();
-        assert_eq!(recovered.control,[1600.,1000.,ring.time as f32,0.]);
+        assert_eq!(&recovered.control[..3], &[1600.,1000.,ring.time as f32]);
+        assert_eq!(current.control[3], recovered.control[3]);
+        assert!((old.control[3] - (street.fov.to_radians() * 0.5).tan() as f32).abs() < 1e-6);
+        assert_eq!(old.view[1][1], 1.);
+        assert_eq!(&current.view[1][..2], &[0., 0.]);
         let expected=CameraUniform::new(top,1.6);
         assert_eq!(witness.view_projection,expected.view_projection);assert_eq!(witness.eye,expected.eye);
         assert_eq!((ring.hash(),ring.time,ring.last,ring.sequence,ring.next,ring.emitted,ring.owners(),ring.drops.as_ptr()),before);

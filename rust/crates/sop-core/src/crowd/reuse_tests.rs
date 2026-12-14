@@ -49,6 +49,95 @@ fn actual_prague_steps_support_covers_every_source_probe_without_unused_corner_t
     eprintln!("ACTUAL_STEPS_SOURCE queries={} full_vs_held_exact=true support_tiles={} legacy_tiles={}",reference.1.len(),count(expected),count(legacy));
 }
 struct Clear;
+
+#[test]
+fn live_surveys_match_scalar_probes_across_six_long_streets() {
+    struct Street(Cell<usize>);
+    impl Environment for Street {
+        fn cell(&self, x:f64, y:f64)->Result<u8,Error>{
+            self.0.set(self.0.get()+1);
+            Ok(u8::from((x as i32)%43==1 && y>4.))
+        }
+        fn fence(&self,x:f64,y:f64,_:f64,_:f64)->Result<bool,Error>{
+            self.0.set(self.0.get()+1);
+            Ok(x<9. && y< -3.)
+        }
+        fn road(&self,_:f64,y:f64)->Result<Option<bool>,Error>{
+            self.0.set(self.0.get()+1);
+            Ok(Some(y.abs()<3.))
+        }
+        fn obstacles(&self,_:f64,_:f64,_:f64,_:&mut dyn FnMut(Obstruction))->Result<(),Error>{panic!()}
+    }
+    let mut graph=WalkGraph::default();
+    let rows: Vec<_>=(0..6).map(|i|serde_json::json!({"id":format!("e{i}"),"u":format!("a{i}"),
+        "v":format!("b{i}"),"hw":"footway","width":4,"pts":[[0,i],[600,i]]})).collect();
+    let _batch=graph.add_batch(serde_json::from_value(serde_json::Value::Array(rows)).unwrap()).unwrap();
+    let crowd=Crowd::new(&graph,Limits::default()).unwrap();
+    let meter=Street(Cell::new(0));
+    let live=Queries::live(&meter,crowd.limits);
+    let scalar=Street(Cell::new(0));
+    let mut total=0;
+    for edge in graph.edges() {
+        let q=Queries::new(&scalar,crowd.limits.work);
+        let expected=crowd.measure_sides(&q,edge).unwrap();
+        let got=crowd.measure_sides(&live,edge).unwrap();
+        total+=q.spent(crowd.limits.work);
+        assert_eq!((got.wall,got.kerb,got.from,got.inside),(expected.wall,expected.kerb,expected.from,expected.inside));
+        assert_eq!(meter.0.get(),scalar.0.get());
+    }
+    assert!(total>crowd.limits.work);
+    assert_eq!(live.spent(crowd.limits.work),total+6*201);
+    assert!(live.fault.get().is_none());
+}
+
+#[test]
+fn bounded_station_batches_preserve_first_fault_and_reject_excess_work() {
+    let limits=Limits{stations:129,work:200,..Default::default()};
+    let q=Queries::live(&Clear,limits);
+    let mut next=0;
+    q.stations(129,|i,p|{assert_eq!(i,next);next+=1;assert!(p.charge());}).unwrap();
+    assert_eq!(next,129);
+    assert!(q.stations(1,|_,_|panic!()).is_none());
+    assert_eq!(q.fault.get(),Some(Error::Limit("crowd frame survey stations")));
+    let q=Queries::live(&Clear,limits);
+    assert!(q.stations(2,|i,p|{assert_eq!(i,0);for _ in 0..201{p.charge();}}).is_none());
+    assert_eq!(q.fault.get(),Some(Error::Limit("crowd step work")));
+    let q=Queries::live(&Clear,limits);
+    assert!(q.stations(129,|i,p|{assert!(i<=64);if i==64{p.fault.set(Some(Error::Invalid("failed survey")));}}).is_none());
+    assert_eq!(q.fault.get(),Some(Error::Invalid("failed survey")));
+}
+#[test]
+fn first_moving_threat_wins_in_source_order_including_the_scalar_tail() {
+    fn run(leading:usize, invert:bool)->([f64;4],usize) {
+        let mut graph=WalkGraph::default();
+        let _batch=graph.add_batch(serde_json::from_value(serde_json::json!([
+            {"id":"a","u":"l","v":"r","hw":"footway","width":4,"pts":[[0,0],[20,0]]}
+        ])).unwrap()).unwrap();
+        let ids=CityIds::new(graph.budget(),2).unwrap();
+        let mut crowd=Crowd::new(&graph,Limits{people:2,..Default::default()}).unwrap();
+        let edge=graph.edges()[0].clone();
+        crowd.prepare_at(&graph,&Clear,Spot{edge,station:10.},Wardrobe::default(),&mut||0.4).unwrap();
+        crowd.admit(&ids,&mut |_|true).unwrap().unwrap();
+        let p=crowd.people()[0].person();
+        let mut threats=vec![Threat{x:p.x,y:p.y,vx:1.499,vy:0.};leading];
+        let first=Threat{x:p.x-2.,y:p.y,vx:8.,vy:0.};
+        let second=Threat{x:p.x,y:p.y-2.,vx:0.,vy:8.};
+        threats.extend(if invert{[second,first]}else{[first,second]});
+        let mut draws=0;
+        crowd.update(&graph,&Clear,1./60.,&threats,None,1.,&mut||{draws+=1;0.35},&mut |_|true,&mut |_,_|true).unwrap();
+        let p=crowd.people()[0].person();
+        assert_eq!(p.state,State::Flee);
+        ([p.x,p.y,p.vx,p.vy],draws)
+    }
+    let a=run(0,false);
+    let b=run(0,true);
+    assert_eq!((a.1,b.1),(1,1));
+    assert_ne!(a.0,b.0);
+    for leading in [1,127,128,129,1023] {
+        assert_eq!(run(leading,false),a);
+        assert_eq!(run(leading,true),b);
+    }
+}
 impl Environment for Clear {
     fn cell(&self,_:f64,_:f64)->Result<u8,Error>{Ok(0)}
     fn fence(&self,_:f64,_:f64,_:f64,_:f64)->Result<bool,Error>{Ok(false)}

@@ -177,6 +177,11 @@ impl<G: sop_core::play::Ground> sop_core::play::Ground for ConstructorGround<'_,
             .is_some_and(|tile| self.tickets.iter().any(|t| t.tile == tile))
             && self.ground.ready(x, y)
     }
+    fn crowd_fence(&self, x:f64, y:f64, radius:f64, up:f64, include:&dyn Fn(i32,i32)->bool) -> Result<bool, sop_core::network::NetworkError> {
+        self.ground.crowd_fence(x,y,radius,up,&|i,j| {
+            include(i,j) && self.tickets.iter().any(|t|t.tile.0==i && t.tile.1==j)
+        })
+    }
     fn height(&self, _x: f64, _y: f64) -> f64 {
         f64::NAN
     }

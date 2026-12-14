@@ -1248,6 +1248,17 @@ impl NativeTraffic {
     // A logical capsule is available at the same authenticated row as
     // its frozen circles. Active velocities still come from their real
     // current owners, including promotions since the frozen snapshot.
+    pub(crate) fn person_cells(&self, at: [f64; 2]) -> Result<[[i32; 2]; 2], NetworkError> {
+        self.snapshot.query_cells(at, 5.)
+    }
+    #[cfg(test)]
+    pub(crate) fn test_person_snapshot(&mut self, cars: &[(CityActorId, Car)]) {
+        self.snapshot.circles.clear();
+        for (i,(id,car)) in cars.iter().enumerate() {
+            self.snapshot.car(car, BodyKey::City(*id), Some(0.), false, i % 2 == 0).unwrap();
+        }
+        self.snapshot.finish();
+    }
     pub(crate) fn visit_person_circles(
         &self,p:[f64;2],radius:f64,
         visit:&mut impl FnMut(BodyKey,Obstacle,Option<&sop_core::person_contact::Capsule>)->Result<(),NetworkError>,
@@ -2211,6 +2222,7 @@ pub(crate) fn traffic_footprint_ready(world: &impl Ground, car: &Car) -> bool {
 }
 pub(crate) fn traffic_footprint_ready_at(world: &impl Ground, p: [f64; 2]) -> bool {
     let [x, y] = p;
+    if world.ready_region([[x - 8., y - 8.], [x + 8., y + 8.]]) { return true; }
     if !world.ready(x, y) {
         return false;
     }

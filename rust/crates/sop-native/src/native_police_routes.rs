@@ -1,5 +1,7 @@
 //! Retained actual emergency-network adapter. No diagnostic query changes it.
 use crate::navigation::Navigation;
+
+
 use sop_core::{
     network::{DriveEdge, DriveGraphIdentity, GraphMemory, NetworkError, WalkEdge},
     police::{Nearby, Network, Way},
@@ -327,5 +329,60 @@ impl State {
     }
     pub fn retained_bytes(&self) -> usize {
         8192 + self.network.as_ref().map_or(0, Network::retained_bytes)
+    }
+}
+
+#[cfg(test)]
+mod departure_tests {
+    use super::*;
+    #[test]
+    fn actual_fire_departure_certifies_full_authored_candidates_before_policy() {
+        use sop_world::MapIndex;
+        use std::collections::BTreeSet;
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let index=Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+        let coverage=Coverage::new(&index);
+        let at=[-4373.63214408067,2125.772635509082];
+        let mut tiles=NearbyTiles::new(49).unwrap();
+        coverage.around(at,431.,&mut tiles).unwrap();
+        let mut wanted:BTreeSet<_>=tiles.entries().iter().map(|(_,t)|*t).collect();
+        let original=wanted.clone();
+        let mut nav=Navigation::full_city(&index).unwrap();
+        let load = |nav: &mut Navigation, tile| {
+            crate::navigation::tests::load_fire_metadata(nav, &root, &index, tile);
+        };
+        for &tile in &wanted {load(&mut nav,tile);}
+        let mut routes=State::new(&nav).unwrap();
+        let candidates=routes.edges(&nav,&coverage,at,350.).unwrap();
+        let order:Vec<_>=candidates.iter().map(|e|e.raw().id.clone()).collect();
+        let before=nav.drive.budget().usage().bytes;
+        let mut scopes=0;
+        assert!(!routes.way_out_ready(&nav,&coverage,at,|point,radius| {
+            scopes+=1;
+            coverage.around(point,radius,&mut tiles).unwrap();
+            wanted.extend(tiles.entries().iter().map(|(_,t)|*t));
+            Ok(nav.near(&tiles).is_ok())
+        }).unwrap());
+        assert_eq!(nav.drive.budget().usage().bytes,before,"candidate payload credit returns on a hold");
+        assert!(wanted.len()<=128,"existing service intent bound remains unchanged: {}",wanted.len());
+        let mut witness=None;
+        for edge in candidates.iter().filter(|e|!e.raw().bridge&&!e.raw().tunnel) {
+            for &point in edge.path().pts() {
+                if (point[0]-at[0]).hypot(point[1]-at[1])<250. {continue;}
+                coverage.around(point,40.,&mut tiles).unwrap();
+                if nav.near(&tiles).is_err(){witness=Some(point);break;}
+            }
+            if witness.is_some(){break;}
+        }
+        let witness=witness.expect("real full authored candidate extends outside old431m metadata");
+        assert!(routes.route_with_foot(&nav,&coverage,at,witness,true,None).is_err());
+        for &tile in wanted.difference(&original) {load(&mut nav,tile);}
+        assert!(routes.way_out_ready(&nav,&coverage,at,|point,radius|{
+            coverage.around(point,radius,&mut tiles).unwrap();Ok(nav.near(&tiles).is_ok())
+        }).unwrap());
+        assert_eq!(routes.edges(&nav,&coverage,at,350.).unwrap().iter().map(|e|e.raw().id.clone()).collect::<Vec<_>>(),order);
+        let path=routes.route_with_foot(&nav,&coverage,at,witness,true,None).unwrap();
+        assert!(path.is_some(),"actual missed endpoint has a Source departure route");
+        eprintln!("actual Fire departure: old_tiles={} complete_tiles={} candidates={} scopes={} witness={witness:?}",original.len(),wanted.len(),candidates.len(),scopes);
     }
 }

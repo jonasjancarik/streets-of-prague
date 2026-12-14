@@ -238,6 +238,9 @@ impl Renderer {
         }
     }
     pub async fn prepare_charles_statues(&self, source: &Arc<Prepared>) -> Result<Ready> {
+        self.prepare_charles_statues_with_programs(source, None).await
+    }
+    pub async fn prepare_charles_statues_with_programs(&self, source: &Arc<Prepared>, programs: Option<&crate::charles_programs::Programs>) -> Result<Ready> {
         let scene = self
             .source_scene
             .as_ref()
@@ -321,71 +324,10 @@ impl Renderer {
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = (|| -> Result<_> {
-            let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
-                    label: Some("Source Charles statues sandstone Standard"),
-                    source: wgpu::ShaderSource::Wgsl(code.into()),
-                },self.shadow_quality());
-            let layout = self
-                .device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("Charles statues original JPEG material"),
-                    entries: &[
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 0,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Texture {
-                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                                view_dimension: wgpu::TextureViewDimension::D2,
-                                multisampled: false,
-                            },
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 1,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 3,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Texture {
-                                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                                view_dimension: wgpu::TextureViewDimension::D2,
-                                multisampled: false,
-                            },
-                            count: None,
-                        },
-                        wgpu::BindGroupLayoutEntry {
-                            binding: 2,
-                            visibility: wgpu::ShaderStages::FRAGMENT,
-                            ty: wgpu::BindingType::Buffer {
-                                ty: wgpu::BufferBindingType::Uniform,
-                                has_dynamic_offset: false,
-                                min_binding_size: std::num::NonZeroU64::new(32),
-                            },
-                            count: None,
-                        },
-                    ],
-                });
-            let empty_layout =
-                self.device
-                    .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                        label: Some("Charles statues unused group"),
-                        entries: &[],
-                    });
-            let pipeline_layout =
-                self.device
-                    .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                        label: Some("Charles statues real pass camera/lighting"),
-                        bind_group_layouts: &[
-                            Some(&self.camera_layout),
-                            Some(&layout),
-                            Some(&empty_layout),
-                            Some(&shared.layout),
-                        ],
-                        immediate_size: 0,
-                    });
+            let Programs { layout, empty_layout, pipelines } = match programs {
+                Some(p) => { p.check(self)?; p.statues.clone() }
+                None => self.charles_compiler()?.statues(code)?,
+            };
             let vertices = crate::buffer_upload::create(
                 &self.device,
                 "Charles statues complete Source family",
@@ -466,61 +408,6 @@ impl Renderer {
                 layout: &empty_layout,
                 entries: &[],
             });
-            let attrs =
-                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
-            let pipeline = |count, cull| {
-                crate::sun_shadows::Pipeline::new(
-                    &self.device,
-                    &wgpu::RenderPipelineDescriptor {
-                        label: Some("Charles statues double side Standard and sun depth"),
-                        layout: Some(&pipeline_layout),
-                        vertex: wgpu::VertexState {
-                            module: &module,
-                            entry_point: Some("vs_arch"),
-                            compilation_options: Default::default(),
-                            buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: size_of::<Vertex>() as u64,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &attrs,
-                            })],
-                        },
-                        fragment: Some(wgpu::FragmentState {
-                            module: &module,
-                            entry_point: Some("fs_arch"),
-                            compilation_options: Default::default(),
-                            targets: &[Some(wgpu::ColorTargetState {
-                                format: SCENE_FORMAT,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            })],
-                        }),
-                        primitive: wgpu::PrimitiveState {
-                            cull_mode: cull,
-                            ..Default::default()
-                        },
-                        depth_stencil: Some(wgpu::DepthStencilState {
-                            format: wgpu::TextureFormat::Depth32Float,
-                            depth_write_enabled: Some(true),
-                            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                            stencil: Default::default(),
-                            bias: Default::default(),
-                        }),
-                        multisample: wgpu::MultisampleState {
-                            count,
-                            ..Default::default()
-                        },
-                        multiview_mask: None,
-                        cache: None,
-                    },
-                )
-            };
-            let pipelines = [
-                [
-                    pipeline(samples, Some(wgpu::Face::Back)),
-                    pipeline(1, Some(wgpu::Face::Back)).fixed_samples(),
-                ],
-                [pipeline(samples, None), pipeline(1, None).fixed_samples()],
-            ];
             Ok(Ready {
                 source: Arc::downgrade(source),
                 asset: source.identity(),
@@ -566,5 +453,140 @@ impl Renderer {
             *shared.sun_shadows.last.lock().unwrap() = None;
         }
         Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Programs {
+    layout: wgpu::BindGroupLayout,
+    empty_layout: wgpu::BindGroupLayout,
+    pipelines: [[crate::sun_shadows::Pipeline; 2]; 2],
+}
+
+impl crate::charles_programs::Compiler {
+    pub(crate) fn statues(&self, code: String) -> Result<Programs> {
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+                label: Some("Source Charles statues sandstone Standard"),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            },self.quality);
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Charles statues original JPEG material"),
+                entries: &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 3,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: wgpu::ShaderStages::FRAGMENT,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: std::num::NonZeroU64::new(32),
+                        },
+                        count: None,
+                    },
+                ],
+            });
+        let empty_layout =
+            self.device
+                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: Some("Charles statues unused group"),
+                    entries: &[],
+                });
+        let pipeline_layout =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Charles statues real pass camera/lighting"),
+                    bind_group_layouts: &[
+                        Some(&self.camera_layout),
+                        Some(&layout),
+                        Some(&empty_layout),
+                        Some(&self.atmosphere),
+                    ],
+                    immediate_size: 0,
+                });
+        let attrs =
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x2,3=>Float32x4];
+        let pipeline = |count, cull| {
+            crate::sun_shadows::Pipeline::new(
+                &self.device,
+                &wgpu::RenderPipelineDescriptor {
+                    label: Some("Charles statues double side Standard and sun depth"),
+                    layout: Some(&pipeline_layout),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_arch"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: size_of::<Vertex>() as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_arch"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: SCENE_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: cull,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                },
+            )
+        };
+        let pipelines = [
+            [
+                pipeline(self.samples, Some(wgpu::Face::Back)),
+                pipeline(1, Some(wgpu::Face::Back)).fixed_samples(),
+            ],
+            [pipeline(self.samples, None), pipeline(1, None).fixed_samples()],
+        ];
+        Ok(Programs { layout, empty_layout,
+            pipelines,
+        })
     }
 }

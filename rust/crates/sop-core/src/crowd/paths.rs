@@ -2,6 +2,42 @@ use super::*;
 /// Authored maximum lateral side-measurement probe, shared with readiness.
 /// Keep the Source arithmetic here; narrow paths do not scan fourteen metres.
 pub(super) fn side_measure_reach(edge:&WalkEdge)->f64{14f64.min(edge.raw().width/2.+6.)}
+impl Queries<'_> {
+    pub(super) fn stations(&self, n: usize, mut sample: impl FnMut(usize, &Queries<'_>)) -> Option<()> {
+        let Some(survey) = &self.survey else {
+            for i in 0..n {
+                sample(i, self);
+                if self.fault.get().is_some() { return None; }
+            }
+            return Some(());
+        };
+        // At most 56 quarter-metre offsets per side. Even a thin solid
+        // needs at most six extra tests per offset. A batch therefore
+        // fits the usual 100k allowance independently of path length.
+        const BATCH: usize = 64;
+        if self.fault.get().is_some() { return None; }
+        let Some(left) = survey.remaining.get().checked_sub(n) else {
+            self.fault.set(Some(Error::Limit("crowd frame survey stations")));
+            return None;
+        };
+        survey.remaining.set(left);
+        for start in (0..n).step_by(BATCH) {
+            let batch = Queries::new(self.env, survey.batch_limit);
+            for i in start..(start + BATCH).min(n) {
+                if !self.charge() { break; }
+                sample(i, &batch);
+                if let Some(error) = batch.fault.get() {
+                    self.fault.set(Some(error));
+                    break;
+                }
+            }
+            survey.probes.set(survey.probes.get() + survey.batch_limit - batch.left.get());
+            if self.fault.get().is_some() { return None; }
+        }
+        Some(())
+    }
+}
+
 impl Crowd {
     /// Call only when graph residency changes, never per frame. An owned retired
     /// edge remains on its actor; only the nearest index/cache retires here.
@@ -227,7 +263,7 @@ impl Crowd {
         };
         let far = side_measure_reach(e);
         let mut solid = 0;
-        for i in 0..n {
+        q.stations(n, |i, q| {
             let point = e.path().at(e.path().length() * i as f64 / (n - 1) as f64);
             let nx = point.ang.sin();
             let ny = -point.ang.cos();
@@ -283,7 +319,7 @@ impl Crowd {
                     f32::NAN
                 };
             }
-        }
+        })?;
         fill_unknown_kerbs(q, &mut m.kerb);
         m.inside = solid as f64 / n as f64;
         if solid != 0 {

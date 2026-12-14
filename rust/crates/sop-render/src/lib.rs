@@ -142,6 +142,7 @@ pub mod native_pavement;
 pub mod native_passages;
 pub mod native_landmarks;
 pub mod charles_arches;
+pub mod charles_programs;
 pub mod charles_statues;
 pub mod charles_stone;
 pub mod native_setts;

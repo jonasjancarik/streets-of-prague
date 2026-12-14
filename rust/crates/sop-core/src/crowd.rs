@@ -88,6 +88,13 @@ pub struct Threat {
     pub vx: f64,
     pub vy: f64,
 }
+impl Threat {
+    fn scan(&self) -> Option<[f64;4]> {
+        let speed=distance(self.vx,self.vy);
+        if speed<1.5 { return None; }
+        Some([self.vx/speed,self.vy/speed,(9.+speed*1.1).powi(2),(3.+speed*0.35).powi(2)])
+    }
+}
 #[derive(Clone, Copy, Debug)]
 pub struct PlayerFoot {
     pub x: f64,
@@ -234,7 +241,17 @@ struct Way {
     nx: f64,
     ny: f64,
 }
+// Lazy street surveys are bounded separately from the actor loop. Each
+// station still costs one dispatch and every point callback is metered.
+// Constructors, preflights and other caller-supplied budgets stay scalar.
+struct Survey {
+    remaining: Cell<usize>,
+    probes: Cell<usize>,
+    batch_limit: usize,
+}
+
 struct Queries<'a> {
+    survey: Option<Survey>,
     env: &'a dyn Environment,
     left: Cell<usize>,
     fault: Cell<Option<Error>>,
@@ -243,9 +260,23 @@ impl<'a> Queries<'a> {
     fn new(env: &'a dyn Environment, work: usize) -> Self {
         Self {
             env,
+            survey: None,
             left: Cell::new(work),
             fault: Cell::new(None),
         }
+    }
+    fn live(env: &'a dyn Environment, limits: Limits) -> Self {
+        Self {
+            survey: Some(Survey {
+                remaining: Cell::new(limits.stations),
+                probes: Cell::new(0),
+                batch_limit: limits.work,
+            }),
+            ..Self::new(env, limits.work)
+        }
+    }
+    fn spent(&self, allowance: usize) -> usize {
+        allowance - self.left.get() + self.survey.as_ref().map_or(0, |s| s.probes.get())
     }
     fn charge(&self) -> bool {
         if self.fault.get().is_some() {
@@ -706,14 +737,13 @@ impl Crowd {
         {
             return Err(Error::Invalid("crowd threat"));
         }
-        // Same threat order and work charges for each civilian. Motion is
-        // immutable for this call, so share exact Source speeds across the
-        // common traffic roster. Larger rosters retain the scalar tail.
-        let mut speeds = [0.; 128];
-        for (out, c) in speeds.iter_mut().zip(threats) {
-            *out = distance(c.vx, c.vy);
+        // Source people.ts prepares the immutable direction and both radii
+        // once. Retain the scalar tail and every original per-person charge.
+        let mut scan = [None; 128];
+        for (out, c) in scan.iter_mut().zip(threats) {
+            *out = c.scan();
         }
-        let q = Queries::new(env, self.limits.work);
+        let q = Queries::live(env, self.limits);
         self.tick = (self.tick + 1) % 4;
         self.clock += dt;
         self.budget = 6;
@@ -748,16 +778,13 @@ impl Crowd {
                     if !q.charge() {
                         break;
                     }
-                    let speed = speeds.get(index).copied().unwrap_or_else(|| distance(c.vx, c.vy));
-                    if speed < 1.5 {
+                    let Some([ux,uy,reach2,jump2]) = scan.get(index).copied().unwrap_or_else(|| c.scan()) else {
                         continue;
-                    }
-                    let ux = c.vx / speed;
-                    let uy = c.vy / speed;
+                    };
                     let dx = p.x - c.x;
                     let dy = p.y - c.y;
                     let d2 = dx * dx + dy * dy;
-                    if d2 > (9. + speed * 1.1).powi(2) {
+                    if d2 > reach2 {
                         continue;
                     }
                     let side = dx * uy - dy * ux;
@@ -767,7 +794,7 @@ impl Crowd {
                         p.time = 1. + q.random(r) * 0.8;
                         p.vx = uy * sign * 5.5;
                         p.vy = -ux * sign * 5.5;
-                        if d2 < (3. + speed * 0.35).powi(2) {
+                        if d2 < jump2 {
                             p.animation.play(Clip::Jump, true, 0.08)
                         }
                         break;
@@ -905,13 +932,13 @@ impl Crowd {
             }
             if let Some(e) = q.fault.get() {
                 self.fault = Some(e);
-                self.last_work = self.limits.work - q.left.get();
+                self.last_work = q.spent(self.limits.work);
                 return Err(e);
             }
             self.people[i].data = p;
             self.people[i].revision=revision;
         }
-        self.last_work = self.limits.work - q.left.get();
+        self.last_work = q.spent(self.limits.work);
         Ok(())
     }
 }

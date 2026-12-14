@@ -105,17 +105,17 @@ fn actual_water_cancel_ack_replace_and_complete_weir_pair() -> Result<()> {
         t,
         cache.resident(t.tile).unwrap().payload.as_ref().unwrap(),
     );
-    let first = state.next_work(&cache, 0)?.context("actual Home worker")?;
+    let first = state.next_work(&cache, 0, Some(t))?.context("actual Home worker")?;
     let stale = first.key();
     assert!(cache.counts().cpu_bytes > base);
     state.cancel_all();
     assert_eq!(state.pending_jobs(), 1);
-    assert!(state.next_work(&cache, 0)?.is_none());
+    assert!(state.next_work(&cache, 0, None)?.is_none());
     assert!(!state.complete(first.run(), &mut cache)?);
     assert_eq!(state.pending_jobs(), 0);
     assert_eq!(cache.counts().cpu_bytes, base);
     state.before_replace(&old, &mut cache, None)?;
-    let second = state.next_work(&cache, 0)?.context("actual retry worker")?;
+    let second = state.next_work(&cache, 0, None)?.context("actual retry worker")?;
     assert!(
         state
             .worker_failed(&stale, "foreign old failure".into())
@@ -127,7 +127,7 @@ fn actual_water_cancel_ack_replace_and_complete_weir_pair() -> Result<()> {
     assert!(cpu > 0 && cpu <= sop_world::mapped_water::OUTPUT_BYTES);
     assert_eq!(cache.counts().cpu_bytes, base + cpu);
     let weir_work = state
-        .next_work(&cache, 0)?
+        .next_work(&cache, 0, None)?
         .context("genuine whole weir pair worker")?;
     assert!(state.complete(weir_work.run(), &mut cache)?);
     let total = state.status()["cpu_bytes"].as_u64().unwrap() as usize;

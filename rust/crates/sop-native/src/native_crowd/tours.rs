@@ -41,7 +41,9 @@ impl NativeCrowd {
     pub(crate) fn update_tours(
         &mut self,
         graph: &WalkGraph,
-        stream: &crate::streaming::Streaming,
+        map: &std::sync::Arc<sop_world::MapIndex>,
+        cache: &sop_world::streaming::Cache<sop_world::tile_job::PreparedTile>,
+        joined: u64,
         world: &impl Ground,
         stamp: (u64, u64),
         dt: f64,
@@ -55,7 +57,6 @@ impl NativeCrowd {
         let Some(settings) = self.source_population_settings() else {
             return Ok(true);
         };
-        let map = stream.index();
         let coverage = self
             .source_coverage()?
             .ok_or(NetworkError::Invalid("Source Tours coverage absent"))?;
@@ -92,13 +93,13 @@ impl NativeCrowd {
             return Err(NetworkError::Invalid("Source Tours map owner replaced"));
         }
         if self.tours_snapshot.is_none() {
-            let Some(snapshot) = Snapshot::new(&stream.cache)? else {
+            let Some(snapshot) = Snapshot::new(cache)? else {
                 return Ok(false);
             };
             self.tours_snapshot = Some(snapshot);
         }
         let snapshot = self.tours_snapshot.as_mut().unwrap();
-        let geometry = snapshot.sync(map, &stream.cache, stream.joined())?;
+        let geometry = snapshot.sync(map, cache, joined)?;
         // A supported paused UI may change weather while real support holds.
         // The already-entered Source phase keeps its original share input.
         let share = if let Some(value) = self.tours.as_ref().and_then(|t| t.pending_share()) {
@@ -147,7 +148,7 @@ impl NativeCrowd {
                 Ok(floor)
             },
         );
-        if !snapshot.current(map, &stream.cache, stream.joined())? {
+        if !snapshot.current(map, cache, joined)? {
             return Err(NetworkError::Invalid(
                 "Source Tours geometry changed during pure preparation",
             ));

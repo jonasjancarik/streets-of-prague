@@ -85,11 +85,12 @@ struct HostVelocities<'a> {
     original: Option<[f64; 2]>,
     city: Option<(CityActorId, [f64; 2])>,
     original_threat: Option<Threat>,
+    returning: Option<(usize, Threat)>,
     external_count: usize,
     external: &'a ExternalVelocity<'a>,
 }
 type ExternalVelocity<'a> =
-    dyn Fn(usize) -> Result<(CityActorId, [f64; 2]), NetworkError> + 'a;
+    dyn Fn(usize) -> Result<(CityActorId, Threat), NetworkError> + 'a;
 struct NativeEnvironment<'a, G> {
     ground: &'a G,
     traffic: Option<&'a NativeTraffic>,
@@ -106,17 +107,10 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
         }
         // Source absent tile is solid. This asks the SAME collision policy used
         // by the existing native game; no SourceGridReady claim.
-        Ok(if !self.ground.ready(x, y) {
-            255
-        } else {
-            self.ground.base_cell(x, y)
-        })
+        Ok(self.ground.crowd_cell(x, y))
     }
-    fn fence(&self, _: f64, _: f64, _: f64, _: f64) -> Result<bool, NetworkError> {
-        // NativeKnown has no registered fence actor provider. This named native
-        // profile intentionally lacks source fence fidelity; it is not a
-        // fabricated ready/empty source registry receipt.
-        Ok(false)
+    fn fence(&self, x: f64, y: f64, r: f64, up: f64) -> Result<bool, NetworkError> {
+        self.ground.crowd_fence(x, y, r, up, &|_,_| true)
     }
     fn road(&self, x: f64, y: f64) -> Result<Option<bool>, NetworkError> {
         if ![x, y]
@@ -732,14 +726,14 @@ impl NativeCrowd {
         // Borrow their SAME current full identities/velocities, without a new
         // car table or treating an absent owner as a stationary obstacle.
         let external = |index| {
-            let key = host.external_key(index)
+            let key = host.crowd_responder_key(index)
                 .ok_or(NetworkError::Invalid("crowd external body key"))?;
             let crate::native_motion::Key::City(id) = key else {
                 return Err(NetworkError::Invalid("crowd external city identity"));
             };
             let body = host.body(key)
                 .ok_or(NetworkError::Invalid("crowd external body absent"))?;
-            Ok((id, [body.car.vx, body.car.vy]))
+            Ok((id, Threat{x:body.car.x,y:body.car.y,vx:body.car.vx,vy:body.car.vy}))
         };
         self.update_impl(
             graph,
@@ -758,6 +752,12 @@ impl NativeCrowd {
                 original: original.map(|car| [car.vx, car.vy]),
                 city,
                 original_threat,
+                returning: city.and_then(|(id, [vx,vy])| {
+                    let key=crate::native_motion::Key::City(id);
+                    let index=host.borrowed_loose_index(key)?;
+                    let c=host.body(key)?.car;
+                    Some((index,Threat{x:c.x,y:c.y,vx,vy}))
+                }),
                 external_count: host.external_count(),
                 external: &external,
             }),
@@ -811,37 +811,31 @@ impl NativeCrowd {
                 let v = a.vehicle();
                 self.velocity(v.id(), v.car.vx, v.car.vy)?;
             }
-            for a in motion.loose() {
+            // Source main.ts tests the actual loose movers, then police,
+            // fire and ambulance bodies. Traffic supplies obstruction
+            // velocities but does not independently enter threatList.
+            let mut returning=host.and_then(|h|h.returning);
+            for (index,a) in motion.loose().iter().enumerate() {
+                if let Some((_,t))=returning.take_if(|(at,_)|*at==index) {
+                    self.moving_threat(t)?;
+                }
                 let v = a.vehicle();
                 self.velocity(v.id(), v.car.vx, v.car.vy)?;
-                if distance(v.car.vx, v.car.vy) > 5. {
-                    if self.threats.len() == 1025 {
-                        return Err(NetworkError::Limit("crowd threats"));
-                    }
-                    self.threats.push(Threat {
-                        x: v.car.x,
-                        y: v.car.y,
-                        vx: v.car.vx,
-                        vy: v.car.vy,
-                    })
-                }
+                self.moving_threat(Threat{x:v.car.x,y:v.car.y,vx:v.car.vx,vy:v.car.vy})?;
             }
+            if let Some((_,t))=returning { self.moving_threat(t)?; }
             if let Some(h) = host {
                 if h.external_count > 1024 {
                     return Err(NetworkError::Limit("crowd external body slots"));
                 }
+                if let Some(t)=h.original_threat { self.moving_threat(t)?; }
                 for index in 0..h.external_count {
-                    let (id, [vx, vy]) = (h.external)(index)?;
-                    self.velocity(id, vx, vy)?;
+                    let (id,t) = (h.external)(index)?;
+                    self.velocity(id, t.vx, t.vy)?;
+                    self.moving_threat(t)?;
                 }
                 if let Some((id, v)) = h.city {
                     self.velocity(id, v[0], v[1])?;
-                }
-                if let Some(t) = h.original_threat {
-                    if self.threats.len() == 1025 {
-                        return Err(NetworkError::Limit("crowd threats"));
-                    }
-                    self.threats.push(t);
                 }
             }
             let env = NativeEnvironment {
@@ -897,6 +891,13 @@ impl NativeCrowd {
             self.fault = Some(e)
         }
         result
+    }
+    fn moving_threat(&mut self, t: Threat) -> Result<(),NetworkError> {
+        if distance(t.vx,t.vy)>5. {
+            if self.threats.len()==1025 { return Err(NetworkError::Limit("crowd threats")); }
+            self.threats.push(t);
+        }
+        Ok(())
     }
     fn velocity(&mut self, id: CityActorId, vx: f64, vy: f64) -> Result<(), NetworkError> {
         if ![vx, vy].into_iter().all(f64::is_finite) {
@@ -1058,9 +1059,15 @@ fn source_support(ground: &impl Ground, p: &Person, coverage:Option<&sop_world::
     Ok(Some(support))
 }
 fn source_support_ready(ground:&impl Ground,point:[f64;2],coverage:Option<&sop_world::streaming::Coverage>)->bool {
-    if coverage.is_some_and(|c|c.at(point).is_none()) || !ground.ready(point[0],point[1]) { return false; }
+    if coverage.is_some_and(|c|c.at(point).is_none()) { return false; }
+    let [x, y] = point;
+    // A prepared rectangle includes the centre and all eight perimeter probes.
+    // On sparse map edges only the original point rules can establish support.
+    if ground.ready_region([[x - 8., y - 8.], [x + 8., y + 8.]]) { return true; }
+    if !ground.ready(x, y) { return false; }
     for dx in [-8., 0., 8.] {
         for dy in [-8., 0., 8.] {
+            if dx == 0. && dy == 0. { continue; }
             let probe=[point[0]+dx,point[1]+dy];
             if coverage.is_some_and(|c|c.at(probe).is_none()) { continue; }
             if !ground.ready(probe[0],probe[1]) {
@@ -1073,6 +1080,27 @@ fn source_support_ready(ground:&impl Ground,point:[f64;2],coverage:Option<&sop_w
 #[cfg(test)]
 mod road_tests {
     use super::*;
+    #[test]
+    fn complete_owner_region_avoids_nine_point_checks_and_unknown_falls_back() {
+        struct Probe(bool, std::cell::Cell<u32>);
+        impl Ground for Probe {
+            fn height(&self, _: f64, _: f64) -> f64 { unreachable!() }
+            fn solid(&self, _: f64, _: f64) -> bool { unreachable!() }
+            fn ready_region(&self, bounds: [[f64; 2]; 2]) -> bool {
+                assert_eq!(bounds, [[-7., -6.], [9., 10.]]);
+                self.0
+            }
+            fn ready(&self, x: f64, y: f64) -> bool {
+                self.1.set(self.1.get() + 1);
+                [x,y] != [9.,10.]
+            }
+        }
+        for complete in [true, false] {
+            let probe = Probe(complete, Default::default());
+            assert_eq!(source_support_ready(&probe, [1.,2.], None), complete);
+            assert_eq!(probe.1.get(), if complete {0} else {9});
+        }
+    }
     #[test]
     fn actual_ujezd_source_perimeter_skips_holes_but_never_missing_indexed_floor() {
         use sop_world::{MapIndex,streaming::{Coverage,TileId}};

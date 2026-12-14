@@ -59,9 +59,9 @@ pub(super) struct Surface {
 }
 
 impl Surface {
-    pub fn new(raw: wgpu::Surface<'static>, backend: wgpu::Backend, mode: wgpu::PresentMode) -> Result<Self> {
+    pub fn new(raw: wgpu::Surface<'static>, backend: wgpu::Backend, mode: wgpu::PresentMode, dx_wait: bool) -> Result<Self> {
         let raw = Arc::new(raw);
-        let ahead = if backend == wgpu::Backend::Dx12 && mode == wgpu::PresentMode::Fifo {
+        let ahead = if dx_wait && backend == wgpu::Backend::Dx12 && mode == wgpu::PresentMode::Fifo {
             let surface = Arc::clone(&raw);
             Some(Ahead::new(move || {
                 let began = Instant::now();

@@ -1,0 +1,251 @@
+//! Source fences.ts near() and blocks() for the live, standing section banks.
+//! This is an immutable query index. Only the installed tile owns a section.
+use sop_core::network::NetworkError;
+use sop_world::{
+    mapped_fences::{Kind, Section},
+    streaming::{Cache, TemporaryCpu, TileId},
+    tile_job::PreparedTile,
+};
+
+#[derive(Clone, Copy)]
+struct Entry {
+    cell: [i32; 2],
+    tile: TileId,
+    section: Section,
+}
+
+#[derive(Default)]
+pub(super) struct Field {
+    current: Option<u64>,
+    entries: Vec<Entry>,
+    credit: Option<TemporaryCpu>,
+}
+
+fn cell([a, b, c, d]: [f32; 4]) -> [i32; 2] {
+    // JS reads each f32 as a Number before averaging. A midpoint on a
+    // negative cell edge must round down exactly as the Source hash does.
+    [
+        ((f64::from(a) + f64::from(c)) / 16.).floor() as i32,
+        ((f64::from(b) + f64::from(d)) / 16.).floor() as i32,
+    ]
+}
+
+struct Query {
+    point: [f64; 2],
+    low: [i32; 2],
+    high: [i32; 2],
+    radius: f64,
+    up: f64,
+}
+
+impl Query {
+    fn new(x: f64, y: f64, radius: f64, up: f64) -> Result<Self, NetworkError> {
+        if ![x, y, up, radius].into_iter().all(f64::is_finite)
+            || x.abs() > 600_000.
+            || y.abs() > 600_000.
+            || !(0. ..=8.).contains(&radius)
+        {
+            return Err(NetworkError::Invalid("civilian fence query"));
+        }
+        let point = [x, y];
+        Ok(Self {
+            point,
+            radius,
+            up,
+            low: point.map(|v| ((v - radius - 1.6) / 8.).floor() as i32),
+            high: point.map(|v| ((v + radius + 1.6) / 8.).floor() as i32),
+        })
+    }
+
+    fn hits(&self, section: &Section) -> bool {
+        let hedge = section.kind == Kind::Hedge as u32;
+        if !hedge && self.up + 0.6 >= f64::from(section.height) {
+            return false;
+        }
+        let [a, b, c, d] = section.endpoints.map(f64::from);
+        let [x, y] = self.point;
+        let (dx, dy) = (c - a, d - b);
+        let len = dx * dx + dy * dy;
+        let t = (((x - a) * dx + (y - b) * dy) / if len == 0. { 1. } else { len }).clamp(0., 1.);
+        (a + dx * t - x).hypot(b + dy * t - y) < self.radius + if hedge { 0.4 } else { 0. }
+    }
+
+    fn indexed(&self, rows: &[Entry], include: &dyn Fn(i32, i32) -> bool) -> bool {
+        for i in self.low[0]..=self.high[0] {
+            let at = rows.partition_point(|row| row.cell < [i, self.low[1]]);
+            for row in &rows[at..] {
+                if row.cell > [i, self.high[1]] {
+                    break;
+                }
+                if include(row.tile.0, row.tile.1) && self.hits(&row.section) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn scalar(&self, section: &Section) -> bool {
+        let [i, j] = cell(section.endpoints);
+        i >= self.low[0]
+            && i <= self.high[0]
+            && j >= self.low[1]
+            && j <= self.high[1]
+            && self.hits(section)
+    }
+}
+
+impl Field {
+    fn banks(
+        cache: &Cache<PreparedTile>,
+    ) -> impl Iterator<Item = (TileId, Result<&[Section], NetworkError>)> {
+        cache.residents().filter_map(|row| {
+            let p = row.payload.as_ref()?;
+            let sections = match &p.mapped_fences {
+                Ok(Some(bank)) => Ok(bank.sections()),
+                Ok(None) => return None,
+                Err(_) => Err(NetworkError::Invalid("civilian mapped fence bank failed")),
+            };
+            Some((row.ticket.tile, sections))
+        })
+    }
+
+    pub(super) fn refresh(&mut self, cache: &Cache<PreparedTile>, revision: u64) {
+        if self.current == Some(revision) {
+            return;
+        }
+        self.current = None;
+        self.entries.clear();
+        let Some(n) =
+            Self::banks(cache).try_fold(0usize, |n, (_, bank)| n.checked_add(bank.ok()?.len()))
+        else {
+            return;
+        };
+        if n > self.entries.capacity() {
+            // Drop old storage before its charge. Under pressure fall back
+            // to the very same sections and cell predicate without allocation.
+            self.entries = Vec::new();
+            self.credit = None;
+            let Some(bytes) = n.checked_mul(size_of::<Entry>()) else {
+                return;
+            };
+            let Some(credit) = cache.reserve_temporary_cpu(bytes) else {
+                return;
+            };
+            if self.entries.try_reserve_exact(n).is_err() || self.entries.capacity() != n {
+                self.entries = Vec::new();
+                return;
+            }
+            self.credit = Some(credit);
+        }
+        for (tile, bank) in Self::banks(cache) {
+            let Ok(bank) = bank else {
+                return;
+            };
+            self.entries.extend(bank.iter().map(|&section| Entry {
+                cell: cell(section.endpoints),
+                tile,
+                section,
+            }));
+        }
+        self.entries.sort_unstable_by_key(|row| row.cell);
+        self.current = Some(revision);
+    }
+}
+
+impl super::Streaming {
+    pub(super) fn standing_fence(
+        &self,
+        x: f64,
+        y: f64,
+        r: f64,
+        up: f64,
+        include: &dyn Fn(i32, i32) -> bool,
+    ) -> Result<bool, NetworkError> {
+        let q = Query::new(x, y, r, up)?;
+        let field = &self.crowd_fences;
+        if field.current == Some(self.joined) {
+            return Ok(q.indexed(&field.entries, include));
+        }
+        for (id, bank) in Field::banks(&self.cache) {
+            if include(id.0, id.1) && bank?.iter().any(|s| q.scalar(s)) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn row(tile: TileId, a: [f32; 4], h: f32, kind: Kind) -> Entry {
+        Entry {
+            cell: cell(a),
+            tile,
+            section: Section {
+                endpoints: a,
+                height: h,
+                kind: kind as u32,
+                ground: 0.,
+                first: 0,
+            },
+        }
+    }
+
+    #[test]
+    fn standing_fences_keep_exact_height_distance_and_hedge_rules() {
+        let home = TileId(1, 1);
+        let hit = |s: Entry, x, y, up| {
+            Query::new(x, y, 0.125, up)
+                .unwrap()
+                .indexed(&[s], &|_, _| true)
+        };
+        let gate = row(home, [-1., 0., 1., 0.], 1., Kind::Chain);
+        assert!(hit(gate, 0., 0.124, 0.39));
+        assert!(!hit(gate, 0., 0.125, 0.));
+        assert!(!hit(gate, 0., 0., 0.4));
+        assert!(!hit(gate, 1.125, 0., 0.));
+        let hedge = row(home, [-1., 0., 1., 0.], 1., Kind::Hedge);
+        assert!(hit(hedge, 0., 0.524, 12.));
+        assert!(!hit(hedge, 0., 0.525, 0.));
+        let post = row(home, [1., 1., 1., 1.], 1., Kind::GuardRail);
+        assert!(hit(post, 1., 1., 0.));
+        assert!(Query::new(f64::NAN, 0., 0., 0.).is_err());
+    }
+
+    #[test]
+    fn indexed_and_scalar_match_on_cell_edges_and_constructor_cohorts() {
+        let mut rows: Vec<_> = (-20..=20)
+            .flat_map(|i| {
+                (-4..=4).map(move |j| {
+                    let (x, y) = (i as f32 * 1.25, j as f32 * 4.);
+                    row(
+                        TileId(i, j),
+                        [x - 0.8, y, x + 0.8, y + 1.],
+                        1.2,
+                        if i % 3 == 0 { Kind::Hedge } else { Kind::Fence },
+                    )
+                })
+            })
+            .collect();
+        rows.sort_unstable_by_key(|r| r.cell);
+        for i in -240..=240 {
+            let x = f64::from(i) * 0.1;
+            for y in [-16., -8., 0., 0.5, 8., 16.] {
+                for r in [0.1, 0.15, 0.3] {
+                    let include = |a, b| i % 2 == 0 || a + b != 0;
+                    let q = Query::new(x, y, r, 0.).unwrap();
+                    let expected = rows
+                        .iter()
+                        .any(|e| include(e.tile.0, e.tile.1) && q.scalar(&e.section));
+                    assert_eq!(q.indexed(&rows, &include), expected);
+                }
+            }
+        }
+        let edge = row(TileId(-1, 0), [-1., 0., 1., 0.], 1., Kind::Fence);
+        let q = Query::new(0.75, 0., 0.1, 0.).unwrap();
+        assert!(q.indexed(&[edge], &|i, _| i == -1));
+        assert!(!q.indexed(&[edge], &|i, _| i == 0));
+    }
+}

@@ -1,5 +1,19 @@
 # Rust engine port: remaining-stage ledger
 
+## R463 integrated crowd, contact and rendering changes (14 Dec)
+
+Kampa live diagnostic 1797206519067-22440 reached the first simulation step with 1,081 civilians and exhausted crowd work. Live street surveys now meter points in bounded batches while charging each station and retaining the actor and aggregate station guards. Native crowds query actual standing mapped fences and current responder threats in Source order. Complete owner regions accelerate support probes. Civilian contact queries reuse ordered car IDs only within the same frozen pass, preserving circle charges and live capsule tests.
+
+Warm the Charles Bridge programs during city loading, account for retained recipes and test DX12 FIFO without the additional waitable-object wait. The Source spray quad intersects the road abruptly. The native and portable shader paths feather the emission plane, an approximation on grades. The ring, geometry, depth test and ballistics are unchanged.
+
+All 166 core tests, fence index comparisons, shader validation, held spray reprojection and shared strict checks passed. Native test targets compile after moving the departure test to its route owner and updating tour and water dependencies. Integrated results pending. Kampa tick-zero passage dependencies and earlier byte mismatches remain open.
+
+## R462 playable preview promoted (14 Dec)
+
+Opt3 754884be from b649f17cd passed the full 18-family, eight-bank wet drive, braking, exit, walking, save, menu reload and fresh-process restore (1797206015043-9160). Travel 10.61 m and braking 107 ticks to 0.072 m/s. GPU recovery preserved 311 spray drops and the same 14 held umbrellas. Third, Eye and overhead held/shadow counts matched at 14, 12 and 0 across nine near donors. Spray edges remain. The tick-zero Kampa guide run timed out at two passage obligations (1797205886692-14348). Normal Auto passed Continue, E entry hint, F5, three taxi choices, walking HUD return, close and both Source save validations. Auto recorded 47.74 ticks/s, 23.37 FPS and 74.80 ms frame p95. Previous manifest and binary retained.
+
+R461 → R462 matched fixed High rainy Lidická on DX12 FIFO at 960×640, 10 s warmup and 30 s sample. Completed ticks/s 48.23 → 49.72, simulation ms/tick 9.12 → 9.01, profiled host work including paint and unpresented work 15.26 → 14.72 ms/tick. FPS 23.57 → 23.47, p95 frame 63.98 → 64.85 ms. Acquisition p95 41.82 → 37.01 ms but mean residual 10.39 ms despite 22.09 ms mean worker time. GPU encoder 9.63 ms. R462 saw 18 → 68 physical four-wheelers, 9 → 30 parking range. One changed handle in 661 adjacent shared parking identities, 14 wakes and no Motion or Scene fault. Held frames 43 → 33. Scene preparation still peaked at 422 ms.
+
 ## R462 street interactions, streaming and frame pacing (14 Dec)
 
 Walking prompts and E share the Source target choice across bags, cycles, vehicles and responders. Localized metro hints include the station and roof entry is blocked. DX12 FIFO overlaps one acquisition with the next frame and measures the residual wait. Physical membership is unchanged. Contact queries reuse exact parked capsules and reject disjoint banks. CPU-only passage neighbors can supply World samples without requesting unused images. Spray and chimney smoke use Source fog before color conversion.

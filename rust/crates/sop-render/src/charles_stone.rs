@@ -123,6 +123,9 @@ impl Renderer {
         })
     }
     pub async fn prepare_charles_stone(&self, source: &Arc<Skin>) -> Result<Ready> {
+        self.prepare_charles_stone_with_programs(source, None).await
+    }
+    pub async fn prepare_charles_stone_with_programs(&self, source: &Arc<Skin>, programs: Option<&crate::charles_programs::Programs>) -> Result<Ready> {
         crate::source_shaders::require_world_extension(&self.device)?;
         ensure!(self.device.limits().max_inter_stage_shader_variables>=10,"Charles deck shared ground discriminator varying");
         let scene = self
@@ -190,57 +193,14 @@ impl Renderer {
             pixels.len() == rgba_bytes,
             "Charles complete sandstone pixels"
         );
-        let ground_layout = self.ground_mirror_layout()?;
         self.poll_device_loss()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = (|| -> Result<_> {
-            let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
-                    label: Some("Source Charles white Lambert/concrete/GRIT"),
-                    source: wgpu::ShaderSource::Wgsl(code.into()),
-                },self.shadow_quality());
-            let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
-                binding,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty,
-                count: None,
+            let Programs { layout, setts_pipeline, pipelines } = match programs {
+                Some(p) => { p.check(self)?; p.stone.clone() }
+                None => self.charles_compiler()?.stone(code, setts_code)?,
             };
-            let texture = || wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            };
-            let sampler = || wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
-            let uniform = |n| wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: std::num::NonZeroU64::new(n),
-            };
-            let layout = self
-                .device
-                .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("Source stone plus existing GRIT/weather"),
-                    entries: &[
-                        entry(0, uniform(48)),
-                        entry(1, texture()),
-                        entry(2, texture()),
-                        entry(3, sampler()),
-                        entry(4, sampler()),
-                        entry(5, uniform(16)),
-                    ],
-                });
-            let pl = self
-                .device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("Charles actual pass camera/atmosphere"),
-                    bind_group_layouts: &[
-                        Some(&self.camera_layout),
-                        Some(&layout),
-                        Some(ground_layout),
-                        Some(&shared.layout),
-                    ],
-                    immediate_size: 0,
-                });
             let texture = crate::native_asphalt::image::prepare_image(
                 &self.device,
                 &self.queue,
@@ -307,119 +267,6 @@ impl Renderer {
                     },
                 ],
             });
-            let attrs =
-                wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
-            let pipeline = |samples, double| {
-                crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
-                        label: Some("Source Charles Lambert slab skin"),
-                        layout: Some(&pl),
-                        vertex: wgpu::VertexState {
-                            module: &module,
-                            entry_point: Some("vs_main"),
-                            compilation_options: Default::default(),
-                            buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: std::mem::size_of::<Vertex>() as u64,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &attrs,
-                            })],
-                        },
-                        fragment: Some(wgpu::FragmentState {
-                            module: &module,
-                            entry_point: Some("fs_charles_stone"),
-                            compilation_options: Default::default(),
-                            targets: &[Some(wgpu::ColorTargetState {
-                                format: SCENE_FORMAT,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            })],
-                        }),
-                        primitive: wgpu::PrimitiveState {
-                            cull_mode: if double { None } else { Some(wgpu::Face::Back) },
-                            ..Default::default()
-                        },
-                        depth_stencil: Some(wgpu::DepthStencilState {
-                            format: wgpu::TextureFormat::Depth32Float,
-                            depth_write_enabled: Some(true),
-                            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                            stencil: Default::default(),
-                            bias: Default::default(),
-                        }),
-                        multisample: wgpu::MultisampleState {
-                            count: samples,
-                            ..Default::default()
-                        },
-                        multiview_mask: None,
-                        cache: None,
-                    })
-            };
-            let setts_module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
-                    label: Some("Source existing Charles deck setts"),
-                    source: wgpu::ShaderSource::Wgsl(setts_code.into()),
-                },self.shadow_quality());
-            let setts_layout =
-                self.device
-                    .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                        label: Some("Charles original deck bank/layout"),
-                        bind_group_layouts: &[
-                            Some(&self.camera_layout),
-                            Some(&setts.layout),
-                            Some(&tram.layout),
-                            Some(&shared.layout),
-                        ],
-                        immediate_size: 0,
-                    });
-            let setts_attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
-            let setts_pipeline = std::array::from_fn(|top| {
-                crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
-                        label: Some("Source Charles existing index-prefix finish"),
-                        layout: Some(&setts_layout),
-                        vertex: wgpu::VertexState {
-                            module: &setts_module,
-                            entry_point: Some("vs_static_tram"),
-                            compilation_options: Default::default(),
-                            buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: 16,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &setts_attrs,
-                            })],
-                        },
-                        fragment: Some(wgpu::FragmentState {
-                            module: &setts_module,
-                            entry_point: Some("fs_charles_setts"),
-                            compilation_options: Default::default(),
-                            targets: &[Some(wgpu::ColorTargetState {
-                                format: SCENE_FORMAT,
-                                blend: None,
-                                write_mask: wgpu::ColorWrites::ALL,
-                            })],
-                        }),
-                        primitive: wgpu::PrimitiveState {
-                            cull_mode: if top == 0 {
-                                None
-                            } else {
-                                Some(wgpu::Face::Back)
-                            },
-                            ..Default::default()
-                        },
-                        depth_stencil: Some(wgpu::DepthStencilState {
-                            format: wgpu::TextureFormat::Depth32Float,
-                            depth_write_enabled: Some(false),
-                            depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                            stencil: Default::default(),
-                            bias: wgpu::DepthBiasState {
-                                constant: -8,
-                                slope_scale: -2.,
-                                clamp: 0.,
-                            },
-                        }),
-                        multisample: wgpu::MultisampleState {
-                            count: scene.sample_count(),
-                            ..Default::default()
-                        },
-                        multiview_mask: None,
-                        cache: None,
-                    })
-            });
             Ok(Ready {
                 source: Arc::downgrade(source),
                 owner: self.lighting_owner.clone(),
@@ -430,13 +277,7 @@ impl Renderer {
                 bind,
                 setts_bind: setts.bind.clone(),
                 setts_pipeline,
-                pipelines: [
-                    [
-                        pipeline(scene.sample_count(), false),
-                        pipeline(scene.sample_count(), true),
-                    ],
-                    [crate::antialiasing::fixed(pipeline(1, false)), crate::antialiasing::fixed(pipeline(1, true))],
-                ],
+                pipelines,
             })
         })();
         let validation = validation.pop();
@@ -464,5 +305,187 @@ impl Renderer {
         );
         self.charles_stone = Some(ready);
         Ok(())
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Programs {
+    layout: wgpu::BindGroupLayout,
+    setts_pipeline: [crate::antialiasing::Pipeline; 2],
+    pipelines: [[crate::antialiasing::Pipeline; 2]; 2],
+}
+
+impl crate::charles_programs::Compiler {
+    pub(crate) fn stone(&self, code: String, setts_code: String) -> Result<Programs> {
+        let [ground, setts, tram] = self.deck.as_ref().context("Charles deck layouts absent")?;
+        let module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+                label: Some("Source Charles white Lambert/concrete/GRIT"),
+                source: wgpu::ShaderSource::Wgsl(code.into()),
+            },self.quality);
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let texture = || wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let sampler = || wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let uniform = |n| wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: std::num::NonZeroU64::new(n),
+        };
+        let layout = self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("Source stone plus existing GRIT/weather"),
+                entries: &[
+                    entry(0, uniform(48)),
+                    entry(1, texture()),
+                    entry(2, texture()),
+                    entry(3, sampler()),
+                    entry(4, sampler()),
+                    entry(5, uniform(16)),
+                ],
+            });
+        let pl = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Charles actual pass camera/atmosphere"),
+                bind_group_layouts: &[
+                    Some(&self.camera_layout),
+                    Some(&layout),
+                    Some(ground),
+                    Some(&self.atmosphere),
+                ],
+                immediate_size: 0,
+            });
+        let attrs =
+            wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32x2];
+        let pipeline = |samples, double| {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
+                    label: Some("Source Charles Lambert slab skin"),
+                    layout: Some(&pl),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs_main"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: std::mem::size_of::<Vertex>() as u64,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs_charles_stone"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: SCENE_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: if double { None } else { Some(wgpu::Face::Back) },
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        };
+        let setts_module = crate::portable_depth::create_with_quality(&self.device, wgpu::ShaderModuleDescriptor {
+                label: Some("Source existing Charles deck setts"),
+                source: wgpu::ShaderSource::Wgsl(setts_code.into()),
+            },self.quality);
+        let setts_layout =
+            self.device
+                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Charles original deck bank/layout"),
+                    bind_group_layouts: &[
+                        Some(&self.camera_layout),
+                        Some(setts),
+                        Some(tram),
+                        Some(&self.atmosphere),
+                    ],
+                    immediate_size: 0,
+                });
+        let setts_attrs = wgpu::vertex_attr_array![0=>Float32x3,1=>Float32];
+        let setts_pipeline = std::array::from_fn(|top| {
+            crate::antialiasing::create(&self.device,&wgpu::RenderPipelineDescriptor {
+                    label: Some("Source Charles existing index-prefix finish"),
+                    layout: Some(&setts_layout),
+                    vertex: wgpu::VertexState {
+                        module: &setts_module,
+                        entry_point: Some("vs_static_tram"),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: 16,
+                            step_mode: wgpu::VertexStepMode::Vertex,
+                            attributes: &setts_attrs,
+                        })],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &setts_module,
+                        entry_point: Some("fs_charles_setts"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: SCENE_FORMAT,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState {
+                        cull_mode: if top == 0 {
+                            None
+                        } else {
+                            Some(wgpu::Face::Back)
+                        },
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth32Float,
+                        depth_write_enabled: Some(false),
+                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                        stencil: Default::default(),
+                        bias: wgpu::DepthBiasState {
+                            constant: -8,
+                            slope_scale: -2.,
+                            clamp: 0.,
+                        },
+                    }),
+                    multisample: wgpu::MultisampleState {
+                        count: self.samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+        });
+        Ok(Programs { layout,
+            setts_pipeline,
+            pipelines: [
+                [
+                    pipeline(self.samples, false),
+                    pipeline(self.samples, true),
+                ],
+                [crate::antialiasing::fixed(pipeline(1, false)), crate::antialiasing::fixed(pipeline(1, true))],
+            ],
+        })
     }
 }

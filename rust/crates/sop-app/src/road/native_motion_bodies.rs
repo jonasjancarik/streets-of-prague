@@ -35,6 +35,10 @@ pub trait HostBodies {
     fn external_key(&self, _index: usize) -> Option<Key> {
         None
     }
+    /// Source threatList has a distinct service order from the contact pass.
+    fn crowd_responder_key(&self, index: usize) -> Option<Key> {
+        self.external_key(index)
+    }
     fn external_active(&self, _key: Key) -> bool {
         false
     }
