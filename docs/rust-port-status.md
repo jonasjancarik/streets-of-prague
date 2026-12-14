@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R488 recycling containers (14 Dec 2026)
+
+Paper, plastic, carton and metal containers and both glass bells now use Source meshes, collision boxes, mass, impact materials and spill limits. Upright castors change Rapier friction from actual orientation. The player can kick wheeled containers above 3 m/s while ordinary bins retain 5 m/s. Hard landings deliver debris before sound, including quiet impacts. The Újezd fixture now has 19 loose rows. Its metal container received one real foot impulse, one spin draw and a six-piece spill. Focused world, Rapier, renderer, debris and host checks and strict native and shared checks passed. Live interaction, density and appearance remain unqualified.
+
 ## R487 street furniture (14 Dec 2026)
 
 Six more mapped street furniture families now use the Source street and overhead meshes, standing cells, typed mass, fixing strength, damage and impact materials. Parking machines, bike stands, bollards, post boxes, cabinets and poster cases share the existing bench path into Rapier and back. The planter model awaits placement. The Újezd fixture adds ten standing rows alongside both benches. Focused checks cover exact model bounds, physical admission and release, bench collision and landing, visible pose grouping and sound selection. Native and shared strict checks passed. Live density, impacts, both views and full destruction qualification remain open.

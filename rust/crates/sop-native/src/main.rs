@@ -3856,7 +3856,7 @@ impl App {
         #[cfg(feature="rapier-physics")]
         if (self.options.rapier_r1 || self.options.rapier_r2) && !self.game.driving
             && !self.game.boarding.active() && !play_options.external_walker_motion
-            && self.game.walker.vx.hypot(self.game.walker.vy)>native_physics::bins::KICK
+            && self.game.walker.vx.hypot(self.game.walker.vy)>native_physics::foot_bin::CASTOR_KICK
         {
             let listener=traffic_listener(&self.game,self.camera,self.car_key());
             let eye=self.camera.map(|c|self.street_lamps.city_view(self.scene_epoch,c,0.).0);
@@ -3867,7 +3867,7 @@ impl App {
                 &mut ||self.random.draw(),|k,draw|{
                     events.bin_kick(&k,listener,sound.as_deref_mut());
                     if let (Some(p),Some(eye))=(particles.as_deref_mut(),eye){
-                        p.spill(k.centre,k.velocity,k.spill,eye,&world,draw);
+                        p.spill(k.centre,k.velocity,(k.spill,false),eye,&world,draw);
                     }
                 })?;
         }
@@ -3902,9 +3902,9 @@ impl App {
                     ImpactSource::Occupied=>player.city_id(),
                     ImpactSource::Body(id)=>id,
                     ImpactSource::Prop=>None,
-                    ImpactSource::Spill(row,count)=>{
+                    ImpactSource::Spill(row,count,bottles)=>{
                         if let Some((point,velocity))=self.physics.bin_spill_motion(row){
-                            particles.spill(point,velocity,count,eye,&world,&mut ||self.random.draw());
+                            particles.spill(point,velocity,(count,bottles),eye,&world,&mut ||self.random.draw());
                         }
                         return;
                     }
@@ -7785,7 +7785,7 @@ impl App {
             self.physics.enable_benches(true);
             let result=if held_start_preview {
                 stream.benches.preview(&stream.cache,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,sign_street)
-            }else{stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,sign_street)};
+            }else{stream.benches.update(u64::from(self.scene_epoch),&stream.cache,&mut self.physics,&mut gpu.renderer,&source.benches,camera,gpu.config.width.max(1) as f32/gpu.config.height.max(1) as f32,sign_street,[self.game.walker.x,self.game.walker.y])};
             if !held_start_preview {self.physics.hold_benches(result.is_err());}
             stream.benches.error=result.as_ref().err().map(|e|format!("{e:#}"));if source_error.is_none(){source_error=result.err();}
         }

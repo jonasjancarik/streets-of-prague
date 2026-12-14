@@ -117,7 +117,7 @@ impl Frame {
 pub struct ReadyBenches {
     source: ModelIdentity,
     shared: BenchMaterials,
-    vertices: [[wgpu::Buffer; 8]; 2],
+    vertices: [[wgpu::Buffer; ALL.len()]; 2],
     frame: Frame,
 }
 impl ReadyBenches {
@@ -169,15 +169,15 @@ impl ReadyBenches {
 
 // One contiguous pose upload shared by both passes. Only visible poses
 // participate, and the per-family counts are private to the candidate.
-fn group_poses<T>(counts:[u32;8], groups:&mut [u8], poses:&mut [T]) {
-    let mut starts=[0usize;8];
+fn group_poses<T>(counts:[u32;ALL.len()], groups:&mut [u8], poses:&mut [T]) {
+    let mut starts=[0usize;ALL.len()];
     let mut end=0;
     for (start,n) in starts.iter_mut().zip(counts) {
         *start=end;
         end+=n as usize;
     }
     debug_assert_eq!(end,poses.len());
-    let ends=std::array::from_fn::<_,8,_>(|i| starts[i]+counts[i] as usize);
+    let ends=std::array::from_fn::<_,{ALL.len()},_>(|i| starts[i]+counts[i] as usize);
     for (i,end) in ends.into_iter().enumerate() {
         while starts[i]<end {
             let at=starts[i];
@@ -192,8 +192,8 @@ fn group_poses<T>(counts:[u32;8], groups:&mut [u8], poses:&mut [T]) {
 #[test]
 fn grouping_preserves_each_visible_pose_including_sparse_and_full_frames() {
     for n in [0,1,7,37,MAX_INSTANCES] {
-        let kind=|i:usize| ((i*17+i/5+3)%8) as u8;
-        let mut counts=[0u32;8];
+        let kind=|i:usize| ((i*17+i/5+3)%ALL.len()) as u8;
+        let mut counts=[0u32;ALL.len()];
         let mut groups=(0..n).map(kind).collect::<Vec<_>>();
         for &g in &groups {counts[g as usize]+=1;}
         let mut poses=(0..n).collect::<Vec<_>>();

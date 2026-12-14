@@ -138,10 +138,11 @@ impl State {
         camera: Camera,
         aspect: f32,
         street: bool,
+        walker:[f64;2],
     ) -> Result<()> {
         self.preparation_cpu=None;
         let result = self.advance(
-            epoch, cache, physics, renderer, model, camera, aspect, street,
+            epoch, cache, physics, renderer, model, camera, aspect, street, walker,
         );
         if result.is_err() {
             // Bins have already published the FINAL camera and shared matrix
@@ -229,6 +230,7 @@ impl State {
         camera: Camera,
         aspect: f32,
         street: bool,
+        walker:[f64;2],
     ) -> Result<()> {
         if !renderer.furniture_benches_ready(model) {
             return Ok(());
@@ -290,7 +292,8 @@ impl State {
                         && k.source.source_digest() == source.receipt.source_digest()
                 });
                 let centre = old.map_or_else(||row.centre(model), |k| k.source.centre());
-                if !interested(centre) {
+                let kickable=row.family.castors() && (walker[0]-row.spot[0]).hypot(walker[1]-row.spot[1])<5.;
+                if !kickable && !interested(centre) {
                     continue;
                 }
                 ensure!(

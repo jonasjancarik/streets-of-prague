@@ -59,4 +59,5 @@ writeBank('furniture-fixed', [KIND.wallPostBox, KIND.advertisingColumn, KIND.dri
 writeBank('furniture-street-props', [
   KIND.planter, KIND.bikeStand, KIND.parkingMachine, KIND.bollard,
   KIND.postBox, KIND.cabinet, KIND.posterCase,
+  KIND.paper, KIND.plastic, KIND.cartons, KIND.metal, KIND.glass, KIND.clearGlass,
 ], false, true);

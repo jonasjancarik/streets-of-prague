@@ -31,7 +31,8 @@ fn furniture_sound(family:Option<sop_world::models::furniture_solids::Family>) -
         Some(Planter) => CrashKind::Wall,
         Some(BikeStand|Bollard) => CrashKind::Post,
         Some(ParkingMachine) => CrashKind::Rail,
-        Some(PostBox|Cabinet) => CrashKind::Container,
+        Some(Glass|ClearGlass)=>CrashKind::Bottles,
+        Some(PostBox|Cabinet|Paper|Plastic|Cartons|Metal) => CrashKind::Container,
         Some(PosterCase) => CrashKind::Panel,
     }
 }
@@ -434,7 +435,7 @@ impl Events {
     pub fn bin_kick(&mut self,k:&crate::native_physics::foot_bin::Kick,listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
         if !audio::crash::source_emits(k.speed,true){return;}
         // crash(walker, null, ...): all bins share the genuine walker debounce key.
-        let input=audio::CrashInput{a:(self.epoch()<<32)|1,b:None,kind:audio::CrashKind::Bin,
+        let input=audio::CrashInput{a:(self.epoch()<<32)|1,b:None,kind:if k.container{audio::CrashKind::Container}else{audio::CrashKind::Bin},
             speed:k.speed,x:k.point[0],y:k.point[1],mass:crate::native_physics::foot_bin::PERSON};
         let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:None,right:listener.right};
         self.sequence=self.sequence.checked_add(1).expect("native audio event sequence exhausted");
@@ -476,11 +477,11 @@ impl Events {
         let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:listener.occupied.map(|c|c.key),right:listener.right};
         for phase in 0..2 {
         if phase==1&&occupied_dynamic{for r in impacts.iter().filter(|r|!landing(r)){send(emit,ImpactSource::Occupied,r);self.crashes(sop_core::play::native_car::Impacts::from_records([Some(*r),None]).map_err(|_|"R2 wall event")?,occupied_key,listener,sound.as_deref_mut())?;}}
-        for r in batch.records().filter(|r|!matches!(r.rule,crate::native_physics::prop_impacts::Rule::BinLanding)&&(r.body.map_or(original_key,|id|id.encoded())==occupied_key)==(phase==0)){
+        for r in batch.records().filter(|r|!r.rule.landing()&&(r.body.map_or(original_key,|id|id.encoded())==occupied_key)==(phase==0)){
             let Some(n)=r.notice else{continue};
             let body_key=r.body.map_or(original_key,|id|id.encoded());
-            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,furniture_sound(r.furniture)!=audio::CrashKind::Timber);
-            if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill),[r.point[0],-r.point[2]],r.closing_speed,false);}
+            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,!matches!(furniture_sound(r.furniture),audio::CrashKind::Timber|audio::CrashKind::Bottles));
+            if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill,r.furniture.is_some_and(|f| f.bottles())),[r.point[0],-r.point[2]],r.closing_speed,false);}
             let input=audio::CrashInput{a:if n.by_prop{batch.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:furniture_sound(r.furniture),speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
             self.sequence+=1;self.crash_total+=1;
             let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
@@ -494,8 +495,8 @@ impl Events {
         for event in npcs.intrinsic(){if let Some(r)=event.records[0]{send(emit,ImpactSource::Body(Some(event.body)),&r);}self.crashes(sop_core::play::native_car::Impacts::from_records([event.records[0],None]).map_err(|_|"R2 NPC landing event")?,event.body.encoded(),listener,sound.as_deref_mut())?;}
         for event in npcs.events(){
             let r=&event.contact;let Some(n)=r.notice else{continue};let body_key=r.body.unwrap().encoded();
-            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,furniture_sound(r.furniture)!=audio::CrashKind::Timber);
-            if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill),[r.point[0],-r.point[2]],r.closing_speed,false);}
+            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,!matches!(furniture_sound(r.furniture),audio::CrashKind::Timber|audio::CrashKind::Bottles));
+            if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill,r.furniture.is_some_and(|f| f.bottles())),[r.point[0],-r.point[2]],r.closing_speed,false);}
             let input=audio::CrashInput{a:if n.by_prop{npcs.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:if r.rule.standing(){audio::CrashKind::Wall}else{furniture_sound(r.furniture)},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
             self.sequence+=1;self.crash_total+=1;let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
             let result=sound.as_deref_mut().map(|s|s.crash(input,ears));if self.crashes.len()==HISTORY{self.crashes.pop_front();}self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
@@ -504,12 +505,12 @@ impl Events {
         }
         // Source looseFurniture.step spills on a hard landing before the
         // crash listener, also when the sound is below CRASH_MIN.
-        for r in batch.records().filter(|r|matches!(r.rule,crate::native_physics::prop_impacts::Rule::BinLanding)) {
+        for r in batch.records().filter(|r|r.rule.landing()) {
             let at=[r.point[0],-r.point[2]];
-            if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill),at,r.closing_speed,false);}
+            if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill,r.furniture.is_some_and(|f| f.bottles())),at,r.closing_speed,false);}
             if let Some(n)=r.notice {
-                emit(ImpactSource::Prop,at,n.speed,true);
-                let input=audio::CrashInput{a:batch.prop_key(r.row),b:None,kind:audio::CrashKind::Bin,
+                emit(ImpactSource::Prop,at,n.speed,!matches!(furniture_sound(r.furniture),audio::CrashKind::Timber|audio::CrashKind::Bottles));
+                let input=audio::CrashInput{a:batch.prop_key(r.row),b:None,kind:furniture_sound(r.furniture),
                     speed:n.speed,x:at[0],y:at[1],mass:n.mass};
                 self.sequence+=1;self.crash_total+=1;
                 let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
@@ -635,7 +636,7 @@ mod tests {
     fn source_furniture_impact_materials() {
         use crate::audio::CrashKind::*;
         let sounds=sop_world::models::furniture_solids::ALL.map(|f|super::furniture_sound(Some(f)));
-        assert_eq!(sounds,[Timber,Wall,Post,Rail,Post,Container,Container,Panel]);
+        assert_eq!(sounds,[Timber,Wall,Post,Rail,Post,Container,Container,Panel,Container,Container,Container,Container,Bottles,Bottles]);
         assert_eq!(super::furniture_sound(None),Bin);
     }
     use super::*;
@@ -644,7 +645,7 @@ mod tests {
     fn foot_bin_uses_walker_identity_and_source_hearing_gate() {
         let mut events=Events::default();
         let listener=crash_listener(events.car_key(),&Game::default());
-        let mut k=crate::native_physics::foot_bin::Kick{row:905,point:[1.,-2.],speed:1.19,centre:[1.,-2.],velocity:[3.,0.],spill:0};
+        let mut k=crate::native_physics::foot_bin::Kick{container:false,row:905,point:[1.,-2.],speed:1.19,centre:[1.,-2.],velocity:[3.,0.],spill:0};
         events.bin_kick(&k,listener,None);
         assert!(events.crashes.is_empty());
         for row in [905,906] {
@@ -1116,5 +1117,5 @@ pub(crate) enum ImpactSource {
     Occupied,
     Body(Option<sop_core::city_identity::CityActorId>),
     Prop,
-    Spill(u32,u8),
+    Spill(u32,u8,bool),
 }

@@ -213,14 +213,40 @@ impl Default for Effects {
     }
 }
 pub(super) fn bin_spill(prop:&mut Prop,speed:f64,landing:bool)->u8 {
-    if !matches!(prop.source,super::PropSource::Bin(_)) {return 0;}
-    spill_count(&mut prop.spills,speed,landing)
+    if matches!(prop.source,super::PropSource::Bin(_)) {return spill_count(&mut prop.spills,speed,landing);}
+    let Some(f)=prop.furniture_family() else{return 0;};
+    recycling_spill(f,&mut prop.spills,speed,landing)
+}
+fn recycling_spill(f:sop_world::models::furniture_solids::Family,spills:&mut u8,speed:f64,landing:bool)->u8 {
+    if f.castors() && *spills==0 {return spill_count(spills,speed,landing);}
+    if !f.bottles() || *spills>=3 || speed<=4. {return 0;}
+    *spills+=1;
+    let n=if landing{10.+speed*4.}else{30.+speed*5.};
+    n.min(120.).round() as u8
 }
 fn spill_count(spills:&mut u8,speed:f64,landing:bool)->u8 {
     if *spills>=2 || speed<=if landing{2.5}else{4.}{return 0;}
     *spills+=1;
     let n=if landing{14.+speed*3.}else{4.+speed*0.5};
     n.min(120.).round() as u8
+}
+#[test]
+fn recycling_spills_follow_the_distinct_source_budgets() {
+    use sop_world::models::furniture_solids::Family::*;
+    for f in [Glass,ClearGlass] {
+        let mut n=0;
+        for (v,landing,count) in [(4.,false,0),(6.,false,60),(4.,true,0),(5.,true,30),(40.,true,120),(8.,true,0)]{
+            assert_eq!(recycling_spill(f,&mut n,v,landing),count);
+        }
+    }
+    for f in [Paper,Plastic,Cartons,Metal] {
+        let mut n=0;
+        assert_eq!(recycling_spill(f,&mut n,4.,false),0);
+        assert_eq!(recycling_spill(f,&mut n,3.,true),23);
+        assert_eq!(recycling_spill(f,&mut n,8.,true),0);
+        assert_eq!(recycling_spill(f,&mut 0,7.,false),8);
+    }
+    assert_eq!(recycling_spill(Cabinet,&mut 0,7.,false),0);
 }
 #[test]
 fn bin_spill_budget_obeys_detachment_landing_thresholds_and_caps() {
@@ -242,7 +268,7 @@ impl Effects {
         // Same64-slot table. A row just heard against a car cannot emit here.
         // At saturation fold only an unheard, no-damage/no-dent diagnostic of
         // THIS row into its actual landing. No observable event is discarded.
-        let slot=if self.len<CAPACITY{let i=self.len;self.len+=1;i}else{self.records.iter().position(|r|r.is_some_and(|r|r.row==receipt.row&&r.home==receipt.home&&r.source_digest==receipt.source_digest&&r.notice.is_none()&&r.damage==0.&&r.dent_force==0.)).ok_or(Error::Limit)?};
+        let slot=if self.len<CAPACITY{let i=self.len;self.len+=1;i}else{self.records.iter().position(|r|r.is_some_and(|r|r.row==receipt.row&&r.home==receipt.home&&r.source_digest==receipt.source_digest&&r.notice.is_none()&&r.spill==0&&r.damage==0.&&r.dent_force==0.)).ok_or(Error::Limit)?};
         self.records[slot]=Some(receipt);self.total=self.total.checked_add(1).ok_or(Error::Limit)?;self.notices=self.notices.checked_add(u64::from(receipt.notice.is_some())).ok_or(Error::Limit)?;Ok(())
     }
     pub fn preflight(&self, car: &Car, count: usize, max_speed: f64) -> Result<(), Error> {

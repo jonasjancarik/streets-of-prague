@@ -894,7 +894,7 @@ impl Scene {
     /// Same tick post-solve centre and velocity, read only. The bounded
     /// detachment/landing receipt decides whether a spill actually occurred.
     pub fn bin_spill_motion(&self, row:u32)->Option<([f64;2],[f64;2])>{
-        let p=self.props.iter().find(|p|p.row==Some(row)&&p.detached&&matches!(p.source,PropSource::Bin(_)))?;
+        let p=self.props.iter().find(|p|p.row==Some(row)&&p.detached&&(matches!(p.source,PropSource::Bin(_))||p.furniture_family().is_some_and(|f| f.castors()||f.bottles())))?;
         let (x,_)=self.backend.pose(p.body);
         let v=self.backend.velocity(p.body);
         Some(([x[0],-x[2]],[v[0],-v[2]]))
@@ -1191,6 +1191,7 @@ impl Step<'_> {
         } else if let Some((h, _)) = s.proxy {
             s.backend.disable_proxy(h);
         }
+        benches::castor_grip(&mut s.backend,&s.props);
         s.backend.step();
         s.steps = s.steps.checked_add(1).ok_or(Error::Limit)?;
         if !s.backend.finite() {

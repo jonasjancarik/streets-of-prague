@@ -1,14 +1,14 @@
-//! Source looseFurniture.MAKES subset without castors, spills or kicks.
+//! Source looseFurniture.MAKES for the companion bank.
 //! The bench keeps its existing compressed geometry. The companion bank
 //! shares its atlas, vertex formats and both view pipelines.
 use super::furniture_benches::PreparedBenches;
 use crate::{asset_hash::sha256, furniture_placement::Kind};
 use anyhow::{Result, ensure};
 
-const BYTES: &[u8; 240624] = include_bytes!("../../../../assets/furniture-street-props-v1.bin");
+const BYTES: &[u8; 1835952] = include_bytes!("../../../../assets/furniture-street-props-v1.bin");
 const SHA: [u8; 32] = [
-    0xec, 0x5a, 0xc1, 0xfd, 0x2f, 0x35, 0x0a, 0x28, 0xfc, 0x77, 0xe3, 0x2e, 0x7d, 0x21, 0x3c, 0xa6,
-    0x0b, 0xdd, 0x80, 0xaa, 0x41, 0x03, 0x13, 0xdd, 0x20, 0xc0, 0xa1, 0xd3, 0x8c, 0x33, 0x7a, 0x3f,
+    0x99, 0x48, 0x3d, 0xc4, 0x81, 0x36, 0xa0, 0x35, 0xb8, 0x43, 0xb9, 0xae, 0x6d, 0x8e, 0x4f, 0xb7,
+    0xbb, 0xbe, 0xd8, 0x28, 0x68, 0x0c, 0x98, 0x20, 0x4f, 0xae, 0x9d, 0x0b, 0xb2, 0x1b, 0xdf, 0xb0,
 ];
 pub const GPU_BYTES: u64 = 151584 + BYTES.len() as u64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -22,8 +22,14 @@ pub enum Family {
     PostBox,
     Cabinet,
     PosterCase,
+    Paper,
+    Plastic,
+    Cartons,
+    Metal,
+    Glass,
+    ClearGlass,
 }
-pub const ALL: [Family; 8] = [
+pub const ALL: [Family; 14] = [
     Family::Bench,
     Family::Planter,
     Family::BikeStand,
@@ -32,14 +38,31 @@ pub const ALL: [Family; 8] = [
     Family::PostBox,
     Family::Cabinet,
     Family::PosterCase,
+    Family::Paper,
+    Family::Plastic,
+    Family::Cartons,
+    Family::Metal,
+    Family::Glass,
+    Family::ClearGlass,
 ];
-const COUNTS: [[usize; 8]; 2] = [
-    [3180, 840, 1224, 648, 1080, 312, 540, 324],
-    [324, 252, 108, 72, 36, 72, 36, 36],
+const COUNTS: [[usize; ALL.len()]; 2] = [
+    [
+        3180, 840, 1224, 648, 1080, 312, 540, 324, 6120, 6120, 6120, 6120, 5712, 5712,
+    ],
+    [324, 252, 108, 72, 36, 72, 36, 36, 72, 72, 72, 72, 72, 72],
 ];
-const STREET_BYTES: usize = 218592;
+const STREET_BYTES: usize = 1798368;
 
 impl Family {
+    pub fn castors(self) -> bool {
+        matches!(
+            self,
+            Self::Paper | Self::Plastic | Self::Cartons | Self::Metal
+        )
+    }
+    pub fn bottles(self) -> bool {
+        matches!(self, Self::Glass | Self::ClearGlass)
+    }
     pub fn from_kind(k: Kind) -> Option<Self> {
         ALL.into_iter().find(|f| f.kind() == k)
     }
@@ -53,6 +76,12 @@ impl Family {
             Self::PostBox => Kind::PostBox,
             Self::Cabinet => Kind::Cabinet,
             Self::PosterCase => Kind::PosterCase,
+            Self::Paper => Kind::Paper,
+            Self::Plastic => Kind::Plastic,
+            Self::Cartons => Kind::Cartons,
+            Self::Metal => Kind::Metal,
+            Self::Glass => Kind::Glass,
+            Self::ClearGlass => Kind::ClearGlass,
         }
     }
     /// Kilograms, detachment speed in m/s, damage multiplier.
@@ -66,6 +95,8 @@ impl Family {
             Self::PostBox => (110., 7., 0.35),
             Self::Cabinet => (90., 6., 0.3),
             Self::PosterCase => (45., 4., 0.1),
+            Self::Paper | Self::Plastic | Self::Cartons | Self::Metal => (70., 2., 0.),
+            Self::Glass | Self::ClearGlass => (250., 2.5, 0.),
         }
     }
     pub fn vertices(self, street: bool) -> u32 {
@@ -87,10 +118,10 @@ impl Family {
     }
 }
 
-pub type Bounds = [[[[f32; 3]; 2]; 8]; 2];
+pub type Bounds = [[[[f32; 3]; 2]; ALL.len()]; 2];
 pub(super) fn measure(model: &PreparedBenches) -> Result<Bounds> {
     ensure!(sha256(BYTES) == SHA, "street furniture source identity");
-    let mut bounds = [[[[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]]; 8]; 2];
+    let mut bounds = [[[[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]]; ALL.len()]; 2];
     let mut total = 0;
     for (view, slots) in bounds.iter_mut().enumerate() {
         let street = view == 0;
@@ -128,7 +159,7 @@ fn every_model_matches_the_source_builder_and_impact_box() {
         let family =
             Family::from_kind(Kind::try_from(mesh["kind"].as_u64().unwrap() as u8).unwrap())
                 .unwrap();
-        let street = index < 7;
+        let street = index < ALL.len() - 1;
         assert_eq!(mesh["count"], family.vertices(street));
         assert_eq!(
             m.bounds(family, street),

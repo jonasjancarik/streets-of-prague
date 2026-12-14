@@ -588,7 +588,7 @@ mod tests {
                         .iter()
                         .map(|i| i.row)
                         .collect::<Vec<_>>(),
-                    [690,708,821,822,848,859,860,861,898,899,907,908]
+                    [690,708,821,822,829,830,833,848,859,860,861,898,899,901,902,903,904,907,908]
                 );
             }
             let i = *receipt.instances().iter().find(|i|i.family == Family::Bench).unwrap();

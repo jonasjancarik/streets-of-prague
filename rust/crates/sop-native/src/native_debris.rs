@@ -261,7 +261,7 @@ impl Particles {
         &mut self,
         point: [f64; 2],
         velocity: [f64; 2],
-        count: u8,
+        (count, glass): (u8, bool),
         eye: [f64; 2],
         world: &impl Ground,
         r: &mut dyn FnMut() -> f64,
@@ -281,11 +281,25 @@ impl Particles {
         let z = sop_core::support::guess(world, x, y).1;
         for _ in 0..count {
             let t = r() * TAU;
-            let v = 0.3 + r() * 1.5;
-            let keep = 0.08 + r() * 0.25;
-            let rgb = PAPER[(r() * 6.) as usize];
+            let v = 0.3 + r() * if glass { 2.5 } else { 1.5 };
+            let keep = if glass {
+                0.2 + r() * 0.4
+            } else {
+                0.08 + r() * 0.25
+            };
+            const BOTTLES: [[f64; 3]; 4] = [
+                [0.22, 0.42, 0.2],
+                [0.3, 0.52, 0.26],
+                [0.8, 0.86, 0.85],
+                [0.45, 0.28, 0.12],
+            ];
+            let rgb = if glass {
+                BOTTLES[(r() * 4.) as usize]
+            } else {
+                PAPER[(r() * 6.) as usize]
+            };
             let tone = 0.8 + r() * 0.35;
-            let bag = r() < 0.05;
+            let bag = !glass && r() < 0.05;
             let lift = 0.004 + r() * 0.01;
             let point = [
                 x + (r() - 0.5) * 0.6,
@@ -299,6 +313,8 @@ impl Particles {
             ];
             let radius = if bag {
                 0.14 + r() * 0.06
+            } else if glass {
+                0.008 + r() * 0.02
             } else {
                 0.02 + r() * 0.035
             };
@@ -311,10 +327,10 @@ impl Particles {
             p.velocity = velocity;
             p.spin = (r() - 0.5) * 20.;
             p.fall = 9.8;
-            p.drag = 1.2;
+            p.drag = if glass { 0.15 } else { 1.2 };
             p.lift = lift;
             p.floor = Some(z + lift);
-            p.bounce = 0.1;
+            p.bounce = if glass { 0.25 } else { 0.1 };
             self.add(3, p);
         }
     }
@@ -333,6 +349,30 @@ mod tests {
         }
     }
     #[test]
+    fn bottle_shards_skip_the_bag_draw_keep_more_speed_and_bounce() {
+        let mut p = Particles::new(&DriveGraph::default(), 1).unwrap();
+        let mut draws = 0;
+        p.spill(
+            [1., 2.],
+            [4., -3.],
+            (60, true),
+            [1., 2.],
+            &Road,
+            &mut || {
+                draws += 1;
+                0.5
+            },
+        );
+        assert_eq!((draws, p.lists[3].len()), (13 * 60, 60));
+        for shard in &p.lists[3] {
+            assert_eq!((shard.drag, shard.bounce), (0.15, 0.25));
+            assert!(
+                (shard.velocity[0] - 0.05).abs() < 1e-12 && (shard.velocity[1] + 1.2).abs() < 1e-12
+            );
+            assert!((shard.r0 - 0.018).abs() < 1e-12);
+        }
+    }
+    #[test]
     fn loose_bin_spills_use_real_velocity_and_source_rng() {
         let graph = DriveGraph::default();
         for (n, total) in [
@@ -343,11 +383,18 @@ mod tests {
             let mut p = Particles::new(&graph, 1).unwrap();
             let mut seed = 13u32;
             let mut draws = 0;
-            p.spill([1., 2.], [4., -3.], n, [1., 2.], &Road, &mut || {
-                draws += 1;
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                f64::from(seed) / 4294967296.
-            });
+            p.spill(
+                [1., 2.],
+                [4., -3.],
+                (n, false),
+                [1., 2.],
+                &Road,
+                &mut || {
+                    draws += 1;
+                    seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                    f64::from(seed) / 4294967296.
+                },
+            );
             assert_eq!(draws, 14 * usize::from(n));
             let got = p.lists[3]
                 .iter()
@@ -425,7 +472,7 @@ mod tests {
             assert!(effects.lists[3].iter().all(|p| p.flat));
             assert!(
                 effects
-                    .packets([1.; 3],800)
+                    .packets([1.; 3], 800)
                     .unwrap()
                     .iter()
                     .flatten()

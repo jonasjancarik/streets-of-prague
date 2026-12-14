@@ -6,10 +6,11 @@ use sop_core::player::Walker;
 
 const REACH: f64 = 0.35;
 const PAD: f64 = 0.45;
-const BIN: f64 = 0.32;
+pub const CASTOR_KICK: f64 = 3.;
 pub const PERSON: f64 = 80.;
 
 pub struct Kick {
+    pub container: bool,
     pub row: u32,
     pub point: [f64; 2],
     pub speed: f64,
@@ -21,10 +22,10 @@ pub struct Kick {
 // touchBox uses the piece's heading for both boxes on foot. Their axes
 // coincide, so two projections suffice. The normal comes from the nearest
 // point of the walker's box, including Source's tie break at its centre.
-fn touch(delta: [f64; 2], c: f64, s: f64) -> Option<[f64; 2]> {
+fn touch_box([hx, hy]: [f64; 2], delta: [f64; 2], c: f64, s: f64) -> Option<[f64; 2]> {
     let [x, y] = delta;
     let (a, b) = (x * c + y * s, -x * s + y * c);
-    if a.abs().max(b.abs()) > REACH + (BIN + PAD) {
+    if a.abs() > REACH + (hx + PAD) || b.abs() > REACH + (hy + PAD) {
         return None;
     }
     let (u, v) = (a - a.clamp(-REACH, REACH), b - b.clamp(-REACH, REACH));
@@ -87,7 +88,7 @@ impl Scene {
         mut emit: impl FnMut(Kick, &mut dyn FnMut() -> f64),
     ) -> Result<(), Error> {
         self.check_epoch(epoch)?;
-        if w.down > 0. || w.flight.is_some() || w.z >= 0.5 || w.vx.hypot(w.vy) <= bins::KICK {
+        if w.down > 0. || w.flight.is_some() || w.z >= 0.5 || w.vx.hypot(w.vy) <= CASTOR_KICK {
             return Ok(());
         }
         if ![w.x, w.y, w.vx, w.vy]
@@ -97,37 +98,63 @@ impl Scene {
         {
             return Err(Error::Invalid);
         }
-        let half = self.assets.half();
         let mut changed = false;
         for prop in &mut self.props {
-            if prop.detached || prop.bin().is_none() {
+            if prop.detached {
+                continue;
+            }
+            let container = prop.furniture_family().is_some_and(|f| f.castors());
+            if !container && prop.bin().is_none() {
                 continue;
             }
             let (centre, q) = self.backend.pose(prop.body);
-            if (centre[0] - w.x).abs() > 2. + half[0] || (-centre[2] - w.y).abs() > 2. + half[2] {
+            if (centre[0] - w.x).abs() > 4. || (-centre[2] - w.y).abs() > 4. {
                 continue;
             }
-            let model = self
-                .assets
-                .model_pose(centre, q)
-                .map_err(|_| Error::Backend)?;
-            let [x, base, z, _] = model[3];
-            let y = -z;
-            // furnitureMatrices places the model foot 4 cm below spot.z.
-            let ground = base + 0.04;
+            let (x, y, ground, c, s, half, size, threshold) = if container {
+                let b = super::benches::of(prop).ok_or(Error::ForeignSource)?;
+                let [x, y, z, angle] = b.spot();
+                (
+                    x,
+                    y,
+                    z,
+                    angle.cos(),
+                    angle.sin(),
+                    b.half(),
+                    b.family().kind().size(),
+                    CASTOR_KICK,
+                )
+            } else {
+                let model = self
+                    .assets
+                    .model_pose(centre, q)
+                    .map_err(|_| Error::Backend)?;
+                let [x, base, z, _] = model[3];
+                (
+                    x,
+                    -z,
+                    base + 0.04,
+                    model[0][0],
+                    -model[0][2],
+                    self.assets.half(),
+                    sop_world::furniture_placement::Kind::Bin.size(),
+                    bins::KICK,
+                )
+            };
             if gz.is_some_and(|g| (g - ground).abs() > 1.5) {
                 continue;
             }
-            let Some([nx, ny]) = touch([x - w.x, y - w.y], model[0][0], -model[0][2]) else {
+            let Some([nx, ny]) = touch_box(size, [x - w.x, y - w.y], c, s) else {
                 continue;
             };
             let speed = w.vx * nx + w.vy * ny;
-            if speed <= bins::KICK {
+            if speed <= threshold {
                 continue;
             }
             let row = prop.row.ok_or(Error::ForeignSource)?;
-            let j = 1.15 * speed / (1. / PERSON + 1. / bins::MASS);
-            let drag = (-w.vx * ny + w.vy * nx) * 0.25 * bins::MASS;
+            let mass = prop.mass();
+            let j = 1.15 * speed / (1. / PERSON + 1. / mass);
+            let drag = (-w.vx * ny + w.vy * nx) * 0.25 * mass;
             let impulse = Vector::new(nx * j - ny * drag, 0., -(ny * j + nx * drag));
             let at = Vector::new(
                 centre[0] - nx * half[0] * 0.8,
@@ -136,19 +163,21 @@ impl Scene {
             );
             // One Source draw per loosen, before the corresponding debris draws.
             let spin = (random() - 0.5) * speed * 0.2;
-            let inertia = bins::MASS * (half[0] * half[0] + half[2] * half[2]) / 3.;
+            let inertia = mass * (half[0] * half[0] + half[2] * half[2]) / 3.;
             self.backend.detach(prop.body);
             let body = &mut self.backend.world.bodies[prop.body.body];
             body.apply_impulse_at_point(impulse, at, true);
             body.apply_torque_impulse(Vector::new(0., spin * inertia, 0.), true);
             prop.detached = true;
+            prop.heard_step = Some(self.steps);
             changed = true;
             let velocity = self.backend.velocity(prop.body);
             emit(
                 Kick {
+                    container,
                     row,
                     point: [x, y],
-                    speed: speed * 0.3,
+                    speed: speed * (mass / 300.).sqrt().clamp(0.3, 1.),
                     centre: [centre[0], -centre[2]],
                     velocity: [velocity[0], -velocity[2]],
                     spill: prop_impacts::bin_spill(prop, speed, false),
@@ -168,6 +197,10 @@ mod tests {
     use super::*;
     #[test]
     fn touch_box_follows_rotated_bin_and_walkers_nearest_face() {
+        let touch = |d, c, s| touch_box(sop_world::furniture_placement::Kind::Bin.size(), d, c, s);
+        let size = sop_world::furniture_placement::Kind::Paper.size();
+        assert_eq!(touch_box(size, [0., 1.49], 0., 1.), Some([0., 1.]));
+        assert_eq!(touch_box(size, [1.37, 0.], 0., 1.), None);
         assert_eq!(touch([0., 0.], 1., 0.), Some([0., 1.]));
         assert_eq!(touch([-0.2, 0.1], 1., 0.), Some([-1., 0.]));
         assert_eq!(touch([0., -1.12], 0., 1.), Some([0., -1.]));

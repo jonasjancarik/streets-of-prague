@@ -518,7 +518,7 @@ mod tests {
         let first=r.grates()[0];
         assert_eq!([first[12],first[14],first[0]],[80.2,174.9,-1.]);
         assert!(r.grates().iter().any(|m|m[1]!=0.||m[9]!=0.));
-        assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[690,708,821,822,848,859,860,861,898,899,907,908]);
+        assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,860,861,898,899,901,902,903,904,907,908]);
         assert_eq!(r.source_digest(), p.source_digest);
         assert_eq!(
             r.instances().iter().map(|i| i.row).collect::<Vec<_>>(),

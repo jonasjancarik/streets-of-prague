@@ -1,4 +1,4 @@
-//! Source non-spilling street furniture and its standing-to-rigid handoff.
+//! Source street furniture and its standing-to-rigid handoff.
 use super::*;
 use rapier3d_f64::{
     math::Vector,
@@ -133,6 +133,19 @@ pub fn same(a: &Bench, b: &Bench) -> bool {
         && a.source_digest() == b.source_digest()
         && Arc::ptr_eq(a.catalogue(), b.catalogue())
 }
+/// Use the actual solved attitude before each fixed step. A tipped bin
+/// scrapes on its housing. Only the upright wheels have rolling resistance.
+pub(super) fn castor_grip(backend:&mut Backend,props:&[Prop]){
+    for p in props {
+        if !p.detached || !p.furniture_family().is_some_and(|f| f.castors()) {continue;}
+        let up=backend.world.bodies[p.body.body].rotation()*Vector::Y;
+        let grip=if up.y>0.9 {0.45} else {0.7};
+        if backend.world.colliders[p.body.collider].friction()!=grip {
+            backend.world.colliders[p.body.collider].set_friction(grip);
+        }
+    }
+}
+
 pub(super) fn of(p: &Prop) -> Option<Arc<Bench>> {
     if let PropSource::Bench(w,_) = &p.source {
         w.upgrade()
@@ -752,7 +765,7 @@ mod tests {
                 .iter()
                 .map(|r| r.row)
                 .collect::<Vec<_>>(),
-            [690,708,821,822,848,859,860,861,898,899,907,908]
+            [690,708,821,822,829,830,833,848,859,860,861,898,899,901,902,903,904,907,908]
         );
         let mut cache = Cache::new(Budget {
             cpu_bytes: 768 * 1024 * 1024,
@@ -805,7 +818,7 @@ mod tests {
         let mut scene = Scene::new(
             1,
             index.clone(),
-            assets,
+            assets.clone(),
             Limits {
                 shape_bytes: super::super::R2_SHAPE_BYTES,
                 ..Default::default()
@@ -843,7 +856,7 @@ mod tests {
                 .unwrap()
                 .rows()
                 .len(),
-            12
+            19
         );
         assert!(scene.status().shape_reservation_bytes > base);
         // A purely standing bank has no birth/source pin of its own. Genuine
@@ -873,9 +886,44 @@ mod tests {
             }
             let rows=receipt.collision(world,ticket,&model,&pair).unwrap();
             assert_eq!(rows.excluded(),[690,821]);
-            assert_eq!(rows.rows().len(),10);
+            assert_eq!(rows.rows().len(),17);
             scene.prepare_benches(1,&sources,&[],&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
             assert_eq!(scene.bench_count(),0);
+        }
+        // Exercise the real swept foot input on surveyed metal container 833.
+        // Start the subsequent driving fixture from its original clean scene.
+        {
+            let b=Bench::from_receipt(&receipt,world,ticket,833,&model).unwrap();
+            let [x,y,z,angle]=b.spot();
+            let (s,c)=angle.sin_cos();
+            let pieces=[b];
+            let work=cache.reserve_temporary_cpu(scene.bench_preparation_bytes(1,&sources,&pieces,&model).unwrap()).unwrap();
+            scene.prepare_benches(1,&sources,&pieces,&model,Work::prepare(&cache,&scope,&work).unwrap()).unwrap().publish();
+            let mut w=sop_core::player::Walker{x:x-1.3*c,y:y-1.3*s,vx:2.99*c,vy:2.99*s,..Default::default()};
+            scene.kick_bins(1,&w,Some(z),&mut||panic!("slow"),|_,_|panic!("slow")).unwrap();
+            w.vx=4.5*c; w.vy=4.5*s;
+            scene.kick_bins(1,&w,Some(z+2.),&mut||panic!("deck"),|_,_|panic!("deck")).unwrap();
+            let mut draws=0;
+            let mut hits=0;
+            for _ in 0..2 {
+                scene.kick_bins(1,&w,Some(z),&mut||{draws+=1;0.75},|k,_|{
+                    assert_eq!((k.row,k.container,k.spill),(833,true,6));
+                    assert!((k.speed-4.5*(70_f64/300.).sqrt()).abs()<1e-8);
+                    assert!(k.velocity[0]*c+k.velocity[1]*s>2.);
+                    hits+=1;
+                }).unwrap();
+            }
+            assert_eq!((draws,hits),(1,1));
+            assert!(scene.bin_spill_motion(833).is_some());
+            castor_grip(&mut scene.backend,&scene.props);
+            let handle=scene.props[0].body;
+            assert_eq!(scene.backend.world.colliders[handle.collider].friction(),0.45);
+            assert!(scene.backend.world.bodies[handle.body].is_dynamic());
+            drop(scene);
+            scene=Scene::new(1,index.clone(),assets,Limits{shape_bytes:super::super::R2_SHAPE_BYTES,..Default::default()}).unwrap();
+            scene.configure_r2_budget().unwrap();
+            scene.expect(1,ticket).unwrap();
+            scene.prepare_install(1,ticket,Cooked::prepare(physics,CookLimits::default(),||false).unwrap()).unwrap().publish();
         }
         let props = [bench.clone()];
         scene
@@ -897,7 +945,7 @@ mod tests {
         let body = scene.props[0].body.body;
         let box_rows = receipt.collision(world, ticket, &model, &props).unwrap();
         assert_eq!(box_rows.excluded(), [899]);
-        assert_eq!(box_rows.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,848,859,860,861,898,907,908]);
+        assert_eq!(box_rows.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,860,861,898,901,902,903,904,907,908]);
         scene
             .prepare_benches(
                 1,
@@ -1071,13 +1119,13 @@ mod tests {
         assert!(!bench.owns_world(&h.world)&&!bench.owns_receipt(hr));
         assert_ne!(returned, ticket, "real reloaded Source has a new full ticket");
         assert!(!scene.benches_current(), "new Source cannot reuse retired bench generation");
-        let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,848,859,860,861,898,907,908]);
+        let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,829,830,833,848,859,860,861,898,901,902,903,904,907,908]);
         scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world},Source{ticket:returned,receipt:hr,world:&h.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
         assert!(scene.benches_current(), "matching real Source bench publication unblocks readiness");
         assert_eq!(scene.bench_count(),1);assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);assert_eq!(scene.benches.as_ref().unwrap().excluded.iter().filter(|e|e.tile==home&&e.row==899).count(),1);
         let position=scene.backend.pose(scene.props[0].body).0;assert_eq!(position,[80.,ground+0.6,-10.]);let rigid=bench.pose(scene.bench_pose(1,&bench).unwrap().unwrap(),true).unwrap();assert!(rigid.detached());assert_eq!(rigid.source().row(),899);
         let old=hr.instances().iter().find(|r|r.row==899).unwrap();assert_eq!(hr.standing_cell(0,old.spot[0],old.spot[1],0,|row|row==bench.row()&&scene.bench_detached(&bench)==Some(true)),0,"returning birth standing cells must stay withdrawn");
-        eprintln!("bench coupled birth retirement/return: old={ticket:?} new={returned:?} body={body:?} sleeping={} remainingRows=11 birthWorldDropped=true",scene.backend.world.bodies[body].is_sleeping());
+        eprintln!("bench coupled birth retirement/return: old={ticket:?} new={returned:?} body={body:?} sleeping={} remainingRows=18 birthWorldDropped=true",scene.backend.world.bodies[body].is_sleeping());
         let joint = index.cols as usize * index.rows as usize
             + 64 * 1024
             + 128 * 1024

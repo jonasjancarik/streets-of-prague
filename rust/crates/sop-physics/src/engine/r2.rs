@@ -1079,6 +1079,7 @@ impl Scene {
                     if let Some(row)=prop.row {self.knocks.push(Knock{row,speed,point,normal});}
                 }
             }
+            super::benches::castor_grip(&mut self.backend,&self.props);
             self.backend.step_with_sources(&self.chunks);
             r.proxies.restore_frozen_sources(&mut self.backend)?;
             self.steps += 1;
