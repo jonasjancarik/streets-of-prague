@@ -201,7 +201,7 @@ impl Frame {
             } else if view.street {
                 let d=(i.position[0]-camera.eye[0]).powi(2)+(i.position[1]+camera.eye[2]).powi(2);
                 selected += usize::from(selected_at(d, f64::from(view.reach), || {
-                    i.id.and_then(|id|self.history.binary_search_by_key(&id.encoded(),|h|h.id.encoded()).ok())
+                    i.id.and_then(|id|self.history_index(id))
                         .is_some_and(|n| self.history[n].near)
                 }));
             }
@@ -330,7 +330,7 @@ impl Frame {
             let prior = if self.history.get(cursor).is_some_and(|h| h.id == i.id) {
                 Some(cursor)
             } else {
-                self.history.binary_search_by_key(&i.id.encoded(), |h| h.id.encoded()).ok()
+                self.history_index(i.id)
             };
             let old = prior.map(|n| { cursor = n + 1; self.history[n] });
             if let Some(old) = old {
@@ -433,36 +433,22 @@ impl Frame {
                 self.next_history[n] = h;
                 continue;
             }
-            match self
-                .next_history
-                .binary_search_by_key(&h.id.encoded(), |v| v.id.encoded())
-            {
+            // Keep at most one generation per issuer slot. A recycled
+            // parking lease replaces in place even in a full logical bank.
+            // No linear retirement scan or history moves on a handback.
+            match self.next_history.binary_search_by_key(&h.id.slot(), |v| v.id.slot()) {
                 Ok(n) => self.next_history[n] = h,
-                Err(_) => {
-                    // A temporarily missing pose retains its visual wheel/plate
-                    // identity. A recycled actual CityId slot retires the old
-                    // generation; logical parked slots share the same full issuer.
-                    if let Some(n) = self
-                        .next_history
-                        .iter()
-                        .position(|v| v.id.slot() == h.id.slot())
-                    {
-                        self.next_history.remove(n);
-                    }
+                Err(at) => {
                     ensure!(
                         self.next_history.len() < self.next_history.capacity(),
                         "near traffic retained identity budget"
                     );
-                    let at = self
-                        .next_history
-                        .binary_search_by_key(&h.id.encoded(), |v| v.id.encoded())
-                        .unwrap_err();
                     self.next_history.insert(at, h);
                 }
             }
         }
         // All insertions above preserve the sorted history invariant.
-        debug_assert!(self.next_history.windows(2).all(|p| p[0].id.encoded() < p[1].id.encoded()));
+        debug_assert!(self.next_history.windows(2).all(|p| p[0].id.slot() < p[1].id.slot()));
         self.tagged.sort_unstable_by_key(|i| i.class);
         self.packed.clear();
         self.external.clear();
@@ -498,8 +484,12 @@ impl Frame {
         self.ranges = ranges;
         self.camera = Some(camera);
     }
+    fn history_index(&self, id: CityActorId) -> Option<usize> {
+        self.history.binary_search_by_key(&id.slot(), |h| h.id.slot()).ok()
+            .filter(|&i| self.history[i].id == id)
+    }
     fn retained(&self, id: CityActorId) -> Option<&History> {
-        self.history.binary_search_by_key(&id.encoded(), |h| h.id.encoded()).ok()
+        self.history_index(id)
             .map(|n| &self.history[n])
     }
 
@@ -1532,6 +1522,39 @@ mod tests {
                     assert_eq!(read, d >= reach*reach && d < outer*outer);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn interleaved_parking_reuse_keeps_other_histories_and_rejects_stale_lights() {
+        let ids = CityIds::new_with_parked_pool(&GraphBudget::new(GraphLimits::default()), 1024, 0, 4).unwrap();
+        let parked = ids.parked_pool().unwrap();
+        let mut leases = (0..4).map(|_| parked.allocate().unwrap()).collect::<Vec<_>>();
+        let mut frame = Frame::new();
+        let view = NearView { street: true, reach: 30., cockpit: None };
+        let row = |id| instance(id, CLASSES[0], 1.);
+        commit(&mut frame, &leases.iter().map(|l| row(l.id())).collect::<Vec<_>>(), view);
+        let survivor = leases[3].id();
+        let registration = frame.retained(survivor).unwrap().motion.unwrap().registration();
+        for index in [1, 0, 2, 0, 1] {
+            let removed = leases.remove(index);
+            let old = removed.id();
+            drop(removed);
+            let fresh = parked.allocate().unwrap();
+            let id = fresh.id();
+            assert_eq!(id.slot(), old.slot());
+            assert!(id.generation() > old.generation());
+            assert!(frame.retained(id).is_none());
+            leases.insert(index, fresh);
+            let rows = [3, 1, 2, 0].map(|n| row(leases[n].id()));
+            commit(&mut frame, &rows, view);
+            assert_eq!(frame.history.len(), 4);
+            assert!(frame.retained(old).is_none());
+            assert!(frame.light_history(old, CLASSES[0]).unwrap().is_none());
+            for car in rows {
+                assert_eq!(frame.light_history(car.id, car.class).unwrap().unwrap().id, car.id);
+            }
+            assert_eq!(frame.retained(survivor).unwrap().motion.unwrap().registration(), registration);
         }
     }
 

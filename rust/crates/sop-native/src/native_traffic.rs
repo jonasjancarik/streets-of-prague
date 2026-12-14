@@ -365,6 +365,18 @@ pub struct WheelPicture {
     pub doors: [f32; 4],
     pub physical: bool,
 }
+impl From<WheelPicture> for sop_render::near_city_cars::WheelPicture {
+    fn from(p: WheelPicture) -> Self {
+        Self {
+            dents: p.dents,
+            external: p.external,
+            steering: p.steering,
+            travel: p.travel,
+            doors: p.doors,
+            physical: p.physical,
+        }
+    }
+}
 impl WheelPicture {
     pub fn from_car(car: &Car) -> Option<Self> {
         car.four_wheel()?;

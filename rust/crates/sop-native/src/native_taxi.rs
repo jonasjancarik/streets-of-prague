@@ -167,7 +167,6 @@ pub(super) struct State {
     replan: f64,
     metres: f64,
     scale: f64,
-    wait_scale: f64,
     loading: bool,
     landing_needed: Option<[f64; 2]>,
     note: Notice,
@@ -313,7 +312,6 @@ impl State {
         *self = Self {
             note,
             note_t: 5.,
-            wait_scale: self.wait_scale,
             ..Default::default()
         };
     }
@@ -398,7 +396,6 @@ impl App {
                     self.taxi = State {
                         phase: Phase::Menu,
                         scale: 1.,
-                        wait_scale: 1.,
                         ..Default::default()
                     };
                 }
@@ -659,16 +656,8 @@ impl App {
         if matches!(self.taxi.phase, Phase::Coming | Phase::Waiting) {
             self.taxi.marker_clock += dt;
         }
-        let wait = self.taxi.coming()
-            && (self.keys.contains(&KeyCode::Space) || self.input.handbrake)
-            && self.input.throttle == 0.;
-        if self.taxi.wait_scale < 1. {
-            self.taxi.wait_scale = 1.;
-        }
-        ease(&mut self.taxi.wait_scale, if wait { 12. } else { 1. }, dt);
-        let scale = (self.taxi.wait_scale > 1.).then_some(self.taxi.wait_scale);
         if !self.taxi.busy() {
-            return Ok(scale);
+            return Ok(None);
         }
         let ready = self
             .city_traffic
@@ -691,7 +680,7 @@ impl App {
                     Notice::Accident
                 })?;
             }
-            return Ok(scale);
+            return Ok(None);
         }
         if ready && let Some(action) = self.taxi.pending.take() {
             match action {
@@ -732,7 +721,7 @@ impl App {
             return Ok(None);
         }
         if self.taxi.id.is_none() {
-            return Ok(scale);
+            return Ok(None);
         }
         let t = self.city_traffic.as_ref().context("taxi traffic")?;
         let Some(a) = self.taxi.agent(t) else {
@@ -741,7 +730,7 @@ impl App {
             } else {
                 Notice::Accident
             })?;
-            return Ok(scale);
+            return Ok(None);
         };
         let c = &a.vehicle().car;
         let order = a.taxi_order().unwrap();
@@ -784,10 +773,10 @@ impl App {
                     Notice::Away
                 })?;
             }
-            return Ok(scale);
+            return Ok(None);
         }
         if !self.taxi.riding() {
-            return Ok(scale);
+            return Ok(None);
         }
         if self.taxi.dest.is_some() && there {
             if ready {

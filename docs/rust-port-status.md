@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R471 measurements and R472 transit, rendering and collision preparation (14 Dec)
+
+R471 25a576f7b opt3 b4838db4, private full product, rainy Lidická on DX12 Immediate 960×640, 10 s warm and 30 s measured. High R470 → R471 gave 69.40 → 67.13 FPS, frame p95 17.07 → 17.12 ms, 56.07 → 58.62 completed ticks/s with 1,681 → 1,758 matching solves. Sampled process CPU 23.08 → 18.11 ms/tick. Physical cars 14 → 58 peak → 53 versus 30 → 60 peak → 49. Adjacent sampled parking handle changes outside foreground 0/438 → 2/495. Initial play 50.37 → 47.92 s, street setup 10.84 → 8.82 s. Missing tiles 130 → 0, held frames 124 → 30 including 15 pending cooks. Auto 63.40 → 65.73 FPS, p95 21.69 → 17.66 ms, 54.78 → 58.61 ticks/s, sampled CPU 35.61 → 18.12 ms/tick. Auto physical cars 46 → 60 → 48 versus 14 → 60 → 50, sampled parking changes 0/495 → 1/485. Rosters differed. No reported motion or physics fault. No formal performance pass.
+
+Inspector 1797230028898-21976 reached the actual Malostranská decision after two rides, then a delayed witness report at stamp 1623. Patrol about 142 m from the caller exceeded the Source 110 m maximum. Zero stars cleared the debt. Immediate sight and arrest remain open. The overhead station sign partly obscured the player. Guide 1797230220396-24868 passed the 61_63 tram bed and crowd startup but had no tours at 07:37, before the Source morning window.
+
+R472 fixes a native divergence from the shared platform and cab waiting ramp in main.ts. All substeps retain the frame's tram waiting decision. Parked render instances reuse immutable owner data, wheel and deformation history respects recycled generations, and civilian setup shares avatar assets without redundant player pipelines. Spare collision credit within the accepted preset can prepare resident geometry before demand. Recipes keep the original ticket, source, full worker headroom, pressure retirement and normal Scene admission. Production Újezd replay covers cancellation, accounting and reuse without moving the world. Live cost and visual results pending.
+
 ## R470 delivered preview and R471 street rendering, support and routes (14 Dec)
 
 R470 3962591d0 opt3 44648f40 is the playable preview with all 18 content families and eight banks. R467 is backed up. Only the preview selects DX12 Immediate, which can tear. Wet drive 1797227420550-32532 covered 10.61 m at 24.25 km/h, braking, walking, photo controls, GPU recovery, save and both reloads. Wet-to-dry 1797227833215-15712 completed 30,000 ticks and reload. The ordinary Windows run in r470-playable-batch/normal-oldlink-4 verified Continue, F5, the T menu, clean exit and separate newer manual and automatic saves.

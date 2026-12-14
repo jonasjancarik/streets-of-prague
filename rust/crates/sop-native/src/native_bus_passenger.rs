@@ -3,7 +3,6 @@ use crate::{native_buses::State,native_traffic::NativeTraffic};
 use anyhow::{Context,Result};
 use sop_app::progress::Progress;
 use sop_core::{Camera,network::{DriveGraph,DriveEdge},play::Ground,money::PidRide};
-use sop_world::streaming::Coverage;
 use std::sync::Arc;
 pub(crate) enum RecoveryLanding{Inactive,Preparing([f64;2]),Ready(PreparedRecoveryLanding)}
 pub(crate) struct PreparedRecoveryLanding{epoch:u32,landing:crate::native_buses::Landing,heading:f64}
@@ -42,39 +41,10 @@ pub fn follow_seat(owner:&State,traffic:&NativeTraffic,game:&mut sop_core::play:
   [game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(world,seat.position[0],seat.position[1]);
  }Ok(())
 }
-#[allow(clippy::too_many_arguments,reason="Exact Source real-frame ports; no separate clock or controller")]
-pub fn scale(owner:&mut State,traffic:&NativeTraffic,coverage:&Coverage,world:&impl Ground,dt:f64,tram_priority:bool,handbrake:bool,throttle:f64,run:bool,wait_scale:&mut f64,pid:&mut PidRide)->Result<f64>{
-        pid.update(dt);
-        let wait = !tram_priority
-            && owner.board.selected.is_some()
-            && owner
-                .board
-                .due
-                .iter()
-                .filter(|d| d.mine)
-                .map(|d| d.eta)
-                .fold(f64::INFINITY, f64::min)
-                > 8.
-            && handbrake
-            && throttle == 0.;
-        let target = if wait { 12. } else { 1. };
-        *wait_scale +=
-            (target - *wait_scale) * (dt * if wait { 1.5 } else { 4. }).min(1.);
-        if (*wait_scale - target).abs() < 0.02 {
-            *wait_scale = target;
-        }
-        let scale = if owner.active() {
-            owner.ride.speed_up(
-                traffic.core_traffic(),
-                dt,
-                run,
-                &mut |x, y| coverage.at([x, y]).is_some() && world.ready(x, y),
-            )?
-        } else {
-            *wait_scale
-        };
-
- Ok(scale)
+pub fn board_eta(owner: &State) -> Option<f64> {
+    owner.board.selected.as_ref()?;
+    Some(owner.board.due.iter().filter(|d| d.mine).map(|d| d.eta)
+        .fold(f64::INFINITY, f64::min))
 }
 #[allow(clippy::too_many_arguments,reason="Source four waiting attempts use the actual accepted candidates/offscreen/RNG")]
 pub fn waiting_start(owner:&mut State,traffic:&NativeTraffic,graph:&DriveGraph,edges:&[Arc<DriveEdge>],world:&impl Ground,camera:Camera,radius:f64,random:&mut dyn FnMut()->f64)->Result<()>{

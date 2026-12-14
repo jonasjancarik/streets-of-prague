@@ -4745,7 +4745,7 @@ impl App {
                 }
                 if doors_resume{self.city_continuation=None;}
             }
-            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};let hit=trams.step(&self.progress.clock,dt,at,430.,&scene,trams.board.selected().is_some()&&crate::native_transit_input::wait_held(self.input.handbrake,self.keys.contains(&KeyCode::Space),bodies.game().walker.flight.is_some())&&self.input.throttle==0.&&trams.board.mine>8.,&mut random)?;if hit>0.{self.camera_shake=(self.camera_shake+hit*0.06).min(1.2);self.haptics.crash(hit,self.audio_preferences.haptics(),&mut self.pad_device);}}
+            {let scene=native_tram_environment::Environment{host:&bodies,traffic:&*traffic,motion:&*motion,seen:&seen};let hit=trams.step(&self.progress.clock,dt,at,430.,&scene,self.tram_service.waiting_for_tram,&mut random)?;if hit>0.{self.camera_shake=(self.camera_shake+hit*0.06).min(1.2);self.haptics.crash(hit,self.audio_preferences.haptics(),&mut self.pad_device);}}
             if let Some(seat)=trams.seat()?{
                 anyhow::ensure!(world.ready(seat.part.x,seat.part.y),"actual ridden tram support is preparing");
                 let game=bodies.game_mut();[game.walker.x,game.walker.y]=[seat.part.x,seat.part.y];game.walker.h=seat.part.angle;[game.walker.vx,game.walker.vy]=seat.velocity;game.walker_support.track(&world,seat.part.x,seat.part.y);
@@ -6713,7 +6713,7 @@ impl App {
             for p in traffic
                 .zip(bridge)
                 .into_iter()
-                .flat_map(|(t, b)| b.merged_poses(t)).copied().chain(parking.into_iter().flat_map(|r|r.poses()))
+                .flat_map(|(t, b)| b.merged_poses(t))
             {
                 if source_id==Some(p.id) || !p.class.ordinary() || view.player.is_some_and(|player| player.id() == p.id) {
                     continue;
@@ -6744,17 +6744,21 @@ impl App {
                     forward_speed: p.vx * p.h.cos() + p.vy * p.h.sin(),
                     angular_velocity: p.angular_velocity,
                     occupied: !p.loose,
-                    wheel_picture: p.wheel_picture.map(|p| {
-                        sop_render::near_city_cars::WheelPicture {
-                            dents:p.dents,
-                            external:p.external,
-                            steering: p.steering,
-                            travel: p.travel,
-                            doors: p.doors,
-                            physical: p.physical,
-                        }
-                    }),
+                    wheel_picture: p.wheel_picture.map(Into::into),
                 });
+            }
+            for p in parking.into_iter().flat_map(|r| r.parked_instances()) {
+                if source_id == Some(p.id) || !p.class.ordinary()
+                    || view.player.is_some_and(|player| player.id() == p.id)
+                {
+                    continue;
+                }
+                anyhow::ensure!(scratch.len() < scratch.capacity(), "near traffic actual paid host instance budget");
+                let lamps = match ground {
+                    Some(g) => areas.pack(p.id.encoded(), p.position, p.lamps, g)?,
+                    None => p.lamps,
+                };
+                scratch.push(sop_render::near_city_cars::Instance { lamps, ..*p });
             }
         }
         // Refuse a genuinely dense selection before changing any accepted
@@ -9186,7 +9190,7 @@ impl App {
                 // Interaction still runs its own fallible boarding and ownership checks.
                 owner.boardable(g, traffic, &gpu.renderer).ok().flatten()
             } else { None };
-            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{departures:&self.departures,door},passenger_hud,self.progress.wallet.balance,driven,mission){
+            if let Some(traffic)=&self.city_traffic&&let Some(rows)=self.bus_service.rows(traffic,native_bus_main::Platform{departures:&self.departures,door,wait_scale:self.tram_service.wait_scale},passenger_hud,self.progress.wallet.balance,driven,mission){
                 gpu.renderer.gameplay_hud(heading, self.pad_hints.transit(rows,self.pad.using_pad(),false,driven.is_some(),riding),gpu.config.width,gpu.config.height);
             }
         } else if self.tram_service.owner.as_ref().is_some_and(|o|o.active()||o.board.selected().is_some()) {

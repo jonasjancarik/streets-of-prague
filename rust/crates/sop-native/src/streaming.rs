@@ -992,7 +992,8 @@ impl Streaming {
         if let Some(p)=physics.as_deref_mut(){self.refresh_landmark_physics(p,landmark_walker)?;}
         #[cfg(feature="rapier-physics")]
         if let Some(p) = physics.as_deref_mut() {
-            p.trim_recipes(&self.cache, self.memory.pressure() || self.required_source_cpu_wait());
+            let target = if self.required_source_cpu_wait() { 0 } else { self.memory.collision_cpu_target() };
+            p.trim_recipes(&self.cache, target);
         }
         let cpu_needed = physics.as_deref().is_some_and(|p| p.needs_cpu_preparation(&self.cache));
         let busy = !self.physics_jobs.is_empty() || self.upgrades.worker_running()
@@ -1495,11 +1496,27 @@ impl Streaming {
         self.start_foot_shade(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs())+self.tram_rails.pending_jobs()+self.tram_bed.pending_jobs()+self.water.pending_jobs())?;
         if self.overlay_ground.current(&self.cache){self.start_static_tram_jobs(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()))?;}
         self.start_water_job(renderer,runtime,proxy,self.optional_source_jobs()+physics.as_deref().map_or(0,|p|p.pending_jobs()),None)?;
-        if external==0&&self.cache.counts().pending_jobs==0&&self.physics_jobs.is_empty()&&!self.upgrades.active()&&self.navigation.pending_metadata_jobs()==0&&physics.as_deref().is_none_or(|p|p.pending_jobs()==0){
+        let idle = external == 0 && self.cache.counts().pending_jobs == 0
+            && self.physics_jobs.is_empty() && !self.upgrades.active()
+            && self.navigation.pending_metadata_jobs() == 0
+            && physics.as_deref().is_none_or(|p| p.pending_jobs() == 0);
+        if idle {
             let point=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
             if let Err(error)=self.country_places.start(self.index.clone(),self.source.clone(),self.navigation.drive.budget(),crate::native_country_places::Query{epoch:self.source_epoch,at:point},runtime,proxy){tracing::debug!(%error,"country place names await shared Graph credit");}
         }
         self.sync_required_gpu(renderer,physics.as_deref(),continuation,overhead)?;
+        // Last in the existing worker queue. No new demand, world, Rapier
+        // owner or renderer dependency is created to populate this cache.
+        #[cfg(feature="rapier-physics")]
+        if idle && continuation.is_none() && self.required_gpu.complete
+            && self.optional_source_jobs() == 0
+            && self.wires.pending_jobs() + self.shades.pending_jobs() + self.tram_rails.pending_jobs()
+                + self.tram_bed.pending_jobs() + self.water.pending_jobs() == 0
+            && let Some(p) = physics.as_deref_mut()
+            && let Some(work) = p.plan_lookahead(&self.cache)
+        {
+            crate::native_physics_io::start_cook(work,runtime,proxy);
+        }
         // A recovered page can already be drawable while its own rail bed
         // and water still compete with the entire optional camera ring.
         // Spend the same frame credit on the current player's committed

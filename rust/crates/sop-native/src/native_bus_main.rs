@@ -75,6 +75,7 @@ pub struct Completed {
     result: Result<(Arc<native_bus_assets::Prepared>, Arc<std::sync::Mutex<TemporaryCpu>>), String>,
 }
 pub struct Platform<'a> {
+    pub wait_scale: f64,
     pub departures: &'a crate::native_departures::State,
     pub door: Option<sop_core::city_identity::CityActorId>,
 }
@@ -96,7 +97,6 @@ pub struct State {
     permit: Option<native_police::inspector::NoTicketPermit>,
     ride_at: Option<bool>,
     ticket_was: bool,
-    wait_scale: f64,
     rows: [String; 12],
     caption_jobs: Vec<Arc<AtomicBool>>,
 }
@@ -117,7 +117,6 @@ impl Default for State {
             permit: None,
             ride_at: None,
             ticket_was: false,
-            wait_scale: 1.,
             rows: std::array::from_fn(|_| String::with_capacity(256)),
             caption_jobs: Vec::with_capacity(64),
         }
@@ -159,7 +158,6 @@ impl State {
         self.driver=None;self.last_driver=None;self.restored_bus=None;
         self.permit = None;
         self.ride_at = None;
-        self.wait_scale = 1.;
         self.pid = Default::default();
         if let Some(cancel) = self.pending.take() {
             cancel.store(true, Ordering::Release);
@@ -204,9 +202,9 @@ impl State {
                 let line = &owner.assets.service.lines[route];
                 (line.reference.as_str(), line.destination.as_str())
             });
-            if destination.is_some() || self.wait_scale > 1.5 {
+            if destination.is_some() || platform.wait_scale > 1.5 {
                 self.rows[1].clear();
-                crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, self.wait_scale, destination);
+                crate::native_bus_hud::departure::platform(&mut self.rows[1], cs, false, platform.wait_scale, destination);
             }
             if let Some(sign) = owner.board.selected {
                 platform.departures.fill_board(sign, owner.board.due.len(), cs, &mut self.rows);
@@ -466,12 +464,15 @@ impl App {
                 crate::native_bus_passenger::waiting_start(owner,traffic,&stream.navigation.drive,&edges,&world,camera,radius,&mut||self.random.draw())?;
             }
         }
-        let scale=crate::native_bus_passenger::scale(owner,traffic,&stream.coverage,&world,dt,tram_priority,crate::native_transit_input::wait_held(self.input.handbrake,self.keys.contains(&KeyCode::Space),self.game.walker.flight.is_some()),self.input.throttle,self.input.run,&mut self.bus_service.wait_scale,&mut self.bus_service.pid)?;
-        Ok(
-            (owner.active() || (!tram_priority && owner.board.selected.is_some()))
-                .then(|| sop_core::trams::WorldSteps::new(real_dt, scale, self.game.paused))
-                .transpose()?,
-        )
+        self.bus_service.pid.update(dt);
+        if !owner.active() {
+            return Ok(None);
+        }
+        let scale = owner.ride.speed_up(
+            traffic.core_traffic(), dt, self.input.run,
+            &mut |x, y| stream.coverage.at([x, y]).is_some() && world.ready(x, y),
+        )?;
+        Ok(Some(sop_core::trams::WorldSteps::new(real_dt, scale, self.game.paused)?))
     }
     pub(super) fn finish_bus_frame(&mut self) -> Result<()> {
         let Some(owner) = self.bus_service.owner.as_mut().filter(|o| o.active()) else {
@@ -760,7 +761,7 @@ impl App {
             .and_then(|id| self.gpu.as_ref().and_then(|g| g.renderer.bus_draw_dents(id.encoded()))).map(serde_json::to_value).transpose().expect("finite validated bus dents").unwrap_or(serde_json::Value::Null);
         status["driver_pending"]=self.bus_service.driver.is_some().into();
         status["last_driver"]=serde_json::json!(self.bus_service.last_driver);
-        status["wait_scale"]=self.bus_service.wait_scale.into();
+        status["wait_scale"]=self.tram_service.wait_scale.into();
         status["takeovers"]=self.bus_service.takeovers.into();
         status["requested"] = self.options.buses.into();
         status["boardable"] = match (&self.bus_service.owner, &self.city_traffic, &self.gpu) {

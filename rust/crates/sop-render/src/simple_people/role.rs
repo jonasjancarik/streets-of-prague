@@ -157,7 +157,7 @@ impl Role {
         };
         let legacy = pipeline(
             r,
-            shader_for(None, mode)?,
+            &shader_for(None, mode)?,
             &layout,
             &p._empty_layout,
             None,
@@ -167,7 +167,7 @@ impl Role {
             .map(|profile| -> Result<crate::sun_shadows::Pipeline> {
                 Ok(pipeline(
                     r,
-                    shader_for(Some(profile), mode)?,
+                    &shader_for(Some(profile), mode)?,
                     &layout,
                     &p._empty_layout,
                     shared,

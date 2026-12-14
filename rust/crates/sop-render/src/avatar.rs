@@ -348,6 +348,16 @@ pub struct ReadyAvatar {
     /// Original pixel ownership stays in PreparedAvatar until the host releases it.
     pub preparation_chain_bytes: u64,
 }
+struct AvatarAssets {
+    body: Streams,
+    phone: Streams,
+    material_layout: wgpu::BindGroupLayout,
+    materials: Vec<MaterialDraw>,
+    textures: Vec<Image>,
+    sampler: wgpu::Sampler,
+    texture_bytes: u64,
+}
+
 impl ReadyAvatar {
     /// Maximum one publication's mutable Queue payload; geometry/images are immutable.
     pub(crate) fn queue_bytes(&self)->u64{self.pose.size()}
@@ -524,10 +534,7 @@ impl Renderer {
         }
         (materials, sampler)
     }
-    pub async fn prepare_avatar(&self, source: &PreparedAvatar) -> Result<ReadyAvatar> {
-        self.prepare_avatar_with_layouts(source,None).await
-    }
-    async fn prepare_avatar_with_layouts(&self,source:&PreparedAvatar,compatible:Option<&ReadyAvatar>)->Result<ReadyAvatar>{
+    fn check_avatar_inputs(&self, source: &PreparedAvatar) -> Result<AvatarGpuBytes> {
         let bytes = validate_source(source, &self.device.limits())?;
         for format in [
             wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -542,23 +549,15 @@ impl Renderer {
                 "adapter cannot preserve avatar color/normal texture sampling"
             );
         }
-        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
-        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let pose_layout = if let Some(current)=compatible{current.pose_layout.clone()}else{self
-            .device
-            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("complete80 avatar pose layout"),
-                entries: &[wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(5376),
-                    },
-                    count: None,
-                }],
-            })};
+        Ok(bytes)
+    }
+
+    // Shared by the single-player and instanced banks inside their own
+    // validation and allocation scopes. No temporary player draw is needed
+    // to upload a civilian's identical authored meshes and materials.
+    fn avatar_assets(
+        &self, source: &PreparedAvatar, compatible: Option<&ReadyAvatar>, bytes: AvatarGpuBytes,
+    ) -> Result<AvatarAssets> {
         let material_layout = if let Some(current)=compatible{current.material_layout.clone()}else{
             self.device
                 .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -615,21 +614,6 @@ impl Renderer {
             &source.phone.surface,
             &source.phone.indices,
         )};
-        let pose = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("retained avatar body and phone pose"),
-                contents: &[0u8; 5376],
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            });
-        let pose_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("retained complete80 avatar pose"),
-            layout: &pose_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: pose.as_entire_binding(),
-            }],
-        });
         let mut textures: Vec<_> = if shared{Vec::new()}else{source
             .textures
             .iter()
@@ -645,6 +629,53 @@ impl Renderer {
         };
         if let Some((_,_,images))=aliases{textures=images;}else{textures.push(own_image(upload_texture(&self.device, &self.queue, &flat)));}
         let (materials, sampler) = self.avatar_materials(source, &textures, &material_layout);
+        Ok(AvatarAssets {
+            body, phone, material_layout, materials, textures, sampler,
+            texture_bytes: if shared { 0 } else { bytes.textures },
+        })
+    }
+
+    pub async fn prepare_avatar(&self, source: &PreparedAvatar) -> Result<ReadyAvatar> {
+        self.prepare_avatar_with_layouts(source,None).await
+    }
+    async fn prepare_avatar_with_layouts(&self,source:&PreparedAvatar,compatible:Option<&ReadyAvatar>)->Result<ReadyAvatar>{
+        let bytes = self.check_avatar_inputs(source)?;
+        let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pose_layout = if let Some(current)=compatible{current.pose_layout.clone()}else{self
+            .device
+            .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("complete80 avatar pose layout"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(5376),
+                    },
+                    count: None,
+                }],
+            })};
+        let s = &source.source;
+        let AvatarAssets {
+            body, phone, material_layout, materials, textures, sampler, texture_bytes,
+        } = self.avatar_assets(source, compatible, bytes)?;
+        let pose = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("retained avatar body and phone pose"),
+                contents: &[0u8; 5376],
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+        let pose_bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("retained complete80 avatar pose"),
+            layout: &pose_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: pose.as_entire_binding(),
+            }],
+        });
         let layout = self
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -662,7 +693,9 @@ impl Renderer {
                     include_str!("../../../shaders/avatar.wgsl").into(),
                 ),
             },self.shadow_quality());
-        let pipelines = [false, true].map(|phone| {
+        use crate::antialiasing::street_variants;
+        let (pipelines, worker) = street_variants::prepare(self, |slot| {
+            let phone = slot == 1;
             self.device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(if phone {
@@ -702,12 +735,13 @@ impl Renderer {
                     multiview_mask: None,
                     cache: None,
                 })
-        });
+        }, street_variants::pop);
         // Pop both non-Send scope guards in LIFO order BEFORE awaiting either.
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
         let oom = oom.await;
+        if let Some(result) = worker { result.await?; }
         if let Some(error) = validation.or(oom) {
             anyhow::bail!("complete avatar GPU preparation: {error}");
         }
@@ -726,11 +760,11 @@ impl Renderer {
             pipelines,
             _textures: textures,
             _sampler: sampler,
-            texture_bytes: if shared{0}else{bytes.textures},
+            texture_bytes,
             phone_visible: false,
             #[cfg(not(target_arch="wasm32"))]
             staged_pose:std::sync::Mutex::new(None),
-            preparation_chain_bytes: if shared{0}else{bytes.textures},
+            preparation_chain_bytes: texture_bytes,
         };
         debug_assert!(ready.buffer_bytes()<=bytes.buffers);
         Ok(ready)

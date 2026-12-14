@@ -1,4 +1,4 @@
-//! Independent, pre-funded Source material variants. Return the original
+//! Independent, pre-funded street and actor material variants. Return the original
 //! slot order even when the second half finishes first. Each worker owns
 //! its own wgpu scopes, and installation still waits for both scopes.
 use anyhow::Result;
@@ -18,7 +18,7 @@ fn split<const N: usize, T: Send, E: Send>(
         let make = &build;
         let tail = &mut second[at..];
         let job = std::thread::Builder::new()
-            .name("sop-streets".into())
+            .name("sop-pipelines".into())
             .spawn_scoped(scope, move || {
                 worker(&mut || {
                     for (offset, slot) in tail.iter_mut().enumerate() {
@@ -80,7 +80,7 @@ pub(crate) fn pop(
         let (validation, oom) = (check.await, memory.await);
         anyhow::ensure!(
             validation.is_none() && oom.is_none(),
-            "street variant preparation failed: {validation:?} {oom:?}"
+            "material pipeline preparation failed: {validation:?} {oom:?}"
         );
         Ok(())
     }

@@ -13,7 +13,94 @@ pub(crate) type AcceptedLightVisitor<'a> = dyn FnMut(CityActorId,&sop_core::driv
 pub(crate) struct AcceptedGround{pose:sop_core::presentation::Transform,floor:f64,below:f64}
 // Charged by size_of::<Entry>(). Only the logical owner can populate this
 // copy. Invalidate before any mutable car access, transfer or epoch change.
-struct Entry { fire:std::sync::OnceLock<crate::native_fire_sources::Entry>, standing:crate::native_motion::loose_life::Standing, owner: Option<ParkedCar>, active: Option<CityActorId>, pavement: Option<(Arc<DriveEdge>,f64)>,pose:sop_core::presentation::Transform,paint:[f32;4],ground:AcceptedGround, #[cfg(feature="rapier-physics")] selected:bool }
+struct Entry { picture:std::sync::OnceLock<Option<sop_render::near_city_cars::Instance>>, fire:std::sync::OnceLock<crate::native_fire_sources::Entry>, standing:crate::native_motion::loose_life::Standing, owner: Option<ParkedCar>, active: Option<CityActorId>, pavement: Option<(Arc<DriveEdge>,f64)>,pose:sop_core::presentation::Transform,paint:[f32;4],ground:AcceptedGround, #[cfg(feature="rapier-physics")] selected:bool }
+impl Entry {
+    fn invalidate_views(&mut self) {
+        self.picture.take();
+        self.fire.take();
+    }
+
+    fn mission_car_mut(&mut self, id: CityActorId) -> Option<&mut sop_core::driving::Car> {
+        if self.owner.as_ref()?.id() != id {
+            return None;
+        }
+        self.invalidate_views();
+        Some(self.owner.as_mut()?.car_mut())
+    }
+
+    // Paid by header_bytes. Only the canonical logical owner can supply a
+    // picture. Even a settled handback with the same ID has a new readback.
+    // Area, weather, camera LOD and player masks are still evaluated live.
+    fn parked_instance(&self) -> Option<&sop_render::near_city_cars::Instance> {
+        let p = self.owner.as_ref()?;
+        self.picture.get_or_init(|| {
+            p.support().height?;
+            let c = p.car();
+            let class = c.four_wheel()?.class;
+            let mut paint = self.paint;
+            paint[3] = if c.burnt == Some(true) { 2. } else { 1. };
+            Some(sop_render::near_city_cars::Instance {
+                id: p.id(),
+                class,
+                model: self.pose.render_matrix(),
+                paint,
+                // Source CarPool excludes stationary loose cars from running
+                // and brake lamps. Damage flags remain part of the picture.
+                lamps: u32::from(c.damage_state().map_or(0, |d| d.broken())),
+                position: [c.x, c.y],
+                heading: c.h,
+                forward_speed: 0.,
+                angular_velocity: 0.,
+                occupied: false,
+                wheel_picture: crate::native_traffic::WheelPicture::from_car(c).map(Into::into),
+            })
+        }).as_ref()
+    }
+}
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    use sop_core::{driving::Car, vehicle::FourWheelClass, network::{GraphBudget, GraphLimits}};
+
+    #[test]
+    fn logical_picture_follows_damage_and_only_the_current_owner() {
+        let budget = GraphBudget::new(GraphLimits::default());
+        let ids = CityIds::new_with_parked_pool(&budget, 1024, 0, 1).unwrap();
+        let pool = ids.parked_pool().unwrap();
+        let mut count = pool.reserve_capacity(1).unwrap();
+        let (profile, paint) = sop_core::traffic::source_constructor_profile(
+            FourWheelClass::Hatch, &mut || 0.5,
+        ).unwrap();
+        let car = Car::from_profile(profile, 11., 23., 0.).unwrap();
+        let mut support = sop_core::support::Support::default();
+        assert!(support.restore_surface(car.x, car.y, 0, 0.));
+        let p = ParkedCar::from_prepared(&pool, &mut count, car, support, paint).unwrap();
+        let id = p.id();
+        let pose = sop_core::presentation::Transform {
+            origin: [11., 23., 0.],
+            axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        };
+        let mut row = Entry {
+            owner: Some(p), active: None, fire: Default::default(), picture: Default::default(),
+            pavement: None, pose, paint: [0.1, 0.2, 0.3, 1.], standing: Default::default(),
+            ground: AcceptedGround { pose, floor: 0., below: 0. },
+            #[cfg(feature="rapier-physics")]
+            selected: false,
+        };
+        let first = row.parked_instance().unwrap();
+        assert_eq!(first.id, id);
+        assert_eq!(first.model, pose.render_matrix());
+        assert_eq!(first.paint, row.paint);
+        assert!(first.wheel_picture.is_some() && !first.occupied);
+        assert!(std::ptr::eq(first, row.parked_instance().unwrap()));
+        row.mission_car_mut(id).unwrap().burnt = Some(true);
+        assert!(row.picture.get().is_none());
+        assert_eq!(row.parked_instance().unwrap().paint[3], 2.);
+        let _transferred = row.owner.take().unwrap();
+        assert!(row.parked_instance().is_none());
+    }
+}
+
 struct Home { cars: Vec<Entry>, recipe: Recipe, builder:Option<Builder>, bank:Option<Arc<Bank>>, _header_memory:Arc<TemporaryCpu> }
 pub(crate) struct EpochStop{next:u32,banks:[Option<Arc<Bank>>;49],grounds:Vec<(usize,usize,AcceptedGround)>,_ground_memory:TemporaryCpu}
 #[cfg(feature="rapier-physics")]
@@ -53,7 +140,7 @@ impl Registry {
     }
     pub fn mission_car_mut(&mut self,id:CityActorId)->Option<&mut sop_core::driving::Car>{
         if !self.ids.contains(id)||!self.ids.is_live(id){return None;}
-        self.homes.iter_mut().flat_map(|h|h.cars.iter_mut()).find_map(|e|e.owner.as_mut().filter(|p|p.id()==id).map(|p|{e.fire.take();p.car_mut()}))
+        self.homes.iter_mut().flat_map(|h|h.cars.iter_mut()).find_map(|e| e.mission_car_mut(id))
     }
     /// Actual logical owners are disjoint from active Motion/Traffic leases.
     /// Bank row and issuer authentication precede the borrowed callback.
@@ -105,7 +192,7 @@ impl Registry {
                 ensure!(w.raw_level_height(c.x,c.y,0).is_finite(),"parking accepted light actual level0");
                 let floor=support.view(w).height(c.x,c.y);let below=w.lamp_terrain(c.x,c.y).context("parking accepted light actual terrain below")?;ensure!(floor.is_finite(),"parking accepted light floor");
                 let pose=parked.pose.context("parking prepared ground picture absent")?;
-                cars.push(Entry{fire:Default::default(),standing:Default::default(),owner:None,active:None,pavement:None,pose,paint:crate::native_traffic::paint(parked.paint)?,ground:AcceptedGround{pose,floor,below},#[cfg(feature="rapier-physics")]selected:false});
+                cars.push(Entry{picture:Default::default(),fire:Default::default(),standing:Default::default(),owner:None,active:None,pavement:None,pose,paint:crate::native_traffic::paint(parked.paint)?,ground:AcceptedGround{pose,floor,below},#[cfg(feature="rapier-physics")]selected:false});
             }
             let circles=recipe.output.cars.cars.iter().try_fold(0usize,|sum,p|sum.checked_add(Builder::circle_count(&p.car)?).ok_or(sop_core::network::NetworkError::Limit("parked query circle census")))?;
             staging.push((cars,Builder::reserve(cache,recipe.output.cars.cars.len(),circles)?));
@@ -204,9 +291,8 @@ impl Registry {
             Some((p.id(), class, [car.x,car.y], car.burnt != Some(true)))
         })
     }
-    pub fn poses(&self)->impl Iterator<Item=crate::native_traffic::Pose>+'_ {
-        self.homes.iter().flat_map(|h|h.cars.iter()).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let class=c.four_wheel()?.class;
-            Some(crate::native_traffic::Pose{id:p.id(),class,paint:[e.paint[0],e.paint[1],e.paint[2],if c.burnt==Some(true){2.}else{1.}],x:c.x,y:c.y,h:c.h,height:p.support().height?,level:p.support().level,vx:0.,vy:0.,braking:false,angular_velocity:0.,loose:true,broken:c.damage_state().map_or(0,|d|d.broken()),wheel_picture:crate::native_traffic::WheelPicture::from_car(c),transform:e.pose})})
+    pub fn parked_instances(&self) -> impl Iterator<Item = &sop_render::near_city_cars::Instance> {
+        self.homes.iter().flat_map(|h| &h.cars).filter_map(Entry::parked_instance)
     }
     pub fn cycle_poses(&self)->impl Iterator<Item=crate::native_traffic::CyclePose>+'_ {
         self.homes.iter().flat_map(|h|h.cars.iter()).filter_map(|e|{let p=e.owner.as_ref()?;let c=p.car();let sop_core::driving::VehicleKind::TwoWheel(kind)=c.kind()else{return None};
@@ -288,7 +374,7 @@ impl Registry {
     pub fn apply_epoch_stop(&mut self,mut plan:EpochStop,motion:&mut NativeMotion,mut proof:impl FnMut(CityActorId)->Option<sop_core::driving::StoppedExternal>)->Result<()>{
         let old=self.epoch;let mut grounds=plan.grounds.into_iter();
         for (h,home) in self.homes.iter_mut().enumerate(){for (row,e) in home.cars.iter_mut().enumerate(){
-            e.fire.take();
+            e.invalidate_views();
             if let Some(p)=&mut e.owner{p.apply_external_stop(proof(p.id()),old,plan.next)?;}
             else if let Some(id)=e.active{
                 let (gh,gr,g)=grounds.next().context("parking stopped accepted ground absent")?;ensure!((gh,gr)==(h,row),"parking stopped accepted ground order");e.ground=g;
@@ -319,7 +405,7 @@ impl Registry {
         ensure!(plan.id==witness.id()&&plan.id==vehicle.id()&&witness.epoch()==u64::from(self.epoch)&&self.homes[plan.home].cars[plan.row].active==Some(plan.id),"parked exact acknowledged handback");
         let pose=witness.pose();
         let owner=ParkedCar::restore_settled(vehicle,&self.ids,witness.epoch(),witness.sequence()).map_err(|_|anyhow::anyhow!("parked checked handback state changed"))?;
-        let h=&mut self.homes[plan.home];let e=&mut h.cars[plan.row];e.fire.take();e.owner=Some(owner);e.active=None;e.pose=pose;e.ground=plan.ground;#[cfg(feature="rapier-physics")]{e.selected=false;}h.bank=Some(plan.bank);Ok(())
+        let h=&mut self.homes[plan.home];let e=&mut h.cars[plan.row];e.invalidate_views();e.owner=Some(owner);e.active=None;e.pose=pose;e.ground=plan.ground;#[cfg(feature="rapier-physics")]{e.selected=false;}h.bank=Some(plan.bank);Ok(())
     }
     pub fn banks(&self)->impl Iterator<Item=Arc<Bank>>+'_ {self.homes.iter().filter_map(|h|h.bank.clone())}
     pub fn census(&self)->Census{self.accepted}
@@ -396,7 +482,7 @@ impl Registry {
     #[cfg(feature="rapier-physics")]
     pub fn publish_promotions(&mut self,motion:&mut NativeMotion,bridge:&mut crate::native_motion_bridge::NativeMotionBridge,world:&impl Ground)->Result<bool>{
         let cycles=self.promotions.iter().filter(|p|self.homes[p.home].cars[p.row].owner.as_ref().is_some_and(|c|c.car().two_wheel().is_some())).count();if !bridge.parked_picture_room(self.promotions.len()-cycles,cycles).map_err(|e|anyhow::anyhow!("parked picture phase: {e:?}"))?{return Ok(false);}
-        for promotion in self.promotions.drain(..){let home=&mut self.homes[promotion.home];let entry=&mut home.cars[promotion.row];entry.fire.take();let p=entry.owner.take().context("parked actual chosen owner disappeared")?;let id=p.id();
+        for promotion in self.promotions.drain(..){let home=&mut self.homes[promotion.home];let entry=&mut home.cars[promotion.row];entry.invalidate_views();let p=entry.owner.take().context("parked actual chosen owner disappeared")?;let id=p.id();
             let vehicle=match p.activate(promotion.proof){Ok(v)=>v,Err(rejected)=>{entry.owner=Some(*rejected.car);anyhow::bail!("parked activation: {:?}",rejected.error);}};
             if let Err(rejected)=motion.insert_source_parked(self.epoch,vehicle,&self.ids,world){let v=&rejected.vehicle;let (origin,moving,stopped,physical,owner,duplicate)=(v.source_parked_origin(),sop_core::driving::native_coast::moving(&v.car),v.car.stopped_external_matches(Some(id),u64::from(self.epoch)),v.car.physical.is_some(),v.has_city_owner(&self.ids),motion.vehicle(id).is_some());entry.owner=Some(sop_core::traffic::ParkedCar::restore_unpublished(rejected.vehicle,&self.ids).map_err(|_|anyhow::anyhow!("parked unpublished owner changed"))?);anyhow::bail!("parked Motion publication: {:?}; id={id:?},epoch={},origin={origin},moving={moving},stopped={stopped},physical={physical},owner={owner},duplicate={duplicate}",rejected.error,self.epoch);}
             bridge.publish_parked_picture(motion,id,entry.pose).map_err(|e|anyhow::anyhow!("parked accepted same-owner picture: {e:?}"))?;

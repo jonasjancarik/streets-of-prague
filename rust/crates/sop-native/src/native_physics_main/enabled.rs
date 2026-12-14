@@ -102,7 +102,12 @@ struct Reusable {
     loan: TemporaryCpu,
 }
 
+#[path = "enabled/recipes.rs"]
+mod recipes;
+
 struct Pending {
+    // Lookahead owns a worker and a pin, never a Scene expectation.
+    lookahead: bool,
     // One finished cook retains its existing pin while exact shape credit waits.
     finished:Option<Finished>,
     key: Key,
@@ -183,7 +188,10 @@ pub struct State {
     _charge: Option<Arc<TemporaryCpu>>,
     required: Vec<Demand>,
     nearby: Option<NearbyTiles>,
-    reusable: [Option<Reusable>; 3],
+    reusable: [Option<Box<Reusable>>; recipes::SLOTS],
+    recipe_target: usize,
+    warm_generation: u64,
+    warmed: u64,
     reused: u64,
     pending: Option<Pending>,
     sequence: u64,
@@ -610,6 +618,9 @@ impl State {
             required: Vec::new(),
             nearby: None,
             reusable: Default::default(),
+            recipe_target: 0,
+            warm_generation: 0,
+            warmed: 0,
             reused: 0,
             pending: None,
             sequence: 0,
@@ -987,40 +998,6 @@ impl State {
         }
         Ok(bytes)
     }
-    pub fn trim_recipes(&mut self, cache: &Cache<PreparedTile>, pressure: bool) {
-        for entry in &mut self.reusable {
-            if let Some(old) = entry
-                && (pressure || cache.cpu_headroom() < sop_world::tile_job::physics_budget::WORKER_BYTES
-                    || !cache.owns_temporary_cpu(&old.loan)
-                    || !cache.resident(old.ticket.tile).is_some_and(|r| r.ticket == old.ticket))
-            {
-                *entry = None;
-            }
-        }
-    }
-
-    fn keep_recipe(&mut self, cache: &Cache<PreparedTile>, done: &Finished) {
-        if !self.r2_requested
-            || done.source.capture_profile() != sop_world::ground_work::Profile::NativeFullCityCache49
-        {
-            return;
-        }
-        let Some(p) = cache.resident(done.key.ticket.tile).and_then(|r| r.payload.as_ref()) else {return};
-        let Ok(cooked) = &done.result else {return};
-        let Some(bytes) = cooked.owned_bytes_without_world().ok()
-            .and_then(|n| n.checked_add(p.cpu_budget_bytes)) else {return};
-        // Give back optional capacity before the next mandatory worker.
-        if cache.cpu_headroom().saturating_sub(bytes) < sop_world::tile_job::physics_budget::WORKER_BYTES {
-            return;
-        }
-        let Some(loan) = cache.reserve_temporary_cpu(bytes) else {return};
-        let Some(recipe) = cooked.copy_prepared() else {return};
-        self.reusable.rotate_right(1);
-        self.reusable[0] = Some(Reusable {
-            ticket: done.key.ticket, source: done.source.clone(), cooked: recipe, loan,
-        });
-    }
-
     pub fn retire_unused(&mut self) -> Result<()> {
         if self.r2_requested {self.retire_unused_bounded::<{crate::native_physics::NATIVE_R2_SOURCE_CHUNKS}>()}else{self.retire_unused_bounded::<9>()}
     }
@@ -1056,7 +1033,7 @@ impl State {
         self.requested
             && self.scene.is_some()
             && self.error.is_none()
-            && (self.pending.is_some() || !self.sources_ready(cache))
+            && (self.pending.as_ref().is_some_and(|p| !p.lookahead) || !self.sources_ready(cache))
     }
     pub fn reset(&mut self) {
         // A cancelled worker still occupies a real shared job slot until its
@@ -1202,6 +1179,9 @@ impl State {
             p.cancel.store(true, Ordering::Release);
         }
         if self.pending.as_ref().is_some_and(|p|p.finished.is_some()){self.pending=None;}
+        self.reusable.fill_with(|| None);
+        self.warm_generation = 0;
+        self.warmed = 0;
         self.coverage = Some(scope.coverage().clone());
         self.map_scope = Some(scope);
         self.home = Some(home);
@@ -1476,6 +1456,7 @@ impl State {
             // immutable retained capacities are checked at atomic Scene install;
             // remaining retained room is not a construction-scratch limit.
             self.pending = Some(Pending {
+                lookahead: false,
                 construction_bytes: pin_bytes - p.cpu_budget_bytes - conversion_bytes,
                 finished:None,
                 key,
@@ -1485,7 +1466,7 @@ impl State {
                 scene_reservation_bytes:self._charge.as_ref().unwrap().bytes(),
             });
             if let Some(i) = retained {
-                let ready = self.reusable[i].take().unwrap();
+                let ready = *self.reusable[i].take().unwrap();
                 let pin = CookPin::Retained { _permit: ready.loan };
                 let done = Finished {
                     key, source: ready.source, result: Ok(ready.cooked), _pin: pin,
@@ -1514,6 +1495,16 @@ impl State {
     }
     fn finish_cook(&mut self,cache:&Cache<PreparedTile>,done:Finished)->Result<bool>{
         if self.pending.as_ref().is_none_or(|p|p.key!=done.key){drop(done);self.reclaim_scene_credit()?;return Ok(false);}
+        if self.pending.as_ref().unwrap().lookahead {
+            let pending = self.pending.take().unwrap();
+            if done.key.epoch == self.epoch && !pending.cancel.load(Ordering::Acquire) {
+                self.finish_lookahead(cache, done);
+            } else {
+                drop(done);
+            }
+            self.reclaim_scene_credit()?;
+            return Ok(false);
+        }
         let current=done.key.epoch==self.epoch&&!self.pending.as_ref().unwrap().cancel.load(Ordering::Acquire)
             &&self.required.iter().any(|d|d.tile==done.key.ticket.tile)
             &&cache.resident(done.key.ticket.tile).filter(|r|r.ticket==done.key.ticket).and_then(|r|r.payload.as_ref())
@@ -1699,6 +1690,8 @@ impl State {
     pub fn status(&self) -> serde_json::Value {
         let mut status=serde_json::json!({"requested":self.requested,"compiled":true,"profile":if self.r2_requested{"rapier_r2_original_hatch_kinematic_legacy_proxies"}else{"rapier_r1_mapped_bins_legacy_hatch_proxy"},"r2_requested":self.r2_requested,"r2_weather_supported":self.r2_weather_supported(),"r2_ready":!self.r2_requested||(self.ready()&&self.r2_hold.is_none()&&self.r2_consumer_wait.is_none()),"r2_unsupported_trunk":self.r2_hold,"r2_consumer_wait":self.r2_consumer_wait,"r2":self.scene.as_deref().map(Scene::r2_status),"trunks":self.scene.as_deref().map(Scene::r2_trunk_status),"doorsteps":self.scene.as_deref().map(Scene::step_status),"boards":self.scene.as_deref().map(Scene::board_status),"shelters":self.scene.as_deref().map(Scene::shelter_status),"benches":self.scene.as_deref().map(Scene::bench_status),"doorstep_preparation":serde_json::json!({"hold":self.step_wait,"required":self.step_required.iter().flatten().collect::<Vec<_>>()}),"epoch":self.epoch,"home":self.home,"home_rows":self.home_rows,"map_scope":self.map_scope.as_ref().map(|s|s.status()),"ready":self.ready(),"support_unready":self.support_unready,"preparing":self.pending.is_some(),"error":self.error,"required":self.required.iter().map(|d|d.tile).collect::<Vec<_>>(),"reservation_bytes":self._charge.as_ref().map_or(0,|c|c.bytes())+self.scene.as_deref().map_or(0,Scene::supplementary_shape_bytes),"owner_record_reservation_bytes":record_budget(self.r2_requested),"aggregate_owner_record_reservation_bytes":self.map.as_ref().map(|m|m.cols as usize*m.rows as usize+scene_inline_bytes()+128*1024+POLICE_SOURCE_RECORD_BYTES+source_chunk_record_delta(self.r2_requested)+post_source_record_delta()+prop_record_delta(self.r2_requested)+if self.r2_requested{Scene::r2_record_capacity_bytes(scene_limits(self.r2_requested))}else{0}+Scene::step_record_capacity_bytes()+Scene::board_record_capacity_bytes()+Scene::wire_pole_record_capacity_bytes()+Scene::lamp_post_record_capacity_bytes()+Scene::sign_post_record_capacity_bytes()+Scene::shelter_record_capacity_bytes()+Scene::bench_record_capacity_bytes(crate::native_physics::Limits::default())),"shape_reservation_limit_bytes":self.scene.as_deref().map_or(shape_budget(self.r2_requested),|s|s.status().shape_limit_bytes),"shared_bin_model_bytes":self.assets.as_ref().map_or(0,|a|a.source_bytes()),"shared_model_counted_by":"NativeBinAssets","pending_source_pin_bytes":self.pending.as_ref().map_or(0,|p|p.source_bytes),"pending_conversion_pin_bytes":self.pending.as_ref().map_or(0,|p|p.conversion_bytes),"pending_cook_construction_reservation_bytes":self.pending.as_ref().map_or(0,|p|p.construction_bytes),"pending_prior_scene_reservation_bytes":self.pending.as_ref().map_or(0,|p|if p.key.epoch!=self.epoch {p.scene_reservation_bytes}else{0}),"knocks":self.knocks,"last_knocks":self.last_knocks,"frame_alpha":self.clock.alpha(),"discarded_wall_debt_s":self.clock.dropped(),"scene":self.scene.as_deref().map(Scene::status),"installed":self.scene.as_deref().map(|s|s.tickets().collect::<Vec<_>>()),"poses":self.scene.as_deref().map(Scene::poses)});
         status["reused_cooks"]=self.reused.into();
+        status["warmed_cooks"]=self.warmed.into();
+        status["retained_cooks"]=self.reusable.iter().flatten().count().into();
         status["retained_cook_bytes"]=self.reusable.iter().flatten().map(|v|v.loan.bytes()).sum::<usize>().into();
         status["memory_profile"]=serde_json::json!(if self.r2_requested{super::R2_MEMORY_PROFILE}else{"shared_r1"});
         status["wire_poles"]=self.scene.as_deref().map(Scene::wire_pole_status).into();

@@ -132,6 +132,10 @@ impl Governor {
             .map(|d| d.view)
             .filter(|radius| radius.is_finite() && *radius > 0.)
     }
+    #[cfg(feature = "rapier-physics")]
+    pub(super) fn collision_cpu_target(&self) -> usize {
+        self.collision_lookahead().map_or(0, |_| self.targets[0])
+    }
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }

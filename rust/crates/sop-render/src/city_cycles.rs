@@ -688,7 +688,7 @@ impl ReadyCityCycles {
 }
 fn pipeline(
     r: &Renderer,
-    code: String,
+    code: &str,
     empty: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     environment:Option<&wgpu::BindGroupLayout>,
@@ -910,40 +910,30 @@ impl Renderer {
             layout: &empty_layout,
             entries: &[],
         });
-        let legacy = [
-            pipeline(self, code, &empty_layout, None, None, 1, false),
-            pipeline(
-                self,
-                crate::city_cars::legacy_shader(),
-                &empty_layout,
-                None,
-                None,
-                1,
-                true,
-            ),
-        ];
-        let pipelines = source_code.map(|code| {
-            [
-                pipeline(
-                    self,
-                    code,
-                    &empty_layout,
-                    shared,
-                    environment.map(|e|&e.layout),
-                    scene.as_ref().unwrap().samples,
-                    false,
-                ),
-                pipeline(
-                    self,
-                    crank_source.unwrap(),
-                    &empty_layout,
-                    shared,
-                    None,
-                    scene.as_ref().unwrap().samples,
-                    true,
-                ),
-            ]
-        });
+        // Body and crank are independent. Keep both legacy and Source banks
+        // complete and retain the original body-first draw order.
+        use crate::antialiasing::street_variants;
+        let (legacy, legacy_worker) = street_variants::prepare(self, |slot| {
+            if slot == 0 {
+                pipeline(self, &code, &empty_layout, None, None, 1, false)
+            } else {
+                pipeline(self, &crate::city_cars::legacy_shader(), &empty_layout, None, None, 1, true)
+            }
+        }, street_variants::pop);
+        let (pipelines, source_worker) = if let Some(code) = source_code {
+            let crank = crank_source.unwrap();
+            let samples = scene.as_ref().unwrap().samples;
+            let (bank, worker) = street_variants::prepare(self, |slot| {
+                if slot == 0 {
+                    pipeline(self, &code, &empty_layout, shared, environment.map(|e| &e.layout), samples, false)
+                } else {
+                    pipeline(self, &crank, &empty_layout, shared, None, samples, true)
+                }
+            }, street_variants::pop);
+            (Some(bank), worker)
+        } else {
+            (None, None)
+        };
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
@@ -953,6 +943,9 @@ impl Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        for result in [legacy_worker, source_worker].into_iter().flatten() {
+            result.await?;
+        }
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("complete cycle GPU preparation: {e}");
         }

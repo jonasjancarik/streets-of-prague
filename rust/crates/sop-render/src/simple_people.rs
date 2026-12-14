@@ -456,7 +456,7 @@ impl ReadySimplePeople {
 }
 fn pipeline(
     r: &Renderer,
-    code: String,
+    code: &str,
     layout: &wgpu::BindGroupLayout,
     empty: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
@@ -706,19 +706,22 @@ impl Renderer {
             layout: &empty_layout,
             entries: &[],
         });
-        let legacy = pipeline(self, legacy_code, &layout, &empty_layout, None, 1);
+        use crate::antialiasing::street_variants;
+        let (legacy, source, worker) = if let Some(code) = source_code {
+            let samples = scene.as_ref().unwrap().samples;
+            let ([legacy, source], worker) = street_variants::prepare(self, |slot| {
+                if slot == 0 {
+                    pipeline(self, &legacy_code, &layout, &empty_layout, None, 1)
+                } else {
+                    pipeline(self, &code, &layout, &empty_layout, shared, samples)
+                }
+            }, street_variants::pop);
+            (legacy, Some(source), worker)
+        } else {
+            (pipeline(self, &legacy_code, &layout, &empty_layout, None, 1), None, None)
+        };
         #[cfg(not(target_arch="wasm32"))]
         let shadow=shadow_shape.as_ref().map(|s|shadows::Proxy::new(self,&layout,s));
-        let source = source_code.map(|code| {
-            pipeline(
-                self,
-                code,
-                &layout,
-                &empty_layout,
-                shared,
-                scene.as_ref().unwrap().samples,
-            )
-        });
         let validation = validation.pop();
         let oom = oom.pop();
         let submission = self.queue.submit([]);
@@ -728,6 +731,7 @@ impl Renderer {
         })?;
         let validation = validation.await;
         let oom = oom.await;
+        if let Some(result) = worker { result.await?; }
         if let Some(e) = validation.or(oom) {
             anyhow::bail!("simple people preparation: {e}");
         }

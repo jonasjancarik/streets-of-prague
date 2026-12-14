@@ -346,39 +346,19 @@ impl Frame {
             near: motion.near,
             motion: motion.motion,
         };
-        match self
-            .history
-            .binary_search_by_key(&motion.id.encoded(), |h| h.id.encoded())
-        {
+        match self.history.binary_search_by_key(&motion.id.slot(), |h| h.id.slot()) {
             Ok(at) => {
-                ensure!(
-                    self.history[at].class == motion.class,
-                    "returned history class changed"
-                );
+                let old = &self.history[at];
+                if old.id == motion.id {
+                    ensure!(old.class == motion.class, "returned history class changed");
+                } else {
+                    ensure!(old.id.generation() < motion.id.generation(),
+                        "stale returned history generation");
+                }
                 self.history[at] = next;
             }
-            Err(_) => {
-                let retired = self
-                    .history
-                    .iter()
-                    .position(|h| h.id.slot() == motion.id.slot());
-                if let Some(at) = retired {
-                    ensure!(
-                        self.history[at].id.generation() < motion.id.generation(),
-                        "stale returned history generation"
-                    );
-                }
-                ensure!(
-                    retired.is_some() || self.history.len() < MAX_INSTANCES,
-                    "returned history capacity"
-                );
-                if let Some(at) = retired {
-                    self.history.remove(at);
-                }
-                let at = self
-                    .history
-                    .binary_search_by_key(&motion.id.encoded(), |h| h.id.encoded())
-                    .unwrap_err();
+            Err(at) => {
+                ensure!(self.history.len() < MAX_INSTANCES, "returned history capacity");
                 self.history.insert(at, next);
             }
         }

@@ -1048,6 +1048,80 @@ fn gpu_page_hold_keeps_initial_and_admitted_cpu_scene_until_actual_resume() {
     assert_eq!(game.elapsed, 0.);
 }
 #[test]
+fn idle_recipes_are_paid_unpublished_and_cancelled_before_reuse() {
+    let (mut state, mut cache, game, world) = setup();
+    let r1 = state.map_scope.as_ref().unwrap().clone();
+    state.reset();
+    state.enable_r2(true).unwrap();
+    let index = r1.index().clone();
+    let source = cache.resident(HOME).unwrap().payload.as_ref().unwrap().source_context.clone();
+    let scope = MapScope::prepare_for_mode(
+        index.clone(), r1.coverage().clone(), source.clone(), r1._catalogue.clone(), &cache, true,
+    ).unwrap();
+    state.configure(3, scope, Arc::new(PreparedBins::prepare().unwrap()),
+        &game.car, LegacyHatchRole::NullControl, &cache).unwrap();
+    state.refresh_demands(pose(&game, &world)).unwrap();
+    let work = state.plan(&cache, 0).unwrap().unwrap();
+    assert!(state.complete(&cache, work.prepare()).unwrap());
+    assert!(state.ready());
+    let files = Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/ujezd_now"));
+    cache.reconcile([HOME, TileId(2, 2), TileId(2, 0)].map(|tile| Demand {
+        tile, priority: 0, cpu_required: false, required: tile == HOME, gpu_requested: true,
+    })).unwrap();
+    for ticket in cache.requests() {
+        let tile = ready(TileBytes::fetch(&files, &index, ticket.tile)).unwrap()
+            .with_ground_work(sop_world::ground_work::Profile::NativeFullCityCache49)
+            .build_r1(index.clone(), source.clone(), Some(r1._catalogue.clone()), || false).unwrap();
+        let bytes = tile.cpu_budget_bytes;
+        assert!(cache.finish(ticket, Ok((tile, bytes))));
+    }
+    let before = cache.counts().cpu_bytes;
+    state.trim_recipes(&cache, before);
+    assert!(state.plan_lookahead(&cache).is_none());
+    // Test an actual upgrade from the historical 768 MiB budget. The
+    // worker must fit *beside* the full mandatory lane and R2 reservation.
+    for r in cache.residents().filter(|r| r.ticket.tile != HOME) {
+        let p = r.payload.as_ref().unwrap();
+        let src = p.physics.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(src.capture_profile(), sop_world::ground_work::Profile::NativeFullCityCache49);
+        let pin = cook_worker_bytes(p, src).unwrap();
+        assert!(pin + sop_world::tile_job::physics_budget::WORKER_BYTES > cache.cpu_headroom(),
+            "initial headroom {} vs recipe {pin}", cache.cpu_headroom());
+    }
+    cache.set_memory_limits(2 << 30, cache.gpu_capacity()).unwrap();
+    state.trim_recipes(&cache, cache.cpu_limit());
+    let idle = state.plan_lookahead(&cache).expect("spare worker and complete native source");
+    assert!(cache.counts().cpu_bytes > before);
+    assert!(!state.needs_cpu_preparation(&cache));
+    assert!(state.plan_lookahead(&cache).is_none());
+    let cancelled = idle.key.ticket;
+    state.trim_recipes(&cache, 0);
+    assert!(idle.cancel.load(Ordering::Acquire));
+    assert!(!state.complete(&cache, idle.prepare()).unwrap());
+    assert_eq!(cache.counts().cpu_bytes, before);
+    assert_eq!(state.warmed, 0);
+    state.trim_recipes(&cache, cache.cpu_limit());
+    let idle = state.plan_lookahead(&cache).unwrap();
+    let ticket = idle.key.ticket;
+    assert_ne!(ticket, cancelled);
+    let charged = cache.counts().cpu_bytes;
+    assert!(!state.complete(&cache, idle.prepare()).unwrap());
+    assert_eq!(state.warmed, 1);
+    assert!(cache.counts().cpu_bytes < charged && cache.counts().cpu_bytes > before);
+    assert!(!state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
+    assert!(!state.demands().iter().any(|d| d.tile == ticket.tile));
+    assert!(state.plan_lookahead(&cache).is_none());
+    state.add_demand(ticket.tile).unwrap();
+    assert!(state.plan(&cache, 2).unwrap().is_none());
+    assert_eq!(state.reused, 1);
+    assert!(state.scene.as_ref().unwrap().tickets().any(|t| t == ticket));
+    assert_eq!(state.scene.as_ref().unwrap().steps(), 0);
+    state.trim_recipes(&cache, 0);
+    assert!(state.reusable.iter().all(Option::is_none));
+    assert_eq!(cache.counts().cpu_bytes, before);
+}
+
+#[test]
 fn paid_recipe_reinstalls_while_workers_are_busy_without_a_second_permit() {
     let (mut state, cache, game, world) = setup();
     state.refresh_demands(pose(&game, &world)).unwrap();
@@ -1068,7 +1142,7 @@ fn paid_recipe_reinstalls_while_workers_are_busy_without_a_second_permit() {
     let _pressure = cache.reserve_temporary_cpu(cache.cpu_headroom() - 1024).unwrap();
     let before = cache.counts().cpu_bytes;
     recipe.ticket.generation += 1;
-    state.reusable[0] = Some(recipe);
+    state.reusable[0] = Some(Box::new(recipe));
     assert!(state.plan_with_worker_credit(&cache, 2, Some(&credit)).unwrap().is_none());
     assert_eq!(state.scene.as_ref().unwrap().status().chunks, 0);
     assert_eq!(state.reused, 0);

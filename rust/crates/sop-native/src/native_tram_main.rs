@@ -93,6 +93,8 @@ pub struct State {
     completed_frames: u64,
     completed_world_steps: u64,
     completed_world_time: f64,
+    pub(super) wait_scale: f64,
+    pub(super) waiting_for_tram: bool,
     #[cfg(feature="rapier-physics")]
     fixed_clock: crate::native_physics_main::clock::TransitClock,
     prepared: Option<Arc<crate::native_tram_assets::Prepared>>,
@@ -122,6 +124,8 @@ impl Default for State {
             completed_frames: 0,
             completed_world_steps: 0,
             completed_world_time: 0.,
+            wait_scale: 1.,
+            waiting_for_tram: false,
             #[cfg(feature="rapier-physics")]
             fixed_clock: Default::default(),
             prepared: None,
@@ -169,6 +173,8 @@ impl State {
         drop(staging);
     }
     pub fn replace_scene(&mut self, epoch: u32) {
+        self.wait_scale = 1.;
+        self.waiting_for_tram = false;
         if let Some(p) = &self.pending {
             p.cancel.store(true, Ordering::Release)
         }
@@ -376,7 +382,7 @@ impl State {
                 let route = o.service.line_for(a);
                 (route.reference.as_str(), route.headsign(o.service.front(a)))
             });
-            departure::platform(&mut self.rows[2], cs, true, o.wait_scale(), door);
+            departure::platform(&mut self.rows[2], cs, true, self.wait_scale, door);
             if o.board.rows().is_empty() {
                 self.rows[3].push_str(if cs { "DALŠÍ PŮLHODINU NEPŘIJEDE ŽÁDNÁ TRAMVAJ" } else { "NO TRAMS DUE IN THE NEXT HALF HOUR" });
             }
@@ -407,7 +413,7 @@ impl State {
     pub fn status(&self, renderer: Option<&sop_render::Renderer>) -> serde_json::Value {
         #[cfg(feature="rapier-physics")] let fixed_remainder=Some(self.fixed_clock.remainder());
         #[cfg(not(feature="rapier-physics"))] let fixed_remainder:Option<f64>=None;
-        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|o.status()),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
+        serde_json::json!({"profile":"native_known_all_source_tram_services","epoch":self.epoch,"preparing":self.pending.is_some(),"ready":self.requested_ready(),"hold":self.hold,"error":self.error,"gpu_error":self.gpu_error,"cpu_compact":self.cpu_compact,"cpu_credit_bytes":self.cpu.as_ref().map(TemporaryCpu::bytes),"time":serde_json::json!({"real_frames":self.completed_frames,"world_steps":self.completed_world_steps,"world_time":self.completed_world_time,"fixed_remainder_s":fixed_remainder,"pending":self.frame.as_ref().map(|f|serde_json::json!({"real_dt":f.steps.real_dt,"scale":f.steps.scale,"steps":f.steps.count,"completed":f.next,"dt":f.steps.dt}))}),"assets":self.prepared.as_ref().map(|p|p.models.readiness()),"runtime":self.owner.as_ref().map(|o|{let mut runtime=o.status();runtime["wait_scale"]=self.wait_scale.into();runtime}),"takeover_pending":self.takeover.is_some()||self.takeover_requested.is_some(),"render":renderer.and_then(|r|r.trams_status()),"required_gaps":["manual_F_device_acceptance","global_circulation_density","rapier_tram_interoperability_acceptance"]})
     }
 }
 impl App {
@@ -463,6 +469,9 @@ impl App {
                 self.tram_service.completed_frames < u64::MAX,
                 "tram real frame counter"
             );
+            // main.ts samples Coming before taxi.update can board, cancel
+            // or reach the kerb. A retained world prefix never samples twice.
+            let coming = self.taxi.coming();
             let taxi_scale=self.taxi_frame(if self.game.paused{0.}else{real_dt})?;
             if self.taxi.preparing(){self.tram_service.hold=Some("taxi_spawn_support");return Ok(false);}
             let stream=self.streaming.as_ref().unwrap();
@@ -480,24 +489,40 @@ impl App {
                 [self.game.walker.x, self.game.walker.y],
                 eligible,
             )?;
-            let waiting = owner.board.selected().is_some()
-                && owner.board.mine > 8.
-                && crate::native_transit_input::wait_held(self.input.handbrake,self.keys.contains(&KeyCode::Space),self.game.walker.flight.is_some())
-                && self.input.throttle == 0.;
             owner.frame_steps(
                 real_dt,
                 self.game.paused,
                 self.input.run,
-                waiting,
                 &mut |p| Ok(stream.coverage.at(p).is_some() && world.ready(p[0], p[1])),
             )?
             }else{sop_core::trams::WorldSteps::new(real_dt,1.,self.game.paused)?};
             let tram_priority=self.tram_service.active()||self.tram_service.owner.as_ref().is_some_and(|o|o.board.selected().is_some());
             let bus_steps=self.bus_begin_frame(real_dt,tram_priority)?;
-            let steps=if tram_priority{tram_steps}else{bus_steps.unwrap_or(tram_steps)};
+            let tram_eta = self.tram_service.owner.as_ref()
+                .and_then(|o| o.board.selected().map(|_| o.board.mine));
+            let board_eta = tram_eta.or_else(|| self.bus_service.owner.as_ref()
+                .and_then(crate::native_bus_passenger::board_eta));
+            let held = crate::native_transit_input::wait_held(
+                self.input.handbrake, self.keys.contains(&KeyCode::Space), self.game.walker.flight.is_some(),
+            );
+            let (scale, waiting) = crate::native_transit_input::wait_frame(
+                self.tram_service.wait_scale, dt, board_eta, coming, held, self.input.throttle,
+            );
+            // Source freezes this decision across all substeps, including
+            // when a held world prefix outlives the original Space press.
+            self.tram_service.wait_scale = scale;
+            self.tram_service.waiting_for_tram = waiting && tram_eta.is_some();
+            let steps = if self.tram_service.active() {
+                tram_steps
+            } else if let Some(scale) = taxi_scale {
+                sop_core::trams::WorldSteps::new(real_dt, scale, self.game.paused)?
+            } else if let Some(steps) = bus_steps {
+                steps
+            } else {
+                sop_core::trams::WorldSteps::new(real_dt, self.tram_service.wait_scale, self.game.paused)?
+            };
             let steps=self.funicular_frame_steps(real_dt,steps)?;
             let steps=self.ferry_frame_steps(real_dt,steps)?;
-            let steps=if let Some(scale)=taxi_scale{sop_core::trams::WorldSteps::new(real_dt,scale,false)?}else{steps};
             #[cfg(feature="rapier-physics")]
             let steps=if self.options.rapier_r2{self.tram_service.fixed_clock.steps(steps)?}else{steps};
             // Source main.ts3306-3308: unscaled Wallet and PID before simulation.

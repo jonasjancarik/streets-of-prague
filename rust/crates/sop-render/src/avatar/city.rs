@@ -4,7 +4,7 @@
 crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source, coarse, donors; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
 #[cfg(target_arch = "wasm32")]
 crate::antialiasing::visit::fields!(ReadyCityAvatars; legacy, source; owner,samples=>{if let Some(value)=&mut owner.scene{value.samples=samples;}});
-use super::{MaterialDraw, ReadyAvatar, Streams, vertex_layouts};
+use super::{AvatarAssets, MaterialDraw, Streams, vertex_layouts};
 use crate::{
     Renderer,
     diagnostics::DrawStats,
@@ -497,8 +497,7 @@ pub struct ReadyCityAvatars {
     frame: Frame,
     #[cfg(not(target_arch="wasm32"))]
     coarse:Option<crate::simple_people::role::Role>,
-    /// Existing cold asset preparation's temporary single-pose buffer, dropped
-    /// before Ready. Static assets are moved, never duplicated in the bank.
+    /// No single-player pose is allocated while preparing this bank.
     pub preparation_pose_overlap_bytes: u64,
     // Last: all bank, binding, frame and sibling resources drop first.
     #[cfg(not(target_arch="wasm32"))]
@@ -666,7 +665,7 @@ fn pipelines(
     material: &wgpu::BindGroupLayout,
     shared: Option<&wgpu::BindGroupLayout>,
     samples: u32,
-) -> [crate::sun_shadows::Pipeline; 2] {
+) -> ([crate::sun_shadows::Pipeline; 2], Option<impl Future<Output = Result<()>> + use<>>) {
     let mut layouts = vec![Some(&renderer.camera_layout), Some(pose), Some(material)];
     if let Some(shared) = shared {
         layouts.push(Some(shared));
@@ -682,7 +681,9 @@ fn pipelines(
             label: Some("retained instanced civilian source variant"),
             source: wgpu::ShaderSource::Wgsl(code.into()),
         },renderer.shadow_quality());
-    [false, true].map(|phone| {
+    use crate::antialiasing::street_variants;
+    street_variants::prepare(renderer, |slot| {
+        let phone = slot == 1;
         crate::sun_shadows::Pipeline::new(&renderer.device,&wgpu::RenderPipelineDescriptor {
                 label: Some("shared civilian body/phone instanced"),
                 layout: Some(&layout),
@@ -724,7 +725,7 @@ fn pipelines(
                 multiview_mask: None,
                 cache: None,
             })
-    })
+    }, street_variants::pop)
 }
 impl Renderer {
     #[cfg(not(target_arch="wasm32"))]
@@ -814,25 +815,15 @@ impl Renderer {
         } else {
             None
         };
-        // Reuse qualified authored assets/material preparation. Move them out;
-        // its single-pose buffer/layout/pipelines are cold transient resources.
-        let ReadyAvatar {
-            owner,
-            renderer,
-            body,
-            phone,
-            materials,
-            _textures,
-            _sampler,
-            texture_bytes,
-            material_layout,
-            pose: old_pose,
-            ..
-        } = self.prepare_avatar(source).await?;
-        let overlap = old_pose.size();
-        drop(old_pose);
+        let inputs = self.check_avatar_inputs(source)?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let AvatarAssets {
+            body, phone, materials, material_layout, textures: _textures,
+            sampler: _sampler, texture_bytes,
+        } = self.avatar_assets(source, None, inputs)?;
+        let owner = source.source.identity();
+        let renderer = self.hatch_owner.clone();
         let pose_layout = self
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -856,18 +847,12 @@ impl Renderer {
                 resource: pose.binding(),
             }],
         });
-        let legacy = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
-        let source_pipelines = if let (Some(code), Some(scene)) = (source_code, scene.as_ref()) {
-            Some(pipelines(
-                self,
-                code,
-                &pose_layout,
-                &material_layout,
-                shared_layout,
-                scene.samples,
-            ))
+        let (legacy, legacy_worker) = pipelines(self, legacy_code, &pose_layout, &material_layout, None, 1);
+        let (source_pipelines, source_worker) = if let (Some(code), Some(scene)) = (source_code, scene.as_ref()) {
+            let (bank, worker) = pipelines(self, code, &pose_layout, &material_layout, shared_layout, scene.samples);
+            (Some(bank), worker)
         } else {
-            None
+            (None, None)
         };
         #[cfg(not(target_arch="wasm32"))]
         let coarse=if role_fallback&&source.source.choice.index()!=9{crate::simple_people::role::Role::new(self,&pose,mode)?}else{None};
@@ -882,6 +867,9 @@ impl Renderer {
             .context("bounded city avatar preparation wait")?;
         let validation = validation.await;
         let oom = oom.await;
+        for result in [legacy_worker, source_worker].into_iter().flatten() {
+            result.await?;
+        }
         if let Some(error) = validation.or(oom) {
             anyhow::bail!("city avatar GPU preparation: {error}");
         }
@@ -913,7 +901,7 @@ impl Renderer {
             frame,
             #[cfg(not(target_arch="wasm32"))]
             coarse,
-            preparation_pose_overlap_bytes: overlap,
+            preparation_pose_overlap_bytes: 0,
             #[cfg(not(target_arch="wasm32"))]
             pose_credit:None,
         };
