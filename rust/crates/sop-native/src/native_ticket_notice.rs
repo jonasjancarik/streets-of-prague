@@ -54,6 +54,9 @@ impl TicketNotice {
         self.style=Banner::Alert;
         self.left=3.5;
     }
+    pub fn bridge_splash(&mut self,lang:Lang){
+        self.show(if lang==Lang::Cs{"Po pádu do vody jsi zpátky na mostě"}else{"Back where you went over after a splash"});
+    }
     pub fn splash(&mut self, helicopter:bool, lang:Lang) {
         self.show(match (helicopter,lang) {
             (true,Lang::Cs)=>"Zpátky na souši",

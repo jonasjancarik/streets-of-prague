@@ -1002,6 +1002,11 @@ impl Scene {
         let extra = extra.map(|c| pins::Footprint {
             bounds: [c[0] - radius, -c[2] - radius, c[0] + radius, -c[2] + radius],
         });
+        // The R1 car proxy and R2 planted return point are mutually
+        // exclusive. Keep the existing five explicit footprint inputs.
+        let shore=self.r2.as_ref().and_then(|r|r.shore_pin());
+        if car.is_some() && shore.is_some(){return Err(Error::ForeignSource);}
+        let car=car.or(shore);
         let trunks=self.trunks.iter().flat_map(|t|t.pins(&self.map));
         self.pins
             .prepare(&self.map, props.chain(extra).chain(car).chain(physical).chain(second).chain(trunks).chain(self.r2_ridden_footprints.iter().flatten().map(|(_,f)|*f)).chain(self.r2_rail_footprints.iter().flatten().copied()).chain(self.r2_walker_support))

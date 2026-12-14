@@ -890,9 +890,9 @@ pub fn tick(
         dt,
         options,
         |car, support, request, dt| -> Result<native_car::Step> {
-            let finish=|car:&mut sop_core::driving::Car,support:&mut sop_core::support::Support,mut step:native_car::Step|->Result<_>{
+            let finish=|physics:&mut State,car:&mut sop_core::driving::Car,support:&mut sop_core::support::Support,mut step:native_car::Step|->Result<_>{
                 if request.controls.is_some(){
-                    step.impact=step.impact.max(crate::native_bridge::landing(world,car,support)?);
+                    step.impact=step.impact.max(crate::native_bridge::landing(physics,player_city,world,car,support)?);
                 }
                 support.track(world,car.x,car.y);
                 Ok(step)
@@ -905,20 +905,20 @@ pub fn tick(
                     let out=request.advance_legacy(car,support,world,dt,options).map_err(|e|anyhow::anyhow!("R2 actual other current body: {e:?}"))?;
                     physics.run_r2_without_original(epoch,None,input,options.road_conditions,&mut borrowed.riders)?;out
                 };
-                finish(car,support,out)
+                finish(physics,car,support,out)
             }else if original_in_game {
                 let step=if let Some(id)=owned_id{
                     let v=borrowed.loose_owned.as_deref_mut().context("R2 loose vehicle owner absent")?;
                     let(step,_)=physics.run_r2_pair_ridden(epoch,car,request.controls,Some((id,&mut v.car,None)),input,options.road_conditions,&mut borrowed.riders)?;
                     v.support.track(world,v.car.x,v.car.y);step
                 }else{physics.run_r2_pair_ridden(epoch,car,request.controls,None,input,options.road_conditions,&mut borrowed.riders)?.0};
-                finish(car,support,step)
+                finish(physics,car,support,step)
             } else {
                 let parked=player.parked_mut().context("R2 actual parked Hatch absent")?;
                 let out=if let Some(id)=owned_id{
                     ensure!(player_city==Some(id),"R2 hosted vehicle key mismatch");
                     let(_,out)=physics.run_r2_pair_ridden(epoch,&mut parked.car,None,Some((id,car,request.controls)),input,options.road_conditions,&mut borrowed.riders)?;
-                    finish(car,support,out.context("R2 owned vehicle readback absent")?)?
+                    finish(physics,car,support,out.context("R2 owned vehicle readback absent")?)?
                 }else{
                     let out=request.advance_legacy(car,support,world,dt,options).map_err(|e|anyhow::anyhow!("R2 other legacy actor: {e:?}"))?;
                     physics.run_r2_pair_ridden(epoch,&mut parked.car,None,None,input,options.road_conditions,&mut borrowed.riders)?;out

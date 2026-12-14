@@ -1,5 +1,6 @@
 //! R2 integration inside the SAME Scene/world. run_r2_pair owns its sole fixed step;
 //! the existing later host contact hook acknowledges/publishes without stepping.
+mod shore;
 use super::{
     actors::{Inputs, Proxies},
     hatch::Hatch,
@@ -122,6 +123,7 @@ pub(super) fn records_capacity_bytes(limits: Limits) -> usize {
         + 2 * size_of::<person_witness::RevisionFrame<{actors::contact_capacity::CROWD_QUERIES}>>()
 }
 pub(super) struct R2 {
+    visit:Option<shore::Visit>,
     hatch: Option<Hatch>,
     owned: Option<OwnedVehicle>,
     riders:super::ridden::Riders,
@@ -461,7 +463,8 @@ impl Scene {
         eq!("r2.road_peers",*constants,1024);eq!("r2.people",actors::contact_capacity::PEOPLE,97);
         eq!("r2.actors",actors::CAPACITY,1122);eq!("r2.proxy_slots",actors::PROXY_CAPACITY,3476);
         eq!("r2.primitive_shape_capacity",SHAPE_CAPACITY_BYTES,(actors::PROXY_CAPACITY+2)*128);
-        eq!("r2.footprint_inputs",self.pins.body_capacity(),2489+1024+(128-32));
+        eq!("r2.prop_slots",NATIVE_R2_PROP_CAPACITY,160);
+        eq!("r2.footprint_inputs",self.pins.body_capacity(),actors::PROXY_CAPACITY+5+NATIVE_R2_PROP_CAPACITY);
         le!("r2.owner_records",records_capacity_bytes(self.limits),R2_OWNER_RECORD_BYTES-1);
         if let Some(c)=self.r2.as_ref().and_then(|r|r.contact_budget.counts())&&r2_ready{
             le!("r2.solver_pairs",c.solver,actors::contact_capacity::SOLVER_PAIRS);
@@ -745,6 +748,7 @@ impl Scene {
             }
             let hatch=original.map(|(car,matrix)|Hatch::insert_at_scene_step(&mut self.backend,car,matrix,self.steps)).transpose()?;
             self.r2 = Some(Box::new(R2 {
+                visit:None,
                 hatch,
                 owned: None,
                 riders:Default::default(),
@@ -966,6 +970,8 @@ impl Scene {
             if let Some((car,_))=original.as_ref()&&car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::Original)){return Err(Error::ForeignSource);}
             if let Some((id,car,_))=owned.as_ref()&&car.burnt==Some(true)&&!u32::try_from(epoch).is_ok_and(|epoch|car.source_burn_matches(epoch,sop_core::fire::Key::City(*id))){return Err(Error::ForeignSource);}
             if self.trunks.as_ref().is_some_and(|t|t.pending_knocks()){return Err(Error::ForeignSource);}
+            if r.visit.is_some_and(|p|p.crossing){return Err(Error::ForeignSource);}
+            if r.visit.is_some_and(|p|p.checked!=self.steps){r.visit=None;}
             if r.pending
                 || r.hatch.is_some()!=original.is_some()
                 || original.as_ref().is_some_and(|(car,_)|car.external_motion.is_some_and(|s|s.owner!=epoch||s.sequence!=self.steps))

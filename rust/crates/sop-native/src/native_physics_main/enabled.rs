@@ -812,6 +812,14 @@ impl State {
     pub fn board_pose(&self,epoch:u64,board:&sop_world::building_close::Board)->Result<Option<[[f64;4];4]>>{
         let Some(scene)=&self.scene else{return Ok(None);};scene.board_pose(epoch,board).map_err(|e|anyhow::anyhow!("actual board pose: {e:?}"))
     }
+    pub fn bridge_landing(&mut self,actor:Option<sop_core::city_identity::CityActorId>,car:&mut Car,world:&mut impl sop_core::driving::bridge::World)->Result<f64>{
+        self.scene.as_deref_mut().context("missing R2 bridge scene")?
+            .r2_over_side(self.epoch,actor,car,world).map_err(|e|anyhow::anyhow!("occupied bridge readback: {e:?}"))
+    }
+    pub fn finish_splash(&mut self,actor:Option<sop_core::city_identity::CityActorId>,game:&mut sop_core::play::Game)->Result<bool>{
+        self.scene.as_deref_mut().context("missing R2 bridge owner")?
+            .finish_r2_splash(self.epoch,actor,&mut game.car,&mut game.car_support).map_err(|e|anyhow::anyhow!("R2 water recovery: {e:?}"))
+    }
     pub fn take_loose_cues(&mut self,epoch:u64,rails_only:bool,emit:impl FnMut(crate::native_physics::loose_effects::Cue))->Result<()>{
         self.scene.as_deref_mut().context("missing R2 loose effects")?
             .take_loose_cues(epoch,rails_only,emit).map_err(|e|anyhow::anyhow!("R2 loose effects: {e:?}"))

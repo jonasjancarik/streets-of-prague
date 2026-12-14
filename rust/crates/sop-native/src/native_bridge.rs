@@ -46,7 +46,7 @@ pub(super) fn owners<'a>(
     let active = game.driving
         && c.four_wheel().is_some()
         && game.car_support.level.is_some_and(|l| l > 0)
-        && game.car_support.overboard.is_none();
+        && game.car_support.overboard.is_none_or(|o| !o.down);
     let r = side + 8.;
     let area = if active {
         [[c.x - r, c.y - r], [c.x + r, c.y + r]]
@@ -93,7 +93,8 @@ impl World for Readback<'_> {
             None => Err(Error::Unready),
         }
     }
-    fn rim(&mut self, _: &Car, x: f64, y: f64) -> Result<Option<Rim>, Error> {
+    fn rim(&mut self, car: &Car, x: f64, y: f64) -> Result<Option<Rim>, Error> {
+        let over=car.bridge().and_then(|b|b.snapshot().overboard);
         let mut view = crate::native_crash_camera::RimView(self.stream);
         let mut cache = self
             .stream
@@ -113,8 +114,8 @@ impl World for Readback<'_> {
             .at(
                 x,
                 y,
-                self.surface.level.unwrap_or(0),
-                self.surface.gz.unwrap_or(0.),
+                over.map_or(self.surface.level.unwrap_or(0),|o|o.level),
+                over.map_or(self.surface.gz.unwrap_or(0.),|o|o.z),
                 stamp,
                 &mut view,
             )
@@ -127,7 +128,7 @@ impl World for Readback<'_> {
     }
 }
 
-pub(super) fn landing(world: &GroundView<'_>, car: &mut Car, support: &mut Support) -> Result<f64> {
+pub(super) fn landing(physics:&mut crate::native_physics_main::State,actor:Option<sop_core::city_identity::CityActorId>,world: &GroundView<'_>, car: &mut Car, support: &mut Support) -> Result<f64> {
     let GroundView::Stream(stream) = world else {
         return Ok(0.);
     };
@@ -141,12 +142,7 @@ pub(super) fn landing(world: &GroundView<'_>, car: &mut Car, support: &mut Suppo
             gz: support.height,
         },
     };
-    let result = car
-        .external_over_side(&mut query, false)
-        .map_err(|e| anyhow::anyhow!("actual occupied bridge readback: {e:?}"))?;
+    let impact=physics.bridge_landing(actor,car,&mut query)?;
     support.overboard = car.bridge().unwrap().snapshot().overboard;
-    if result.impact < 0. {
-        tracing::warn!(shore=?result.shore,"bridge splash requires physical recovery, body retained");
-    }
-    Ok(result.impact.max(0.))
+    Ok(impact)
 }

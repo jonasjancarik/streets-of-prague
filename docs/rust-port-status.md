@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R493 bridge water recovery (14 Dec 2026)
+
+Plan 042 physical adaptation of car.ts physicalStep/overSide. A real water crossing now retires the driven four-wheeler only after contact acknowledgement, then returns the same vehicle profile and ownership at the retained, fully planted deck sample with Source rest velocity and splash notice. The deck stays pinned. No live body is repositioned or stepped twice. A settled rollover ends the crossing on the same body. Controlled TypeScript calls reproduced a shared premature landing while still touching the inner parapet. The physical caller and tiles.ts admit this input, but its live Source incidence is unknown. Keep the crossing while Rapier wheel support, the original deck and its wall rim still agree.
+
+Six gravity-driven cases cover both owner paths, dry and wet landings, slow lip traversal and rollover. Eight physics and 15 host regressions passed, as did strict native and shared wasm checks. A splash without authenticated retained support still fails closed. Production bridge traversal, recovery across lifecycle changes and wider driving remain open.
+
 ## R492 loose street impacts and aftermath (14 Dec 2026)
 
 Car releases now apply Source spin as a single torque impulse. Launch randomness uses an independent reproducible stream for Source Math.random, leaving seeded debris and gameplay draws separate. Solved tram and loose-piece strikes carry full identities, mass, material and cooldown through audio and nearby particles. Foot knocks, boards, trees, signs and pole landings feed debris. An Újezd pole test caught R491 overwriting the cleared root tag. The hook now reads the existing body serial and the original test passes. The 2_1 cook fixture now requires seven earlier layers and the extra R484 permanent furniture layer. Fifteen physics checks, 29 audio/debris/host checks and strict native and shared builds passed. Final board landing and scatter hooks compiled. Mixed impacts, event timing and actual city playback still need integration.

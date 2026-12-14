@@ -38,6 +38,7 @@ pub struct Hatch {
     rear_lock:f64,
     skid:[f64;2],
     sequence: u64,
+    pub(super) tipped_still:f64,
 }
 
 struct Suspension {
@@ -107,7 +108,15 @@ fn suspension(spec: sop_core::vehicle::PhysicalSpec, axles: sop_core::vehicle::A
 
 #[path="taxi_refit.rs"]
 mod taxi_refit;
+enum Birth { Current, Parked, Returned(super::backend::Body) }
 impl Hatch {
+    pub(super) fn from_retired_deck(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],old:super::backend::Body)->Result<Self,Error>{
+        let sequence=car.external_motion.ok_or(Error::ForeignSource)?.sequence;
+        let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
+        let mut h=Self::insert_class_policy(backend,car,matrix,class,false,Birth::Returned(old))?;
+        h.sequence=sequence;
+        Ok(h)
+    }
     pub(super) fn query_aabb(&self, b: &Backend) -> Result<rapier3d_f64::parry::bounding_volume::Aabb, Error> {
         self.vehicle.query_aabb(&b.world).map_err(|_| Error::Backend)
     }
@@ -148,20 +157,20 @@ impl Hatch {
     }
     pub(super) fn insert_parked_snapshot(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],sequence:u64)->Result<Self,Error>{
         let class=car.four_wheel().ok_or(Error::ForeignSource)?.class;
-        let mut h=Self::insert_class_policy(backend,car,matrix,class,false,true)?;h.sequence=sequence;
+        let mut h=Self::insert_class_policy(backend,car,matrix,class,false,Birth::Parked)?;h.sequence=sequence;
         if let Some(m)=car.external_motion{for (i,w) in h.vehicle.controller_mut().wheels_mut().iter_mut().enumerate(){w.rotation=m.wheel_rotation[i];w.steering=m.wheel_steering[i];}}
         if let Some(m)=car.external_motion{let b=&mut backend.world.bodies[h.body()];let w=Vector::new(m.angular_velocity[0],m.angular_velocity[2],-m.angular_velocity[1]);let velocity=Vector::new(m.linear_velocity[0],m.linear_velocity[2],-m.linear_velocity[1])+w.cross(b.center_of_mass()-b.position().translation);b.set_angvel(w,false);b.set_linvel(velocity,false);if m.sleeping{b.sleep();}}
         Ok(h)
     }
     pub(super) fn pending_landing(&self)->bool{self.landing.is_some()}
     fn insert_class(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool)->Result<Self,Error>{
-        Self::insert_class_policy(backend,car,matrix,class,importing,false)
+        Self::insert_class_policy(backend,car,matrix,class,importing,Birth::Current)
     }
-    fn insert_class_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool,parked:bool)->Result<Self,Error>{
+    fn insert_class_policy(backend:&mut Backend,car:&Car,matrix:[[f64;4];4],class:FourWheelClass,importing:bool,birth:Birth)->Result<Self,Error>{
         let c = car.four_wheel().ok_or(Error::Invalid)?;
         if c.class != class
             || (class==FourWheelClass::Van&&(c.variant.is_some()||!(sop_core::traffic::CityVehicle::supported_player_four_wheel(car)||sop_core::traffic::CityVehicle::supported_bus_body(car)||sop_core::traffic::CityVehicle::supported_heavy_road_body(car))))
-            || car.external_motion.is_some()&&!parked
+            || car.external_motion.is_some()&&matches!(birth,Birth::Current)
             || (car.physical.is_some() && !importing)
         {
             return Err(Error::ForeignSource);
@@ -203,10 +212,17 @@ impl Hatch {
             wheel_radius: axles.radius,
             tuning,
         };
+        // Source ends PhysicalHandling in water. Validate the entire cold
+        // four-wheel configuration before retiring its one live owner.
+        if let Birth::Returned(old)=birth {
+            config.validate().map_err(|_|Error::Invalid)?;
+            backend.remove(old);
+        }
         let vehicle =
             RaycastVehicle::insert(&mut backend.world, &config).map_err(|_| Error::Invalid)?;
         backend.world.colliders[vehicle.collider_handle()].user_data=super::bridge_opening::SOURCE_ORIGIN;
         let body = &mut backend.world.bodies[vehicle.chassis_handle()];
+        if !matches!(birth,Birth::Returned(_)) {
         let omega = Vector::new(0., car.w, 0.);
         // Car velocities describe its model origin. Rapier linvel belongs to COM.
         body.set_linvel(
@@ -214,6 +230,7 @@ impl Hatch {
             false,
         );
         body.set_angvel(omega, false);
+        }
         let base_props=backend.world.colliders[vehicle.collider_handle()].mass_properties();
         Ok(Self {
             class,
@@ -237,6 +254,7 @@ impl Hatch {
             braking: false,
             rear_lock:0.,skid:[0.;2],
             sequence: 0,
+            tipped_still:0.,
         })
     }
     pub(super) fn queries_prepared(&self) -> bool {
@@ -471,7 +489,14 @@ impl Hatch {
         if !m.is_finite() || !v.is_finite() {
             return Err(Error::Backend);
         }
-        if advance{self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;}
+        if advance{
+            self.sequence = self.sequence.checked_add(1).ok_or(Error::Limit)?;
+            // physicalHandling.ts advances still exactly once per real step,
+            // never on a deferred effect refresh or a render readback.
+            self.tipped_still=if pose.axes[2][2]<0.5 && v.length()<0.35 && s.angvel.length()<0.35 {
+                self.tipped_still+super::DT
+            }else{0.};
+        }
         if car.physical.is_some() || self.importing { return Err(Error::ForeignSource); }
         car.origin = pose.origin;
         car.axes = pose.axes;

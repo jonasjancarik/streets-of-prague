@@ -4087,6 +4087,10 @@ impl App {
             })?;
         }
         self.finish_r1_after_contacts()?;
+        #[cfg(feature="rapier-physics")]
+        if self.options.rapier_r2 && self.physics.finish_splash(self.player_vehicle.city_id(),&mut self.game)? {
+            self.ticket_notice.bridge_splash(self.pause_menu.status().language);
+        }
         let board_listener=native_player_air_main::listener(&self.player_air,&self.game,self.camera,self.car_key());
         #[cfg(feature="rapier-physics")]
         let mut scatter=|point:[f64;3],speed:f64,metal:bool|{

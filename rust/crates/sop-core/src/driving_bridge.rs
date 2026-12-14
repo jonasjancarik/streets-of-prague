@@ -195,12 +195,26 @@ impl Car {
     /// The caller owns pose, velocity, contact generation and any recovery.
     /// A negative impact reports the water crossing with the last shore only.
     pub fn external_over_side(&mut self, world:&mut impl World, touch:bool)->Result<Step,Error>{
+        self.external_over_side_with_rest(world,touch,0.)
+    }
+    pub fn external_over_side_with_rest(&mut self,world:&mut impl World,touch:bool,tipped_still:f64)->Result<Step,Error>{
         let read=self.external_motion.ok_or(Error::MissingPhysics)?;
         if self.physical.is_some() || !read.valid_wheels() || read.wheel_count!=4
             || !read.up.is_finite() || !read.linear_velocity.into_iter().all(f64::is_finite) {
             return Err(Error::Invalid);
         }
         let [x,y,z]=read.linear_velocity;
+        // car.ts ends overSide before the landing query when a rollover
+        // settles on the roof or side. Rapier keeps the same dynamic body.
+        if tipped_still>0.6 && read.up<0.5 && crate::damage::length3(x,y,z)<0.35 {
+            let [a,b,c]=read.angular_velocity;
+            if crate::damage::length3(a,b,c)<0.35 {
+                self.bridge_ready()?;
+                if self.four_wheel().is_none(){return Err(Error::RequiresFourWheel);}
+                self.clear_bridge_overboard();
+                return Ok(Step::default());
+            }
+        }
         self.over_side_sample(world,touch,Sample{
             z:self.origin[2],
             planted:read.up>0.9 && read.wheel_contact.into_iter().all(|v|v),
@@ -323,6 +337,18 @@ impl Car {
             return Ok(Step { impact: -1., shore });
         }
         if ph.z - ground > 1. || (!ph.contacts.into_iter().any(|v| v) && ph.speed > 1.) {
+            return Ok(Step::default());
+        }
+        // car.ts overSide can clear lastDeck while crossing the inner
+        // parapet strip: wheels are still on the same deck. Retain the
+        // crossing only while real R2 support and the rim agree. The
+        // lower surface, damage and water tests keep their Source order.
+        if self.external_motion.is_some()
+            && ph.contacts.into_iter().any(|v| v)
+            && self.bridge().unwrap().snapshot.overboard.is_some_and(|p|
+                !p.down && level == p.level && (ground-p.z).abs() < 1.2)
+            && matches!(world.rim(self,self.x,self.y)?,Some(Rim::Wall{..}))
+        {
             return Ok(Step::default());
         }
         let drop = self.bridge().unwrap().snapshot.fall_peak - ph.z;
