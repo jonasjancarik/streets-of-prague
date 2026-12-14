@@ -12,6 +12,38 @@ pub(super) struct Desktop {
     pub grabbed: bool,
     pub drag: Option<MouseButton>,
     modifiers: ModifiersState,
+    idle: Idle,
+}
+// Source cursor.ts starts its wall timer only on movement or a mouse
+// press. Never compete with relative-look capture for OS cursor ownership.
+#[derive(Default)]
+struct Idle {
+    last: Option<std::time::Instant>,
+    hidden: bool,
+}
+impl Idle {
+    fn wake(&mut self, at: Option<std::time::Instant>) -> bool {
+        self.last = at;
+        std::mem::take(&mut self.hidden)
+    }
+    fn due(&self, now: std::time::Instant) -> bool {
+        self.last
+            .is_some_and(|t| now.saturating_duration_since(t) >= std::time::Duration::from_secs(3))
+    }
+    fn poll(&mut self, now: std::time::Instant, blocked: bool) -> Option<bool> {
+        if !self.due(now) {
+            return None;
+        }
+        if blocked {
+            self.last = Some(now);
+        }
+        let hidden = !blocked;
+        if self.hidden == hidden {
+            return None;
+        }
+        self.hidden = hidden;
+        Some(!hidden)
+    }
 }
 
 fn degrees(delta: [f64; 2], dpr: Option<f64>) -> [f64; 2] {
@@ -22,6 +54,47 @@ fn degrees(delta: [f64; 2], dpr: Option<f64>) -> [f64; 2] {
 }
 
 impl App {
+    fn cursor_wake(&mut self, inside: bool) {
+        if self.desktop.idle.wake(inside.then(std::time::Instant::now))
+            && !self.desktop.grabbed
+            && let Some(w) = &self.window
+        {
+            w.set_cursor_visible(true);
+        }
+    }
+    pub(super) fn idle_cursor(&mut self) {
+        if self.desktop.grabbed || self.desktop.idle.last.is_none() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        if !self.desktop.idle.due(now) {
+            return;
+        }
+        let blocked = self.pointer_panel() != Panel::None
+            || self.game.paused
+            || self.navigation_map.active()
+            || self.metro_trip.active()
+            || self.missions.as_ref().is_some_and(|m| m.dialog_active())
+            || self.suspended
+            || self.occluded
+            || self.gpu.is_none()
+            || self.desktop.drag.is_some()
+            || self.photo_drag.is_some()
+            || self.exit_after_source.is_some()
+            || !self.cursor_over_game();
+        if let Some(visible) = self.desktop.idle.poll(now, blocked)
+            && let Some(w) = &self.window
+        {
+            w.set_cursor_visible(visible);
+        }
+    }
+    pub(super) fn cancel_desktop_input(&mut self) {
+        self.cursor_wake(false);
+        self.release_look();
+        self.pointer.cancel();
+        self.navigation_map.cancel_touch();
+        self.desktop.modifiers = ModifiersState::empty();
+    }
     pub(super) fn street_look(&mut self, right: f64, down: f64) {
         if self.game.view == View::Overhead {
             return;
@@ -106,6 +179,7 @@ impl App {
                 Ok(()) => {
                     self.pointer.cancel();
                     self.mouse_position = None;
+                    self.desktop.idle.wake(None);
                     w.set_cursor_visible(false);
                     self.desktop.grabbed = true;
                     return;
@@ -117,11 +191,21 @@ impl App {
     }
     pub(super) fn desktop_event(&mut self, event: &WindowEvent) -> bool {
         self.check_look();
+        if !self.desktop.grabbed {
+            match event {
+                WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseInput {
+                    state: ElementState::Pressed,
+                    ..
+                } => self.cursor_wake(true),
+                WindowEvent::CursorLeft { .. } => self.cursor_wake(false),
+                _ => {}
+            }
+        }
         match event {
             WindowEvent::ModifiersChanged(m) => self.desktop.modifiers = m.state(),
             WindowEvent::Focused(false) | WindowEvent::Occluded(true) => {
-                self.desktop.modifiers = ModifiersState::empty();
-                self.release_look();
+                self.cancel_desktop_input();
             }
             WindowEvent::KeyboardInput {
                 event,
@@ -182,6 +266,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_mouse_tracks_wall_time_and_never_owns_look_or_panel_visibility() {
+        let mut idle = Idle::default();
+        let start = std::time::Instant::now();
+        let at = |ms| start + std::time::Duration::from_millis(ms);
+        assert_eq!(idle.poll(at(5000), false), None);
+        assert!(!idle.wake(Some(start)));
+        assert_eq!(idle.poll(at(2999), false), None);
+        assert_eq!(idle.poll(at(3000), false), Some(false));
+        assert_eq!(idle.poll(at(3100), false), None);
+        assert_eq!(idle.poll(at(3200), true), Some(true));
+        assert_eq!(idle.poll(at(6200), true), None);
+        assert_eq!(idle.poll(at(9199), false), None);
+        assert_eq!(idle.poll(at(9200), false), Some(false));
+        assert!(idle.wake(Some(at(9300))));
+        assert_eq!(idle.poll(at(12299), false), None);
+        assert_eq!(idle.poll(at(12300), false), Some(false));
+        assert!(idle.wake(None));
+        assert_eq!(idle.poll(at(20000), false), None);
+    }
     #[test]
     fn source_drag_and_lock_have_distinct_units() {
         assert_eq!(degrees([100., -40.], None), [12., -4.]);

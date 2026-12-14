@@ -309,6 +309,10 @@ impl App {
             || self.missions.as_ref().is_some_and(|m|m.dialog_active()){return None;}
         self.transit_pick(x,y)
     }
+    pub(super) fn cursor_over_game(&self)->bool {
+        self.pointer.pressed.is_none() && self.pointer.position.is_some_and(|[x,y]|
+            self.pointer_target(x,y).is_none() && self.current_transit_pick(x,y).is_none())
+    }
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
         let panel = self.pointer_panel();
         let state = &self.pointer;

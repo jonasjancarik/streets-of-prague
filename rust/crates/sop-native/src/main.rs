@@ -11117,6 +11117,7 @@ impl ApplicationHandler<Event> for App {
         self.initialize();
     }
     fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.cancel_desktop_input();
         self.cancel_source_exit();
         self.retire_auto_quality_device();
         self.pad.focus_lost();
@@ -11129,7 +11130,6 @@ impl ApplicationHandler<Event> for App {
         self.keyboard_keys.clear();
         self.pad.suspend();
         self.input = Controls::default();
-        self.release_look();
         self.photo_drag = None;
         self.horn_input(false);
         tracing::info!("suspended: surface released");
@@ -12828,6 +12828,7 @@ impl ApplicationHandler<Event> for App {
     fn exiting(&mut self,_:&ActiveEventLoop){self.release_look();}
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.check_look();
+        self.idle_cursor();
         self.latch_scripted_product_error();
         if self.failure.is_some() { event_loop.exit(); return; }
         // No regular redraw is requested until gpu.is_some(). Adapter and

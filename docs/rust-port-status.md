@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R497 desktop cursor and suspension (14 Dec 2026)
+
+Ported cursor.ts three-second idle hiding on the live game picture only. Mouse movement and presses wake it. Visible controls, menus, focus loss and relative camera capture retain their own cursor behavior. Suspending clears stale pointer, pinch, drag and modifier ownership. Strict native compilation and 26 desktop, input and map tests passed. Ordinary OS behavior remains to be verified.
+
 ## R496 cold renderer preparation (14 Dec 2026)
 
 R483 Auto spent 2.94 s preparing retained actors, 2.29 s in streets and 2.06 s in lamps and facades. Independent DX12 lamp, window, shell, roof, mapped water and vehicle reflection colour pipelines now share the bounded compiler lanes. All 30 possible probe slots preserve installed owners, optional families and validation scopes. An already matching one-sample recipe reuses its immutable pipeline. The probe timer is nested inside the existing retained-actor stage.
