@@ -1,5 +1,15 @@
 # Rust engine port: remaining-stage ledger
 
+## R466 DX12 map, upload overlap, controller camera and passenger turns (14 Dec)
+
+R465 opt3 973c534f remains private. On fixed High DX12 FIFO at rainy Lidická, 960×640, 10 s warmup and 30 s sample, R464 → R465 improved 40.06 → 48.18 ticks/s. Profiled CPU redraw work including skipped draws and excluding acquisition fell 21.10 → 15.72 ms/tick. FPS 21.40 → 21.57, frame p95 87.47 → 86.37 ms, GPU encoder 9.21 → 8.90 ms. Both started at 38 four-wheelers and ended at 57 → 65, including 21 → 30 parked origins, 10 → 13 awake and 7 → 9 slow. Adjacent sampled handle changes 4/556 → 0/591. Police waits fell to zero. Sign actor uploads occupied 2.53 s and 805 redraws went unpresented.
+
+R465 wet drive, brake, recovery, controller search and save reached menu reload but DX12 FXC rejected the map shader and the map was black (1797213883928-26572). R466 gives every fragment path a return and passed the real display and capture pipeline regression. The guide walk was blocked at a wall (1797214012278-10436). The observer can now try a tangent path subject to the same footprint and surface checks. R466 also adds controller camera switching and photo controls, a second prepaid pose upload when memory permits, and asynchronous sign meshes with resident art. Credits remain held through GPU completion.
+
+Physical adaptation under Plan 042. Source Traffic writes its position and taxi.ts checks remaining route distance and speed. On a real Drtinova to Holečkova turn the finite chassis met that rule 4.07 m from the stop even with the native surface preview. Steering now anticipates the outgoing tangent using actual rear axle and turn radius. Both exits, all three firms and dry/wet runs finish 0.310–0.834 m from the stop with the same Rapier handle, no damage and a positive carriageway reading at each post-restart tick. These are isolated driver tests. The passenger journey remains open.
+
+Strict native and shared checks passed. The three historical geometry assertions still fail on the current public tiles. The northern pair reserves 64,654,208 B for construction, home 31,864,944 B and the six installed tiles 110,780,000 B of shapes across 59 layers. No old limit or assertion changed. R462 remains the delivered player pending qualification.
+
 ## R465 staged vehicle poses, map controls and autosave recovery (14 Dec)
 
 R464 opt3 e6fc4a36 remains private. On fixed High DX12 FIFO at rainy Lidická, 960×640, 10 s warmup and 30 s sample, R463 → R464 fell from 51.20 to 40.06 ticks/s and 25.10 to 21.40 FPS. Frame p95 rose from 62.63 to 87.47 ms and profiled CPU work including waits and held redraws, excluding acquisition, from 19.01 to 21.10 ms/tick. Traced world work fell from 7.58 to 7.41 ms/tick and Rapier solve from 1.28 to 1.22. GPU encoder time rose from 8.48 to 9.21 ms/frame. Physical cars ended at 66 → 57, parked origins 31 → 21, awake 13 → 10, slow awake 9 → 7. Adjacent sampled handle changes were 2/586 → 4/556, wakes 18 → 15, with no Motion or Scene fault.

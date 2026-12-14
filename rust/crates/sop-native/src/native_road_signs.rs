@@ -89,6 +89,22 @@ impl State {
             .context("standing sign retired beyond resident GPU credit")?;
         owner.split_owned(retired)
     }
+    // A shrinking prepare_transfer refunds bytes immediately. Merge the
+    // prepaid resources first, then split off everything no longer resident
+    // without refunding either an old draw or its replacement upload.
+    fn sign_retirement(
+        &mut self,
+        candidate: &mut TemporaryGpu,
+        upload: &mut TemporaryGpu,
+        current: u64,
+    ) -> Result<TemporaryGpu> {
+        let owner = self.gpu.as_mut().context("missing sign resource owner")?;
+        for loan in [candidate, upload] {
+            let total = owner.bytes().checked_add(loan.bytes()).context("sign overlap overflow")?;
+            owner.prepare_transfer(loan, total)?.publish();
+        }
+        self.split_retired(current)
+    }
     fn finish_gpu(
         &mut self,
         cache: &Cache<PreparedTile>,
@@ -259,8 +275,10 @@ impl State {
                 + 2 * CAP * 4
                 + p.direction_ids().len() * 4
                 + 512;
+            // No decoder, mip chain or upload scratch for an existing atlas.
+            let art_scratch = if need_base || need_dir { 3 * 32 * 1024 * 1024 } else { 0 };
             let cold = geometry
-                .checked_add(3 * 32 * 1024 * 1024 + tables * 2 + 1024 * 1024)
+                .checked_add(art_scratch + tables * 2 + 1024 * 1024)
                 .context("sign cold page bytes")?;
             ensure!(cold <= COLD, "sign existing bounded upload phase");
             // This standing picture is optional once the physical posts are
@@ -314,17 +332,28 @@ impl State {
                 None
             };
             let _upload = crate::native_cpu_phase("sign_page_upload");
-            let page = runtime.block_on(renderer.prepare_road_sign_page(
-                ticket,
-                p,
-                base.as_ref(),
-                emissive.as_ref(),
-                direction.as_ref(),
-            ))?;
-            renderer.install_road_sign_page(page)?;
+            // The page quote already includes both resident and mapped
+            // geometry. Only a fully retained atlas can take this path.
+            let overlap = if need_base || need_dir {
+                None
+            } else if let Some(cpu) = cache.reserve_temporary_cpu(crate::streaming::RENDER_RETIRE_CPU_BYTES) {
+                Some((cpu, candidate.split_owned(geometry)?))
+            } else { None };
+            let result = runtime.block_on(renderer.prepare_road_sign_page(
+                ticket, p, base.as_ref(), emissive.as_ref(), direction.as_ref(),
+                overlap.as_ref().map(|(_, loan)| loan),
+            )).and_then(|page| renderer.install_road_sign_page(page));
+            if let Some((cpu, mut upload)) = overlap {
+                let retired = self.sign_retirement(
+                    &mut candidate, &mut upload, renderer.road_signs_gpu_bytes(),
+                )?;
+                crate::streaming::retire_after_submission(renderer, retired, cpu);
+            } else if result.is_ok() {
+                self.finish_gpu(cache, &mut candidate, renderer)?;
+            }
+            result?;
             #[cfg(feature = "rapier-physics")]
             if self.props_ready { self.update_poses(epoch, renderer, physics, street)?; }
-            self.finish_gpu(cache, &mut candidate, renderer)?;
             self.pages.push(PageCredit {
                 ticket,
                 _cpu: page_credit,
@@ -542,37 +571,33 @@ impl State {
         }
         if picture_changed {
             let _upload = crate::native_cpu_phase("sign_actor_upload");
-            let frame = runtime.block_on(renderer.prepare_road_sign_actors(&wanted))?;
-            if !physics.publish_sign_posts(
-                epoch,
-                &sources,
-                &wanted,
-                walker,
-                cache,
-                scratch.as_ref(),
-                || frame.publish(),
-            )? {
-                return Ok(false);
+            // Mapped-at-creation vertex buffers can require a temporary copy.
+            // Keep it and any replaced resident meshes/art paid through the
+            // actual queue ACK. If either loan is unavailable, drain as before.
+            let overlap = cache.reserve_temporary_cpu(crate::streaming::RENDER_RETIRE_CPU_BYTES)
+                .and_then(|cpu| cache.reserve_temporary_gpu(bytes).map(|upload| (cpu, upload)));
+            let result = (|| -> Result<bool> {
+                let frame = runtime.block_on(renderer.prepare_road_sign_actor_frame(&wanted, overlap.as_ref().map(|(_, loan)| loan)))?;
+                physics.publish_sign_posts(
+                    epoch, &sources, &wanted, walker, cache, scratch.as_ref(), || frame.publish(),
+                )
+            })();
+            if let Some((cpu, mut upload)) = overlap {
+                // Refused publication leaves the previous frame resident. In
+                // either case the renderer names the actual current owners.
+                let retired = self.sign_retirement(
+                    &mut candidate, &mut upload, renderer.road_signs_gpu_bytes(),
+                )?;
+                crate::streaming::retire_after_submission(renderer, retired, cpu);
+            } else if matches!(result, Ok(true)) {
+                self.finish_gpu(cache, &mut candidate, renderer)?;
             }
-        } else {
-            if !physics.publish_sign_posts(
-                epoch,
-                &sources,
-                &wanted,
-                walker,
-                cache,
-                scratch.as_ref(),
-                || {},
-            )? {
-                return Ok(false);
-            }
+            if !result? { return Ok(false); }
+        } else if !physics.publish_sign_posts(
+            epoch, &sources, &wanted, walker, cache, scratch.as_ref(), || {},
+        )? {
+            return Ok(false);
         }
-        if picture_changed {
-            self.finish_gpu(cache, &mut candidate, renderer)?;
-        }
-        // ACK/publication transferred the candidate into the exact current bill.
-        // Refill recurring UNUSED quota before optional uploads can consume it.
-        drop(candidate);
         self.overlap_ready=actor_gpu(0, Some(future)).is_some();
         self.kept
             .retain(|k| wanted.iter().any(|p| Arc::ptr_eq(p, &k.post)));
@@ -619,6 +644,29 @@ impl crate::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sign_page_and_actor_growth_shrink_reorder_and_refusal_retain_exact_overlap() {
+        for (incoming, current) in [(200, 300), (100, 50), (0, 100), (0, 0), (200, 100)] {
+            let old = State::retained_bytes(100).unwrap();
+            let total = old + 2 * incoming;
+            let cache = Cache::<PreparedTile>::new(sop_world::streaming::Budget {
+                tiles: 1, jobs: 1, cpu_bytes: 4096, gpu_bytes: total,
+            }).unwrap();
+            let mut state = State { gpu: cache.reserve_temporary_gpu(old), ..Default::default() };
+            let mut candidate = cache.reserve_temporary_gpu(incoming).unwrap();
+            let mut upload = cache.reserve_temporary_gpu(incoming).unwrap();
+            let retired = state.sign_retirement(&mut candidate, &mut upload, current).unwrap();
+            assert_eq!(candidate.bytes() + upload.bytes(), 0);
+            let held = State::retained_bytes(current).unwrap();
+            assert_eq!(state.gpu.as_ref().unwrap().bytes(), held);
+            assert_eq!(retired.bytes(), total - held);
+            assert_eq!(cache.gpu_limit(), 0);
+            drop(retired);
+            assert_eq!(cache.gpu_limit(), total - held);
+            drop(state);
+            assert_eq!(cache.gpu_limit(), total);
+        }
+    }
     #[test]
     fn retired_sign_pages_keep_their_charge_until_each_ack() {
         let total = State::retained_bytes(9600).unwrap();

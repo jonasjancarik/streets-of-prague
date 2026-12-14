@@ -28,5 +28,7 @@ fn segment_distance(p:vec2<f32>,a:vec2<f32>,b:vec2<f32>)->f32{let d=b-a;return l
     let d=length(p-pixel(map.actor.xy));if(d<7.*dpr){return colour(select(ink,vec3(1.),d<5.*dpr),1.);}
     if(map.pin.z>0.){let at=pixel(map.pin.xy);let dot=length(p-at);if(dot<7.*dpr){return colour(select(ink,vec3(200.,36.,29.)/255.,dot<5.*dpr),1.);}
         if(abs(p.x-at.x)<.7*dpr&&abs(p.y-at.y)<12.*dpr||abs(p.y-at.y)<.7*dpr&&abs(p.x-at.x)<12.*dpr){return colour(ink,1.);}}
-    discard;
+    // Alpha blending leaves the map untouched outside the markers. Keep
+    // an explicit return here for the DX12 FXC fragment compiler.
+    return vec4<f32>(0.);
 }

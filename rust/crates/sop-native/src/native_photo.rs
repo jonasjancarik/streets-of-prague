@@ -126,8 +126,8 @@ impl Default for State {
     }
 }
 impl State {
-    /// Retained native keyboard bar; controls are UI adapters, not Source HTML.
-    pub fn rows(&mut self, minutes: u32, cs: bool, notice: Option<&str>) -> &[String; 8] {
+    /// Retain the same selections across pointer, keyboard and pad input.
+    pub fn rows(&mut self, minutes: u32, cs: bool, pad: bool, notice: Option<&str>) -> &[String; 8] {
         use std::fmt::Write;
         let t = |en, cz| if cs { cz } else { en };
         for row in &mut self.rows {
@@ -171,6 +171,16 @@ impl State {
                 "NAHORU/DOLŮ VOLBA | VLEVO/VPRAVO ÚPRAVA | ENTER POTVRDIT",
             ));
             self.rows[7].push_str(t("H HIDE | C/ESC BACK", "H SKRÝT | C/ESC ZPĚT"));
+            if pad {
+                for (i, en, cz) in [
+                    (0, "PHOTO | RS MOVE | LB/RB ZOOM OUT/IN", "FOTO | RS POSUN | LB/RB ODDÁLIT/PŘIBLÍŽIT"),
+                    (6, "DPAD/LS SELECT AND ADJUST | A USE", "DPAD/LS VÝBĚR A ÚPRAVA | A POTVRDIT"),
+                    (7, "X HIDE | B BACK", "X SKRÝT | B ZPĚT"),
+                ] {
+                    self.rows[i].clear();
+                    self.rows[i].push_str(t(en, cz));
+                }
+            }
             if s.waiting {
                 self.rows[7].clear();
                 self.rows[7].push_str(t(
@@ -184,6 +194,20 @@ impl State {
             self.rows[7].extend(notice.chars().take(64));
         }
         &self.rows
+    }
+    pub(super) fn pad_motion(
+        &mut self, epoch: u32, button: Option<u32>, [dx, dy]: [f64; 2],
+    ) -> Result<bool, Error> {
+        match button {
+            Some(2) => self.hide(epoch)?,
+            Some(4) => self.wheel(epoch, 120.)?,
+            Some(5) => self.wheel(epoch, -120.)?,
+            // The input is already a fraction of viewport height. The
+            // same level pan and terrain publication apply at every DPI.
+            None if dx != 0. || dy != 0. => self.drag(epoch, dx, dy, false, 1.)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
     }
     pub fn active(&self) -> bool {
         self.session.is_some()

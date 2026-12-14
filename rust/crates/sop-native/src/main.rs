@@ -1226,6 +1226,9 @@ struct App {
     profiler: Profiler,
     benchmark: Option<benchmark::Benchmark>,
     last_redraw: Option<Instant>,
+    // Back off until the pending GPU write retires if the second packet
+    // could not fit. The normal tick deadline still retries admission.
+    pose_credit_wait: bool,
     scripted_queue_poll: native_scripted_batch::QueuePolling,
     injected_stall: bool,
 }
@@ -8118,6 +8121,20 @@ impl App {
             self.native_key(event_loop, key, ElementState::Pressed, false, true);
             self.native_key(event_loop, key, ElementState::Released, false, true);
         }
+        if photo && self.photo.active() && self.visible_panel(focused) == native_pointer::Panel::None {
+            match self.photo.pad_motion(self.scene_epoch, frame.panel_shortcut(), frame.panel_drag) {
+                Ok(true) => {
+                    self.photo_error = None;
+                    self.refresh(0.);
+                }
+                Ok(false) => {}
+                Err(error) => self.photo_error = Some(error.to_string()),
+            }
+        } else if !photo && shortcut.is_none() && let Some(button @ (2 | 3)) = frame.panel_shortcut()
+            && let Err(error) = self.camera_panel_pad(button, focused)
+        {
+            tracing::warn!(%error, "camera controller action unavailable");
+        }
         if !panel && focused && !self.photo.active() {
             // Source mapping is already computed by the same pad state.
             if self.overhead_input_available() && let Err(error) = self.overhead_zoom.pad(frame.zoom) {
@@ -8849,6 +8866,9 @@ impl App {
         let extract_phase = native_cpu_phase("extract_hud");
         let foot_prompt=self.foot_prompt(&world);
         let pointer_panel=self.pointer_panel();
+        let pad_camera = self.pad.using_pad() && self.first_person_settings.is_open()
+            && self.camera_panel_ready(self.input_focused || self.options.scripted);
+        let pad_photo = pad_camera && self.photo_scene_available();
         let mut pointer_layout=None;
         let page_view=self.street_view_descriptor(self.graphics_settings.inputs().view).ok().flatten();
         let overhead = self.source_overhead_history().ok().flatten();
@@ -9048,7 +9068,7 @@ impl App {
         } else if self.navigation_map.active() {
             let rows=self.navigation_map.rows(self.pause_menu.status().language,self.game.view==View::Eye&&!self.game.driving,self.pad.using_pad());pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.photo.active() {
-            let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.photo_error.as_deref());
+            let rows=self.photo.rows((clock.hour()*60.+clock.minute()) as u32,self.pause_menu.status().language==sop_app::persistence::preferences::Lang::Cs,self.pad.using_pad(),self.photo_error.as_deref());
             pointer_layout=gpu.renderer.hud_with_layout(rows,gpu.config.width,gpu.config.height);
         } else if self.transfer.is_open() {
             pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(self.transfer.rows(),self.pad.using_pad(),12), gpu.config.width, gpu.config.height);
@@ -9059,7 +9079,13 @@ impl App {
                 last: self.first_person_receipt,
                 reduced_motion: self.reduced_motion,
             });
-            pointer_layout=gpu.renderer.hud_with_layout(self.pad_hints.panel(rows,self.pad.using_pad(),8), gpu.config.width, gpu.config.height);
+            let hints = if pad_camera {
+                self.pad_hints.controls_card(native_photo_main::camera_pad_rows(rows, self.game.view,
+                    self.pause_menu.status().language == sop_app::persistence::preferences::Lang::Cs, pad_photo))
+            } else {
+                self.pad_hints.panel(rows, self.pad.using_pad(), 8)
+            };
+            pointer_layout=gpu.renderer.hud_with_layout(hints, gpu.config.width, gpu.config.height);
         } else if self.audio_settings.is_open() {
             use native_audio_settings::{Output, Snapshot};
             let output = if self.audio_error.is_some() {
@@ -11913,8 +11939,22 @@ impl ApplicationHandler<Event> for App {
                 }
                 // Poll BEFORE this pending gate. A skipped draw submits no old
                 // buffer with the latest CPU count; simulation stays unchanged.
-                match self.gpu.as_ref().unwrap().renderer.poll_source_simple_people(){
-                    Ok(true)=>{},Ok(false)=>{
+                let poses = &self.gpu.as_ref().unwrap().renderer;
+                let mut pose_loan = None;
+                self.pose_credit_wait = false;
+                let pose_ready = {
+                    let _phase = stream_phase("pose_poll");
+                    poses.poll_source_simple_people()
+                };
+                match pose_ready {
+                    Ok(true)=>{},
+                    Ok(false) if !self.options.scripted && (poses.resident_pose_slot_free() || {
+                        pose_loan = self.streaming.as_ref().and_then(|stream| poses.source_pose_loan(&stream.cache));
+                        pose_loan.is_some()
+                    }) => {let _phase = stream_phase("pose_overlap");},
+                    Ok(false)=>{
+                        self.pose_credit_wait = !self.options.scripted && !poses.pose_staging_full();
+                        let _phase = stream_phase(if self.pose_credit_wait { "pose_credit_wait" } else { "pose_pending" });
                         if let Some(timing)=timing_frame.take(){timing.preparing();}
                         if self.source_queue_needs_redraw(){window.request_redraw();}
                         event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(8)));
@@ -12055,18 +12095,9 @@ impl ApplicationHandler<Event> for App {
                                 if let Some(held)=retained_display{return gpu.renderer.draw_retained_source_display(target,held,output);}
                                 let packet =
                                     source_packet.as_ref().context("source packet absent")?;
-                                if profile {
-                                    gpu.renderer.draw_source_frame_profiled(
-                                        target,
-                                        output,
-                                        camera,
-                                        packet,
-                                        self.frames,
-                                    )
-                                } else {
-                                    gpu.renderer
-                                        .draw_source_frame(target, output, camera, packet)
-                                }
+                                gpu.renderer.draw_source_frame_staged(
+                                    target, output, camera, packet, profile.then_some(self.frames), pose_loan,
+                                )
                             } else {
                                 Ok(gpu.renderer.draw_frame(
                                     &view,
@@ -12285,6 +12316,14 @@ impl ApplicationHandler<Event> for App {
         // including paused/minimized windows with no further input events.
         if let Some(gpu)=&self.gpu&& !gpu.renderer.source_simple_queue_ready(){
             match gpu.renderer.poll_source_simple_people(){
+                // The next interactive draw may use the other staging
+                // allowance. Capture, lifecycle holds and scripted checks
+                // still pump the ACK without submitting additional writes.
+                Ok(false) if !self.options.scripted && self.presentation_frame_ready
+                    && !self.suspended && !self.occluded && !self.exit_requested
+                    && !self.pose_credit_wait && !gpu.renderer.pose_staging_full()
+                    && self.window.as_ref().is_some_and(|w| w.is_minimized()!=Some(true)
+                        && w.inner_size().width>0 && w.inner_size().height>0) => {},
                 Ok(false) => {
                     let delay = if self.options.scripted { 8 } else { 1 };
                     event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now()+Duration::from_millis(delay)));
@@ -12766,6 +12805,7 @@ fn prepare_app() -> Result<Option<(EventLoop<Event>, Box<App>)>> {
         profiler: Profiler::new(trace.clone(), options.diagnostics != "basic"),
         benchmark: options.benchmark.clone().map(benchmark::Benchmark::new),
         last_redraw: None,
+        pose_credit_wait: false,
         scripted_queue_poll: Default::default(),
         injected_stall: false,
         options,

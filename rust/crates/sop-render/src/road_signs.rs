@@ -242,23 +242,38 @@ impl Renderer {
         label: &str,
         build: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
+        self.checked_sign_candidate(label, false, build).await
+    }
+
+    async fn checked_sign_candidate<T>(
+        &self,
+        label: &str,
+        mapped_overlap: bool,
+        build: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
         self.poll_device_loss()?;
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = build();
         let validation = validation.pop();
         let oom = oom.pop();
-        let submission = self.queue.submit([]);
-        let polled = crate::gpu_ready::wait(
-            &self.device,
-            &self.queue,
-            submission,
-            &self.device_loss,
-            &self.lighting_owner,
-            Duration::from_secs(10),
-            label,
-        )
-        .await;
+        let polled = if mapped_overlap {
+            // Only already-bound atlas references and newly unmapped VERTEX
+            // buffers are allowed here. The owner submits any pending copies
+            // ahead of the next draw and holds both generations through ACK.
+            self.poll_device_loss()
+        } else {
+            let submission = self.queue.submit([]);
+            crate::gpu_ready::wait(
+                &self.device,
+                &self.queue,
+                submission,
+                &self.device_loss,
+                &self.lighting_owner,
+                Duration::from_secs(10),
+                label,
+            ).await
+        };
         let validation = validation.await;
         let oom = oom.await;
         polled?;
@@ -641,6 +656,7 @@ impl Renderer {
         base: Option<&Image>,
         emissive: Option<&Image>,
         direction: Option<&Image>,
+        mapped: Option<&sop_world::streaming::TemporaryGpu>,
     ) -> Result<Page> {
         let r = self.road_signs.as_ref().context("sign renderer absent")?;
         r.check(self)?;
@@ -649,8 +665,20 @@ impl Renderer {
                 && source.owns_world(&source.world().context("sign current page World")?),
             "sign actual current tile owner"
         );
-        self.checked_sign_upload(
-            "Source sign tile GPU acknowledgement",
+        if let Some(loan) = mapped {
+            ensure!(
+                r.atlas(source.source_digest, &[]).is_some()
+                    && (source.direction_ids().is_empty()
+                        || r.atlas(source.source_digest, source.direction_ids()).is_some()),
+                "sign page overlap requires current art"
+            );
+            let bytes = [source.traffic(), source.directions()].into_iter().flatten()
+                .try_fold(0usize, |n, mesh| n.checked_add(mesh.position().len().checked_mul(size_of::<Vertex>())?))
+                .context("sign mapped geometry overflow")?;
+            ensure!(loan.bytes() >= bytes, "sign page copy credit");
+        }
+        self.checked_sign_candidate(
+            "Source sign tile GPU acknowledgement", mapped.is_some(),
             || -> Result<Page> {
                 let atlas = if let Some(a) = r.atlas(source.source_digest, &[]) {
                     a
@@ -749,13 +777,23 @@ impl Renderer {
         &mut self,
         posts: &[Arc<Post>],
     ) -> Result<ActorFrame<'_>> {
+        self.prepare_road_sign_actor_frame(posts, None).await
+    }
+    /// When provided, the mapped copy credit and all retired resources must
+    /// follow the next submission even on failed publication.
+    pub async fn prepare_road_sign_actor_frame(
+        &mut self,
+        posts: &[Arc<Post>],
+        mapped: Option<&sop_world::streaming::TemporaryGpu>,
+    ) -> Result<ActorFrame<'_>> {
         ensure!(posts.len() <= ACTORS, "sign selected rigid draw count");
         let r = self.road_signs.as_ref().context("sign renderer absent")?;
         r.check(self)?;
         let quoted=self.road_sign_actor_upload_bytes(posts)?;
+        ensure!(mapped.is_none_or(|loan| loan.bytes() >= quoted), "sign actor copy credit");
         let actors = self
-            .checked_sign_upload(
-                "Source sign selected body GPU acknowledgement",
+            .checked_sign_candidate(
+                "Source sign selected body GPU acknowledgement", mapped.is_some(),
                 || -> Result<Vec<Actor>> {
                     let mut actors = Vec::new();
                     actors.try_reserve_exact(ACTORS)?;

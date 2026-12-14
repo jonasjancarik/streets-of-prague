@@ -75,6 +75,9 @@ pub struct Frame {
     pub zoom: f64,
     pub used: bool,
     panel_hits: u16,
+    /// Right-stick drag in viewport heights. Only the focused panel may
+    /// consume it. Never feed camera input back into gameplay controls.
+    pub panel_drag: [f64; 2],
 }
 impl Frame {
     /// Hosts can expose the secondary buttons of an actual focused panel.
@@ -273,6 +276,12 @@ impl State {
                         }
                     } else {
                         frame.panel_hits = hit;
+                        if hit == 0 && way.is_none() {
+                            frame.panel_drag = [rx, ry].map(|v| {
+                                let v = dead(v);
+                                -v * v.abs() * dt
+                            });
+                        }
                         if hit & 1 != 0 {
                             frame.tap(KeyCode::Enter);
                         }
@@ -332,6 +341,7 @@ impl State {
             look_degrees: frame.look_degrees,
             used: frame.used,
             panel_hits: frame.panel_hits,
+            panel_drag: frame.panel_drag,
             ..Default::default()
         };
         for (i, (_, key)) in BUTTON_KEYS.iter().enumerate() {
@@ -363,6 +373,24 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn panel_drag_is_bounded_and_exclusive_to_the_visible_panel() {
+        let mut pad = State::default();
+        let stick = Raw { axes: [0., 0., 1., -0.1], ..raw(0) };
+        let mut drag = |input, focused, context| {
+            pad.poll_context(input, focused, context, false, 1.).panel_drag
+        };
+        use Context::{Gameplay, Metro, Panel};
+        assert_eq!(drag(Some(stick), true, Panel), [-0.1, 0.]);
+        assert_eq!(drag(Some(stick), false, Panel), [0.; 2]);
+        assert_eq!(drag(None, true, Panel), [0.; 2]);
+        assert_eq!(drag(Some(stick), true, Gameplay), [0.; 2]);
+        assert_eq!(drag(Some(stick), true, Metro), [0.; 2]);
+        for buttons in [1, 2, 4, 8, 16, 32, 1 << 13] {
+            assert_eq!(drag(Some(Raw { buttons, ..stick }), true, Panel), [0.; 2]);
+        }
+    }
+
     #[test]
     fn panel_shortcuts_are_single_edges_scoped_to_the_current_device() {
         let mut pad = State::default();

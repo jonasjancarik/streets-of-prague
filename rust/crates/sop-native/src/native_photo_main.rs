@@ -9,6 +9,33 @@ use winit::{
     keyboard::KeyCode,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
+fn next_view(view: View) -> View {
+    match view {
+        View::Third => View::Eye,
+        View::Eye => View::Overhead,
+        View::Overhead => View::Third,
+    }
+}
+
+pub(super) fn camera_pad_rows(
+    rows: &[String], view: View, cs: bool, photo: bool,
+) -> [&str; crate::native_first_person_settings::ROWS] {
+    let mut hints = std::array::from_fn(|i| rows[i].as_str());
+    hints[2] = match (cs, view) {
+        (false, View::Third) => "THIRD PERSON | X FIRST PERSON",
+        (false, View::Eye) => "FIRST PERSON | X OVERHEAD",
+        (false, View::Overhead) if photo => "OVERHEAD | X THIRD PERSON | Y PHOTO",
+        (false, View::Overhead) => "OVERHEAD | X THIRD PERSON",
+        (true, View::Third) => "TŘETÍ OSOBA | X PRVNÍ OSOBA",
+        (true, View::Eye) => "PRVNÍ OSOBA | X SHORA",
+        (true, View::Overhead) if photo => "SHORA | X TŘETÍ OSOBA | Y FOTO",
+        (true, View::Overhead) => "SHORA | X TŘETÍ OSOBA",
+    };
+    hints[8] = if cs { "DPAD/LS VÝBĚR A ÚPRAVA" } else { "DPAD/LS SELECT AND ADJUST" };
+    hints[9] = if cs { "B ZPĚT" } else { "B BACK" };
+    hints
+}
+
 impl App {
     pub(super) fn render_detail(&self) -> bool {
         self.photo
@@ -30,9 +57,11 @@ impl App {
         }
     }
     pub(super) fn photo_available(&self) -> bool {
+        self.overhead_input_available() && self.photo_scene_available()
+    }
+    pub(super) fn photo_scene_available(&self) -> bool {
         !self.police.active() && self.game.view == View::Overhead
             && !self.metro_trip.active() && !self.navigation_map.active()
-            && self.overhead_input_available()
             && self
                 .gpu
                 .as_ref()
@@ -41,11 +70,40 @@ impl App {
             && self.recovery.pending.is_none()
             && self.recovery.state.frozen <= 0.
     }
+    // Open over the actual paused camera settings. The settings retain
+    // their previous pause state, including when opened through Pause.
+    pub(super) fn camera_panel_ready(&self, focused: bool) -> bool {
+        self.visible_panel(focused) == crate::native_pointer::Panel::Camera
+            && !self.suspended && !self.occluded && self.game.paused
+            && !self.transfer.busy() && self.mvp.is_some()
+            && !self.metro_trip.active() && !self.weather.borrow().open
+            && !self.settings_panel.is_open()
+            && self.pause_snapshot().operation != crate::native_pause_menu::Operation::Loading
+    }
+    pub(super) fn camera_panel_pad(&mut self, button: u32, focused: bool) -> Result<()> {
+        if !self.camera_panel_ready(focused) { return Ok(()); }
+        match button {
+            2 => {
+                self.game.view = next_view(self.game.view);
+                self.pointer.invalidate();
+                self.refresh(0.);
+            }
+            3 if self.photo_scene_available() => {
+                self.apply_photo(PhotoAction::Toggle, true)?;
+                self.pointer.invalidate();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
     pub(super) fn photo_action(&mut self, action: PhotoAction) -> Result<()> {
+        self.apply_photo(action, false)
+    }
+    fn apply_photo(&mut self, action: PhotoAction, from_camera: bool) -> Result<()> {
         match action {
             PhotoAction::Toggle if !self.photo.active() => {
                 ensure!(
-                    self.photo_available(),
+                    self.photo_available() || from_camera && self.photo_scene_available(),
                     "Photo requires actual ready overhead view without a modal/dialog"
                 );
                 let mvp = self.mvp.as_ref().context("Photo world unavailable")?;
@@ -199,6 +257,68 @@ impl App {
             "detail":self.render_detail(),"sky":picture.is_some_and(|p|p.sky()),"life_size":self.render_life_size(),
             "fov":native_photo::FOV,"near":1.,"last_export":self.photo_export,"error":self.photo_error,
             "coverage":"native_radius2","source_full_camera_coverage":false})
+    }
+}
+#[cfg(test)]
+mod controller_tests {
+    use super::*;
+    use crate::native_first_person_settings::{ROWS, WIDTH};
+
+    #[test]
+    fn camera_pad_cycles_all_views_and_preserves_setting_values() {
+        let rows: [String; ROWS] = std::array::from_fn(|i| format!("setting {i}"));
+        for cs in [false, true] {
+            let mut view = View::Third;
+            for expected in [View::Eye, View::Overhead, View::Third] {
+                for available in [true, false] {
+                    let hints = camera_pad_rows(&rows, view, cs, available);
+                    assert!(hints.iter().all(|l| l.chars().count() <= WIDTH));
+                    assert_eq!(&hints[3..8], &rows[3..8]);
+                    assert_eq!(hints[2].contains("Y "), available && view == View::Overhead);
+                    assert!(hints[2].contains("X "));
+                }
+                view = next_view(view);
+                assert_eq!(view, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn pad_photo_reuses_real_drag_zoom_and_retains_pause() {
+        let mut state = native_photo::State::default();
+        let mut pointer = native_photo::State::default();
+        for camera in [&mut state, &mut pointer] {
+            camera.enter(3, sop_core::Camera {
+                eye: [12., 137.5, -8.999], target: [12., 37.5, -9.],
+                up: [0., 0., -1.], fov: 55., near: 1.,
+            }, 43278., true).unwrap();
+            camera.orbit(3, 32., 41.).unwrap();
+        }
+        let zero = [0.; 2];
+        assert!(!state.pad_motion(3, None, zero).unwrap());
+        assert!(state.pad_motion(2, Some(4), zero).is_err());
+        assert!(state.pad_motion(3, None, [-0.05, 0.025]).unwrap());
+        pointer.drag(3, -40., 20., false, 800.).unwrap();
+        for (button, wheel) in [(5, -120.), (4, 120.)] {
+            state.pad_motion(3, Some(button), zero).unwrap();
+            pointer.wheel(3, wheel).unwrap();
+            assert_eq!(state.wanted(), pointer.wanted());
+        }
+        assert!(state.frame(3, |_, _| None).unwrap().is_none());
+        assert!(state.waiting());
+        assert!(state.frame(3, |_, _| Some(37.5)).unwrap().is_some());
+        for cs in [false, true] {
+            let rows = state.rows(721, cs, true, None);
+            assert!(rows[0].contains("RS ") && rows[6].contains("DPAD"));
+            assert!(rows[7].contains("X ") && rows[7].contains("B "));
+            assert!(rows.iter().all(|l| l.chars().count() <= 48));
+            assert!(state.rows(721, cs, false, None)[7].contains("ESC"));
+            state.pad_motion(3, Some(2), zero).unwrap();
+        }
+        assert!(!state.hidden());
+        let restore = state.close(3).unwrap();
+        assert_eq!(restore.seconds_of_day, 43260.);
+        assert!(restore.paused);
     }
 }
 /// Automated export is confined to the existing repository's owned evidence

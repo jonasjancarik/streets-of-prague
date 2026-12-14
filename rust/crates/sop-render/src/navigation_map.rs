@@ -403,3 +403,39 @@ impl Gpu {
         }
     }
 }
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "requires a Windows DX12 GPU and FXC"]
+fn dx12_compiles_real_map_for_display_and_capture() {
+    // Naga accepts terminating discard. FXC can still reject the translated
+    // entry point with X3507, invalidating every command buffer using it.
+    fn ready<F: std::future::Future>(f: F) -> F::Output {
+        use std::{task::{Context, Poll, Waker}, time::{Duration, Instant}};
+        let mut f = std::pin::pin!(f);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Poll::Ready(value) = f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+                return value;
+            }
+            assert!(Instant::now() < deadline, "DX12 map device timeout");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::DX12;
+    descriptor.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    let instance = wgpu::Instance::new(descriptor);
+    let adapter = ready(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    })).unwrap();
+    assert_eq!(adapter.get_info().backend, wgpu::Backend::Dx12);
+    assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+    let (device, _queue) = ready(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let _map = Gpu::new(&device, wgpu::TextureFormat::Bgra8UnormSrgb);
+    if let Some(error) = ready(errors.pop()) {
+        panic!("DX12 street map pipelines failed: {error}");
+    }
+}

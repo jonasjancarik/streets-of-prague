@@ -36,10 +36,15 @@ export function besideForeground(from,car,way,index){
   if(!sign)return [];
   const ahead=sign*(length/2+1.25)-project(from,along);
   if(sign*ahead<.5||Math.abs(ahead)>8)return [];
-  const offset=.2*Math.sign(lateral);
-  const a=from.map((v,i)=>v+side[i]*offset);
-  const end=a.map((v,i)=>v+along[i]*ahead);
-  return [{points:[a,end],length:Math.abs(offset)+Math.abs(ahead),offset,along:sign,fresh_route:true}];
+  // A wall can leave only the strip the walker already occupies. Try a
+  // tangent at that clearance as well, never cutting closer to the car.
+  // Both paths must pass the same centre and four footprint probes.
+  return [.2,0].map(clearance=>{
+    const offset=clearance*Math.sign(lateral);
+    const a=from.map((v,i)=>v+side[i]*offset);
+    const end=a.map((v,i)=>v+along[i]*ahead);
+    return {points:clearance?[a,end]:[end],length:clearance+Math.abs(ahead),offset,along:sign,fresh_route:true};
+  });
 }
 export function trafficDetours({controlBatch=1,foreground=false}={}){
   assert(Number.isInteger(controlBatch)&&controlBatch>=1&&controlBatch<=6,'bounded ordinary bypass control sampling');
@@ -110,7 +115,14 @@ export async function selfTest(){
   assert.equal(travel.contactBlocked(blocked,route,1),false);
   blocked.crowd.person_contacts.mutation_records.length=0;
   assert.equal(travel.contactBlocked(blocked,route,0),false);
-  const [back]=besideForeground(door,parked,route,0);
+  const [back,tangent]=besideForeground(door,parked,route,0);
+  assert.equal(tangent.points.length,1);
+  assert(Math.abs(tangent.offset)===0&&tangent.length<back.length);
+  const wall=-4246.374982291055;
+  assert(back.points[0][0]-.3<wall&&tangent.points[0][0]-.3>wall);
+  const corridor=tangent.points[0];
+  const normal=[-Math.sin(parked.h),Math.cos(parked.h)];
+  assert(Math.abs((corridor[0]-door[0])*normal[0]+(corridor[1]-door[1])*normal[1])<1e-8);
   assert(back.fresh_route&&back.length<4&&back.points.every(([x])=>x<door[0]));
   assert(back.points.at(-1)[1]>parked.y+3);
   const reverse={points:[route.points[0],[parked.x,parked.y-20]]};

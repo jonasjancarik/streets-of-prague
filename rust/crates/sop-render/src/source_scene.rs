@@ -1495,7 +1495,7 @@ impl Renderer {
         camera: Camera,
         packet: &SourceFramePacket,
     ) -> Result<DrawStats> {
-        self.draw_source_frame_inner(target, output, camera, packet, None)
+        self.draw_source_frame_staged(target, output, camera, packet, None, #[cfg(not(target_arch="wasm32"))] None)
     }
     /// Optional NativeTimed instrumentation. Does not qualify a benchmark or
     /// change render resources, pass ordering or the unprofiled entry point.
@@ -1526,15 +1526,18 @@ impl Renderer {
         packet: &SourceFramePacket,
         frame: u64,
     ) -> Result<DrawStats> {
-        self.draw_source_frame_inner(target, output, camera, packet, Some(frame))
+        self.draw_source_frame_staged(target, output, camera, packet, Some(frame), #[cfg(not(target_arch="wasm32"))] None)
     }
-    fn draw_source_frame_inner(
+    /// Optional extra native staging is consumed only by this draw. A held
+    /// picture, validation failure or early return refunds its unused loan.
+    pub fn draw_source_frame_staged(
         &self,
         target: &ReadySourceTarget,
         output: OutputAttachment<'_>,
         camera: Camera,
         packet: &SourceFramePacket,
         frame: Option<u64>,
+        #[cfg(not(target_arch="wasm32"))] poses: Option<crate::simple_people::PoseLoan>,
     ) -> Result<DrawStats> {
         #[cfg(not(target_arch="wasm32"))]
         let probe_origin=camera.eye;
@@ -1604,7 +1607,7 @@ impl Renderer {
         self.check_near_city_drivers_source()?;
         self.check_city_cycles_source()?;
         #[cfg(not(target_arch="wasm32"))]
-        self.flush_source_simple_people()?;
+        self.flush_source_simple_people(poses)?;
         self.check_simple_people_source()?;
         #[cfg(not(target_arch="wasm32"))]
         ensure!(!packet.people_simple||self.simple_people.as_ref().is_none_or(|p|p.simple_shadow_ready()),"Source FigureKit stand-in not prepared");

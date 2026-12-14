@@ -8,8 +8,7 @@ use sop_core::{
     traffic::CityVehicle,
 };
 pub use crate::native_physics::driver::{CAPACITY,Intent,Planned};
-#[path = "native_taxi_surface.rs"]
-mod taxi_surface;
+use crate::native_physics::driver::taxi_surface;
 /// Native owner assembly adds host methods without extending a foreign type.
 /// The transparent wrapper retains the exact shared roster and no extra state.
 #[repr(transparent)]

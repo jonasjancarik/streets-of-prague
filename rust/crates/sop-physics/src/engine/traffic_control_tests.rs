@@ -14,6 +14,7 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
             ("hatch", 1., true),
         ],
         None,
+        None,
     );
 }
 
@@ -21,11 +22,33 @@ fn actual_drtinova_finite_traffic_restarts_from_source_stop_in_dry_and_wet() {
 fn actual_drtinova_hired_taxi_brakes_for_pickup_then_restarts_on_same_body() {
     use sop_core::traffic::taxi::Firm;
     for firm in [Firm::Street, Firm::Zipp, Firm::Hopla] {
-        drtinova_runs(&[("taxi", 0., false), ("taxi", 1., false)], Some(firm));
+        drtinova_runs(&[("taxi", 0., false), ("taxi", 1., false)], Some(firm), None);
     }
 }
 
-fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::taxi::Firm>) {
+// At the actual T-junction both exits of Drtinova lead onto Holeckova.
+// Run the real hiring, route planning, steering, tyres and readback together.
+// Each case retains the original actor, collider and all authored floor layers.
+#[test]
+fn actual_hired_drtinova_east() {
+    use sop_core::traffic::taxi::Firm;
+    for firm in [Firm::Street, Firm::Zipp, Firm::Hopla] {
+        drtinova_runs(&[("taxi", 0., false), ("taxi", 1., false)], Some(firm),
+            Some(("338798773>21257660>0", 37.)));
+    }
+}
+
+#[test]
+fn actual_hired_drtinova_west() {
+    use sop_core::traffic::taxi::Firm;
+    for firm in [Firm::Street, Firm::Zipp, Firm::Hopla] {
+        drtinova_runs(&[("taxi", 0., false), ("taxi", 1., false)], Some(firm),
+            Some(("338798773>21257657>0", 10.)));
+    }
+}
+
+fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::taxi::Firm>,
+    turn: Option<(&str, f64)>) {
     let files =
         Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
     let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
@@ -183,7 +206,11 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
         let mut restart_distance = 0.;
         let mut maximum: f64 = 0.;
         let kerb = edge.path().at(traffic.agents()[0].route().station() + 10.);
-        for frame in 0..960 {
+        let mut arrived = false;
+        let mut final_gap = f64::INFINITY;
+        let mut remaining = f64::INFINITY;
+        let steps = if turn.is_some() { 3000 } else { 960 };
+        for frame in 0..steps {
             {
                 let v = traffic.vehicle_mut(actor).unwrap();
                 let prepared = vec![Some(ridden::Prepared {
@@ -350,11 +377,18 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                         a.hired() && order.final_stop && left < 2. && gap < 2.,
                         "left={left} gap={gap}"
                     );
-                    let p = edge.path().at(edge.path().length() - 12.);
+                    let p = if let Some((id, station)) = turn {
+                        graph.edges().iter().find(|e| e.raw().id == id).unwrap().path().at(station)
+                    } else {
+                        edge.path().at(edge.path().length() - 12.)
+                    };
                     let goal = [p.x, p.y];
                     let dest = Stop::nearest(&graph, graph.edges(), goal, 100., true)
                         .unwrap()
                         .unwrap();
+                    if let Some((id, _)) = turn {
+                        assert_eq!(dest.edge().raw().id, id, "Source nearest street");
+                    }
                     assert!(
                         traffic
                             .route_taxi(&graph, actor, Some(dest), goal, &mut random)
@@ -395,7 +429,30 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
                 frozen,
                 "Source AI must not move its finite chassis"
             );
+            if frame > 719 && let Some((id, _)) = turn {
+                let order = a.taxi_order().unwrap();
+                let p = order.stop.point();
+                remaining = order.stop.left(a.route());
+                final_gap = (c.x - p.x).hypot(c.y - p.y);
+                assert_eq!(
+                    tile.world.road_at(c.x, c.y), Some(true),
+                    "taxi outside the actual carriageway on {id} at {frame} ({}, {})", c.x, c.y
+                );
+                if order.final_stop && remaining < 2. && c.speed() < 0.5 {
+                    assert_eq!(order.stop.edge().raw().id, id);
+                    assert_eq!(a.route().head().raw().id, id);
+                    assert!(final_gap < 2., "physical arrival {id} gap={final_gap}");
+                    eprintln!("arrival {id} wet={wet} {firm:?} step={frame} gap={final_gap:.3} speed={:.3} damage={:.3}",c.speed(), c.damage);
+                    assert_eq!(c.damage, 0., "physical driver damaged an unopposed taxi");
+                    arrived = true;
+                    drain(&mut scene);
+                    break;
+                }
+            }
             intent = a.motion_intent();
+            if a.taxi_order().is_some() {
+                driver::taxi_surface::approach(a, tile.world.as_ref(), &mut intent);
+            }
             let ctl = ridden::controls(c, Some(driver::Intent::Traffic(intent)))
                 .unwrap()
                 .unwrap();
@@ -406,6 +463,8 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
             }
             traffic.track_support(tile.world.as_ref()).unwrap();
         }
+        assert!(turn.is_none() || arrived,
+            "physical arrival missing {firm:?} {turn:?} wet={wet} left={remaining} gap={final_gap}");
         assert!(
             run_distance > 2.,
             "Source positive intent must move actual {kind}: {run_distance}"
@@ -416,7 +475,7 @@ fn drtinova_runs(cases: &[(&str, f64, bool)], firm: Option<sop_core::traffic::ta
         );
         assert!(ids.is_live(actor));
         eprintln!(
-            "actual Drtinova {kind} wet={wet}: run={run_distance:.3}m restart={restart_distance:.3}m max={maximum:.3}m/s; full-ID={actor:?}, same body for960 sole Scene steps"
+            "actual Drtinova {kind} wet={wet}: run={run_distance:.3}m restart={restart_distance:.3}m max={maximum:.3}m/s; full-ID={actor:?}, same body for {} sole Scene steps", scene.steps()
         );
     }
 }

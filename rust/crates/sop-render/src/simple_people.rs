@@ -252,6 +252,76 @@ struct Scene {
 struct SourceQueue{dirty:std::sync::atomic::AtomicBool,pending:Arc<std::sync::atomic::AtomicU8>}
 #[cfg(not(target_arch="wasm32"))]
 pub const SOURCE_QUEUE_CPU_BYTES:usize=6*std::mem::size_of::<Box<dyn FnOnce()+Send>>()+std::mem::size_of::<Option<SourceQueue>>()+(std::mem::size_of::<std::sync::atomic::AtomicU8>()+2*std::mem::size_of::<usize>()).next_multiple_of(std::mem::align_of::<usize>());
+// Exactly one resident staging allowance belongs to this bank. A second
+// simultaneous prefix has its own temporary GPU and callback credit. These
+// are independent bits because a queue completion can arrive during draw.
+#[cfg(not(target_arch="wasm32"))]
+const BASE: u8 = 1;
+#[cfg(not(target_arch="wasm32"))]
+const EXTRA: u8 = 2;
+#[cfg(not(target_arch="wasm32"))]
+fn staging_slot(pending: u8, paid: bool) -> Option<u8> {
+    match pending {
+        0 | EXTRA => Some(BASE),
+        BASE if paid => Some(EXTRA),
+        _ => None,
+    }
+}
+#[cfg(not(target_arch="wasm32"))]
+pub struct PoseLoan {
+    gpu: sop_world::streaming::TemporaryGpu,
+    cpu: sop_world::streaming::TemporaryCpu,
+}
+#[cfg(not(target_arch="wasm32"))]
+impl PoseLoan {
+    fn reserve<T>(cache: &sop_world::streaming::Cache<T>, bytes: usize) -> Option<Self> {
+        let cpu = cache.reserve_temporary_cpu(SOURCE_QUEUE_CPU_BYTES + std::mem::size_of::<Self>())?;
+        let gpu = cache.reserve_temporary_gpu(bytes)?;
+        Some(Self { gpu, cpu })
+    }
+}
+
+#[cfg(not(target_arch="wasm32"))]
+fn finish_slot(pending:&std::sync::atomic::AtomicU8, slot:u8) {
+    let before = pending.fetch_and(!slot, std::sync::atomic::Ordering::Release);
+    debug_assert_eq!(before & slot, slot);
+}
+
+#[cfg(all(test, not(target_arch="wasm32")))]
+mod staging_tests {
+    use super::*;
+    use sop_world::streaming::{Budget,Cache};
+
+    #[test]
+    fn only_a_fully_paid_second_frame_can_overlap() {
+        let bytes = SOURCE_QUEUE_CPU_BYTES + std::mem::size_of::<PoseLoan>();
+        let cache=Cache::<()>::new(Budget{tiles:1,jobs:1,cpu_bytes:bytes,gpu_bytes:4096}).unwrap();
+        assert_eq!(staging_slot(0,false),Some(BASE));
+        assert_eq!(staging_slot(BASE,false),None);
+        assert!(PoseLoan::reserve(&cache,4097).is_none());
+        assert_eq!(cache.cpu_headroom(),bytes);
+        let loan=PoseLoan::reserve(&cache,4096).unwrap();
+        assert_eq!(cache.cpu_headroom(),0);
+        assert_eq!(cache.gpu_limit(),0);
+        assert_eq!(staging_slot(BASE,true),Some(EXTRA));
+        let full=BASE|EXTRA;
+        assert_eq!(staging_slot(full,true),None);
+        // Both completion orders, including re-use of the base credit
+        // before the second callback, leave the other packet outstanding.
+        for first in [BASE,EXTRA] {
+            let pending=std::sync::atomic::AtomicU8::new(full);
+            finish_slot(&pending,first);
+            let remaining=pending.load(std::sync::atomic::Ordering::Acquire);
+            assert_eq!(remaining,full^first);
+            assert_eq!(staging_slot(remaining, false), (first==BASE).then_some(BASE));
+            finish_slot(&pending,remaining);
+            assert_eq!(pending.load(std::sync::atomic::Ordering::Acquire),0);
+        }
+        drop(loan);
+        assert_eq!(cache.cpu_headroom(),bytes);
+        assert_eq!(cache.gpu_limit(),4096);
+    }
+}
 pub struct ReadySimplePeople {
     #[cfg(not(target_arch="wasm32"))]
     source_queue:Option<SourceQueue>,
@@ -735,27 +805,62 @@ impl Renderer {
         }
         false
     }
-    /// Native uses one prepaid full-row Queue prefix, flushed once per draw.
+    #[cfg(not(target_arch="wasm32"))]
+    fn source_pose_bytes(&self) -> Option<usize> {
+        let bank = self.simple_people.as_ref()?;
+        let mut bytes = bank.queue_bytes();
+        for role in self.police_people.iter().flatten().chain(&self.city_avatars) {
+            bytes = bytes.checked_add(role.queue_bytes())?;
+        }
+        let bytes = bytes
+            .checked_add(self.detailed_avatar.as_ref().map_or(0, |p| p.queue_bytes()))?
+            .checked_add(self.police_cars.as_ref().map_or(0, |p| p.queue_bytes()))?
+            .checked_add(self.police_air.as_ref().map_or(0, |p| p.queue_bytes()))?;
+        usize::try_from(bytes).ok()
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    fn pending_poses(&self) -> u8 {
+        self.simple_people.as_ref().and_then(|b| b.source_queue.as_ref())
+            .map_or(0, |q| q.pending.load(std::sync::atomic::Ordering::Acquire))
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn pose_staging_full(&self) -> bool {
+        self.pending_poses() == BASE | EXTRA
+    }
+    /// The caller can only offer a second draw with an actual temporary
+    /// credit. Recheck the live packet after extraction, before any write.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn source_pose_loan<T>(&self, cache: &sop_world::streaming::Cache<T>) -> Option<PoseLoan> {
+        if self.pending_poses() != BASE { return None }
+        PoseLoan::reserve(cache, self.source_pose_bytes()?)
+    }
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn resident_pose_slot_free(&self) -> bool {
+        staging_slot(self.pending_poses(), false).is_some()
+    }
+    /// Capture and handoff always require both possible staging copies to retire.
     #[cfg(not(target_arch="wasm32"))]
     pub fn poll_source_simple_people(&self)->Result<bool>{
         if !self.source_simple_queue_ready(){self.device.poll(wgpu::PollType::Poll).context("Source simple actual Queue completion poll")?;}
         Ok(self.source_simple_queue_ready())
     }
     #[cfg(not(target_arch="wasm32"))]
-    pub fn source_simple_queue_ready(&self)->bool{self.simple_people.as_ref().and_then(|b|b.source_queue.as_ref()).is_none_or(|q|q.pending.load(std::sync::atomic::Ordering::Acquire)==0)}
-    /// State2 is established only after this bank's actual Queue submission.
-    /// Its own callback can complete it without submitting another frame.
+    pub fn source_simple_queue_ready(&self)->bool{self.pending_poses()==0}
     #[cfg(not(target_arch="wasm32"))]
-    pub fn source_simple_queue_waiting_on_gpu(&self)->bool{self.simple_people.as_ref().and_then(|b|b.source_queue.as_ref()).is_some_and(|q|q.pending.load(std::sync::atomic::Ordering::Acquire)==2)}
+    pub fn source_simple_queue_waiting_on_gpu(&self)->bool{self.pending_poses()!=0}
     #[cfg(not(target_arch="wasm32"))]
     pub fn source_simple_residency_bytes(&self)->Option<(usize,usize)>{self.simple_people.as_ref().filter(|b|b.scene.is_some()).map(|b|((b.parts.size()+b.instances.size())as usize,b.instances.size() as usize))}
     #[cfg(not(target_arch="wasm32"))]
-    pub(crate) fn flush_source_simple_people(&self)->Result<()>{
+    pub(crate) fn flush_source_simple_people(&self, reservation: Option<PoseLoan>)->Result<()>{
         use std::sync::atomic::Ordering;
         let Some(bank)=self.simple_people.as_ref().filter(|b|b.scene.is_some())else{return Ok(());};
         let source=bank.source_queue.as_ref().expect("Source queue owner");
         if !source.dirty.load(Ordering::Acquire){return Ok(());}
-        ensure!(source.pending.load(Ordering::Acquire)==0,"Source simple people prior Queue write is pending");
+        let paid = reservation.as_ref().is_some_and(|loan|
+            loan.cpu.bytes() >= SOURCE_QUEUE_CPU_BYTES
+                && self.source_pose_bytes().is_some_and(|bytes| loan.gpu.bytes() >= bytes));
+        let slot = staging_slot(source.pending.load(Ordering::Acquire), paid)
+            .context("Source simple people prior Queue write is pending")?;
         source.dirty.store(false,Ordering::Release);
         let mut wrote=self.flush_source_civilian_pose()?;wrote|=self.flush_source_foreground_pose()?;
         wrote |= self.flush_source_police_bodies();
@@ -771,11 +876,19 @@ impl Renderer {
             // shadows and HDR. Their callback can retire staging independently
             // of the render pass. Queue order still places the draw after these
             // writes and before the next frame's writes to the same buffers.
-            source.pending.store(1, Ordering::Release);
-            self.queue.submit([]);
-            source.pending.store(2, Ordering::Release);
             let pending = source.pending.clone();
-            self.queue.on_submitted_work_done(move || pending.store(0, Ordering::Release));
+            let prior = pending.fetch_or(slot, Ordering::AcqRel);
+            debug_assert_eq!(prior & slot, 0);
+            self.queue.submit([]);
+            if slot == EXTRA {
+                let loan = reservation.expect("second pose write must have a staging loan");
+                self.queue.on_submitted_work_done(move || {
+                    drop(loan);
+                    finish_slot(&pending, EXTRA);
+                });
+            } else {
+                self.queue.on_submitted_work_done(move || finish_slot(&pending, BASE));
+            }
         }
         Ok(())
     }

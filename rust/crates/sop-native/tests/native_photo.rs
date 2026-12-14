@@ -126,22 +126,22 @@ fn retained_native_bar_is_bounded_and_reports_actual_export_refusal() {
     p.select(1, 1).unwrap();
     assert_eq!(p.selected(), 0);
     assert!(
-        p.rows(855, false, None)
+        p.rows(855, false, false, None)
             .iter()
             .all(|r| r.chars().count() <= 64)
     );
-    assert!(p.rows(855, false, None)[1].contains("14:15"));
+    assert!(p.rows(855, false, false, None)[1].contains("14:15"));
     assert_eq!(
-        p.rows(855, false, Some("Photo destination already exists"))[7],
+        p.rows(855, false, false, Some("Photo destination already exists"))[7],
         "Photo destination already exists"
     );
     assert!(
-        p.rows(855, true, None)
+        p.rows(855, true, false, None)
             .iter()
             .all(|r| r.chars().count() <= 64)
     );
-    assert!(p.rows(855, true, None)[1].contains("Denní doba"));
-    assert!(p.rows(855, true, None)[4].contains("Uložit obrázek"));
+    assert!(p.rows(855, true, false, None)[1].contains("Denní doba"));
+    assert!(p.rows(855, true, false, None)[4].contains("Uložit obrázek"));
     let long = "č".repeat(100);
-    assert_eq!(p.rows(855, false, Some(&long))[7].chars().count(), 64);
+    assert_eq!(p.rows(855, false, false, Some(&long))[7].chars().count(), 64);
 }

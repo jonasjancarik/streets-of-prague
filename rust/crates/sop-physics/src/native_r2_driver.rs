@@ -7,6 +7,7 @@ pub const CAPACITY: usize = super::actors::contact_capacity::CARS;
 #[path="native_r2_driver/membership.rs"]mod membership;
 #[path="native_r2_driver/roster.rs"]mod roster;
 #[path="native_r2_driver/parking.rs"]pub mod parking;
+#[path="native_r2_driver/taxi_surface.rs"]pub mod taxi_surface;
 // Stack scratch and a conservative construction overlap, charged by the
 // existing complete R2 record quote before actual host admission begins.
 pub(super) const CONTACT_MEMBERSHIP_SCRATCH_BYTES:usize=2*std::mem::size_of::<membership::Membership>() + roster::SCRATCH;
