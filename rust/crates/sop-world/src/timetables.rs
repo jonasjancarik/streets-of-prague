@@ -191,6 +191,9 @@ fn metro_line(line: &Value) -> bool {
 }
 
 fn parse(bytes: &[u8], limits: Limits) -> Result<Value, DecodeError> {
+    parse_as(bytes,limits)
+}
+fn parse_as<T:serde::de::DeserializeOwned>(bytes:&[u8],limits:Limits)->Result<T,DecodeError>{
     if bytes.len() > limits.bytes {
         return Err(DecodeError::Resource("byte"));
     }

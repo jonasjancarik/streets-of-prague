@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R498 Prague bus timetable and line 227 (14 Dec 2026)
+
+Both the staged and public Praha buses.json have 602 routes without platform IDs or declared timetable files. An isolated build_buses.py run on the cached PID feed produced 598 routes, 64 shards and 101 line 227 trips on five shapes. Only 429 route records match after ignoring platform IDs. Do not mix the editions. The current native and signing banks remain on their authenticated 602-route feed.
+
+The shared book decodes each shard once, shares exact trip and headsign pairs and keeps failed shards private. Separate cumulative encoded and call limits allow the full input with the existing 4 MiB shard, structural and 32 MiB retained safeguards. All 856,174 calls on 3,095 platforms cost 21,597,493 retained bytes. Both directions at Hájová and Háje pass. Shared busPilot.ts logic covers delayed handback, waiting platforms, upstream retry, retirement, seek and week rollover. Every minute of a week with the real PID data reproduced the TypeScript digest for all 14,050 offers including retries at millimetre precision. Five focused tests and six departure regressions passed. Route-bank preparation, actual Traffic admission, timed movement, live board and journey verification remain open. No timetable-equipped player claim.
+
 ## R497 desktop cursor and suspension (14 Dec 2026)
 
 Ported cursor.ts three-second idle hiding on the live game picture only. Mouse movement and presses wake it. Visible controls, menus, focus loss and relative camera capture retain their own cursor behavior. Suspending clears stale pointer, pinch, drag and modifier ownership. Strict native compilation and 26 desktop, input and map tests passed. Ordinary OS behavior remains to be verified.

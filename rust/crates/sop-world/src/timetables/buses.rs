@@ -1,5 +1,6 @@
 //! Scheduled bus fallback and source pavement-sign queries. No live buses/ETAs.
 //! Generated UTF-8/finite JSON is admitted separately from the TS shallow parser.
+pub mod pilot;
 use super::{DecodeError, Limits};
 use serde::{
     Deserialize,
@@ -11,14 +12,21 @@ use sop_core::{
     interaction::distance,
     network::{DriveEdge, Polyline},
 };
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 // Current genuine Praha feed: 602 raw directions / 7,205 stops. These are local
 // DTO bounds; host GraphBudget and scene CPU allowances remain unchanged.
 pub const MAX_STOPS: usize = 8192;
 pub const MAX_LINES: usize = 1024;
 pub const MAX_REFS: usize = 256;
-const MAX_CALLS: usize = 200_000;
+// One shard is parsed at a time. Its work limit and the retained payload
+// cap are independent of total encoded traffic through all 64 files.
+const MAX_SHARD_CALLS: usize = 200_000;
+const MAX_CALLS: usize = 1_200_000;
+const MAX_ENCODED: usize = 64 * 1024 * 1024;
 const MAX_POINTS: usize = 100_000;
 const MAX_TEXT: usize = 4096;
 const MAX_BOOK_BYTES: usize = 32 * 1024 * 1024;
@@ -52,6 +60,7 @@ pub struct Halt {
 pub struct Routes {
     pub lines: Vec<Line>,
     pub shards: [bool; 64],
+    pub pilot: Option<Arc<pilot::Catalogue>>,
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct SignDescriptor {
@@ -68,8 +77,27 @@ pub struct SignRoute {
     pub following: Vec<String>,
 }
 impl Routes {
-    pub fn retained_bytes(&self)->usize{
-        std::mem::size_of::<Self>()+self.lines.capacity()*std::mem::size_of::<Line>()+self.lines.iter().map(|l|l.reference.capacity()+l.destination.capacity()+l.path.retained_bytes()-std::mem::size_of::<Polyline>()+l.stops.capacity()*std::mem::size_of::<Halt>()+l.stops.iter().map(|h|h.name.capacity()+h.platform.as_ref().map_or(0,String::capacity)).sum::<usize>()).sum::<usize>()
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.pilot.as_ref().map_or(0, |p| {
+                p.retained_bytes() + size_of::<pilot::Catalogue>() + 2 * size_of::<usize>()
+            })
+            + self.lines.capacity() * std::mem::size_of::<Line>()
+            + self
+                .lines
+                .iter()
+                .map(|l| {
+                    l.reference.capacity() + l.destination.capacity() + l.path.retained_bytes()
+                        - std::mem::size_of::<Polyline>()
+                        + l.stops.capacity() * std::mem::size_of::<Halt>()
+                        + l.stops
+                            .iter()
+                            .map(|h| {
+                                h.name.capacity() + h.platform.as_ref().map_or(0, String::capacity)
+                            })
+                            .sum::<usize>()
+                })
+                .sum::<usize>()
     }
     /// Actual BusStops.build input, before StopSign's own locale sorting/paint.
     /// Cold worker only; bus platform IDs are not printed as platform letters.
@@ -194,7 +222,13 @@ impl Routes {
                 shards[i as usize] = true;
             }
         }
-        Ok(Self { lines: out, shards })
+        let pilot = pilot::Catalogue::decode(&value["pilot227"])?;
+        let pilot = (!pilot.trips().is_empty()).then(|| Arc::new(pilot));
+        Ok(Self {
+            lines: out,
+            shards,
+            pilot,
+        })
     }
 }
 
@@ -226,6 +260,10 @@ impl<'de> Deserialize<'de> for Ordered {
                     if let Some(old) = out.iter_mut().find(|p| p.0 == k) {
                         old.1 = v
                     } else {
+                        // Keep one overflow entry so the outer validator reports a resource error.
+                        if out.len() > MAX_REFS {
+                            continue;
+                        }
                         out.push((k, v))
                     }
                 }
@@ -252,7 +290,14 @@ impl<'de> Deserialize<'de> for Ordered {
     }
 }
 #[derive(Deserialize)]
-struct Call(f64, String, String);
+struct RawCall(f64, String, String);
+// A trip can carry more than one headsign. Share only exact pairs.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Label {
+    trip: String,
+    headsign: String,
+}
+struct Call(f64, Arc<Label>);
 struct Schedule {
     reference: String,
     number: f64,
@@ -260,6 +305,7 @@ struct Schedule {
 }
 pub struct Book {
     platforms: BTreeMap<String, Vec<Schedule>>,
+    labels: BTreeSet<Arc<Label>>,
     loaded: [bool; 64],
     bytes: usize,
     calls: usize,
@@ -277,6 +323,7 @@ impl Default for Book {
     fn default() -> Self {
         Self {
             platforms: BTreeMap::new(),
+            labels: BTreeSet::new(),
             loaded: [false; 64],
             bytes: 0,
             calls: 0,
@@ -313,10 +360,10 @@ impl Book {
         if n >= 64 || self.loaded[n] {
             return Err(invalid("duplicate bus shard"));
         }
-        if self.bytes.saturating_add(bytes.len()) > MAX_BOOK_BYTES {
+        if self.bytes.saturating_add(bytes.len()) > MAX_ENCODED {
             return Err(DecodeError::Resource("bus book bytes"));
         }
-        let raw = super::parse(
+        let all: RawPlatforms = super::parse_as(
             bytes,
             Limits {
                 bytes: 4 * 1024 * 1024,
@@ -324,7 +371,7 @@ impl Book {
                 ..Limits::default()
             },
         )?;
-        let object = raw.as_object().ok_or_else(|| invalid("bus departures"))?;
+        let object = &all.0;
         if self.platforms.len() + object.len() > MAX_STOPS {
             return Err(DecodeError::Resource("bus platforms"));
         }
@@ -333,9 +380,7 @@ impl Book {
             if p.len() > MAX_TEXT || shard(p) != n {
                 return Err(invalid("bus platform shard"));
             }
-            let lines = lines
-                .as_object()
-                .ok_or_else(|| invalid("bus departures lines"))?;
+            let lines = &lines.0;
             if lines.len() > MAX_REFS {
                 return Err(DecodeError::Resource("bus platform lines"));
             }
@@ -351,14 +396,12 @@ impl Book {
                 }
             }
         }
-        if self.calls.saturating_add(calls) > MAX_CALLS {
+        if calls > MAX_SHARD_CALLS || self.calls.saturating_add(calls) > MAX_CALLS {
             return Err(DecodeError::Resource("bus calls"));
         }
-        // Retain original line order for stable nonnumeric-reference ties. The
-        // outer Value is bounded and dropped before allocating the final calls.
-        drop(raw);
-        let all: RawPlatforms =
-            serde_json::from_slice(bytes).map_err(|e| DecodeError::Json(e.to_string()))?;
+        // Keep a shard private until every tuple, platform and invoice passes.
+        let mut additions = BTreeSet::<Arc<Label>>::new();
+        let mut charge = 0usize;
         let mut pending = Vec::with_capacity(all.0.len());
         for (platform, lines) in all.0 {
             let mut schedules = Vec::with_capacity(lines.0.len());
@@ -366,16 +409,41 @@ impl Book {
                 let mut days: [Vec<Call>; 3] = std::array::from_fn(|_| Vec::new());
                 for (i, key) in ["weekday", "saturday", "sunday"].iter().enumerate() {
                     if let Some(v) = byday.as_object_mut().and_then(|o| o.remove(*key)) {
-                        days[i] =
-                            serde_json::from_value(v).map_err(|_| invalid("bus call tuple"))?;
-                        if days[i].iter().any(|c| {
-                            !c.0.is_finite()
-                                || c.0 < 0.
-                                || c.0 > WEEK
-                                || c.1.len() > MAX_TEXT
-                                || c.2.len() > MAX_TEXT
-                        }) {
-                            return Err(invalid("bus call profile"));
+                        let Value::Array(values) = v else {
+                            return Err(invalid("bus calls"));
+                        };
+                        days[i]
+                            .try_reserve_exact(values.len())
+                            .map_err(|_| DecodeError::Resource("bus call slots"))?;
+                        for value in values {
+                            let RawCall(at, headsign, trip) = serde_json::from_value(value)
+                                .map_err(|_| invalid("bus call tuple"))?;
+                            if !at.is_finite()
+                                || !(0. ..=WEEK).contains(&at)
+                                || headsign.len() > MAX_TEXT
+                                || trip.len() > MAX_TEXT
+                            {
+                                return Err(invalid("bus call profile"));
+                            }
+                            let label = Label { trip, headsign };
+                            let label = if let Some(existing) =
+                                self.labels.get(&label).or_else(|| additions.get(&label))
+                            {
+                                Arc::clone(existing)
+                            } else {
+                                // Account for Arc counters, tree slots and allocation overhead.
+                                charge += label.trip.capacity()
+                                    + label.headsign.capacity()
+                                    + size_of::<Label>()
+                                    + 96;
+                                if self.payload + charge > MAX_BOOK_BYTES {
+                                    return Err(DecodeError::Resource("bus retained labels"));
+                                }
+                                let value = Arc::new(label);
+                                additions.insert(Arc::clone(&value));
+                                value
+                            };
+                            days[i].push(Call(at, label));
                         }
                     }
                 }
@@ -398,20 +466,17 @@ impl Book {
                             l.reference.capacity()
                                 + l.days
                                     .iter()
-                                    .map(|d| {
-                                        d.capacity() * std::mem::size_of::<Call>()
-                                            + d.iter()
-                                                .map(|c| c.1.capacity() + c.2.capacity())
-                                                .sum::<usize>()
-                                    })
+                                    .map(|d| d.capacity() * std::mem::size_of::<Call>())
                                     .sum::<usize>()
                         })
                         .sum::<usize>()
             })
             .sum::<usize>();
+        let payload = payload + charge;
         if self.payload.saturating_add(payload) > MAX_BOOK_BYTES {
             return Err(DecodeError::Resource("bus retained payload"));
         }
+        self.labels.extend(additions);
         for (p, s) in pending {
             self.platforms.insert(p, s);
         }
@@ -462,8 +527,8 @@ impl Book {
                 let due = (at / DAY).floor() as i32;
                 let row = Departure {
                     reference: &l.reference,
-                    headsign: &c.1,
-                    trip: &c.2,
+                    headsign: &c.1.headsign,
+                    trip: &c.1.trip,
                     eta: at - clock.t,
                     departure: at,
                     hour: (minute / 60) as u8,
@@ -505,6 +570,9 @@ impl<'de> Deserialize<'de> for RawPlatforms {
                     if let Some(old) = out.iter_mut().find(|p| p.0 == k) {
                         old.1 = v
                     } else {
+                        if out.len() > MAX_STOPS {
+                            continue;
+                        }
                         out.push((k, v))
                     }
                 }
@@ -539,11 +607,25 @@ impl Stops {
     /// Real capacities plus a conservative typed maximum node per BTree key
     /// (the pinned std B-tree has11 key/value entries and12 child pointers).
     /// Allocator/backend RSS is separate from this logical retained owner.
-    pub fn retained_bytes(&self)->usize{
-        std::mem::size_of::<Self>()+self.stops.capacity()*std::mem::size_of::<Stop>()
-            +self.stops.iter().map(|s|s.name.capacity()+s.platform.as_ref().map_or(0,String::capacity)+s.lines.capacity()*std::mem::size_of::<StopLine>()).sum::<usize>()
-            +self.cells.len()*std::mem::size_of::<([((i32,i32),Vec<usize>);11],[usize;12],[usize;4])>()
-            +self.cells.values().map(|v|v.capacity()*std::mem::size_of::<usize>()).sum::<usize>()
+    pub fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            + self.stops.capacity() * std::mem::size_of::<Stop>()
+            + self
+                .stops
+                .iter()
+                .map(|s| {
+                    s.name.capacity()
+                        + s.platform.as_ref().map_or(0, String::capacity)
+                        + s.lines.capacity() * std::mem::size_of::<StopLine>()
+                })
+                .sum::<usize>()
+            + self.cells.len()
+                * std::mem::size_of::<([((i32, i32), Vec<usize>); 11], [usize; 12], [usize; 4])>()
+            + self
+                .cells
+                .values()
+                .map(|v| v.capacity() * std::mem::size_of::<usize>())
+                .sum::<usize>()
     }
     pub fn prepare(routes: &Routes) -> Self {
         let mut out = Self {
@@ -728,4 +810,144 @@ pub fn place(
     stop.angle = q.ang;
     stop.placed = true;
     Ok(Placement::Placed)
+}
+
+#[cfg(test)]
+mod book_tests {
+    use super::*;
+    #[test]
+    fn exact_pairs_are_shared_and_rejected_shards_do_not_publish_any_labels() {
+        let mut book = Book::default();
+        book.insert(
+            shard("A"),
+            br#"{"A":{"227":{"weekday":[[1,"East","T"],[2,"East","T"],[3,"West","T"]]}}}"#,
+        )
+        .unwrap();
+        let data = &book.platforms["A"][0].days[0];
+        assert!(Arc::ptr_eq(&data[0].1, &data[1].1));
+        assert!(!Arc::ptr_eq(&data[0].1, &data[2].1));
+        let before = book.stats();
+        assert!(
+            book.insert(
+                shard("B"),
+                br#"{"B":{"227":{"weekday":[[4,"Unknown","X"],[-1,"East","T"]]}}}"#
+            )
+            .is_err()
+        );
+        assert_eq!(book.labels.len(), 2);
+        assert_eq!(book.stats().retained_payload, before.retained_payload);
+        assert!(!book.loaded(shard("B")));
+        book.insert(shard("B"), br#"{"B":{"227":{"weekday":[[4,"East","T"]]}}}"#)
+            .unwrap();
+        assert!(Arc::ptr_eq(
+            &book.platforms["A"][0].days[0][0].1,
+            &book.platforms["B"][0].days[0][0].1
+        ));
+    }
+
+    #[test]
+    #[ignore = "Prague PID feed dated 25 November 2026, prepared by pipeline/build_buses.py"]
+    fn prague_all_calls_and_both_227_directions() {
+        let base = std::path::PathBuf::from(std::env::var_os("SOP_TEST_PID").unwrap());
+        let routes = Routes::decode(&std::fs::read(base.join("buses.json")).unwrap()).unwrap();
+        let mut book = Book::default();
+        for (i, present) in routes.shards.iter().enumerate() {
+            assert!(*present);
+            book.insert(
+                i,
+                &std::fs::read(base.join(format!("bus-timetable-{i}.json"))).unwrap(),
+            )
+            .unwrap();
+        }
+        let pilot = routes.pilot.as_ref().unwrap();
+        assert_eq!(pilot.trips().len(), 101);
+        let mut service = pilot::Pilot::<u32>::new(pilot);
+        let mut found = false;
+        service
+            .update(
+                18180.,
+                |_| panic!(),
+                |_, _| true,
+                Some("U132Z2P"),
+                |r| {
+                    let trip = &pilot.trips()[r.schedule.key.trip];
+                    if trip.id == "227_111_260615" {
+                        assert_eq!((r.along, r.max), (336.4, 348.4));
+                        found = true;
+                    }
+                    Some((r.schedule.key.trip as u32, r.along))
+                },
+            )
+            .unwrap();
+        assert!(found);
+        // TS BusPilot.update sampled at every minute of the service week,
+        // waiting at Hájová. Reject every offer to include upstream retries.
+        let mut service = pilot::Pilot::<u32>::new(pilot);
+        let mut trace = String::new();
+        for now in (0..604800).step_by(60) {
+            service
+                .update(
+                    f64::from(now),
+                    |_| panic!(),
+                    |_, _| true,
+                    Some("U132Z2P"),
+                    |r| {
+                        use std::fmt::Write;
+                        let key = r.schedule.key;
+                        writeln!(
+                            trace,
+                            "{now},{}:{},{},{}",
+                            key.day,
+                            pilot.trips()[key.trip].id,
+                            (r.along * 1000.).round() as i64,
+                            (r.max * 1000.).round() as i64
+                        )
+                        .unwrap();
+                        None
+                    },
+                )
+                .unwrap();
+        }
+        assert_eq!(trace.lines().count(), 14050);
+        let hash = crate::asset_hash::sha256(trace.as_bytes())
+            .map(|b| format!("{b:02x}"))
+            .join("");
+        assert_eq!(
+            hash,
+            "b8bbd9c55f76c8ccb4d910c76a6ab4c5f0855c231af4edabc917330e1aa88fe5"
+        );
+        let stats = book.stats();
+        eprintln!("{stats:?}, {} shared labels", book.labels.len());
+        assert_eq!(
+            (stats.loaded_shards, stats.calls, stats.platforms),
+            (64, 856174, 3095)
+        );
+        assert_eq!(book.labels.len(), 38221);
+        assert!(stats.retained_payload <= MAX_BOOK_BYTES);
+        for (platform, time, dest, id) in [
+            ("U132Z2P", 18180., "Háje", "227_111_260615"),
+            ("U286Z5", 18240., "Nedvězí", "227_45_260615"),
+        ] {
+            let mut rows = [None; MAX_REFS];
+            let n = book
+                .departures(
+                    platform,
+                    &Clock {
+                        t: time,
+                        linked_time: false,
+                    },
+                    &mut rows,
+                )
+                .unwrap();
+            let row = rows[..n]
+                .iter()
+                .flatten()
+                .find(|r| r.reference == "227")
+                .unwrap();
+            assert_eq!(
+                (row.departure, row.eta, row.headsign, row.trip),
+                (time, 0., dest, id)
+            );
+        }
+    }
 }
