@@ -93,7 +93,7 @@ impl App {
         }
         let templates = self.charles_statues.templates.as_ref().unwrap();
         let mut worlds = Vec::new();
-        worlds.try_reserve_exact(49)?;
+        worlds.try_reserve_exact(stream.cache.tile_limit())?;
         for resident in stream.cache.residents() {
             if let Some(tile) = resident.payload.as_ref()
                 && templates.relevant(tile.world.bounds)

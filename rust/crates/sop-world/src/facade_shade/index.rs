@@ -847,9 +847,10 @@ impl<'a> GroundIndex<'a> {
     /// adjacent road fragments. Require the actual three unrounded corners
     /// from this same render owner, never a search in neighbouring tiles.
     pub(super) fn lifted_terrain_face(
-        &self,owner:usize,face:[[f64;3];3],meter:&mut Meter<'_>,
+        &self,owner:usize,face:[[f64;3];3],matches:impl Fn([[f64;3];3],[[f64;3];3])->bool,meter:&mut Meter<'_>,
     )->Result<bool>{
         use crate::physics_source::{Kind,Provenance};
+        let lifted=face.map(|[x,y,z]|[x,y+crate::kerb_height::KERB_HEIGHT,z]);
         let layers=self.owners.get(owner).filter(|o|o.render_proof)
             .and_then(|o|o.world.render_ground_layers()).ok_or(Error::Invalid)?;
         for layer in layers {
@@ -862,13 +863,9 @@ impl<'a> GroundIndex<'a> {
                     let p=layer.positions()[i as usize];
                     [origin[0]+p[0],origin[2]+p[2],-(origin[1]+p[1])]
                 });
-                if face.iter().all(|p|raw.iter().any(|q|{
-                    p[0]==q[0] && p[2]==q[2] && {
-                        let top=p[1]+crate::kerb_height::KERB_HEIGHT;
-                        (top-q[1]).abs()<=32.*f64::EPSILON*(top.abs()+q[1].abs()+1.)
-                            && (top as f32).to_bits()==(q[1] as f32).to_bits()
-                    }
-                })){return Ok(true);}
+                if !raw.iter().any(|q|(q[0] as f32,q[2] as f32)==(lifted[0][0] as f32,lifted[0][2] as f32)){continue;}
+                meter.tick(288)?;
+                if matches(lifted,raw){return Ok(true);}
             }
         }
         Ok(false)

@@ -9487,37 +9487,23 @@ impl App {
             return Ok(());
         };
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
-        match bridge
-            .presentation_readiness_owned(
-                motion,
-                traffic,
-                &self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context()),
-                &world,
-            )
-            .map_err(|e| anyhow::anyhow!("cycle presentation readiness: {e:?}"))?
-        {
-            native_motion_bridge::PresentationReadiness::Ready => {}
-            native_motion_bridge::PresentationReadiness::SupportUnavailable => return Ok(()),
-        }
-        if !native_cycle_view::Ready::from_renderer(&gpu.renderer).basic(){return Ok(());}
-        let dt=view.consume_gameplay_elapsed(elapsed)?;
         // Use the live Scene roster, never a proposed admission or a slot alone.
         #[cfg(feature = "rapier-physics")]
         let owns = |id| self.physics.r2_ridden_ids().any(|key| key == id);
         #[cfg(not(feature = "rapier-physics"))]
         let owns = |_| false;
-        bridge
-            .advance_cycle_presentation_owned(traffic, motion, dt, &owns)
-            .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
-        bridge
-            .refresh_poses_owned_with_cycles(
-                motion,
-                traffic,
-                &mut self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context()),
-                &world,
-                contacts,
-            )
-            .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
+        let Some(dt) = bridge.prepare_cycle_frame(
+            motion,
+            traffic,
+            &mut self.player_vehicle.bodies(&mut self.game).with_player_air(self.player_air.player_context()),
+            &world,
+            contacts,
+            || {
+                if !native_cycle_view::Ready::from_renderer(&gpu.renderer).basic() {return Ok(None);}
+                view.consume_gameplay_elapsed(elapsed).map(Some)
+            },
+            &owns,
+        )? else {return Ok(())};
         view.set_natural_inspector(self.crowd_visuals.as_ref().and_then(|v|v.inspector.as_ref().filter(|i|i.owns(&v.prepared)&&i.ready(&gpu.renderer))).and_then(|i|i.offer()));
         // Full Source population has no legacy single-M013 preview. Count the
         // current SELF claim before its civilian/role offers, including Eye

@@ -1,5 +1,13 @@
 # Rust engine port: remaining-stage ledger
 
+## R475 results and R476 city streaming, tram beds and frame work (14 Dec)
+
+R475 6577c080e opt3 ba7265fc. R474 remains delivered. Inspector 1797240645040-17476 passed 49_70 live but second Hradčanská recovery stopped on 48_70. Paving 1797240824567-15064 stalled before first play with a 50-tile constructor and projection union, 2,380,152,574 of 8,460,959,744 CPU bytes in use. The T3 observer 1797240988495-37656 missed boarding after 25,732 physical ticks. Anděl 1797241336529-38312 reached pickup, ordinary boarding and 104.35 m metered before the Zipp crashed. No fare charged. Runner reported a bounded cleanup failure and the owned process was subsequently absent. No arrival or clean exit credit.
+
+R476 authenticates a common lifted terrain tip on both road spokes and exact full kerb steps between draped walkway and lane, including a collapsed fan interval. Production six-home replay passed, then tracked four-home regression including 48_70 and 49_71 at 6,493,782 and 2,399,346 trambed work units. 81 focused world tests passed. FullCity now admits required constructor CPU support above 49 up to one additional 16-tile query under the same byte budgets. The image, Rapier, parking and optional limits remain unchanged. The captured 47 → 50 union and refusal above 65 passed.
+
+Native page uploads share one vertex/index allocation per bounded batch and retain original draw and index order. Cycle preparation reuses a single readiness survey through the rider clock, then extracts current transforms. Focused bridge carrier passed 63 tests with the new Tours constant substituted against cached dependencies. For 1,820 Lidická vehicle records the proved complete 139 × 105 index reduced median membership cost from 16.46 to 0.46 ns in a standalone alternating microbenchmark. Sparse and extended indexes retain exact sets. Native and shared strict passed. Live device and journey results pending.
+
 ## R474 results and R475 tram beds and paving (14 Dec)
 
 R474 194d0dc97 opt3 9a1bcd35. Rainy Lidická, DX12 Immediate 960×640, 10 s warm and 30 s measured. Replayed each R472 constructor before the same save. High matched clock 29686, 679 draws and 321 constructor vehicles. R472 → R474 completed 1,743 → 1,775 ticks at 58.11 → 59.19/s. Process CPU 18.02 → 17.47 ms/tick, 72.77 → 74.27 FPS, 16.30 → 15.93 ms frame p95. Physical four-wheelers 17/58/44 → 17/57/54 start/peak/end, ending with 20 parking-origin, 12 awake, seven slow. Adjacent sampled parking handle changes outside foreground 5/430 → 3/459, wakes 18 → 20. Held frames 32 → 8. World step 7.01 → 6.64 ms/tick, parking seeds 0.741 → 0.456 ms. GPU encoder 4.73 → 5.20 ms/frame. Matched initial conditions do not guarantee identical late traffic.

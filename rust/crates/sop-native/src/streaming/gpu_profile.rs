@@ -1,5 +1,5 @@
 //! Full-city accounting ceilings. The fixed renderer carve, worker, shape,
-//! tile and job limits are independent of available system/device memory.
+//! render and job limits remain independent of CPU-only support metadata.
 mod memory;
 #[derive(Clone, Copy)]
 pub(super) enum Profile {

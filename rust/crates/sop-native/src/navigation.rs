@@ -47,7 +47,7 @@ struct TileReceipt {
     worlds: usize,
     metadata: bool,
 }
-const CITY_WORLD_RECEIPTS: usize = 49;
+const CITY_WORLD_RECEIPTS: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 pub(crate) const BUILT_UP_RECEIPTS:usize=metadata::MAX_TILES+CITY_WORLD_RECEIPTS+1; // One existing metadata worker/completion.
 struct CityHold {
     stamp: Option<(u64,u64)>,

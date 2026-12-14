@@ -13,9 +13,9 @@ use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
 };
-const MAX_HOMES: usize = 49;
+const MAX_HOMES: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 pub const MAX_OUTPUT_CPU_BYTES: usize = 3 * 1024 * 1024;
-// Added weak IR receipts:49 retained home/ground signatures, plus one
+// Added weak IR receipts for retained home/ground signatures, plus one
 // pending/work/completion transaction and one pre-overwrite stamp. Reserved
 // by Streaming's existing fixed CPU ledger BEFORE allocating these owners.
 pub(crate) const PROOF_BYTES: usize = (MAX_HOMES*(MAX_HOMES+1)+4*(MAX_HOMES+1))

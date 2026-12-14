@@ -12,8 +12,9 @@ use std::sync::{
     Arc, Weak,
     atomic::{AtomicBool, Ordering},
 };
-pub const COORDINATOR_BYTES: usize = 128 * 1024;
-const ROWS: usize = 49;
+pub const COORDINATOR_BYTES: usize = 128 * 1024
+    + (ROWS - 49) * (std::mem::size_of::<Row>() + 2 * 1024);
+const ROWS: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 fn restoring_page<T>(cache: &Cache<T>, ticket: Ticket, restoring: bool) -> bool {
     restoring && cache.resident(ticket.tile).is_some_and(|p|
         p.ticket == ticket && p.gpu_requested() && p.payload.is_some())

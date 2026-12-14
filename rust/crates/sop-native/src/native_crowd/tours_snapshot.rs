@@ -11,7 +11,10 @@ use std::{
     mem::size_of,
     sync::{Arc, Weak},
 };
+#[cfg(target_arch="wasm32")]
 const PAGES: usize = 49;
+#[cfg(not(target_arch="wasm32"))]
+const PAGES: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 struct Page<W = World> {
     ticket: Ticket,
     world: Weak<W>,

@@ -11,7 +11,7 @@ use sop_world::{
 struct Capacity;
 impl std::fmt::Display for Capacity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("complete overlay ground dependency union exceeds49 owners")
+        f.write_str("complete overlay ground dependency union exceeds funded owners")
     }
 }
 impl std::error::Error for Capacity {}
@@ -57,13 +57,15 @@ pub(super) fn defer_unallocated(
 
 #[derive(Clone, Copy)]
 pub(crate) struct Tiles {
-    rows: [TileId; 49],
+    rows: [TileId; super::CPU_WORLDS],
+    limit: usize,
     len: usize,
 }
 impl Default for Tiles {
     fn default() -> Self {
         Self {
-            rows: [TileId(0, 0); 49],
+            rows: [TileId(0, 0); super::CPU_WORLDS],
+            limit: 49,
             len: 0,
         }
     }
@@ -71,7 +73,7 @@ impl Default for Tiles {
 impl Tiles {
     pub fn add(&mut self, id: TileId) -> Result<()> {
         if !self.contains(id) {
-            ensure!(self.len < self.rows.len(), Capacity);
+            ensure!(self.len < self.limit, Capacity);
             self.rows[self.len] = id;
             self.len += 1;
         }
@@ -90,6 +92,7 @@ pub(crate) struct Plan {
     pub cpu: Tiles,
     pub additions: Tiles,
     donor_only: Tiles,
+    support_limit: usize,
 }
 impl Plan {
     pub fn prepare(
@@ -99,7 +102,36 @@ impl Plan {
         demand: &[Demand],
         render: &[TileId],
     ) -> Result<Self> {
-        Self::project(cache, rails, bed, demand, render, None)
+        Self::default().project(cache, rails, bed, demand, render, None)
+    }
+    // Only cold constructor queries can borrow CPU slots. First prove
+    // all image and projection requirements under the original bound.
+    pub(super) fn with_support(
+        cache:&Cache<PreparedTile>, rails:&native_static_tram_jobs::State,
+        bed:&native_static_tram_jobs::State,demand:&[Demand],render:&[TileId],
+    ) -> Result<Self> {
+        Self{support_limit:cache.tile_limit(),..Self::default()}
+            .project(cache,rails,bed,demand,render,None)
+    }
+    pub(super) fn protected_count(&self,demand:&[Demand],render:&[TileId])->Result<usize>{
+        let mut complete=self.cpu;
+        for &id in render { complete.add(id)?; }
+        if self.support_limit <= 49 {
+            for d in demand.iter().filter(|d| d.required || d.cpu_required) {
+                complete.add(d.tile)?;
+            }
+            return Ok(complete.len);
+        }
+        for d in demand.iter().filter(|d| d.required || d.gpu_requested && (d.cpu_required || demand.iter().any(|other| other.tile==d.tile && other.cpu_required))){
+            complete.add(d.tile)?;
+        }
+        // No GPU intent can consume these slots, even if a different
+        // duplicate row labels the same tile as CPU-only.
+        complete.limit=self.support_limit.clamp(49,super::CPU_WORLDS);
+        for d in demand.iter().filter(|d| d.cpu_required) {
+            complete.add(d.tile)?;
+        }
+        Ok(complete.len)
     }
     // A speculative retirement must prove the whole union before the first
     // mutation. In particular keep the exact CPU opening that led us to
@@ -119,7 +151,7 @@ impl Plan {
             {
                 continue;
             }
-            let mut plan = match Self::project(cache, rails, bed, demand, render, Some(r.ticket)) {
+            let mut plan = match Self::default().project(cache, rails, bed, demand, render, Some(r.ticket)) {
                 Ok(plan) => plan,
                 Err(e) if capacity_error(&e) => continue,
                 Err(e) => return Err(e),
@@ -145,6 +177,7 @@ impl Plan {
         Ok(None)
     }
     fn project(
+        mut self,
         cache: &Cache<PreparedTile>,
         rails: &native_static_tram_jobs::State,
         bed: &native_static_tram_jobs::State,
@@ -152,7 +185,8 @@ impl Plan {
         render: &[TileId],
         retire: Option<Ticket>,
     ) -> Result<Self> {
-        let mut out = Self::default();
+        if self.support_limit>49 { self.donor_only.limit=self.support_limit.min(super::CPU_WORLDS); }
+        let mut out=self;
         // Freeze actual draw consumers BEFORE adding any receivers. A World
         // queried by Crowd/physics is not itself a rail image: promoting a
         // ground-only donor for that query would recursively require floors
@@ -209,6 +243,7 @@ impl Plan {
                 }
             }
         }
+        if plan.cpu.len != receivers.len { plan.protected_count(demand,render)?; }
         Ok(plan)
     }
     fn expand(
@@ -223,13 +258,9 @@ impl Plan {
             receivers(id, &mut self.cpu)?;
         }
         // A complete protected union is proved before any caller/cache mutation.
-        let mut complete = self.cpu;
+        self.protected_count(demand,render)?;
         for &id in render {
-            complete.add(id)?;
             self.additions.add(id)?;
-        }
-        for d in demand.iter().filter(|d| d.required || d.cpu_required) {
-            complete.add(d.tile)?;
         }
         for &id in self.cpu.slice() {
             self.additions.add(id)?;
@@ -250,7 +281,7 @@ impl Plan {
 }
 
 pub(crate) struct State {
-    tickets: [Ticket; 49],
+    tickets: [Ticket; super::CPU_WORLDS],
     len: usize,
 }
 impl Default for State {
@@ -259,7 +290,7 @@ impl Default for State {
             tickets: [Ticket {
                 tile: TileId(0, 0),
                 generation: 0,
-            }; 49],
+            }; super::CPU_WORLDS],
             len: 0,
         }
     }
@@ -392,6 +423,41 @@ mod tests {
         eprintln!("ACTUAL_CROWD_RAIL_ROLE render=39 floors=9 chosen=1 legacy_refused=true exact_receivers={needed:?} World/IR_retained=true");
         Ok(())
     }
+    #[test]
+    fn prague_constructor_pending_edge_has_an_independent_cpu_union() -> Result<()> {
+        // Cold Foot restore on 52_61. Source chose walk edge 340237508>340237548.
+        // Include all 41 accepted tickets, all 29 render pages and 12 donors.
+        let ids = |pairs: &[(i32,i32)]| pairs.iter().map(|&(i,j)| TileId(i,j)).collect::<Vec<_>>();
+        let mut rows = ids(&[
+            (51,60),(51,61),(52,61),(52,62),(51,62),(53,61),(52,60),(52,59),
+            (55,59),(50,61),(50,60),(50,62),(54,61),(51,65),(51,64),(52,65),
+            (49,62),(53,59),(51,63),(52,64),(55,60),(49,60),(54,60),(52,63),
+            (54,63),(54,64),(49,61),(53,63),(55,63),(54,62),(54,65),(52,58),
+            (53,58),(54,59),(55,58),(50,59),(56,60),(50,63),(55,61),(55,64),(51,59),
+        ]).into_iter().map(demand).collect::<Vec<_>>();
+        let mut pictures = (50..=54).flat_map(|x|(59..=63).map(move |y|TileId(x,y))).collect::<Vec<_>>();
+        pictures.extend(ids(&[(51,64),(51,65),(52,64),(54,64)]));
+        let mut plan = Plan::default();
+        for tile in ids(&[(52,58),(52,65),(53,58),(54,65),(55,58),(55,59),
+                         (55,60),(55,65),(56,60),(51,58),(54,58),(55,62)]) {
+            plan.cpu.add(tile)?;
+        }
+        assert_eq!(plan.protected_count(&rows,&pictures)?,47);
+        rows.extend(ids(&[(52,65),(52,66),(53,65),(53,66)]).into_iter().map(demand));
+        assert!(plan.protected_count(&rows,&pictures).is_err());
+        plan.support_limit=super::super::CPU_WORLDS;
+        assert_eq!(plan.protected_count(&rows,&pictures)?,50);
+        assert!(rows.iter().all(|r| r.cpu_required && !r.gpu_requested));
+        rows.extend((0..15).map(|i| demand(TileId(i,0))));
+        assert_eq!(plan.protected_count(&rows,&pictures)?,65);
+        rows.push(demand(TileId(15,0)));
+        assert!(plan.protected_count(&rows,&pictures).is_err());
+        // Charging these as pictures must still refuse even at 50.
+        let pictures=(0..50).map(|x|TileId(x,0)).collect::<Vec<_>>();
+        assert!(Plan{support_limit:65,..Plan::default()}.protected_count(&[],&pictures).is_err());
+        Ok(())
+    }
+
     fn demand(tile: TileId) -> Demand {
         Demand {
             tile,

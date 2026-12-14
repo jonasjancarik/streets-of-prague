@@ -644,11 +644,17 @@ impl<T> Cache<T> {
     }
 }
 
+/// Native FullCity metadata bound shared by the independent Source consumers.
+/// 49 resident image homes and one chosen 16-tile CPU support query. Actual
+/// allocations still need the Cache's per-profile residency and byte credits.
+pub const NATIVE_CPU_WORLDS: usize = 49 + 16;
+
+mod membership;
 mod source_support;
 
 /// Indexed tile membership avoids scanning the entire city every redraw.
 pub struct Coverage {
-    available: BTreeSet<TileId>,
+    available: membership::Membership,
     country:Option<Arc<crate::countryside::Extent>>,
     tile: f64,
     origin: [f64; 2],
@@ -658,7 +664,7 @@ impl Coverage {
     /// Conservative logical BTree node allowance, independent of allocator/RSS.
     /// Membership/order are unchanged when this owner is shared through Arc.
     pub fn retained_bytes_bound(&self)->usize {
-        std::mem::size_of::<Self>()+self.available.len()*128
+        std::mem::size_of::<Self>()+self.available.heap_bound()
     }
     pub fn matches_index(&self,index:&MapIndex)->bool {
         self.tile==index.tile && self.origin==index.origin && self.size==index.size
@@ -668,7 +674,7 @@ impl Coverage {
     }
     pub fn new(index: &MapIndex) -> Self {
         Self {
-            available: index.tile_ids().collect(),
+            available: membership::Membership::new(index.cols, index.rows, index.tile_ids()),
             country:index.countryside.clone(),
             tile: index.tile,
             origin: index.origin,

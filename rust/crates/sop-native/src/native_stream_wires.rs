@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
-pub const MAX_HOMES: usize = 49;
+pub const MAX_HOMES: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 pub const MAX_FETCHES: usize = 5;
 const MAX_NEIGHBORS: usize = 8;
 // In Cache, required implies a GPU request even with gpu_requested=false.

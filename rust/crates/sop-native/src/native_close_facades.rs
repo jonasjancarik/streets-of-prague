@@ -29,7 +29,7 @@ const fn historical_metadata_bytes(walls:usize)->usize{ 2 * walls * std::mem::si
     // complete geometry outside the actual resident cache owner.
     + 2 * (std::mem::size_of::<Vec<Key>>() + 2 * std::mem::size_of::<usize>()
         + walls * std::mem::size_of::<Key>())
-    + 49 * std::mem::size_of::<Weak<Vec<Key>>>()
+    + sop_world::streaming::NATIVE_CPU_WORLDS * std::mem::size_of::<Weak<Vec<Key>>>()
     + 1024 // bounded Source/kept/planned Arc and borrowed draw-list envelopes
     + boards::CAPACITY*std::mem::size_of::<boards::Kept>()
     + sop_render::frontage_boards::METADATA_BYTES // retained/prepared actor-buffer metadata

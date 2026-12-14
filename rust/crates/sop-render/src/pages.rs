@@ -2,6 +2,8 @@
 use crate::Renderer;
 use anyhow::Context;
 use sop_world::{chunks::Chunk, streaming::Ticket};
+mod storage;
+use storage::Storage;
 mod replacement;
 mod view_history;
 pub use view_history::OverheadHistory;
@@ -41,8 +43,7 @@ pub(super) struct Page {
     pub(super) fallback_owner:Option<replacement::FallbackOwner>,
 }
 pub(super) struct GpuChunk {
-    pub vertices: wgpu::Buffer,
-    pub indices: wgpu::Buffer,
+    storage: Storage,
     pub count: u32,
     pub double_sided: bool,
     pub visibility: sop_world::Visibility,
@@ -71,14 +72,14 @@ impl Page {
     pub(crate) fn draw_sun_shadow<'a>(&'a self,p:&mut wgpu::RenderPass<'a>,kit:&'a crate::sun_shadows::Static,matrix:[[f32;4];4],stats:&mut crate::diagnostics::DrawStats){
  // Secondary caster visibility is independent of the primary street cone.
  if !self.ready{return;}
- for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility|sop_world::render_roles::Role::GroundCourtPaint|sop_world::render_roles::Role::GroundRoadPaint|sop_world::render_roles::Role::GroundTactile|sop_world::render_roles::Role::RoadLanePaint|sop_world::render_roles::Role::RoadParkingPaint|sop_world::render_roles::Role::RoadArrowPaint)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
+ for c in &self.chunks {if matches!(c.role,sop_world::render_roles::Role::GroundBase|sop_world::render_roles::Role::GroundOverlay|sop_world::render_roles::Role::GroundUtility|sop_world::render_roles::Role::GroundCourtPaint|sop_world::render_roles::Role::GroundRoadPaint|sop_world::render_roles::Role::GroundTactile|sop_world::render_roles::Role::RoadLanePaint|sop_world::render_roles::Role::RoadParkingPaint|sop_world::render_roles::Role::RoadArrowPaint)||!c.visible(matrix){continue;}p.set_pipeline(kit.world(c.double_sided));p.set_vertex_buffer(0,c.vertices());p.set_index_buffer(c.indices(),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_world_draws+=1;stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for c in self.stone.iter().chain(self.close.iter().flat_map(|p|&p.parts)){if !c.visible(matrix){continue;}p.set_pipeline(kit.stone(false));p.set_vertex_buffer(0,c.vertices.slice(..));p.set_index_buffer(c.indices.slice(..),wgpu::IndexFormat::Uint32);p.draw_indexed(0..c.count,0,0..1);stats.sun_shadow_close_draws+=1;stats.sun_shadow_flat_equipment_draws+=u64::from(c.family==sop_world::facade_route::FacadeFamily::FlatEquipment);stats.sun_shadow_triangles+=u64::from(c.count)/3;}
  for model in &self.landmarks{model.draw_sun_shadow(p,kit,matrix,stats);}
  }
  pub fn bytes(&self) -> u64 {
         self.chunks
             .iter()
-            .map(|c| c.vertices.size() + c.indices.size())
+            .map(|c| c.sizes().into_iter().sum::<usize>() as u64)
             .sum::<u64>()
             + self.stone.iter().map(|c| c.bytes()).sum::<u64>()
             + self.close.as_ref().map_or(0,crate::close_facades::Page::bytes)
@@ -102,7 +103,7 @@ impl Page {
         Ok(())
     }
     fn check_commit(&self, normal_chunks: usize, stone_chunks: usize) -> anyhow::Result<()> {
-        anyhow::ensure!(self.chunks.iter().all(|c|prefix::complete(&[c.vertices.size() as usize,c.indices.size() as usize],c.written))&&self.stone.iter().all(|c|c.upload_complete()),"incomplete Source page stream prefixes");
+        anyhow::ensure!(self.chunks.iter().all(|c|prefix::complete(&c.sizes(),c.written))&&self.stone.iter().all(|c|c.upload_complete()),"incomplete Source page stream prefixes");
         if let Some(chimney)=&self.chimney{chimney.check()?;}
         anyhow::ensure!(self.landmark_expected.is_none_or(|n|self.landmarks.len()==n),"incomplete authored landmark page");
         for model in &self.landmarks{model.check()?;}
@@ -338,7 +339,7 @@ impl Renderer {
     /// Caller chooses chunks within a per-frame byte budget. Pipeline/bindings
     /// are shared with the resident baseline and never rebuilt for a tile.
     /// Dispatch GPU callbacks around a bounded run of uncommitted page
-    /// writes. Check the sticky owner latch for every buffer pair. The
+    /// writes. Check the sticky owner latch for each mapped allocation. The
     /// caller cannot publish or advance its cursor before the final poll.
     #[cfg(not(target_arch="wasm32"))]
     pub fn upload_primary_batch(
@@ -371,9 +372,7 @@ impl Renderer {
         if end == at { return Ok(0); }
         self.poll_device_loss()?;
         let result = (|| {
-            for c in &normal[start..end.min(normal.len())] {
-                self.stage_chunk(ticket,c,false)?;
-            }
+            self.stage_run(ticket, &normal[start..end.min(normal.len())])?;
             for c in &typed[stone..end.saturating_sub(normal.len())] {
                 self.stage_facade(ticket,&c.geometry,c.family,false)?;
             }
@@ -410,8 +409,7 @@ impl Renderer {
             ready: false,render_enabled:None,water_chunks:None,landmarks:Vec::new(),landmark_expected:None,landmark_world:None,chimney:None,
         });
         page.chunks.push(GpuChunk {
-            vertices,
-            indices,
+            storage: Storage::Separate(vertices,indices),
             count: chunk.indices.len() as u32,
             bounds: chunk.bounds,
             double_sided: chunk.double_sided,
@@ -450,11 +448,11 @@ impl Renderer {
         let sizes=streams.map(|s|s.len());let n=prefix::count(&sizes,offset,limit)?;
         if offset==0{
             let page=self.pages.entry(ticket).or_default();anyhow::ensure!(page.chunks.len()==ordinal,"normal prefix Source ordinal");
-            page.chunks.push(GpuChunk{vertices:crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,indices:crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?,count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
+            page.chunks.push(GpuChunk{storage:Storage::Separate(crate::buffer_upload::empty(&self.device,"spatial world vertices",sizes[0],wgpu::BufferUsages::VERTEX)?,crate::buffer_upload::empty(&self.device,"spatial world indices",sizes[1],wgpu::BufferUsages::INDEX)?),count:chunk.indices.len() as u32,bounds:chunk.bounds,double_sided:chunk.double_sided,visibility:chunk.visibility,material:chunk.material,role:chunk.role,written:0});
         }
         let c=self.pages.get_mut(&ticket).and_then(|p|p.chunks.get_mut(ordinal)).context("normal prefix exact page/chunk")?;
-        anyhow::ensure!(c.written==offset&&c.vertices.size()==sizes[0] as u64&&c.indices.size()==sizes[1] as u64&&c.material==chunk.material&&c.role==chunk.role&&c.count==chunk.indices.len() as u32&&c.bounds==chunk.bounds&&c.double_sided==chunk.double_sided&&c.visibility==chunk.visibility,"normal prefix immutable source mismatch");
-        write_prefix(&self.queue,[&c.vertices,&c.indices],streams,offset,n)?;c.written+=n;
+        anyhow::ensure!(c.written==offset&&c.sizes()==sizes&&c.material==chunk.material&&c.role==chunk.role&&c.count==chunk.indices.len() as u32&&c.bounds==chunk.bounds&&c.double_sided==chunk.double_sided&&c.visibility==chunk.visibility,"normal prefix immutable source mismatch");
+        write_prefix(&self.queue,c.prefix_buffers()?,streams,offset,n)?;c.written+=n;
         if self.profiling{let mut u=self.uploads.lock().unwrap();u.0+=n as u64;u.1+=1;}Ok(n)
     }
     /// Exact current published geometry receipt; CPU-only support is not drawn.
@@ -478,7 +476,7 @@ impl Renderer {
                 "stone pages require count-checked atomic commit"
             );
             assert!(self.ground_relief.as_ref().is_none_or(|a| a.ready_for(ticket).is_ok()), "requested ground relief requires its upload before commit");
-            assert!(page.chunks.iter().all(|c|prefix::complete(&[c.vertices.size() as usize,c.indices.size() as usize],c.written)),"incomplete Source page stream prefixes");
+            assert!(page.chunks.iter().all(|c|prefix::complete(&c.sizes(),c.written)),"incomplete Source page stream prefixes");
             page.ready = true;
             self.publish_ground_relief(ticket);
         }

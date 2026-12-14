@@ -59,28 +59,41 @@ pub(super) fn road_join(
                     };
                     for (ki, k) in candidates.iter().enumerate() {
                         meter.tick(4)?;
-                        if !matches!(index.refined_curb_partition(k),Some((o,_,Kind::Kerb)) if o==owner)
-                        {
+                        let kerb = matches!(index.refined_curb_partition(k),Some((o,_,Kind::Kerb)) if o==owner);
+                        if !kerb && index.road_drape(k) != Some((owner, layer)) {
                             continue;
                         }
                         meter.tick(9)?;
                         let Some(top) = index.source(k)? else {
                             continue;
                         };
-                        let kerb = GroundTriangle {
-                            points: k.points.map(super::flat),
-                            ..*k
-                        };
                         for e in 0..3 {
-                            meter.tick(112)?;
-                            let Some(wedges) = super::bands_overlapping(
-                                &kerb,
-                                e,
-                                top.map(super::flat),
-                                &projected,
-                                0,
-                                flat,
-                            ) else {
+                            let proof = if kerb {
+                                meter.tick(112)?;
+                                let edge = GroundTriangle {
+                                    points: k.points.map(super::flat),
+                                    ..*k
+                                };
+                                super::bands_overlapping(
+                                    &edge,
+                                    e,
+                                    top.map(super::flat),
+                                    &projected,
+                                    0,
+                                    flat,
+                                )
+                            } else {
+                                // A draped walkway and lane can share the same layer.
+                                // The missing interval must be one full street step
+                                // above the actual lane. Keep both live planes.
+                                meter.tick(156)?;
+                                let upper = GroundTriangle {
+                                    points: raw.map(|p| p.map(|v| f64::from(v as f32))),
+                                    ..*t
+                                };
+                                super::full_street_step(k, e, top, &upper, 0, raw)
+                            };
+                            let Some(wedges) = proof else {
                                 continue;
                             };
                             for w in wedges.iter().filter(|w| w.len >= 3) {
@@ -480,6 +493,57 @@ fn visit<const UNION: bool, const KERB: bool>(
     Ok(())
 }
 
+// The terrain cutter and road draper can compute a shared tip by different
+// intersections. It must still be a station on BOTH lifted spokes at the
+// same uploaded XYZ. Match the other two endpoints one-to-one, even when
+// the two distinct raw positions collapse to one render vertex.
+fn lifted_join([tip, b, c]: Face, top: Face) -> bool {
+    let same_cast = |p: [f64; 3], q: [f64; 3]| {
+        p.map(|x| (x as f32).to_bits()) == q.map(|x| (x as f32).to_bits())
+    };
+    let endpoint = |p: [f64; 3], q: [f64; 3]| {
+        same_cast(p, q) && (0..3).all(|k| (p[k] - q[k]).abs() <= super::round_bound(p[k], q[k], 0.))
+    };
+    for (i, p) in top.into_iter().enumerate() {
+        if !same_cast(p, tip)
+            || super::station(tip, b, p).is_none()
+            || super::station(tip, c, p).is_none()
+        {
+            continue;
+        }
+        let (u, v) = (top[(i + 1) % 3], top[(i + 2) % 3]);
+        if (endpoint(u, b) && endpoint(v, c)) || (endpoint(u, c) && endpoint(v, b)) {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn lifted_tip_must_belong_to_both_road_edges() {
+    let roads = [
+        [-5185.784000001004, 39.87109470559865, -4537.405999999921],
+        [-5183.575554638583, 39.81901648971463, -4537.580383869595],
+        [-5183.575585111576, 39.81901643897861, -4537.580332088706],
+    ];
+    let lifted = roads.map(|[x, y, z]| [x, y + crate::kerb_height::KERB_HEIGHT, z]);
+    let raw = [
+        [-5185.7839999982725, 39.991094705534216, -4537.406000000136],
+        [-5183.575585111577, 39.93901643897862, -4537.580332088706],
+        [-5183.575554638583, 39.93901648971461, -4537.580383869595],
+    ];
+    assert!(lifted_join(lifted, raw));
+    assert!(!lifted_join(lifted, [raw[0], raw[1], raw[1]]));
+    for i in 0..3 {
+        let mut bad = raw;
+        bad[0][i] += 1e-8;
+        assert!(!lifted_join(lifted, bad));
+    }
+    let mut along_one = raw;
+    along_one[0] = std::array::from_fn(|k| lifted[0][k] + (lifted[1][k] - lifted[0][k]) * 1e-5);
+    assert!(!lifted_join(lifted, along_one));
+}
+
 // A narrow TIN wedge between road receivers can collapse on upload.
 // The roads have the same Source step down from all three TIN corners.
 // Verify the actual lifted XYZ triangle and the exact station on the
@@ -535,7 +599,7 @@ pub(super) fn road_cut(
                             let Some(wedges) = bands(coarse, e, b, &cast, 0, face) else {
                                 continue;
                             };
-                            if !index.lifted_terrain_face(owner.0, face, meter)? {
+                            if !index.lifted_terrain_face(owner.0, face, lifted_join, meter)? {
                                 continue;
                             }
                             for w in wedges.iter().filter(|w| w.len >= 3) {

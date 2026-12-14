@@ -129,6 +129,27 @@ fn actual_police_owner_enters_shared_snapshot_and_pair_without_loose_or_lease_du
     bridge.collide_owned_without_cycles(&mut motion,&mut traffic,&mut host,&Flat).unwrap();assert_eq!(motion.events().len(),1);assert!(motion.events()[0].detached.is_none());
     assert!(motion.loose().is_empty()&&traffic.agents().is_empty());assert!(ids.is_live(id));assert_eq!(host.vehicle.id(),id);
     bridge.refresh_poses_owned(&motion,&mut traffic,&mut host,&Flat).unwrap();assert!(host.pose.origin.into_iter().all(f64::is_finite));
+    struct Survey(bool, std::cell::Cell<usize>);
+    impl Ground for Survey {
+        fn ready(&self, _:f64, _:f64)->bool { self.0 }
+        fn height(&self, _:f64, _:f64)->f64 { self.1.set(self.1.get()+1); 0. }
+        fn solid(&self, _:f64, _:f64)->bool { false }
+    }
+    let mut contacts=native_motion_bridge::cycles::NativeCycleContacts::new(graph.budget()).unwrap();
+    let mut survey=Survey(false,Default::default());
+    let expected=host.pose.render_matrix_f64();
+    assert!(bridge.prepare_cycle_frame(&mut motion,&mut traffic,&mut host,&survey,&mut contacts,
+        ||panic!("unavailable support consumed the clock"),&|_|false).unwrap().is_none());
+    survey.0=true;
+    let mut consumed=0;
+    assert_eq!(bridge.prepare_cycle_frame(&mut motion,&mut traffic,&mut host,&survey,&mut contacts,
+        ||{consumed+=1;Ok(Some(1./60.))},&|_|false).unwrap(),Some(1./60.));
+    assert_eq!(consumed,1);
+    // Foreground and Police preflight, foreground retention and both owner refreshes.
+    assert_eq!(survey.1.get(),5*4);
+    assert_eq!(host.pose.render_matrix_f64(),expected);
+    assert_eq!(host.vehicle.id(),id);
+    assert!(ids.is_live(id));
 }
 
 #[test]

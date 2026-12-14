@@ -1419,11 +1419,58 @@ impl NativeMotionBridge {
         {
             return Err(Error::Motion(native_motion::Error::Unready));
         }
+        self.refresh_ready_poses(motion, traffic, host, world)
+    }
+
+    /// Keep a single preflight and its consumers in one exclusive borrow.
+    /// The rider clocks affect lean and animation only. They cannot change
+    /// ownership, tile readiness or the XY footprint. Extract transforms
+    /// AFTER advancing, including the new lean. Claims still preflight anew.
+    #[cfg(not(target_arch="wasm32"))]
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_cycle_frame(
+        &mut self,
+        motion: &mut NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &mut impl native_motion::HostBodies,
+        world: &impl Ground,
+        state: &mut cycles::NativeCycleContacts,
+        clock: impl FnOnce() -> anyhow::Result<Option<f64>>,
+        owns: &impl Fn(CityActorId) -> bool,
+    ) -> anyhow::Result<Option<f64>> {
+        if self.presentation_readiness_owned(motion, traffic, host, world)
+            .map_err(|e| anyhow::anyhow!("cycle presentation readiness: {e:?}"))?
+            != PresentationReadiness::Ready
+        {
+            return Ok(None);
+        }
+        let Some(dt) = clock()? else { return Ok(None) };
+        self.advance_cycle_presentation_owned(traffic, motion, dt, owns)
+            .map_err(|e| anyhow::anyhow!("cycle render clock: {e:?}"))?;
+        self.refresh_ready_poses(motion, traffic, host, world)
+            .map_err(|e| anyhow::anyhow!("cycle pre-claim poses: {e:?}"))?;
+        self.latch(state.refresh_poses().map_err(Error::Cycle))
+            .map_err(|e| anyhow::anyhow!("cycle contacts: {e:?}"))?;
+        Ok(Some(dt))
+    }
+
+    fn refresh_ready_poses(
+        &mut self,
+        motion: &NativeMotion,
+        traffic: &mut NativeTraffic,
+        host: &mut impl native_motion::HostBodies,
+        world: &impl Ground,
+    ) -> Result<(), Error> {
         let mut next = [None; 2];
         for (i, key) in host.keys().into_iter().flatten().enumerate() {
             let b = host.body(key).ok_or(Error::Ownership)?;
             let transform = match presentation::car_transform(b.car, b.support, world) {
-                Ok(p) => p,
+                Ok(p) => {
+                    if !b.held {
+                        host.refresh_transform(key, world).map_err(Error::Motion)?;
+                    }
+                    p
+                }
                 Err(presentation::ExtractError::Unready) if !host.controls(key) => b
                     .transform
                     .or_else(|| self.retained_transform(key))
@@ -1431,13 +1478,6 @@ impl NativeMotionBridge {
                 Err(_) => return self.latch(Err(Error::Pose)),
             };
             next[i] = Some((key, transform));
-            if !b.held {
-                match presentation::car_transform(b.car, b.support, world) {
-                    Ok(_) => host.refresh_transform(key, world).map_err(Error::Motion)?,
-                    Err(presentation::ExtractError::Unready) => (),
-                    Err(_) => return self.latch(Err(Error::Pose)),
-                }
-            }
         }
         for index in 0..host.external_count() {
             let key = host.external_key(index).ok_or(Error::Ownership)?;

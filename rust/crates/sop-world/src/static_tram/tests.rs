@@ -611,7 +611,7 @@ fn actual_praha_wenceslas_rail_receiver() {
 #[test]
 #[ignore = "recorded Hradcanska arrival and full Prague banks"]
 fn actual_praha_arrival_fan_and_cut_roads() {
-    for home in [TileId(49, 70), TileId(55, 69)] {
+    for home in [TileId(49, 70), TileId(55, 69), TileId(48, 70), TileId(49, 71)] {
         exercise_praha_projection(&[false], Some(home), true, true);
     }
 }

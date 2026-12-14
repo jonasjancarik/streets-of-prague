@@ -252,7 +252,7 @@ impl App {
 
 // Retain the exact already-ready chosen region before its Source mutation.
 // A false readiness result consumes no pin; current payload/ticket validation,
-// bounded49 membership and checked replacement still belong to SupportPins.
+// bounded CPU membership and checked replacement still belong to SupportPins.
 fn accepted_region(stream:&Streaming,world:&GroundView<'_>,pins:&mut Option<&mut support::SupportPins>,error:&mut Option<anyhow::Error>,bounds:[[f64;2];2])->bool{
     if error.is_some()||!world.source_crowd_region_ready(bounds){return false;}
     if let Some(pins)=pins.as_deref_mut()&&let Err(cause)=pins.capture(&stream.cache,&stream.coverage,Some(bounds)){*error=Some(cause);return false;}

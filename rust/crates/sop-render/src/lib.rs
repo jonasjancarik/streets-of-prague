@@ -1503,8 +1503,8 @@ impl Renderer {
                             }
                             material_state = state;
                         }
-                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                        pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.set_vertex_buffer(0, chunk.vertices());
+                        pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
                         if chunk.role==sop_world::render_roles::Role::GroundUtility{stats.utility_draws+=1;stats.utility_triangles+=u64::from(chunk.count)/3;}

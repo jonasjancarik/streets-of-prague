@@ -443,8 +443,8 @@ impl Renderer {
                     if skin {self.charles_stone.as_ref().expect("checked stone kit").bind(pass,chunk.double_sided,samples,&self.ground_mirror.as_ref().expect("actual ground kit").off);} else {pass.set_pipeline(source.world_pipeline(chunk.double_sided));pass.set_bind_group(1,source.empty_bind(),&[]);pass.set_bind_group(2,source.empty_bind(),&[]);}
                     bound = Some((chunk.double_sided,skin));
                 }
-                pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.set_vertex_buffer(0, chunk.vertices());
+                pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..chunk.count, 0, 0..1);
                 d.river_mirror_stone_draws+=u64::from(skin);
                 d.river_mirror_slab_draws += 1;

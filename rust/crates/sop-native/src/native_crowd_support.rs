@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-const CAPACITY: usize = 49;
+const CAPACITY: usize = sop_world::streaming::NATIVE_CPU_WORLDS;
 pub(crate) fn claimed_source_home<T>(cache:&Cache<T>,claimed:&[Option<Ticket>],ticket:Ticket,valid:impl FnOnce(&T)->bool)->bool{
     claimed.contains(&Some(ticket))&&cache.resident(ticket.tile).is_some_and(|r|r.ticket==ticket&&r.payload.as_ref().is_some_and(valid))
 }
@@ -46,7 +46,7 @@ impl SupportPins {
         })
     }
     /// Accepted CPU owners only, no new tile demand or speculative catchment.
-    /// Membership uses the existing prepaid 49-ticket vector.
+    /// Membership uses the existing prepaid CPU ticket vector.
     pub(super) fn capture_cohort<T>(&mut self, cache: &Cache<T>) -> Result<()> {
         ensure!(
             self.tickets.is_empty() && !self.published,

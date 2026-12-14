@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
-const HOMES: usize = crate::native_stream_wires::MAX_HOMES;
+const HOMES: usize = crate::native_physics_main::SOURCE_CHUNKS;
 struct Pending {
     key: Key,
     cancel: Arc<AtomicBool>,

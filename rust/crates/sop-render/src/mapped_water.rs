@@ -557,7 +557,7 @@ impl crate::Renderer {
                             .is_none_or(|n| n == c.count && k.indices.is_empty())
                         && k.indices
                             .iter()
-                            .all(|i| (i as u64) * 44 < c.vertices.size()),
+                            .all(|i| (i as u64) * 44 < c.sizes()[0] as u64),
                     "water exact kept indices"
                 );
             }

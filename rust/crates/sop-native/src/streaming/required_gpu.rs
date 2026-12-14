@@ -319,6 +319,16 @@ impl Streaming {
                         &self.cache, &self.tram_rails, &self.tram_bed, demand, tiles.slice(),
                     )
                 };
+                let retry = match retry {
+                    Err(error) if overlay_ground::capacity_error(&error)
+                        && self.cache.tile_limit()>49 && self.constructor_required
+                        && (self.constructor_tickets[0].is_some() || self.constructor_source_bounds().is_some()) => {
+                        overlay_ground::Plan::with_support(
+                            &self.cache,&self.tram_rails,&self.tram_bed,demand,tiles.slice(),
+                        )
+                    }
+                    other => other,
+                };
                 match retry {
                     Ok(plan) => plan,
                     Err(error) if overlay_ground::capacity_error(&error) && !self.retiring_images() => {
@@ -343,11 +353,7 @@ impl Streaming {
             }
             Err(error) => return Err(error),
         };
-        let mut complete = tiles;
-        for &id in ground.cpu.slice(){complete.add(id).with_context(||format!("projected ground receiver {id:?}"))?;}
-        for row in demand.iter().filter(|d| d.required || d.cpu_required) {
-            complete.add(row.tile).with_context(||format!("required support {:?} with {} image and {} receiver tiles",row.tile,tiles.len,ground.cpu.slice().len()))?;
-        }
+        let protected=ground.protected_count(demand,tiles.slice())?;
         ground.apply_existing(demand);
         demand.sort_unstable_by_key(|d| d.tile);
         demand.dedup_by(|a, b| {
@@ -374,7 +380,8 @@ impl Streaming {
                 d.tile,
             )
         });
-        let keep = 49 - missing;
+        // Borrow exactly the mandatory excess. Never grow the optional ring.
+        let keep = protected.max(49) - missing;
         self.view_distance.deferred += demand.len().saturating_sub(keep);
         demand.truncate(keep);
         let needed = demand.len() + missing;

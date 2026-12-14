@@ -2107,8 +2107,8 @@ impl Renderer {
                             kit.bind_base(&mut pass, double);
                             if double&&!chunk.double_sided {stats.underground_ground_base_draws+=1;}
                             if let Some(pair)=pair {pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
-                            pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                            pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+                            pass.set_vertex_buffer(0, chunk.vertices());
+                            pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
                             pass.draw_indexed(0..chunk.count, 0, 0..1);
                             stats.land_use_base_draws += 1;
                             stats.world_draws += 1;
@@ -2117,7 +2117,7 @@ impl Renderer {
                             if packet.atmospheric().is_some_and(|a|a.uniform.cutaway().cut[3]>0.){
                                 kit.bind_reveal_base(&mut pass);
                                 if let Some(pair)=pair{pair.draw_outside(&mut pass,chunk_id,chunk,&mut stats);}else{
-                                    pass.set_vertex_buffer(0,chunk.vertices.slice(..));pass.set_index_buffer(chunk.indices.slice(..),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..chunk.count,0,0..1);
+                                    pass.set_vertex_buffer(0,chunk.vertices());pass.set_index_buffer(chunk.indices(),wgpu::IndexFormat::Uint32);pass.draw_indexed(0..chunk.count,0,0..1);
                                     stats.land_use_base_draws+=1;stats.world_draws+=1;stats.triangles+=u64::from(chunk.count)/3;
                                 }
                             }
@@ -2176,8 +2176,8 @@ impl Renderer {
                             match (ground_kit,ground_bind) {(true,Some(g))=>{pass.set_bind_group(2,g,&[]);stats.ground_mirror_binds+=u64::from(mirror.is_some());}_=>pass.set_bind_group(2,&source.empty,&[])}
                             material_state = state;
                         }
-                        pass.set_vertex_buffer(0, chunk.vertices.slice(..));
-                        pass.set_index_buffer(chunk.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.set_vertex_buffer(0, chunk.vertices());
+                        pass.set_index_buffer(chunk.indices(), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..chunk.count, 0, 0..1);
                         stats.world_draws += 1;
                         if chunk.material==sop_world::MaterialFamily::KerbStone{if asphalt.is_some(){stats.surface_standard_draws+=1;stats.kerb_stone_draws+=1;stats.kerb_stone_triangles+=u64::from(chunk.count)/3;}else{stats.kerb_stone_fallback_draws+=1;}}

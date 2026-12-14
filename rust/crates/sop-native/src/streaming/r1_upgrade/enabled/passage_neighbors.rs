@@ -103,7 +103,7 @@ impl Streaming {
     pub(crate) fn retain_openings(&self, demand: &mut Vec<Demand>) {
         // Only after the complete real view/support union. These optional
         // CPU tickets cannot start a fetch or displace another page.
-        demand::keep_openings(demand, self.cache.tile_limit(), self.cache.residents().filter_map(|r| {
+        demand::keep_openings(demand, self.cache.tile_limit().min(49), self.cache.residents().filter_map(|r| {
             unfinished_opening(r.payload.as_ref()?).then_some(r.ticket.tile)
         }));
     }

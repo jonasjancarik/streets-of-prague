@@ -333,7 +333,11 @@ impl App {
             // camera exists. Retained CPU collision pages elsewhere are not births.
             let mut selected=[None;49];let mut len=0;
             for r in stream.cache.residents().filter(|r|r.payload.is_some()){
-                if stream.coverage.source_keeps_tile(r.ticket.tile,target,380.)?{selected[len]=Some(r.ticket.tile);len+=1;}
+                if stream.coverage.source_keeps_tile(r.ticket.tile,target,380.)? {
+                    anyhow::ensure!(len < selected.len(), "cold parking Source view exceeds 49 homes");
+                    selected[len]=Some(r.ticket.tile);
+                    len+=1;
+                }
             }
             selected
         };

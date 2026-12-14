@@ -605,6 +605,19 @@ fn possible_band(a:[[f64;3];3],i:usize,b:[[f64;3];3],j:usize,meter:&mut Meter<'_
     }
     Ok(true)
 }
+// Walkways and road lanes both use RoadDrape. Street depth lowers
+// the carriageway by exactly KERB_HEIGHT at a full step. Demand an
+// entire finer edge on the lifted coarse edge in XYZ, with opposite
+// interiors. Only use this virtual height for the station certificate.
+fn full_street_step(
+    coarse:&GroundTriangle,ce:usize,a:[[f64;3];3],
+    fine:&GroundTriangle,fe:usize,b:[[f64;3];3],
+)->Option<[Cell;2]>{
+    if !cast_matches(coarse,a) || !cast_matches(fine,b){return None;}
+    let raised=a.map(|[x,y,z]|[x,y+crate::kerb_height::KERB_HEIGHT,z]);
+    let upper=GroundTriangle{points:raised.map(|p|p.map(|v|f64::from(v as f32))),..*coarse};
+    bands(&upper,ce,raised,fine,fe,b)
+}
 fn bands(
     coarse: &GroundTriangle,
     ce: usize,
@@ -1233,7 +1246,16 @@ fn repair_union_mode<const REFINED:bool>(
                                         let f=GroundTriangle{points:raised.map(|p|p.map(|x|f64::from(x as f32))),..*fine};
                                         cast_band::<true,false,true>(coarse,ce,a,&f,fe,raised)
                                     }else{ordinary}
-                                }else{bands_overlapping(coarse,ce,a,fine,fe,b)}
+                                }else{
+                                    let ordinary=bands_overlapping(coarse,ce,a,fine,fe,b);
+                                    if ordinary.is_none() && index.road_drape(coarse).is_some()
+                                        && index.road_drape(coarse)==index.road_drape(fine) {
+                                        meter.tick(156)?;
+                                        let step=full_street_step(coarse,ce,a,fine,fe,b);
+                                        stepped=step.is_some();
+                                        step
+                                    }else{ordinary}
+                                }
                             }else{meter.tick(64)?;bands(coarse,ce,a,fine,fe,b)};
                             if let Some(wedges) = wedges {
                                 for w in &wedges {
@@ -1333,6 +1355,35 @@ mod native_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actual_hradcanska_draped_step_requires_two_exact_xyz_stations() {
+        let lane = [
+            [-5098.374981307698,38.229014282226565,-4553.1198359655145],
+            [-5080.613949844823,38.19901437523152,-4554.539688146698],
+            [-5098.341399169548,38.22891549721978,-4553.14004743755],
+        ];
+        let spoke = [
+            [-5080.66143151664,38.31909446319202,-4554.535939311792],
+            [-5080.660000000171,38.31908257481115,-4554.539999999986],
+            [-5080.661600048746,38.31909474745734,-4554.535926005626],
+        ];
+        let lower=receiver(lane,23054).tri;
+        let upper=receiver(spoke,1606).tri;
+        assert_eq!(upper.points[2],upper.points[0]);
+        assert!(bands(&lower,1,lane,&upper,2,spoke).is_none());
+        let pieces=full_street_step(&lower,1,lane,&upper,2,spoke).unwrap();
+        assert!(pieces.iter().any(|c|c.area().abs()>0.));
+        for corner in [0,2] {
+            for axis in 0..3 {
+                let mut gap=spoke;
+                gap[corner][axis]+=1e-8;
+                assert!(full_street_step(&lower,1,lane,&receiver(gap,1606).tri,2,gap).is_none());
+            }
+        }
+        let mut same_side=spoke;
+        same_side[1]=lane[0];
+        assert!(full_street_step(&lower,1,lane,&receiver(same_side,1606).tri,2,same_side).is_none());
+    }
     #[test]
     fn actual_tram_51_67_concave_cast_retains_two_interior_triangles() {
         let a = [

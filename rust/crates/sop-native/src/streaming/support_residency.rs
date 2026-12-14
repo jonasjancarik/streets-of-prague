@@ -74,7 +74,7 @@ pub(super) fn defer_images<T>(
 /// A subsequent request for the tile reinstates its ordinary priority.
 pub(super) fn reuse_support<T>(cache: &Cache<T>, demand: &mut Vec<Demand>) {
     const IDLE: u64 = u64::MAX - 1;
-    let limit = demand.capacity().min(cache.tile_limit());
+    let limit = demand.capacity().min(cache.tile_limit()).min(49);
     if demand.len() >= limit
         || cache.cpu_headroom() < WORKER_BYTES
         || cache.residents().any(|r| r.cpu_rejection.is_some())
