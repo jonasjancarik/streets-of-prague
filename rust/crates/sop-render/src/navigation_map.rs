@@ -1,4 +1,6 @@
 //! Retained native street-map view. Coordinates are map metres, never terrain.
+mod poster;
+use poster::{LAYERS, LIMITS, MARKS};
 use crate::minimap::{Layer, Segment};
 use anyhow::{Result, ensure};
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -88,6 +90,8 @@ pub struct Picture<'a> {
     pub frame: Frame,
     pub roads: Layer<'a>,
     pub outline: &'a [Segment],
+    pub outside: &'a [[f32; 2]],
+    pub latitude: f64,
 }
 
 const MAX_OUTLINE: usize = 4096;
@@ -105,13 +109,15 @@ struct Uniform {
 pub(crate) struct Gpu {
     roads: wgpu::Buffer,
     outline: wgpu::Buffer,
-    uniforms: [wgpu::Buffer; 5],
-    binds: [wgpu::BindGroup; 5],
-    pipelines: [[wgpu::RenderPipeline; 3]; 3],
+    uniforms: [wgpu::Buffer; LAYERS],
+    binds: [wgpu::BindGroup; LAYERS],
+    pipelines: [[wgpu::RenderPipeline; 4]; 3],
     format: wgpu::TextureFormat,
     frame: Option<Frame>,
     ends: [u32; 3],
     outline_count: u32,
+    outside_count: u32,
+    latitude: f64,
     uploaded: Option<(u64, u64)>,
     outline_owner: Option<u64>,
     uploads: u64,
@@ -121,6 +127,7 @@ pub struct Status {
     pub visible: bool,
     pub roads: u32,
     pub outline: u32,
+    pub outside_triangles: u32,
     pub buffer_bytes: u64,
     pub uploads: u64,
     pub frame: Option<Frame>,
@@ -198,18 +205,23 @@ impl Gpu {
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2],
                 })];
+                let mask = [Some(wgpu::VertexBufferLayout {
+                    array_stride: 8,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![0=>Float32x2],
+                })];
                 device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some("navigation map"),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: &shader,
-                        entry_point: Some(if kind == 1 { "line" } else { "background" }),
+                        entry_point: Some(match kind { 1 => "line", 3 => "boundary", _ => "background" }),
                         compilation_options: Default::default(),
-                        buffers: if kind == 1 { &buffers } else { &[] },
+                        buffers: match kind { 1 => &buffers, 3 => &mask, _ => &[] },
                     },
                     fragment: Some(wgpu::FragmentState {
                         module: &shader,
-                        entry_point: Some(["paper", "stroke", "markers"][kind]),
+                        entry_point: Some(["paper", "stroke", "markers", "shade"][kind]),
                         compilation_options: wgpu::PipelineCompilationOptions {
                             constants: &[("srgb_output", if format.is_srgb() { 1. } else { 0. })],
                             ..Default::default()
@@ -221,7 +233,7 @@ impl Gpu {
                         })],
                     }),
                     primitive: wgpu::PrimitiveState {
-                        topology: wgpu::PrimitiveTopology::TriangleStrip,
+                        topology: if kind == 3 { wgpu::PrimitiveTopology::TriangleList } else { wgpu::PrimitiveTopology::TriangleStrip },
                         ..Default::default()
                     },
                     depth_stencil: None,
@@ -241,6 +253,8 @@ impl Gpu {
             frame: None,
             ends: [0; 3],
             outline_count: 0,
+            outside_count: 0,
+            latitude: 0.,
             uploaded: None,
             outline_owner: None,
             uploads: 0,
@@ -256,6 +270,7 @@ impl Gpu {
             return Ok((0, 0));
         };
         p.frame.validate()?;
+        ensure!(p.latitude.abs() < 90., "map latitude");
         let roads_changed = self.uploaded != Some((p.frame.owner, p.roads.revision));
         let outline_changed = self.outline_owner != Some(p.frame.owner);
         if roads_changed {
@@ -264,6 +279,9 @@ impl Gpu {
         if outline_changed {
             ensure!(
                 p.outline.len() <= MAX_OUTLINE
+                    && p.outside.len().is_multiple_of(3)
+                    && p.outside.len() <= 2 * (MAX_OUTLINE - p.outline.len())
+                    && p.outside.iter().flatten().all(|v| v.is_finite() && v.abs() <= 1e7)
                     && p.outline.iter().all(|s| s
                         .a
                         .into_iter()
@@ -291,9 +309,18 @@ impl Gpu {
                 bytes += raw.len() as u64;
                 calls += 1;
             }
+            // The immutable outline and its exterior share one allocation and owner.
+            if !p.outside.is_empty() {
+                let raw = bytemuck::cast_slice(p.outside);
+                queue.write_buffer(&self.outline, size_of_val(p.outline) as u64, raw);
+                bytes += raw.len() as u64;
+                calls += 1;
+            }
+            self.outside_count = p.outside.len() as u32;
             self.outline_count = p.outline.len() as u32;
             self.outline_owner = Some(p.frame.owner);
         }
+        self.latitude = p.latitude;
         self.frame = Some(p.frame);
         Ok((bytes, calls))
     }
@@ -305,17 +332,10 @@ impl Gpu {
         f.height = height;
         f.validate()?;
         let r = rect(width, height, f.dpr)?;
+        let css_per_metre = f64::from(r.height) / (2. * f.half_height * f64::from(f.dpr));
+        let styles = poster::styles(poster::zoom(css_per_metre, self.latitude));
         for (i,uniform) in self.uniforms.iter().enumerate() {
-            let colour = if i == 3 {
-                [200. / 255., 36. / 255., 29. / 255., 1.]
-            } else {
-                [
-                    20. / 255.,
-                    13. / 255.,
-                    12. / 255.,
-                    if i < 3 { 0.65 } else { 1. },
-                ]
-            };
+            let (width_css, colour) = styles[i];
             let u = Uniform {
                 extent: [
                     width as f32,
@@ -335,20 +355,11 @@ impl Gpu {
                     .selected
                     .map_or([0.; 4], |p| [p[0] as f32, p[1] as f32, 1., 0.]),
                 colour,
-                settings: [
-                    if i == 3 {
-                        2.
-                    } else {
-                        crate::minimap::WIDTHS[i.min(2)] + 1.
-                    },
-                    if i == 3 { 1. } else { 0. },
-                    0.,
-                    0.,
-                ],
+                settings: [width_css, if i == LIMITS { 1. } else { 0. }, 0., 0.],
             };
             queue.write_buffer(uniform, 0, bytemuck::bytes_of(&u));
         }
-        Ok((5 * std::mem::size_of::<Uniform>() as u64, 5))
+        Ok(((LAYERS * size_of::<Uniform>()) as u64, LAYERS as u64))
     }
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, format: wgpu::TextureFormat) -> u64 {
         if self.frame.is_none() {
@@ -373,20 +384,31 @@ impl Gpu {
         for group in 0..3 {
             let end = self.ends[group];
             if end > start {
-                pass.set_bind_group(0, &self.binds[group], &[]);
-                pass.draw(0..4, start..end);
-                draws += 1;
+                for style in &self.binds[2 * group..2 * group + 2] {
+                    pass.set_bind_group(0, style, &[]);
+                    pass.draw(0..4, start..end);
+                    draws += 1;
+                }
             }
             start = end;
         }
+        if self.outside_count > 0 {
+            let offset = u64::from(self.outline_count) * size_of::<Segment>() as u64;
+            pass.set_pipeline(&self.pipelines[i][3]);
+            pass.set_bind_group(0, &self.binds[LIMITS], &[]);
+            pass.set_vertex_buffer(0, self.outline.slice(offset..));
+            pass.draw(0..self.outside_count, 0..1);
+            draws += 1;
+        }
         if self.outline_count > 0 {
-            pass.set_bind_group(0, &self.binds[3], &[]);
+            pass.set_pipeline(&self.pipelines[i][1]);
+            pass.set_bind_group(0, &self.binds[LIMITS], &[]);
             pass.set_vertex_buffer(0, self.outline.slice(..));
             pass.draw(0..4, 0..self.outline_count);
             draws += 1;
         }
         pass.set_pipeline(&self.pipelines[i][2]);
-        pass.set_bind_group(0, &self.binds[4], &[]);
+        pass.set_bind_group(0, &self.binds[MARKS], &[]);
         pass.draw(0..4, 0..1);
         draws + 1
     }
@@ -395,6 +417,7 @@ impl Gpu {
             visible: self.frame.is_some(),
             roads: self.ends[2],
             outline: self.outline_count,
+            outside_triangles: self.outside_count / 3,
             buffer_bytes: self.roads.size()
                 + self.outline.size()
                 + self.uniforms.iter().map(wgpu::Buffer::size).sum::<u64>(),

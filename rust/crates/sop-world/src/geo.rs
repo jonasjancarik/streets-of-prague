@@ -21,6 +21,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 */
 use anyhow::{Result, ensure};
+pub mod poster;
 const A: f64 = 6_378_137.;
 #[derive(Clone, Debug)]
 pub struct LocalProjection {

@@ -280,7 +280,9 @@ impl App {
         let world = GroundView::new(&mvp.world, self.streaming.as_ref());
         let result = (|| -> Result<bool> {
             // Main applies the one weather tail after Metro changes the clock.
-            self.metro_trip.tick(&mut self.progress, &world, dt)?;
+            if let Some(station) = self.metro_trip.tick(&mut self.progress, &world, dt)? {
+                self.ticket_notice.metro_station(station);
+            }
             self.ticket_notice.advance(dt);
             self.police.advance_inspector_notice(dt);
             if self.metro_trip.phase() != Some(Phase::Arriving) {
@@ -312,7 +314,8 @@ impl App {
             Ok(arrived) => {
                 if arrived {
                     self.street = None;
-                    if let Some(police)=&mut self.police.owner{police.wanted.forgive();}
+                    if let Some(police)=&mut self.police.owner{police.wanted.metro_arrival();}
+                    self.ticket_notice.metro_station(self.metro_trip.destination_name()?);
                     let dodging=self.metro_trip.take_dodging_arrival().context("Metro actual completion receipt absent")?;
                     if let Some(i)=&mut self.police.inspector{i.arrived(dodging,dodging.then(||self.camera_random.draw()),[self.game.walker.x,self.game.walker.y])?;}else{ensure!(!dodging,"actual inspector owner absent");}
                     self.native_follow

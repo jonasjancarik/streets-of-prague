@@ -600,9 +600,9 @@ impl State {
         self.rides_begun += 1;
         Ok(())
     }
-    pub fn tick(&mut self, progress: &mut Progress, world: &impl Ground, dt: f64) -> Result<()> {
+    pub fn tick(&mut self, progress: &mut Progress, world: &impl Ground, dt: f64) -> Result<Option<&str>> {
         if !self.active() {
-            return Ok(());
+            return Ok(None);
         }
         ensure!(
             dt.is_finite() && (0. ..=0.05).contains(&dt),
@@ -627,8 +627,16 @@ impl State {
             if u.arrived {
                 self.begin_arrival()?;
             }
+            if let Some(at) = u.announcement {
+                let net = &self.prepared.as_ref().context("Metro announcement owner")?.network;
+                return Ok(Some(&net.lines()[at.line].stops[at.stop].name));
+            }
         }
-        Ok(())
+        Ok(None)
+    }
+    pub fn destination_name(&self) -> Result<&str> {
+        let data = self.prepared.as_ref().context("Metro arrival owner")?;
+        Ok(&data.network.stations()[self.to.context("Metro destination")?].name)
     }
     fn begin_arrival(&mut self) -> Result<()> {
         let p = self.prepared.as_ref().unwrap();
@@ -1020,7 +1028,25 @@ mod fare_tests {
             rows.insert(0,"Street".into());
             assert_eq!(state.hit(&rows,rows.len()-2,1),Some(Hit::Skip));
             assert_eq!(state.hit(&rows,0,0),None);
+            state.ground=Some(0.);
+            let mut notices=Vec::new();
+            for _ in 0..4000 {
+                if let Some(name)=state.tick(&mut progress,&ReadyTrack,1./60.).unwrap(){
+                    notices.push(name.to_owned());
+                }
+                if state.phase()==Some(Phase::Arriving){break;}
+            }
+            assert_eq!(state.phase(),Some(Phase::Arriving));
+            assert_eq!(notices,[net.stations()[b].name.clone()]);
+            state.complete_arrival();
+            assert_eq!(state.destination_name().unwrap(),net.stations()[b].name);
         }
+    }
+    struct ReadyTrack;
+    impl Ground for ReadyTrack {
+        fn ready(&self, _: f64, _: f64) -> bool { true }
+        fn height(&self, _: f64, _: f64) -> f64 { 0. }
+        fn solid(&self, _: f64, _: f64) -> bool { panic!("no collision query underground") }
     }
     struct NoStreetQuery;
     impl Ground for NoStreetQuery {

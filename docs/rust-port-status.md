@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R485 map and Metro (14 Dec 2026)
+
+The start and navigation maps now use Prague’s exterior mask, Source zoom, road casings and screen-space street picking on known roads. Metro now posts actual dwell and arrival names and clears stale police sight at arrival. DX12 compilation, the real outline test and both Malostranská–Staroměstská timetable directions passed. Integrated visuals, full poster layers, wider transit and service resets remain open. No qualification change.
+
 ## R483 preview and R484 implementation (14 Dec 2026)
 
 R483 98d95613 replaces R481. High and Auto agree on all 16 initial parking homes, 2,157 cars and hatch draws 30414/30416. Exact live-list comparison failed because High also had three subsequent streaming additions. Wet drive, walk, Wenceslas guide at 3.16 m, device recovery, menu and fresh restores, Windows Continue, F5, H, map clicks and clean shutdown passed. Two distinct saves passed Source validation. Rainy Lidická High/Auto reached 98.67/98.43 FPS, frame p95 13.30/13.81 ms and 59.42/59.46 ticks/s. Corrected startup changes the population, so these are new baselines. No new full capability accepted. The existing launcher points to opt3 98d95613 from d349a4e61. Previous manifest and binary retained. Full-production wet receipt 1797274240646-39076 ran in 95 s. Removing 427 occluded chunks and 168,598 triangles gave identical PNG bytes against the uncropped reference. Summer 1797274353603-39984 took 187 s and reached the walk toward Můstek. Ordinary Windows Continue resumed on Lidická. Both save clocks advanced and exit was 0. No taxi arrival or release claim.

@@ -21,6 +21,9 @@ impl TicketNotice {
     pub fn picture(&self)->Option<sop_render::car_environment::frame::titles::Title>{
         sop_render::car_environment::frame::titles::Title::notice(&self.text,self.style,self.left)
     }
+    pub fn metro_station(&mut self, name: &str) {
+        self.show(name);
+    }
     pub fn seated(&mut self, variant:Option<&sop_core::vehicle::VariantIdentity>) {
         if let Some(v)=variant{
             // Source variantName formats the three fields only for display.

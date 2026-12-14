@@ -1,4 +1,5 @@
 //! Actual N/pointer map choice; no actor, route query side effects or clock.
+mod hits;
 use crate::{native_minimap, navigation::Navigation};
 use anyhow::{Context, Result, ensure};
 use sop_app::persistence::preferences::Lang;
@@ -64,6 +65,7 @@ struct Prepared {
     projection: LocalProjection,
     city: Outline,
     outline: Vec<Segment>,
+    outside: Vec<[f32; 2]>,
     roads: native_minimap::State,
     nearby: NearbyTiles,
     _memory: GraphMemory,
@@ -102,6 +104,7 @@ impl Prepared {
         }
         let p = Self {
             index: index.clone(),
+            outside: sop_world::geo::poster::exterior(&projection, &city.rings)?,
             projection,
             city,
             outline,
@@ -120,6 +123,7 @@ impl Prepared {
         size_of::<Self>()
             + self.roads.retained_bytes()
             + self.nearby.retained_bytes()
+            + self.outside.capacity() * size_of::<[f32; 2]>()
             + self.outline.capacity() * size_of::<Segment>()
             + self.city.rings.capacity() * size_of::<Vec<f64>>()
             + self
@@ -141,6 +145,9 @@ pub struct State {
     pending_point: Option<[f64; 2]>,
     pending_name: Option<Box<str>>,
     frame: Option<Frame>,
+    latitude: f64,
+    pick_radius: f64,
+    fit_on_open: bool,
     revision: Option<u64>,
     dirty: bool,
     note: Option<&'static str>,
@@ -189,6 +196,7 @@ impl State {
         }
         self.centre = me;
         self.half_height = 560.;
+        self.fit_on_open = true;
         self.selected = current.cloned();
         self.pending_point = None;
         self.pending_name = None;
@@ -207,6 +215,9 @@ impl State {
             clear: false,
             closed: false,
         };
+        if matches!(action, Action::ZoomIn | Action::ZoomOut) {
+            self.fit_on_open = false;
+        }
         match action {
             Action::Open => {}
             Action::Close => out.closed = true,
@@ -313,6 +324,8 @@ impl State {
             self.note = Some("outside");
             return Ok(false);
         }
+        // Keep the tap's original CSS scale during async street learning.
+        self.pick_radius = self.frame.map(hits::radius).transpose()?.unwrap_or(24. * 40_075_016.685_578_49 * geo[1].to_radians().cos() / (512. * 32768.));
         self.pending_point = Some(point);
         self.pending_name = None;
         self.selected = None;
@@ -326,39 +339,34 @@ impl State {
         };
         let p = self.prepared.as_mut().unwrap();
         let (mut edges, mut work) = (0usize, 0usize);
-        let mut best = 35.;
+        let mut best = f64::INFINITY;
         let mut name = [0u8; 256];
         let mut len = 0;
-        let known = nav.minimap_edges(coverage, point, 35., &mut p.nearby, |edge| {
+        // The route host guarantees only a bounded neighbourhood. At very
+        // low zoom use the additional streets already known beyond it.
+        let radius = self.pick_radius;
+        let extent = radius * (std::f64::consts::SQRT_2 + 0.5);
+        let required = extent.clamp(35., crate::native_route_interest::RADIUS);
+        if !nav.streets_ready(coverage, point, required, &mut p.nearby)? {
+            self.note = Some("loading");
+            return Ok(false);
+        }
+        nav.minimap_edges(coverage, point, extent, &mut p.nearby, |edge| {
             edges += 1;
             work += edge.raw().pts.len();
             ensure!(edges <= 16384 && work <= 131072, "map name query limit");
             if let Some(label) = edge.raw().name.as_deref().filter(|n| !n.is_empty()) {
                 ensure!(label.len() <= 256, "map street-name length");
-                for pair in edge.raw().pts.windows(2) {
-                    let (a, b) = (pair[0], pair[1]);
-                    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                    let d2 = dx * dx + dy * dy;
-                    let t = if d2 == 0. {
-                        0.
-                    } else {
-                        ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / d2
-                    }
-                    .clamp(0., 1.);
-                    let d = (point[0] - a[0] - dx * t).hypot(point[1] - a[1] - dy * t);
-                    if d < best {
-                        best = d;
-                        len = label.len();
-                        name[..len].copy_from_slice(label.as_bytes());
-                    }
+                if let Some(d) = hits::distance(&edge.raw().pts, point, radius)
+                    && d < best
+                {
+                    best = d;
+                    len = label.len();
+                    name[..len].copy_from_slice(label.as_bytes());
                 }
             }
             Ok(())
         })?;
-        if known.missing_tiles != 0 || known.known_tiles == 0 {
-            self.note = Some("loading");
-            return Ok(false);
-        }
         let label = if let Some(label) = self.pending_name.as_deref() {
             label
         } else if len == 0 {
@@ -397,6 +405,13 @@ impl State {
         }
         let p = self.prepared.as_mut().context("map owner absent")?;
         if self.dirty || self.revision != Some(nav.revision()) {
+            self.latitude = p.projection.to_lon_lat(self.centre[0], self.centre[1])?[1];
+            if self.fit_on_open {
+                let scale = dpr.clamp(0.5, 2.);
+                let rect = sop_render::navigation_map::rect(width, height, scale)?;
+                self.half_height = hits::initial_extent(rect.height, scale, self.latitude);
+                self.fit_on_open = false;
+            }
             p.roads.reset_scene();
             let radius = (self.half_height * 1.5).min(5000.);
             p.roads.update(
@@ -411,7 +426,7 @@ impl State {
                 dpr,
                 |centre, _, builder| {
                     nav.minimap_edges(coverage, centre, radius, &mut p.nearby, |edge| {
-                        builder.add(edge)
+                        builder.add_poster(edge)
                     })
                 },
             )?;
@@ -453,6 +468,8 @@ impl State {
                 ends: [0; 3],
             }),
             outline: &p.outline,
+            outside: &p.outside,
+            latitude: self.latitude,
         })
     }
 

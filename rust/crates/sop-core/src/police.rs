@@ -427,6 +427,12 @@ impl Wanted {
         self.known = None;
         self.headed = None;
     }
+    /// main.ts onArrive runs both operations after teleportTo succeeds.
+    /// Other forgiveness callers do not change the last sight observation.
+    pub fn metro_arrival(&mut self) {
+        self.forgive();
+        self.seen = false;
+    }
     pub fn forgive(&mut self) {
         self.heat = 0.;
         self.lose = 0.;
@@ -667,6 +673,20 @@ mod tests {
             riding: false,
             duty: false,
         }
+    }
+    #[test]
+    fn metro_arrival_clears_sight_before_the_next_street_step() {
+        let budget = GraphBudget::new(Default::default());
+        let mut wanted = Wanted::new(&budget, 4.).unwrap();
+        let mut eyes = Eyes { seen: true, witnesses: 1, limit: 50. };
+        wanted.update(1. / 60., me(), &mut eyes, &mut || panic!("stationary")).unwrap();
+        assert!(wanted.seen());
+        wanted.reset_scene();
+        assert!(wanted.seen());
+        wanted.metro_arrival();
+        assert!(!wanted.seen());
+        assert_eq!(wanted.heat(), 0.);
+        assert_eq!(wanted.stars(), 0);
     }
     #[test]
     fn source_witness_heat_speeding_order_and_owned_retirement() {

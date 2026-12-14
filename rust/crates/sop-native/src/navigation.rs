@@ -163,6 +163,11 @@ impl Navigation {
         // retirement keys to a replacement graph or restore a retired World.
         loop{let tile=self.tiles.iter().find(|(_,r)|r.worlds==0&&!r.metadata).map(|(tile,_)|*tile);let Some(tile)=tile else{break;};self.release_unowned(tile);}
     }
+    pub fn streets_ready(&self, coverage: &Coverage, point: [f64; 2], radius: f64, nearby: &mut NearbyTiles) -> anyhow::Result<bool> {
+        coverage.around(point, radius, nearby)?;
+        Ok(!nearby.entries().is_empty() && nearby.entries().iter().all(|&(_, tile)| self.receipt(tile).is_some()))
+    }
+
     /// Read-only loaded subset in the source TileWorld.around/receipt order.
     /// Borrowed edges only: no retained Arc, graph mutation, I/O or allocation.
     #[allow(dead_code, reason = "Native minimap host wiring lands separately")]

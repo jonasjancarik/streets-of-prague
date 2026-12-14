@@ -14,6 +14,13 @@ fn clip(point:vec2<f32>)->vec4<f32>{return vec4(point/map.extent.xy*vec2(2.,-2.)
 fn colour(rgb:vec3<f32>,alpha:f32)->vec4<f32> {let linear=select(rgb/12.92,pow((rgb+.055)/1.055,vec3(2.4)),rgb>vec3(.04045));return vec4(select(rgb,linear,srgb_output),alpha);}
 fn inside(p:vec2<f32>)->bool{return all(p>=map.rect.xy)&&all(p<=map.rect.xy+map.rect.zw);}
 fn segment_distance(p:vec2<f32>,a:vec2<f32>,b:vec2<f32>)->f32{let d=b-a;return length(p-a-d*clamp(dot(p-a,d)/max(dot(d,d),.000001),0.,1.));}
+@vertex fn boundary(@location(0) point:vec2<f32>)->Out {
+    var o:Out;o.clip=clip(pixel(point));o.a=vec2(0.);o.b=vec2(0.);return o;
+}
+@fragment fn shade(o:Out)->@location(0) vec4<f32>{
+    if(!inside(o.clip.xy)){discard;}
+    return colour(vec3(20.,13.,12.)/255.,0.7);
+}
 @fragment fn paper(o:Out)->@location(0) vec4<f32> {return colour(vec3(236.,228.,214.)/255.,1.);}
 @fragment fn stroke(o:Out)->@location(0) vec4<f32>{if(!inside(o.clip.xy)){discard;}let a=clamp(map.settings.x*map.extent.z*.5+.5-segment_distance(o.clip.xy,o.a,o.b),0.,1.)*map.colour.w;if(a<=0.){discard;}return colour(map.colour.xyz,a);}
 @fragment fn markers(o:Out)->@location(0) vec4<f32>{let p=o.clip.xy;if(!inside(p)){discard;}let dpr=map.extent.z;let ink=vec3(20.,13.,12.)/255.;
