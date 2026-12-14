@@ -36,6 +36,29 @@ impl Outline {
         odd
     }
 }
+
+// Use a three CSS pixel tolerance for shaky clicks. Keep the world point
+// beneath the initial press fixed regardless of redraw or event cadence.
+#[derive(Clone,Copy,Debug)]
+pub(super) struct Drag {
+    pixel:[f64;2],
+    anchor:[f64;2],
+    moved:bool,
+}
+impl Drag {
+    pub fn begin(frame:Frame,pixel:[f64;2])->Option<Self>{
+        Some(Self {pixel,anchor:frame.point(pixel).ok()??,moved:false})
+    }
+    fn centre(&mut self,frame:Frame,pixel:[f64;2])->Option<[f64;2]>{
+        let d=(pixel[0]-self.pixel[0]).hypot(pixel[1]-self.pixel[1]);
+        if !self.moved && d < 3.*f64::from(frame.dpr){return None;}
+        self.moved=true;
+        let here=frame.point(pixel).ok()??;
+        Some(std::array::from_fn(|i|frame.centre[i]+(self.anchor[i]-here[i])))
+    }
+    pub fn moved(&self)->bool{self.moved}
+}
+
 struct Prepared {
     index: Arc<MapIndex>,
     projection: LocalProjection,
@@ -225,6 +248,18 @@ impl State {
             self.dirty = true;
         }
         Ok(out)
+    }
+    pub(super) fn pan(&mut self, drag:&mut Drag,pixel:[f64;2])->bool{
+        if !self.active || self.search_active(){return false;}
+        let Some(frame)=self.frame else{return false;};
+        let Some(centre)=drag.centre(frame,pixel) else{return false;};
+        let Some(p)=self.prepared.as_ref()else{return false;};
+        self.centre=std::array::from_fn(|i|centre[i].clamp(-p.index.origin[i],p.index.size[i]-p.index.origin[i]));
+        self.dirty=true;
+        true
+    }
+    pub(super) fn footer(&self,row:usize)->Option<&str>{
+        (4..=5).contains(&row).then(|| self.rows[row].as_str())
     }
     pub fn pointer(
         &mut self,
@@ -552,5 +587,25 @@ impl State {
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"profile":"native_known_local_street_map","active":self.active,"frame":self.frame,"selected":self.selected,"pending_point":self.pending_point,"note":self.note,"revision":self.revision,"roads":self.prepared.as_ref().map(|p|p.roads.status()),"reserved_bytes":if self.prepared.is_some(){BYTES}else{0},"retained_bytes":self.prepared.as_ref().map_or(0,Prepared::retained_bytes),"source_poster_map":false,"search":self.search().map(|s|s.status())})
+    }
+}
+
+#[cfg(test)]
+mod drag_tests {
+    use super::*;
+    #[test]
+    fn drag_preserves_the_world_point_across_redraws_without_selecting_it() {
+        let f=Frame{owner:1,width:960,height:640,dpr:1.,half_height:235.,
+            centre:[12.,34.],road_centre:[12.,34.],me:[0.;2],heading:0.,selected:None};
+        let mut drag=Drag::begin(f,[480.,385.]).unwrap();
+        assert_eq!(drag.centre(f,[482.,385.]),None);
+        assert!(!drag.moved());
+        let next=drag.centre(f,[520.,410.]).unwrap();
+        assert_eq!(next,[-28.,59.]);
+        let moved=Frame{centre:next,..f};
+        assert_eq!(drag.centre(moved,[520.,410.]),Some(next));
+        assert_eq!(drag.centre(moved,[480.,385.]),Some(f.centre));
+        assert!(drag.moved());
+        assert!(Drag::begin(f,[0.,0.]).is_none());
     }
 }

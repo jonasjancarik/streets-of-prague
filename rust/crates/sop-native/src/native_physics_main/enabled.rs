@@ -323,6 +323,10 @@ impl State {
             _=>AirError::Invalid,
         })
     }
+    pub fn flight_contact_motion(&self,input:&crate::native_physics::actors::Snapshot)->Option<([f64;3],[f64;3])>{
+        let scene=self.scene.as_deref()?;
+        scene.flight_contact_motion(self.epoch,scene.steps(),input)
+    }
     pub fn flight_person_readback(&self,expected:&crate::native_physics::actors::Snapshot)->bool{self.scene.as_deref().is_some_and(|s|s.flight_person_readback(self.epoch,s.steps(),expected))}
     pub fn player_air_readback(&self,key:sop_core::helicopter::Key,expected:sop_core::helicopter::Snapshot)->bool{
         self.scene.as_deref().is_some_and(|s|s.player_air_readback(self.epoch,s.steps(),key,expected))
@@ -441,7 +445,14 @@ impl State {
         scene.set_r2_rail_footprints(input).map_err(|e|anyhow::anyhow!("R2 actual rail support footprint: {e:?}"))?;
         scene.set_r2_walker_support(walker).map_err(|e|anyhow::anyhow!("R2 Walker support footprint: {e:?}"))?;
         scene.set_r2_ridden_footprints(ridden).map_err(|e|anyhow::anyhow!("R2 ridden support pins: {e:?}"))?;
-        match scene.prepare_r2_support_original(original,owned.map(|(_,c,m)|(c,m))){
+        let home=self.home.context("R2 bin Home absent")?;
+        let support=scene.prepare_r2_support_original(original,owned.map(|(_,c,m)|(c,m)));
+        match support.and_then(|()|match cache{
+            None=>Ok(()),
+            Some(cache)=>scene.reconcile_bins(epoch,home,input,|ticket|{
+                cache.resident(ticket.tile).filter(|r|r.ticket==ticket)?.payload.as_ref()?.bins.as_ref().ok()?.as_ref()
+            }),
+        }){
             Ok(())=>{},
             Err(crate::native_physics::Error::Support(_))=>{
                 self.refresh_demands(anchor)?;
@@ -801,8 +812,15 @@ impl State {
     pub fn board_pose(&self,epoch:u64,board:&sop_world::building_close::Board)->Result<Option<[[f64;4];4]>>{
         let Some(scene)=&self.scene else{return Ok(None);};scene.board_pose(epoch,board).map_err(|e|anyhow::anyhow!("actual board pose: {e:?}"))
     }
-    pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool)->Result<()>{
-        if let Some(scene)=&mut self.scene{scene.kick_boards(epoch,walker,level,active).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
+    pub fn kick_bins(&mut self,epoch:u64,walker:&sop_core::player::Walker,gz:Option<f64>,
+        draw:&mut dyn FnMut()->f64,emit:impl FnMut(crate::native_physics::foot_bin::Kick,&mut dyn FnMut()->f64))->Result<()>{
+        if let Some(scene)=&mut self.scene{
+            scene.kick_bins(epoch,walker,gz,draw,emit).map_err(|e|anyhow::anyhow!("Source bin kick: {e:?}"))?;
+        }
+        Ok(())
+    }
+    pub fn kick_boards(&mut self,epoch:u64,walker:&sop_core::player::Walker,level:i32,active:bool,draw:&mut dyn FnMut()->f64)->Result<()>{
+        if let Some(scene)=&mut self.scene{scene.kick_boards(epoch,walker,level,active,draw).map_err(|e|anyhow::anyhow!("actual Source board foot contact: {e:?}"))?;}Ok(())
     }
     pub fn with_tree_knocks(&mut self,epoch:u64,mut consume:impl FnMut(crate::native_physics::trunks::TreeKnock)->Result<()>)->Result<()> {
         if let Some(scene)=&mut self.scene{for hit in scene.take_tree_knocks(epoch).map_err(|e|anyhow::anyhow!("Source tree receipt: {e:?}"))?.into_iter().flatten(){consume(hit)?;}}Ok(())

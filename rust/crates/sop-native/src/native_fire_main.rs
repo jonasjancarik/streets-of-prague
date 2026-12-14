@@ -352,12 +352,7 @@ impl App {
         if self.fire.pending() || self.game.paused || self.game.boarding.active() {
             return true;
         }
-        use sop_core::driving::Beacon;
-        self.game.car.beacon = Some(match self.game.car.beacon.unwrap_or(Beacon::Lights) {
-            Beacon::Lights => Beacon::Siren,
-            Beacon::Siren => Beacon::Off,
-            Beacon::Off => Beacon::Lights,
-        });
+        self.ticket_notice.switch_beacon(&mut self.game.car.beacon,self.pause_menu.status().language);
         true
     }
     /// Same current canonical map/model and actual global selector budget.

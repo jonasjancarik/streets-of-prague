@@ -51,13 +51,26 @@ fn deep(d: &District, x: f64, y: f64) -> bool {
     true
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Banner {
+    #[default]
+    Normal,
+    Alert,
+    Card,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Title {
     name: Name,
     pub alpha: f32,
     pub dy: f32,
+    pub(crate) banner: Option<Banner>,
 }
 impl Title {
+    pub fn notice(text:&str,style:Banner,left:f64)->Option<Self>{
+        if !left.is_finite() || left<=0. {return None;}
+        Some(Self{name:Name::new(text)?,alpha:left.min(1.) as f32,dy:0.,banner:Some(style)})
+    }
     pub fn text(&self) -> &str {
         self.name.text()
     }
@@ -129,6 +142,7 @@ impl Titles {
             name,
             alpha: enter * (1. - ease((t - 0.72) / 0.28)),
             dy: 10. * (1. - enter),
+            banner: None,
         })
     }
     pub fn update<'a>(

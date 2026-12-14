@@ -503,10 +503,11 @@ impl CycleView {
         ensure!(self.claims_finished, "unfinished native cycle claims");
         input.validate()?;
         self.figure_size = if life_size { 1. } else { 1.35 };
-        self.crowd_ids.sort_unstable();
-        ensure!(self.crowd_ids.windows(2).all(|p| p[0] != p[1]), "duplicate native extra Crowd ID");
+        // Only a completed plan certifies the retained sorted full-ID set.
+        // Consume that certificate even if this call fails halfway through.
+        // Camera hysteresis, grouping and claims still run on every pose.
+        let prior=self.input.take().is_some();
         self.poses.clear();
-        self.ids.clear();
         for p in poses {
             ensure!(
                 self.poses.len() < self.cycle_limit,
@@ -516,15 +517,25 @@ impl CycleView {
                 [p.x, p.y, p.height, p.h].into_iter().all(f64::is_finite),
                 "invalid native cycle source pose"
             );
-            self.ids.push(p.id.encoded());
             self.poses.push(p);
         }
-        self.ids.sort_unstable();
-        self.slot_indices.retain(|id,index|{let keep=self.ids.binary_search(&id.encoded()).is_ok();if !keep{self.slots[*index]=None;self.mounted[*index]=None;self.free_slots.push(*index);}keep});
-        ensure!(
-            self.ids.windows(2).all(|p| p[0] != p[1]),
-            "duplicate native cycle owner"
-        );
+        let same=prior && self.poses.len()==self.selected.len()
+            && self.poses.iter().zip(&self.selected).all(|(p,s)|p.id==s.id);
+        if !same {
+            self.ids.clear();
+            self.ids.extend(self.poses.iter().map(|p|p.id.encoded()));
+            self.ids.sort_unstable();
+            ensure!(self.ids.windows(2).all(|p|p[0]!=p[1]),"duplicate native cycle owner");
+            self.slot_indices.retain(|id,index|{
+                let keep=self.ids.binary_search(&id.encoded()).is_ok();
+                if !keep{
+                    self.slots[*index]=None;
+                    self.mounted[*index]=None;
+                    self.free_slots.push(*index);
+                }
+                keep
+            });
+        }
         ensure!(
             self.poses.iter().filter(|p| p.rider.is_some()).count() <= MAX_MOUNTED,
             "native mounted rider preview capacity"
@@ -695,8 +706,16 @@ impl CycleView {
                 "native extra Crowd capacity"
             );
             self.crowd_ids.push(p.id.encoded());
-            ensure!(self.ids.binary_search(&p.id.encoded()).is_err(),"same full ID owns a cycle and civilian picture");
             self.people.push(p);
+        }
+        // Validate this frame before drawing it. Merge the two sorted sets
+        // without changing the order used for actual avatar selection.
+        self.crowd_ids.sort_unstable();
+        ensure!(self.crowd_ids.windows(2).all(|p| p[0] != p[1]), "duplicate native extra Crowd ID");
+        let mut cycles=self.ids.iter().copied().peekable();
+        for &id in &self.crowd_ids {
+            while cycles.next_if(|v|*v<id).is_some() {}
+            ensure!(cycles.peek()!=Some(&id),"same full ID owns a cycle and civilian picture");
         }
         self.poses.clear();
         for p in poses {

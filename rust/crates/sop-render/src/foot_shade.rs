@@ -206,7 +206,7 @@ impl Ready {
         pass: &mut wgpu::RenderPass<'a>,
         stone: &'a ReadyNativeStone,
         windows: &'a ReadyNativeWindow,
-        matrix: [[f32; 4]; 4],
+        main:crate::source_scene::MainView<'_>,
         pages: &std::collections::BTreeMap<Ticket, crate::pages::Page>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
@@ -228,9 +228,14 @@ impl Ready {
                 material: Default::default(),
                 role: Default::default(),
             }
-            .visible(matrix);
+            .visible(*main.matrix);
             if !visible {
                 stats.foot_shade_culled += 1;
+                continue;
+            }
+            if main.hidden(bounds) {
+                stats.foot_shade_culled+=1;
+                stats.omitted_street_part(tile.indices.iter().map(|p|u64::from(p.count)/3).sum());
                 continue;
             }
             pass.set_vertex_buffer(0, tile.vertices.as_ref().unwrap().slice(..));

@@ -110,6 +110,8 @@ pub(crate) fn claim_parking_sources(cache:&Cache<PreparedTile>,index:&Arc<MapInd
     claimed.fill(None);for (slot,ticket) in claimed.iter_mut().zip(tickets){*slot=Some(*ticket);}Ok(true)
 }
 pub struct Streaming {
+    #[cfg(feature="rapier-physics")]
+    pub(super) bridge_rims:Option<crate::native_bridge::Cache>,
     gpu_profile:gpu_profile::Profile,
     memory:gpu_profile::Governor,
     pub(crate) shadow_gpu:sop_world::streaming::TemporaryGpu,
@@ -629,6 +631,7 @@ impl Streaming {
             "requested":self.bin_catalogue.is_some()||self.bin_catalogue_error.is_some(),
             "catalogue_error":self.bin_catalogue_error,
             "catalogue_bytes":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.retained_bytes()),
+            "mapped_kind_counts":self.bin_catalogue.as_ref().map(|c|c.mapped_counts()),
             "catalogue_rows":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.mapped_bins()),
             "survey_rows":self.bin_catalogue.as_ref().map_or(0,|catalogue|catalogue.survey_rows()),
             "map_scope":self.map_scope.as_ref().map(|scope|scope.status()),
@@ -721,6 +724,8 @@ impl Streaming {
         let mut built_up=crate::native_built_up::State::new(&index,&cache,crate::navigation::BUILT_UP_RECEIPTS)?;
         built_up.refresh(&index,&cache,navigation.revision(),navigation.built_up_receipts())?;
         Ok(Self {
+            #[cfg(feature="rapier-physics")]
+            bridge_rims:if r2{Some(crate::native_bridge::Cache::new(&cache)?)}else{None},
             gpu_profile,
             memory:Default::default(),
             umbrellas:None,spray:None,light_fx:None,
@@ -907,6 +912,210 @@ impl Streaming {
     pub fn invalidate(&mut self) {
         self.last_demand = None;
     }
+    // Prioritize the mandatory neighbourhood before warming the optional
+    // eye tier around the seed. No render upload, constructor, Scene
+    // admission or simulated tick belongs to the adapter notification.
+    pub(super) fn queue_cold_view(&mut self,point:[f64;2])->Result<()> {
+        if !self.signs_requested || self.source.inner.dynamic_country().is_some()
+            || self.cache.residents().count()!=1 || self.cache.counts().pending_jobs!=0
+            {return Ok(());}
+        let seed=self.cache.residents().next().unwrap();
+        if seed.payload.is_none() || self.coverage.at(point)!=Some(seed.ticket.tile){return Ok(());}
+        let Some(radius)=self.memory.collision_lookahead() else{return Ok(());};
+        let ring=cold_player_ring(&self.coverage,point,seed.ticket.tile,self.index(),radius,self.cache.tile_limit())?;
+        if ring.len()>self.cache.tile_limit(){return Ok(());}
+        let retired=self.cache.reconcile(ring)?;
+        anyhow::ensure!(retired.is_empty(),"cold local view displaced seed");
+        Ok(())
+    }
+
+    pub(super) fn pump_cold_view(&mut self,game:&sop_core::play::Game,
+        physics:&crate::native_physics_main::State,runtime:&tokio::runtime::Runtime,
+        proxy:&EventLoopProxy<Event>)->Result<()> {
+        if self.memory.collision_lookahead().is_none() || !self.physics_jobs.is_empty()
+            || self.cache.counts().pending_jobs!=0 || !self.cache.residents().any(|r|r.readiness==Readiness::Queued)
+            || physics.pending_jobs()!=0 || self.optional_source_jobs()!=0 {return Ok(());}
+        if !self.memory.below_targets(self.cache.counts(),self.gpu_profile.bytes()-self.cache.gpu_capacity()){return Ok(());}
+        self.worker_pool.set_phase(false,true,false);
+        self.restore_r1_worker();
+        self.dispatch_world_tiles(game,Some(physics),runtime,proxy,0)
+    }
+
+    fn dispatch_world_tiles(&mut self,game:&sop_core::play::Game,
+        physics:Option<&crate::native_physics_main::State>,runtime:&tokio::runtime::Runtime,
+        proxy:&EventLoopProxy<Event>,external:usize)->Result<()> {
+        // Only typed retained-capacity failures are automatically requeued.
+        // Their measured-size permit must exist before requests marks Loading.
+        self.cache.requeue_cpu_capacity();
+        let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
+        let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>;2]=[None,None];
+        let mut reserved=0;
+        let worker_budget=self.r1_worker_budget();
+        let constructor_budget=self.constructor_worker_budget();
+        let constructor_support=self.constructor_source_bounds();
+        let mut idle_worker=self.take_r1_worker();
+        let worker_lent=self.r1_worker_lent();
+        let optional_worker=self.worker_pool.optional_jobs()!=0;
+        let coverage=&self.coverage;
+        // Two independent ordinary tiles may share the existing job window.
+        // Never pass a capture, paid retry or country generation in the queue.
+        let mut pairable=self.signs_requested && self.source.inner.dynamic_country().is_none()
+            && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
+            && !self.memory.pressure() && self.parking_wire_priority().is_none();
+        let tickets=self.cache.requests_admitted(external,|cache,ticket| {
+            let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
+            let worker_budget=if constructor&&!physics.is_some_and(|p|p.capture_required(ticket.tile)){constructor_budget}else{worker_budget};
+            if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()&&!r.cpu_required()) {return false;}
+            if !physics.is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)&&!self.signs_requested{
+                if cache.resident(ticket.tile).is_none_or(|r|r.cpu_rejection.is_none()){return true;}
+                if retry_reserved==retry_permits.len(){return false;}
+                let Some(rejection)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)else{return false;};
+                let headroom_before=cache.cpu_headroom();
+                let Some(permit)=cache.reserve_retained_retry(ticket)else{return false;};
+                retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
+                retry_permits[retry_reserved]=Some(permit);retry_reserved+=1;return true;
+            }
+            if worker_lent || optional_worker || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
+            pairable &= !physics.is_some_and(|p|p.capture_required(ticket.tile))
+                && !self.source.inner.needs_country_worker(ticket.tile)
+                && cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none());
+            if reserved!=0 {
+                if reserved!=1 || !pairable {return false;}
+                let (_,first,budget)=permits[0].as_ref().expect("first admitted source loan");
+                let Some(permit)=worker_pool::reserve_companion(cache,first,*budget,worker_budget) else {
+                    pairable=false;
+                    return false;
+                };
+                permits[1]=Some((ticket,permit,worker_budget));
+                reserved+=1;
+                return true;
+            }
+            let bounded_required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required())
+                && !physics.is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)
+                && matches!(worker_budget,sop_world::tile_job::physics_budget::WorkerBudget::SourceGround|sop_world::tile_job::physics_budget::WorkerBudget::Generated);
+            if bounded_required
+                && let Some(rejection)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
+            {
+                if retry_reserved==retry_permits.len(){return false;}
+                let headroom_before=cache.cpu_headroom();
+                let Some(retry)=worker_pool::reserve_measured_retry(cache,ticket,worker_budget,&mut idle_worker)else{return false;};
+                retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
+                retry_permits[retry_reserved]=Some(retry.retained);retry_reserved+=1;
+                permits[reserved]=Some((ticket,retry.worker,retry.budget));reserved+=1;return true;
+            }
+            if bounded_required {
+                let Some((permit,budget))=worker_pool::reserve_available_worker(cache,worker_budget,&mut idle_worker)else{return false;};
+                permits[reserved]=Some((ticket,permit,budget));reserved+=1;return true;
+            }
+            // Preserve the existing conservative capture worker overlap.
+            if let Some(rejected)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
+                && cache.cpu_headroom()<(if idle_worker.is_some(){0}else{worker_budget.bytes()}).saturating_add(rejected.needed_bytes){return false;}
+            // Idle credit is lent, never reserved twice.
+            let Some(permit)=idle_worker.take().or_else(||cache.reserve_temporary_cpu(worker_budget.bytes())) else{return false;};
+            if permit.bytes()<worker_budget.bytes(){idle_worker=Some(permit);return false;}
+            permits[reserved]=Some((ticket,permit,worker_budget));reserved+=1;
+            true
+        });
+        if let Some(permit)=idle_worker {self.worker_pool.give_back(permit);}
+        for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
+        let mut previous:Option<tokio::task::JoinHandle<()>>=None;
+        for ticket in tickets {
+            let capture=physics.is_some_and(|p|p.capture_required(ticket.tile));
+            let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
+            let worker_budget=if constructor&&!capture{constructor_budget}else{worker_budget};
+            let source_worker=capture||self.source.inner.needs_country_worker(ticket.tile)||self.signs_requested;
+            let ground_work=physics.map_or(Default::default(),|p|p.source_ground_work_profile());
+            let roof_clutter=self.roof_clutter;let signs_requested=self.signs_requested;let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
+            let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
+            let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
+            let map_scope=self.map_scope.clone();
+            let mut prepared=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_,_)|*t==ticket)).and_then(Option::take);
+            // No change to demand, Scene admission or the order of the funded jobs.
+            // Retain the same IR a later mandatory replacement would have to rebuild.
+            let player=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
+            let centre=[(f64::from(ticket.tile.0)+0.5)*index.tile-index.origin[0],
+                        (f64::from(ticket.tile.1)+0.5)*index.tile-index.origin[1]];
+            let warm=!capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
+                && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
+                && physics.is_some_and(|p|p.requested())
+                && source.inner.dynamic_country().is_none()
+                && self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none())
+                && self.memory.collision_lookahead().is_some_and(|radius|
+                    worker_pool::near_source(player,centre,index.tile,radius))
+                && prepared.as_mut().is_some_and(|(_,permit,budget)|
+                    worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()));
+            let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);
+            let permit=prepared.map(|(_,permit,_)|Arc::new(permit));
+            anyhow::ensure!(source_worker==permit.is_some(),"Source worker reservation mismatch");
+            anyhow::ensure!(permit.as_ref().is_none_or(|p|p.bytes()>=worker_budget.bytes()),"R1 capture recipe not reserved");
+            let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take).map(Arc::new);
+            let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
+            let cancel=source_worker.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
+            if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
+            let prior=previous.take();
+            let job=runtime.spawn(async move {
+                let build=|capture:bool|{
+                    let facades=facades.clone();let index=index.clone();let sources=sources.clone();
+                    let catalogue=catalogue.clone();let cancel=cancel.clone();let source=source.clone();
+                    let map_scope=&map_scope;let permit=&permit;let retry_permit=&retry_permit;
+                    async move {
+                    let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
+                    let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
+                    bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
+                    if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else if source_worker{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
+                    if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&crate::native_physics_io::Capped(&source),&index,context,Default::default(),&check).await?;}}
+                    // After the shell: its neighbour shapes are reused for the sky view.
+                    if let Some(scope)=&country{bytes.fetch_ground_relief(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index).await;}else if source_worker{bytes.fetch_ground_relief(&crate::native_physics_io::Capped(&source),&index).await;}else{bytes.fetch_ground_relief(&*source,&index).await;}
+                    if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&*cache,&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}).await;}else{bytes.fetch_facades(&*cache,&*source).await;}}
+                    drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
+                    let trace=source.trace.clone();
+                    let build_scope=map_scope.clone();
+                    let worker_pin=permit.clone();let retained_pin=retry_permit.clone();
+                    let (result,_build_scope,_worker_pin,_retained_pin)=tokio::task::spawn_blocking(move|| {
+                        let begin=Instant::now();
+                        let result=if capture {bytes.with_worker_budget(worker_budget).build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))};
+                        trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));
+                        if warm && capture {
+                            trace.span(format!("ir_lookahead_{}_{}",ticket.tile.0,ticket.tile.1),begin,
+                                result.as_ref().ok().and_then(|p|p.physics.as_ref().ok()?.as_ref()).map(|ir|ir.retained_bytes()));
+                        }
+                        // A detached join destroys its result BEFORE these
+                        // exact loans. Fetch/error paths retain the outer pins.
+                        (result,build_scope,worker_pin,retained_pin)
+                    }).await?;
+                    result
+                }};
+                let result=match build(capture||warm).await {
+                    Err(e) if warm && !cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire))=>{
+                        // Only the optional attempt may fall back to the original
+                        // render job. A subsequent Scene demand still requires IR.
+                        tracing::warn!("Source lookahead {:?}: {e:#}",ticket.tile);
+                        drop(e);
+                        build(false).await
+                    }
+                    result=>result,
+                };
+                let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
+                let permit=permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined Source worker still borrowed")));
+                let retry_permit=retry_permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined retained retry still borrowed")));
+                let event=match (permit,retry_permit){
+                    (Some(worker),Some(retained))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
+                    (Some(permit),None)=>{
+                        let done=Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope));
+                        // Keep both the payload and its loan through ordered enqueue,
+                        // even when a later fetch fails or finishes first.
+                        Event::StreamPhysicsTile(worker_pool::in_ticket_order(done,prior).await)
+                    },
+                    (None,Some(permit))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope")))),
+                    (None,None)=>Event::StreamTile(ticket,result,map_scope),
+                };
+                let _=proxy.send_event(event);
+            });
+            if reserved==2 {previous=Some(job);}
+        }
+        Ok(())
+    }
+
     #[allow(
         dead_code,
         reason = "Legacy host wrapper preserves default readiness and demand"
@@ -1075,6 +1284,12 @@ impl Streaming {
                 // must keep the same support ticket until reupload completes.
                 |tile| (!density_ready||self.rider_support.is_some()||self.navigation.city_is_held()) && self.cache.resident(tile).is_some_and(|r| r.payload.is_some()),
             )?;
+            #[cfg(feature="rapier-physics")]
+            if self.bridge_rims.is_some() && game.driving && game.car_support.level.is_some_and(|l|l>0) {
+                for tile in crate::native_bridge::owners(&self.coverage,game,self.index.tile)? {
+                    demand.push(sop_world::streaming::Demand{tile,priority:0,required:false,cpu_required:true,gpu_requested:false});
+                }
+            }
             // Source anywhere loads its real initial380m cohort before Crowd,
             // stock and Footfall may observe it. These are World demands only;
             // actual physics capture still follows the existing actor demands.
@@ -1332,175 +1547,7 @@ impl Streaming {
             self.start_foot_shade(renderer, runtime, proxy, external, Some(ticket))?;
             external += self.shades.pending_jobs();
         }
-        // Only typed retained-capacity failures are automatically requeued.
-        // Their measured-size permit must exist before requests marks Loading.
-        self.cache.requeue_cpu_capacity();
-        let mut retry_permits:[Option<sop_world::streaming::RetainedPermit>;2]=[None,None];let mut retry_reserved=0;let mut retry_rows=[None;2];
-        let mut permits:[Option<(Ticket,sop_world::streaming::TemporaryCpu,sop_world::tile_job::physics_budget::WorkerBudget)>;2]=[None,None];
-        let mut reserved=0;
-        let worker_budget=self.r1_worker_budget();
-        let constructor_budget=self.constructor_worker_budget();
-        let constructor_support=self.constructor_source_bounds();
-        let mut idle_worker=self.take_r1_worker();
-        let worker_lent=self.r1_worker_lent();
-        let optional_worker=self.worker_pool.optional_jobs()!=0;
-        let coverage=&self.coverage;
-        // Two independent ordinary tiles may share the existing job window.
-        // Never pass a capture, paid retry or country generation in the queue.
-        let mut pairable=self.signs_requested && self.source.inner.dynamic_country().is_none()
-            && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
-            && !self.memory.pressure() && self.parking_wire_priority().is_none();
-        let tickets=self.cache.requests_admitted(external,|cache,ticket| {
-            let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
-            let worker_budget=if constructor&&!physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile)){constructor_budget}else{worker_budget};
-            if self.upgrades.active() && cache.resident(ticket.tile).is_some_and(|r|!r.required()&&!r.cpu_required()) {return false;}
-            if !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)&&!self.signs_requested{
-                if cache.resident(ticket.tile).is_none_or(|r|r.cpu_rejection.is_none()){return true;}
-                if retry_reserved==retry_permits.len(){return false;}
-                let Some(rejection)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)else{return false;};
-                let headroom_before=cache.cpu_headroom();
-                let Some(permit)=cache.reserve_retained_retry(ticket)else{return false;};
-                retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
-                retry_permits[retry_reserved]=Some(permit);retry_reserved+=1;return true;
-            }
-            if worker_lent || optional_worker || !self.physics_jobs.is_empty() || self.upgrades.active(){return false;}
-            pairable &= !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))
-                && !self.source.inner.needs_country_worker(ticket.tile)
-                && cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none());
-            if reserved!=0 {
-                if reserved!=1 || !pairable {return false;}
-                let (_,first,budget)=permits[0].as_ref().expect("first admitted source loan");
-                let Some(permit)=worker_pool::reserve_companion(cache,first,*budget,worker_budget) else {
-                    pairable=false;
-                    return false;
-                };
-                permits[1]=Some((ticket,permit,worker_budget));
-                reserved+=1;
-                return true;
-            }
-            let bounded_required=cache.resident(ticket.tile).is_some_and(|r|r.required()||r.cpu_required())
-                && !physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile))&&!self.source.inner.needs_country_worker(ticket.tile)
-                && matches!(worker_budget,sop_world::tile_job::physics_budget::WorkerBudget::SourceGround|sop_world::tile_job::physics_budget::WorkerBudget::Generated);
-            if bounded_required
-                && let Some(rejection)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
-            {
-                if retry_reserved==retry_permits.len(){return false;}
-                let headroom_before=cache.cpu_headroom();
-                let Some(retry)=worker_pool::reserve_measured_retry(cache,ticket,worker_budget,&mut idle_worker)else{return false;};
-                retry_rows[retry_reserved]=Some(CpuAttempt{ticket,rejection,headroom_before});
-                retry_permits[retry_reserved]=Some(retry.retained);retry_reserved+=1;
-                permits[reserved]=Some((ticket,retry.worker,retry.budget));reserved+=1;return true;
-            }
-            if bounded_required {
-                let Some((permit,budget))=worker_pool::reserve_available_worker(cache,worker_budget,&mut idle_worker)else{return false;};
-                permits[reserved]=Some((ticket,permit,budget));reserved+=1;return true;
-            }
-            // Preserve the existing conservative capture worker overlap.
-            if let Some(rejected)=cache.resident(ticket.tile).and_then(|r|r.cpu_rejection)
-                && cache.cpu_headroom()<(if idle_worker.is_some(){0}else{worker_budget.bytes()}).saturating_add(rejected.needed_bytes){return false;}
-            // Idle credit is lent, never reserved twice.
-            let Some(permit)=idle_worker.take().or_else(||cache.reserve_temporary_cpu(worker_budget.bytes())) else{return false;};
-            if permit.bytes()<worker_budget.bytes(){idle_worker=Some(permit);return false;}
-            permits[reserved]=Some((ticket,permit,worker_budget));reserved+=1;
-            true
-        });
-        if let Some(permit)=idle_worker {self.worker_pool.give_back(permit);}
-        for row in retry_rows.into_iter().flatten(){self.cpu_admission_recent[(self.cpu_admission_attempts%8)as usize]=Some(row);self.cpu_admission_attempts=self.cpu_admission_attempts.saturating_add(1); }
-        let mut previous:Option<tokio::task::JoinHandle<()>>=None;
-        for ticket in tickets {
-            let capture=physics.as_deref().is_some_and(|p|p.capture_required(ticket.tile));
-            let constructor=constructor_support.is_some_and(|b|coverage.source_support(b).is_ok_and(|mut tiles|tiles.any(|t|t==ticket.tile)));
-            let worker_budget=if constructor&&!capture{constructor_budget}else{worker_budget};
-            let source_worker=capture||self.source.inner.needs_country_worker(ticket.tile)||self.signs_requested;
-            let ground_work=physics.as_deref().map_or(Default::default(),|p|p.source_ground_work_profile());
-            let roof_clutter=self.roof_clutter;let signs_requested=self.signs_requested;let shell_request=self.shell_request;let ground_relief_request=self.ground_relief_request;let standing_request=self.standing_request;let land_use_request=self.land_use_request;let mapped_fences_request=self.mapped_fences_request;let static_tram_request=self.static_tram_request;
-            let source=self.source.clone();let index=self.index.clone();let proxy=proxy.clone();
-            let sources=self.sources.clone();let catalogue=self.bin_catalogue.clone();let facades=self.facades.clone();
-            let map_scope=self.map_scope.clone();
-            let mut prepared=permits.iter_mut().find(|p|p.as_ref().is_some_and(|(t,_,_)|*t==ticket)).and_then(Option::take);
-            // No change to demand, Scene admission or the order of the funded jobs.
-            // Retain the same IR a later mandatory replacement would have to rebuild.
-            let player=if game.driving{[game.car.x,game.car.y]}else{[game.walker.x,game.walker.y]};
-            let centre=[(f64::from(ticket.tile.0)+0.5)*index.tile-index.origin[0],
-                        (f64::from(ticket.tile.1)+0.5)*index.tile-index.origin[1]];
-            let warm=!capture && signs_requested && shell_request==sop_world::building_shell::Request::Requested
-                && matches!(self.gpu_profile,gpu_profile::Profile::FullCity(_))
-                && physics.as_deref().is_some_and(|p|p.requested())
-                && source.inner.dynamic_country().is_none()
-                && self.cache.resident(ticket.tile).is_some_and(|r|r.cpu_rejection.is_none())
-                && self.memory.collision_lookahead().is_some_and(|radius|
-                    worker_pool::near_source(player,centre,index.tile,radius))
-                && prepared.as_mut().is_some_and(|(_,permit,budget)|
-                    worker_pool::fund_lookahead(&self.cache,permit,budget,self.r1_worker_budget()));
-            let worker_budget=prepared.as_ref().map_or(worker_budget,|(_,_,budget)|*budget);
-            let permit=prepared.map(|(_,permit,_)|Arc::new(permit));
-            anyhow::ensure!(source_worker==permit.is_some(),"Source worker reservation mismatch");
-            anyhow::ensure!(permit.as_ref().is_none_or(|p|p.bytes()>=worker_budget.bytes()),"R1 capture recipe not reserved");
-            let retry_permit=retry_permits.iter_mut().find(|p|p.as_ref().is_some_and(|p|p.ticket()==ticket)).and_then(Option::take).map(Arc::new);
-            let retry_scope=retry_permit.as_ref().map(|_|self._cpu_admission_charge.clone());
-            let cancel=source_worker.then(||Arc::new(std::sync::atomic::AtomicBool::new(false)));
-            if let Some(cancel)=&cancel {self.physics_jobs.insert(ticket,cancel.clone());}
-            let prior=previous.take();
-            let job=runtime.spawn(async move {
-                let build=|capture:bool|{
-                    let facades=facades.clone();let index=index.clone();let sources=sources.clone();
-                    let catalogue=catalogue.clone();let cancel=cancel.clone();let source=source.clone();
-                    let map_scope=&map_scope;let permit=&permit;let retry_permit=&retry_permit;
-                    async move {
-                    let country=if source_worker&&source.inner.dynamic_country().is_some(){Some(source.inner.scoped_country(index.clone(),ticket.tile,cancel.clone().ok_or_else(||anyhow::anyhow!("country worker cancellation owner absent"))?,crate::assets::dynamic_country::Credit::Worker(permit.as_ref().ok_or_else(||anyhow::anyhow!("country worker credit absent"))?))?)}else{None};
-                    let mut bytes=if let Some(scope)=&country{TileBytes::fetch(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,ticket.tile).await?}else if source_worker{TileBytes::fetch(&crate::native_physics_io::Capped(&source),&index,ticket.tile).await?}else{TileBytes::fetch(&*source,&index,ticket.tile).await?};
-                    bytes=bytes.with_ground_work(ground_work).with_roof_clutter(roof_clutter).with_standing_request(standing_request).with_land_use_request(land_use_request).with_mapped_fences_request(mapped_fences_request).with_static_tram_request(static_tram_request).with_ground_relief_request(ground_relief_request);
-                    if let Some(scope)=&country{bytes.fetch_shell(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,shell_request).await;}else if source_worker{bytes.fetch_shell(&crate::native_physics_io::Capped(&source),&index,shell_request).await;}else{bytes.fetch_shell(&*source,&index,shell_request).await;}
-                    if signs_requested{let context=sources.as_ref().ok_or_else(||anyhow::anyhow!("sign actual Source map context"))?;let check=||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire));if let Some(scope)=&country{bytes.fetch_traffic_signs(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index,context,Default::default(),&check).await?;}else{bytes.fetch_traffic_signs(&crate::native_physics_io::Capped(&source),&index,context,Default::default(),&check).await?;}}
-                    // After the shell: its neighbour shapes are reused for the sky view.
-                    if let Some(scope)=&country{bytes.fetch_ground_relief(&crate::native_physics_io::CountryCapped{scope,trace:&source.trace},&index).await;}else if source_worker{bytes.fetch_ground_relief(&crate::native_physics_io::Capped(&source),&index).await;}else{bytes.fetch_ground_relief(&*source,&index).await;}
-                    if let Some(cache)=facades {if let Some(scope)=&country{bytes.fetch_facades(&*cache,&crate::native_physics_io::CountryCapped{scope,trace:&source.trace}).await;}else{bytes.fetch_facades(&*cache,&*source).await;}}
-                    drop(country);if source_worker{bytes=bytes.with_worker_budget(worker_budget);}
-                    let trace=source.trace.clone();
-                    let build_scope=map_scope.clone();
-                    let worker_pin=permit.clone();let retained_pin=retry_permit.clone();
-                    let (result,_build_scope,_worker_pin,_retained_pin)=tokio::task::spawn_blocking(move|| {
-                        let begin=Instant::now();
-                        let result=if capture {bytes.with_worker_budget(worker_budget).build_r1(index,sources,catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))} else {bytes.build_with_sources_and_coverage_and_bins(index,sources,&[],catalogue,||cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire)))};
-                        trace.span(format!("tile_build_{}_{}",ticket.tile.0,ticket.tile.1),begin,result.as_ref().ok().map(|p|p.cpu_budget_bytes));
-                        if warm && capture {
-                            trace.span(format!("ir_lookahead_{}_{}",ticket.tile.0,ticket.tile.1),begin,
-                                result.as_ref().ok().and_then(|p|p.physics.as_ref().ok()?.as_ref()).map(|ir|ir.retained_bytes()));
-                        }
-                        // A detached join destroys its result BEFORE these
-                        // exact loans. Fetch/error paths retain the outer pins.
-                        (result,build_scope,worker_pin,retained_pin)
-                    }).await?;
-                    result
-                }};
-                let result=match build(capture||warm).await {
-                    Err(e) if warm && !cancel.as_ref().is_some_and(|c|c.load(std::sync::atomic::Ordering::Acquire))=>{
-                        // Only the optional attempt may fall back to the original
-                        // render job. A subsequent Scene demand still requires IR.
-                        tracing::warn!("Source lookahead {:?}: {e:#}",ticket.tile);
-                        drop(e);
-                        build(false).await
-                    }
-                    result=>result,
-                };
-                let result=result.map_err(|e:anyhow::Error|format!("{e:#}"));
-                let permit=permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined Source worker still borrowed")));
-                let retry_permit=retry_permit.map(|p|Arc::try_unwrap(p).unwrap_or_else(|_|panic!("joined retained retry still borrowed")));
-                let event=match (permit,retry_permit){
-                    (Some(worker),Some(retained))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_dual_with_scope(ticket,result,worker,retained,map_scope,retry_scope.expect("dual retry scope")))),
-                    (Some(permit),None)=>{
-                        let done=Box::new(crate::native_physics_io::TileFinished::new_with_scope(ticket,result,permit,map_scope));
-                        // Keep both the payload and its loan through ordered enqueue,
-                        // even when a later fetch fails or finishes first.
-                        Event::StreamPhysicsTile(worker_pool::in_ticket_order(done,prior).await)
-                    },
-                    (None,Some(permit))=>Event::StreamPhysicsTile(Box::new(crate::native_physics_io::TileFinished::new_retained_with_scope(result,permit,map_scope,retry_scope.expect("retained retry scope")))),
-                    (None,None)=>Event::StreamTile(ticket,result,map_scope),
-                };
-                let _=proxy.send_event(event);
-            });
-            if reserved==2 {previous=Some(job);}
-        }
+        self.dispatch_world_tiles(game,physics.as_deref(),runtime,proxy,external)?;
         drop(request_phase);
         let projection_phase = phase("world_projection");
         let _project_jobs=phase("project_jobs");
@@ -2030,6 +2077,26 @@ fn required_footprint(
     }
     Ok(())
 }
+fn cold_player_ring(coverage:&Coverage,point:[f64;2],seed:TileId,index:&MapIndex,radius:f64,limit:usize)->Result<Vec<sop_world::streaming::Demand>> {
+    let mut ring=coverage.demand(point,point,point,2)?;
+    // The first camera may move at publication. Only queue discretionary
+    // eye tiles inside the current preset's measured lookahead. They keep
+    // normal eye priority and can retire on the first actual reconciliation.
+    ring.retain(|d|{
+        if d.required {return true;}
+        let centre=[(f64::from(d.tile.0)+0.5)*index.tile-index.origin[0],
+                    (f64::from(d.tile.1)+0.5)*index.tile-index.origin[1]];
+        worker_pool::near_source(point,centre,index.tile,radius)
+    });
+    // Coincident player, eye and prediction generate duplicate rows. Keep
+    // the same minimum priority as Cache::reconcile for each actual tile.
+    ring.sort_unstable_by_key(|d|(d.tile,d.priority));
+    ring.dedup_by_key(|d|d.tile);
+    if ring.len()>limit {ring.retain(|d|d.required);}
+    for d in &mut ring{d.required=d.tile==seed;}
+    Ok(ring)
+}
+
 fn merge_demand_role(old:&mut sop_world::streaming::Demand,needed:sop_world::streaming::Demand){
     debug_assert_eq!(old.tile,needed.tile);
     old.required|=needed.required;old.cpu_required|=needed.cpu_required;
@@ -2045,6 +2112,8 @@ fn actor_demands(
 ) -> Result<Vec<sop_world::streaming::Demand>> {
     actor_demands_with_current_support(coverage, game, view, city, options, false, |_| false)
 }
+
+const CITY_INTEREST_LIMIT:usize=1024 + sop_core::crowd::population::PEOPLE*sop_core::crowd::population::MAX_FACTOR+sop_core::crowd::population::EXTRA_PICTURES+1326+64;
 
 fn actor_demands_with_current_support(
     coverage: &Coverage,
@@ -2145,9 +2214,9 @@ fn actor_demands_with_current_support(
     // Collision/coarse interest follows actual city actors too. Unknown
     // coordinates outside the declared map never become invented tiles.
     for (n, (position, predicted)) in city.into_iter().enumerate() {
-        // At most 1024 leased actors plus one unadmitted civilian's
-        // actual pending support target. Pending has no invented ID.
-        anyhow::ensure!(n < 1024 + sop_core::crowd::population::PEOPLE*sop_core::crowd::population::MAX_FACTOR+sop_core::crowd::population::EXTRA_PICTURES+1326+64, "logical Source city streaming interest budget");
+        // The host chains vehicle, Crowd, pending, parking, service and transit
+        // interests. This bounds the combined iterator, independent of leases.
+        anyhow::ensure!(n < CITY_INTEREST_LIMIT, "logical Source city streaming interest budget");
         for (tier, point) in [(1500, position), (2500, predicted)] {
             anyhow::ensure!(
                 point.into_iter().all(f64::is_finite),
@@ -2639,6 +2708,52 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature="rapier-physics")]
+    fn bridge_readback_reserves_the_roof_cohort_across_deck_seams_only(){
+        let coverage=test_coverage(8,8,250.);
+        let mut game=Game::default();game.driving=true;
+        game.car.x=625.;game.car.y=625.;
+        let cohort=|g:&Game|crate::native_bridge::owners(&coverage,g,250.).unwrap().collect::<std::collections::BTreeSet<_>>();
+        assert!(cohort(&game).is_empty());
+        game.car_support.level=Some(1);
+        assert_eq!(cohort(&game).len(),9);
+        game.car.x=499.75;game.car.y=500.25;
+        let seam=cohort(&game);
+        assert_eq!(seam.len(),16);
+        assert!(seam.contains(&TileId(0,0)) && seam.contains(&TileId(3,3)));
+        game.car_support.overboard=Some(sop_core::support::Overboard{level:1,z:12.,down:true});
+        assert!(cohort(&game).is_empty());
+        game.driving=false;game.car_support.overboard=None;
+        assert!(cohort(&game).is_empty());
+    }
+    #[test]
+    fn cold_ring_is_a_subset_of_live_view_and_does_not_promote_neighbors() {
+        let index=test_index(8,8,250.);
+        let coverage=Coverage::new(&index);
+        for (point,n) in [([625.,625.],9),([499.9,500.1],9),([12.,1.],4),([1999.,1200.],6)] {
+            let seed=coverage.at(point).unwrap();
+            let ring=cold_player_ring(&coverage,point,seed,&index,0.,64).unwrap();
+            let mut game=Game::default();
+            game.walker.x=point[0];game.walker.y=point[1];game.driving=false;
+            let live=actor_demands(&coverage,&game,StreamView{eye:point,..view()},[],local()).unwrap();
+            assert_eq!(ring.len(),n);
+            let wide=cold_player_ring(&coverage,point,seed,&index,1000.,64).unwrap();
+            assert!(wide.len()>n && wide.len()<=25);
+            assert_eq!(cold_player_ring(&coverage,point,seed,&index,1000.,n).unwrap().len(),n);
+            assert!(wide.iter().all(|d|d.required==(d.tile==seed) && !d.cpu_required &&
+                live.iter().any(|r|r.tile==d.tile && r.priority==d.priority && r.gpu_requested)));
+            assert!(ring.iter().all(|d|!d.cpu_required && d.required==(d.tile==seed)
+                && live.iter().any(|r|r.tile==d.tile && r.priority==d.priority && r.gpu_requested)));
+            let mut cache=Cache::<()>::new(Default::default()).unwrap();
+            cache.reconcile(wide).unwrap();
+            let jobs=cache.requests();
+            assert_eq!(jobs[0].tile,seed);
+            assert!(cache.reconcile(live).unwrap().is_empty());
+            for job in jobs {assert!(cache.finish(job,Ok(((),1))));}
+        }
+    }
+
+    #[test]
     fn required_actor_and_restore_search_match_real_readiness_footprints() {
         let coverage = test_coverage(8, 8, 250.);
         let mut game = Game::default();
@@ -2938,7 +3053,7 @@ mod tests {
             &coverage,
             &game,
             view(),
-            std::iter::repeat_n(([450., 50.], [350., 50.]), 1025),
+            std::iter::repeat_n(([450., 50.], [350., 50.]), 14_430),
             local(),
         )
         .unwrap();
@@ -2958,7 +3073,7 @@ mod tests {
                 &coverage,
                 &game,
                 view(),
-                std::iter::repeat_n(([50., 50.], [50., 50.]), 1026),
+                std::iter::repeat_n(([50., 50.], [50., 50.]), 14_431),
                 local()
             )
             .is_err()

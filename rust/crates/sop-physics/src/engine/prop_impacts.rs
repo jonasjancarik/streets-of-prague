@@ -211,7 +211,7 @@ impl Default for Effects {
         }
     }
 }
-fn bin_spill(prop:&mut Prop,speed:f64,landing:bool)->u8 {
+pub(super) fn bin_spill(prop:&mut Prop,speed:f64,landing:bool)->u8 {
     if !matches!(prop.source,super::PropSource::Bin(_)) {return 0;}
     spill_count(&mut prop.spills,speed,landing)
 }

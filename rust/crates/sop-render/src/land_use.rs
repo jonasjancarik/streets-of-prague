@@ -142,7 +142,7 @@ impl Ready {
         &'a self,
         p: &mut wgpu::RenderPass<'a>,
         pages: &'a std::collections::BTreeMap<sop_world::streaming::Ticket, crate::pages::Page>,
-        camera: [[f32; 4]; 4],
+        main: crate::source_scene::MainView<'_>,
         view: (bool, bool),
         stats: &mut crate::diagnostics::DrawStats,
     ) {
@@ -155,7 +155,11 @@ impl Ready {
                     .iter()
                     .take_while(|c| c.layer as usize == layer)
                 {
-                    if !c.visibility.visible(view.0, view.1) || !c.visible(camera) {
+                    if !c.visibility.visible(view.0, view.1) || !c.visible(*main.matrix) {
+                        continue;
+                    }
+                    if main.hidden(c.bounds){
+                        stats.omitted_street_part(u64::from(c.count)/3);
                         continue;
                     }
                     p.set_vertex_buffer(0, c.vertices.slice(..));

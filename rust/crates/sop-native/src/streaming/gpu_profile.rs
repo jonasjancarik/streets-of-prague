@@ -136,6 +136,9 @@ impl Governor {
     pub(super) fn collision_cpu_target(&self) -> usize {
         self.collision_lookahead().map_or(0, |_| self.targets[0])
     }
+    pub(super) fn below_targets(&self,counts:Counts,carve:usize)->bool {
+        Self::charged(counts,carve).into_iter().zip(self.targets).all(|(held,target)|held<target)
+    }
     pub(super) fn pressure(&self) -> bool {
         self.pressure
     }

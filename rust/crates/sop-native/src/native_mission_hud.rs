@@ -182,7 +182,7 @@ impl State {
                                 self.text,
                                 "{}: {}",
                                 text(k.lang, "Job done", "Hotovo"),
-                                Kc(paid)
+                                sop_core::money::kc(paid as f64,cs)
                             )
                             .expect("String write");
                         }
@@ -281,7 +281,7 @@ impl State {
                     self.scratch[6],
                     "{} {}",
                     text(k.lang, "Pay: about", "Odměna: asi"),
-                    Kc(k.pay)
+                    sop_core::money::kc(k.pay as f64,cs)
                 )
                 .expect("String write");
                 write!(
@@ -448,7 +448,7 @@ impl State {
                     }
                     .expect("String write");
                 }
-                write!(meta, "{}", Kc(k.pay)).expect("String write");
+                write!(meta, "{}", sop_core::money::kc(k.pay as f64,cs)).expect("String write");
                 if let Some(secs) = k.away {
                     write!(
                         self.scratch[5],
@@ -664,25 +664,6 @@ fn money(n: f64) -> Result<i64, Error> {
         return Err(Error::Invalid);
     }
     Ok(js_round(n) as i64)
-}
-struct Kc(i64);
-impl fmt::Display for Kc {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.0 < 0 {
-            f.write_char('-')?;
-        }
-        let n = self.0.unsigned_abs();
-        let mut divisor = 1;
-        while divisor <= n / 1000 {
-            divisor *= 1000;
-        }
-        write!(f, "{}", n / divisor)?;
-        while divisor > 1 {
-            divisor /= 1000;
-            write!(f, " {:03}", (n / divisor) % 1000)?;
-        }
-        f.write_str(" Kč")
-    }
 }
 /// JS toFixed(1), from the actual binary value, without decimal fit/offsets.
 fn fixed1(n: f64) -> u64 {

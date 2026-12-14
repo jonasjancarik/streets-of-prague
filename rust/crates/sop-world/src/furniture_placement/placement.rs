@@ -284,7 +284,10 @@ fn preflight(input: &Input<'_>, b: &mut Budget) -> Result<(), Error> {
             return Err(Error::Invalid);
         }
     }
-    for tree in input.surveyed_trees {
+    validate_trees(input.surveyed_trees,b)
+}
+fn validate_trees(trees:&[Vec<f64>],b:&mut Budget)->Result<(),Error>{
+    for tree in trees {
         b.take(tree.len().checked_add(1).ok_or(Error::Limit)?)?;
         if !(2..=64).contains(&tree.len()) || tree.iter().any(|v| !v.is_finite() || v.abs() > 1e6) {
             return Err(Error::Invalid);
@@ -605,6 +608,7 @@ fn infer(input: &Input<'_>, height: &mut impl Height, b: &mut Budget) -> Result<
 }
 fn mapped(
     rows: &[[f32; 4]],
+    mut accepted: impl FnMut(usize),
     buildings: &[Building],
     on_road: &Polys<'_>,
     height: &mut impl Height,
@@ -612,7 +616,7 @@ fn mapped(
 ) -> Result<Vec<Spot>, Error> {
     let inside = Polys::new(buildings.iter().map(|p| &p.rings), b)?;
     let mut out = Vec::new();
-    for row in rows {
+    for (ordinal,row) in rows.iter().enumerate() {
         b.take(1)?;
         let mut kind = mapped_kind(row[0])?;
         let mut x = row[1] as f64;
@@ -659,6 +663,7 @@ fn mapped(
             continue;
         }
         let z = sample(height, x, y, b)?;
+        accepted(ordinal);
         b.push(
             &mut out,
             Spot {
@@ -696,14 +701,47 @@ const GREEN: &[&str] = &[
     "ipr_shrubs",
     "ipr_grove",
 ];
+struct Paving<'a>{
+    areas:&'a BTreeMap<String,Vec<Polygon>>,
+    bounds:[f64;4],
+    trees:&'a [Vec<f64>],
+}
+impl<'a> From<&Input<'a>> for Paving<'a>{
+    fn from(i:&Input<'a>)->Self {Self{areas:i.source.areas,bounds:i.box_,trees:i.surveyed_trees}}
+}
+
+/// Only surveyed trees in paved ground have grates. Use the same Source
+/// nearest-road search and gentler slope samples as the complete worker.
+pub(crate) fn prepare_grates(
+    trees:&[Vec<f64>], bounds:[f64;4], areas:&BTreeMap<String,Vec<Polygon>>,
+    roads:&[Polygon], height:&mut impl Height,limits:Limits,
+)->Result<(Vec<[f32;16]>,usize,u64),Error>{
+    if trees.is_empty(){return Ok((Vec::new(),0,0));}
+    let mut b=Budget::new(limits)?;
+    if trees.len()>limits.spots || areas.len()>limits.polygons {return Err(Error::Limit);}
+    validate_trees(trees,&mut b)?;
+    let mut count=Count::default();
+    count.polys(roads,&mut b)?;
+    for key in GREEN.iter().copied().chain(["square","square_setts","square_asphalt"]) {
+        if let Some(p)=areas.get(key){count.polys(p,&mut b)?;}
+    }
+    let road=Polys::new(roads.iter(),&mut b)?;
+    let mut spots=Vec::new();
+    grates(Paving{trees,bounds,areas},&road,height,&mut b,&mut spots)?;
+    let mut matrices=pack(&spots,&mut b)?;
+    let output=std::mem::take(&mut matrices[Kind::TreeGrate as usize]);
+    if output.iter().flatten().any(|v|!v.is_finite()){return Err(Error::Invalid);}
+    Ok((output,b.bytes,b.work))
+}
+
 fn grates(
-    input: &Input<'_>,
+    input: Paving<'_>,
     on_road: &Polys<'_>,
     height: &mut impl Height,
     b: &mut Budget,
     out: &mut Vec<Spot>,
 ) -> Result<(), Error> {
-    let areas = input.source.areas;
+    let areas = input.areas;
     let green = Polys::new(
         GREEN
             .iter()
@@ -716,8 +754,8 @@ fn grates(
             .flat_map(|k| areas.get(k).into_iter().flatten()),
         b,
     )?;
-    let box_ = input.box_;
-    for tree in input.surveyed_trees {
+    let box_ = input.bounds;
+    for tree in input.trees {
         b.take(1)?;
         let x = tree[0];
         let y = tree[1];
@@ -818,10 +856,10 @@ pub fn prepare_enabled(
             &mut b,
         )?;
         if !input.mapped.is_empty() {
-            let mapped = mapped(input.mapped, input.buildings, &on_road, height, &mut b)?;
+            let mapped = mapped(input.mapped, |_| {}, input.buildings, &on_road, height, &mut b)?;
             merge(&mut spots, &mapped, &mut b)?;
         }
-        grates(&input, &on_road, height, &mut b, &mut spots)?;
+        grates((&input).into(), &on_road, height, &mut b, &mut spots)?;
     }
     let matrices = pack(&spots, &mut b)?;
     Ok(Output {
@@ -859,7 +897,9 @@ pub fn prepare_mapped_only(
         }
     }
     let on_road = Polys::new(roads.iter(), &mut b)?;
-    let spots = mapped(rows, buildings, &on_road, height, &mut b)?;
+    u32::try_from(rows.len()).map_err(|_|Error::Limit)?;
+    let mut ordinals = b.vector(rows.len())?;
+    let spots = mapped(rows, |i| ordinals.push(i as u32), buildings, &on_road, height, &mut b)?;
     let matrices = pack(&spots, &mut b)?;
     Ok(super::MappedOutput(
         Output {
@@ -868,6 +908,7 @@ pub fn prepare_mapped_only(
             work: b.work,
         },
         b.bytes,
+        ordinals,
     ))
 }
 
@@ -1042,7 +1083,7 @@ mod source_components {
             let mut spots: Vec<_> = c.inferred.iter().map(RawSpot::spot).collect();
             let rows = c.mapped.as_chunks::<4>().0;
             let on_road = Polys::new(std::iter::empty(), &mut budget).unwrap();
-            let mapped = mapped(rows, &[], &on_road, &mut |_, _| Ok(0.), &mut budget).unwrap();
+            let mapped = mapped(rows, |_| {}, &[], &on_road, &mut |_, _| Ok(0.), &mut budget).unwrap();
             merge(&mut spots, &mapped, &mut budget).unwrap();
             assert_eq!(spots.len(), c.spots.len(), "{}", c.name);
             for (a, b) in spots.iter().zip(&c.spots) {
@@ -1122,7 +1163,7 @@ mod source_components {
                 Ok(q.value.value())
             };
             let mut spots = Vec::new();
-            grates(&input, &on_road, &mut height, &mut budget, &mut spots).unwrap();
+            grates((&input).into(), &on_road, &mut height, &mut budget, &mut spots).unwrap();
             assert_eq!(at, c.queries.len());
             assert_eq!(spots.len(), c.spots.len());
             for (a, e) in spots.iter().zip(&c.spots) {

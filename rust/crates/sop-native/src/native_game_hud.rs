@@ -2,6 +2,43 @@
 use sop_app::persistence::preferences::Lang;
 use sop_core::play::View;
 use std::fmt::{self, Write};
+use sop_app::{persistence::radio_preferences::Policy, sound::radio::STATIONS};
+const STATION_ROWS:usize=(STATIONS.len()+1).div_ceil(2);
+const COLUMN:usize=24;
+
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub struct StationList {
+    pub owner:u64,
+    pub policy:Policy,
+}
+impl StationList {
+    // Drop the disabled stations from the visible order, preserving each
+    // canonical station index used by the live player and car memory.
+    fn options(self,cs:bool)->impl Iterator<Item=(i32,&'static str)> {
+        std::iter::once((-1,if cs{"Vypnout rádio"}else{"Radio off"}))
+            .chain(STATIONS.iter().enumerate().filter(move |(i,_)|self.policy.allowed[*i])
+                .map(|(i,s)|(i as i32,s.name)))
+    }
+    fn append(self,rows:&mut [String],cs:bool)->usize {
+        let mut count=0;
+        for (i,(_,name)) in self.options(cs).enumerate() {
+            let line=&mut rows[i/2];
+            if i%2==1 {
+                for _ in line.chars().count()..COLUMN {line.push(' ');}
+            }
+            write!(line,"[{name}]").unwrap();
+            count=i/2+1;
+        }
+        count
+    }
+    pub fn hit(self,line:&str,row:usize,col:usize,cs:bool)->Option<i32> {
+        if row>=STATION_ROWS || col>=COLUMN*2{return None;}
+        let (index,name)=self.options(cs).nth(row*2+col/COLUMN)?;
+        let mut cells=line.chars().skip(col/COLUMN*COLUMN);
+        (col%COLUMN<name.chars().count()+2 && cells.next()==Some('[')
+            && name.chars().all(|c|cells.next()==Some(c)) && cells.next()==Some(']')).then_some(index)
+    }
+}
 pub const ROWS: usize = 8;
 pub const WIDTH: usize = 64;
 /// Source main.ts uses the authored make/model/engine where available.
@@ -295,7 +332,8 @@ pub struct State {
     key: Option<Key>,
     lines: [String; ROWS],
     revision: u64,
-    picture: [String; ROWS],
+    picture: [String; ROWS+STATION_ROWS],
+    stations: Option<StationList>,
     picture_revision: u64,
     picture_pad: bool,
     picture_folded: bool,
@@ -310,6 +348,7 @@ impl Default for State {
             revision: 0,
             picture: std::array::from_fn(|_| String::with_capacity(WIDTH * 4)),
             picture_revision: u64::MAX,
+            stations:None,
             picture_pad: false,
             picture_folded: false,
             picture_count: 0,
@@ -323,6 +362,13 @@ fn replace_hint(line: &mut String, key: &str, button: &str) {
     }
 }
 impl State {
+    pub fn stations(&self)->Option<StationList>{self.stations}
+    pub fn show_stations(&mut self,stations:Option<StationList>){
+        if self.stations!=stations {
+            self.stations=stations;
+            self.picture_revision=u64::MAX;
+        }
+    }
     pub fn revision(&self) -> u64 {
         self.revision
     }
@@ -456,6 +502,10 @@ impl State {
                 }
             }
             count += 1;
+            if k.notice.is_none() && k.rental.is_none() && k.actor==Actor::Car
+                && !matches!(k.radio,RadioKey::Unavailable(_)) && let Some(list)=self.stations {
+                count+=list.append(&mut self.picture[count..],cs);
+            }
         }
         if k.streaming && k.audio != Audio::Ready {
             self.picture[count].push_str(match k.audio {
@@ -690,7 +740,7 @@ impl State {
         } else {
             self.lines[5].push_str("-- --:--");
         }
-        write!(self.lines[5], "   {} Kč", k.money).unwrap();
+        write!(self.lines[5], "   {}", sop_core::money::kc(f64::from_bits(k.money.0),cs)).unwrap();
         if let Some(hp) = k.hp {
             write!(self.lines[5], "   {} {hp}%", t("HP", "ZDRAVÍ")).unwrap();
         }
@@ -719,26 +769,27 @@ impl State {
         if let Some(notice) = k.notice {
             write!(self.lines[7], "{notice}").unwrap();
         } else if let Some((name, minutes, paid, parked)) = k.rental {
+            let paid=sop_core::money::kc(f64::from_bits(paid.0),cs);
             if parked {
                 if cs {
                     write!(
                         self.lines[7],
-                        "KOLO {name} MÁŠ STÁLE PŮJČENÉ: {minutes} MIN, ZATÍM {paid} Kč"
+                        "KOLO {name} MÁŠ STÁLE PŮJČENÉ: {minutes} MIN, ZATÍM {paid}"
                     )
                     .unwrap()
                 } else {
                     write!(
                         self.lines[7],
-                        "YOUR {name} BIKE IS STILL RENTED: {minutes} MIN, {paid} Kč SO FAR"
+                        "YOUR {name} BIKE IS STILL RENTED: {minutes} MIN, {paid} SO FAR"
                     )
                     .unwrap()
                 }
             } else if cs {
-                write!(self.lines[7], "KOLO {name}: {minutes} MIN, ZATÍM {paid} Kč").unwrap()
+                write!(self.lines[7], "KOLO {name}: {minutes} MIN, ZATÍM {paid}").unwrap()
             } else {
                 write!(
                     self.lines[7],
-                    "{name} BIKE: {minutes} MIN, {paid} Kč SO FAR"
+                    "{name} BIKE: {minutes} MIN, {paid} SO FAR"
                 )
                 .unwrap()
             }
@@ -748,14 +799,14 @@ impl State {
                     self.lines[7].push_str(t("RADIO UNAVAILABLE", "RÁDIO NEDOSTUPNÉ"))
                 }
                 RadioKey::Failed => {
-                    self.lines[7].push_str(t("RADIO FAILED   R NEXT", "RÁDIO SELHALO   R DALŠÍ"))
+                    self.lines[7].push_str(t("[<][>][RADIO] [FAILED]   R NEXT", "[<][>][RÁDIO] [SELHALO]   R DALŠÍ"))
                 }
                 RadioKey::Off => {
-                    self.lines[7].push_str(t("RADIO OFF   R NEXT", "RÁDIO VYPNUTÉ   R DALŠÍ"))
+                    self.lines[7].push_str(t("[<][>][RADIO] [OFF]   R NEXT", "[<][>][RÁDIO] [VYPNUTÉ]   R DALŠÍ"))
                 }
                 RadioKey::Station(name, loading) => write!(
                     self.lines[7],
-                    "{} {name}{}   SHIFT R {}",
+                    "[<][>][{}] [{name}{}]   SHIFT R {}",
                     t("RADIO", "RÁDIO"),
                     if loading {
                         t(" LOADING", " NAČÍTÁNÍ")
@@ -829,6 +880,29 @@ mod tests {
         assert_eq!(road_speed(&car),23.);
     }
     #[test]
+    fn station_options_use_source_ids_after_filtering_and_never_tune_from_blank_cells(){
+        for allowed in [[true;10],[false;10],[false,true,false,true,false,false,true,false,true,true]]{
+            let list=StationList{owner:15,policy:Policy{allowed,..Default::default()}};
+            for cs in [false,true]{
+                let mut lines:[String;STATION_ROWS]=Default::default();
+                let count=list.append(&mut lines,cs);
+                let mut indices=Vec::new();
+                for (i,line) in lines[..count].iter().enumerate(){
+                    assert!(line.chars().count()<=2*COLUMN);
+                    for col in [0,COLUMN] {
+                        if let Some(id)=list.hit(line,i,col,cs){
+                            indices.push(id);
+                            assert_eq!(list.hit(line,i,col+2,cs),Some(id));
+                        }
+                        assert_eq!(list.hit(line,i,col+COLUMN-1,cs),None);
+                    }
+                }
+                assert_eq!(indices,std::iter::once(-1).chain((0..10).filter(|i|list.policy.allows(*i))).collect::<Vec<_>>());
+                assert_eq!(list.hit("[foreign]",0,1,cs),None);
+            }
+        }
+    }
+    #[test]
     fn folding_keeps_context_status_and_controller_shortcuts() {
         let mut state = State::default();
         let mut input = Input {
@@ -856,6 +930,17 @@ mod tests {
         assert!(rows[2].contains("PLNÉ ÚLOŽIŠTĚ"));
         assert_eq!(rows[3], "TRANSFER");
         input.actor=Actor::Car;
+        input.notice=None;
+        for (lang,head) in [(Lang::En,"[<][>][RADIO]"),(Lang::Cs,"[<][>][RÁDIO]")]{
+            input.lang=lang;
+            for radio in [Radio::Off,Radio::Failed,Radio::Station{name:"fm",loading:true}]{
+                input.radio=radio;
+                for pad in [false,true]{
+                    let shown=state.picture_rows(input,pad,false);
+                    assert!(shown.iter().any(|r|r.starts_with(head)));
+                }
+            }
+        }
         input.beacon=Some(sop_core::driving::Beacon::Siren);
         input.offer=Some(FootPrompt::Overturned(true));
         assert!(state.picture_rows(input,false,false)[1].starts_with("PŘEVRÁCENO"));

@@ -152,73 +152,81 @@ impl App {
             "lamp actual map owner retired/replaced"
         );
         let metro = self.metro_trip.frame()?;
-        let actor = if let Some(m) = metro {
-            let p = m.picture;
-            Actor {
-                point: [p.x, p.y],
-                velocity: [p.angle.cos() * p.velocity, p.angle.sin() * p.velocity],
-                height: p.view_height(),
-                lead: 0.25,
-            }
-        } else if let Some((_, air)) = self.player_air.current() {
-            let [x,y]=air.point;
-            let surface=crate::GroundView::new(&mvp.world,self.streaming.as_ref()).ground(x,y);
-            Actor {
-                point: air.point,
-                velocity: air.velocity,
-                height: 130. + air.velocity[0].hypot(air.velocity[1])*2.5
-                    + (air.z-surface)/self.overhead_zoom.factor(),
-                lead: 0.7,
-            }
-        } else if self.game.driving {
-            let c = &self.game.car;
-            Actor {
-                point: [c.x, c.y],
-                velocity: [c.vx, c.vy],
-                height: 120. + c.vx.hypot(c.vy) * 3.4,
-                lead: 0.7,
-            }
-        } else if let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
-            // seat() publishes the actual velocity onto Walker for both roles.
-            let (height,lead) = if owner.driving() {
-                let actual = owner.ride.actual(&owner.service)
-                    .map_err(|e|anyhow::anyhow!("driven tram viewpoint: {e:?}"))?;
-                (120. + actual.speed*3.4,0.7)
-            } else {
-                (125. + (owner.ride.scale - 1.) * 12.,0.5)
-            };
-            let w = &self.game.walker;
-            Actor {
-                point: [w.x, w.y],
-                velocity: [w.vx, w.vy],
-                height,
-                lead,
-            }
-        } else {
-            let w = &self.game.walker;
-            Actor {
-                point: [w.x, w.y],
-                velocity: [w.vx, w.vy],
-                height: 100.,
-                lead: 0.3,
-            }
-        };
         let street = !self.photo.active() && self.game.view != sop_core::play::View::Overhead;
         let photo = self.photo.picture().map(|p| [p.x, p.y]);
-        let view = self.street_lamps.view(
-            self.scene_epoch,
-            actor,
-            self.overhead_zoom.factor(),
-            photo,
-            street,
-            camera.fov,
-            f64::from(gpu.config.width) / f64::from(gpu.config.height),
-            if self.game.paused || self.suspended || self.occluded {
-                0.
+        let aspect = f64::from(gpu.config.width) / f64::from(gpu.config.height);
+        let view = if metro.is_none() && photo.is_none()
+            && let Some((point,height))=self.overhead_zoom.viewpoint(self.scene_epoch)
+        {
+            self.street_lamps.publish_view(self.scene_epoch,point,height,street,camera.fov,aspect)?
+        } else {
+            // Cold preview, detached Metro and free Photo still own their view.
+            let actor = if let Some(m) = metro {
+                let p = m.picture;
+                Actor {
+                    point: [p.x, p.y],
+                    velocity: [p.angle.cos() * p.velocity, p.angle.sin() * p.velocity],
+                    height: p.view_height(),
+                    lead: 0.25,
+                }
+            } else if let Some((_, air)) = self.player_air.current() {
+                let [x,y]=air.point;
+                let surface=crate::GroundView::new(&mvp.world,self.streaming.as_ref()).ground(x,y);
+                Actor {
+                    point: air.point,
+                    velocity: air.velocity,
+                    height: 130. + air.velocity[0].hypot(air.velocity[1])*2.5
+                        + (air.z-surface)/self.overhead_zoom.factor(),
+                    lead: 0.7,
+                }
+            } else if self.game.driving {
+                let c = &self.game.car;
+                Actor {
+                    point: [c.x, c.y],
+                    velocity: [c.vx, c.vy],
+                    height: 120. + c.vx.hypot(c.vy) * 3.4,
+                    lead: 0.7,
+                }
+            } else if let Some(owner) = self.tram_service.owner.as_ref().filter(|o| o.active()) {
+                // seat() publishes the actual velocity onto Walker for both roles.
+                let (height,lead) = if owner.driving() {
+                    let actual = owner.ride.actual(&owner.service)
+                        .map_err(|e|anyhow::anyhow!("driven tram viewpoint: {e:?}"))?;
+                    (120. + actual.speed*3.4,0.7)
+                } else {
+                    (125. + (owner.ride.scale - 1.) * 12.,0.5)
+                };
+                let w = &self.game.walker;
+                Actor {
+                    point: [w.x, w.y],
+                    velocity: [w.vx, w.vy],
+                    height,
+                    lead,
+                }
             } else {
-                dt
-            },
-        )?;
+                let w = &self.game.walker;
+                Actor {
+                    point: [w.x, w.y],
+                    velocity: [w.vx, w.vy],
+                    height: 100.,
+                    lead: 0.3,
+                }
+            };
+            self.street_lamps.view(
+                self.scene_epoch,
+                actor,
+                self.overhead_zoom.factor(),
+                photo,
+                street,
+                camera.fov,
+                aspect,
+                if self.game.paused || self.suspended || self.occluded {
+                    0.
+                } else {
+                    dt
+                },
+            )?
+        };
         let owners = self
             .street_lamps
             .sync_owners(self.streaming.as_ref().map(|s| {

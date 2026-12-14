@@ -156,7 +156,7 @@ impl R2 {
     }
     pub(super) fn player_air_collider(&self,handle:rapier3d_f64::prelude::ColliderHandle)->bool{self.proxies.budget_slots().any(|(s,b)|b.collider==handle&&matches!(s.key,actors::Key::PlayerAir(_)))}
 
-    pub(super) fn walker_body(&self)->Option<(actors::Snapshot,Body)>{self.proxies.budget_slots().find(|(s,_)|s.key==actors::Key::Walker).map(|(s,b)|(*s,b))}
+    pub(super) fn walker_body(&self)->Option<(actors::Snapshot,Body)>{if !self.proxies.flight{return None;}self.proxies.budget_slots().find(|(s,_)|s.key==actors::Key::Walker).map(|(s,b)|(*s,b))}
     pub(super) fn player_air_body(&self,key:sop_core::helicopter::Key)->Option<Body>{
         self.proxies.player_air_body(key)
     }
@@ -350,7 +350,8 @@ impl Scene {
     pub fn set_r2_walker_support(&mut self,point:Option<([f64;2],[f64;2])>)->Result<(),Error>{
         self.r2_walker_support=point.map(|(p,v)|{
             if !p.into_iter().chain(v).all(f64::is_finite){return Err(Error::Invalid);}
-            let r=0.5+v[0].hypot(v[1])*DT;
+            // Rotated bin plus walker reach and Source grid padding.
+            let r=2.+v[0].hypot(v[1])*DT;
             if r>8.{return Err(Error::Limit);}
             Ok(pins::Footprint{bounds:[p[0]-r,p[1]-r,p[0]+r,p[1]+r]})
         }).transpose()?;Ok(())

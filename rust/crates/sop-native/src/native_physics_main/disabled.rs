@@ -67,7 +67,7 @@ impl State {
     pub fn board_capacity(&self)->usize {0}
     pub fn can_retire_board(&self,_epoch:u64,_board:&sop_world::building_close::Board,_walker:Option<[f64;2]>)->Result<bool>{Ok(true)}
     pub fn board_pose(&self,_epoch:u64,_board:&sop_world::building_close::Board)->Result<Option<[[f64;4];4]>>{Ok(None)}
-    pub fn kick_boards(&mut self,_epoch:u64,_walker:&sop_core::player::Walker,_level:i32,_active:bool)->Result<()>{Ok(())}
+    pub fn kick_boards(&mut self,_epoch:u64,_walker:&sop_core::player::Walker,_level:i32,_active:bool,_draw:&mut dyn FnMut()->f64)->Result<()>{Ok(())}
     pub fn with_board_knocks(&mut self,_epoch:u64,_consume:impl FnMut(u64,&sop_world::building_close::Board,f64,f64,[f64;3],Option<sop_core::city_identity::CityActorId>)->Result<()>)->Result<()>{Ok(())}
     pub fn step_keys(&self)->impl Iterator<Item=(Ticket,u32,u32,[u8;32])>+'_ {std::iter::empty()}
     pub fn capture_required(&self, _tile: sop_world::streaming::TileId) -> bool {

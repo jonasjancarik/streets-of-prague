@@ -126,6 +126,10 @@ pub struct State {
     centre: Option<[f64; 2]>,
     actor: Option<Actor>,
     goal: Option<[f32; 2]>,
+    #[cfg(not(target_arch="wasm32"))]
+    pub dots:Vec<sop_render::minimap::Dot>,
+    #[cfg(not(target_arch="wasm32"))]
+    pub job:bool,
     clock: f64,
     wait: f64,
     built_at: f64,
@@ -149,6 +153,10 @@ impl State {
             centre: None,
             actor: None,
             goal: None,
+            #[cfg(not(target_arch="wasm32"))]
+            dots:reserved(sop_render::minimap::MAX_DOTS)?,
+            #[cfg(not(target_arch="wasm32"))]
+            job:false,
             clock: 0.,
             wait: 0.,
             built_at: f64::NEG_INFINITY,
@@ -160,6 +168,8 @@ impl State {
         self.centre = None;
         self.actor = None;
         self.goal = None;
+        #[cfg(not(target_arch="wasm32"))]
+        {self.dots.clear();self.job=false;}
         self.segments.clear();
         self.ends = [0; 3];
         self.wait = 0.;
@@ -314,14 +324,68 @@ impl State {
             goal: self.goal,
         })
     }
+    /// Called only on the same 12 Hz look as the actor and goal. Source
+    /// draws actual police cars first, then a job obscured by a custom route.
+    #[cfg(not(target_arch="wasm32"))]
+    pub fn sample_dots(&mut self,cars:impl IntoIterator<Item=[f64;2]>,mission:Option<[f64;2]>,job:bool)->Result<()> {
+        self.dots.clear();
+        self.job=job;
+        let Some(me)=self.actor else{return Ok(())};
+        let secondary=mission.filter(|_|self.goal.is_some() && !job);
+        let half=f64::from((sop_render::minimap::SIZE*self.dpr).round())*0.5;
+        let limit=RADIUS*(half+5.)/half;
+        for ([x,y],green) in cars.into_iter().map(|p|(p,false)).chain(secondary.map(|p|(p,true))){
+            let (dx,dy)=(x-me.x,y-me.y);
+            ensure!(dx.is_finite()&&dy.is_finite(),"invalid minimap dot");
+            if dx.abs()>limit||dy.abs()>limit {continue;}
+            ensure!(self.dots.len()<sop_render::minimap::MAX_DOTS,"minimap city dot limit");
+            self.dots.push(sop_render::minimap::Dot::new([dx as f32,dy as f32],green));
+        }
+        Ok(())
+    }
     pub fn sampled_actor(&self)->Option<Actor>{self.actor}
     pub fn status(&self) -> Status {
         self.status
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>()
+        #[cfg(not(target_arch="wasm32"))]
+        let marks=self.dots.capacity()*size_of::<sop_render::minimap::Dot>();
+        #[cfg(target_arch="wasm32")]
+        let marks=0;
+        size_of::<Self>()+marks
             + self.segments.capacity() * size_of::<Segment>()
             + self.staging.capacity() * size_of::<Tagged>()
             + self.seen.capacity() * size_of::<u64>()
+    }
+}
+
+#[cfg(all(test,not(target_arch="wasm32")))]
+mod tests {
+    use super::*;
+    #[test]
+    fn city_marks_share_look_and_recentre_without_retaining_a_stale_job(){
+        let mut state=State::new().unwrap();
+        let initial=state.retained_bytes();
+        let mut actor=Actor{x:500.,y:-250.,h:0.};
+        let mission=Some([520.,-260.]);
+        let roads=|_p,_r,_b:&mut Builder<'_>|Ok(KnownRoads{known_tiles:1,missing_tiles:0});
+        assert!(state.update_with_target(0.,true,actor,1,1.,Some([900.,0.]),roads).unwrap());
+        state.sample_dots([[501.,-249.],[1099.,-250.]],mission,false).unwrap();
+        assert_eq!(state.dots.len(),2);
+        assert_eq!(state.dots[0].offset,[1.,1.]);
+        assert_eq!(state.dots[1].offset,[20.,-10.]);
+        actor.x+=300.;
+        assert!(!state.update_with_target(0.01,true,actor,1,1.,mission,roads).unwrap());
+        assert_eq!(state.dots[0].offset,[1.,1.]);
+        assert!(state.update_with_target(0.09,true,actor,1,1.,mission,roads).unwrap());
+        state.sample_dots([[501.,-249.]],mission,true).unwrap();
+        assert_eq!(state.dots.len(),1);
+        assert_eq!(state.dots[0].offset,[-299.,1.]);
+        assert_eq!(state.status.rebuilds,2);
+        state.sample_dots(std::iter::repeat_n([800.,-250.],1024),mission,false).unwrap();
+        assert_eq!(state.dots.len(),1025);
+        assert_eq!(state.retained_bytes(),initial);
+        state.reset_scene();
+        assert!(state.dots.is_empty());
     }
 }

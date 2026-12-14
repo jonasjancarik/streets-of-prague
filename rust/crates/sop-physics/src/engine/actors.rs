@@ -259,6 +259,7 @@ pub struct Inputs {
     air: usize,
     primary: usize,
     parked: usize,
+    flight: bool,
     namespace: Option<sop_core::city_identity::CityIds>,
 }
 impl Default for Inputs {
@@ -271,13 +272,14 @@ impl Default for Inputs {
             air: 0,
             primary: 0,
             parked: 0,
+            flight: false,
             namespace: None,
         }
     }
 }
 impl Inputs {
     pub const fn heap_capacity_bytes()->usize{PROXY_CAPACITY*std::mem::size_of::<Option<Snapshot>>()}
-    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.parked=0;self.namespace=None;}
+    pub fn clear(&mut self){self.values[..self.len].fill(None);self.len=0;self.cars=0;self.people=0;self.air=0;self.primary=0;self.parked=0;self.flight=false;self.namespace=None;}
     /// The actual Scene's primary allocation pool: cars and service people
     /// compete for these same leases. Secondary civilians stay independently
     /// bounded. Providers still authenticate actual body/person ownership;
@@ -307,6 +309,20 @@ impl Inputs {
                 ||self.iter().any(|old|old.key==s.key){return Err(Error::ForeignSource);}
         }
         for s in group{self.values[self.len]=Some(s);self.len+=1;}Ok(())
+    }
+    /// Unlike a contact-only pedestrian, flight commits the actual solved
+    /// capsule. Seal the role with the same input bank and identity.
+    pub fn push_flight(&mut self, s: Snapshot) -> Result<(),Error> {
+        if s.key!=Key::Walker || s.mass!=0. || !matches!(s.primitive,Primitive::Capsule{..}) {
+            return Err(Error::ForeignSource);
+        }
+        let [pitch,yaw,roll]=s.angular_velocity;
+        if s.matrix[1]!=[0.,1.,0.,0.] || pitch!=0. || roll!=0. || yaw.abs()*super::DT>std::f64::consts::PI+1e-12 {
+            return Err(Error::Invalid);
+        }
+        self.push(s)?;
+        self.flight=true;
+        Ok(())
     }
     pub fn push(&mut self, s: Snapshot) -> Result<(), Error> {
         s.validate()?;
@@ -400,6 +416,7 @@ pub(super) struct Proxies {
     contacts: Box<[Option<Contact>; CONTACT_CAPACITY]>,
     len: usize,
     pending: bool,
+    pub(super) flight: bool,
 }
 impl Default for Proxies {
     fn default() -> Self {
@@ -412,6 +429,7 @@ impl Default for Proxies {
                 .expect("fixed R2 contact bank length"),
             len: 0,
             pending: false,
+            flight: false,
         }
     }
 }
@@ -438,9 +456,26 @@ impl Proxies {
         for s in input.iter() {
             s.validate()?;
         }
+        // A ground contact proxy is sealed at its *beginning* pose. On
+        // takeoff retire that proxy before creating the dynamic flight body
+        // from the actual current Walker, then keep the solved pose in flight.
+        let takeoff=input.flight && !self.flight;
+        if input.flight && self.flight {
+            let from=input.iter().find(|s|s.key==Key::Walker).ok_or(Error::ForeignSource)?;
+            let slot=self.slots[..self.used_end].iter().flatten().find(|s|s.source.key==Key::Walker)
+                .ok_or(Error::ForeignSource)?;
+            let rb=&b.world.bodies[slot.body.body];
+            let requested=from.pose();
+            if !rb.is_dynamic() || slot.source.primitive!=from.primitive
+                || (rb.translation()-requested.translation).length_squared()>=1e-14
+                || rb.rotation().dot(requested.rotation).abs()<=1.-1e-10 {
+                return Err(Error::ForeignSource);
+            }
+        }
+        self.flight=input.flight;
         for slot in self.slots[..self.used_end].iter_mut() {
             if slot.is_some_and(|s| {
-                !input
+                (takeoff && s.source.key==Key::Walker) || !input
                     .iter()
                     .any(|n| n.key == s.source.key && n.primitive == s.source.primitive)
             }) {
@@ -508,7 +543,7 @@ impl Proxies {
     }
     /// No identity/shape mutation or resource allocation in the simulation step.
     pub fn before(&mut self, b: &mut Backend, input: &Inputs) -> Result<(), Error> {
-        if self.pending || input.len() != self.slots[..self.used_end].iter().flatten().count() {
+        if self.pending || self.flight!=input.flight || input.len() != self.slots[..self.used_end].iter().flatten().count() {
             return Err(Error::ForeignSource);
         }
         for s in input.iter() {
@@ -528,8 +563,22 @@ impl Proxies {
         for slot in self.slots[..self.used_end].iter().flatten() {
             let s = slot.source;
             let body = &mut b.world.bodies[slot.body.body];
-            body.set_position(s.pose(), false);
-            let angular = Vector::from_array(s.angular_velocity);
+            // The flight capsule is axially symmetric. A yaw-only turn
+            // changes heading without sweeping any extra volume. Keep the
+            // ordinary rotation limit for every other body and on landing.
+            if s.key==Key::Walker {body.set_allow_fast_rotation(self.flight);}
+            if !(self.flight && s.key==Key::Walker) {
+                body.set_position(s.pose(), false);
+            }
+            let mut angular = Vector::from_array(s.angular_velocity);
+            if self.flight && s.key==Key::Walker {
+                // Rapier 0.36 integrate_linearized normalizes (w*dt/2,1)
+                // on each solver iteration. Invert that yaw response, so a
+                // requested turn reaches the Source heading without pose resets.
+                let params=&b.world.integration_parameters;
+                let half_step=params.dt/(2.*params.num_solver_iterations as f64);
+                angular.y=(angular.y*half_step).tan()/half_step;
+            }
             let lever = body.center_of_mass() - body.position().translation;
             body.set_linvel(Vector::from_array(s.velocity) + angular.cross(lever), false);
             body.set_angvel(angular, false);
@@ -617,7 +666,11 @@ impl Proxies {
                         .position()
                         .transform_point(local);
                     let hvel = before_velocity + before_omega.cross(dh);
-                    let pvel = peer.linvel() + peer.angvel().cross(dp);
+                    let pvel = if self.flight && slot.source.key==Key::Walker {
+                        // Flight keeps its solved velocity. Closing speed still
+                        // uses the incoming capsule, as for all other people.
+                        Vector::from_array(slot.source.velocity)+Vector::from_array(slot.source.angular_velocity).cross(dp)
+                    } else { peer.linvel() + peer.angvel().cross(dp) };
                     closing = closing.max((hvel - pvel).dot(n).max(0.));
                     weighted_point += point * lambda;
                     weighted_velocity += hvel * lambda;
@@ -705,6 +758,11 @@ impl Proxies {
                     !body.linvel().is_finite() || !body.angvel().is_finite() {
                     return Err(Error::BackendAt("nonfinite solved person contact"));
                 }
+                if self.flight && s.source.key==Key::Walker {
+                    // This is the one integrated player body. Its motion and
+                    // contact impulses must survive through flight readback.
+                    continue;
+                }
                 let angular=Vector::from_array(s.source.angular_velocity);
                 let lever=body.center_of_mass()-body.position().translation;
                 body.set_linvel(Vector::from_array(s.source.velocity)+angular.cross(lever),false);
@@ -788,6 +846,50 @@ mod tests {
                 std::mem::size_of::<Inputs>(), Inputs::heap_capacity_bytes(), CAPACITY, PROXY_CAPACITY,
                 super::super::Scene::r2_record_capacity_bytes(super::super::Limits::default()));
         }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    fn falling_walker_follows_one_dynamic_capsule_over_a_full_turn_and_descent(){
+        let mut b=Backend::new();
+        let mut proxies=Proxies::default();
+        let mut id=None;
+        let mut current=glam::dvec3(11.,120.,-13.);
+        let mut yaw=0.8;
+        let dt=super::super::DT;
+        for i in 0..240 {
+            let angular=match i {
+                35=>std::f64::consts::PI/dt,
+                170=> -1.6/dt,
+                0..192=>2.,
+                _=> -1.25,
+            };
+            let v=glam::dvec3(7.*f64::cos(yaw),-17.,-7.*f64::sin(yaw));
+            let walker=Snapshot{key:Key::Walker,primitive:Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},
+                matrix:glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(yaw),current).to_cols_array_2d(),
+                velocity:v.to_array(),angular_velocity:[0.,angular,0.],mass:0.};
+            if i==120 {
+                let mut stale=walker;
+                stale.matrix[3][0]+=0.01;
+                let mut wrong=Inputs::default();
+                wrong.push_flight(stale).unwrap();
+                assert!(matches!(proxies.prepare(&mut b,&wrong),Err(Error::ForeignSource)));
+            }
+            let mut input=Inputs::default();
+            input.push_flight(walker).unwrap();
+            proxies.prepare(&mut b,&input).unwrap();
+            proxies.before(&mut b,&input).unwrap();
+            let handle=proxies.slots[0].unwrap().body.body;
+            assert_eq!(handle,*id.get_or_insert(handle));
+            b.step();
+            proxies.restore_frozen_sources(&mut b).unwrap();
+            let rb=&b.world.bodies[handle];
+            assert!(rb.is_dynamic());
+            current+=v*dt;
+            yaw+=angular*dt;
+            assert!((glam::DVec3::from_array(rb.translation().to_array())-current).length_squared()<1e-14);
+            let d=glam::DQuat::from_array(rb.rotation().to_array()).dot(glam::DQuat::from_rotation_y(yaw)).abs();
+            assert!(d>1.-1e-10,"tick {i} yaw dot {d}");
+        }
     }
 
     #[test]

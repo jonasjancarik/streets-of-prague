@@ -525,6 +525,18 @@ impl State {
         aspect: f64,
         dt: f64,
     ) -> Result<View> {
+        self.begin_view(epoch);
+        let v = self.origin.update(epoch, actor, zoom, photo, street, fov, aspect, dt)?;
+        self.view = Some(v);
+        Ok(v)
+    }
+    pub fn publish_view(&mut self,epoch:u32,point:[f64;2],height:f64,street:bool,fov:f64,aspect:f64)->Result<View>{
+        self.begin_view(epoch);
+        let v=self.origin.publish(epoch,point,height,street,fov,aspect)?;
+        self.view=Some(v);
+        Ok(v)
+    }
+    fn begin_view(&mut self,epoch:u32){
         if self.origin.epoch() != Some(epoch) {
             self.last = None;
             self.input = None;
@@ -541,11 +553,6 @@ impl State {
             self.cable_state.clear();
             self.cables.clear();
         }
-        let v = self
-            .origin
-            .update(epoch, actor, zoom, photo, street, fov, aspect, dt)?;
-        self.view = Some(v);
-        Ok(v)
     }
     #[allow(
         clippy::too_many_arguments,

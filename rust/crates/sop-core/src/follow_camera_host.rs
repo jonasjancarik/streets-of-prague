@@ -196,7 +196,7 @@ pub fn car(
     let ground = if car
         .bridge()
         .is_some_and(|b| b.snapshot().overboard.is_some())
-        && car.physical.is_some()
+        && (car.physical.is_some() || car.external_motion.is_some())
     {
         car.origin[2]
     } else {

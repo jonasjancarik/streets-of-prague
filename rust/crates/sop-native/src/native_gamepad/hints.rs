@@ -31,6 +31,16 @@ fn transit_hint(tram: bool, driving: bool, riding: bool, i: usize, s: &str, out:
         out.push_str(&s[1..]);
         return;
     }
+    if riding && !driving {
+        // Replace only the authored prefix. The stop may itself be named E or F.
+        if i==2 && (s.starts_with("E GET OFF ") || s.starts_with("E VYSTOUPIT "))
+            || i==(if tram{1}else{9}) && s.starts_with("F ") {
+            out.clear();
+            out.push_str(if i==2 {"X"}else{"RB"});
+            out.push_str(&s[1..]);
+            return;
+        }
+    }
     let text=match (tram,driving,riding,i,s) {
         (true,true,_,1,"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE")=>"RT ACCELERATE   LT BRAKE   A HARD BRAKE",
         (true,true,_,1,"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO")=>"RT ZRYCHLIT   LT BRZDIT   A PRUDCE BRZDIT",
@@ -355,6 +365,12 @@ mod tests {
                 let shown = h.transit(&lines, true, tram, false, true);
                 assert_eq!(shown[2], if cs { "X PŘÍŠTÍ ZASTÁVKA" } else { "X REQUEST NEXT STOP" });
                 assert_eq!(shown[3], lines[3]);
+                lines[2]=if cs {"E VYSTOUPIT   ZASTÁVKA E F"}else{"E GET OFF   AT E F"}.into();
+                lines[pick]=if cs {"F PŘEVZÍT ŘÍZENÍ   JEDEŠ NA ZASTÁVKU F E"}else{"F TAKE OVER   RIDING TO F E"}.into();
+                let shown=h.transit(&lines,true,tram,false,true);
+                assert_eq!(shown[2],format!("X{}",&lines[2][1..]));
+                assert_eq!(shown[pick],format!("RB{}",&lines[pick][1..]));
+                assert_eq!(shown[3],lines[3]);
                 let cab=if tram {2}else{1};
                 lines[cab]=match (tram,cs) {
                     (true,false)=>"A / D TURN   X DOORS   Q BELL   E GET OFF",

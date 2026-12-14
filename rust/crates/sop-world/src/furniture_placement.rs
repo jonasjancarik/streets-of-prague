@@ -2,6 +2,7 @@
 //! and native world/readiness admission remain explicit caller responsibilities.
 pub use crate::{bounded::Polygon, raster::Geo};
 mod placement;
+pub(crate) use placement::prepare_grates;
 mod zones;
 pub use placement::{
     Height, Input, Line, Passage, Source, Walk, Zones, prepare_enabled, prepare_mapped_only,
@@ -193,7 +194,7 @@ pub struct Output {
     pub work: u64,
 }
 /// Explicit mapped-only stage: never proof that inferred furniture/tree zones exist.
-pub struct MappedOutput(Output, usize);
+pub struct MappedOutput(Output, usize, Vec<u32>);
 impl MappedOutput {
     pub fn spots(&self) -> &[Spot] {
         &self.0.spots
@@ -201,8 +202,13 @@ impl MappedOutput {
     pub fn matrices(&self) -> &[Vec<[f32; 16]>; KINDS] {
         &self.0.matrices
     }
+    /// Accepted input ordinals remain meaningful even when a post box
+    /// moves to the wall or two mapped rows have identical coordinates.
+    pub fn source_indices(&self) -> &[u32] {
+        &self.2
+    }
     pub fn retained_bytes(&self) -> usize {
-        self.0.retained_bytes()
+        self.0.retained_bytes() + std::mem::size_of::<Vec<u32>>() + self.2.capacity()*4
     }
     pub fn validate_native_data(&self) -> Result<(), Error> {
         self.0.validate_native_data()

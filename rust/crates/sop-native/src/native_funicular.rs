@@ -265,7 +265,8 @@ impl State {
         self.rows[0].push_str(&line.spec.name);
         let _ = write!(
             self.rows[1],
-            "{balance:.0} Kč   {:.0} KM/H",
+            "{}   {:.0} KM/H",
+            sop_core::money::kc(balance,hud.lang==sop_app::persistence::preferences::Lang::Cs),
             (pose.velocity[0].hypot(pose.velocity[1]) * 3.6).round()
         );
         let rider = self.owner.rider.map(|_| &self.pid);

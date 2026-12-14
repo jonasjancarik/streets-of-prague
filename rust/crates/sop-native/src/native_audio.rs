@@ -416,6 +416,20 @@ impl Events {
         Ok(())
     }
     #[cfg(feature="rapier-physics")]
+    pub fn bin_kick(&mut self,k:&crate::native_physics::foot_bin::Kick,listener:audio::PassingListener,sound:Option<&mut audio::Sound>){
+        if !audio::crash::source_emits(k.speed,true){return;}
+        // crash(walker, null, ...): all bins share the genuine walker debounce key.
+        let input=audio::CrashInput{a:(self.epoch()<<32)|1,b:None,kind:audio::CrashKind::Bin,
+            speed:k.speed,x:k.point[0],y:k.point[1],mass:crate::native_physics::foot_bin::PERSON};
+        let ears=audio::CrashListener{x:listener.x,y:listener.y,occupied:None,right:listener.right};
+        self.sequence=self.sequence.checked_add(1).expect("native audio event sequence exhausted");
+        self.crash_total=self.crash_total.checked_add(1).expect("native crash count exhausted");
+        let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
+        let result=sound.map(|s|s.crash(input,ears));
+        if self.crashes.len()==HISTORY{self.crashes.pop_front();}
+        self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
+    }
+    #[cfg(feature="rapier-physics")]
     pub fn r2_prop_preflight(&self,epoch:u64)->Result<(),&'static str>{
         if epoch!=self.epoch()||self.sequence.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64).is_none()||self.crash_total.checked_add(66+crate::native_physics::npc_prop_impacts::AUDIO_CAPACITY as u64).is_none(){return Err("R2 prop audio owner/capacity");}Ok(())
     }
@@ -602,6 +616,26 @@ pub fn foreground(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature="rapier-physics")]
+    #[test]
+    fn foot_bin_uses_walker_identity_and_source_hearing_gate() {
+        let mut events=Events::default();
+        let listener=crash_listener(events.car_key(),&Game::default());
+        let mut k=crate::native_physics::foot_bin::Kick{row:905,point:[1.,-2.],speed:1.19,centre:[1.,-2.],velocity:[3.,0.],spill:0};
+        events.bin_kick(&k,listener,None);
+        assert!(events.crashes.is_empty());
+        for row in [905,906] {
+            k.row=row;
+            k.speed=1.2;
+            events.bin_kick(&k,listener,None);
+        }
+        assert_eq!(events.crashes.len(),2);
+        for c in &events.crashes {
+            assert_eq!(c.input.a,(events.epoch()<<32)|1);
+            assert!(c.input.b.is_none() && c.listener.occupied.is_none());
+            assert_eq!((c.input.kind,c.input.mass,c.input.speed),(audio::CrashKind::Bin,80.,1.2));
+        }
+    }
     fn wall_batch(
         kind: Option<sop_core::two_wheel::Kind>,
     ) -> (Game, sop_core::play::native_car::Impacts) {

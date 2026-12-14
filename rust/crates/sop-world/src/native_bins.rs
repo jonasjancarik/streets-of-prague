@@ -1,4 +1,4 @@
-//! Mapped-only source bins on an actual prepared native tile. No inference,
+//! Shared mapped Source furniture on an actual prepared native tile. No inference,
 //! collision/knockability, assets or GPU readiness is implied by this receipt.
 use crate::{
     MapIndex,
@@ -25,6 +25,7 @@ pub(crate) const MAX_PREP: usize = 64 * 1024 * 1024;
 #[derive(Clone, Copy)]
 struct Row {
     index: u32,
+    kind: furniture::Kind,
     x: f32,
     y: f32,
     angle: f32,
@@ -32,7 +33,7 @@ struct Row {
 pub struct Catalogue {
     index: Arc<MapIndex>,
     rows: Vec<Row>,
-    benches: Vec<Row>,
+    counts: [usize; furniture::KINDS],
     hash: [u8; 32],
     survey_hash: [u8; 32],
     survey_rows: usize,
@@ -66,12 +67,24 @@ pub(crate) fn json_preflight(bytes: &[u8], cap: usize) -> Result<()> {
     }
     Ok(())
 }
+// src/map/furniture.ts MAPPED. A wall-mounted post box is resolved later.
+fn mapped_kind(name:&str)->Option<furniture::Kind>{
+    use furniture::Kind::*;
+    Some(match name {
+        "bin"=>Bin, "bike stand"=>BikeStand, "parking machine"=>ParkingMachine,
+        "bollard"=>Bollard, "post box"=>PostBox, "glass"=>Glass, "clear glass"=>ClearGlass,
+        "paper"=>Paper, "plastic"=>Plastic, "cartons"=>Cartons, "metal"=>Metal,
+        "stolperstein"=>Stolperstein, "bench"=>Bench, "cabinet"=>Cabinet,
+        "advertising column"=>AdvertisingColumn, "poster case"=>PosterCase,
+        "drinking fountain"=>DrinkingFountain, _=>return None,
+    })
+}
 impl Catalogue {
     /// Source anywhere has no city furniture/survey files. This is a typed
     /// absence receipt for that authenticated zero-grid owner, never a fallback.
     pub fn source_anywhere_absent(index:Arc<MapIndex>)->Result<Self>{
         ensure!(index.is_source_anywhere()&&index.countryside.as_ref().is_some_and(|c|c.dynamic_source().is_some()),"furniture absence requires Source anywhere domain");
-        Ok(Self{index,rows:Vec::new(),benches:Vec::new(),hash:sha256(b"Source anywhere: no furniture file"),survey_hash:sha256(b"Source anywhere: no survey file"),survey_rows:0})
+        Ok(Self{index,rows:Vec::new(),counts:[0; furniture::KINDS],hash:sha256(b"Source anywhere: no furniture file"),survey_hash:sha256(b"Source anywhere: no survey file"),survey_rows:0})
     }
 
     /// Both actual map-wide files are required by source furnitureEnabled. The
@@ -117,10 +130,9 @@ impl Catalogue {
             "bin source kind missing"
         );
         let mut rows = Vec::new();
-        // Same authenticated map-wide input, original row IDs and Source f32
-        // normalization. No second catalogue/survey decode or invented bin IDs.
-        let bench_count=raw.points.iter().filter(|r|raw.kinds.get(r[2] as usize).is_some_and(|k|k=="bench")).count();
-        let mut benches=Vec::new();benches.try_reserve_exact(bench_count)?;
+        rows.try_reserve_exact(raw.points.len())?;
+        let mut counts=[0;furniture::KINDS];
+        let kinds:Vec<_>=raw.kinds.iter().map(|name|mapped_kind(name)).collect();
         for (i, [x, y, kind, degrees]) in raw.points.into_iter().enumerate() {
             ensure!(
                 [x, y, kind, degrees].into_iter().all(f64::is_finite)
@@ -131,10 +143,10 @@ impl Catalogue {
                     && kind.fract() == 0.,
                 "bin catalogue row invalid"
             );
-            if let Some(name)=raw.kinds.get(kind as usize).filter(|k|k.as_str()=="bin"||k.as_str()=="bench") {
-                let target=if name=="bin"{&mut rows}else{&mut benches};
-                target.try_reserve(1)?;
-                target.push(Row {
+            if let Some(&Some(kind))=kinds.get(kind as usize) {
+                counts[kind as usize]+=1;
+                rows.push(Row {
+                    kind,
                     index: i as u32,
                     x: x as f32,
                     y: y as f32,
@@ -143,25 +155,25 @@ impl Catalogue {
                 });
             }
         }
+        // One narrow easting range per tile, restored to file order before placement.
+        rows.sort_unstable_by(|a,b|a.x.total_cmp(&b.x));
         Ok(Self {
             index,
             rows,
-            benches,
+            counts,
             hash: sha256(json),
             survey_hash: sha256(survey),
             survey_rows: count,
         })
     }
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + (self.rows.capacity()+self.benches.capacity()) * size_of::<Row>()
+        size_of::<Self>() + self.rows.capacity() * size_of::<Row>()
     }
     pub fn mapped_bins(&self) -> usize {
-        self.rows.len()
+        self.counts[furniture::Kind::Bin as usize]
     }
-    pub fn mapped_benches(&self)->usize {self.benches.len()}
-    pub(crate) fn bench_rows(&self)->impl Iterator<Item=(u32,f32,f32,f32)>+'_ {
-        self.benches.iter().map(|r|(r.index,r.x,r.y,r.angle))
-    }
+    pub fn mapped_benches(&self)->usize { self.counts[furniture::Kind::Bench as usize] }
+    pub fn mapped_counts(&self)->&[usize;furniture::KINDS]{&self.counts}
     pub fn source_hash(&self) -> [u8; 32] {
         self.hash
     }
@@ -180,6 +192,8 @@ struct RawTile {
     buildings: Vec<Building>,
     solid: Option<Vec<Polygon>>,
     roads: Roads,
+    #[serde(default)]
+    trees: Vec<Vec<f64>>,
 }
 #[derive(Deserialize)]
 struct Building {
@@ -203,6 +217,13 @@ pub struct Instance {
     pub row: u32,
     pub matrix: [f32; 16],
 }
+#[derive(Clone,Copy,Debug)]
+pub struct MappedInstance {
+    pub row:u32,
+    pub kind:furniture::Kind,
+    pub matrix:[f32;16],
+    pub spot:[f64;4],
+}
 pub struct Receipt {
     world: Arc<World>,
     catalogue: Arc<Catalogue>,
@@ -210,6 +231,8 @@ pub struct Receipt {
     source_digest: [u8; 32],
     metadata_hash: [u8; 32],
     instances: Vec<Instance>,
+    mapped: Vec<MappedInstance>,
+    grates: Vec<[f32;16]>,
     work: u64,
     staging_bytes: usize,
 }
@@ -232,6 +255,10 @@ impl Receipt {
     pub fn instances(&self) -> &[Instance] {
         &self.instances
     }
+    /// Other mapped kinds share the same source, exclusion and matrix pass.
+    /// This describes placement, independent of GPU or physics admission.
+    pub fn mapped(&self)->&[MappedInstance]{&self.mapped}
+    pub fn grates(&self)->&[[f32;16]] {&self.grates}
     pub fn work(&self) -> u64 {
         self.work
     }
@@ -240,7 +267,7 @@ impl Receipt {
     }
     /// Owned bytes only; retained shared owners are reported separately.
     pub fn retained_bytes(&self) -> usize {
-        size_of::<Self>() + self.instances.capacity() * size_of::<Instance>()
+        size_of::<Self>() + self.instances.capacity() * size_of::<Instance>() + self.mapped.capacity()*size_of::<MappedInstance>()+self.grates.capacity()*64
     }
     pub fn pinned_world_bytes(&self) -> Result<usize> {
         self.world.retained_bytes()
@@ -261,7 +288,7 @@ pub(crate) fn prepare(
     catalogue: Arc<Catalogue>,
     source_digest: [u8; 32],
     cancelled: impl Fn() -> bool,
-) -> Result<Receipt> {
+) -> Result<(Receipt,crate::native_benches::Receipt)> {
     ensure!(!cancelled(), "bin preparation cancelled");
     ensure!(
         Arc::ptr_eq(&world.index, &catalogue.index),
@@ -322,15 +349,18 @@ pub(crate) fn prepare(
         .chain(raw.roads.dirt)
         .collect();
     let [x0, y0, x1, y1] = raw.r#box;
-    let in_box = |r: &&Row| {
-        f64::from(r.x) >= x0 && f64::from(r.x) < x1 && f64::from(r.y) >= y0 && f64::from(r.y) < y1
-    };
-    let count = catalogue.rows.iter().filter(in_box).count();
-    ensure!(count <= MAX_BINS, "bin tile count cap");
-    let mut selected = Vec::new();
+    let west=catalogue.rows.partition_point(|r| f64::from(r.x)<x0);
+    let east=catalogue.rows.partition_point(|r| f64::from(r.x)<x1);
+    let candidates=||catalogue.rows[west..east].iter().filter(|r| f64::from(r.y)>=y0 && f64::from(r.y)<y1);
+    let count=candidates().count();
+    let reserve=json.len()*16+solid_bytes+count*(size_of::<Row>()+16+size_of::<MappedInstance>())
+        +crate::native_benches::standing_reservation(count.min(crate::native_benches::MAX_INSTANCES));
+    ensure!(reserve<MAX_PREP,"mapped furniture preparation overlap");
+    let mut selected=Vec::new();
     selected.try_reserve_exact(count)?;
-    selected.extend(catalogue.rows.iter().filter(in_box).copied());
-    let rows: Vec<_> = selected.iter().map(|r| [1., r.x, r.y, r.angle]).collect();
+    selected.extend(candidates().copied());
+    selected.sort_unstable_by_key(|r|r.index);
+    let rows: Vec<_> = selected.iter().map(|r| [r.kind as u8 as f32,r.x,r.y,r.angle]).collect();
     let mut height = |x, y| {
         if cancelled() {
             return Err(furniture::Error::Unready);
@@ -342,9 +372,6 @@ pub(crate) fn prepare(
             Err(furniture::Error::Unready)
         }
     };
-    let reserve =
-        json.len() * 16 + solid_bytes + MAX_BINS * (size_of::<Row>() + 16 + size_of::<Instance>());
-    ensure!(reserve < MAX_PREP, "bin preparation overlap cap");
     let out = furniture::prepare_mapped_only(
         &rows,
         &buildings,
@@ -352,45 +379,52 @@ pub(crate) fn prepare(
         &mut height,
         furniture::Limits {
             bytes: MAX_PREP - reserve,
-            spots: MAX_BINS,
+            spots: count.max(1),
             ..Default::default()
         },
     )?;
     out.validate_native_data()?;
+    use furniture::Kind;
+    let bins=out.matrices()[Kind::Bin as usize].len();
+    let seats=out.matrices()[Kind::Bench as usize].len();
+    ensure!(bins<=MAX_BINS && seats<=crate::native_benches::MAX_INSTANCES,"mapped bin/bench tile count cap");
     let mut instances = Vec::new();
-    instances.try_reserve_exact(out.spots().len())?;
-    let mut from = 0;
-    for (spot, matrix) in out
-        .spots()
-        .iter()
-        .zip(&out.matrices()[furniture::Kind::Bin as usize])
-    {
-        let at = selected[from..]
-            .iter()
-            .position(|r| {
-                f64::from(r.x) == spot.x
-                    && f64::from(r.y) == spot.y
-                    && f64::from(r.angle) == spot.angle
-            })
-            .context("bin accepted source row identity")?
-            + from;
-        instances.push(Instance {
-            row: selected[at].index,
-            matrix: *matrix,
-        });
-        from = at + 1;
+    instances.try_reserve_exact(bins)?;
+    let mut benches=Vec::new();
+    benches.try_reserve_exact(seats)?;
+    let mut mapped=Vec::new();
+    mapped.try_reserve_exact(out.spots().len()-bins-seats)?;
+    let mut cursors=[0;furniture::KINDS];
+    for (p,&ordinal) in out.spots().iter().zip(out.source_indices()) {
+        let row=selected[ordinal as usize].index;
+        let k=p.kind as usize;
+        let matrix=out.matrices()[k][cursors[k]];
+        cursors[k]+=1;
+        let spot=[p.x,p.y,p.z,p.angle];
+        match p.kind {
+            Kind::Bin=>instances.push(Instance{row,matrix}),
+            Kind::Bench=>benches.push(crate::native_benches::Instance{row,matrix,spot}),
+            kind=>mapped.push(MappedInstance{row,kind,matrix,spot}),
+        }
     }
-    ensure!(!cancelled(), "bin preparation cancelled");
-    Ok(Receipt {
-        world,
-        catalogue,
-        tile,
-        source_digest,
-        metadata_hash: sha256(json),
-        instances,
-        work: out.work(),
-        staging_bytes: reserve + out.preparation_bytes(),
-    })
+    ensure!(!cancelled(), "mapped furniture preparation cancelled");
+    // The tile worker supplies the effective polygons (including applied
+    // paving patches) and surveyed trees, independent of instance culling.
+    ensure!(raw.trees.len()<=crate::standing_trees::MAX_TREES,"tree grate survey bound");
+    let (grates,grate_bytes,grate_work)=furniture::prepare_grates(
+        &raw.trees,raw.r#box,&meta.areas,&roads,&mut height,furniture::Limits{
+            bytes:MAX_PREP-reserve-out.preparation_bytes(),
+            work:furniture::Limits::default().work-out.work(),
+            spots:crate::standing_trees::MAX_TREES,
+            ..Default::default()
+        })?;
+    let bins=Receipt {
+        world,catalogue,tile,source_digest,metadata_hash:sha256(json),instances,mapped,
+        grates,work:out.work()+grate_work,staging_bytes: reserve+out.preparation_bytes()+grate_bytes,
+    };
+    let seats=crate::native_benches::stamp(&bins,[x0,y0,x1,y1],benches)?;
+    ensure!(!cancelled(), "bench preparation cancelled");
+    Ok((bins,seats))
 }
 
 #[cfg(test)]
@@ -443,6 +477,16 @@ mod tests {
             .unwrap();
         let r = p.bins.as_ref().unwrap().as_ref().unwrap();
         assert!(r.owns(&p.world, &c));
+        // Source mappedSpots, treeGrates and furnitureMatrices on 2_1.
+        assert_eq!(r.mapped().iter().map(|m|(m.row,m.kind as u8)).collect::<Vec<_>>(),[
+            (690,4),(708,4),(821,3),(822,3),(829,7),(830,8),(833,12),(848,4),
+            (853,14),(859,4),(860,3),(861,3),(898,4),(901,10),(902,9),(903,7),
+            (904,8),(908,4),(945,18)]);
+        assert_eq!(r.grates().len(),28);
+        let first=r.grates()[0];
+        assert_eq!([first[12],first[14],first[0]],[80.2,174.9,-1.]);
+        assert!(r.grates().iter().any(|m|m[1]!=0.||m[9]!=0.));
+        assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[899,907]);
         assert_eq!(r.source_digest(), p.source_digest);
         assert_eq!(
             r.instances().iter().map(|i| i.row).collect::<Vec<_>>(),

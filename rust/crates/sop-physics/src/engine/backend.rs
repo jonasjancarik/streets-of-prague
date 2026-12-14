@@ -145,7 +145,11 @@ impl Backend {
     }
     pub fn detach(&mut self, prop: Body) {
         self.source_changed();
-        self.world.bodies[prop.body].set_body_type(RigidBodyType::Dynamic, true);
+        // Stable identity and insertion order for looseFurniture.each. The
+        // geometry revision advances once per detach, including reshaped posts.
+        let body=&mut self.world.bodies[prop.body];
+        body.user_data=u128::from(self.source_revision);
+        body.set_body_type(RigidBodyType::Dynamic, true);
     }
     pub fn step(&mut self) {
         self.step_with_sources(&[]);

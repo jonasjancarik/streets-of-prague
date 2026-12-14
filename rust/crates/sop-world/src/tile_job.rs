@@ -1258,7 +1258,7 @@ impl TileBytes {
         let bin_catalogue = catalogue.clone();
         ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,crate::native_bins::MAX_PREP])?<=worker_bytes,
             "bin phase exceeds admitted worker");
-        let bins = match catalogue {
+        let (bins,benches) = match catalogue {
             Some(c) => crate::native_bins::prepare(
                 Arc::clone(&world),
                 &decoded_metadata,
@@ -1267,9 +1267,9 @@ impl TileBytes {
                 source_digest,
                 &cancelled,
             )
-            .map(|r| Some(Arc::new(r)))
-            .map_err(|e| format!("{e:#}")),
-            None => Ok(None),
+            .map(|(bins,seats)| (Ok(Some(Arc::new(bins))),Ok(Some(Arc::new(seats)))))
+            .unwrap_or_else(|e| (Err(format!("{e:#}")),Err(format!("{e:#}")))),
+            None => (Ok(None),Ok(None)),
         };
         ensure!(!cancelled(), "tile preparation cancelled");
         let cpu_budget_bytes = checked_bytes([
@@ -1283,9 +1283,6 @@ impl TileBytes {
                 },
             ),
         ])?;
-        ensure!(physics_budget::phase_sum([physics_budget::INPUT_BYTES,cpu_budget_bytes,crate::native_benches::MAX_PREP])?<=worker_bytes,"bench phase exceeds same admitted worker");
-        let benches=match &bin_catalogue{Some(c)=>crate::native_benches::prepare(Arc::clone(&world),&decoded_metadata,sources.as_deref(),c.clone(),source_digest,&cancelled).map(|r|Some(Arc::new(r))).map_err(|e|format!("{e:#}")),None=>Ok(None)};
-        ensure!(!cancelled(),"tile preparation cancelled");
         let cpu_budget_bytes=checked_bytes([cpu_budget_bytes,benches.as_ref().map_or_else(|e|e.capacity(),|r|r.as_ref().map_or(0,|r|r.retained_bytes()+2*std::mem::size_of::<usize>()))])?;
         let land_use = if self.land_use_request==crate::land_use::Request::Requested {
             let live=checked_bytes([cpu_budget_bytes,self.metadata.capacity(),decoded_metadata.capacity(),self.heights.capacity(),self.ipr.as_ref().map_or(0,Vec::capacity),self.tin.as_ref().map_or(0,Vec::capacity),self.levels.as_ref().map_or(0,Vec::capacity),world.index.retained_bytes()?,64*1024])?;

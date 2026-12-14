@@ -25,6 +25,17 @@ pub(super) fn pad_map_shortcut(button: u32, start: bool, search: bool) -> Option
     }
 }
 impl App {
+    pub(super) fn navigation_actor(&self)->crate::native_satnav::Actor<'_> {
+        crate::native_satnav::Actor::sample(&self.game,self.navigation_air(),self.navigation_passenger())
+    }
+    fn navigation_air(&self)->Option<([f64;2],f64)>{
+        self.player_air.current().map(|(_,a)|(a.point,a.heading))
+    }
+    pub(super) fn navigation_passenger(&self)->bool {
+        self.tram_service.active() || self.bus_service.active() || self.taxi.riding()
+                || self.boats.active() || self.funicular.active() || self.ferries.active()
+                || self.metro_trip.active()
+    }
     pub(super) fn map_available(&self) -> bool {
         self.overhead_input_available() && !self.game.paused && self.map_activity_ready()
     }
@@ -51,6 +62,7 @@ impl App {
         if self.start_map_up() {
             return self.start_map_action(action);
         }
+        self.pointer.invalidate();
         if matches!(action, Action::Open) && !self.navigation_map.active() {
             ensure!(
                 self.map_available() || pause_key,
@@ -66,11 +78,7 @@ impl App {
                 .unwrap()
                 .renderer
                 .prepare_navigation_map()?;
-            let me = if self.game.driving {
-                [self.game.car.x, self.game.car.y]
-            } else {
-                [self.game.walker.x, self.game.walker.y]
-            };
+            let me=self.navigation_actor().point;
             self.navigation_map.open(
                 &mvp.world.index,
                 &stream.navigation,
@@ -228,13 +236,14 @@ impl App {
             Some(false) => Contact::Approach,
             None => Contact::None,
         };
+        let actor=crate::native_satnav::Actor::sample(&self.game,self.navigation_air(),self.navigation_passenger());
         self.satnav.update(
             if self.game.paused { 0. } else { dt },
             &mvp.world.index,
             &stream.navigation,
             &stream.coverage,
             &ground,
-            &self.game,
+            actor,
             job,
             contact,
         );
@@ -272,6 +281,8 @@ impl App {
         }
     }
     pub(super) fn refresh_navigation_map(&mut self) -> Result<()> {
+        let actor=self.navigation_actor();
+        let (me,h)=(actor.point,actor.heading);
         let (Some(stream), Some(gpu), Some(window)) =
             (&self.streaming, &mut self.gpu, &self.window)
         else {
@@ -280,11 +291,6 @@ impl App {
         if self.navigation_map.active() {
             gpu.renderer.prepare_navigation_map()?;
             let size = window.inner_size();
-            let (me, h) = if self.game.driving {
-                ([self.game.car.x, self.game.car.y], self.game.car.h)
-            } else {
-                ([self.game.walker.x, self.game.walker.y], self.game.walker.h)
-            };
             self.navigation_map.update(
                 u64::from(self.scene_epoch),
                 &stream.navigation,

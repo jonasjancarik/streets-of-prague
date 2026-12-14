@@ -17,6 +17,28 @@ use sop_core::Camera;
 use std::sync::Arc;
 use web_time::Instant;
 use wgpu::util::DeviceExt;
+/// Available only inside the main view. Secondary cameras, depth prepasses
+/// and shadow encoders never inherit a street-level occlusion decision.
+#[derive(Clone,Copy)]
+pub(crate) struct MainView<'a> {
+    pub matrix:&'a [[f32;4];4],
+    #[cfg(not(target_arch="wasm32"))]
+    window:Option<&'a crate::street_visibility::Window>,
+}
+impl MainView<'_> {
+    pub fn hidden(self,bounds:[[f32;3];2])->bool{
+        #[cfg(not(target_arch="wasm32"))]
+        {self.window.is_some_and(|v|v.hidden(bounds))}
+        #[cfg(target_arch="wasm32")]
+        {let _=bounds;false}
+    }
+}
+impl DrawStats {
+    pub(crate) fn omitted_street_part(&mut self, triangles:u64){
+        self.street_occluded+=1;
+        self.street_occluded_triangles+=triangles;
+    }
+}
 pub const MAX_TARGET_BYTES: u64 = 128 * 1024 * 1024;
 pub const SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 // Source surface.ts uses DoubleSide for visible base ground. Preserve its
@@ -1649,6 +1671,11 @@ impl Renderer {
             camera,
             target.extent.aspect(),
         );
+        let main_view=MainView {
+            matrix:&camera.view_projection,
+            #[cfg(not(target_arch="wasm32"))]
+            window:visibility,
+        };
         self.check_near_city_cars_source(&camera)?;
         self.check_police_cars_source(&camera)?;
         self.check_furniture_bins_source(&camera)?;
@@ -2121,10 +2148,9 @@ impl Renderer {
                                 continue;
                             }
                             #[cfg(not(target_arch="wasm32"))]
-                            if visibility.is_some_and(|v|v.hidden(chunk.bounds)) {
+                            if main_view.hidden(chunk.bounds) {
                                 stats.world_culled+=1;
-                                stats.street_occluded+=1;
-                                stats.street_occluded_triangles+=u64::from(chunk.count)/3;
+                                stats.omitted_street_part(u64::from(chunk.count)/3);
                                 continue;
                             }
                             let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
@@ -2148,13 +2174,13 @@ impl Renderer {
                         }
                     }
                     if let (Some(w),Some(input))=(water,packet.mapped_water){w.draw_ground_colour(&mut pass,&self.pages,camera.view_projection,input,kit,&mut stats);}
-                    kit.draw(&mut pass, &self.pages, camera.view_projection, self.world_view, &mut stats);
+                    kit.draw(&mut pass, &self.pages, main_view, self.world_view, &mut stats);
                     pass.set_pipeline(&source.world[0]);
                     pass.set_bind_group(1, &source.empty, &[]);
                     pass.set_bind_group(2, &source.empty, &[]);
                 }
                 if let (Some(kit),Some(input))=(fences,packet.mapped_fences){
-                    kit.draw(&mut pass,&self.pages,camera,input,&mut stats);
+                    kit.draw(&mut pass,&self.pages,camera,input,main_view,&mut stats);
                     pass.set_pipeline(&source.world[0]);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);
                 }
                 let mut material_state = (sop_world::MaterialFamily::FlatLit, false);
@@ -2175,10 +2201,9 @@ impl Renderer {
                             continue;
                         }
                         #[cfg(not(target_arch="wasm32"))]
-                        if visibility.is_some_and(|v|v.hidden(chunk.bounds)) {
+                        if main_view.hidden(chunk.bounds) {
                             stats.world_culled+=1;
-                            stats.street_occluded+=1;
-                            stats.street_occluded_triangles+=u64::from(chunk.count)/3;
+                            stats.omitted_street_part(u64::from(chunk.count)/3);
                             continue;
                         }
                         let double=ground_base_double(chunk.role,chunk.double_sided,(self.ground_picture_street,self.world_view.1));
@@ -2247,10 +2272,9 @@ impl Renderer {
                             continue;
                         }
                         #[cfg(not(target_arch="wasm32"))]
-                        if visibility.is_some_and(|v|v.hidden(chunk.bounds)) {
+                        if main_view.hidden(chunk.bounds) {
                             stats.world_culled+=1;
-                            stats.street_occluded+=1;
-                            stats.street_occluded_triangles+=u64::from(chunk.count)/3;
+                            stats.omitted_street_part(u64::from(chunk.count)/3);
                             continue;
                         }
                         let typed = match chunk.family {
@@ -2353,8 +2377,8 @@ impl Renderer {
                 if packet.standing_signs&&let Some(signs)=&self.road_signs{signs.draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,source.samples,false,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if packet.charles_arches{self.charles_arches.as_ref().unwrap().draw(&mut pass,&self.bind,&self.shared_atmosphere.as_ref().unwrap().bind,camera.view_projection,source.samples,&mut stats);pass.set_bind_group(1,&source.empty,&[]);pass.set_bind_group(2,&source.empty,&[]);}
                 if let (Some(kit),Some(input))=(water,packet.mapped_water){kit.draw(&mut pass,&self.pages,camera.view_projection,input,land_use.is_some(),&mut stats);}
-                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{camera:camera.view_projection,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
-                if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),camera.view_projection,&mut stats);}
+                if let Some(kit)=static_tram{kit.draw(&mut pass,&self.pages,crate::static_tram::View{main:main_view,street:packet.static_tram.is_some_and(|i|i.street()),stone:self.charles_stone.as_ref().filter(|_|packet.charles_stone.is_some()),atmosphere:self.shared_atmosphere.as_ref().unwrap()},&mut stats);}
+                if let Some(kit)=landmark_kit{pass.set_bind_group(2,&source.empty,&[]);kit.draw(&mut pass,self.pages.values().filter(|p|p.renderable()).flat_map(|p|&p.landmarks),main_view,&mut stats);}
                 if let (Some(kit),Some(input))=(&self.street_vegetation,packet.street_vegetation){kit.draw(&mut pass,camera,input,&mut stats);}
                 // Every other family retains its original exact group layouts.
                 pass.set_bind_group(1, &source.empty, &[]);
@@ -2575,7 +2599,7 @@ impl Renderer {
                 && let Some((kit, stone, windows)) = foot_shade
             {
                 pass.set_bind_group(3, &self.shared_atmosphere.as_ref().unwrap().bind, &[]);
-                kit.draw(&mut pass, stone, windows, camera.view_projection, &self.pages, &mut stats);
+                kit.draw(&mut pass, stone, windows, main_view, &self.pages, &mut stats);
             }
             stats.foot_shade_encode_ms = elapsed(foot_shade_start);
             // Source skids render at order 1, over decks and below wet reflections.

@@ -1584,9 +1584,9 @@ mod tests {
             Some(SourceProfile::BaseLightingNoPost),
             Some(SourceProfile::BaseLightingAtmosphereNoPost),
         ] {
-            let code = shader(profile).unwrap();
+            let code = crate::road_pose::avatar::shader(shader(profile).unwrap(),crate::road_pose::Mode::Storage).unwrap();
             let module = wgpu::naga::front::wgsl::parse_str(&code).unwrap();
-            wgpu::naga::valid::Validator::new(
+            let info = wgpu::naga::valid::Validator::new(
                 wgpu::naga::valid::ValidationFlags::all(),
                 wgpu::naga::valid::Capabilities::empty(),
             )
@@ -1604,7 +1604,21 @@ mod tests {
             assert_eq!(members[1].offset, 5376);
             assert!(code.contains("@builtin(instance_index)"));
             assert!(code.contains("@interpolate(flat) person:u32"));
-            assert!(code.contains("let pose=poses[in.person].pose;"));
+            assert!(code.contains("poses[in.person].pose.body.top"));
+            assert!(code.contains("poses[in.person].pose.body.bottom"));
+            assert!(code.contains("poses[instance].pose.body.bones[in.joints[i]]"));
+            for (i,entry) in module.entry_points.iter().enumerate() {
+                let active=info.get_entry_point(i);
+                for (id,expr) in entry.function.expressions.iter() {
+                    if matches!(expr,wgpu::naga::Expression::Load{..}) {
+                        let ty=active[id].ty.inner_with(&module.types);
+                        assert!(!matches!(ty,wgpu::naga::TypeInner::Struct{span,..} if *span>=5120),
+                            "{} copied the complete skeleton",entry.name);
+                        assert!(!matches!(ty,wgpu::naga::TypeInner::Array{stride:64,..}),
+                            "{} copied an entire matrix array",entry.name);
+                    }
+                }
+            }
             assert!(code.contains("poses[instance].control.x==0u"));
             assert!(!code.contains("var<uniform> pose:Pose"));
         }

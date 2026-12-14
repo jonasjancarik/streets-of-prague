@@ -315,7 +315,7 @@ impl State {
         let rider = owner.me.map(|_| &self.pid);
         hud.ferry(&mut self.rows, line, pose, day, owner.scale, rider);
         let money = if hud.lang == sop_app::persistence::preferences::Lang::Cs { "Peníze" } else { "Money" };
-        let _ = write!(self.rows[8], "{money} {balance:.0} Kč");
+        let _ = write!(self.rows[8], "{money} {}", sop_core::money::kc(balance,hud.lang==sop_app::persistence::preferences::Lang::Cs));
         Some(&self.rows)
     }
     pub fn status(&self, r: Option<&Renderer>) -> serde_json::Value {

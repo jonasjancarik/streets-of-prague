@@ -88,6 +88,20 @@ impl ViewOrigin {
             ensure!(p.into_iter().all(f64::is_finite), "lamp Photo target");
             self.point = p;
         }
+        self.project(street || photo.is_some(), fov, aspect)
+    }
+
+    /// The native host already advanced camPos and height for this frame.
+    /// Publishing to the light and weather maps must not advance them again.
+    pub fn publish(&mut self, epoch:u32, point:[f64;2], height:f64, street:bool, fov:f64, aspect:f64) -> Result<View> {
+        ensure!(point.into_iter().chain([height,fov,aspect]).all(f64::is_finite)
+            && height>0. && aspect>0. && (1. ..179.).contains(&fov), "published Source view inputs");
+        let next=Self{epoch:Some(epoch),point,height};
+        let view=next.project(street,fov,aspect)?;
+        *self=next;
+        Ok(view)
+    }
+    fn project(&self, street:bool, fov:f64, aspect:f64) -> Result<View> {
         let half = self.height * (fov.to_radians() * 0.5).tan();
         let radius = half * 1_f64.hypot(aspect) + 25.;
         ensure!(
@@ -98,7 +112,7 @@ impl ViewOrigin {
             point: self.point,
             height: self.height,
             radius,
-            box_xy: (!street && photo.is_none()).then_some([half * aspect + 6., half + 6.]),
+            box_xy: (!street).then_some([half * aspect + 6., half + 6.]),
         })
     }
 }
@@ -106,6 +120,25 @@ impl ViewOrigin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_view_does_not_apply_a_second_spring_or_rewind_on_repeated_refresh() {
+        let mut origin=ViewOrigin::default();
+        let actor=Actor{point:[18.,9.],velocity:[3.,-4.],height:161.,lead:0.5};
+        let expected=ViewOrigin::default().update(4,actor,1.,None,false,55.,1.5,0.05).unwrap();
+        for _ in 0..3 {
+            let view=origin.publish(4,[18.3,8.6],104.88,false,55.,1.5).unwrap();
+            assert_eq!(view.point,expected.point);
+            assert!((view.height-expected.height).abs()<1e-10);
+            assert!((view.radius-expected.radius).abs()<1e-10);
+            assert!(view.box_xy.is_some());
+        }
+        assert!(origin.publish(5,[0.,0.],1e9,false,55.,1.5).is_err());
+        assert_eq!(origin.epoch(),Some(4));
+        let held=origin.update(4,actor,1.,None,true,55.,1.5,0.).unwrap();
+        assert_eq!(held.point,expected.point);
+        assert!(held.box_xy.is_none());
+    }
 
     #[test]
     fn cold_publication_rebind_preserves_first_source_view_initialization() {

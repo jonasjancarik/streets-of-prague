@@ -1,4 +1,4 @@
-//! One retained Source bailout request on the existing Walker/Scene authority.
+//! One retained Source ledge fall or bailout request on the existing Walker/Scene authority.
 use super::*;
 use crate::native_physics::actors::{Key as ActorKey, Primitive, Snapshot as Body};
 use sop_core::{
@@ -23,12 +23,17 @@ pub(super) struct Frame {
     dt: f64,
     geometry: u64,
     controls: Controls,
+    turn: f64,
+    intent: Controls,
+    figure_size: f64,
     before: Walker,
     before_support: Support,
     after: Walker,
     support: Support,
     outcomes: PlayerOutcomes,
     body: Option<Body>,
+    expected: Option<Body>,
+    landing: Option<sop_core::flight::HelicopterLanding>,
     bank: Option<([f64; 2], i32)>,
     _memory: GraphMemory,
 }
@@ -99,13 +104,6 @@ impl State {
         budget: &GraphBudget,
         request: Request,
     ) -> Result<bool> {
-        if !game.walker.flight.is_some_and(|f| f.helicopter) {
-            anyhow::ensure!(
-                self.flight.is_none(),
-                "bailout actor changed during held credit"
-            );
-            return Ok(true);
-        }
         let Request {
             epoch,
             sequence,
@@ -125,7 +123,11 @@ impl State {
                 Err(sop_core::network::NetworkError::Limit(_)) => return Ok(false),
                 Err(e) => return Err(e.into()),
             };
+            let (intent,turn)=game.foot_intent(controls);
             self.flight = Some(Box::new(Frame {
+                turn,
+                intent,
+                figure_size: if game.view==sop_core::play::View::Overhead {1.35} else {1.},
                 epoch,
                 sequence,
                 dt,
@@ -137,6 +139,8 @@ impl State {
                 support: game.walker_support.clone(),
                 outcomes: Default::default(),
                 body: None,
+                expected: None,
+                landing: None,
                 bank: None,
                 _memory: memory,
             }));
@@ -158,14 +162,18 @@ impl State {
         }
         let mut after = f.before.clone();
         let mut support = f.before_support.clone();
-        let mut outcomes = match after.try_update_world(
+        after.h += f.turn;
+        support.track(world,after.x,after.y);
+        let collision=support.clone();
+        let walk_ground=collision.view(world);
+        let (mut outcomes, landing) = match after.try_update_swept(
             dt,
-            controls,
+            f.intent,
             &mut support,
             world,
-            |x, y| sop_core::play::foot_blocked(world, x, y),
+            |x, y| sop_core::play::foot_blocked(&walk_ground, x, y),
             sop_core::flight::MotionOptions {
-                figure_size: 1.,
+                figure_size: f.figure_size,
                 allow_deploy: canopy,
             },
         ) {
@@ -175,28 +183,24 @@ impl State {
                 return Ok(false);
             }
         };
-        let from = body(&f.before, &f.before_support, primitive)?;
-        let landing = outcomes.helicopter_landing;
-        let mut to = body(&after, &support, primitive).or_else(|e| {
-            if let Some(l) = landing {
-                let mut candidate = from;
-                candidate.matrix = glam::DMat4::from_rotation_translation(
-                    glam::DQuat::from_rotation_y(after.h),
-                    glam::DVec3::new(l.point[0], l.point[2], -l.point[1]),
-                )
-                .to_cols_array_2d();
-                Ok(candidate)
-            } else {
-                Err(e)
-            }
-        })?;
-        if let Some(l) = landing {
-            to.matrix = glam::DMat4::from_rotation_translation(
-                glam::DQuat::from_rotation_y(after.h),
-                glam::DVec3::new(l.point[0], l.point[2], -l.point[1]),
-            )
-            .to_cols_array_2d();
+        if f.before.flight.is_none() && after.flight.is_none() {
+            // No ledge. Leave this ordinary jump to Game with unconsumed input.
+            self.flight=None;
+            self.interaction_needed=None;
+            return Ok(true);
         }
+        let from = body(&f.before, &f.before_support, primitive)?;
+        // Cast to the landing itself, never across the map to a return deck.
+        let mut to = if let Some(l) = landing {
+            let mut end=from;
+            end.matrix=glam::DMat4::from_rotation_translation(
+                glam::DQuat::from_rotation_y(after.h),
+                glam::DVec3::new(l.point[0],l.point[2],-l.point[1]),
+            ).to_cols_array_2d();
+            end
+        } else {
+            body(&after,&support,primitive)?
+        };
         let permit = (outcomes.landed && !outcomes.splash).then_some(to.matrix[3][1]);
         match physics.cast_flight_person(&from, &to, permit) {
             Ok(Some(hit)) => {
@@ -275,19 +279,15 @@ impl State {
                 support.height.is_some_and(f64::is_finite),
                 "actual Source dry-bank/fallback support"
             );
-            // Source instantly places the SAME Walker at its chosen bank. The
-            // preceding fall was cast above; this is not a 200m physical sweep.
-            to = body(&after, &support, primitive)?;
-        } else {
-            to.matrix = from.matrix;
-            let end = body(&after, &support, primitive)?;
-            to.velocity = [
-                (end.matrix[3][0] - from.matrix[3][0]) / dt,
-                (end.matrix[3][1] - from.matrix[3][1]) / dt,
-                (end.matrix[3][2] - from.matrix[3][2]) / dt,
-            ];
-            to.angular_velocity = [0., sop_core::network::turn_of(f.before.h, after.h) / dt, 0.];
         }
+        // The fall must physically reach the water. A Source splash returns
+        // the character to the ledge or dry bank only after this step has
+        // been verified. The return is never a velocity or a cast.
+        f.expected = Some(to);
+        f.landing = landing.filter(|_|outcomes.landed);
+        to.velocity = std::array::from_fn(|i| (to.matrix[3][i]-from.matrix[3][i])/dt);
+        to.matrix = from.matrix;
+        to.angular_velocity = [0., sop_core::network::turn_of(f.before.h, after.h) / dt, 0.];
         outcomes.helicopter_landing = None;
         f.after = after;
         f.support = support;
@@ -309,6 +309,7 @@ impl State {
         &mut self,
         game: &mut Game,
         physics: &native_physics_main::State,
+        world: &impl Ground,
         epoch: u32,
         sequence: u64,
     ) -> Result<()> {
@@ -322,16 +323,42 @@ impl State {
                 && f.before.flight == game.walker.flight,
             "bailout same actual Walker before publication"
         );
-        let expected = body(
-            &f.after,
-            &f.support,
-            f.body.context("bailout requested body")?.primitive,
-        )?;
-        anyhow::ensure!(
-            physics.flight_person_readback(&expected),
-            "bailout actual same Scene body readback"
-        );
-        let f = self.flight.take().unwrap();
+        let mut expected = f.expected.context("flight physical endpoint absent")?;
+        let contact=physics.flight_contact_motion(&f.body.context("flight request absent")?);
+        if let Some((point,_))=contact {
+            expected.matrix[3][..3].copy_from_slice(&point);
+        }
+        anyhow::ensure!(physics.flight_person_readback(&expected),"flight actual same Scene body readback");
+        let mut f = self.flight.take().unwrap();
+        if let Some(([x,height,z],[vx,vz,vz_map]))=contact {
+            // A real vehicle intercepted the descent. Discard any prospective
+            // floor damage or splash and continue from the solved capsule.
+            if let Some(l)=f.landing {
+                f.after.flight=Some(l.flight);
+                f.after.flight_pose=l.pose;
+                f.after.animation=f.before.animation;
+                f.support=f.before_support;
+                f.outcomes=Default::default();
+            }
+            anyhow::ensure!(world.ready(x,-z),"flight contact support not resident");
+            let flight=f.after.flight.as_mut().context("missing interrupted flight")?;
+            flight.height=height;
+            flight.peak=flight.peak.max(height);
+            flight.vz=vz;
+            f.after.x=x;
+            f.after.y= -z;
+            f.after.vx=vx;
+            f.after.vy= -vz_map;
+            f.support.track(world,x,-z);
+            let floor=f.support.view(world).height(x,-z);
+            anyhow::ensure!(floor.is_finite(),"flight contact support missing");
+            f.after.z=height-floor;
+        }
+        game.orbit_yaw -= f.turn;
+        if f.before.flight.is_none_or(|flight|!flight.helicopter) {
+            // Exclude the recovery event from travelled distance.
+            game.distance_walked += (expected.matrix[3][0]-f.before.x).hypot(-expected.matrix[3][2]-f.before.y);
+        }
         game.walker = f.after;
         game.walker_support = f.support;
         game.player_outcomes = f.outcomes;

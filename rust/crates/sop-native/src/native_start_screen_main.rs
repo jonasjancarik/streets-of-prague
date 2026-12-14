@@ -85,6 +85,8 @@ impl App {
     }
     pub(super) fn open_prepared_start_screen(&mut self, prepared: PreparedOpen) {
         let saving=prepared.read.is_some();
+        self.live_weather.cancel();
+        self.start.weather_requested=false;
         self.start.screen.open(
             start::Open {
                 lang: self.pause_menu.status().language,
@@ -303,10 +305,14 @@ impl App {
                 .begin(
                     c.weather,
                     self.progress.clock.t,
-                    false,
+                    c.live,
                     now.at_millis as f64,
                 )
                 .map_err(|e| anyhow::anyhow!("start weather: {e:?}"))?;
+            if c.live {
+                self.progress.weather.fixed=false;
+                self.live_weather.after_start_report();
+            }
             // Beta mist can only reach this choice through an explicit selection.
             if c.weather == sop_core::weather::Kind::Mist {
                 self.progress.weather.fixed = true;

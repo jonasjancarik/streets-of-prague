@@ -308,20 +308,34 @@ impl State {
             .or_else(|| o.board.selected_route())?;
         let line = &o.service.lines()[route];
         let _ = write!(self.rows[0], "TRAM {}", line.reference);
-        if balance < 1e12 {
-            let _ = write!(self.rows[0], "   {balance:.0} KČ");
-        } else {
-            let _ = write!(self.rows[0], "   {balance:.3e} KČ");
-        }
+        let _ = write!(self.rows[0], "   {}", sop_core::money::kc(balance,cs));
         if o.active() {
             let v = o.ride.actual(&o.service).ok()?;
             let _ = write!(self.rows[0], "   {:.0} KM/H", (v.speed * 3.6).round());
             if o.driving(){
                 self.rows[1].push_str(if cs{"ŘÍZENÍ   W ZRYCHLIT / S BRZDIT / MEZERNÍK NAPLNO"}else{"DRIVING   W ACCELERATE / S BRAKE / SPACE HARD BRAKE"});
                 self.rows[2].push_str(if cs{"A / D SMĚR   X DVEŘE   Q ZVONEK   E VYSTOUPIT"}else{"A / D TURN   X DOORS   Q BELL   E GET OFF"});
-                let d=v.manual.as_ref().unwrap();let _=write!(self.rows[3],"{}: {} M   {} {}",if cs{"VÝHYBKA"}else{"JUNCTION"},if d.junction.is_finite(){format!("{:.0}",d.junction)}else{"---".into()},if cs{"VOLBA"}else{"PICK"},d.preference);
-                for(i,turn)in [1,0,-1].into_iter().enumerate(){if d.options.iter().any(|o|o.turn==turn){let _=write!(self.rows[4+i],"{} {}",if d.preference==turn{">"}else{" "},match (turn,cs){(1,true)=>"VLEVO",(0,true)=>"ROVNĚ",(_,true)=>"VPRAVO",(1,false)=>"LEFT",(0,false)=>"STRAIGHT",_=>"RIGHT"});}}
-                if let Some(n)=o.passengers.at{self.rows[7].push_str(o.passengers.name(&o.service,n));}else if let Some((n,dist))=o.passengers.next{let _=write!(self.rows[7],"{} {dist:.0} M",o.passengers.name(&o.service,n));}
+                let d=v.manual.as_ref()?;
+                if crate::native_transit_input::junction(d.junction,d.options.len()){
+                    let distance=crate::native_transit_input::distance(d.junction);
+                    let _=write!(self.rows[3],"{} {distance:.0} M",if cs{"KŘIŽOVATKA ZA"}else{"JUNCTION IN"});
+                    for (i,turn) in [1,0,-1].into_iter().enumerate(){
+                        if d.options.iter().any(|o|o.turn==turn){
+                            let label=match (turn,cs){(1,true)=>"VLEVO",(0,true)=>"ROVNĚ",(_,true)=>"VPRAVO",(1,false)=>"LEFT",(0,false)=>"STRAIGHT",_=>"RIGHT"};
+                            let _=write!(self.rows[4+i],"{} [{label}]",if d.preference==turn{">"}else{" "});
+                        }
+                    }
+                }else{
+                    self.rows[3].push_str(if cs{"ŽÁDNÁ KŘIŽOVATKA V DOHLEDU"}else{"NO JUNCTION IN SIGHT"});
+                }
+                if let Some(n)=o.passengers.at{
+                    self.rows[7].push_str(if cs{"ZASTÁVKA "}else{"AT "});
+                    self.rows[7].extend(o.passengers.name(&o.service,n).chars().take(54));
+                }else if let Some((n,dist))=o.passengers.next{
+                    self.rows[7].push_str(if cs{"PŘÍŠTÍ ZASTÁVKA: "}else{"NEXT STOP: "});
+                    self.rows[7].extend(o.passengers.name(&o.service,n).chars().take(36));
+                    let _=write!(self.rows[7],", {:.0} M",crate::native_transit_input::distance(dist));
+                }
                 if cs {
                     let _=write!(self.rows[8],"DVEŘE {}   {} VYSTOUPILO / {} NASTOUPILO",if o.passengers.vehicle.is_some(){"OTEVŘENÉ"}else if o.passengers.open_pending(){"ČEKAJÍ"}else{"ZAVŘENÉ"},o.passengers.off,o.passengers.on);
                 } else {
@@ -342,16 +356,16 @@ impl State {
             } else {
                 "W / S DESTINATION   SHIFT SPEED UP WORLD   F TAKE OVER"
             });
-            self.rows[2].push_str(if o.can_leave().ok()? {
-                if cs { "E VYSTOUPIT" } else { "E GET OFF" }
-            } else {
-                if cs {
-                    "E POŽÁDAT O ZASTAVENÍ"
-                } else {
-                    "E REQUEST NEXT STOP"
-                }
-            });
             let (next, n) = o.ride.upcoming(&o.service).ok()?;
+            crate::native_bus_hud::departure::Journey {
+                tram:true,waiting:o.ride.waiting,scale:o.ride.scale,
+                at:line.halts.get(v.halt).filter(|_|v.dwell>0.).map(|s|s.name.as_str()),
+                can_leave:o.can_leave().ok()?,requested:false,
+                next:n>0 && o.ride.destination==Some(next[0]),
+                destination:o.ride.destination.and_then(|i|line.halts.get(i)).map(|s|s.name.as_str()),
+            }.draw(&mut self.rows,cs);
+            self.rows[11].push_str(if cs{"SMĚR "}else{"TO "});
+            self.rows[11].extend(line.headsign(o.service.front(v)).chars().take(56));
             for (i, h) in next[..n].iter().enumerate() {
                 self.rows[3 + i].push_str(if o.ride.destination == Some(*h) {
                     "> "
@@ -362,7 +376,7 @@ impl State {
                     self.rows[3 + i].push(c)
                 }
             }
-            if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].push_str(if cs{"ČEKÁNÍ NA ŘIDIČE"}else{"WAITING FOR THE DRIVER"});}
+            if self.takeover.is_some()||self.takeover_requested.is_some(){self.rows[11].clear();self.rows[11].push_str(if cs{"ČEKÁNÍ NA ŘIDIČE"}else{"WAITING FOR THE DRIVER"});}
             hud.fare(&mut self.rows[9..11], &o.pid, true);
             if hud.decision.is_some() {
                 self.rows[1].clear();

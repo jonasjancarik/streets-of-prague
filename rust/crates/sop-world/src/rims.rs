@@ -3,7 +3,7 @@
 use sop_core::physical::{Rim, RimError};
 use std::collections::HashMap;
 const MAX_ENTRIES: usize = 100_000;
-const MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 const CLIMB: f64 = 1.5;
 const PARAPET: f64 = 1.;
 const WIDTH: f64 = 0.35;

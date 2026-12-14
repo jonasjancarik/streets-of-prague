@@ -8,6 +8,7 @@ pub(super) struct DriverImpact {
     still: f64,
     pub tumbling: bool,
     pub pending: Option<f64>,
+    after_roll: Option<f64>,
     pub credit: Option<(f64, u64, crate::native_motion::SourceFrame)>,
 }
 
@@ -26,6 +27,15 @@ impl DriverImpact {
         self.observe(key, tipped, resting, game.last_impact, dt);
     }
 
+    pub fn queue_drop(&mut self, drop:f64) {
+        let hard=((drop-8.)/27.).min(1.);
+        if hard>0. {
+            if self.pending.is_some(){self.after_roll=Some(100.*hard);}
+            else{self.pending=Some(100.*hard);}
+        }
+    }
+    pub fn applied(&mut self){ self.pending=self.after_roll.take(); }
+
     fn observe(&mut self, key: u64, tipped: bool, resting: bool, hit: f64, dt: f64) {
         if self.owner != Some(key) {
             self.owner = Some(key);
@@ -37,6 +47,7 @@ impl DriverImpact {
             0.
         };
         self.tumbling = tipped && self.still < 0.2;
+        self.after_roll=None;
         self.pending = (self.tumbling && hit > 4.).then_some(hit * 0.6);
     }
 }
@@ -44,6 +55,21 @@ impl DriverImpact {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bridge_injury_follows_the_corner_and_cannot_replay_after_a_hold(){
+        let mut d=DriverImpact::default();
+        d.queue_drop(8.);
+        assert!(d.pending.is_none());
+        d.observe(7,true,false,10.,1./60.);
+        d.queue_drop(21.5);
+        assert_eq!(d.pending,Some(6.));
+        d.applied();
+        assert_eq!(d.pending,Some(50.));
+        d.applied();
+        assert!(d.pending.is_none());
+        d.queue_drop(36.);
+        assert_eq!(d.pending,Some(100.));
+    }
     #[test]
     fn corner_impacts_require_a_tip_and_motion_and_never_reuse_an_old_owner() {
         let mut state = DriverImpact::default();

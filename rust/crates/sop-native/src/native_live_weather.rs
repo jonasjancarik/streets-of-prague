@@ -41,6 +41,10 @@ impl State {
         // selection cannot create a chain of detached HTTP/DNS workers.
         self.reap();
     }
+    pub fn after_start_report(&mut self) {
+        self.next_wall=wall_ms()+source::REFRESH_SECONDS*1000.;
+    }
+    pub fn attempted(&self)->bool { self.next_wall>0. }
     fn reap(&mut self) {
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
             self.job = None;

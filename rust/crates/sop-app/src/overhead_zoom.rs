@@ -16,6 +16,29 @@ impl std::fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+/// Source main.ts overhead look-ahead. Bus, taxi and water passengers
+/// share the walker velocity. Only a rail passenger uses the travel scale.
+#[derive(Clone, Copy)]
+pub enum Subject {
+    Foot,
+    Drive(f64),
+    Tram(f64),
+    Helicopter { speed: f64, above_ground: f64 },
+}
+impl Subject {
+    fn target(self, zoom: f64) -> Result<(f64, f64), Error> {
+        let (height, lead) = match self {
+            Self::Foot => (BASE * zoom, 0.3),
+            Self::Drive(s) if s.is_finite() && s >= 0. => ((120. + s * 3.4) * zoom, 0.7),
+            Self::Tram(scale) if (1. ..=12.).contains(&scale) => ((125. + (scale - 1.) * 12.) * zoom, 0.5),
+            Self::Helicopter { speed, above_ground } if speed.is_finite() && speed >= 0. =>
+                ((130. + speed * 2.5) * zoom + above_ground, 0.7),
+            _ => return Err(Error::Input),
+        };
+        if !height.is_finite() || height <= 0. {return Err(Error::Camera);}
+        Ok((height, lead))
+    }
+}
 #[derive(Clone, Copy)]
 pub struct State {
     factor: f64,
@@ -34,6 +57,53 @@ impl State {
     pub fn height(&self) -> f64 {
         self.drive.map_or(BASE * self.factor, |(_, height)| height)
     }
+    /// One history across boarding, flight, alighting and zoom. Advance even
+    /// in street views, where the height also informs offscreen tests.
+    pub fn advance_scene(
+        &mut self,
+        epoch: u32,
+        subject: Subject,
+        actor: [f64; 2],
+        velocity: [f64; 2],
+        dt: f64,
+        floor: impl Fn(f64, f64) -> Option<f64>,
+    ) -> Result<(), Error> {
+        let (wanted, lead) = subject.target(self.factor)?;
+        let mut next = *self;
+        let previous = self.drive.filter(|(scene, _)| *scene == epoch);
+        if previous.is_none() { next.centre = None; }
+        let current = previous.map_or(BASE * self.factor, |(_, h)| h);
+        next.drive = Some((epoch, Self::ease(current, wanted, dt)?));
+        next.follow(actor, velocity, lead, dt, floor)?;
+        *self = next;
+        Ok(())
+    }
+
+    pub fn viewpoint(&self, epoch:u32) -> Option<([f64;2], f64)> {
+        let (_,height)=self.drive.filter(|(e,_)|*e==epoch)?;
+        let [x,y,_]=self.centre?;
+        Some(([x,y],height))
+    }
+    pub fn rebind_player(&mut self,epoch:u32,before:[f64;2],after:[f64;2]) {
+        if before!=after {self.detach();}
+        else if let Some((e,_))=&mut self.drive {*e=epoch;}
+    }
+    /// The metro owns its own camera while underground. Do not pan from
+    /// a stale entrance when the train has crossed the city.
+    pub fn detach(&mut self) {
+        self.drive = None;
+        self.centre = None;
+    }
+
+    fn ease(current: f64, wanted: f64, dt: f64) -> Result<f64, Error> {
+        if !dt.is_finite() || dt < 0. {return Err(Error::Input);}
+        let rate = if wanted > current { 1.6 } else { 0.9 };
+        let height = current + (wanted - current) * (dt * rate).min(1.);
+        if !height.is_finite() || height <= 0. {
+            return Err(Error::Camera);
+        }
+        Ok(height)
+    }
     /// main.ts uses the actual car or manual tram speed even while viewing
     /// the street. Retain the same height for later visibility queries.
     pub fn advance_drive(&mut self, epoch: u32, speed: Option<f64>, dt: f64) -> Result<(), Error> {
@@ -51,11 +121,7 @@ impl State {
         if !wanted.is_finite() {
             return Err(Error::Camera);
         }
-        let rate = if wanted > current { 1.6 } else { 0.9 };
-        let height = current + (wanted - current) * (dt * rate).min(1.);
-        if !height.is_finite() || height <= 0. {
-            return Err(Error::Camera);
-        }
+        let height = Self::ease(current, wanted, dt)?;
         // End the return to Foot once floating-point interpolation settles.
         let settled = height == wanted || (dt > 0. && current == height);
         if previous.is_none() || speed.is_none() {
@@ -73,6 +139,16 @@ impl State {
         dt: f64,
         floor: impl Fn(f64, f64) -> Option<f64>,
     ) -> Result<(), Error> {
+        self.follow(actor, velocity, 0.7, dt, floor)
+    }
+    fn follow(
+        &mut self,
+        actor: [f64; 2],
+        velocity: [f64; 2],
+        lead: f64,
+        dt: f64,
+        floor: impl Fn(f64, f64) -> Option<f64>,
+    ) -> Result<(), Error> {
         if self.drive.is_none() || !actor.into_iter().chain(velocity).all(f64::is_finite)
             || !dt.is_finite() || dt < 0. {
             return Err(Error::Input);
@@ -82,8 +158,8 @@ impl State {
             None => [actor[0], actor[1], floor(actor[0], actor[1]).ok_or(Error::Camera)?],
         };
         let k = (dt * 4.).min(1.);
-        let x = x + (actor[0] + velocity[0] * 0.7 - x) * k;
-        let y = y + (actor[1] + velocity[1] * 0.7 - y) * k;
+        let x = x + (actor[0] + velocity[0] * lead - x) * k;
+        let y = y + (actor[1] + velocity[1] * lead - y) * k;
         if !x.is_finite() || !y.is_finite() {
             return Err(Error::Camera);
         }
@@ -116,6 +192,21 @@ impl State {
         self.factor = next;
         Ok(changed)
     }
+    /// Use the actual interpolated support. The hidden walker may still
+    /// be at a helipad whose tile is no longer resident.
+    pub fn scene_frame(&self) -> Result<Camera, Error> {
+        let [x,y,z] = self.centre.ok_or(Error::Camera)?;
+        let height = self.height();
+        if !(z + height).is_finite() { return Err(Error::Camera); }
+        Ok(Camera {
+            eye: [x,z + height,-y + 0.001],
+            target: [x,z,-y],
+            up: [0.,0.,-1.],
+            fov: 55.,
+            near: 1.,
+        })
+    }
+
     /// Only the genuine ready Core overhead frame may enter. Its real target
     /// height is retained; no ground0, street camera scaling or second spring.
     pub fn frame(&self, mut camera: Camera) -> Result<Camera, Error> {

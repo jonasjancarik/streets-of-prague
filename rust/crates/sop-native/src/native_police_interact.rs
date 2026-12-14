@@ -6,7 +6,7 @@ impl App {
   #[cfg(feature="rapier-physics")]
   if self.r2_prefix.is_some(){return true}
   if self.city_continuation.is_some()||self.game.paused||self.game.boarding.active(){return true}
-  use sop_core::driving::Beacon;self.game.car.beacon=Some(match self.game.car.beacon.unwrap_or(Beacon::Lights){Beacon::Lights=>Beacon::Siren,Beacon::Siren=>Beacon::Off,Beacon::Off=>Beacon::Lights});true
+  self.ticket_notice.switch_beacon(&mut self.game.car.beacon,self.pause_menu.status().language);true
  }
  pub(crate) fn prepare_police_take(&mut self)->Result<bool>{
   let Some(pending)=self.police.pending_take.as_ref()else{return Ok(true)};let q=&pending.choice;
@@ -48,7 +48,7 @@ impl App {
    let vehicle=if let Some(v)=police.take_player_chase(id,traffic,&env)?{v}else{traffic.take_for_shunt(id).context("actual Police Traffic transfer")?};reservation.attach(vehicle)
   };
   let first=match police.finish_player_take(transfer.vehicle_mut(),traffic,&env){Ok(v)=>v,Err(error)=>{let rejected=native_player_vehicle::RejectedControl{error:native_player_vehicle::Error::Unready,transfer};self.player_vehicle.retain_bus_refusal(rejected);return Err(error.into())}};
-  if first&&let Err(error)=police.crime(sop_core::police::Crime::StealCop,[transfer.vehicle().car.x,transfer.vehicle().car.y],None,&env,traffic,motion,crowd,&stream.navigation,&stream.coverage,self.lighting_state.map_or(0.,|s|s.dark),&mut||self.random.draw()){
+  if first&&let Err(error)=police.crime(sop_core::police::Crime::StealCop,[transfer.vehicle().car.x,transfer.vehicle().car.y],None,&env,traffic,motion,crowd,&stream.navigation,&stream.coverage,self.visibility_loss,&mut||self.random.draw()){
    self.player_vehicle.retain_bus_refusal(native_player_vehicle::RejectedControl{error:native_player_vehicle::Error::Unready,transfer});return Err(error.into());
   }
   if let Err(rejected)=self.player_vehicle.enter_police(&mut self.game,transfer,motion,&world,sop_core::crowd::Look::SOURCE_SELF){let error=self.player_vehicle.retain_bus_refusal(rejected);anyhow::bail!("preflighted Police.take entry changed; actual owner retained: {error:?}");}

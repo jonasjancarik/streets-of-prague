@@ -91,6 +91,10 @@ pub struct Density {
 pub enum Candidates<'a> {
     Ready(&'a [Arc<DriveEdge>]),
     Query(&'a mut dyn FnMut() -> Result<Vec<Arc<DriveEdge>>, NetworkError>),
+    /// The life demand query is distinct from the ordered spawn sampler.
+    #[cfg(not(target_arch="wasm32"))]
+    City(&'a mut dyn FnMut() -> Result<Vec<Arc<DriveEdge>>, NetworkError>,
+         &'a mut dyn FnMut() -> Result<Option<f64>, NetworkError>),
 }
 impl Candidates<'_> {
     fn load(&mut self, cap: usize) -> Result<Vec<Arc<DriveEdge>>, NetworkError> {
@@ -102,6 +106,8 @@ impl Candidates<'_> {
                 values.to_vec()
             }
             Self::Query(query) => query()?,
+            #[cfg(not(target_arch="wasm32"))]
+            Self::City(query, _) => query()?,
         };
         if values.len() > cap || values.capacity() > cap {
             return Err(NetworkError::Limit("native traffic candidate references"));
@@ -735,9 +741,12 @@ pub struct NativeTraffic {
     tram_obstacles: Vec<Obstacle>,
     tram_memory: Option<sop_core::network::GraphMemory>,
     tram_passenger:bool,
+    pieces:Vec<Obstacle>,
+    #[cfg(feature="rapier-physics")]
+    piece_memory:Option<sop_core::network::GraphMemory>,
     funicular_obstacles:Vec<Obstacle>,
     funicular_memory:Option<sop_core::network::GraphMemory>,
-    funicular_passenger:bool,
+    standing_passenger:bool,
     pub(crate) taxi_passenger:bool,
     bus_passenger:Option<CityActorId>,
     events: Vec<Event>,
@@ -767,6 +776,7 @@ pub struct NativeTraffic {
     defer_population: bool,
     population_life: bool,
     population_before_life:bool,
+    country_share: f64,
     life_t: f64,
     spawn_t: f64,
     initial_requested: usize,
@@ -888,9 +898,12 @@ impl NativeTraffic {
             tram_obstacles:Vec::new(),
             tram_memory:None,
             tram_passenger:false,
+            pieces:Vec::new(),
+            #[cfg(feature="rapier-physics")]
+            piece_memory:None,
             funicular_obstacles:Vec::new(),
             funicular_memory:None,
-            funicular_passenger:false,
+            standing_passenger:false,
             taxi_passenger:false,
             bus_passenger:None,
             events: Vec::with_capacity(limits.events),
@@ -917,6 +930,7 @@ impl NativeTraffic {
             pending_population: None,
             defer_population: false,
             population_life:false,population_before_life:false,
+            country_share: 1.,
             life_t: 0.,
             spawn_t: 0.,
             initial_requested: 0,
@@ -976,7 +990,61 @@ impl NativeTraffic {
     pub fn agents(&self) -> &[traffic::Agent] {
         self.traffic.agents()
     }
-    pub fn set_standing_passenger(&mut self,riding:bool){self.funicular_passenger=riding;}
+    fn walker_obstacle(&self,driving:bool)->bool{
+        !driving && !self.tram_passenger && !self.standing_passenger && !self.taxi_passenger && self.bus_passenger.is_none()
+    }
+    pub fn set_standing_passenger(&mut self,riding:bool){self.standing_passenger=riding;}
+    /// Freeze looseFurniture.each once at the same boundary as the tram and
+    /// funicular circles. A resumed controller reads the retained snapshot.
+    #[cfg(feature="rapier-physics")]
+    pub(crate) fn set_pieces(
+        &mut self, values:impl Iterator<Item=Result<Obstacle,NetworkError>>,
+        capacity:usize, budget:&sop_core::network::GraphBudget,
+    )->Result<(),NetworkError>{
+        self.pieces.clear();
+        for row in values {
+            let v=row?;
+            if v.kind!=ObstacleKind::Piece || v.car_key.is_some() || !matches!(v.piece_key,Some(1..))
+                || !v.z.is_some_and(f64::is_finite) || !v.r.is_finite() || v.r<=0.
+                || !v.vx.is_finite() || !v.vy.is_finite(){
+                return Err(NetworkError::Invalid("loose furniture circle"));
+            }
+            cell(v.x,v.y)?;
+            if self.piece_memory.is_none(){
+                let bytes=capacity.checked_mul(std::mem::size_of::<Obstacle>()).ok_or(NetworkError::Limit("loose furniture snapshot"))?;
+                let charge=budget.reserve_memory(bytes)?;
+                let mut bank=Vec::new();
+                bank.try_reserve_exact(capacity).map_err(|_|NetworkError::Limit("loose furniture allocation"))?;
+                if bank.capacity()!=capacity{return Err(NetworkError::Limit("loose furniture capacity"));}
+                self.pieces=bank;
+                self.piece_memory=Some(charge);
+            }
+            if self.pieces.len()>=capacity || self.pieces.len()==self.pieces.capacity(){
+                return Err(NetworkError::Limit("loose furniture snapshot"));
+            }
+            self.pieces.push(v);
+        }
+        // Streaming can reorder the backing props. Source walks release order.
+        self.pieces.sort_unstable_by_key(|o|o.piece_key);
+        if self.pieces.windows(2).any(|p|p[0].piece_key==p[1].piece_key){
+            return Err(NetworkError::Invalid("duplicate loose furniture body"));
+        }
+        Ok(())
+    }
+    /// Source carsOnly includes pieces alongside the car circles. It does
+    /// not include the unmounted walker, people or tram circles.
+    pub(crate) fn frozen_walk_obstacles(
+        &self,p:[f64;2],radius:f64,
+        visit:&mut impl FnMut(Option<BodyKey>,Obstacle)->Result<(),NetworkError>,
+    )->Result<(),NetworkError>{
+        self.snapshot.visit_combined(&self.parking_frozen,p,radius,&mut |c|{
+            match c.body {
+                Some(BodyKey::City(id)) if self.retired_mask.contains(&id)=>Ok(()),
+                None if c.value.kind!=ObstacleKind::Piece=>Ok(()),
+                _=>visit(c.body,c.value),
+            }
+        })
+    }
     pub fn set_funicular(&mut self,frame:Option<sop_core::funicular::contact::Frame>,riding:bool,at:[f64;2],budget:&sop_core::network::GraphBudget)->Result<(),NetworkError>{
         if self.funicular_memory.is_none(){
             let charge=budget.reserve_memory(96*std::mem::size_of::<Obstacle>())?;let mut values=Vec::new();values.try_reserve_exact(96).map_err(|_|NetworkError::Limit("funicular traffic snapshot allocation"))?;
@@ -989,7 +1057,7 @@ impl NativeTraffic {
                 next[len]=Some(Obstacle{x:p[0],y:p[1],z:Some(f.height),r:f.width/2.,vx:f.velocity[0],vy:f.velocity[1],kind:ObstacleKind::Tram,car_key:None,piece_key:None});len+=1;
             }
         }}
-        self.funicular_obstacles.clear();self.funicular_obstacles.extend(next[..len].iter().flatten().copied());self.funicular_passenger=riding;Ok(())
+        self.funicular_obstacles.clear();self.funicular_obstacles.extend(next[..len].iter().flatten().copied());self.standing_passenger=riding;Ok(())
     }
     /// Production opts in before initialize; old component callers remain
     /// explicitly unrequested, not a product all-green fallback.
@@ -1291,6 +1359,7 @@ impl NativeTraffic {
         for (i,(id,car)) in cars.iter().enumerate() {
             self.snapshot.car(car, BodyKey::City(*id), Some(0.), false, i % 2 == 0).unwrap();
         }
+        for &v in &self.pieces {self.snapshot.push(v).unwrap();}
         self.snapshot.finish();
     }
     pub(crate) fn visit_person_circles(
@@ -1803,7 +1872,7 @@ impl NativeTraffic {
                 !g.driving && !sop_core::driving::native_coast::moving(&g.car),
             )?;
         }
-        if !g.driving && !self.tram_passenger && !self.funicular_passenger && !self.taxi_passenger && self.bus_passenger.is_none() {
+        if self.walker_obstacle(g.driving) {
             self.snapshot.push(Obstacle {
                 x: g.walker.x,
                 y: g.walker.y,
@@ -1834,6 +1903,7 @@ impl NativeTraffic {
         }
         for &v in &self.tram_obstacles {self.snapshot.push(v)?;}
         for &v in &self.funicular_obstacles {self.snapshot.push(v)?;}
+        for &v in &self.pieces {self.snapshot.push(v)?;}
         self.snapshot.finish();
         self.external.clear();
         if hosts.is_none() {
@@ -2220,7 +2290,7 @@ impl NativeTraffic {
     }
     pub(crate) const fn r2_mover_reservation_bytes()->usize{R2Movers::bytes()}
     pub fn scratch_bytes(&self) -> usize {
-        self._paint_slot_memory.bytes()+self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity())*std::mem::size_of::<Obstacle>()
+        self._paint_slot_memory.bytes()+self.bus_navigation.as_ref().map_or(0,|b|b.bytes())+Self::r2_mover_reservation_bytes()+(self.tram_obstacles.capacity()+self.funicular_obstacles.capacity()+self.pieces.capacity())*std::mem::size_of::<Obstacle>()
             + self.snapshot.circles.capacity()*std::mem::size_of::<Circle>()
             + (self.poses.capacity() + self.next_poses.capacity()) * std::mem::size_of::<Pose>()
             + self.events.capacity() * std::mem::size_of::<Event>()
@@ -2267,11 +2337,11 @@ impl NativeTraffic {
             "initial_complete":self.initialized && !self.initial_cancelled && !self.batch.as_ref().is_some_and(|b|matches!(b.kind,BatchKind::Initial)),
             "initial_cancelled":self.initial_cancelled,"arrival_population_cancelled":self.arrival_population_cancelled,
             "remaining_attempts":self.batch.as_ref().map(|b|b.remaining),"pending":self.pending.as_ref().map(|p|serde_json::json!({"kind":p.candidate.kind(),"courier":p.candidate.courier(),"gate":p.gate.map_or("Ground".to_owned(),|g|format!("{g:?}")),"station":p.candidate.station(),"edge":p.candidate.edge().serial()})),
-            "life_t":self.life_t,"spawn_t":self.spawn_t,"steps":self.steps,"life_rounds":self.life_rounds,"refill_rounds":self.refill_rounds,
+            "country_share":self.country_share,"life_t":self.life_t,"spawn_t":self.spawn_t,"steps":self.steps,"life_rounds":self.life_rounds,"refill_rounds":self.refill_rounds,
             "held_actors":self.held_actors,"held_count":self.held_actors.len(),"held_reason":(!self.held_actors.is_empty()).then_some("ground readiness"),
             "held_circles":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))).count(),
             "held_snapshot_moving":self.snapshot.circles.iter().filter(|c|c.value.car_key.is_some_and(|k|held_key(&self.held_mask,k))&&(c.value.vx!=0.||c.value.vy!=0.)).count(),
-            "circles":self.snapshot.circles.len(),"tram_circles":self.tram_obstacles.len(),"tram_cpu_bytes":self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>(),"scratch_bytes":self.scratch_bytes(),
+            "circles":self.snapshot.circles.len(),"piece_circles":self.pieces.len(),"tram_circles":self.tram_obstacles.len(),"tram_cpu_bytes":self.tram_obstacles.capacity()*std::mem::size_of::<Obstacle>(),"scratch_bytes":self.scratch_bytes(),
             "fault":self.fault.map(|e|format!("{e:?}"))})
     }
 }
@@ -2434,6 +2504,19 @@ mod source_retirement_tests {
  use super::*;
  fn vehicle(graph:&DriveGraph,ids:&CityIds)->CityVehicle{CityVehicle::from_restored_four_wheel(graph.budget(),ids,Car::from_profile(sop_core::vehicle::profile(FourWheelClass::Van,None).unwrap(),0.,0.,0.).unwrap(),Default::default(),"#112233").unwrap()}
  #[test]
+ fn walker_circle_returns_on_release_and_never_duplicates_a_rider(){
+  let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();
+  let mut traffic=NativeTraffic::new(&graph,ids,Limits{agents:4,..Default::default()}).unwrap();
+  assert!(traffic.walker_obstacle(false));
+  traffic.set_standing_passenger(true);
+  assert!(!traffic.walker_obstacle(false));
+  traffic.set_standing_passenger(false);
+  assert!(traffic.walker_obstacle(false));
+  assert!(!traffic.walker_obstacle(true));
+  traffic.taxi_passenger=true;
+  assert!(!traffic.walker_obstacle(false));
+ }
+ #[test]
  fn source_loose_retirement_consumes_old_generation_query_rows_before_reusing_paid_witness(){
   let graph=DriveGraph::default();let ids=CityIds::new(graph.budget(),4).unwrap();let mut traffic=NativeTraffic::new(&graph,ids.clone(),Limits{agents:4,..Default::default()}).unwrap();
   let first=vehicle(&graph,&ids);let old=first.id();traffic.snapshot.car(&first.car,BodyKey::City(old),Some(0.),false,true).unwrap();traffic.mark_source_loose_retired(&first).unwrap();assert!(traffic.retired_before_contacts(old));drop(first);
@@ -2471,6 +2554,44 @@ mod presentation_tests {
             (x + y) * self.gradient
         }
         fn solid(&self, _: f64, _: f64) -> bool { false }
+    }
+
+    #[test]
+    #[cfg(not(target_arch="wasm32"))]
+    fn street_share_waits_before_life_and_stays_fixed_between_rounds() {
+        let graph=DriveGraph::default();
+        let ids=CityIds::new(graph.budget(),1024).unwrap();
+        let mut traffic=NativeTraffic::new(&graph,ids,Default::default()).unwrap();
+        traffic.spawn_t=1.;
+        let game=Game::default();
+        let world=GroundProbe::default();
+        let queries=Cell::new(0);
+        let life=Cell::new(0);
+        let mut share=|| {
+            queries.set(queries.get()+1);
+            Ok(match queries.get() {1=>None,2=>Some(0.25),_=>Some(1.)})
+        };
+        let mut frame=Frame{
+            game:&game,dt:0.1,clock:0.,
+            density:Density{graphics:40./f64::from(traffic::traffic_wanted(0.).unwrap()),country:1.,quiet:false},
+            edges:Candidates::City(&mut||panic!("spawn not due"),&mut share),
+            offscreen:&mut|_,_|false,profile:Profile::NativeKnownActors,
+        };
+        let mut poll=|owner:&mut NativeTraffic|owner.advance_population_polling(
+            &graph,&world,&mut frame,&mut||panic!("demand drew RNG"),
+            &mut Readiness::Legacy(&mut|_|true),&mut Receipt::default(),
+            &mut|_,_,_|{life.set(life.get()+1);Ok(life.get()!=1)},&mut None,
+            &mut|_|panic!("no vehicles"),&mut None,
+        ).unwrap();
+        assert!(!poll(&mut traffic));
+        assert_eq!((life.get(),queries.get()),(0,1));
+        assert!(!poll(&mut traffic));
+        assert_eq!(traffic.wanted,10);
+        assert!(poll(&mut traffic));
+        for _ in 0..4 {assert!(poll(&mut traffic));}
+        assert_eq!((traffic.wanted,life.get(),queries.get()),(10,2,2));
+        for _ in 0..2 {assert!(poll(&mut traffic));}
+        assert_eq!((traffic.wanted,life.get(),queries.get()),(40,3,3));
     }
 
     #[test]

@@ -15,10 +15,26 @@ pub struct Segment {
     pub b: [f32; 2],
 }
 pub const MAX_ROUTE_SEGMENTS: usize = 8192;
+/// Full city police pool and the mission when another route is selected.
+/// The marks have their own range after the complete route vertex allocation.
+pub const MAX_DOTS:usize=1024+1;
+#[repr(C)]
+#[derive(Clone,Copy,Debug,bytemuck::Pod,bytemuck::Zeroable)]
+pub struct Dot {
+    pub offset:[f32;2],
+    mission:f32,
+    pad:[f32;3],
+}
+impl Dot {
+    pub fn new(offset:[f32;2],mission:bool)->Self{
+        Self{offset,mission:f32::from(mission),pad:[0.;3]}
+    }
+}
+const _:()=assert!(size_of::<Dot>()==size_of::<RouteSegment>());
 /// Exact retained buffers `Gpu::new` creates: road segments, route segments,
 /// route view (32 B), panel uniform and three road-width uniforms (48 B each).
 pub const GPU_BUFFER_BYTES: u64 = (MAX_SEGMENTS * size_of::<Segment>()
-    + MAX_ROUTE_SEGMENTS * size_of::<RouteSegment>()
+    + (MAX_ROUTE_SEGMENTS+MAX_DOTS) * size_of::<RouteSegment>()
     + 32
     + 4 * 48) as u64;
 /// Exact retained R8 road-width unions (one byte a texel, one level each).
@@ -80,6 +96,15 @@ impl Frame {
             "minimap job target"
         );
         Ok(self)
+    }
+    /// Same physical pixels as minimap.wgsl. The CSS disk excludes its shadow.
+    pub fn contains_pixel(self, x: f64, y: f64) -> bool {
+        if self.validate().is_err() || !(0.0..f64::from(self.width)).contains(&x)
+            || !(0.0..f64::from(self.height)).contains(&y) { return false; }
+        let r = (SIZE*self.dpr).round()*0.5;
+        let cx = self.width as f32 - 12.*self.dpr-r;
+        let cy = 58.*self.dpr+r;
+        (x-f64::from(cx)).hypot(y-f64::from(cy)) <= f64::from(r)
     }
     /// Diagnostic mirror of the source projection performed in panel WGSL.
     /// Called only on an already validated retained frame for explicit status.
@@ -146,6 +171,7 @@ pub(crate) struct Gpu {
     route_stamp: Option<(u64, u64)>,
     route_count: u32,
     route_active: bool,
+    dot_count:u32,
     target_job: bool,
     format: wgpu::TextureFormat,
     revision: Option<(u64, f32)>,
@@ -157,6 +183,7 @@ pub(crate) struct Gpu {
 pub struct GpuStatus {
     pub visible: bool,
     pub route_segments: u32,
+    pub dots:u32,
     pub target_job: bool,
     pub segments: u32,
     pub rebuilds: u64,
@@ -317,6 +344,7 @@ impl Gpu {
             route_stamp: None,
             route_count: 0,
             route_active: false,
+            dot_count:0,
             target_job: true,
             format,
             revision: None,
@@ -334,12 +362,14 @@ impl Gpu {
         frame: Option<Frame>,
         route: Option<Route<'_>>,
         target_job: bool,
+        dots:&[Dot],
     ) -> Result<(u64, u64)> {
         let Some(frame) = frame else {
             self.frame = None;
             return Ok((0, 0));
         };
         let frame = frame.validate()?;
+        ensure!(dots.len()<=MAX_DOTS && dots.iter().all(|d| d.offset.into_iter().all(f32::is_finite)), "minimap dot bounds");
         let layer =
             layer.ok_or_else(|| anyhow::anyhow!("minimap frame has no retained streets"))?;
         if let Some(r) = route {
@@ -413,8 +443,13 @@ impl Gpu {
             self.rebuilds += 1;
         }
         let active = route.is_some_and(|r| !r.segments.is_empty());
-        if let Some(r) = route {
-            if self.route_stamp != Some((r.owner, r.revision)) {
+        if !dots.is_empty(){
+            queue.write_buffer(&self.route_segments,(MAX_ROUTE_SEGMENTS*size_of::<RouteSegment>()) as u64,bytemuck::cast_slice(dots));
+            bytes+=size_of_val(dots) as u64;
+            calls+=1;
+        }
+        if let Some(r) = route
+            && self.route_stamp != Some((r.owner, r.revision)) {
                 if !r.segments.is_empty() {
                     queue.write_buffer(&self.route_segments, 0, bytemuck::cast_slice(r.segments));
                     bytes += std::mem::size_of_val(r.segments) as u64;
@@ -422,7 +457,8 @@ impl Gpu {
                 }
                 self.route_stamp = Some((r.owner, r.revision));
                 self.route_count = r.segments.len() as u32;
-            }
+        }
+        if active || !dots.is_empty(){
             queue.write_buffer(
                 &self.route_uniform,
                 0,
@@ -430,11 +466,11 @@ impl Gpu {
                     frame.width as f32,
                     frame.height as f32,
                     frame.dpr,
-                    0.,
-                    r.offset[0] as f32,
-                    r.offset[1] as f32,
-                    r.station as f32,
-                    f32::from(r.job),
+                    MAX_ROUTE_SEGMENTS as f32,
+                    route.map_or(0.,|r|r.offset[0] as f32),
+                    route.map_or(0.,|r|r.offset[1] as f32),
+                    route.map_or(0.,|r|r.station as f32),
+                    f32::from(route.is_some_and(|r|r.job)),
                 ]),
             );
             bytes += 32;
@@ -460,6 +496,7 @@ impl Gpu {
         }
         self.frame = Some(frame);
         self.route_active = active;
+        self.dot_count=dots.len() as u32;
         self.target_job = target_job;
         Ok((bytes, calls))
     }
@@ -476,25 +513,34 @@ impl Gpu {
         } else {
             return 0;
         };
-        pass.set_pipeline(&self.panels[usize::from(self.route_active)][i]);
+        let overlay=self.route_active||self.dot_count!=0;
+        pass.set_pipeline(&self.panels[usize::from(overlay)][i]);
         pass.set_bind_group(0, &self.panel_bind, &[]);
         pass.draw(0..4, 0..1);
-        if self.route_active {
+        if overlay {
             pass.set_pipeline(&self.route_pipelines[i]);
             pass.set_bind_group(0, &self.route_bind, &[]);
             pass.set_vertex_buffer(0, self.route_segments.slice(..));
-            pass.draw(0..4, 0..self.route_count);
+            if self.route_active {pass.draw(0..4, 0..self.route_count);}
+            if self.dot_count!=0 {
+                let first=MAX_ROUTE_SEGMENTS as u32;
+                pass.draw(0..4,first..first+self.dot_count);
+            }
             pass.set_pipeline(&self.panels[2][i]);
             pass.set_bind_group(0, &self.panel_bind, &[]);
             pass.draw(0..4, 0..1);
-            3
+            2+u64::from(self.route_active)+u64::from(self.dot_count!=0)
         } else {
             1
         }
     }
+    pub(super) fn hit(&self, extent: [u32;2], x:f64, y:f64) -> bool {
+        self.frame.is_some_and(|f| [f.width,f.height]==extent && f.contains_pixel(x,y))
+    }
     pub fn status(&self) -> GpuStatus {
         GpuStatus {
             visible: self.frame.is_some(),
+            dots:if self.frame.is_some(){self.dot_count}else{0},
             route_segments: if self.route_active {
                 self.route_count
             } else {
@@ -661,7 +707,7 @@ fn route_resources(
 ) {
     let segments = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("retained minimap route"),
-        size: (MAX_ROUTE_SEGMENTS * std::mem::size_of::<RouteSegment>()) as u64,
+        size: ((MAX_ROUTE_SEGMENTS+MAX_DOTS) * std::mem::size_of::<RouteSegment>()) as u64,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     });
@@ -749,6 +795,19 @@ fn route_resources(
 mod goal_tests {
     use super::*;
     #[test]
+    fn corner_map_hit_uses_published_disk_and_physical_pixels() {
+        let f=Frame {width:960,height:640,dpr:1.,offset:[0.;2],heading:0.,goal:None};
+        assert!(f.contains_pixel(873.,133.));
+        assert!(f.contains_pixel(948.,133.));
+        assert!(!f.contains_pixel(948.1,133.));
+        assert!(!f.contains_pixel(799.,59.));
+        assert!(!f.contains_pixel(f64::NAN,133.));
+        let scaled=Frame{dpr:1.25,..f};
+        assert!(scaled.contains_pixel(851.,72.5));
+        assert!(!scaled.contains_pixel(851.,72.49));
+        assert!(!Frame{width:128,..f}.contains_pixel(-1.,133.));
+    }
+    #[test]
     fn source_goal_projection_clamps_north_up_and_reprojects_capture_dpr() {
         let frame = Frame {
             width: 960,
@@ -808,14 +867,20 @@ mod goal_tests {
         assert_eq!(size_of::<PanelUniform>(), 48);
     }
     #[test]
+    fn marks_and_route_share_a_valid_instanced_shader(){
+        let m=wgpu::naga::front::wgsl::parse_str(include_str!("../../../shaders/minimap_route.wgsl")).unwrap();
+        use wgpu::naga::valid::*;
+        Validator::new(ValidationFlags::all(),Capabilities::empty()).validate(&m).unwrap();
+    }
+    #[test]
     fn retained_invoice_is_the_created_resources() {
         // Gpu::new: 65,536 x 16 B roads, 8,192 x 24 B route, 32 B route view,
         // 48 B panel + 3 x 48 B widths; three 900 x 900 R8 masks.
         assert_eq!(size_of::<Segment>(), 16);
         assert_eq!(size_of::<RouteSegment>(), 24);
-        assert_eq!(GPU_BUFFER_BYTES, 1_048_576 + 196_608 + 32 + 192);
+        assert_eq!(GPU_BUFFER_BYTES, 1_048_576 + 196_608 + 24_600 + 32 + 192);
         assert_eq!(GPU_TEXTURE_BYTES, 2_430_000);
-        assert_eq!(GPU_BYTES, 3_675_408);
+        assert_eq!(GPU_BYTES, 3_700_008);
         const { assert!(QUEUE_BYTES <= GPU_BUFFER_BYTES); }
     }
 }

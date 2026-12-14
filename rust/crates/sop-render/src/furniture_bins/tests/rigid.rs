@@ -54,6 +54,31 @@ fn receipt() -> Arc<Receipt> {
     p.bins.unwrap().unwrap()
 }
 #[test]
+fn actual_paving_follows_ticket_and_shear_in_both_views() {
+    let r=receipt();
+    let mut frame=Frame::new();
+    let tile=TileView{ticket:Ticket{tile:r.tile(),generation:1},receipt:&r};
+    let stone=r.mapped().iter().find(|p|p.row==853).unwrap().matrix;
+    let grate=*r.grates().iter().find(|m|m[1]!=0.||m[9]!=0.).unwrap();
+    for (i,m) in [stone,grate].into_iter().enumerate(){
+        let [x,y,z]=[m[12],m[13],m[14]].map(f64::from);
+        for street in [true,false]{
+            let eye=if street{[x,y+1.6,z+1.]}else{[x,y+80.,z+0.5]};
+            let c=Camera{eye,target:[x,y,z],..camera()};
+            let (cam,s,options)=frame.prepare(c,1.5,street,1.,BOUNDS,[tile],|_|true).unwrap();
+            assert!(s.paving_visible[i]>0);
+            let split=s.paving_visible[0];
+            assert!(if i==0{&frame.paving[..split]}else{&frame.paving[split..]}.contains(&m));
+            frame.publish(cam,s,options);
+            assert!(frame.prepare(c,1.5,street,1.,BOUNDS,[tile],|_|false).is_err());
+            assert_eq!(frame.status.paving_visible,s.paving_visible);
+            let (_,empty,_)=frame.prepare(c,1.5,street,1.,BOUNDS,[],|_|false).unwrap();
+            assert_eq!(empty.paving_visible,[0;2]);
+            assert!(frame.paving.is_empty());
+        }
+    }
+}
+#[test]
 fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_page() {
     let r = receipt();
     assert!(
@@ -100,6 +125,8 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         )
         .unwrap();
     assert_eq!(status.candidates, 2);
+    assert_eq!(status.paving_candidates,[1,28]);
+    assert_eq!(f.paving.len(),status.paving_visible.iter().sum::<usize>());
     assert_eq!((status.rigid_candidates, status.rigid_visible), (1, 1));
     assert_eq!(f.ids, [905, 906]);
     assert!(
@@ -165,5 +192,5 @@ fn actual_row_override_is_single_owned_rigid_and_retained_without_home_render_pa
         world.upgrade().is_none(),
         "detached draw must not keep retired home World/IR alive"
     );
-    assert_eq!(OWNED_GPU_BYTES, 1_642_836);
+    assert_eq!(OWNED_GPU_BYTES, 1_965_124);
 }

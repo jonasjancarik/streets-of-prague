@@ -131,12 +131,13 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
         let traffic = self.traffic.ok_or(NetworkError::Invalid(
             "crowd cars queried before traffic snapshot",
         ))?;
-        traffic.frozen_body_circles([x, y], r, &mut |body, circle| {
+        traffic.frozen_walk_obstacles([x, y], r, &mut |body, circle| {
             let [vx, vy] = match body {
-                BodyKey::Foreground => self
+                None => [circle.vx,circle.vy],
+                Some(BodyKey::Foreground) => self
                     .foreground
                     .ok_or(NetworkError::Invalid("crowd retired original snapshot"))?,
-                BodyKey::City(id) => {
+                Some(BodyKey::City(id)) => {
                     if let Some(v)=self.velocities.and_then(|values|values.get(&id)){[v.vx,v.vy]}else{traffic.parked_velocity(id)?.ok_or(NetworkError::Invalid("missing live crowd car reference"))?}
                 }
             };
@@ -147,10 +148,10 @@ impl<G: Ground> Environment for NativeEnvironment<'_, G> {
                 radius: circle.r,
                 vx,
                 vy,
-                kind: if circle.kind == sop_core::traffic::ObstacleKind::Car {
-                    crowd::ObstructionKind::Car
-                } else {
-                    crowd::ObstructionKind::Other
+                kind: match circle.kind {
+                    sop_core::traffic::ObstacleKind::Car => crowd::ObstructionKind::Car,
+                    sop_core::traffic::ObstacleKind::Piece => crowd::ObstructionKind::Piece,
+                    _ => crowd::ObstructionKind::Other,
                 },
             });
             Ok(())
@@ -1120,6 +1121,38 @@ mod road_tests {
         assert!(!source_support_ready(&missing,[-362.,-430.],Some(&coverage)),"indexed missing perimeter must hold");
         let missing=Availability{coverage:&coverage,missing:Some(TileId(0,0))};
         assert!(!source_support_ready(&missing,edge,Some(&coverage)),"indexed missing centre must hold");
+    }
+    #[test]
+    #[cfg(feature="rapier-physics")]
+    fn loose_pieces_enter_both_hashes_without_becoming_cars(){
+        use sop_core::{traffic::{Obstacle,ObstacleKind},network::DriveGraph,city_identity::CityIds};
+        let graph=DriveGraph::default();
+        let budget=graph.budget();
+        let ids=CityIds::new(budget,4).unwrap();
+        let mut traffic=NativeTraffic::new(&graph,ids,crate::native_traffic::Limits{agents:4,..Default::default()}).unwrap();
+        let piece=|id,vx|Obstacle{x:1.,y:1.,z:Some(10.),r:0.57,vx,vy:-0.1,kind:ObstacleKind::Piece,car_key:None,piece_key:Some(id)};
+        let before=budget.usage().bytes;
+        traffic.set_pieces([Ok(piece(22,4.)),Ok(piece(11,0.))].into_iter(),2,budget).unwrap();
+        assert_eq!(budget.usage().bytes-before,2*std::mem::size_of::<Obstacle>());
+        traffic.test_person_snapshot(&[]);
+        // Staging the next inputs must not mutate the frozen traffic frame.
+        traffic.set_pieces(std::iter::empty(),2,budget).unwrap();
+        let mut keys=Vec::new();
+        traffic.frozen_obstacles([1.,1.],4.,&mut |o|{keys.push(o.piece_key.unwrap());Ok(())}).unwrap();
+        assert_eq!(keys,[11,22]);
+        traffic.frozen_cars_near([1.,1.],4.,&mut |_|panic!("piece became car")).unwrap();
+        traffic.frozen_body_circles([1.,1.],4.,&mut |_,_|panic!("piece became physical car contact")).unwrap();
+        let env=NativeEnvironment{ground:&Field(Some(false)),traffic:Some(&traffic),velocities:None,foreground:None};
+        let mut seen=Vec::new();
+        env.obstacles(1.,1.,4.,&mut |o|{
+            assert_eq!(o.kind,crowd::ObstructionKind::Piece);
+            seen.push((o.height,o.radius,o.vx,o.vy));
+        }).unwrap();
+        assert_eq!(seen,[(Some(10.),0.57,0.,-0.1),(Some(10.),0.57,4.,-0.1)]);
+        traffic.test_person_snapshot(&[]);
+        traffic.frozen_obstacles([1.,1.],4.,&mut |_|panic!("stale piece")).unwrap();
+        assert!(traffic.set_pieces([Ok(piece(8,0.)),Ok(piece(8,1.))].into_iter(),2,budget).is_err());
+        assert!(traffic.set_pieces([Ok(piece(9,f64::NAN))].into_iter(),2,budget).is_err());
     }
     struct Field(Option<bool>);
     impl Ground for Field {

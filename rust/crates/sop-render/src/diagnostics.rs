@@ -175,6 +175,8 @@ pub struct DrawStats {
     pub ground_bag_instances: u64,
     pub carried_bag_draws: u64,
     pub carried_bag_instances: u64,
+    pub furniture_paving_draws:u64,
+    pub furniture_paving_instances:u64,
     pub furniture_bin_draws: u64,
     pub furniture_bench_draws:u64,
     pub furniture_bench_instances:u64,

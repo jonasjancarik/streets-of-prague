@@ -38,6 +38,8 @@ impl Birth {
     }
 }
 pub(crate) struct Events<'a, 'b, H: HostBodies, E: native_police::Environment> {
+    pub notice:&'a mut crate::native_ticket_notice::TicketNotice,
+    pub lang:sop_app::persistence::preferences::Lang,
     pub parked:Option<&'a mut crate::native_parking_registry::Registry>,
     pub missions:Option<&'a crate::native_mission_runtime::NativeMissionRuntime>,
     pub cannon: Option<sop_core::cannon::Jet>,
@@ -337,6 +339,9 @@ impl<H: HostBodies, E: native_police::Environment> native_fires::Host for Events
             )?;
             self.birth.cursor = None;
             self.birth.key = None;
+        }
+        if self.bodies.game().driving && self.bodies.controlled_key()==native_fire_sources::car_key(key) {
+            self.notice.car_fire(self.lang);
         }
         if !self.sources.is_reserved(key) {
             self.call(key)?;

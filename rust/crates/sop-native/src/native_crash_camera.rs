@@ -10,7 +10,7 @@ struct Ray<'a, G> {
     deck: i32,
     trunk: &'a dyn Fn(f64, f64) -> bool,
 }
-struct RimView<'a, G>(&'a G);
+pub(super) struct RimView<'a, G>(pub(super) &'a G);
 impl<G: Ground> RimWorld for RimView<'_, G> {
     fn level_at(&mut self, x: f64, y: f64, l: i32) -> Result<f64, RimError> {
         if !self.0.ready(x, y) {

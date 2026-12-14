@@ -288,12 +288,7 @@ impl App {
         if self.medical.pending() || self.game.paused || self.game.boarding.active() {
             return true;
         }
-        use sop_core::driving::Beacon;
-        self.game.car.beacon = Some(match self.game.car.beacon.unwrap_or(Beacon::Lights) {
-            Beacon::Lights => Beacon::Siren,
-            Beacon::Siren => Beacon::Off,
-            Beacon::Off => Beacon::Lights,
-        });
+        self.ticket_notice.switch_beacon(&mut self.game.car.beacon,self.pause_menu.status().language);
         true
     }
     pub(crate) fn refresh_medical_view(&mut self) -> Result<()> {
@@ -742,7 +737,7 @@ impl App {
             crowd,
             &stream.navigation,
             &stream.coverage,
-            self.lighting_state.map_or(0., |s| s.dark),
+            self.visibility_loss,
             &mut || self.random.draw(),
         )?;
         Ok(true)

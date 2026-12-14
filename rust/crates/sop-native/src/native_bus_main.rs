@@ -399,11 +399,13 @@ impl App {
     ) -> Result<Option<sop_core::trams::WorldSteps>> {
         let dt = if self.game.paused { 0. } else { real_dt };
         let was_active = self.bus_service.active();
+        let mut service_lost=false;
         let leave = if let (Some(owner), Some(traffic)) =
             (&mut self.bus_service.owner, &self.city_traffic)
         {
             if owner.active() {
                 let lost = owner.ride.lost(traffic.core_traffic())?;
+                service_lost=lost;
                 if !lost {
                     owner.ride.watch(traffic.core_traffic(), dt)?;
                 }
@@ -421,6 +423,7 @@ impl App {
         };
         if !self.game.paused && leave {
             self.bus_alight()?;
+            if service_lost&&!self.bus_service.active(){self.ticket_notice.bus_lost(self.pause_menu.status().language);}
         }
         let (Some(owner), Some(traffic), Some(stream), Some(mvp), Some(gpu)) = (
             &mut self.bus_service.owner,
@@ -638,7 +641,9 @@ impl App {
         if key==KeyCode::KeyX && self.game.driving&&sop_core::traffic::CityVehicle::supported_bus_body(&self.game.car){
             ensure!(self.options.stop_waiting,"bus passenger doors require actual stop queues");
             let id=self.player_vehicle.city_id().context("actual driven bus identity")?;
-            self.stop_waiting.toggle_driven_doors(id,&mut self.game.car);return Ok(true);
+            let result=self.stop_waiting.toggle_driven_doors(id,&mut self.game.car);
+            self.ticket_notice.bus_doors(result,self.pause_menu.status().language);
+            return Ok(true);
         }
         if key==KeyCode::KeyF && self.bus_active(){self.bus_takeover()?;return Ok(true);}
         if key==KeyCode::KeyE && self.bus_service.driver.is_some() && self.game.boarding.walking(){self.bus_cancel_entry()?;return Ok(true);}

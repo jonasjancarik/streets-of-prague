@@ -2,9 +2,7 @@
 //! actor provenance; no renderer or body is installed by producing this data.
 use crate::{
     MapIndex,
-    asset_hash::sha256,
-    bounded::{Polygon, World},
-    furniture_placement as furniture,
+    bounded::World,
     models::{ModelIdentity, furniture_benches::PreparedBenches},
     native_bins::Catalogue,
     raster::Geo,
@@ -12,7 +10,6 @@ use crate::{
     tile_sources::TileSources,
 };
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
 use std::{
     mem::size_of,
     sync::{Arc, Weak},
@@ -31,33 +28,6 @@ pub struct Instance {
     pub row: u32,
     pub matrix: [f32; 16],
     pub spot: [f64; 4],
-}
-#[derive(Deserialize)]
-struct RawTile {
-    i: i32,
-    j: i32,
-    r#box: [f64; 4],
-    #[serde(default)]
-    buildings: Vec<Building>,
-    solid: Option<Vec<Polygon>>,
-    roads: Roads,
-}
-#[derive(Deserialize)]
-struct Building {
-    rings: Polygon,
-    #[serde(default)]
-    minh: Option<f64>,
-    #[serde(default, rename = "noIpr")]
-    no_ipr: Option<bool>,
-}
-#[derive(Deserialize)]
-struct Roads {
-    #[serde(default)]
-    road: Vec<Polygon>,
-    #[serde(default)]
-    sett: Vec<Polygon>,
-    #[serde(default)]
-    dirt: Vec<Polygon>,
 }
 pub struct Receipt {
     world: Weak<World>,
@@ -149,112 +119,16 @@ pub fn prepare(
     digest: [u8; 32],
     cancelled: impl Fn() -> bool,
 ) -> Result<Receipt> {
-    ensure!(
-        !cancelled() && world.tiles.len() == 1 && catalogue.uses_map(&world.index),
-        "bench actual map/World owner"
-    );
-    ensure!(
-        json.len() <= 16 * 1024 * 1024 && json.len().checked_mul(16).is_some_and(|n| n < MAX_PREP),
-        "bench metadata preparation bound"
-    );
-    crate::native_bins::json_preflight(json, 4 * 1024 * 1024)?;
-    let raw: RawTile = serde_json::from_slice(json)?;
-    let meta = &world.tiles[0].metadata;
-    let tile = TileId(raw.i, raw.j);
-    ensure!(
-        tile == TileId(meta.i, meta.j) && raw.r#box == meta.r#box,
-        "bench raw metadata/World identity"
-    );
-    let context = sources.context("bench actual effective source manifest absent")?;
-    let solid_bytes = context.wire_solids(tile)?.try_fold(0usize, |n, p| {
-        p.iter().try_fold(
-            n + size_of::<Polygon>() + p.len() * size_of::<Vec<[f64; 2]>>(),
-            |n, r| {
-                n.checked_add(r.len() * 16)
-                    .context("bench actual solid reservation overflow")
-            },
-        )
-    })?;
-    let solids = context.wire_solids(tile)?;
-    let ipr = if meta.ipr.is_some() { raw.solid } else { None };
-    let mut buildings: Vec<_> = raw
-        .buildings
-        .into_iter()
-        .filter(|b| b.minh.unwrap_or(0.) < 3. && (ipr.is_none() || b.no_ipr == Some(true)))
-        .map(|b| crate::tree_land::Building { rings: b.rings })
-        .collect();
-    buildings.extend(
-        ipr.into_iter()
-            .flatten()
-            .map(|rings| crate::tree_land::Building { rings }),
-    );
-    buildings.extend(solids.map(|rings| crate::tree_land::Building {
-        rings: rings.clone(),
-    }));
-    let roads: Vec<_> = raw
-        .roads
-        .road
-        .into_iter()
-        .chain(raw.roads.sett)
-        .chain(raw.roads.dirt)
-        .collect();
-    let [x0, y0, x1, y1] = raw.r#box;
-    let inside = |r: &(u32, f32, f32, f32)| {
-        f64::from(r.1) >= x0 && f64::from(r.1) < x1 && f64::from(r.2) >= y0 && f64::from(r.2) < y1
-    };
-    let count = catalogue.bench_rows().filter(inside).count();
-    ensure!(count <= MAX_INSTANCES, "complete bench tile count bound");
-    let selected: Vec<_> = catalogue.bench_rows().filter(inside).collect();
-    let rows: Vec<_> = selected.iter().map(|r| [0., r.1, r.2, r.3]).collect();
-    let reserve = json.len() * 16
-        + solid_bytes
-        + MAX_INSTANCES * (16 + 16 + size_of::<Instance>() + 49 * size_of::<StandingCell>());
-    ensure!(reserve < MAX_PREP, "bench complete input overlap");
-    let mut height = |x, y| {
-        if cancelled() {
-            return Err(furniture::Error::Unready);
-        }
-        let z = world.ground(x, y);
-        if z.is_finite() {
-            Ok(z)
-        } else {
-            Err(furniture::Error::Unready)
-        }
-    };
-    let out = furniture::prepare_mapped_only(
-        &rows,
-        &buildings,
-        &roads,
-        &mut height,
-        furniture::Limits {
-            bytes: MAX_PREP - reserve,
-            spots: MAX_INSTANCES,
-            ..Default::default()
-        },
-    )?;
-    out.validate_native_data()?;
-    let mut instances = Vec::new();
-    instances.try_reserve_exact(out.spots().len())?;
-    let mut from = 0;
-    for (spot, matrix) in out
-        .spots()
-        .iter()
-        .zip(&out.matrices()[furniture::Kind::Bench as usize])
-    {
-        let at = selected[from..]
-            .iter()
-            .position(|r| {
-                f64::from(r.1) == spot.x && f64::from(r.2) == spot.y && f64::from(r.3) == spot.angle
-            })
-            .context("bench accepted original row order")?
-            + from;
-        instances.push(Instance {
-            row: selected[at].0,
-            matrix: *matrix,
-            spot: [spot.x, spot.y, spot.z, spot.angle],
-        });
-        from = at + 1;
-    }
+    Ok(crate::native_bins::prepare(world,json,sources,catalogue,digest,cancelled)?.1)
+}
+pub(crate) fn standing_reservation(n:usize)->usize {
+    n*49*size_of::<StandingCell>()
+}
+pub(crate) fn stamp(
+    source:&crate::native_bins::Receipt,
+    [x0,y0,x1,y1]:[f64;4],
+    instances:Vec<Instance>,
+)->Result<Receipt>{
     let geo = Geo {
         size: [x1 - x0, y1 - y0],
         origin: [-x0, -y0],
@@ -286,23 +160,19 @@ pub fn prepare(
         }
     }
     cells.sort_unstable_by_key(|v| (v.cell, v.row));
-    let stamp_bytes = cells.capacity() * size_of::<StandingCell>();
-    ensure!(
-        reserve + out.preparation_bytes() + stamp_bytes <= MAX_PREP,
-        "bench standing-cell preparation overlap"
-    );
-    ensure!(!cancelled(), "bench Source preparation cancelled");
+    ensure!(cells.capacity()*size_of::<StandingCell>()<=standing_reservation(instances.len()),"bench standing-cell preparation overlap");
+    let count=instances.len();
     Ok(Receipt {
-        world: Arc::downgrade(&world),
-        catalogue,
-        tile,
-        digest,
-        metadata_hash: sha256(json),
+        world: Arc::downgrade(source.world()),
+        catalogue: source.catalogue().clone(),
+        tile:source.tile(),
+        digest:source.source_digest(),
+        metadata_hash:source.metadata_hash(),
         geo,
         instances,
         cells,
-        work: out.work() + count as u64 * 49,
-        staging_bytes: reserve + out.preparation_bytes() + stamp_bytes,
+        work: count as u64 * 49,
+        staging_bytes: source.staging_bytes(),
     })
 }
 /// Immutable actor descriptor, independent of birth-page/render lifetime.

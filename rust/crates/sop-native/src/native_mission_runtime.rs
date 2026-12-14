@@ -235,6 +235,7 @@ pub struct NativeMissionRuntime {
     epoch: u64,
     scope: Scope,
     sequence: u64,
+    card_sequence: u64,
     awaiting: bool,
     events: Vec<RuntimeEvent>,
     scheduler: core::TaxiMission<Key, dialog::Lease>,
@@ -435,6 +436,7 @@ impl NativeMissionRuntime {
             epoch,
             scope: Scope(Arc::new(())),
             sequence: 0,
+            card_sequence: 0,
             awaiting: false,
             events,
             scheduler: core::TaxiMission::new(progress)?,
@@ -506,6 +508,12 @@ impl NativeMissionRuntime {
     pub fn references_source_car(&self,key:Key)->bool{self.owns_fetch_car(key)||self.snapshot().cargo==Some(key)}
     pub fn owns_fetch_car(&self, key: Key) -> bool {
         self.fetch.owns(key)||self.fire_job.owns(key)
+    }
+    // A held click may span many ticks, but cannot follow a reroll or
+    // change from accepting work to abandoning it.
+    pub fn pointer_card(&self) -> Option<(u64,bool)> {
+        let s=self.snapshot();
+        (s.state!=State::Idle && !self.dialog_active()).then_some((self.card_sequence,s.sure>0.))
     }
     pub fn snapshot(&self) -> Snapshot<Key> {
         self.scheduler.snapshot()
@@ -1022,6 +1030,9 @@ impl NativeMissionRuntime {
         // are borrowed after return. Insert the actual synchronous receipt at
         // that source boundary, not at the beginning of the copied event batch.
         for event in self.scheduler.events().copied() {
+            if matches!(event, CoreEvent::Offered | CoreEvent::Started { .. }) {
+                self.card_sequence = self.sequence;
+            }
             if let CoreEvent::Started { run, .. } = event {
                 self.run = Some(run);
             }

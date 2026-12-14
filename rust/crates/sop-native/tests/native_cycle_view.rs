@@ -211,6 +211,17 @@ mod native_cycle_view {
                 let expected:std::collections::BTreeSet<_>=leases[..8].iter().map(|l|l.id().encoded()).collect();
                 let actual:std::collections::BTreeSet<_>=v.simple.iter().map(|p|p.id.encoded()).chain(v.instances().map(|p|p.id.encoded())).collect();assert_eq!(actual,expected);
             }
+            let bad=[people[0],people[1],people[0]];
+            assert!(v.update_with_people(&a.model,poses(&cars),bad,&[],0.).unwrap_err().to_string().contains("duplicate native extra Crowd ID"));
+            // Redraw with a valid frame immediately, without poisoning the next plan.
+            v.plan_claims(poses(&cars),input(),ready()).unwrap();
+            v.finish_claims().unwrap();
+            v.update_with_people(&a.model,poses(&cars),people.iter().copied(),&[],0.).unwrap();
+            let mut invalid=poses(&cars);
+            invalid[2]=invalid[0];
+            assert!(v.plan_claims(invalid,input(),ready()).is_err());
+            v.plan_claims(poses(&cars),input(),ready()).unwrap();
+            v.finish_claims().unwrap();
             let duplicate=PersonPose{id:leases[0].id(),..people[0]};
             assert!(v.update_with_people(&a.model,poses(&cars),[duplicate],&[],0.).is_err());
             let ninth=PersonPose{id:leases[8].id(),..people[0]};

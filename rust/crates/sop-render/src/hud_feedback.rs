@@ -189,11 +189,11 @@ impl Canvas<'_> {
         self.cursor = [16., y + 2.];
         if f.earned > 0. {
             self.colour = GREEN;
-            write!(self, "+{:.0} Kč ", f.earned)?;
+            write!(self, "+{} ", sop_core::money::kc(f.earned, f.czech))?;
         }
         if f.paid > 0. {
             self.colour = RED;
-            write!(self, "-{:.0} Kč ", f.paid)?;
+            write!(self, "-{} ", sop_core::money::kc(f.paid, f.czech))?;
         }
         if let Some((n, hours)) = f.ticket {
             self.colour = INK;

@@ -63,7 +63,7 @@ fn both_source_profiles_validate_unchanged_shared_camera_and_material_bindings()
     }
     assert_eq!(size_of::<CameraUniform>(), 80);
     assert_eq!(size_of::<[[f32; 4]; 4]>(), 64);
-    assert_eq!(OWNED_GPU_BYTES, 1_642_836);
+    assert_eq!(OWNED_GPU_BYTES, 1_965_124);
     gpu::validate_limits(&wgpu::Limits::default()).unwrap();
     let low = wgpu::Limits {
         max_storage_buffer_binding_size: 65535,

@@ -1,8 +1,59 @@
-//! Source `src/money.ts` state, without locale formatting or application wiring.
+//! Source `src/money.ts` state and fixed-cell currency formatting.
 //! Per-step methods allocate nothing. Callbacks are synchronous and observe the
 //! already-mutated wallet, before a ticket purchase stores its new ticket.
 
 use crate::clock::week_wrap;
+
+/// Source money.ts kc, for fixed-cell text in both hosts. Czech nonbreaking
+/// spaces occupy ordinary space cells. Each HUD row is already unbreakable.
+/// Preserve bounded scientific display for extreme externally supplied values.
+pub fn kc(value: f64, czech: bool) -> impl std::fmt::Display {
+    struct Amount(f64, bool);
+    impl std::fmt::Display for Amount {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let value = self.0;
+            if !value.is_finite() {
+                return f.write_str("-- Kč");
+            }
+            if value.abs() > 9_007_199_254_740_991. {
+                return write!(f, "{value:.3e} Kč");
+            }
+            if value.is_sign_negative() {
+                f.write_str("-")?;
+            }
+            let n = value.abs() as u64;
+            let separator = if self.1 { ' ' } else { ',' };
+            let mut divisor = 1;
+            while divisor <= n / 1000 {
+                divisor *= 1000;
+            }
+            write!(f, "{}", n / divisor)?;
+            while divisor > 1 {
+                divisor /= 1000;
+                write!(f, "{separator}{:03}", (n / divisor) % 1000)?;
+            }
+            f.write_str(" Kč")
+        }
+    }
+    Amount(js_round(value), czech)
+}
+
+#[test]
+fn money_cells_follow_source_intl_rounding_and_grouping() {
+    for (v, en) in [
+        (999.49, "999 Kč"),
+        (999.5, "1,000 Kč"),
+        (1200., "1,200 Kč"),
+        (1234.5, "1,235 Kč"),
+        (999999.5, "1,000,000 Kč"),
+        (-1234.5, "-1,234 Kč"),
+    ] {
+        assert_eq!(kc(v, false).to_string(), en);
+        assert_eq!(kc(v, true).to_string(), en.replace(',', " "));
+    }
+    assert!(kc(f64::MAX, false).to_string().len() < 20);
+}
+
 
 pub const START_MONEY: f64 = 10_000.0;
 pub const GRACE: f64 = 10.0;

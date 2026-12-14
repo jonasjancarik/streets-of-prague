@@ -94,7 +94,7 @@ impl App {
             &stream.navigation,
             &stream.coverage,
             &environment,
-            self.lighting_state.map_or(0., |s| s.dark),
+            self.visibility_loss,
             sop_core::crowd::Wardrobe {
                 cold: season.cold,
                 warm: season.shares()[1],

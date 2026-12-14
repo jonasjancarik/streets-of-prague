@@ -1186,15 +1186,21 @@ impl Renderer {
         self.update_minimap_navigation(layer,frame,None,true)
     }
     pub fn update_minimap_navigation(&mut self,layer:Option<minimap::Layer<'_>>,frame:Option<minimap::Frame>,route:Option<minimap::Route<'_>>,job:bool)->Result<()>{
+        self.update_minimap_marks(layer,frame,route,job,&[])
+    }
+    pub fn update_minimap_marks(&mut self,layer:Option<minimap::Layer<'_>>,frame:Option<minimap::Frame>,route:Option<minimap::Route<'_>>,job:bool,dots:&[minimap::Dot])->Result<()>{
         let map = self
             .minimap
             .as_mut()
             .context("minimap R8 union capability unavailable")?;
-        let (bytes, calls) = map.update_navigation(&self.device, &self.queue, layer, frame,route,job)?;
+        let (bytes, calls) = map.update_navigation(&self.device, &self.queue, layer, frame,route,job,dots)?;
         let mut uploads = self.uploads.lock().unwrap();
         uploads.0 += bytes;
         uploads.1 += calls;
         Ok(())
+    }
+    pub fn minimap_hit(&self, extent:[u32;2], x:f64,y:f64)->bool {
+        self.minimap.as_ref().is_some_and(|map|map.hit(extent,x,y))
     }
     pub fn minimap_status(&self) -> Option<minimap::GpuStatus> {
         self.minimap.as_ref().map(minimap::Gpu::status)

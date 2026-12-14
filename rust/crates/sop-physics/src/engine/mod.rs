@@ -30,6 +30,8 @@ mod raycast_vehicle;
 // Public CPU carrier error type also remains usable by independent cook callers.
 pub use cook::{CookError, CookLimits, CookStats};
 pub mod bins;
+pub mod foot_bin;
+mod stream_bins;
 pub mod boards;
 pub mod wire_poles;
 pub mod lamp_posts;
@@ -864,14 +866,16 @@ impl Scene {
         let source = sop_world::native_bins::RigidSource::from_receipt(receipt, seed.row())
             .map_err(|_| Error::ForeignSource)?;
         self.prepare_pins(Some(seed.centre()), None)?;
-        let body = self
-            .backend
-            .insert_bin(self.assets.half(), seed.centre(), seed.rotation());
-        self.catalogue = Some(receipt.catalogue().clone());
+        self.admit_bin(source,seed.centre(),seed.rotation());
+        self.refresh_poses()
+    }
+    fn admit_bin(&mut self,source:sop_world::native_bins::RigidSource,centre:[f64;3],rotation:[f64;4]){
+        let body = self.backend.insert_bin(self.assets.half(), centre, rotation);
+        self.catalogue.get_or_insert_with(||source.catalogue().clone());
         self.props.push(Prop {
-            row: Some(seed.row()),
-            home: receipt.tile(),
-            digest: receipt.source_digest(),
+            row: Some(source.row()),
+            home: source.home(),
+            digest: source.source_digest(),
             body,
             detached: false,
             heard_step: None,
@@ -880,8 +884,6 @@ impl Scene {
             pending_fixing_by:None,
             source:PropSource::Bin(source),
         });
-        self.refresh_poses()?;
-        Ok(())
     }
     pub fn catalogue(&self) -> Option<&Arc<Catalogue>> {
         self.catalogue.as_ref()

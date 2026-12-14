@@ -52,6 +52,93 @@ pub(crate) fn delay(row: &mut String, cs: bool, seconds: f64) {
     }
 }
 
+/// Source main.ts, ride.ts and busstops.ts. Use the same live cursor as
+/// the alighting controls, including a separate bus stop request.
+pub(crate) struct Journey<'a> {
+    pub tram: bool,
+    pub waiting: bool,
+    pub scale: f64,
+    pub at: Option<&'a str>,
+    pub can_leave: bool,
+    pub requested: bool,
+    pub next: bool,
+    pub destination: Option<&'a str>,
+}
+
+impl Journey<'_> {
+    pub fn draw(&self, rows: &mut [String], cs: bool) {
+        let t = |en, cz| if cs { cz } else { en };
+        if self.waiting {
+            rows[0].push_str(t("   STREETS AHEAD LOADING", "   ULICE PŘED VÁMI SE NAČÍTAJÍ"));
+        } else if self.scale > 1.5 {
+            let speed = sop_core::money::js_round(self.scale);
+            write!(rows[0], "   {speed:.0}× {}", t("SPEED","RYCHLEJI")).unwrap();
+        }
+        let action = &mut rows[2];
+        if let Some(name) = self.at {
+            action.push_str(t("E GET OFF   AT ", "E VYSTOUPIT   ZASTÁVKA "));
+            action.extend(name.chars().take(40));
+        } else if self.can_leave {
+            action.push_str(t("E GET OFF HERE   ", "E VYSTOUPIT TADY   "));
+            action.push_str(if self.tram {
+                t("SOMETHING IS BLOCKING THE TRACK", "ZDRŽENÍ NA KOLEJÍCH")
+            } else {
+                t("HELD UP IN TRAFFIC", "STOJÍ V ZÁCPĚ")
+            });
+        } else if !self.next && !self.requested {
+            action.push_str(t("E REQUEST NEXT STOP", "E PŘÍŠTÍ ZASTÁVKA"));
+        }
+        let controls = &mut rows[if self.tram {1} else {9}];
+        if self.destination.is_some() {
+            controls.clear();
+            controls.push_str(t("F TAKE OVER", "F PŘEVZÍT ŘÍZENÍ"));
+        }
+        if self.requested {
+            // A bus request is independent of the selected destination.
+            let line=if self.destination.is_none(){&mut rows[1]}else{controls};
+            if self.destination.is_none(){line.clear();}else{line.push_str("   ");}
+            line.push_str(t("GETTING OFF AT THE NEXT STOP", "VYSTUPUJEŠ NA PŘÍŠTÍ ZASTÁVCE"));
+        } else if let Some(name) = self.destination {
+            controls.push_str(if self.next {
+                t("   GETTING OFF AT ", "   VYSTUPUJEŠ NA ZASTÁVCE ")
+            } else {
+                t("   RIDING TO ", "   JEDEŠ NA ZASTÁVKU ")
+            });
+            controls.extend(name.chars().take(64usize.saturating_sub(controls.chars().count())));
+        }
+    }
+}
+
+#[cfg(test)]
+mod passenger_tests {
+    use super::*;
+    #[test]
+    fn actual_stop_and_pending_exit_outrank_the_request_prompt() {
+        for tram in [false,true] {
+            for cs in [false,true] {
+                let mut rows:[String;12]=std::array::from_fn(|_|String::with_capacity(256));
+                let mut journey=Journey{tram,waiting:false,scale:2.5,at:None,can_leave:false,
+                    requested:false,next:false,destination:Some("Národní divadlo")};
+                for phase in 0..5 {
+                    for row in &mut rows {row.clear();}
+                    journey.next=phase>0;
+                    journey.waiting=phase==1;
+                    journey.can_leave=phase>=2;
+                    journey.at=(phase==3).then_some("Lazarská");
+                    journey.requested=phase==4 && !tram;
+                    journey.draw(&mut rows,cs);
+                    assert_eq!(rows[0].contains("3×"),phase!=1);
+                    assert_eq!(rows[2].starts_with("E "),phase!=1);
+                    assert_eq!(rows[2].contains("Lazarská"),phase==3);
+                    assert_eq!(rows[if tram{1}else{9}].contains("Národní divadlo"),!journey.requested);
+                    assert_eq!(rows[if tram{1}else{9}].contains(if cs{"PŘÍŠTÍ ZASTÁVCE"}else{"THE NEXT STOP"}),journey.requested);
+                    assert!(rows.iter().all(|r|r.chars().count()<=64 && r.capacity()==256));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

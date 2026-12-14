@@ -1,6 +1,8 @@
 //! Bounded, high-contrast MVP HUD. Full localized product UI is a later milestone.
 #[path="hud_destinations.rs"]
 mod destinations;
+#[path="hud_notice.rs"]
+mod notice;
 #[path="hud_district.rs"]
 mod district;
 #[path="hud_feedback.rs"]
@@ -194,7 +196,8 @@ impl State {
             return self.update_text(lines, width, height, None, transit);
         }
         let mut rows = [""; MAX_ROWS];
-        rows[0] = heading;
+        let fallback=self.title.filter(|t|t.banner.is_some() && !notice::fits(t,width,height,lines.len()+1));
+        rows[0] = fallback.as_ref().map_or(heading,Title::text);
         for (row, line) in rows[1..].iter_mut().zip(lines) {
             *row = line;
         }
@@ -227,7 +230,10 @@ impl State {
         build(&mut self.vertices, lines, width, height, &plan, transit,bars);
         if placement.is_none(){feedback::append(&mut self.vertices,self.feedback,width,height,lines.len());}
         if placement.is_none(){destinations::append(&mut self.vertices,self.edges,width,height);}
-        if placement.is_none()&&let Some(title)=self.title{district::append(&mut self.vertices,title,width,height,lines.len());}
+        if placement.is_none()&&let Some(title)=self.title{
+            if title.banner.is_some(){notice::append(&mut self.vertices,title,width,height,lines.len());}
+            else{district::append(&mut self.vertices,title,width,height,lines.len());}
+        }
         self.transit = transit;
         self.status.panel=placement.map(|p|{
             let ratio=p.scale/SCALE;

@@ -188,6 +188,8 @@ fn complete_owned_feed_reaches_actual_voice_then_hold_mute_and_cancel_preserve_s
         s.status().playing_events > 0
     });
     assert!(!radio.status().loading_static);
+    assert_eq!(radio.status().failed_station, None);
+    assert_eq!(radio.take_failure_notice(), None);
     assert!(radio.status().consumed_frames > 0);
     render(&mut voice, 22050); // Source loading-static fade/tail has completed.
     assert!(
@@ -280,6 +282,32 @@ fn pool_refusal_precedes_source_rng_car_or_store_and_user_storage_failure_keeps_
     drop(voice);
     radio.retire(sound).run();
 }
+#[test]
+fn station_failure_pulses_once_and_clears_on_recovery_or_retirement() {
+    let mut store = Store::default();
+    let pool = http::Pool::owned_loopback(&["127.0.0.1:19".parse().unwrap()]).unwrap();
+    let (mut radio, mut sound, voice) =
+        boot(&store, pool, Some("http://127.0.0.1:19/mp3".into()));
+    radio.apply(Command::Pick(0), &mut sound, &mut store).unwrap();
+    radio.apply(Command::Update { want: true, owner: Some(Car { key: 2, remembered: None }) },
+        &mut sound, &mut store).unwrap();
+    assert_eq!(radio.status().playing_events, 0);
+    let stream = radio.source.controller().streams().next().unwrap();
+    radio.apply(Command::Media { stream, event: source::MediaEvent::Error }, &mut sound, &mut store).unwrap();
+    assert_eq!(radio.status().failed_station, Some(0));
+    assert_eq!(radio.take_failure_notice(), Some(source::STATIONS[0].name));
+    assert_eq!(radio.take_failure_notice(), None);
+    radio.apply(Command::Media { stream, event: source::MediaEvent::Playing }, &mut sound, &mut store).unwrap();
+    assert_eq!(radio.status().failed_station, None);
+    radio.apply(Command::Media { stream, event: source::MediaEvent::Error }, &mut sound, &mut store).unwrap();
+    radio.apply(Command::Set(false), &mut sound, &mut store).unwrap();
+    assert_eq!(radio.status().failed_station, None);
+    assert_eq!(radio.take_failure_notice(), Some(source::STATIONS[0].name));
+    assert_eq!(radio.take_failure_notice(), None);
+    drop(voice);
+    radio.retire(sound).run();
+}
+
 #[test]
 fn local_gate_and_source_media_failure_are_distinct_and_refused_tune_cannot_retry_old_station() {
     assert_eq!(

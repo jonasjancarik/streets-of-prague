@@ -94,7 +94,7 @@ pub fn shader(pavement: bool) -> Result<String> {
 fn ground_flag(mut source:String)->Result<String>{let at=source.find("struct Output").context("tram actual World output")?;let end=at+source[at..].find("};").context("tram output end")?;source.insert_str(end,"@location(7) @interpolate(flat) source_ground:u32,");Ok(source)}
 pub fn charles_setts_shader()->Result<String>{let s=crate::native_setts::shader()?;let body=include_str!("../../../shaders/static_tram.wgsl").replace("*asphalt_frame.control.y;","*(asphalt_frame.control.y*asphalt_frame.control.w);");let prefix=&body[..body.find("fn tram_profile").context("Charles existing deck vertex seam")?];ground_flag(format!("{s}\n{prefix}\n@fragment fn fs_charles_setts(i:Output,@builtin(front_facing) front:bool)->@location(0) vec4<f32>{{var o=i;o.color=tram_linear(vec3(128.,123.,112.)/255.);o.lay=atan2(-.259,.966);let c=setts_surface(o,tram_normal(i.world,front),false);tram_keep(i.world);return c;}}"))}
 #[derive(Clone,Copy)]
-pub(crate) struct View<'a>{pub camera:[[f32;4];4],pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>,pub atmosphere:&'a crate::shared_atmosphere::ReadyAtmosphere}
+pub(crate) struct View<'a>{pub main:crate::source_scene::MainView<'a>,pub street:bool,pub stone:Option<&'a crate::charles_stone::Ready>,pub atmosphere:&'a crate::shared_atmosphere::ReadyAtmosphere}
 pub(crate) struct Ready {
     pub(crate) overlays: Vec<overlay::Overlay>,
     owner: Arc<()>,
@@ -180,7 +180,12 @@ impl Ready {
         view:View<'a>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
-        if !part.visible(view.camera) {
+        if !part.visible(*view.main.matrix) {
+            return;
+        }
+        // Held paint grows with depth in vs_deck_paint, past the raw bounds.
+        if part.hold.is_none() && view.main.hidden(part.bounds) {
+            stats.omitted_street_part(u64::from(part.count)/3);
             return;
         }
         let shared=if part.kind==Kind::DeckMosaic{view.atmosphere.tram_bind.as_ref().unwrap_or(&view.atmosphere.bind)}else{&view.atmosphere.bind};
@@ -231,7 +236,7 @@ impl Ready {
                     o.ticket == *ticket && o.kind == kind && o.geometry.strong_count() > 0
                 }) {
                     if let Some(projected)=&o.projection
-                        && o.bounds.is_some_and(|bounds|bounds_visible(bounds,view.camera)) {
+                        && o.bounds.is_some_and(|bounds|bounds_visible(bounds,*view.main.matrix)) {
                         p.set_bind_group(1,&self.asphalt,&[]);
                         if view.atmosphere.tram_bind.is_some(){p.set_bind_group(3,&view.atmosphere.bind,&[]);}
                         projected.draw(&self.projection,p,kind,stats);

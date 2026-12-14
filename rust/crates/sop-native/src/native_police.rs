@@ -52,6 +52,7 @@ pub mod arrest;
 #[path="native_contact_capacity.rs"]
 mod contact_capacity;
 pub const MAX_CARS: usize = contact_capacity::POLICE_CARS;
+const _:()=assert!(sop_render::minimap::MAX_DOTS>contact_capacity::CITY_CAR_BODIES);
 pub const MAX_OFFICERS: usize = contact_capacity::OFFICERS;
 pub const MAX_SUPPORTED_STARS: u8 = 3;
 #[path="native_police_air.rs"]

@@ -4,7 +4,26 @@ use super::{Mode,replace_one};
 use anyhow::{Result,ensure};
 pub fn bytes(capacity:usize)->usize{(capacity*crate::city_avatars::PACKED_POSE_BYTES).div_ceil(4096)*4096}
 pub fn shader(mut s:String,mode:Mode)->Result<String>{
-    if mode==Mode::Storage{return Ok(s);}
+    if mode == Mode::Storage {
+        // Keep the 80-bone array addressable. Loading Pose by value before
+        // dynamic joint indexing can materialize all 5376 bytes in each
+        // vertex invocation. Phone and dye paths need no skin data at all.
+        for (old, new, count) in [
+            ("let pose=poses[instance].pose;", "", 2),
+            ("let pose=poses[in.person].pose;", "", 1),
+            ("pose.body.bones[in.joints[i]]", "poses[instance].pose.body.bones[in.joints[i]]", 1),
+            ("pose.body.model", "poses[instance].pose.body.model", 1),
+            ("pose.body.normal", "poses[instance].pose.body.normal", 6),
+            ("pose.phone_model", "poses[instance].pose.phone_model", 1),
+            ("pose.phone_normal", "poses[instance].pose.phone_normal", 3),
+            ("pose.body.top", "poses[in.person].pose.body.top", 2),
+            ("pose.body.bottom", "poses[in.person].pose.body.bottom", 2),
+        ] {
+            ensure!(s.matches(old).count()==count,"Source M013 storage expression moved: {old}");
+            s=s.replace(old,new);
+        }
+        return Ok(s);
+    }
     replace_one(&mut s,"struct CityPose {pose:Pose,control:vec4<u32>};\n@group(1) @binding(0) var<storage,read> poses:array<CityPose>;","@group(1) @binding(0) var city_pose_texture:texture_2d<u32>;")?;
     for (old,new,count) in [
         ("let pose=poses[instance].pose;","",2usize),

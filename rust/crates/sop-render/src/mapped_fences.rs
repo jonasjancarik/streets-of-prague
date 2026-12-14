@@ -114,6 +114,7 @@ impl Ready {
         pages: &'a std::collections::BTreeMap<Ticket, crate::pages::Page>,
         camera: crate::CameraUniform,
         input: Input,
+        main: crate::source_scene::MainView<'_>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         for page in pages.values().filter(|p| p.renderable() && p.fence_source) {
@@ -134,6 +135,11 @@ impl Ready {
                     }
                 }
                 if !part.visible(camera.view_projection) {
+                    continue;
+                }
+                // Hedge skin and leaf vertices move in their shaders.
+                if kind<6 && main.hidden(part.bounds){
+                    stats.omitted_street_part(u64::from(part.count)*u64::from(part.instances)/3);
                     continue;
                 }
                 pass.set_pipeline(&self.pipelines[kind]);

@@ -2,8 +2,8 @@ use super::*;
 use wgpu::util::DeviceExt;
 pub fn validate_limits(l: &wgpu::Limits) -> Result<()> {
     ensure!(
-        l.max_buffer_size >= 175296
-            && l.max_storage_buffer_binding_size >= (MAX_INSTANCES * 64) as u64
+        l.max_buffer_size >= paving::POSE_BYTES.max(175296)
+            && l.max_storage_buffer_binding_size >= paving::POSE_BYTES
             && l.max_storage_buffers_per_shader_stage >= 1
             && l.max_uniform_buffers_per_shader_stage >= 4
             && l.max_vertex_buffer_array_stride >= 44
@@ -99,7 +99,7 @@ impl Renderer {
                         ty: wgpu::BindingType::Buffer {
                             ty: wgpu::BufferBindingType::Storage { read_only: true },
                             has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new((MAX_INSTANCES * 64) as u64),
+                            min_binding_size: wgpu::BufferSize::new(paving::POSE_BYTES),
                         },
                         count: None,
                     },
@@ -140,7 +140,7 @@ impl Renderer {
                 });
         let poses = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("retained bin1024 mat4 stream"),
-            size: (MAX_INSTANCES * 64) as u64,
+            size: paving::POSE_BYTES,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -245,6 +245,7 @@ impl Renderer {
                     cache: None,
                 })
         });
+        let paving=paving::upload(&self.device);
         let vertices = [
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -286,6 +287,7 @@ impl Renderer {
             profile: scene.profile(),
             samples: scene.sample_count(),
             vertices,
+            paving,
             poses,
             options,
             pose_bind,

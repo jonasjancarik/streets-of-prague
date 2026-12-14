@@ -27,6 +27,49 @@ fn open(saved: Saved, supports: Supports) -> Screen {
     );
     s
 }
+#[test]
+fn live_is_an_offer_and_manual_selection_is_independent_even_for_the_same_kind(){
+    let mut s=open(Saved::Off,ALL);
+    select(&mut s,Item::Weather);
+    s.offer_live(Kind::Mist,TODAY);
+    s.offer_live(Kind::Rain,TODAY);
+    assert_eq!(s.weather,Kind::Clear);
+    s.input(Key::Right,TODAY);
+    assert_eq!(s.shown(Item::Weather).1,"Live: Cloudy");
+    s.set_language(Lang::Cs);
+    assert!(s.shown(Item::Weather).1.starts_with("Aktuálně: "));
+    s.input(Key::Right,TODAY);
+    assert!(!s.using_live);
+    assert_eq!(s.weather,Kind::Cloudy);
+    s.input(Key::Left,TODAY);
+    select(&mut s,Item::Go);
+    let Action::Start(c)=s.input(Key::Activate,TODAY) else {panic!()};
+    assert!(c.live && c.weather==Kind::Cloudy);
+}
+#[test]
+fn reports_do_not_cross_midnight_seasons_or_continue(){
+    for change_season in [true,false] {
+        let mut s=open(Saved::Off,ALL);
+        s.offer_live(Kind::Snow,TODAY);
+        select(&mut s,Item::Weather);
+        s.input(Key::Activate,TODAY);
+        assert!(s.using_live);
+        if change_season {
+            select(&mut s,Item::Season);
+            s.input(Key::Right,TODAY);
+            assert!(!s.using_live);
+        }
+        select(&mut s,Item::Go);
+        let Action::Start(c)=s.input(Key::Activate,TODAY+1.) else {panic!()};
+        assert!(!c.live && c.weather==Kind::Clear);
+    }
+    let mut s=open(found(),ALL);
+    s.offer_live(Kind::Rain,TODAY);
+    select(&mut s,Item::Go);
+    let Action::Start(c)=s.input(Key::Activate,TODAY) else {panic!()};
+    assert!(c.resume && !c.live);
+}
+
 fn found() -> Saved {
     Saved::Found(Box::new([
         Card {
@@ -128,6 +171,7 @@ fn new_game_choices_follow_source_rules() {
             time: Some(13. * 3600.),
             season_day: 293.,
             weather: Kind::Mist,
+            live: false,
             view: SourceView::First,
             sound: false,
             place: Place::Default,

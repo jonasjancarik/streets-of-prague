@@ -114,13 +114,13 @@ impl State {
             match notice {
                 Notice::Unaffordable(price) => {
                     if cs {
-                        write!(self.line, "Nemáš dost peněz na kolo ({} Kč)", Number(price))
+                        write!(self.line, "Nemáš dost peněz na kolo ({})", sop_core::money::kc(price,cs))
                             .unwrap()
                     } else {
                         write!(
                             self.line,
-                            "Not enough money for a bike ({} Kč)",
-                            Number(price)
+                            "Not enough money for a bike ({})",
+                            sop_core::money::kc(price,cs)
                         )
                         .unwrap()
                     }
@@ -144,32 +144,32 @@ impl State {
                         if cs {
                             write!(
                                 self.line,
-                                "Kolo {name} zůstalo mimo stanici: poplatek {} Kč",
-                                Number(taken)
+                                "Kolo {name} zůstalo mimo stanici: poplatek {}",
+                                sop_core::money::kc(taken,cs)
                             )
                             .unwrap()
                         } else {
                             write!(
                                 self.line,
-                                "You left the {name} bike outside a station: fee {} Kč",
-                                Number(taken)
+                                "You left the {name} bike outside a station: fee {}",
+                                sop_core::money::kc(taken,cs)
                             )
                             .unwrap()
                         }
                     } else {
                         let minutes =
                             Number(sop_core::money::js_round(rental.seconds / 60.).max(1.));
-                        let paid = Number(rental.paid);
+                        let paid = sop_core::money::kc(rental.paid,cs);
                         if cs {
                             write!(
                                 self.line,
-                                "{name}: vráceno po {minutes} min, celkem {paid} Kč"
+                                "{name}: vráceno po {minutes} min, celkem {paid}"
                             )
                             .unwrap()
                         } else {
                             write!(
                                 self.line,
-                                "{name}: returned after {minutes} min, {paid} Kč in all"
+                                "{name}: returned after {minutes} min, {paid} in all"
                             )
                             .unwrap()
                         }

@@ -191,6 +191,23 @@ impl Car {
         };
         self.over_side_sample(world, touch_driving, sample)
     }
+    /// Source landing consequences for an externally solved four-wheeler.
+    /// The caller owns pose, velocity, contact generation and any recovery.
+    /// A negative impact reports the water crossing with the last shore only.
+    pub fn external_over_side(&mut self, world:&mut impl World, touch:bool)->Result<Step,Error>{
+        let read=self.external_motion.ok_or(Error::MissingPhysics)?;
+        if self.physical.is_some() || !read.valid_wheels() || read.wheel_count!=4
+            || !read.up.is_finite() || !read.linear_velocity.into_iter().all(f64::is_finite) {
+            return Err(Error::Invalid);
+        }
+        let [x,y,z]=read.linear_velocity;
+        self.over_side_sample(world,touch,Sample{
+            z:self.origin[2],
+            planted:read.up>0.9 && read.wheel_contact.into_iter().all(|v|v),
+            contacts:read.wheel_contact,
+            speed:crate::damage::length3(x,y,z),
+        })
+    }
     fn over_side_sample(
         &mut self,
         world: &mut impl World,
@@ -288,6 +305,11 @@ impl Car {
             let shore = state.ashore;
             state.overboard = None;
             state.last_deck = None;
+            if self.external_motion.is_some() {
+                // Source directly resets its own body. That operation cannot
+                // write through a Rapier readback or claim a completed rescue.
+                return Ok(Step { impact:-1., shore });
+            }
             self.physical = None;
             self.vx = 0.;
             self.vy = 0.;
@@ -506,6 +528,32 @@ mod tests {
                     at: 0,
                     surface_calls: 0,
                 };
+                // Replay the same Source callbacks from a four-wheel readback.
+                // Some synthetic Source snapshots explicitly set planted despite
+                // a missing wheel, which no physical readback can represent.
+                let ph=f.input.ph;
+                if !ph.planted || ph.contacts.iter().all(|v|*v) {
+                    let mut external=Car::from_profile(vehicle::profile(run.kind,None).unwrap(),car.x,car.y,car.h).unwrap();
+                    external.bridge_mut().snapshot=car.bridge().unwrap().snapshot();
+                    external.damage=car.damage;
+                    [external.vx,external.vy,external.w]=[car.vx,car.vy,car.w];
+                    external.origin=[car.x,car.y,ph.z];
+                    external.external_motion=Some(crate::driving::ExternalMotion{
+                        wheel_count:4,owner:7,sequence:frame as u64+1,linear_velocity:[0.,0.,ph.speed],
+                        angular_velocity:[0.;3],wheel_rotation:[0.;4],wheel_steering:[0.;4],
+                        wheel_contact:ph.contacts,suspension_length:[0.;4],up:if ph.planted{1.}else{0.9},sleeping:false,
+                    });
+                    let mut callbacks=Oracle{input:&f.input,expected:&f.queries,at:0,surface_calls:0};
+                    let result=external.external_over_side(&mut callbacks,run.touch).unwrap();
+                    close(result.impact,f.impact);
+                    close(external.damage,f.body[6]);
+                    assert_eq!(callbacks.at,f.queries.len());
+                    assert_eq!([external.x,external.y,external.h,external.vx,external.vy,external.w],f.input.body);
+                    assert_eq!(external.origin,[car.x,car.y,ph.z]);
+                    assert!(external.physical.is_none() && external.external_motion.is_some());
+                    if result.impact>=0. {snapshot(&external,f.state);}
+                    else {same(&serde_json::to_value(result.shore).unwrap(),&serde_json::to_value(f.shore).unwrap());}
+                }
                 let actual = car
                     .over_side_sample(&mut world, run.touch, f.input.ph)
                     .unwrap_or_else(|e| panic!("{:?}/{} frame{frame}: {e:?}", run.kind, run.name));

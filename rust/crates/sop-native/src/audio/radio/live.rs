@@ -39,6 +39,7 @@ pub struct Session {
     media_errors: u64,
     profiles: u64,
     failed_station: Option<usize>,
+    failure_pending: Option<usize>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 pub enum Failure {
@@ -193,6 +194,7 @@ impl Prepared {
             media_errors: 0,
             profiles: 0,
             failed_station: None,
+            failure_pending: None,
         })
     }
 }
@@ -201,6 +203,9 @@ impl Session {
     #[cfg(test)]
     pub(crate) fn test_queue_full(&self) {
         self.source.fill_test_queue();
+    }
+    pub fn take_failure_notice(&mut self)->Option<&'static str>{
+        source::STATIONS.get(self.failure_pending.take()?).map(|s|s.name)
     }
     pub fn status(&self) -> Status {
         let c = self.source.controller();
@@ -236,7 +241,7 @@ impl Session {
             persistence_failed: self.persistence == PersistenceOutcome::Failed,
             profile_notices: self.profiles,
             decoder: self.last_decode,
-            failed_station: self.failed_station,
+            failed_station: self.failed_station.filter(|&index| c.station_index() == index as i32),
             dns_pending_host: dns.0,
             dns_refused_host: dns.1,
         }
@@ -304,6 +309,7 @@ impl Session {
                 intent: &mut self.intent,
                 persistence: &mut self.persistence,
                 fail: &mut self.failed_station,
+                failure_pending: &mut self.failure_pending,
                 open: None,
             },
         };
@@ -367,6 +373,7 @@ impl Session {
             intent: &mut self.intent,
             persistence: &mut self.persistence,
             fail: &mut self.failed_station,
+            failure_pending: &mut self.failure_pending,
             open: None,
         };
         let receipt = self
@@ -378,6 +385,12 @@ impl Session {
                 .worker(stream)
                 .expect("source Open installed actual media generation");
             self.workers.submit(reservation, stream, worker);
+        }
+        if let Command::Media { stream, event: source::MediaEvent::Playing } = command
+            && self.failed_station == Some(stream.index())
+            && self.source.controller().streams().any(|token| token == stream)
+        {
+            self.failed_station = None;
         }
         // A refused user action cannot accidentally retry the old station.
         if clear_gate {
@@ -531,6 +544,7 @@ struct Host<'a, S> {
     intent: &'a mut bool,
     persistence: &'a mut PersistenceOutcome,
     fail: &'a mut Option<usize>,
+    failure_pending: &'a mut Option<usize>,
     open: Option<(source::StreamToken, live_workers::Reservation)>,
 }
 struct Permit {
@@ -588,7 +602,14 @@ impl<S: Storage> source::Effects for Host<'_, S> {
                     });
                 }
             }
-            source::Effect::Fail { index } => *self.fail = Some(index),
+            source::Effect::Fail { index } => {
+                *self.fail = Some(index);
+                *self.failure_pending = Some(index);
+            }
+            // Retiring a failed generation must not hide a later station or retry.
+            source::Effect::Close { stream } if *self.fail == Some(stream.index()) => {
+                *self.fail = None;
+            }
             _ => {}
         }
     }

@@ -48,7 +48,30 @@ struct Watch {
     height: f64,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum Note {
+    Closed(u8),
+    Ticket,
+    Preparing,
+}
+impl Note {
+    fn closed(schedule:&sop_core::timetables::HourlySchedule,clock:&sop_core::clock::Clock)->Self{
+        Self::Closed(schedule.metro_opens(clock).unwrap_or(4.) as u8)
+    }
+    fn label(self,cs:bool)->String{
+        match (self,cs) {
+            (Self::Closed(h),true)=>format!("Metro teď nejezdí. První vlaky vyjíždějí po {h}:00"),
+            (Self::Closed(h),false)=>format!("Metro closed. First trains leave after {h}:00"),
+            (Self::Ticket,true)=>"Pro tuto cestu je potřeba platná jízdenka".into(),
+            (Self::Ticket,false)=>"A valid ticket is required for this ride".into(),
+            (Self::Preparing,true)=>"Připravujeme cestu...".into(),
+            (Self::Preparing,false)=>"Preparing your journey...".into(),
+        }
+    }
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct RowKey {
+    room:usize,
+    progress:u8,
     pad: bool,
     phase: Option<Phase>,
     lang: Lang,
@@ -56,11 +79,93 @@ struct RowKey {
     tab: usize,
     sel: usize,
     trip: Option<(usize, i64)>,
-    note: Option<&'static str>,
+    note: Option<Note>,
     hold: Option<&'static str>,
     affordable: u8,
     failed_ticket: Option<u8>,
 }
+/// Keep the current row on-screen on short windows, in either direction.
+fn station_window(count:usize, selected:usize, room:usize)->std::ops::Range<usize>{
+    let n=room.min(count);
+    let start=selected.saturating_sub(n/2).min(count-n);
+    start..start+n
+}
+
+#[cfg(not(target_arch="wasm32"))]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) enum Hit { Back, Fare(usize), Tab(usize), Go(usize), Skip }
+
+#[cfg(not(target_arch="wasm32"))]
+fn tab_at(col:usize,pad:bool,selected:usize,labels:impl Iterator<Item=usize>)->Option<usize>{
+    let mut left=if pad{"DPAD/LS < >: "}else{"A/D: "}.len();
+    for (i,len) in labels.enumerate(){
+        let end=left+len+2*usize::from(i==selected);
+        if (left..end).contains(&col){return Some(i);}
+        left=end+2;
+    }
+    None
+}
+
+#[cfg(not(target_arch="wasm32"))]
+impl State {
+    // Match the exact published rows. On a ride the renderer can prepend
+    // the actual street title. A hold, menu or stale frame is not clickable.
+    pub(super) fn hit(&self, visible:&[String], row:usize, col:usize)->Option<Hit>{
+        let k=self.row_key?;
+        if self.rows.is_empty() || !visible.ends_with(&self.rows) || k.phase!=self.phase
+            || self.tab!=k.tab || self.sel!=k.sel || self.choice!=k.choice || self.hold!=k.hold
+            || k.note!=self.note || k.failed_ticket!=self.failed_ticket{return None;}
+        let row=row.checked_sub(visible.len()-self.rows.len())?;
+        if row==0 && col<3 && matches!(self.phase,Some(Phase::Pick|Phase::Ticket)){
+            return Some(Hit::Back);
+        }
+        let first=1+usize::from(k.note.is_some())+usize::from(k.failed_ticket.is_some())+usize::from(k.hold.is_some());
+        match self.phase? {
+            Phase::Ticket=>{
+                let i=row.checked_sub(first+1)?;
+                (i<TICKETS.len() || (i==TICKETS.len() && self.without_option)).then_some(Hit::Fare(i))
+            }
+            Phase::Pick=>{
+                let p=self.prepared.as_ref()?;
+                let lines=p.network.lines();
+                if row==first {
+                    return tab_at(col,k.pad,k.tab,lines.iter().map(|l|l.reference.chars().count())).map(Hit::Tab);
+                }
+                let stops=&lines.get(k.tab)?.stops;
+                let range=station_window(stops.len(),k.sel,k.room.saturating_sub(first+3));
+                let i=range.into_iter().nth(row.checked_sub(first+1)?)?;
+                let station=p.network.stations().iter().position(|t|t.name==stops[i].name)?;
+                (Some(station)!=self.from && p.catalogue.stations()[station].on_map).then_some(Hit::Go(i))
+            }
+            Phase::Ride if row+2==self.rows.len()=>Some(Hit::Skip),
+            _=>None,
+        }
+    }
+
+    /// The tab button resets selection, whereas keyboard line changes clamp it.
+    /// Fares, skip and travel still run through the ordinary live admissions.
+    pub(super) fn action(&mut self, hit:Hit)->Option<Key>{
+        match hit {
+            Hit::Back=>Some(Key::Back),
+            Hit::Fare(i)=>[Key::Ticket1,Key::Ticket2,Key::Ticket3,Key::Ticket4,Key::Without].get(i).copied(),
+            Hit::Tab(i)=>{
+                self.prepared.as_ref()?.network.lines().get(i)?;
+                self.tab=i;
+                self.sel=0;
+                self.row_key=None;
+                None
+            }
+            Hit::Go(i)=>{
+                self.prepared.as_ref()?.network.lines().get(self.tab)?.stops.get(i)?;
+                self.sel=i;
+                self.row_key=None;
+                Some(Key::Confirm)
+            }
+            Hit::Skip=>Some(Key::Confirm),
+        }
+    }
+}
+
 fn affordable_fares(wallet: &Wallet) -> u8 {
     TICKETS.iter().enumerate().fold(0, |mask, (i, fare)| {
         mask | (u8::from(wallet.has(fare.price)) << i)
@@ -101,7 +206,7 @@ pub struct State {
     pub arrived_once: bool,
     rows: Vec<String>,
     row_key: Option<RowKey>,
-    note: Option<&'static str>,
+    note: Option<Note>,
     failed_ticket: Option<u8>,
     pub tickets_bought: u64,
     pub rides_begun: u64,
@@ -348,7 +453,7 @@ impl State {
         } else {
             Phase::Pick
         });
-        self.note = shut.then_some("The metro is not running now");
+        self.note = shut.then(||Note::closed(&p.network.lines()[first.line].schedule,&progress.clock));
         self.failed_ticket = None;
         self.watch = Some(Watch {
             xy: here,
@@ -427,7 +532,7 @@ impl State {
     fn buy(&mut self, i: usize, p: &mut Progress) -> Result<()> {
         if i>=4&&self.without_authorized{self.without_authorized=false;self.dodging=true;self.failed_ticket=None;self.phase=Some(Phase::Pick);return Ok(())}
         if i >= 4 {
-            self.note = Some("A valid ticket is required for this ride");
+            self.note = Some(Note::Ticket);
             return Ok(());
         }
         if !p.wallet.buy_ticket(p.clock.t, TICKETS[i]) {
@@ -462,11 +567,8 @@ impl State {
             .network
             .plan(self.from.unwrap(), dest)?
             .context("Metro connection unavailable")?;
-        if plan
-            .legs()
-            .any(|l| data.network.lines()[l.line].schedule.per_hour(&p.clock) == Some(0.))
-        {
-            self.note = Some("The metro is not running now");
+        if let Some(leg)=plan.legs().find(|l|data.network.lines()[l.line].schedule.per_hour(&p.clock)==Some(0.)){
+            self.note=Some(Note::closed(&data.network.lines()[leg.line].schedule,&p.clock));
             return Ok(());
         }
         ready
@@ -544,7 +646,7 @@ impl State {
         }
         Ok(())
     }
-    pub fn inspector_preparing(&mut self){self.note=Some("Preparing your journey...");self.row_key=None;}
+    pub fn inspector_preparing(&mut self){self.note=Some(Note::Preparing);self.row_key=None;}
     pub fn inspector_option(&mut self,available:bool){if self.without_option!=available{self.without_option=available;self.row_key=None;}}
     pub fn authorize_without(&mut self,permit:crate::native_police::inspector::NoTicketPermit,owner:&crate::native_police::inspector::Inspector)->Result<()>{ensure!(self.phase==Some(Phase::Ticket)&&owner.owns_permit(&permit,u64::from(self.epoch)),"Metro actual inspector admission");self.without_authorized=true;Ok(())}
     pub fn needs_inspector(&self,key:Key)->bool{self.phase==Some(Phase::Ticket)&&(matches!(key,Key::Without)||matches!(key,Key::Confirm)&&self.choice==4)}
@@ -601,7 +703,12 @@ impl State {
             near: if street { 0.2 } else { 1. },
         }))
     }
-    pub fn rows(&mut self, lang: Lang, wallet: &Wallet, pad: bool) -> Result<&[String]> {
+    #[cfg(target_arch="wasm32")]
+    pub fn rows(&mut self,lang:Lang,wallet:&Wallet,pad:bool)->Result<&[String]>{
+        self.visible_rows(lang,wallet,pad,32)
+    }
+    pub fn visible_rows(&mut self,lang:Lang,wallet:&Wallet,pad:bool,room:usize)->Result<&[String]>{
+        let room=room.clamp(8,32);
         if !self.active() {
             self.rows.clear();
             return Ok(&self.rows);
@@ -618,8 +725,9 @@ impl State {
                     .round() as i64,
             )
         });
+        let percent=self.trip.as_ref().map_or(0,|t| (100.*t.elapsed()/t.total()).clamp(0.,100.) as u8);
         let key = RowKey {
-            pad,
+            room,progress:percent,pad,
             phase: self.phase,
             lang,
             choice: self.choice,
@@ -637,11 +745,12 @@ impl State {
         let p = self.prepared.as_ref().unwrap();
         self.rows.clear();
         self.rows.push(format!(
-            "Metro - {}",
+            "{}Metro - {}",
+            if matches!(self.phase,Some(Phase::Ticket|Phase::Pick)){"[X] "}else{""},
             p.catalogue.stations()[self.from.unwrap()].name
         ));
         if let Some(note) = self.note {
-            self.rows.push(note.into());
+            self.rows.push(note.label(cs));
         }
         if let Some(index) = self.failed_ticket {
             self.rows.push(funds_message(lang, usize::from(index)));
@@ -650,12 +759,12 @@ impl State {
             self.rows.push(
                 if self.phase == Some(Phase::Arriving) {
                     if cs {
-                        "Pripravujeme vystup..."
+                        "Připravujeme výstup..."
                     } else {
                         "Preparing your arrival..."
                     }
                 } else if cs {
-                    "Nacitame trasu..."
+                    "Načítáme trasu..."
                 } else {
                     "Loading the route..."
                 }
@@ -666,7 +775,7 @@ impl State {
             Phase::Ticket => {
                 self.rows.push(
                     if cs {
-                        "Jizdenka pred cestou"
+                        "Jízdenka před cestou"
                     } else {
                         "A ticket before the ride"
                     }
@@ -678,8 +787,8 @@ impl State {
                 self.rows.push(format!(
                     "{} {}",
                     if self.choice == 4 { ">" } else { " " },
-                    if self.without_option {if cs{"Vstoupit bez jizdenky"}else{"Go in without a ticket"}} else if cs {
-                        "Pro tuto cestu je potreba jizdenka"
+                    if self.without_option {if cs{"Vstoupit bez jízdenky"}else{"Go in without a ticket"}} else if cs {
+                        "Pro tuto cestu je potřeba jízdenka"
                     } else {
                         "A valid ticket is required for this ride"
                     }
@@ -689,7 +798,7 @@ impl State {
                         if cs { "DPAD/LS výběr - A/X potvrdit - B zpět" }
                         else { "DPAD/LS choose - A/X confirm - B back" }
                     } else if cs {
-                        "W/S vyber - E potvrdit - Esc zpet"
+                        "W/S výběr - E potvrdit - Esc zpět"
                     } else {
                         "W/S choose - E confirm - Esc back"
                     }
@@ -712,20 +821,30 @@ impl State {
                         .collect::<Vec<_>>()
                         .join("  ")
                 ));
-                for (i, s) in p.network.lines()[self.tab].stops.iter().enumerate() {
-                    let station = p
-                        .network
-                        .stations()
-                        .iter()
-                        .position(|t| t.name == s.name)
-                        .unwrap();
-                    let note = if Some(station) == self.from {
-                        if cs { " (zde)" } else { " (here)" }
-                    } else if !p.catalogue.stations()[station].on_map {
-                        if cs { " (mimo mapu)" } else { " (off map)" }
-                    } else {
-                        ""
-                    };
+                let origin=&p.network.stations()[self.from.unwrap()];
+                let stops=&p.network.lines()[self.tab].stops;
+                if !origin.routes.iter().any(|r|r.line==self.tab)
+                    && let Some(s)=stops.iter().find(|s|origin.routes.iter().any(|r|
+                        p.network.lines()[r.line].stops.iter().any(|t|t.name==s.name)))
+                {
+                    let tab=self.rows.last_mut().unwrap();
+                    tab.push_str(if cs{"   Přestup: "}else{"   Change at "});
+                    tab.push_str(&s.name);
+                }
+                let range=station_window(stops.len(),self.sel,room.saturating_sub(self.rows.len()+2));
+                for i in range {
+                    let s=&stops[i];
+                    let station=p.network.stations().iter().position(|t|t.name==s.name).unwrap();
+                    let routes=&p.network.stations()[station].routes;
+                    let note=if Some(station)==self.from{
+                        if cs{" (zde)"}else{" (here)"}.to_owned()
+                    }else if !p.catalogue.stations()[station].on_map{
+                        if cs{" (mimo mapu)"}else{" (off map)"}.to_owned()
+                    }else if routes.len()>1{
+                        let others=routes.iter().filter(|r|r.line!=self.tab)
+                            .map(|r|p.network.lines()[r.line].reference.as_str()).collect::<Vec<_>>().join(", ");
+                        format!("   {} {others}",if cs{"Přestup na"}else{"Change for"})
+                    }else{String::new()};
                     self.rows.push(format!(
                         "{} {}{}",
                         if i == self.sel { ">" } else { " " },
@@ -738,7 +857,7 @@ impl State {
                         if cs { "DPAD/LS stanice - A/X jet - B zpět" }
                         else { "DPAD/LS station - A/X go - B back" }
                     } else if cs {
-                        "W/S stanice - E jet - Esc zpet"
+                        "W/S stanice - E jet - Esc zpět"
                     } else {
                         "W/S station - E go - Esc back"
                     }
@@ -749,47 +868,41 @@ impl State {
                 let t = self.trip.as_ref().unwrap();
                 let step = &t.steps()[t.watched_step().min(t.steps().len() - 1)];
                 let line = &p.network.lines()[step.leg.line];
-                self.rows.push(format!(
-                    "{} -> {}",
-                    line.reference,
-                    p.network.stations()[self.to.unwrap()].name
-                ));
-                self.rows.push(match step.kind {
-                    Kind::Wait => format!(
-                        "{} {} min",
-                        if cs {
-                            "Pristi vlak za"
-                        } else {
-                            "Next train in"
-                        },
-                        ((step.to - t.elapsed()) / 60.).round().max(1.)
-                    ),
-                    Kind::Change => format!(
-                        "{} {} - {}",
-                        if cs {
-                            "Prestup na linku"
-                        } else {
-                            "Changing to line"
-                        },
-                        line.reference,
-                        line.stops[step.leg.from].name
-                    ),
-                    Kind::Ride => format!(
-                        "{} {}",
-                        if step.b == step.leg.to {
-                            if cs { "Prijezd:" } else { "Arriving:" }
-                        } else if cs {
-                            "Pristi:"
-                        } else {
-                            "Next:"
-                        },
-                        line.stops[step.b].name
-                    ),
-                });
+                let a=step.leg.from;
+                let b=step.leg.to;
+                let forward=b>a;
+                let towards=if forward{line.stops.last().unwrap()}else{&line.stops[0]};
+                let arriving=self.phase==Some(Phase::Arriving);
+                let dest=&p.network.stations()[self.to.unwrap()].name;
+                self.rows.push(format!("{} {} {}   {percent}%",line.reference,if cs{"směr"}else{"to"},towards.name));
+                let status=if arriving {
+                    format!("{} {dest}",if cs{"Příjezd:"}else{"Arriving:"})
+                }else{match step.kind {
+                    Kind::Wait=>format!("{} {} min",if cs{"Příští vlak za"}else{"Next train in"},
+                        ((step.to-t.elapsed())/60.).round().max(1.)),
+                    Kind::Change=>format!("{} {} - {}",if cs{"Přestup na linku"}else{"Changing to line"},
+                        line.reference,line.stops[a].name),
+                    Kind::Ride=>format!("{} {}",match (step.b==b,cs){
+                        (true,true)=>"Příjezd:",(true,false)=>"Arriving:",(false,true)=>"Příští:",(false,false)=>"Next:",
+                    },line.stops[step.b].name),
+                }};
+                self.rows.push(status);
+                let pos=if arriving{b}else{step.a};
+                let current=pos.abs_diff(a);
+                let count=b.abs_diff(a)+1;
+                let window=station_window(count,current,room.saturating_sub(self.rows.len()+2));
+                for n in window {
+                    let stop=&line.stops[if forward{a+n}else{a-n}];
+                    let mark=if n==current{">"}else if n<current{"-"}else{" "};
+                    let end=if n+1<count{""}else if stop.name==*dest{
+                        if cs{"   Cíl"}else{"   Destination"}
+                    }else if cs{"   Přestup"}else{"   Change"};
+                    self.rows.push(format!("{mark} {}{end}",stop.name));
+                }
                 self.rows.push(
                     if self.phase == Some(Phase::Arriving) {
                         if cs {
-                            "Pripravujeme vystup..."
+                            "Připravujeme výstup..."
                         } else {
                             "Preparing your arrival..."
                         }
@@ -797,7 +910,7 @@ impl State {
                         if cs { "A/X přeskočit cestu" } else { "A/X skip ride" }
                     } else {
                         if cs {
-                            "E preskocit cestu - kolecko priblizeni"
+                            "E přeskočit cestu - kolečko přiblížení"
                         } else {
                             "E skip ride - wheel zoom"
                         }
@@ -810,7 +923,7 @@ impl State {
             if pad {
                 if cs { "MENU nabídka" } else { "MENU pause" }
             } else if cs {
-                "P nabidka - F5 ulozit"
+                "P nabídka - F5 uložit"
             } else {
                 "P menu - F5 save"
             }
@@ -838,6 +951,77 @@ impl State {
 #[cfg(test)]
 mod fare_tests {
     use super::*;
+    #[cfg(not(target_arch="wasm32"))]
+    #[tokio::test]
+    #[ignore="requires actual local Praha map"]
+    async fn prague_fares_line_tabs_station_windows_and_both_trip_directions(){
+        use sop_core::network::{GraphBudget,GraphLimits};
+        let root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now");
+        let index=Arc::new(MapIndex::decode(&std::fs::read(root.join("index.json")).unwrap()).unwrap());
+        let catalogue=Arc::new(Catalogue::decode(index.clone(),&std::fs::read(root.join("metro.json")).unwrap()).unwrap());
+        let graph=WalkGraph::with_budget(GraphBudget::new(GraphLimits{bytes:128*1024*1024,..Default::default()}));
+        let work=native_metro_network::Work::reserve(catalogue.clone(),&graph,11).unwrap();
+        let assets=crate::assets::Assets::new(root.to_str().unwrap()).unwrap();
+        let (work,m,p,r)=work.fetch(&assets).await.unwrap();
+        let data=work.run(m,p,r).publish(11,&index,&graph,&catalogue).unwrap();
+        let net=&data.network;
+        let night=sop_core::clock::Clock{t:3600.,linked_time:false};
+        for line in net.lines(){
+            let note=Note::closed(&line.schedule,&night);
+            assert!(note.label(true).ends_with("4:00"));
+            assert!(note.label(false).ends_with("4:00"));
+        }
+        let station=|name:&str|net.stations().iter().position(|s|s.name==name).unwrap();
+        let from=station("Malostranská");
+        let to=station("Staroměstská");
+        let mut state=State{prepared:Some(data.clone()),from:Some(from),phase:Some(Phase::Ticket),..Default::default()};
+        let mut progress=Progress::new(sop_core::clock::PragueTime{day:0,seconds:43200.},110.).unwrap();
+        state.inspector_option(true);
+        let rows=state.visible_rows(Lang::Cs,&progress.wallet,false,16).unwrap().to_vec();
+        assert_eq!(state.hit(&rows,0,1),Some(Hit::Back));
+        for i in 0..5 {assert_eq!(state.hit(&rows,i+2,1),Some(Hit::Fare(i)));}
+        let key=state.action(Hit::Fare(1)).unwrap();
+        let initial=progress.wallet.balance;
+        state.key(key,false,&mut progress,&NoStreetQuery,None,&mut||panic!("fare RNG")).unwrap();
+        assert_eq!(progress.wallet.balance,initial-46.);
+        assert_eq!(state.hit(&rows,3,1),None);
+        for (pad,lang) in [(true,Lang::Cs),(false,Lang::En)] {
+            for (tab,line) in net.lines().iter().enumerate(){
+                let rows=state.visible_rows(lang,&progress.wallet,pad,12).unwrap().to_vec();
+                let col=rows[1].chars().position(|ch|Some(ch)==line.reference.chars().next()).unwrap_or_default();
+                let hit=(col..rows[1].chars().count()).find_map(|x|state.hit(&rows,1,x).filter(|v|*v==Hit::Tab(tab))).unwrap();
+                assert!(state.action(hit).is_none());
+                assert_eq!((state.tab,state.sel),(tab,0));
+                for (i,s) in line.stops.iter().enumerate(){
+                    state.sel=i;
+                    let rows=state.visible_rows(lang,&progress.wallet,pad,12).unwrap().to_vec();
+                    assert!(rows.len()<=12);
+                    let row=rows.iter().position(|r|r.starts_with("> ")).unwrap();
+                    assert!(rows[row].contains(&s.name));
+                    let id=station(&s.name);
+                    let can=id!=from&&data.catalogue.stations()[id].on_map;
+                    assert_eq!(state.hit(&rows,row,3),can.then_some(Hit::Go(i)));
+                    if net.stations()[id].routes.len()>1 && can {
+                        assert!(rows[row].contains(if pad{"Přestup"}else{"Change"}));
+                    }
+                }
+            }
+        }
+        for (a,b) in [(from,to),(to,from)] {
+            let trip=Trip::begin(net.clone(),a,b,&progress.clock,&mut||0.5).unwrap().unwrap();
+            state.phase=Some(Phase::Ride);
+            state.from=Some(a);
+            state.to=Some(b);
+            state.trip=Some(Box::new(trip));
+            state.row_key=None;
+            let mut rows=state.visible_rows(Lang::En,&progress.wallet,false,11).unwrap().to_vec();
+            assert!(rows[3].starts_with(&format!("> {}",net.stations()[a].name)));
+            assert!(rows[4].contains(&net.stations()[b].name));
+            rows.insert(0,"Street".into());
+            assert_eq!(state.hit(&rows,rows.len()-2,1),Some(Hit::Skip));
+            assert_eq!(state.hit(&rows,0,0),None);
+        }
+    }
     struct NoStreetQuery;
     impl Ground for NoStreetQuery {
         fn ready(&self, _: f64, _: f64) -> bool { panic!("ticket input must not query Street readiness") }

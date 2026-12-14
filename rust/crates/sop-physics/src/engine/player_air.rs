@@ -317,6 +317,26 @@ impl Scene {
             support,
         )
     }
+    /// Only a genuine solver impulse on this exact flight request may
+    /// replace its free-flight prediction. The host checks the resulting
+    /// endpoint against the same pending step before accepting any motion.
+    pub fn flight_contact_motion(&self,epoch:u64,sequence:u64,input:&super::actors::Snapshot)
+        ->Option<([f64;3],[f64;3])>{
+        self.check_epoch(epoch).ok()?;
+        let r=self.r2.as_ref()?;
+        if !r.pending_sequence(sequence)||sequence!=self.steps{return None;}
+        let (source,body)=r.walker_body()?;
+        if source.key!=input.key || source.primitive!=input.primitive || input.mass!=0.
+            || source.matrix!=input.matrix || source.velocity!=input.velocity || source.angular_velocity!=input.angular_velocity {
+            return None;
+        }
+        let world=&self.backend.world;
+        if !world.contact_pairs_with(body.collider).any(|p|p.solver_manifolds().iter().any(|m|
+            m.points.iter().any(|p|p.data.impulse.is_finite() && p.data.impulse>0.))) {return None;}
+        let rb=&world.bodies[body.body];
+        (rb.is_dynamic()&&rb.translation().is_finite()&&rb.linvel().is_finite())
+            .then(||(rb.translation().to_array(),rb.linvel().to_array()))
+    }
     pub fn flight_person_readback(
         &self,
         epoch: u64,

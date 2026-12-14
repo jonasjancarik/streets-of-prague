@@ -43,6 +43,7 @@ pub fn wanted(request: &str, l: Launch) -> Result<bool, &'static str> {
 #[derive(Default)]
 pub struct Flow {
     pub screen: Screen,
+    pub weather_requested: bool,
     /// The pressed choice, until the host has applied it.
     pub pending: Option<Choice>,
     /// The choice is applied (new game) or converted into the startup restore

@@ -11,6 +11,50 @@ use sop_world::{
     streaming::{Coverage, TileId},
 };
 use std::sync::Arc;
+/// main.ts px/py and streetEyes. A passenger may look through a
+/// first-person camera without becoming a pedestrian route origin.
+pub struct Actor<'a> {
+    pub point: [f64;2],
+    pub heading:f64,
+    mode:Mode,
+    game:&'a Game,
+}
+impl<'a> From<&'a Game> for Actor<'a> {
+    fn from(game:&'a Game)->Self { Self::sample(game,None,false) }
+}
+impl<'a> Actor<'a> {
+    pub fn sample(game:&'a Game, aircraft:Option<([f64;2],f64)>, passenger:bool)->Self {
+        if let Some((point,heading))=aircraft.filter(|_|!game.driving) {
+            return Self {point,heading,mode:Mode::Other,game};
+        }
+        let mode = if game.driving {
+            Mode::Driving(sop_core::routing::Driver {
+                x: game.car.x,
+                y: game.car.y,
+                h: game.car.h,
+            })
+        } else if !passenger
+            && !game.boarding.active()
+            && game.view == View::Eye
+            && game.walker.flight.is_none()
+            && game.walker_support.level != Some(sop_core::support::ROOFTOP)
+        {
+            Mode::Walking(WalkSpot {
+                x: game.walker.x,
+                y: game.walker.y,
+                level: game.walker_support.level,
+            })
+        } else {
+            Mode::Other
+        };
+        let me = if game.driving {
+            [game.car.x, game.car.y]
+        } else {
+            [game.walker.x, game.walker.y]
+        };
+        Self {point:me,heading:if game.driving {game.car.h}else{game.walker.h},mode,game}
+    }
+}
 const HEADER_BYTES: usize = 8192;
 // Source main.ts showBanner's ordinary2.6s, measured on the existing consumed
 // gameplay timeline. Pause/render/recovery cannot spend or replay this notice.
@@ -368,50 +412,27 @@ impl State {
         &self.hud[..i + 4]
     }
     #[allow(clippy::too_many_arguments)]
-    pub fn update(
+    pub fn update<'a>(
         &mut self,
         dt: f64,
         index: &Arc<MapIndex>,
         nav: &Navigation,
         coverage: &Coverage,
         ground: &impl Ground,
-        game: &Game,
+        actor: impl Into<Actor<'a>>,
         job: Option<[f64; 2]>,
         contact: Contact,
     ) {
         self.hold = None;
-        if self.arrival_notice.is_some_and(|n| game.elapsed>=n.until) {self.arrival_notice=None;}
+        let Actor{point:me,mode,game,..}=actor.into();
+        let elapsed=game.elapsed;
+        if self.arrival_notice.is_some_and(|n| elapsed>=n.until) {self.arrival_notice=None;}
         self.walk_contact = !matches!(contact, Contact::None);
         if let Err(e) = self.bind(index, nav) {
             self.hold = Some(e);
             return;
         }
         self.validate(nav);
-        let mode = if game.driving {
-            Mode::Driving(sop_core::routing::Driver {
-                x: game.car.x,
-                y: game.car.y,
-                h: game.car.h,
-            })
-        } else if !game.driving
-            && !game.boarding.active()
-            && game.view == View::Eye
-            && game.walker.flight.is_none()
-            && game.walker.visual_offset() < 1.
-        {
-            Mode::Walking(WalkSpot {
-                x: game.walker.x,
-                y: game.walker.y,
-                level: game.walker_support.level,
-            })
-        } else {
-            Mode::Other
-        };
-        let me = if game.driving {
-            [game.car.x, game.car.y]
-        } else {
-            [game.walker.x, game.walker.y]
-        };
         let count = if matches!(mode, Mode::Walking(_)) {
             nav.walk.count()
         } else {
@@ -473,7 +494,7 @@ impl State {
                 }
             },
         );
-        self.finish_update(result,plans,me,game.elapsed);
+        self.finish_update(result,plans,me,elapsed);
     }
     fn finish_update(&mut self, result: Result<Option<satnav::Arrival>,Hold>, plans: u64, me: [f64;2], elapsed: f64) {
         self.plans = self.plans.saturating_add(plans);
@@ -495,6 +516,21 @@ mod tests {
     use super::*;
     use sop_app::persistence::preferences::Lang;
     use sop_core::{network::{RawStreetEdge,WalkGraph},routing::{SearchLimits,WalkingSearch,WalkingStep}};
+    #[test]
+    fn aircraft_and_passenger_eyes_never_plan_a_walk_from_the_stored_walker() {
+        let mut game=Game::default();
+        game.view=View::Eye;
+        game.driving=false;
+        assert!(matches!(Actor::from(&game).mode,Mode::Walking(_)));
+        assert!(matches!(Actor::sample(&game,None,true).mode,Mode::Other));
+        let air=Actor::sample(&game,Some(([200.,-50.],0.7)),false);
+        assert!(matches!(air.mode,Mode::Other));
+        assert_eq!((air.point,air.heading),([200.,-50.],0.7));
+        game.walker_support.level=Some(sop_core::support::ROOFTOP);
+        assert!(matches!(Actor::from(&game).mode,Mode::Other));
+        game.driving=true;
+        assert!(matches!(Actor::from(&game).mode,Mode::Driving(_)));
+    }
     #[test]
     fn final_foot_card_uses_actual_pin_distance_and_core_arrival_notifies_once() {
         const { assert!(std::mem::size_of::<State>()+18*256+256 <= HEADER_BYTES); }

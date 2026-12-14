@@ -395,7 +395,7 @@ impl App {
             && !self.first_person_settings.is_open()
             && !self.saved_games.is_open()
         {
-            let rows = self.metro_trip.rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad())?;
+            let rows = self.metro_trip.visible_rows(self.pause_menu.status().language, &self.progress.wallet, self.pad.using_pad(), (gpu.config.height.saturating_sub(16)/20) as usize)?;
             gpu.renderer.hud(rows, gpu.config.width, gpu.config.height);
         }
         Ok(())

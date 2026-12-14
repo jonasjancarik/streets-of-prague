@@ -153,6 +153,7 @@ fn source_ledge_flight_roofs_water_wing_pose_and_landing_outcomes() {
     let fixture: Golden =
         serde_json::from_slice(include_bytes!("../../../tests/fixtures/flight.json")).unwrap();
     let mut seen_splash = false;
+    let mut separate_return = false;
     let mut seen_harm = false;
     let mut seen_roof = false;
     let mut seen_open = false;
@@ -171,7 +172,8 @@ fn source_ledge_flight_roofs_water_wing_pose_and_landing_outcomes() {
             }
             let collision = support.clone();
             let view = collision.view(&c.data);
-            let outcomes = w.update_world(
+            let origin = w.flight;
+            let (outcomes, landing) = w.try_update_swept(
                 1. / c.fps,
                 s.input,
                 &mut support,
@@ -185,7 +187,21 @@ fn source_ledge_flight_roofs_water_wing_pose_and_landing_outcomes() {
                     figure_size: 1.,
                     allow_deploy: true,
                 },
-            );
+            ).unwrap();
+            assert_eq!(landing.is_some(),outcomes.landed);
+            if let Some(l)=landing {
+                let f=origin.unwrap();
+                assert_eq!(l.water,outcomes.splash);
+                assert_eq!(l.flight.helicopter,f.helicopter);
+                assert_eq!(outcomes.helicopter_landing.is_some(),f.helicopter);
+                assert!(l.flight.height<=l.point[2]);
+                if l.water && !f.helicopter {
+                    assert_eq!([w.x,w.y],[f.from_x,f.from_y]);
+                    separate_return |= (l.point[0]-w.x).hypot(l.point[1]-w.y)>1.;
+                } else if !l.water {
+                    assert_eq!([w.x,w.y],[l.point[0],l.point[1]]);
+                }
+            }
             let label = format!("{} step{i}", c.name);
             compare(
                 &serde_json::to_value(w.flight).unwrap(),
@@ -221,7 +237,7 @@ fn source_ledge_flight_roofs_water_wing_pose_and_landing_outcomes() {
             seen_open |= w.flight.is_some_and(|f| f.open);
         }
     }
-    assert!(seen_splash && seen_harm && seen_roof && seen_open);
+    assert!(separate_return && seen_splash && seen_harm && seen_roof && seen_open);
 }
 
 struct Flat;

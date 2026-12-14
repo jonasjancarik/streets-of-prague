@@ -11,7 +11,7 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
             r.clear();
         }
         let cs = lang == sop_app::persistence::preferences::Lang::Cs;
-        let _ = write!(rows[0], "BUS   {balance:.0} KČ");
+        let _ = write!(rows[0], "BUS   {}", sop_core::money::kc(balance,cs));
         if let Some((id,speed,open))=driven{
             let _=write!(rows[0],"   {:.0} KM/H",(speed*3.6).round());
             rows[1].push_str(if cs{"E VYSTOUPIT  X DVEŘE"}else{"E GET OUT  X PASSENGER DOORS"});
@@ -27,17 +27,8 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
                 (a.speed() * 3.6).round()
             );
             rows[1].extend(run.line.destination.chars().take(58));
-            rows[2].push_str(if o.ride.can_leave(traffic.core_traffic()).ok()? {
-                if cs { "E VYSTOUPIT" } else { "E GET OFF" }
-            } else {
-                if cs {
-                    "E PŘÍŠTÍ ZASTÁVKA"
-                } else {
-                    "E REQUEST NEXT STOP"
-                }
-            });
             for (i, h) in o.ride.upcoming(traffic.core_traffic()).ok()?.enumerate() {
-                rows[3 + i].push_str(if o.ride.destination == Some(h) {
+                rows[3 + i].push_str(if o.ride.destination == Some(h) || (i==0 && o.ride.off) {
                     "> "
                 } else {
                     "  "
@@ -49,6 +40,14 @@ pub fn rows<'a>(o:&crate::native_buses::State,traffic:&crate::native_traffic::Na
             } else {
                 "W/S DESTINATION  SHIFT SPEED UP  F DRIVER SEAT"
             });
+            let first=o.ride.upcoming(traffic.core_traffic()).ok()?.next();
+            departure::Journey {
+                tram:false,waiting:o.ride.waiting,scale:o.ride.scale,
+                at:run.line.stops.get(run.stop).filter(|_|run.dwell>0.).map(|s|s.name.as_str()),
+                can_leave:o.ride.can_leave(traffic.core_traffic()).ok()?,
+                requested:o.ride.off,next:first.is_some() && o.ride.destination==first,
+                destination:o.ride.destination.and_then(|i|run.line.stops.get(i)).map(|s|s.name.as_str()),
+            }.draw(rows,cs);
             rows[10].push_str(if pid.on() {
                 "1 30MIN 36 KČ  2/B 90MIN 46 KČ  3 24H 140 KČ"
             } else {

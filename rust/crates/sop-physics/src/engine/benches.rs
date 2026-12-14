@@ -899,7 +899,7 @@ mod tests {
             vx: 6.,
             ..Default::default()
         };
-        scene.kick_boards(1, &walker, 0, true).unwrap();
+        scene.kick_boards(1, &walker, 0, true, &mut ||panic!("bench")).unwrap();
         assert!(
             !scene.props[0].detached,
             "Source kind0 has no standing foot kick"

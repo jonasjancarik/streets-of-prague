@@ -432,7 +432,7 @@ fn real_offer_plan_source_labels_and_caller_target_distance_are_used_without_eff
     let mut i = input(&s, Some(p), Lang::En);
     i.target = Some([2550., 0.]);
     let rows = h.rows(i).unwrap();
-    assert_eq!(rows[4], "1:01 - 2.5 km - 1 235 Kč");
+    assert_eq!(rows[4], "1:01 - 2.5 km - 1,235 Kč");
     assert!(rows[1].contains("Pick up your fare at Main Station"));
     // Source pickup at() can move: UI must not substitute Plan.from() (200m).
     let mut i = input(&s, Some(p), Lang::En);

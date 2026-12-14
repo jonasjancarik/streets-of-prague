@@ -207,6 +207,21 @@ impl App {
         packet.with_precipitation(sop_render::precipitation::Input::from_source(view,conditions,sky)?.with_mist_origin(mist_origin)?.with_local_mist(&view,conditions.mist,sky,self.scene_epoch,volume)?)
     }
     pub(super) fn poll_live_weather(&mut self) {
+        // Source startscreen.ts offers one Prague report without changing
+        // Clear or blocking play. Scripted clocks and direct launches skip it.
+        if self.start.holds() && self.start.screen.phase()==sop_app::start::Phase::Choosing {
+            if !self.start.weather_requested && !self.options.scripted
+                && self.options.test_initial_time_ms.is_none() && !self.exit_requested
+                && self.options.stream && self.options.source_atmosphere
+                && let Some(stream)=&self.streaming {
+                self.live_weather.request(self.scene_epoch,true,!self.suspended && !self.occluded,
+                    stream.navigation.drive.budget(),&self.runtime,self.proxy.clone());
+                self.start.weather_requested=self.live_weather.attempted();
+            }
+            return;
+        }
+        // Keep the ten-minute refresh deadline through the held new game.
+        if self.progress.weather.live && (self.start.holds() || self.cold_startup.is_some()){return;}
         let enabled = self.progress.weather.live
             && !self.progress.weather.fixed
             && !self.menu_loading

@@ -347,6 +347,7 @@ impl Scene {
         walker: &sop_core::player::Walker,
         level: i32,
         active: bool,
+        draw: &mut dyn FnMut() -> f64,
     ) -> Result<(), Error> {
         self.check_epoch(epoch)?;
         let speed = walker.vx.hypot(walker.vy);
@@ -371,8 +372,6 @@ impl Scene {
                 self.backend.detach(p.body);
                 p.detached = true;
                 // signFalls.start -> looseFurniture.launch authored initial blow.
-                // Rapier owns every subsequent response; omit Source's unrelated
-                // Math.random yaw jitter rather than introducing another RNG.
                 let nx = walker.vx / speed;
                 let ny = walker.vy / speed;
                 let half = b.half();
@@ -387,6 +386,12 @@ impl Scene {
                     rapier3d_f64::math::Vector::from_array(at),
                     true,
                 );
+                // The authored spin is a change of angular velocity. Apply the
+                // corresponding angular impulse to this same upright cuboid.
+                let spin = (draw() - 0.5) * (speed * 0.7) * 0.3;
+                let inertia = MASS * (half[0] * half[0] + half[2] * half[2]) / 3.;
+                self.backend.world.bodies[p.body.body].apply_torque_impulse(
+                    rapier3d_f64::math::Vector::new(0.,spin * inertia,0.),true);
                 emit(
                     &mut self.board_events,
                     p,
@@ -566,7 +571,13 @@ mod tests {
                 .can_retire_board(1, board, Some([walker.x, walker.y]))
                 .unwrap()
         );
-        scene.kick_boards(1, &walker, 0, true).unwrap();
+        scene.kick_boards(1, &walker, 1, true, &mut ||panic!("wrong level")).unwrap();
+        let mut draws=0;
+        for _ in 0..2 {
+            scene.kick_boards(1, &walker, 0, true, &mut ||{draws+=1;0.75}).unwrap();
+        }
+        assert_eq!(draws,1);
+        assert!((scene.backend.world.bodies[handle].angvel().y-0.21).abs()<1e-8);
         assert!(scene.props[0].detached);
         let first = scene.board_pose(1, board).unwrap().unwrap();
         scene.prepare_step(1, None).unwrap().run().unwrap();

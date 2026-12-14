@@ -129,6 +129,8 @@ struct Pending {
     vehicle: Vehicle,
     stop: Key,
 }
+#[derive(Debug,PartialEq)]
+pub(crate) enum DoorAction<'a> { Closed, NoStop, Moving, Busy, Opened(&'a str) }
 pub(crate) enum TramEvent { Boarded(sop_core::trams::TramId), Hold(sop_core::trams::TramId) }
 pub struct State {
     epoch: u32,
@@ -489,10 +491,14 @@ impl State {
     }
     pub(crate) fn take_closed_bus(&mut self)->Option<CityActorId>{self.closing.take()}
     pub(crate) fn driven_doors_open(&self,id:CityActorId)->bool{self.mine==Some((id,false))}
-    pub(crate) fn toggle_driven_doors(&mut self,id:CityActorId,c:&mut sop_core::driving::Car)->bool{
-        if self.mine.is_some_and(|m|m.0==id){self.mine=None;c.passenger_doors(false);return true;}
-        if self.mine.is_some()||c.speed()>0.3||!self.queues.iter().any(|q|Self::by_bus(&q.stop,c)){return false;}
-        self.mine=Some((id,false));c.passenger_doors(true);true
+    pub(crate) fn toggle_driven_doors(&mut self,id:CityActorId,c:&mut sop_core::driving::Car)->DoorAction<'_>{
+        if self.driven_doors_open(id){self.mine=None;c.passenger_doors(false);return DoorAction::Closed;}
+        let Some(q)=self.queues.iter().find(|q|Self::by_bus(&q.stop,c)) else{return DoorAction::NoStop;};
+        if c.speed()>0.3{return DoorAction::Moving;}
+        if self.mine.is_some(){return DoorAction::Busy;}
+        self.mine=Some((id,false));
+        c.passenger_doors(true);
+        DoorAction::Opened(&q.stop.name)
     }
     fn driven_standing(&mut self,id:CityActorId,c:&sop_core::driving::Car,reference:&str,destination:&str){
         let Some(s)=self.queues.iter().find(|q|Self::by_bus(&q.stop,c)).map(|q|&q.stop) else{return};
@@ -1150,6 +1156,31 @@ const _:()=assert!(State::LAYOUT.covered_by(budget::Layout::UPPER));
 #[cfg(test)]
 mod tests{
     use super::*;
+    #[test]
+    fn door_action_uses_live_queue_before_speed_and_waits_for_completed_exchange(){
+        let mut state=State::default();
+        let stop=Stop{key:Key{kind:Kind::Bus,id:4},point:[2.,1.],angle:0.,name:"Újezd".into(),
+            platform:None,refs:vec![],along:[-11.,2.5],out:[0.5,3.2],both:false,many:1.,open:true};
+        let lease_budget=sop_core::network::GraphBudget::new(Default::default());
+        let pool=sop_core::city_identity::CityIds::new(&lease_budget,7).unwrap();
+        let lease=pool.allocate().unwrap();
+        let id=lease.id();
+        let bus=sop_core::vehicle::profile(sop_core::vehicle::FourWheelClass::Bus,None).unwrap();
+        let mut car=sop_core::driving::Car::from_profile(bus,stop.point[0],stop.point[1],stop.angle).unwrap();
+        car.vx=0.31;
+        assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::NoStop);
+        state.queues.push(Queue{stop,spots:vec![],waiters:vec![],want:0,want_at:0.,next:0.,seen:0,at:None,arrived:0.,leaving:0,leave_at:0.});
+        assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::Moving);
+        car.vx=0.3;
+        assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::Opened("Újezd"));
+        assert_eq!(car.door.unwrap()[6..],[1.45;2]);
+        assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::Closed);
+        assert_eq!(car.door.unwrap()[6..],[0.;2]);
+        state.mine=Some((id,true));
+        assert_eq!(state.toggle_driven_doors(id,&mut car),DoorAction::Busy);
+        assert_eq!(state.mine,Some((id,true)));
+    }
+
     #[test]
     #[ignore="requires actual Praha buses.json; SOP_NATIVE_DATA"]
     fn actual_bus_waiting_catalogue_prepays_current_candidate_and_refusal(){

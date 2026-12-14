@@ -368,6 +368,13 @@ impl NativeTraffic {
             if self.life_t < 0. || self.population_life||self.population_before_life {
                 if !self.population_life {
                 if !self.population_before_life{self.life_t = 0.5;self.life_rounds += 1;self.population_before_life=true;}
+                // Preflight immutable receipts before any irreversible life callback.
+                // A waiting poll cannot replay retirements or sample an empty graph.
+                #[cfg(not(target_arch="wasm32"))]
+                let country = if let Candidates::City(_, share) = &mut frame.edges {
+                    let Some(value) = share()? else { return Ok(false); };
+                    value
+                } else { 1. };
                 let life=CityLife{sequence:self.steps,clock:frame.clock};
                 let used=self.external_bodies.len()+self.traffic.agents().len();let available=1024usize.saturating_sub(used);
                 if let Some(before)=before_life.as_deref_mut()&& !before(&life,&mut self.traffic,random,available)?{return Ok(false);}
@@ -391,7 +398,11 @@ impl NativeTraffic {
                     let (id, reason) = self.retire[i];
                     self.recycle(id, reason, receipt,on_retired)?;
                 }
-                self.wanted = self.target(frame.clock, frame.density)?;
+                #[cfg(not(target_arch="wasm32"))]
+                { self.country_share = country; }
+                self.wanted = self.target(frame.clock, Density {
+                country: frame.density.country * self.country_share, ..frame.density
+            })?;
                 let mut surplus = self.agents().len().saturating_sub(self.wanted).min(3);
                 self.retire.clear();
                 for a in self.traffic.agents() {
@@ -424,7 +435,9 @@ impl NativeTraffic {
                 self.population_life=false;
             }
             self.spawn_t -= frame.dt;
-            self.wanted = self.target(frame.clock, frame.density)?;
+            self.wanted = self.target(frame.clock, Density {
+                country: frame.density.country * self.country_share, ..frame.density
+            })?;
             if self.spawn_t < 0. && self.agents().len() < self.wanted {
                 self.spawn_t = 0.25;
                 self.refill_rounds += 1;

@@ -3,6 +3,12 @@
 use anyhow::Result;
 use sop_app::persistence::preferences::Lang;
 use sop_core::weather::{Conditions, Kind};
+/// main.ts samples this with sky lighting after the simulation batch.
+/// Store one value through the next batch, including any streaming retries.
+pub fn visibility_loss(dark: f64, now: Conditions) -> f64 {
+    (0.5 * dark + 0.9 * now.mist + 0.3 * now.rain.max(now.snow)).min(1.)
+}
+
 pub fn wall_ms() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -256,6 +262,40 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visibility_blends_current_sky_and_weather_without_counting_surface_wetness() {
+        for (dark, mist, rain, snow, expected) in [
+            (0.,0.,0.,0.,0.), (1.,0.,0.,0.,0.5), (0.,1.,0.,0.,0.9),
+            (0.2,0.1,0.6,0.4,0.37), (0.2,0.1,0.4,0.6,0.37), (1.,0.8,0.3,0.,1.),
+        ] {
+            let now=Conditions {mist,rain,snow,wet:1.,cover:1.,..Default::default()};
+            assert!((visibility_loss(dark,now)-expected).abs()<1e-12);
+        }
+    }
+    #[test]
+    fn live_ticks_follow_real_reports_and_fall_back_without_freezing_the_day() {
+        let season=sop_core::season::Season::at(180.).unwrap();
+        let mut weather=sop_core::weather::Weather::new(None,43200.,season,17).unwrap();
+        let mut state=State::default();
+        weather.begin(Kind::Clear,43200.,true,wall_ms()).unwrap();
+        assert!(weather.follow(Kind::Rain,wall_ms()).unwrap());
+        let before=weather.conditions().cloud;
+        let dt=1./60.;
+        for tick in 1..=120 {
+            state.update_conditions(&mut weather,43200.+f64::from(tick)*dt,dt,dt,season).unwrap();
+        }
+        assert!(weather.live && !weather.fixed && weather.conditions().cloud>before);
+        assert_eq!(weather.kind(),Kind::Rain);
+        assert_eq!(weather.last_at(),43202.);
+        weather.follow(Kind::Snow,0.).unwrap();
+        let after=weather.next_at()+1.;
+        state.update_conditions(&mut weather,after,dt,dt,season).unwrap();
+        assert!(weather.next_at()>after && weather.live);
+        weather.set(Kind::Storm,false);
+        assert!(!weather.follow(Kind::Clear,wall_ms()).unwrap());
+        assert_eq!(weather.kind(),Kind::Storm);
+    }
+
     #[test]
     fn paused_storm_picture_retains_lightning_and_forecast_state() {
         let mut s = State::default();

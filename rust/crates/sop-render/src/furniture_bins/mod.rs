@@ -14,6 +14,7 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 mod gpu;
+mod paving;
 pub(crate) mod bench_materials;
 #[cfg(test)]
 mod tests;
@@ -22,7 +23,7 @@ pub use textures::CanonicalBinAtlas;
 pub const MAX_INSTANCES: usize = 1024;
 pub const MAX_TILES: usize = 64;
 const MAX_CANDIDATES: usize = 65536;
-pub const OWNED_GPU_BYTES: u64 = 179184 + textures::GPU_BYTES + (MAX_INSTANCES * 64) as u64 + 16;
+pub const OWNED_GPU_BYTES: u64 = 179184 + textures::GPU_BYTES + paving::POSE_BYTES + paving::GPU_BYTES + 16;
 #[derive(Clone, Copy)]
 pub struct TileView<'a> {
     pub ticket: Ticket,
@@ -36,6 +37,8 @@ pub struct Status {
     pub tiles: usize,
     pub street: bool,
     pub rows: [u32; 8],
+    pub paving_candidates:[usize;2],
+    pub paving_visible:[usize;2],
     pub rigid_candidates: usize,
     pub rigid_visible: usize,
 }
@@ -48,6 +51,7 @@ struct Frame {
     next_pins: Vec<Pin>,
     ids: Vec<u32>,
     next: Vec<[[f32; 4]; 4]>,
+    paving:Vec<[f32;16]>,
     catalogue: Option<Arc<Catalogue>>,
     next_catalogue: Option<Arc<Catalogue>>,
     status: Status,
@@ -61,6 +65,7 @@ impl Frame {
             next_pins: Vec::with_capacity(MAX_TILES),
             ids: Vec::with_capacity(MAX_CANDIDATES),
             next: Vec::with_capacity(MAX_INSTANCES),
+            paving:Vec::with_capacity(paving::CAPACITY),
             catalogue: None,
             next_catalogue: None,
             status: Status::default(),
@@ -72,6 +77,7 @@ impl Frame {
         self.pins.clear();
         self.next_pins.clear();
         self.next.clear();
+        self.paving.clear();
         self.ids.clear();
         self.next_catalogue = None;
         self.status = Status::default();
@@ -81,7 +87,7 @@ impl Frame {
         size_of::<Self>()
             + (self.pins.capacity() + self.next_pins.capacity()) * size_of::<Pin>()
             + self.ids.capacity() * 4
-            + self.next.capacity() * 64
+            + (self.next.capacity()+self.paving.capacity()) * 64
     }
     fn push(
         &mut self,
@@ -271,6 +277,7 @@ impl Frame {
                 .or_else(|| rigid.first().map(|p| p.source().catalogue()))
                 .cloned();
         }
+        self.prepare_paving(clip,&mut status)?;
         Ok((camera, status, [wear, f32::from(street), 0., 0.]))
     }
     fn publish(&mut self, camera: CameraUniform, status: Status, options: [f32; 4]) {
@@ -294,6 +301,7 @@ pub struct ReadyBins {
     profile: SourceProfile,
     samples: u32,
     vertices: [wgpu::Buffer; 2],
+    paving: [wgpu::Buffer;2],
     poses: wgpu::Buffer,
     options: wgpu::Buffer,
     pose_bind: wgpu::BindGroup,
@@ -321,7 +329,7 @@ impl ReadyBins {
         self.buffer_bytes() + crate::texture_resolution::rgba_texture_bytes(&self._texture)
     }
     fn buffer_bytes(&self) -> u64 {
-        self.vertices.iter().map(wgpu::Buffer::size).sum::<u64>()
+        self.vertices.iter().chain(&self.paving).map(wgpu::Buffer::size).sum::<u64>()
             + self.poses.size()
             + self.options.size()
     }
@@ -356,13 +364,15 @@ impl ReadyBins {
         Ok(())
     }
     pub(crate) fn draw<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        if self.frame.status.visible == 0 {
+        if self.frame.status.visible == 0 && self.frame.status.paving_visible==[0,0] {
             return;
         }
         let index = usize::from(!self.frame.status.street);
         p.set_pipeline(&self.pipelines[index]);
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
+        self.draw_paving(p,stats,index);
+        if self.frame.status.visible == 0 {return;}
         p.set_vertex_buffer(0, self.vertices[index].slice(..));
         let count = if self.frame.status.street { 3984 } else { 108 };
         p.draw(0..count, 0..self.frame.status.visible as u32);
@@ -372,13 +382,15 @@ impl ReadyBins {
         stats.triangles += u64::from(count / 3) * self.frame.status.visible as u64;
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self, p: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        if self.frame.status.visible == 0 {
+        if self.frame.status.visible == 0 && self.frame.status.paving_visible==[0,0] {
             return;
         }
         let index = usize::from(!self.frame.status.street);
         p.set_pipeline(crate::sun_shadows::Pipeline::depth_ref(&self.pipelines[index]));
         p.set_bind_group(1, &self.pose_bind, &[]);
         p.set_bind_group(2, &self.material_bind, &[]);
+        self.draw_paving(p,stats,index);
+        if self.frame.status.visible == 0 {return;}
         p.set_vertex_buffer(0, self.vertices[index].slice(..));
         let count = if self.frame.status.street { 3984 } else { 108 };
         p.draw(0..count, 0..self.frame.status.visible as u32);
@@ -491,6 +503,9 @@ impl Renderer {
             self.queue
                 .write_buffer(&bank.poses, 0, bytemuck::cast_slice(&bank.frame.next));
         }
+        if !bank.frame.paving.is_empty(){
+            self.queue.write_buffer(&bank.poses,(MAX_INSTANCES*64) as u64,bytemuck::cast_slice(&bank.frame.paving));
+        }
         let dirty = bank.frame.options != Some(options);
         if dirty {
             self.queue
@@ -498,8 +513,8 @@ impl Renderer {
         }
         if self.profiling {
             let mut u = self.uploads.lock().unwrap();
-            u.0 += (bank.frame.next.len() * 64) as u64 + if dirty { 16 } else { 0 };
-            u.1 += u64::from(!bank.frame.next.is_empty()) + u64::from(dirty);
+            u.0 += ((bank.frame.next.len()+bank.frame.paving.len()) * 64) as u64 + if dirty { 16 } else { 0 };
+            u.1 += u64::from(!bank.frame.next.is_empty()) + u64::from(!bank.frame.paving.is_empty())+u64::from(dirty);
         }
         bank.frame.publish(camera, status, options);
         Ok(status)
@@ -507,7 +522,7 @@ impl Renderer {
     pub(crate) fn check_furniture_bins_source(&self, camera: &CameraUniform) -> Result<()> {
         if let Some(b) = &self.furniture_bins {
             b.check(self)?;
-            if b.frame.status.visible > 0 {
+            if b.frame.status.visible > 0 || b.frame.status.paving_visible!=[0,0] {
                 ensure!(
                     b.frame
                         .camera

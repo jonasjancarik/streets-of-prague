@@ -289,7 +289,7 @@ fn bounded_text_and_repeated_or_display_equivalent_frames_have_no_heap_work() {
     };
     let rows = hud.picture_rows(i, false,false);
     assert!(rows.len() < ROWS);
-    assert!(rows[0].contains("10000 Kč") && rows[0].contains("31 KM/H"));
+    assert!(rows[0].contains("10 000 Kč") && rows[0].contains("31 KM/H"));
     assert!(rows[1].contains("F1 NÁPOVĚDA"));
     assert!(rows[2].contains("F5 ULOŽIT"));
     assert!(rows.iter().any(|row| row.contains("NAČÍTÁNÍ")));

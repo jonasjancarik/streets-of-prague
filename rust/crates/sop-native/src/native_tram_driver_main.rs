@@ -217,9 +217,10 @@ impl App {
                 self.city_crowd.as_ref().unwrap(),
                 &stream.navigation,
                 &stream.coverage,
-                self.lighting_state.map_or(0., |s| s.dark),
+                self.visibility_loss,
                 &mut || self.random.draw(),
             )?;
+        self.ticket_notice.tram_taken(self.pause_menu.status().language);
         tracing::info!(?driver,tram=?t.id,"actual Source tram taken over");
         self.native_follow
             .reset()

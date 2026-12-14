@@ -213,6 +213,7 @@ pub struct Choice {
     /// Day of the year to begin with (new game only; a save keeps its own).
     pub season_day: f64,
     pub weather: Kind,
+    pub live: bool,
     pub view: SourceView,
     pub sound: bool,
     /// Where the new game begins (a saved game keeps its own place).
@@ -266,6 +267,8 @@ pub struct Screen {
     spot: Option<String>,
     time: Time,
     weather: Kind,
+    report: Option<(f64,Kind)>,
+    using_live: bool,
     view: SourceView,
     sound: bool,
     character: Character,
@@ -295,6 +298,8 @@ impl Default for Screen {
             spot: None,
             time: Time::Now,
             weather: Kind::Clear,
+            report: None,
+            using_live: false,
             view: SourceView::Third,
             sound: true,
             character: None,
@@ -344,6 +349,24 @@ impl Screen {
             state: self.state.wrapping_add(1),
             ..Self::default()
         };
+    }
+    /// A report offers a separate choice after Clear. Its arrival never
+    /// changes the selected weather or a choice already handed to the host.
+    pub fn offer_live(&mut self, kind: Kind, today:f64) {
+        if self.open && self.phase==Phase::Choosing && self.supports.weather && self.report.is_none() {
+            self.report=Some((today,kind.automatic()));
+            self.touch();
+        }
+    }
+    fn live_today(&self,today:f64)->Option<Kind>{
+        self.report.filter(|(day,_)|*day==today && self.day==today).map(|(_,kind)|kind)
+    }
+    fn expire_live(&mut self,today:f64) {
+        if self.using_live && self.live_today(today).is_none(){
+            self.using_live=false;
+            self.weather=Kind::Clear;
+            self.touch();
+        }
     }
     pub fn is_open(&self) -> bool {
         self.open
@@ -537,6 +560,7 @@ impl Screen {
         if self.phase != Phase::Choosing {
             return Action::Consumed;
         }
+        self.expire_live(today);
         if self.picker.is_open() {
             return self.picker_input(key);
         }
@@ -609,14 +633,20 @@ impl Screen {
                 // Source: the season's start day, today for today's season.
                 self.day = season_start_day(next, today);
                 self.use_today = next == season_of_day(today);
+                self.expire_live(today);
             }
             Item::Time => {
                 let at = TIMES.iter().position(|t| *t == self.time);
                 self.time = TIMES[cycle(at, step, TIMES.len())];
             }
             Item::Weather => {
-                let at = KINDS.iter().position(|k| *k == self.weather);
-                self.weather = KINDS[cycle(at, step, KINDS.len())];
+                let report=self.live_today(today);
+                let at=KINDS.iter().position(|k|*k==self.weather)
+                    .map(|i|if self.using_live {1} else {i+usize::from(i>0 && report.is_some())});
+                let next=cycle(at,step,KINDS.len()+usize::from(report.is_some()));
+                self.using_live=next==1 && report.is_some();
+                self.weather=if self.using_live { report.expect("available live choice") }
+                    else { KINDS[next-usize::from(next>1 && report.is_some())] };
             }
             Item::View => {
                 let at = VIEWS.iter().position(|v| *v == self.view);
@@ -669,6 +699,7 @@ impl Screen {
             },
             season_day: if self.use_today { today } else { self.day },
             weather: self.weather,
+            live: !self.resuming && self.using_live && self.live_today(today).is_some(),
             view: self.view,
             sound: self.sound,
             place: self.place,
@@ -825,6 +856,7 @@ impl Screen {
     fn value_text(&self, value: Value) -> (&'static str, String) {
         match value {
             Value::Spot => ("", self.spot.clone().unwrap_or_default()),
+            Value::Weather(k) if self.using_live => ("",format!("{}: {}",if self.lang==Lang::Cs{"Aktuálně"}else{"Live"},text(self.lang,weather_label(k)))),
             v => v.text(self.now),
         }
     }

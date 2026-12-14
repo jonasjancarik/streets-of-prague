@@ -75,7 +75,7 @@ impl Notice {
                 Firm::Zipp => "Zipp",
                 Firm::Hopla => "Hopla",
             };
-            let _ = write!(row, "{name}   {amount:.0} Kč");
+            let _ = write!(row, "{name}   {}",sop_core::money::kc(amount,cs));
             if !matches!(self, Self::None) {
                 row.push_str("   ");
             }
@@ -826,7 +826,7 @@ impl State {
         for row in &mut self.rows {
             row.clear();
         }
-        let _ = write!(self.rows[0], "TAXI   {balance:.0} Kč");
+        let _ = write!(self.rows[0], "TAXI   {}",sop_core::money::kc(balance,cs));
         let choose = if pad { "D-PAD   A" } else { "UP/DOWN   SPACE" };
         let cancel = if pad { "BACK" } else { "T" };
         let enter = if pad { "X" } else { "E" };
@@ -874,8 +874,8 @@ impl State {
         if self.riding() {
             let _ = write!(
                 self.rows[0],
-                "   {} Kč   {enter} {}",
-                order.firm.fare(self.metres).ok()?,
+                "   {}   {enter} {}",
+                sop_core::money::kc(f64::from(order.firm.fare(self.metres).ok()?),cs),
                 if cs { "Vystoupit" } else { "Get out" }
             );
             let dest = self

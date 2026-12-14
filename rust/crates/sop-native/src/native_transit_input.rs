@@ -15,6 +15,132 @@ pub fn stop_step(key: KeyCode) -> Option<i32> {
     }
 }
 
+pub fn junction(metres:f64,choices:usize)->bool{
+    metres<400. && choices>1
+}
+pub fn distance(metres:f64)->f64{
+    (sop_core::money::js_round(metres/10.)*10.).max(0.)
+}
+
+use sop_core::{city_identity::CityActorId,trams::TramId};
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Choices {
+    Bus(CityActorId,usize,usize),
+    Tram(TramId,[usize;6],usize),
+    Turn(TramId,[Option<usize>;3]),
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum Choice { Bus(usize), Tram(usize), Turn(i8) }
+impl Choices {
+    pub fn bus(owner:&crate::native_buses::State,traffic:&crate::native_traffic::NativeTraffic)->Option<Self>{
+        let range=owner.ride.upcoming(traffic.core_traffic()).ok()?;
+        Some(Self::Bus(owner.ride.vehicle?,range.start,range.end))
+    }
+    pub fn tram(state:&crate::native_tram_main::State)->Option<Self>{
+        if state.takeover.is_some() || state.takeover_requested.is_some(){return None;}
+        let owner=state.owner.as_ref()?;
+        let vehicle=owner.ride.vehicle?;
+        let actor=owner.ride.actual(&owner.service).ok()?;
+        if let Some(d)=&actor.manual {
+            if !junction(d.junction,d.options.len()){return None;}
+            return Some(Self::Turn(vehicle,[1,0,-1].map(|turn|d.options.iter().find(|o|o.turn==turn).map(|o|o.node))));
+        }
+        let (stops,count)=owner.ride.upcoming(&owner.service).ok()?;
+        Some(Self::Tram(vehicle,stops,count))
+    }
+    fn pick(self,row:usize)->Option<Choice>{
+        match self {
+            Self::Bus(_,first,end)=>{
+                let stop=first.checked_add(row.checked_sub(3)?)?;
+                (stop<end).then_some(Choice::Bus(stop))
+            }
+            Self::Tram(_,stops,n)=>{
+                let index=row.checked_sub(3)?;
+                stops.get(..n)?.get(index).copied().map(Choice::Tram)
+            }
+            Self::Turn(_,options)=>{
+                let i=row.checked_sub(4)?;
+                options.get(i)?.map(|_|Choice::Turn([1,0,-1][i]))
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Card {
+    revision:u64,
+    offset:usize,
+    choices:Choices,
+}
+impl Card {
+    pub fn published(renderer:&sop_render::Renderer,rows:&[String],choices:Option<Choices>)->Option<Self>{
+        let choices=choices?;
+        let visible=renderer.hud_lines()?;
+        if !visible.ends_with(rows){return None;}
+        Some(Self {revision:renderer.hud_layout()?.revision,offset:visible.len()-rows.len(),choices})
+    }
+}
+impl crate::App {
+    pub(super) fn transit_pick(&self,x:f64,y:f64)->Option<Choice>{
+        let card=self.transit_card?;
+        let gpu=self.gpu.as_ref()?;
+        let layout=gpu.renderer.hud_layout()?;
+        let size=self.window.as_ref()?.inner_size();
+        if card.revision!=layout.revision || (size.width,size.height)!=(layout.width,layout.height)
+            || (gpu.config.width,gpu.config.height)!=(layout.width,layout.height){return None;}
+        let (row,_)=layout.cell_at(x,y)?;
+        let choice=card.choices.pick(row.checked_sub(card.offset)?)?;
+        let live=match choice {
+            Choice::Bus(_)=>Choices::bus(self.bus_service.owner.as_ref()?,self.city_traffic.as_ref()?),
+            _=>Choices::tram(&self.tram_service),
+        };
+        (live==Some(card.choices)).then_some(choice)
+    }
+    // Both Source strips act on pointerdown. A release must never replay it.
+    pub(super) fn transit_press(&mut self,choice:Choice)->anyhow::Result<()>{
+        use anyhow::Context;
+        match choice {
+            Choice::Bus(stop)=>{
+                let traffic=self.city_traffic.as_ref().context("missing bus population")?;
+                self.bus_service.owner.as_mut().context("missing bus seat")?.ride.select(traffic.core_traffic(),stop)?;
+            }
+            Choice::Tram(stop)=>{
+                let owner=self.tram_service.owner.as_mut().context("missing tram seat")?;
+                let (stops,n)=owner.ride.upcoming(&owner.service)?;
+                anyhow::ensure!(stops[..n].contains(&stop),"tram stop no longer ahead");
+                owner.ride.destination=(owner.ride.destination!=Some(stop)).then_some(stop);
+            }
+            Choice::Turn(turn)=>{
+                let owner=self.tram_service.owner.as_mut().context("missing manual tram")?;
+                let id=owner.ride.vehicle.context("missing tram identity")?;
+                owner.service.actor_mut(id).and_then(|a|a.manual.as_mut()).context("missing tram driver")?.choose(turn);
+            }
+        }
+        self.transit_card=None;
+        if let Some(w)=&self.window{w.request_redraw();}
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod strip_tests{
+    use super::*;
+    #[test]
+    fn looped_stops_and_signed_turns_never_select_a_blank_or_fare_row(){
+        let id=TramId(7);
+        let stops=Choices::Tram(id,[8,9,0,1,0,0],4);
+        for (row,want) in [(2,None),(3,Some(8)),(4,Some(9)),(5,Some(0)),(6,Some(1)),(7,None),(9,None)]{
+            assert_eq!(stops.pick(row),want.map(Choice::Tram));
+        }
+        let turns=Choices::Turn(id,[Some(50),None,Some(4)]);
+        assert_eq!(turns.pick(4),Some(Choice::Turn(1)));
+        assert_eq!(turns.pick(5),None);
+        assert_eq!(turns.pick(6),Some(Choice::Turn(-1)));
+        assert!(!junction(400.,2)&&!junction(30.,1)&&junction(399.9,2));
+        assert_eq!((distance(125.),distance(-17.)),(130.,0.));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

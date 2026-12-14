@@ -1,5 +1,6 @@
 //! main.ts showBanner for tickets, weather and radio. The existing ride owns
 //! eligibility and the wallet remains the sole payment and expiry authority.
+use sop_render::car_environment::frame::titles::Banner;
 use sop_app::{persistence::{live::TicketCapture, preferences::Lang}, progress::Progress};
 use sop_core::money::{PidRide, PidState, TicketKind};
 
@@ -7,9 +8,80 @@ use sop_core::money::{PidRide, PidState, TicketKind};
 pub(crate) struct TicketNotice {
     text: String,
     left: f64,
+    style: Banner,
 }
 
 impl TicketNotice {
+    fn show(&mut self, text:&str) {
+        self.text.clear();
+        self.text.push_str(text);
+        self.left = 2.6;
+        self.style = Banner::Normal;
+    }
+    pub fn picture(&self)->Option<sop_render::car_environment::frame::titles::Title>{
+        sop_render::car_environment::frame::titles::Title::notice(&self.text,self.style,self.left)
+    }
+    pub fn seated(&mut self, variant:Option<&sop_core::vehicle::VariantIdentity>) {
+        if let Some(v)=variant{
+            // Source variantName formats the three fields only for display.
+            self.text.clear();
+            self.text.extend(v.name.chars().map(|c|if c=='|' {' '} else {c}));
+            self.style=Banner::Card;
+            self.left=2.6;
+        }
+    }
+    pub fn car_fire(&mut self,lang:Lang){
+        self.show(if lang==Lang::Cs{"Auto hoří!"}else{"Your car is on fire!"});
+        self.style=Banner::Alert;
+        self.left=3.5;
+    }
+    pub fn radio_failed(&mut self,station:&str,lang:Lang){
+        self.show(station);
+        self.text.push_str(if lang==Lang::Cs{" teď nehraje"}else{" isn’t playing right now"});
+        self.style=Banner::Alert;
+        self.left=3.5;
+    }
+    pub fn splash(&mut self, helicopter:bool, lang:Lang) {
+        self.show(match (helicopter,lang) {
+            (true,Lang::Cs)=>"Zpátky na souši",
+            (true,_)=>"Back on dry land",
+            (false,Lang::Cs)=>"Po pádu do vody jsi zpátky na místě odrazu",
+            (false,_)=>"Back where you jumped after a splash",
+        });
+    }
+    pub fn tram_taken(&mut self, lang:Lang) {
+        self.show(if lang==Lang::Cs {"Tramvaj je tvoje"}else{"You took over the tram"});
+    }
+    pub fn bus_lost(&mut self, lang:Lang) {
+        self.show(if lang==Lang::Cs {"Autobus dál nepokračuje, vystupuješ"}else{"The bus stopped running. You got off"});
+    }
+    pub fn bus_doors(&mut self, result:crate::native_stop_waiting::DoorAction<'_>, lang:Lang) {
+        use crate::native_stop_waiting::DoorAction::*;
+        match (result,lang) {
+            (Closed|Busy,_)=>{},
+            (NoStop,Lang::Cs)=>self.show("Dveře otevřeš, až zastavíš u označníku zastávky"),
+            (NoStop,_)=>self.show("Pull up by a bus stop’s sign to open the doors"),
+            (Moving,Lang::Cs)=>self.show("Nejdřív zastav, pak otevři dveře"),
+            (Moving,_)=>self.show("Stop the bus to open the doors"),
+            (Opened(stop),_)=>{
+                self.show(if lang==Lang::Cs {"Dveře otevřené, "}else{"Doors open at "});
+                self.text.push_str(stop);
+            }
+        }
+    }
+    pub fn switch_beacon(&mut self, value:&mut Option<sop_core::driving::Beacon>,lang:Lang) {
+        use sop_core::driving::Beacon::*;
+        let next=match value.unwrap_or(Lights) { Lights=>Siren,Siren=>Off,Off=>Lights };
+        *value=Some(next);
+        self.show(match (next,lang) {
+            (Lights,Lang::Cs)=>"Majáky zapnuté, siréna vypnutá",
+            (Lights,_)=>"Lights on, siren off",
+            (Siren,Lang::Cs)=>"Majáky a siréna zapnuté",
+            (Siren,_)=>"Lights and siren on",
+            (Off,Lang::Cs)=>"Majáky a siréna vypnuté",
+            (Off,_)=>"Lights and siren off",
+        });
+    }
     pub fn graphics(&mut self, label: Option<&'static str>, lang: Lang) {
         self.text = match (label,lang) {
             (Some(value),Lang::Cs)=>format!("Grafika: {}",sop_app::settings::text(lang,value)),
@@ -18,17 +90,20 @@ impl TicketNotice {
             (None,_)=>"Graphics unchanged".into(),
         };
         self.left = 2.6;
+        self.style = Banner::Normal;
     }
     pub fn radio(&mut self, station: Option<&str>, lang: Lang) {
         self.text.clear();
         self.text.push_str(station.unwrap_or(if lang==Lang::Cs { "Rádio vypnuto" } else { "Radio off" }));
         self.left = 2.6;
+        self.style = Banner::Normal;
     }
     pub fn cycle_weather(&mut self, weather: &mut sop_core::weather::Weather, lang: Lang) {
         weather.cycle();
         let name = sop_app::weather_settings::Choice::Fixed(weather.kind()).label(lang);
         self.text = if lang==Lang::Cs { format!("Počasí: {name}") } else { format!("Weather: {name}") };
         self.left = 2.6;
+        self.style = Banner::Normal;
     }
     pub fn buy(&mut self, pid: &mut PidRide, progress: &mut Progress, kind: TicketKind, lang: Lang) {
         if !matches!(pid.state, Some(PidState::Grace | PidState::Dodging)) {
@@ -53,6 +128,7 @@ impl TicketNotice {
             format!("Not enough money for a ticket ({price} Kč)")
         };
         self.left = 2.6;
+        self.style = Banner::Normal;
     }
 
     pub fn advance(&mut self, real_dt: f64) {
@@ -69,6 +145,48 @@ mod tests {
     use super::*;
     use sop_core::{clock::PragueTime, money::TICKETS};
 
+    #[test]
+    fn ordinary_notices_follow_source_actions_and_share_one_timer(){
+        use sop_core::driving::Beacon;
+        use crate::native_stop_waiting::DoorAction;
+        let mut n=TicketNotice::default();
+        let mut value=None;
+        for (next,text) in [(Beacon::Siren,"Lights and siren on"),(Beacon::Off,"Lights and siren off"),(Beacon::Lights,"Lights on, siren off")]{
+            n.switch_beacon(&mut value,Lang::En);
+            assert_eq!(value,Some(next));
+            assert_eq!(n.message(),Some(text));
+        }
+        n.car_fire(Lang::Cs);
+        n.advance(3.);
+        let title=n.picture().unwrap();
+        assert_eq!((title.text(),title.alpha),("Auto hoří!",0.5));
+        n.radio_failed("Radiožurnál",Lang::Cs);
+        assert_eq!(n.message(),Some("Radiožurnál teď nehraje"));
+        n.bus_doors(DoorAction::Opened("Újezd"),Lang::Cs);
+        n.advance(2.);
+        n.bus_doors(DoorAction::Closed,Lang::Cs);
+        assert_eq!(n.message(),Some("Dveře otevřené, Újezd"));
+        n.advance(0.61);
+        assert_eq!(n.message(),None);
+        n.splash(false,Lang::En);
+        assert_eq!(n.message(),Some("Back where you jumped after a splash"));
+        n.splash(true,Lang::Cs);
+        assert_eq!(n.message(),Some("Zpátky na souši"));
+    }
+    #[test]
+    fn only_a_named_seat_replaces_the_current_banner(){
+        use sop_core::vehicle::{profile,FourWheelClass::Hatch};
+        let mut n=TicketNotice::default();
+        n.car_fire(Lang::En);
+        n.seated(profile(Hatch,None).unwrap().variant.as_ref());
+        assert_eq!(n.style,Banner::Alert);
+        let hatch=profile(Hatch,Some("Schade|Vima|1.2")).unwrap();
+        n.seated(hatch.variant.as_ref());
+        assert_eq!((n.style,n.message()),(Banner::Card,Some("Schade Vima 1.2")));
+        assert_eq!(hatch.variant.unwrap().name,"Schade|Vima|1.2");
+        n.radio(None,Lang::En);
+        assert_eq!(n.style,Banner::Normal);
+    }
     fn progress() -> Progress {
         Progress::new(PragueTime { day: 1, seconds: 36000. }, 100.).unwrap()
     }

@@ -43,7 +43,7 @@ impl Notice {
             } else {
                 "pay the fine"
             };
-            let _ = write!(rows[1], "B {action} ({} Kč)", sop_core::money::FINE);
+            let _ = write!(rows[1], "B {action} ({})", sop_core::money::kc(sop_core::money::FINE,cs));
             let walk = if cs {
                 "Odejít a utéct"
             } else {
@@ -70,7 +70,7 @@ impl Notice {
                     "Fine for riding without a ticket"
                 });
             }
-            let _ = write!(rows[2], "{paid:.0} Kč");
+            let _ = write!(rows[2], "{}",sop_core::money::kc(paid,cs));
         } else {
             rows[0].push_str(if cs {
                 "Revizor zavolal policii"
@@ -79,11 +79,11 @@ impl Notice {
             });
             if core.owed > 0. {
                 let label = if cs { "Dlužná pokuta" } else { "Fine owed" };
-                let _ = write!(rows[1], "{label} {:.0} Kč", core.owed);
+                let _ = write!(rows[1], "{label} {}", sop_core::money::kc(core.owed,cs));
             }
         }
         let label = if cs { "Peníze" } else { "Money" };
-        let _ = write!(rows[3], "{label} {balance:.0} Kč");
+        let _ = write!(rows[3], "{label} {}",sop_core::money::kc(balance,cs));
         true
     }
 }
@@ -105,7 +105,7 @@ mod tests {
         }
         core.start(Where::Street, [1., 2.]).unwrap();
         assert!(notice.rows(&mut rows, &core, Lang::Cs, 500.));
-        assert_eq!(rows[1], "B zaplatit pokutu (1200 Kč)");
+        assert_eq!(rows[1], "B zaplatit pokutu (1 200 Kč)");
         assert_eq!(rows[2], "Odejít a utéct   5 s");
     }
 
@@ -119,7 +119,7 @@ mod tests {
         notice.called();
         notice.advance(2.59);
         assert!(notice.rows(&mut rows, &core, Lang::En, 5000.));
-        assert_eq!(rows[1], "Fine owed 1500 Kč");
+        assert_eq!(rows[1], "Fine owed 1,500 Kč");
         notice.advance(0.02);
         assert!(!notice.rows(&mut rows, &core, Lang::En, 5000.));
         assert_eq!(core.owed, sop_core::money::FINE_LATE);
@@ -128,7 +128,7 @@ mod tests {
         notice.advance(3.1);
         wallet.update(3.1);
         assert!(notice.rows(&mut rows, &core, Lang::Cs, wallet.balance));
-        assert_eq!(rows[2], "1200 Kč");
+        assert_eq!(rows[2], "1 200 Kč");
         notice.advance(0.41);
         wallet.take(FINE, "other");
         assert!(!notice.rows(&mut rows, &core, Lang::Cs, wallet.balance));

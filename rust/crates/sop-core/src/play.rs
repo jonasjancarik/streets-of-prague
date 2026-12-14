@@ -258,6 +258,19 @@ impl Game {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+    /// streetView.ts lookAround, shared by mouse and controller. The
+    /// on-foot limits belong only to walking in first person.
+    pub fn look_around(&mut self,right:f64,down:f64,foot:bool,sensitivity:f64)->bool {
+        let scale=if foot{sensitivity/100.}else{1.};
+        let turn=self.orbit_yaw.to_degrees()-right*scale;
+        let pitch=self.orbit_pitch.to_degrees()-down*scale;
+        if !turn.is_finite() || !pitch.is_finite() {return false;}
+        let limit=if foot{82.}else{60.};
+        self.orbit_yaw=(turn-360.*((turn+180.)/360.).floor()).to_radians();
+        self.orbit_pitch=pitch.clamp(-limit,limit).to_radians();
+        self.orbit_age=0.;
+        true
+    }
     pub fn orbit(&mut self, yaw: f64, pitch: f64) {
         self.orbit_yaw = yaw;
         self.orbit_pitch = pitch.clamp(-0.65, 0.8);
@@ -659,9 +672,16 @@ impl Game {
     }
     /// Source host composition shared by keyboard, touch, gamepad and replay.
     /// Street views move across the screen; looking turns the on-foot body.
-    pub fn on_foot_controls(&mut self, mut ctl: Controls) -> Controls {
+    pub fn on_foot_controls(&mut self, ctl: Controls) -> Controls {
+        let (controls,turn)=self.foot_intent(ctl);
+        self.walker.h+=turn;
+        self.orbit_yaw-=turn;
+        controls
+    }
+    /// Evaluate a retained jump or flight without consuming camera input on a hold.
+    pub fn foot_intent(&self, mut ctl: Controls) -> (Controls,f64) {
         if self.view == View::Overhead {
-            return ctl;
+            return (ctl,0.);
         }
         if self.walker.flight.is_none()
             && let Some(aim) = ctl.aim
@@ -671,12 +691,9 @@ impl Game {
             ctl.run |= aim.mag > 0.9;
             ctl.aim = None;
         }
-        if self.orbit_yaw != 0. && self.walker.down <= 0. {
-            self.walker.h += self.orbit_yaw;
-            self.orbit_yaw = 0.;
-        }
+        let turn=if self.walker.down <= 0. {self.orbit_yaw} else {0.};
         ctl.strafe = true;
-        ctl
+        (ctl,turn)
     }
 }
 pub fn foot_blocked(g: &impl Ground, x: f64, y: f64) -> bool {

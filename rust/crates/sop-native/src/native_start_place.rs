@@ -193,6 +193,7 @@ impl State {
     pub fn set_map(&mut self, map: Map) {
         self.map = map;
     }
+    pub(super) fn map_footer(&self) -> &str { &self.rows[5] }
     /// Source startmap.ts's dialog as HUD rows: the title, the picked spot,
     /// the hint or note, then the keys. Retained storage; never over WIDTH.
     pub fn rows(&mut self, lang: Lang, pad: bool, note: Note, picked: Option<&str>) -> &[String] {

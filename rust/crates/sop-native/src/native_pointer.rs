@@ -30,12 +30,83 @@ struct Target {
     key: KeyCode,
     witness: u64,
 }
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) struct JobCard {
+    id:(u64,bool),
+    first:usize,
+    revision:u64,
+}
+impl JobCard {
+    pub fn published(renderer:&sop_render::Renderer,rows:&[String],offset:usize,id:Option<(u64,bool)>)->Option<Self>{
+        let id=id?;
+        let visible=renderer.hud_lines()?;
+        if !visible.ends_with(rows) || offset+native_mission_hud::ROWS>rows.len(){return None;}
+        Some(Self {id,first:visible.len()-rows.len()+offset,revision:renderer.hud_layout()?.revision})
+    }
+    fn hit(self,row:usize,column:usize,line:&str)->Option<Target>{
+        let i=row.checked_sub(self.first)?;
+        if i>=native_mission_hud::ROWS || line.is_empty(){return None;}
+        // main.ts routes the whole card to J except the explicit job-no
+        // span. Count glyphs after localization and the controller labels.
+        let another=i==7 && line.split_once(" - K ").is_some_and(|(take,tail)|{
+            let start=take.chars().count()+3;
+            let end=start+2+tail.split(" - ").next().unwrap_or_default().chars().count();
+            (start..end).contains(&column)
+        });
+        Some(Target {panel:Panel::None,item:Some(usize::from(self.id.1)),key:if another{KeyCode::KeyK}else{KeyCode::KeyJ},witness:self.id.0})
+    }
+}
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub(super) struct Street {
+    revision:u64,
+    nav:u32,
+    radio:Option<(usize,u64,Option<i32>)>,
+}
+// Four controls plus Off and all station indices, bound to the exact
+// station at press time so a delayed release cannot toggle a replacement.
+const RADIO_ACTIONS:usize=5+sop_app::sound::radio::STATIONS.len();
+impl Street {
+    pub fn radio_visible(self)->bool{self.radio.is_some()}
+    pub fn published(renderer:&sop_render::Renderer,rows:&[String],nav:u32,radio:Option<(usize,u64,Option<i32>)>)->Option<Self>{
+        if nav==0 && radio.is_none(){return None;}
+        let visible=renderer.hud_lines()?;
+        if !visible.ends_with(rows){return None;}
+        let shift=visible.len()-rows.len();
+        Some(Self {revision:renderer.hud_layout()?.revision,nav:nav.checked_shl(shift as u32)?,
+            radio:radio.map(|(i,id,station)|(i+shift,id,station))})
+    }
+    fn radio_hit(self,row:usize,col:usize,id:u64,station:Option<i32>,line:&str,list:Option<native_game_hud::StationList>)->Option<Target>{
+        let (first,car,playing)=self.radio?;
+        if (car,playing)!=(id,station){return None;}
+        let button=if row==first {
+            match col {
+                0..=2=>0,3..=5=>1,6..=12=>2,
+                14.. if line.chars().skip(14).position(|c|c==']').is_some_and(|end|col<=14+end)=>3,
+                _=>return None
+            }
+        } else {
+            let selected=list.filter(|s|s.owner==id)?.hit(line,row.checked_sub(first+1)?,col,line.starts_with("[Vypnout rádio]"))?;
+            (5+selected) as usize
+        };
+        let index=station.map_or(0,|i|i as usize+1);
+        Some(Target {panel:Panel::None,item:Some(RADIO_ACTIONS*index+button),key:KeyCode::KeyR,witness:id})
+    }
+}
+/// Include only rows actually filled by satnav. Weather and police can
+/// subsequently fill a blank row without making it a navigation link.
+pub fn nav_rows(first:usize,rows:&[String])->u32{
+    rows.iter().enumerate().skip(first).take(4).filter(|(_,r)|!r.is_empty())
+        .fold(0,|mask,(i,_)|mask|1u32.checked_shl(i as u32).unwrap_or_default())
+}
 #[derive(Default)]
 pub(super) struct State {
+    pub street:Option<Street>,
+    pub job:Option<JobCard>,
     panel: Panel,
     layout: Option<sop_render::HudLayout>,
     position: Option<[f64; 2]>,
     pressed: Option<Target>,
+    map_drag: Option<native_navigation_map::Drag>,
 }
 impl State {
     fn release(&mut self, target: Option<Target>) -> Option<Target> {
@@ -44,7 +115,10 @@ impl State {
     }
     pub fn invalidate(&mut self) {
         self.layout = None;
+        self.job = None;
+        self.street=None;
         self.pressed = None;
+        self.map_drag = None;
     }
     pub fn cancel(&mut self) {
         self.invalidate();
@@ -52,10 +126,14 @@ impl State {
     }
     pub fn publish(&mut self, panel: Panel, layout: Option<sop_render::HudLayout>) {
         let layout = layout.filter(|_| !matches!(panel, Panel::None | Panel::Busy));
-        if panel != self.panel || layout.is_none() {
+        // The corner map has its own rendered frame, independent of HUD text.
+        if panel != self.panel || (layout.is_none() && panel != Panel::None) {
             self.pressed = None;
+            self.map_drag = None;
         }
         self.panel = panel;
+        self.job=None;
+        self.street=None;
         self.layout = layout;
     }
 }
@@ -106,6 +184,24 @@ fn shortcut(line: &str, column: usize) -> Option<KeyCode> {
         at += token.chars().count();
     }
     result
+}
+// Buttons share the exact bilingual footer labels. Never treat the 'A'
+// in FIND A PLACE as a controller input or a destination.
+fn map_footer(row:usize,line:&str,col:usize)->Option<KeyCode>{
+    if col>=line.chars().count(){return None;}
+    match row {
+        4 => {
+            let at=|token|line.find(token).map(|pos|line[..pos].chars().count());
+            if col>=at("ESC ")? {Some(KeyCode::Escape)}
+            else if col>=at("K ")? {Some(KeyCode::KeyK)}
+            else {line.starts_with("ENTER ").then_some(KeyCode::Enter)}
+        }
+        5 => {
+            let (before,_)=line.split_once(" F ")?;
+            (col>before.chars().count()).then_some(KeyCode::KeyF)
+        }
+        _=>None,
+    }
 }
 impl App {
     /// Footer key at a glyph column. The pause menu's vibration span is its own
@@ -190,9 +286,86 @@ impl App {
             _ => 0,
         }
     }
+    fn metro_pointer_ready(&self)->bool{
+        self.metro_trip.active() && self.pointer_panel()==Panel::None && self.pointer.panel==Panel::None
+            && !self.game.paused && !self.navigation_map.active() && !self.photo.active()
+            && !self.occluded && !self.suspended && self.pending_restore.is_none()
+    }
+    fn metro_hit(&self,x:f64,y:f64)->Option<native_metro_trip::Hit>{
+        if !self.metro_pointer_ready(){return None;}
+        let gpu=self.gpu.as_ref()?;
+        let layout=gpu.renderer.hud_layout()?;
+        let size=self.window.as_ref()?.inner_size();
+        if (layout.width,layout.height)!=(size.width,size.height)
+            || (gpu.config.width,gpu.config.height)!=(size.width,size.height){return None;}
+        let (row,col)=layout.cell_at(x,y)?;
+        self.metro_trip.hit(gpu.renderer.hud_lines()?,row,col)
+    }
+    fn current_transit_pick(&self,x:f64,y:f64)->Option<native_transit_input::Choice>{
+        if self.pointer_panel()!=Panel::None || self.pointer.panel!=Panel::None
+            || self.desktop.drag.is_some() || self.game.paused || self.navigation_map.active()
+            || self.metro_trip.active() || self.occluded || self.suspended || self.photo.active()
+            || self.missions.as_ref().is_some_and(|m|m.dialog_active()){return None;}
+        self.transit_pick(x,y)
+    }
     fn pointer_target(&self, x: f64, y: f64) -> Option<Target> {
         let panel = self.pointer_panel();
         let state = &self.pointer;
+        if panel==Panel::None && self.metro_trip.active(){return None;}
+        if panel==Panel::None && self.navigation_map.active() {
+            if state.panel!=panel || self.start_map_up() || self.occluded || self.suspended {return None;}
+            let frame=self.navigation_map.picture()?.frame;
+            let size=self.window.as_ref()?.inner_size();
+            if (size.width,size.height)!=(frame.width,frame.height) {return None;}
+            let key=if frame.point([x,y]).ok()?.is_some() {
+                KeyCode::Space
+            } else {
+                if self.pad.using_pad(){return None;}
+                let layout=self.gpu.as_ref()?.renderer.hud_layout()?;
+                if (layout.width,layout.height)!=(frame.width,frame.height){return None;}
+                let (row,col)=layout.cell_at(x,y)?;
+                let line=self.navigation_map.footer(row)?;
+                map_footer(row,line,col)?
+            };
+            return Some(Target{panel,item:None,key,witness:frame.owner});
+        }
+        if panel == Panel::None && state.panel == panel && self.desktop.drag.is_none()
+            && self.audio_preferences.minimap() && self.map_available()
+        {
+            let size = self.window.as_ref()?.inner_size();
+            let gpu = self.gpu.as_ref()?;
+            let extent = [size.width, size.height];
+            if extent == [gpu.config.width,gpu.config.height]
+                && gpu.renderer.minimap_hit(extent,x,y)
+            {
+                return Some(Target {panel,item:None,key:KeyCode::KeyN,witness:u64::from(self.scene_epoch)});
+            }
+        }
+        if panel==Panel::None && state.panel==panel && !self.game.paused && !self.photo.active()
+            && self.desktop.drag.is_none() && !self.occluded && !self.suspended
+            && (state.job.is_some() || state.street.is_some())
+        {
+            let gpu=self.gpu.as_ref()?;
+            let layout=gpu.renderer.hud_layout()?;
+            let size=self.window.as_ref()?.inner_size();
+            if (layout.width,layout.height)!=(size.width,size.height)
+                || (gpu.config.width,gpu.config.height)!=(size.width,size.height){return None;}
+            let (row,col)=layout.cell_at(x,y)?;
+            if let Some(street)=state.street.filter(|v|v.revision==layout.revision){
+                if street.nav & 1u32.checked_shl(row as u32)? != 0 && self.map_available(){
+                    return Some(Target{panel,item:Some(row),key:KeyCode::KeyN,witness:u64::from(self.scene_epoch)});
+                }
+                if street.radio.is_some() && self.game.driving && self.game.car.two_wheel().is_none(){
+                    let live=self.radio.as_ref()?;
+                    let list=self.game_hud.stations().filter(|s|s.policy==live.station_policy());
+                    return street.radio_hit(row,col,self.car_key(),live.station_index(),gpu.renderer.hud_lines()?.get(row)?,list);
+                }
+            }
+            if let Some(card)=state.job && layout.revision==card.revision && self.missions.as_ref()?.pointer_card()==Some(card.id){
+                return card.hit(row,col,gpu.renderer.hud_lines()?.get(row)?);
+            }
+            return None;
+        }
         let layout = state.layout?;
         if panel != state.panel || matches!(panel, Panel::None | Panel::Busy) {
             return None;
@@ -221,12 +394,16 @@ impl App {
             return None;
         }
         if panel == Panel::StartMap {
-            return Some(Target {
-                panel,
-                item: None,
-                key: KeyCode::Enter,
-                witness: self.pointer_witness(panel, None),
-            });
+            let frame=self.navigation_map.picture().map(|p|p.frame);
+            let key=if frame.is_some_and(|f|f.point([x,y]).ok().flatten().is_some()) {
+                KeyCode::Space
+            } else {
+                let (row,col)=layout.cell_at(x,y)?;
+                let line=self.start.place.map_footer();
+                if row!=5 || col>=line.chars().count(){return None;}
+                if col>=line[..line.find("ESC ")?].chars().count(){KeyCode::Escape}else{KeyCode::Enter}
+            };
+            return Some(Target {panel,item:None,key,witness:layout.revision});
         }
         if panel == Panel::Start
             && self.start.screen.picker_open()
@@ -360,7 +537,7 @@ impl App {
     fn pointer_key(&mut self, key: KeyCode, event_loop: &ActiveEventLoop) {
         self.native_key(event_loop, key, ElementState::Pressed, false, false);
         self.native_key(event_loop, key, ElementState::Released, false, false);
-        self.clear_play_input();
+        if !matches!(key,KeyCode::KeyJ|KeyCode::KeyK){self.clear_play_input();}
     }
     pub(super) fn pointer_input(
         &mut self,
@@ -369,8 +546,14 @@ impl App {
     ) -> Result<bool> {
         let panel = self.pointer_panel();
         let modal = !matches!(panel, Panel::None | Panel::Taxi);
-        let mut taxi_hit = false;
+        let mut overlay_hit = false;
         match input {
+            PointerInput::Leave if !modal=>{
+                self.transit_card=None;
+                self.pointer.cancel();
+                self.release_look();
+                self.photo_drag=None;
+            }
             PointerInput::Cancel | PointerInput::Leave => {
                 self.pointer.cancel();
                 self.clear_play_input();
@@ -386,11 +569,15 @@ impl App {
                     self.pointer.invalidate();
                 }
                 self.pointer.position = Some([x, y]);
+                if let Some(drag)=self.pointer.map_drag.as_mut()
+                    && self.navigation_map.pan(drag,[x,y]) && let Some(w)=&self.window {
+                    // Redraw publishes the latest centre once for the whole mouse batch.
+                    w.request_redraw();
+                }
                 let target = self.pointer_target(x, y);
-                if (modal || panel == Panel::Taxi)
-                    && let Some(window) = &self.window
+                if let Some(window) = &self.window
                 {
-                    window.set_cursor(if target.is_some() {
+                    window.set_cursor(if target.is_some() || self.current_transit_pick(x,y).is_some() || self.metro_hit(x,y).is_some() {
                         winit::window::CursorIcon::Pointer
                     } else {
                         winit::window::CursorIcon::Default
@@ -404,6 +591,7 @@ impl App {
             }
             PointerInput::Press => {
                 self.pointer.pressed = None;
+                self.pointer.map_drag = None;
                 if modal {
                     self.clear_play_input();
                     self.pad.keyboard_used();
@@ -418,25 +606,64 @@ impl App {
                     if self.pointer_focus(target) {
                         self.pointer.layout = None;
                     }
-                    if panel == Panel::Taxi {
-                        taxi_hit = true;
+                    if !modal {
+                        overlay_hit = true;
                         self.pad.keyboard_used();
                         self.audio_gesture();
                     }
+                    if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
+                        self.pointer.map_drag=self.navigation_map.picture()
+                            .and_then(|p|native_navigation_map::Drag::begin(p.frame,[x,y]));
+                    }
                     self.pointer.pressed = Some(target);
+                } else if self.metro_pointer_ready(){
+                    overlay_hit=true;
+                    if let Some([x,y])=self.pointer.position && let Some(hit)=self.metro_hit(x,y){
+                        self.pad.keyboard_used();
+                        self.audio_gesture();
+                        if let Some(key)=self.metro_trip.action(hit){self.metro_action(key,false)?;}
+                        if let Some(w)=&self.window{w.request_redraw();}
+                    }
+                } else if let Some([x,y])=self.pointer.position && let Some(choice)=self.current_transit_pick(x,y){
+                    self.pad.keyboard_used();
+                    self.audio_gesture();
+                    self.transit_press(choice)?;
+                    overlay_hit=true;
+                } else if self.game_hud.stations().is_some(){
+                    self.game_hud.show_stations(None);
+                    overlay_hit=true;
                 }
             }
             PointerInput::Release => {
-                taxi_hit = panel == Panel::Taxi && self.pointer.pressed.is_some();
+                overlay_hit = !modal && self.pointer.pressed.is_some();
                 let target = self
                     .pointer
                     .position
                     .and_then(|[x, y]| self.pointer_target(x, y));
-                if let Some(target) = self.pointer.release(target) {
-                    if panel == Panel::StartMap {
+                let moved=self.pointer.map_drag.take().is_some_and(|drag|drag.moved());
+                if let Some(target) = self.pointer.release(target) && !moved {
+                    if matches!(panel,Panel::None|Panel::StartMap) && target.key==KeyCode::Space {
                         if let Some([x, y]) = self.pointer.position {
                             self.map_pointer(x, y)?;
                         }
+                    } else if panel==Panel::None && target.key==KeyCode::KeyR && let Some(item)=target.item {
+                        let was_open=self.game_hud.stations().is_some();
+                        self.game_hud.show_stations(None);
+                        let outcome=match item%RADIO_ACTIONS {
+                            0=>self.radio_tune(true),
+                            1=>self.radio_tune(false),
+                            2=>self.radio_command(audio::RadioCommand::Set(item/RADIO_ACTIONS==0)),
+                            3=>{
+                                if !was_open && let Some(live)=&self.radio {
+                                    self.game_hud.show_stations(Some(native_game_hud::StationList{
+                                        owner:target.witness,policy:live.station_policy(),
+                                    }));
+                                }
+                                Ok(())
+                            },
+                            code=>self.radio_command(audio::RadioCommand::Pick(code as i32-5)),
+                        };
+                        if let Err(error)=outcome {tracing::warn!(%error,"radio button refused");}
                     } else {
                         self.pointer_key(target.key, event_loop);
                     }
@@ -447,7 +674,11 @@ impl App {
             }
             PointerInput::Wheel { delta_y } => {
                 anyhow::ensure!(delta_y.is_finite(), "pointer wheel must be finite");
-                if delta_y != 0.
+                if delta_y!=0. && self.metro_pointer_ready() && self.metro_trip.phase()==Some(native_metro_trip::Phase::Pick){
+                    self.pad.keyboard_used();
+                    self.metro_action(if delta_y>0.{native_metro_trip::Key::Down}else{native_metro_trip::Key::Up},false)?;
+                    overlay_hit=true;
+                } else if delta_y != 0.
                     && self.pointer.layout.is_some()
                     && self.pointer.panel == panel
                     && !matches!(
@@ -473,14 +704,14 @@ impl App {
             }
         }
         if let Some(window) = &self.window {
-            if self.pointer_panel() == Panel::None {
+            if self.pointer_panel() == Panel::None && !matches!(input, PointerInput::Move {..}) {
                 window.set_cursor(winit::window::CursorIcon::Default);
             }
             if modal {
                 window.request_redraw();
             }
         }
-        Ok(modal || taxi_hit)
+        Ok(modal || overlay_hit)
     }
     /// Called before every gameplay/camera mouse branch. Winit supplies physical
     /// CursorMoved pixels already; there is no second DPI multiplication.
@@ -502,7 +733,7 @@ impl App {
                 button: MouseButton::Left,
                 state,
                 ..
-            } if modal || panel == Panel::Taxi => Some(if *state == ElementState::Pressed {
+            } => Some(if *state == ElementState::Pressed {
                 P::Press
             } else {
                 P::Release
@@ -512,7 +743,11 @@ impl App {
                 ..
             } if modal => Some(P::Cancel),
             WindowEvent::MouseInput { .. } if modal => return true,
-            WindowEvent::MouseWheel { delta, .. } if modal => {
+            WindowEvent::MouseWheel { .. } if self.navigation_map.active() && !modal => {
+                self.pointer.invalidate();
+                return false;
+            }
+            WindowEvent::MouseWheel { delta, .. } if modal || (self.metro_pointer_ready() && self.metro_trip.phase()==Some(native_metro_trip::Phase::Pick)) => {
                 let dpr = self.window.as_ref().map_or(1., |w| w.scale_factor());
                 native_overhead_zoom::wheel_delta(*delta, dpr)
                     .ok()
@@ -534,7 +769,7 @@ impl App {
         };
         if let Some(input) = input {
             match self.pointer_input(input, event_loop) {
-                Ok(true) if panel == Panel::Taxi => return true,
+                Ok(true) if !modal => return true,
                 Err(error) => tracing::debug!(%error,"pointer input refused"),
                 _ => {}
             }
@@ -595,6 +830,70 @@ const _: () = assert!(std::mem::size_of::<State>() <= 256);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn map_clicks_follow_the_printed_bilingual_labels_only() {
+        for line in ["ENTER CONFIRM  K STOP NAVIGATING  ESC BACK","ENTER POTVRDIT  K UKONČIT NAVIGACI  ESC ZPĚT"] {
+            assert_eq!(map_footer(4,line,5),Some(KeyCode::Enter));
+            assert_eq!(map_footer(4,line,20),Some(KeyCode::KeyK));
+            assert_eq!(map_footer(4,line,line.chars().count()-1),Some(KeyCode::Escape));
+            assert_eq!(map_footer(4,line,line.chars().count()),None);
+        }
+        let line="ARROWS PAN  +/- ZOOM    F FIND A PLACE";
+        assert_eq!(map_footer(5,line,31),Some(KeyCode::KeyF));
+        assert_eq!(map_footer(5,line,10),None);
+    }
+    #[test]
+    fn street_clicks_ignore_other_notices_and_car_or_station_changes(){
+        let lines=["base","turn","","next","distance","weather"].map(String::from);
+        assert_eq!(nav_rows(1,&lines),0b11010);
+        let s=Street {revision:1,nav:0,radio:Some((3,52,Some(0)))};
+        let line="[<][>][RADIO] [Kiss]   SHIFT R PREV";
+        for (col,button) in [(0,0),(2,0),(3,1),(5,1),(6,2),(12,2),(14,3),(19,3)] {
+            let press=s.radio_hit(3,col,52,Some(0),line,None).unwrap();
+            assert_eq!(press.item,Some(RADIO_ACTIONS+button));
+            assert!(s.radio_hit(3,col,51,Some(0),line,None).is_none());
+            assert!(s.radio_hit(3,col,52,None,line,None).is_none());
+        }
+        assert!(s.radio_hit(3,13,52,Some(0),line,None).is_none());
+        let list=native_game_hud::StationList{owner:52,policy:Default::default()};
+        let choices="[Radio off]             [ČRo Wave]";
+        assert_eq!(s.radio_hit(4,1,52,Some(0),choices,Some(list)).unwrap().item,Some(RADIO_ACTIONS+4));
+        assert_eq!(s.radio_hit(4,24,52,Some(0),choices,Some(list)).unwrap().item,Some(RADIO_ACTIONS+5));
+        assert!(s.radio_hit(4,24,52,Some(0),choices,None).is_none());
+    }
+    #[test]
+    fn mission_clicks_follow_the_visible_offer_and_never_switch_jobs_or_confirmations() {
+        for first in [0,1,4,5,9,10] {
+            let card=JobCard{id:(13,false),first,revision:6};
+            for line in ["J take the job - K another one - 9 s","DPAD> vzít práci - K jinou - 15 s"] {
+                let k=line.split_once(" - K ").unwrap().0.chars().count()+3;
+                for (column,key) in [(0,KeyCode::KeyJ),(k-1,KeyCode::KeyJ),(k,KeyCode::KeyK),(k+4,KeyCode::KeyK),(line.chars().count()-1,KeyCode::KeyJ)]{
+                    assert_eq!(card.hit(first+7,column,line).unwrap().key,key);
+                }
+                assert!(card.hit(first+8,0,line).is_none());
+                let pressed=card.hit(first,0,"Taxi");
+                let mut state=State {pressed,..Default::default()};
+                assert_eq!(state.release(card.hit(first+7,0,line)),pressed);
+                for id in [(14,false),(13,true)] {
+                    state.pressed=pressed;
+                    assert!(state.release(JobCard{id,..card}.hit(first,0,"Taxi")).is_none());
+                }
+            }
+        }
+    }
+    #[test]
+    fn corner_map_press_survives_redraw_but_not_modal_or_focus_changes() {
+        let map=Target{panel:Panel::None,item:None,key:KeyCode::KeyN,witness:2};
+        let mut state=State {pressed:Some(map),..Default::default()};
+        state.publish(Panel::None,None);
+        assert_eq!(state.release(Some(map)),Some(map));
+        state.pressed=Some(map);
+        state.publish(Panel::Pause,None);
+        assert_eq!(state.release(Some(map)),None);
+        state.pressed=Some(map);
+        state.cancel();
+        assert_eq!(state.release(Some(map)),None);
+    }
     #[test]
     fn published_pointer_requires_same_control_and_rejects_stale_capture() {
         let a = Target {

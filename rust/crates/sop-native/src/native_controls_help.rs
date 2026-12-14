@@ -117,8 +117,8 @@ impl Panel {
             "1 TŘETÍ OSOBA   2 SHORA   3 PRVNÍ   V PŘEPNOUT",
         ));
         self.lines[7].push_str(t(
-            "DRAG RIGHT MOUSE TO LOOK; WHEEL ZOOMS OVERHEAD",
-            "PRAVÁ MYŠ OTÁČÍ POHLED; KOLEČKO PŘIBLIŽUJE SHORA",
+            "CLICK LOOK  ESC RELEASE  RIGHT DRAG  WHEEL ZOOM",
+            "KLIK POHLED  ESC UVOLNIT  TAH PRAVÝM  KOLO ZOOM",
         ));
         self.lines[8].push_str(if context.photo {
             t(
@@ -191,8 +191,8 @@ impl Panel {
         });
         if context.radio {
             self.lines[11].push_str(t(
-                "R NEXT RADIO STATION    SHIFT R PREVIOUS",
-                "R DALŠÍ STANICE RÁDIA    SHIFT R PŘEDCHOZÍ",
+                "R NEXT   SHIFT R PREVIOUS   CLICK STATION NAME TO CHOOSE",
+                "R DALŠÍ   SHIFT R PŘEDCHOZÍ   VÝBĚR KLIKNUTÍM NA NÁZEV STANICE",
             ));
         }
         self.lines[12].push_str(t(
@@ -203,7 +203,7 @@ impl Panel {
             "F10 SOUND SETTINGS    F11 FIRST-PERSON SETTINGS",
             "F10 NASTAVENÍ ZVUKU    F11 PRVNÍ OSOBA",
         ));
-        self.lines[14].push_str(t("F1 / ESC / P CLOSE HELP", "F1 / ESC / P ZAVŘÍT NÁPOVĚDU"));
+        self.lines[14].push_str(t("ALT ENTER FULLSCREEN    F1 / ESC / P CLOSE HELP", "ALT ENTER CELÁ OBRAZOVKA    F1 / ESC / P ZAVŘÍT"));
         debug_assert!(self.lines.iter().all(|l| l.chars().count() <= 64));
     }
     pub fn credits_open(&self) -> bool {

@@ -172,11 +172,25 @@ impl Walker {
         blocked: impl Fn(f64, f64) -> bool,
         options: MotionOptions,
     ) -> Result<PlayerOutcomes, Waiting> {
+        self.try_update_swept(dt,ctl,support,world,blocked,options).map(|(outcomes,_)|outcomes)
+    }
+    /// A physical cast ends at the actual landing point. In particular a
+    /// return to the takeoff deck after hitting water is a separate event.
+    /// Keep that point transient and preserve the ordinary outcome/save ABI.
+    pub fn try_update_swept(
+        &mut self,
+        dt: f64,
+        ctl: Controls,
+        support: &mut Support,
+        world: &impl Ground,
+        blocked: impl Fn(f64, f64) -> bool,
+        options: MotionOptions,
+    ) -> Result<(PlayerOutcomes, Option<HelicopterLanding>), Waiting> {
         let previous = self.clone();
         let previous_support = support.clone();
         let result = (|| {
             ready(world, self.x, self.y)?;
-            let outcomes = if self.flight.is_some() {
+            let (outcomes,landing) = if self.flight.is_some() {
                 self.fly(dt, ctl, world, support, options.allow_deploy)?
             } else {
                 let waiting = std::cell::Cell::new(None);
@@ -211,12 +225,12 @@ impl Walker {
                 if let Some(point) = waiting.get() {
                     return Err(point);
                 }
-                PlayerOutcomes::default()
+                (PlayerOutcomes::default(),None)
             };
             // The retained helicopter candidate has not chosen its actual dry
             // bank yet. Do not query/place the old boarding fallback early:
             // Source searches first, and needs that fallback only on failure.
-            if outcomes.helicopter_landing.is_some_and(|l|l.water){return Ok(outcomes);}
+            if outcomes.helicopter_landing.is_some_and(|l|l.water){return Ok((outcomes,landing));}
             ready(world, self.x, self.y)?;
             support.track(world, self.x, self.y);
             let ground = support.view(world).height(self.x, self.y);
@@ -224,7 +238,7 @@ impl Walker {
                 self.z = f.height - ground;
             }
             self.phase = self.animation.phase;
-            Ok(outcomes)
+            Ok((outcomes,landing))
         })();
         match result {
             Ok(events) => Ok(events),
@@ -298,7 +312,7 @@ impl Walker {
         world: &impl Ground,
         support: &mut Support,
         allow_deploy: bool,
-    ) -> Result<PlayerOutcomes, Waiting> {
+    ) -> Result<(PlayerOutcomes, Option<HelicopterLanding>), Waiting> {
         let mut f = self.flight.expect("active flight");
         if ctl.jump && allow_deploy && !f.open {
             f.open = true;
@@ -366,8 +380,10 @@ impl Walker {
         f.height += f.vz * dt;
         f.peak = f.peak.max(f.height);
         let mut outcomes = PlayerOutcomes::default();
+        let mut landing=None;
         if f.height <= surface {
-            if f.helicopter{outcomes.helicopter_landing=Some(HelicopterLanding{water:wet,search:[nx,ny],point:[self.x,self.y,surface],flight:f,pose:self.flight_pose,velocity:[self.vx,self.vy]});}
+            landing=Some(HelicopterLanding{water:wet,search:[nx,ny],point:[self.x,self.y,surface],flight:f,pose:self.flight_pose,velocity:[self.vx,self.vy]});
+            if f.helicopter { outcomes.helicopter_landing=landing; }
             self.end_flight();
             outcomes.landed = true;
             let level = if wet {
@@ -390,7 +406,7 @@ impl Walker {
         } else {
             self.flight = Some(f);
         }
-        Ok(outcomes)
+        Ok((outcomes,landing))
     }
 }
 fn landing_damage(f:Flight,surface:f64)->f64{

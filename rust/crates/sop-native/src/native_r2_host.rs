@@ -96,11 +96,45 @@ pub(super) fn car_snapshot(key: Key, car: &Car, matrix: [[f64; 4]; 4], held: boo
 /// those blends too. Not a sampled-curve or skinned-exact collision claim.
 pub use crate::native_physics::people_primitives::PeoplePrimitives;
 impl App {
+    fn prepare_walker_flight(&mut self)->Result<bool>{
+        let w=&self.game.walker;
+        let prefix=self.r2_prefix.context("flight retained fixed credit absent")?;
+        if w.flight.is_none() && (self.game.driving || self.game.boarding.active()
+            || self.play_options().external_walker_motion || w.down>0. || w.z<=0.45
+            || !(w.jumping() || prefix.controls.jump)) {
+            return Ok(true);
+        }
+        let canopy=self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared());
+        if w.flight.is_some() && prefix.controls.jump && !canopy {
+            self.physics.r2_consumer_wait(Some("actual_bailout_canopy_picture"));
+            return Ok(false);
+        }
+        let mvp=self.mvp.as_ref().context("flight actual world absent")?;
+        if self.r2_people.as_ref().is_none_or(|p|!p.owns(&mvp.avatar)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
+        let primitive=self.r2_people.as_ref().unwrap().primitive(false,w.animation);
+        let stream=self.streaming.as_ref().context("flight actual graph owner")?;
+        let world=GroundView::new(&mvp.world,Some(stream));
+        let request=crate::native_player_air_main::FlightRequest{epoch:self.scene_epoch,sequence:self.physics.r2_next_sequence()?,dt:prefix.dt,controls:prefix.controls,primitive,canopy};
+        if !self.player_air.prepare_flight(&self.game,&world,&self.physics,stream.navigation.drive.budget(),request)? {
+            if let Some(point)=self.player_air.demand(){self.physics.plan_player_air_source(u64::from(self.scene_epoch),[[point[0]-4.,point[1]-4.],[point[0]+4.,point[1]+4.]])?;}
+            self.physics.r2_consumer_wait(Some("actual_bailout_source_or_static_cast"));
+            return Ok(false);
+        }
+        Ok(true)
+    }
     pub(super) fn prepare_r2_tick(&mut self) -> Result<bool> {
         let _cpu_phase = crate::native_cpu_phase("r2_prepare");
         let subphase = crate::native_cpu_phase("r2_prefix");
+        if self.game.driving && self.game.car_support.level.is_some_and(|l|l>0)
+            && let Some(stream)=&self.streaming
+            && crate::native_bridge::owners(&stream.coverage,&self.game,stream.index().tile)?
+                .any(|tile|stream.cache.resident(tile).is_none_or(|r|r.payload.is_none())){
+            self.physics.r2_consumer_wait(Some("bridge_roof_support"));
+            return Ok(false);
+        }
         if !self.retire_parking_tiles()?||!self.poll_live_parking()?{self.physics.r2_consumer_wait(Some("actual_source_tile_parking"));return Ok(false);}
-        if !self.prepare_parked_r2()?{return Ok(false);}
+        // Parked contacts need the full swept jump and descent on the first attempt.
+        if !self.prepare_walker_flight()? || !self.prepare_parked_r2()?{return Ok(false);}
         if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){
             contacts.cancel_external(crowd)?;
         }
@@ -151,17 +185,6 @@ impl App {
         }
 
         if self.r2_people.as_ref().is_none_or(|p|!p.owns(&mvp.avatar)){self.r2_people=Some(PeoplePrimitives::prepare(&mvp.avatar)?);}
-        if self.game.walker.flight.is_some_and(|f|f.helicopter){
-            let prefix=self.r2_prefix.context("bailout retained fixed credit absent")?;
-            let canopy=self.gpu.as_ref().is_some_and(|g|g.renderer.canopy_prepared());
-            if prefix.controls.jump&&!canopy{hold!("actual_bailout_canopy_picture");}
-            let primitive=self.r2_people.as_ref().unwrap().primitive(false,self.game.walker.animation);
-            let budget=self.streaming.as_ref().context("bailout actual graph owner")?.navigation.drive.budget();
-            if !self.player_air.prepare_flight(&self.game,&world,&self.physics,budget,crate::native_player_air_main::FlightRequest{epoch:self.scene_epoch,sequence:self.physics.r2_next_sequence()?,dt:prefix.dt,controls:prefix.controls,primitive,canopy})?{
-                if let Some(point)=self.player_air.demand(){self.physics.plan_player_air_source(u64::from(self.scene_epoch),[[point[0]-4.,point[1]-4.],[point[0]+4.,point[1]+4.]])?;}
-                hold!("actual_bailout_source_or_static_cast");
-            }
-        }
         // A constructor already drawn at the prior Source crowd phase can
         // await its real support/look while the next fixed prefix is held.
         // Park that exact, ready constructor before reserving ejections;
@@ -473,7 +496,10 @@ impl App {
                 input.push(candidate).map_err(|e|anyhow::anyhow!("R2 person capacity: {e:?}"))?;
             }
         }
-        if let Some(walker) = walker_snapshot { input.push(walker).map_err(|e|anyhow::anyhow!("R2 walker capacity: {e:?}"))?; }
+        if let Some(walker) = walker_snapshot {
+            let admitted=if self.player_air.flight_body().is_some(){input.push_flight(walker)}else{input.push(walker)};
+            admitted.map_err(|e|anyhow::anyhow!("R2 walker capacity: {e:?}"))?;
+        }
         if self.options.funiculars {
             if self.gpu.as_ref().is_none_or(|g|self.funicular.prepared.as_ref().is_none_or(|p|!g.renderer.funicular_ready(p))){hold!("actual_funicular_picture_owner");}
             if let Some(reason)=self.funicular.prepare_physics(self.progress.clock.t,&world,&near,&mut input)?{hold!(reason);}
@@ -591,20 +617,23 @@ impl App {
             Some((id,&v.car,matrix))
         }else{None};
         let prepared=crate::native_ridden_host::prepared(&ridden_plan,self.city_traffic.as_ref(),self.city_motion.as_ref().map(|m|&m.0),self.police.owner.as_ref(),self.medical.owner.as_deref(),self.fire.owner.as_deref(),&world)?;
-        let walker=(!self.game.driving&&!self.player_air.active()).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]));
+        let walker=if let Some(s)=self.player_air.flight_body(){
+            Some(([s.matrix[3][0],-s.matrix[3][2]],[s.velocity[0],-s.velocity[2]]))
+        }else{(!self.game.driving&&!self.player_air.active()).then_some(([self.game.walker.x,self.game.walker.y],[self.game.walker.vx,self.game.walker.vy]))};
         if !self.physics.prepare_r2_original_with_previous(u64::from(self.scene_epoch),original,matrix,walker,&input,self.standing_source.as_ref(),owned,&prepared,&ridden_plan.retired[..],previous,self.streaming.as_ref().map(|s|&s.cache))?
         {
             if let Some((contacts,crowd))=self.cycle_contacts.as_mut().zip(self.city_crowd.as_mut()){contacts.cancel_external(crowd)?;}
             self.r2_input=Some(input);
             return Ok(false);
         }
+        if self.player_air.flight_body().is_some()
+            && !self.physics.player_air_geometry_revision().is_some_and(|revision| self.player_air.flight_geometry_current(revision)) {
+            hold!("actual_player_air_static_owner_refined");
+        }
         if let Some(credit) = air_credit {
             let Some(revision) = self.physics.player_air_geometry_revision() else {
                 hold!("actual_player_air_static_owner_refined");
             };
-            if !self.player_air.flight_geometry_current(revision) {
-                hold!("actual_player_air_static_owner_refined");
-            }
             let owner = self.player_air.owner.as_deref_mut().context("aircraft retained owner")?;
             if !owner.geometry_current(revision)
                 && (self.physics.r2_next_sequence()? != credit.sequence
@@ -788,7 +817,7 @@ pub fn tick(
     fire:Option<&mut crate::native_fire::State>,
     plan:&crate::native_ridden_host::Plan,
     game: &mut Game,
-    world: &impl Ground,
+    world: &GroundView<'_>,
     ctl: Controls,
     dt: f64,
     options: PlayOptions,
@@ -820,6 +849,13 @@ pub fn tick(
         dt,
         options,
         |car, support, request, dt| -> Result<native_car::Step> {
+            let finish=|car:&mut sop_core::driving::Car,support:&mut sop_core::support::Support,mut step:native_car::Step|->Result<_>{
+                if request.controls.is_some(){
+                    step.impact=step.impact.max(crate::native_bridge::landing(world,car,support)?);
+                }
+                support.track(world,car.x,car.y);
+                Ok(step)
+            };
             if !original_present{
                 let out=if let Some(id)=owned_id{
                     ensure!(player_city==Some(id),"R2 actual no-Original current key");
@@ -828,21 +864,20 @@ pub fn tick(
                     let out=request.advance_legacy(car,support,world,dt,options).map_err(|e|anyhow::anyhow!("R2 actual other current body: {e:?}"))?;
                     physics.run_r2_without_original(epoch,None,input,options.road_conditions,&mut borrowed.riders)?;out
                 };
-                support.track(world,car.x,car.y);Ok(out)
+                finish(car,support,out)
             }else if original_in_game {
                 let step=if let Some(id)=owned_id{
                     let v=borrowed.loose_owned.as_deref_mut().context("R2 loose vehicle owner absent")?;
                     let(step,_)=physics.run_r2_pair_ridden(epoch,car,request.controls,Some((id,&mut v.car,None)),input,options.road_conditions,&mut borrowed.riders)?;
                     v.support.track(world,v.car.x,v.car.y);step
                 }else{physics.run_r2_pair_ridden(epoch,car,request.controls,None,input,options.road_conditions,&mut borrowed.riders)?.0};
-                support.track(world, car.x, car.y);
-                Ok(step)
+                finish(car,support,step)
             } else {
                 let parked=player.parked_mut().context("R2 actual parked Hatch absent")?;
                 let out=if let Some(id)=owned_id{
                     ensure!(player_city==Some(id),"R2 hosted vehicle key mismatch");
                     let(_,out)=physics.run_r2_pair_ridden(epoch,&mut parked.car,None,Some((id,car,request.controls)),input,options.road_conditions,&mut borrowed.riders)?;
-                    support.track(world,car.x,car.y);out.context("R2 owned vehicle readback absent")?
+                    finish(car,support,out.context("R2 owned vehicle readback absent")?)?
                 }else{
                     let out=request.advance_legacy(car,support,world,dt,options).map_err(|e|anyhow::anyhow!("R2 other legacy actor: {e:?}"))?;
                     physics.run_r2_pair_ridden(epoch,&mut parked.car,None,None,input,options.road_conditions,&mut borrowed.riders)?;out

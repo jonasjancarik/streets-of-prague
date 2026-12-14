@@ -160,17 +160,22 @@ impl Ready {
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
         models: impl Iterator<Item = &'a GpuModel>,
-        matrix: [[f32; 4]; 4],
+        main:crate::source_scene::MainView<'_>,
         stats: &mut crate::diagnostics::DrawStats,
     ) {
         for model in models {
-            if !model.visible(matrix) {
+            if !model.visible(*main.matrix) {
                 stats.landmark_culled += 1;
                 continue;
             }
             let Some(source) = model.source.upgrade() else {
                 continue;
             };
+            if main.hidden(model.bounds) {
+                stats.landmark_culled+=1;
+                stats.omitted_street_part(source.model.primitives.iter().map(|p|u64::from(p.triangles)).sum());
+                continue;
+            }
             pass.set_vertex_buffer(0, model.vertices.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
             for part in &source.model.primitives {

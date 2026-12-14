@@ -32,14 +32,12 @@ impl PassengerHud {
         first.clear();
         second.clear();
         if let Some(left) = self.decision {
-            let sep = self.text(",", " ");
             let _ = write!(
                 first,
-                "{}  B {} ({}{sep}{:03} Kč)",
+                "{}  B {} ({})",
                 self.text("Ticket inspection!", "Revize!"),
                 self.text("pay the fine", "zaplatit pokutu"),
-                FINE as u32 / 1000,
-                FINE as u32 % 1000
+                sop_core::money::kc(FINE,self.lang==Lang::Cs)
             );
             let _ = write!(
                 second,

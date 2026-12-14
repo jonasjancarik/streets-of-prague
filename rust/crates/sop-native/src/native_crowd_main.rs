@@ -281,7 +281,8 @@ fn scatter_inner(crowd:&mut native_crowd::NativeCrowd,stream:&Streaming,mvp:&Mvp
             let pts=&edge.raw().pts;let p=pts[pts.len()/2];
             if (p[0]-at[0]).hypot(p[1]-at[1])<330. {draw+=edge.path().length()*field.pull_with_beyond(edge,|x,y|stream.built_up_busy(x,y))?;}
         }
-        let want=settings.wanted(draw,40.)?;
+        let Some(few)=crate::native_country::people(stream,at,&tiles) else {return Ok(false);};
+        let want=settings.wanted(draw,few)?;
         stream.coverage.around(at,if only_far {330_f64.min(radius+90.)}else{330.*0.6},&mut tiles)?;
         let Ok(near)=stream.navigation.near(&tiles)else{return Ok(false);};
         let n=near.walk_shared().count();

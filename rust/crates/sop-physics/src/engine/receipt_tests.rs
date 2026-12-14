@@ -191,6 +191,27 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     scene.expect(1, next).unwrap();
     scene.install(1, next, neighbor_cooked).unwrap();
     let receipt = tile.bins.as_ref().unwrap().as_ref().unwrap();
+    // Real neighbouring resident, with 2_2 serving as the retained Home.
+    // The 2_1 ticket must match before publishing any additional collider.
+    let input=actors::Inputs::default();
+    let mapped=receipt.instances().iter().find(|r|r.row==905).unwrap();
+    let at=[f64::from(mapped.matrix[12]),-f64::from(mapped.matrix[14])];
+    let bins_for=|t:Ticket|(t==ticket).then_some(receipt);
+    scene.set_r2_walker_support(Some((at,[6.,0.]))).unwrap();
+    scene.prepare_r2_support_original(None,None).unwrap();
+    assert_eq!(scene.reconcile_bins(1,next.tile,&input,|_|None),Err(Error::StaleTicket));
+    assert!(scene.poses().is_empty());
+    scene.reconcile_bins(1,next.tile,&input,bins_for).unwrap();
+    let fixed=scene.props.iter().find(|p|p.row==Some(905)).unwrap().body.body;
+    assert!(!scene.backend.world.bodies[fixed].is_dynamic());
+    scene.reconcile_bins(1,next.tile,&input,bins_for).unwrap();
+    assert_eq!(scene.props.iter().find(|p|p.row==Some(905)).unwrap().body.body,fixed);
+    scene.set_r2_walker_support(None).unwrap();
+    scene.prepare_r2_support_original(None,None).unwrap();
+    scene.reconcile_bins(1,next.tile,&input,bins_for).unwrap();
+    assert!(!scene.backend.world.bodies.contains(fixed));
+    assert!(scene.poses().is_empty());
+    assert_eq!(scene.steps(),0);
     for row in [905, 906] {
         scene
             .add_bin(
@@ -253,9 +274,114 @@ fn actual_ujezd_capture_cooks_within_existing_r1_caps() {
     assert_eq!(accepted.dent_force,speed*0.05);
     assert_eq!(accepted.notice.is_some(),speed*0.3>=1.2);
     assert!(scene.props.iter().find(|p|p.row==Some(905)).unwrap().detached);
+    // The second real row remains fixed through the car case. A walker
+    // must use its existing lease and body, including across a repeated call.
+    let target=scene.props.iter().find(|p|p.row==Some(906)).unwrap();
+    assert!(!target.detached);
+    let handle=target.body.body;
+    let piece=|scene:&Scene|scene.loose_pieces(1).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
+    let initial=piece(&scene);
+    assert_eq!(initial.len(),1);
+    assert!(scene.loose_pieces(2).is_err());
+    let fixed_pose=scene.poses().iter().find(|p|p.row==906).unwrap().model;
+    let [x,y,z,_]=fixed_pose[3];
+    let (c,s)=(fixed_pose[0][0],-fixed_pose[0][2]);
+    let mut walker=sop_core::player::Walker{x:x-c*0.9,y:-z-s*0.9,vx:c*4.99,vy:s*4.99,..Default::default()};
+    scene.kick_bins(1,&walker,Some(y+0.04),&mut||panic!("slow"),|_,_|panic!("slow")).unwrap();
+    walker.vx=6.*c;
+    walker.vy=6.*s;
+    scene.kick_bins(1,&walker,Some(y+2.),&mut||panic!("above"),|_,_|panic!("above")).unwrap();
+    let mut draws=0;
+    let mut notes=0;
+    for _ in 0..2 {
+        scene.kick_bins(1,&walker,Some(y+0.04),&mut||{draws+=1;0.75},|k,_|{
+            notes+=1;
+            assert_eq!((k.row,k.spill),(906,7));
+            assert!((k.speed-1.8).abs()<1e-8);
+            let want=1.15*6./(1./80.+1./25.)/25.;
+            assert!((k.velocity[0]-c*want).hypot(k.velocity[1]-s*want)<1e-7,"{:?}",k.velocity);
+        }).unwrap();
+    }
+    assert_eq!((draws,notes),(1,1));
+    let live=piece(&scene);
+    assert_eq!(live.len(),2);
+    let loose=live.iter().find(|p|p.piece_key!=initial[0].piece_key).unwrap();
+    assert!(loose.piece_key>initial[0].piece_key);
+    assert!(loose.car_key.is_none());
+    assert_eq!(loose.kind,sop_core::traffic::ObstacleKind::Piece);
+    let centre=scene.backend.world.bodies[handle].translation();
+    assert_eq!([loose.x,loose.z.unwrap(),-loose.y],centre.to_array());
+    let [a,_,b]=assets.half();
+    assert_eq!(loose.r,(a.min(b)*0.6+a.max(b)*0.4).max(0.3)+0.25);
+    let pose=scene.poses().iter().find(|p|p.row==906).unwrap();
+    assert!(pose.detached && !pose.sleeping);
+    assert_eq!(pose.model,fixed_pose);
+    assert_eq!([loose.vx,-loose.vy],[pose.linear_velocity[0],pose.linear_velocity[2]]);
+    assert!((pose.angular_velocity[1]-0.3).abs()<1e-7,"{:?}",pose.angular_velocity);
+    assert_eq!(scene.props.iter().find(|p|p.row==Some(906)).unwrap().body.body,handle);
+    let detached:Vec<_>=scene.props.iter().filter(|p|p.detached).map(|p|(p.row,p.body.body)).collect();
+    assert!(detached.contains(&(Some(906),handle)));
+    scene.reconcile_bins(1,next.tile,&input,bins_for).unwrap();
+    assert_eq!(scene.props.iter().filter(|p|p.detached).map(|p|(p.row,p.body.body)).collect::<Vec<_>>(),detached);
+    assert!(piece(&scene).iter().any(|o|o.piece_key==loose.piece_key));
     prop_impacts::exercise_pair_fixture(&assets,receipt);
     npc_prop_impacts::exercise_scene_fixture(&tile,assets.clone(),receipt);
     assert_eq!(scene.steps(),before+60);assert!(car.external_motion.unwrap().wheel_contact.into_iter().any(|v|v));
+    // A non-helicopter descent shares this scene with the still-live hatch.
+    // The target comes from the same Source step that drives the host.
+    let mut w=sop_core::player::Walker{x:car.x,y:car.y,h:0.6,..Default::default()};
+    let mut floor=sop_core::support::Support::default();
+    floor.track(&*tile.world,w.x,w.y);
+    let height=floor.height.unwrap()+8.;
+    w.flight=Some(sop_core::flight::Flight{height,peak:height,vz:-4.,inflation:0.,open:false,from_x:w.x,from_y:w.y,deck:0,helicopter:false});
+    let pose_at=|w:&sop_core::player::Walker|glam::DMat4::from_rotation_translation(glam::DQuat::from_rotation_y(w.h),glam::dvec3(w.x,w.flight.unwrap().height,-w.y)).to_cols_array_2d();
+    let mut actor=actors::Snapshot{key:actors::Key::Walker,primitive:actors::Primitive::Capsule{radius:0.3,half_segment:0.5,offset:0.8},
+        matrix:pose_at(&w),velocity:[0.;3],angular_velocity:[0.;3],mass:0.};
+    let (result,landing)=w.try_update_swept(DT,sop_core::driving::Controls{steer:0.8,jump:true,..Default::default()},
+        &mut floor,&*tile.world,|_,_|panic!("airborne"),sop_core::flight::MotionOptions{figure_size:1.,allow_deploy:true}).unwrap();
+    assert!(w.flight.unwrap().open && w.flight.unwrap().height<height && landing.is_none() && !result.landed);
+    let end=actors::Snapshot{matrix:pose_at(&w),..actor};
+    assert!(scene.cast_flight_person(1,&actor,&end,None).unwrap().is_none());
+    actor.velocity=std::array::from_fn(|i|(end.matrix[3][i]-actor.matrix[3][i])/DT);
+    actor.angular_velocity[1]=sop_core::network::turn_of(0.6,w.h)/DT;
+    let mut airborne=actors::Inputs::default();
+    airborne.push_flight(actor).unwrap();
+    let matrix=sop_core::presentation::car_transform(&car,&support,&*tile.world).unwrap().render_matrix_f64().to_cols_array_2d();
+    scene.prepare_r2(1,&car,matrix,&airborne).unwrap();
+    assert!(scene.prepare_r2_contact_budget(1).unwrap());
+    scene.run_r2(1,&mut car,None,&airborne,Default::default()).unwrap();
+    let (_,handle)=scene.r2.as_ref().unwrap().walker_body().unwrap();
+    let(actual,q)=scene.backend.pose(handle);
+    assert!(scene.flight_person_readback(1,before+61,&end),"step {} requested {actor:?} expected {end:?} read {actual:?} {q:?} v {:?}",scene.steps(),scene.backend.velocity(handle));
+    assert!(!scene.flight_person_readback(1,before+61,&actor));
+    scene.take_r2_prop_impacts(1).unwrap();
+    scene.acknowledge_r2(1).unwrap();
+    assert!(!scene.flight_person_readback(1,before+61,&end));
+    assert!(scene.flight_contact_motion(1,before+61,&actor).is_none());
+    // Separate controlled contact input at the actual current hatch roof.
+    // Keep the real hatch and prop owners running throughout.
+    let roof=&scene.backend.world.colliders[scene.r2_body().unwrap().collider];
+    let top=roof.shape().compute_local_aabb().maxs.y;
+    let here=roof.position().transform_point(rapier3d_f64::math::Vector::new(0.,top-0.01,0.));
+    let falling=actors::Snapshot{matrix:glam::DMat4::from_translation(glam::DVec3::from_array(here.to_array())).to_cols_array_2d(),
+        velocity:[0.,-9.,0.],angular_velocity:[0.;3],..actor};
+    airborne.clear();
+    let matrix=sop_core::presentation::car_transform(&car,&support,&*tile.world).unwrap().render_matrix_f64().to_cols_array_2d();
+    scene.prepare_r2(1,&car,matrix,&airborne).unwrap();
+    assert!(scene.r2.as_ref().unwrap().walker_body().is_none());
+    airborne.push_flight(falling).unwrap();
+    scene.prepare_r2(1,&car,matrix,&airborne).unwrap();
+    assert!(scene.prepare_r2_contact_budget(1).unwrap());
+    scene.run_r2(1,&mut car,None,&airborne,Default::default()).unwrap();
+    let (position,velocity)=scene.flight_contact_motion(1,before+62,&falling).expect("physical roof contact");
+    assert!(velocity[1]>-9. && position[1]>here.y-9.*DT);
+    assert!(scene.flight_contact_motion(1,before+62,&actor).is_none());
+    assert!(scene.flight_contact_motion(1,before+61,&falling).is_none());
+    let mut solved=falling;
+    solved.matrix[3][..3].copy_from_slice(&position);
+    assert!(scene.flight_person_readback(1,before+62,&solved));
+    scene.take_r2_prop_impacts(1).unwrap();
+    scene.acknowledge_r2(1).unwrap();
     assert!(scene.status().owned_bytes<=R2_OWNER_RECORD_BYTES);assert!(scene.status().shape_reservation_bytes<=63*1024*1024);
     eprintln!("actual R2 Source Home owner={} shape={} primitiveCapacity={} records={}",scene.status().owned_bytes,scene.status().shape_reservation_bytes,r2::SHAPE_CAPACITY_BYTES,r2::records_capacity_bytes(scene.limits));
 }

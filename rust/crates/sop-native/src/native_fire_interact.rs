@@ -174,7 +174,7 @@ impl App {
             crowd,
             &stream.navigation,
             &stream.coverage,
-            self.lighting_state.map_or(0., |s| s.dark),
+            self.visibility_loss,
             &mut || self.random.draw(),
         )?;
         Ok(true)

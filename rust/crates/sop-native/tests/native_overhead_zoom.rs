@@ -16,6 +16,55 @@ fn camera() -> Camera {
     }
 }
 #[test]
+fn continuous_source_camera_across_a_ride_flight_and_return_to_street() {
+    use sop_app::overhead_zoom::Subject::*;
+    let mut zoom=State::default();
+    let mut x=18.;
+    let mut y=9.;
+    let mut z=22.;
+    let mut height=100.;
+    assert!(zoom.scene_frame().is_err());
+    for (subject,lead,wanted,actor_z,dt) in [
+        (Foot,0.3,100.,22.,0.04),
+        (Tram(4.),0.5,161.,24.,0.05),
+        (Drive(15.),0.7,171.,23.,0.08),
+        (Foot,0.3,100.,25.,0.01),
+        (Helicopter{speed:24.,above_ground:62.},0.7,252.,21.,0.05),
+        (Foot,0.3,100.,78.,0.03),
+        (Foot,0.3,100.,12.,0.),
+    ] {
+        zoom.advance_scene(9,subject,[18.,9.],[3.,-4.],dt,|_,_|Some(actor_z)).unwrap();
+        x+=(18.+3.*lead-x)*dt*4.;
+        y+=(9.-4.*lead-y)*dt*4.;
+        z+=(actor_z-z)*dt*3.;
+        height+=(wanted-height)*dt*if wanted>height{1.6}else{0.9};
+        let frame=zoom.scene_frame().unwrap();
+        for (a,b) in frame.eye.into_iter().zip([x,z+height,-y+0.001]){
+            assert!((a-b).abs()<1e-10);
+        }
+        let good=frame.eye;
+        assert!(zoom.advance_scene(9,subject,[99.,9.],[3.,-4.],0.1,|_,_|None).is_err());
+        assert_eq!(zoom.scene_frame().unwrap().eye,good);
+    }
+    zoom.pad(2.).unwrap();
+    zoom.advance_scene(9,Helicopter{speed:24.,above_ground:62.},[18.,9.],[3.,-4.],1.,|_,_|Some(21.)).unwrap();
+    assert_eq!(zoom.height(),442.); // Zoom scales clearance, never the aircraft's altitude.
+    let accepted=zoom.viewpoint(9).unwrap();
+    zoom.rebind_player(10,[18.,9.],[18.,9.]);
+    assert_eq!(zoom.viewpoint(10),Some(accepted));
+    assert_eq!(zoom.viewpoint(9),None);
+    zoom.rebind_player(11,[18.,9.],[92.,9.]);
+    assert_eq!(zoom.viewpoint(11),None);
+    zoom.advance_scene(11,Foot,[92.,9.],[0.,0.],0.,|_,_|Some(45.)).unwrap();
+    zoom.detach();
+    assert!(zoom.scene_frame().is_err());
+    zoom.advance_scene(9,Foot,[1000.,800.],[0.,0.],0.,|_,_|Some(42.)).unwrap();
+    assert_eq!(zoom.scene_frame().unwrap().target,[1000.,42.,-800.]);
+    zoom.advance_scene(10,Foot,[12.,-4.],[0.,0.],0.,|_,_|Some(23.)).unwrap();
+    assert_eq!(zoom.scene_frame().unwrap().target,[12.,23.,4.]);
+}
+
+#[test]
 fn driving_interpolates_real_speed_and_uses_one_height_for_draw_and_radius() {
     let mut zoom = State::default();
     let mut height = 100.;
