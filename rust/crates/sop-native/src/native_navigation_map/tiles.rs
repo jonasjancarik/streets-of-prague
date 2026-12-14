@@ -47,7 +47,7 @@ impl Drop for Request {
 struct Store {
     rows: VecDeque<(Key, Vec<u8>)>,
     template: Option<String>,
-    fonts: Option<Fonts>,
+    fonts: Fonts,
     used: usize,
     credit: TemporaryCpu,
 }
@@ -92,7 +92,12 @@ async fn fetch(client: &reqwest::Client, url: &str, limit: usize) -> Result<Vec<
     ensure!(!data.is_empty(), "empty poster reply");
     Ok(data)
 }
-async fn load_fonts(client: &reqwest::Client, cancelled: &AtomicBool) -> Result<Fonts> {
+async fn load_fonts(
+    client: &reqwest::Client,
+    cancelled: &AtomicBool,
+    fonts: &mut Fonts,
+    pages: Vec<(usize, usize)>,
+) -> Result<()> {
     async fn part(client: &reqwest::Client, face: usize, page: usize) -> Result<Vec<u8>> {
         let url = format!(
             "https://tiles.openfreemap.org/fonts/Noto%20Sans%20{}/{}-{}.pbf",
@@ -102,19 +107,26 @@ async fn load_fonts(client: &reqwest::Client, cancelled: &AtomicBool) -> Result<
         );
         fetch(client, &url, 524288).await
     }
-    let mut fonts = Fonts::default();
-    for page in 0..2 {
+    let pending: Vec<_> = pages
+        .into_iter()
+        .filter(|&(face, page)| !fonts.loaded(face, page))
+        .collect();
+    for group in pending.chunks(3) {
         ensure!(!cancelled.load(Ordering::Acquire), "poster superseded");
-        let (a, b, c) = tokio::try_join!(
-            part(client, 0, page),
-            part(client, 1, page),
-            part(client, 2, page)
-        )?;
-        for (face, data) in [a, b, c].iter().enumerate() {
-            fonts.decode(face, page, data)?;
+        let request = |i: usize| async move {
+            let Some(&(face, page)) = group.get(i) else {
+                return Ok(None);
+            };
+            part(client, face, page)
+                .await
+                .map(|data| Some((face, page, data)))
+        };
+        let (a, b, c) = tokio::try_join!(request(0), request(1), request(2))?;
+        for (face, page, data) in [a, b, c].into_iter().flatten() {
+            fonts.decode(face, page, &data)?;
         }
     }
-    Ok(fonts)
+    Ok(())
 }
 impl Store {
     fn load(
@@ -161,10 +173,10 @@ impl Store {
             self.used += data.capacity();
             self.rows.push_back((key, data));
         }
-        if self.fonts.is_none() {
-            self.fonts = Some(rt.block_on(load_fonts(&client, cancelled))?);
-        }
-        let pixels = Arc::new(builder.finish(self.fonts.as_ref().unwrap())?);
+        let pages = builder.font_pages()?;
+        rt.block_on(load_fonts(&client, cancelled, &mut self.fonts, pages))?;
+        ensure!(!cancelled.load(Ordering::Acquire), "poster superseded");
+        let pixels = Arc::new(builder.finish(&self.fonts)?);
         credit.shrink_to(pixels.rgba.capacity() + pixels.names.retained_bytes() + 4096)?;
         Ok(Published { pixels, credit })
     }
@@ -179,7 +191,7 @@ impl Maps {
     pub(super) fn status(&self) -> serde_json::Value {
         serde_json::json!({"loading":self.pending.is_some(),"error":self.error,
             "tiles":self.ready.as_ref().map(|p|p.pixels.tiles),"features":self.ready.as_ref().map(|p|p.pixels.features),"labels":self.ready.as_ref().map(|p|p.pixels.labels),
-            "cache_bytes":self.cache.as_ref().map(|s|s.used),"sheet_bytes":self.ready.as_ref().map(|p|p.credit.bytes())})
+            "font_bytes":self.cache.as_ref().map(|s|s.fonts.retained_bytes()),"cache_bytes":self.cache.as_ref().map(|s|s.used),"sheet_bytes":self.ready.as_ref().map(|p|p.credit.bytes())})
     }
     pub(super) fn refresh(
         &mut self,
@@ -264,7 +276,7 @@ impl Maps {
             Store {
                 rows: VecDeque::with_capacity(128),
                 template: None,
-                fonts: None,
+                fonts: Fonts::default(),
                 used: 0,
                 credit,
             }

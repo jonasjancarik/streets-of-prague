@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R494 map labels and zoom (14 Dec 2026)
+
+The start and N maps follow bends per glyph with upright reading order, enforce street-name angle limits and wrap long place labels at word boundaries without splitting the pick. Glyph requests follow the names and faces in the actual view with bounded BMP ranges, credits, cancellation and cache charges. Wheel zoom retains the point under the cursor. Reopening retains camera scale with the Source minimum zoom 15 around a selected spot or actor. Closing still releases sheet resources.
+
+Six world tests including the real 991-feature tile passed with 51 labels and three required pages. The live two-tile Prague pan showed 2,216 features and 29 labels, 457,881 bytes of font charge versus 877,647 for the six preloaded ranges, and returned cache credit. Native input and map tests passed (29), as did strict native and shared checks. Reviewed the generated sheet. Ordinary game interaction, disconnected operation and complete label placement parity remain open.
+
 ## R493 bridge water recovery (14 Dec 2026)
 
 Plan 042 physical adaptation of car.ts physicalStep/overSide. A real water crossing now retires the driven four-wheeler only after contact acknowledgement, then returns the same vehicle profile and ownership at the retained, fully planted deck sample with Source rest velocity and splash notice. The deck stays pinned. No live body is repositioned or stepped twice. A settled rollover ends the crossing on the same body. Controlled TypeScript calls reproduced a shared premature landing while still touching the inner parapet. The physical caller and tiles.ts admit this input, but its live Source incidence is unknown. Keep the crossing while Rapier wheel support, the original deck and its wall rim still agree.

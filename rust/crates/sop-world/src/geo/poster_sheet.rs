@@ -120,13 +120,14 @@ impl Plan {
 }
 #[derive(Default)]
 pub struct Names {
-    streets: Vec<(Box<str>, Box<[Point]>)>,
+    streets: Vec<(Box<str>, std::sync::Arc<[Point]>)>,
+    water_bytes: usize,
     places: Vec<(Box<str>, Point)>,
     bytes: usize,
 }
 impl Names {
     fn add_street(&mut self, name: &str, line: &[Point]) -> Result<()> {
-        let charge = name.len() + std::mem::size_of_val(line);
+        let charge = name.len() + std::mem::size_of_val(line) + 2 * size_of::<usize>();
         ensure!(
             self.streets.len() < 32768 && self.bytes + charge <= 8 * 1024 * 1024,
             "poster hit geometry budget"
@@ -145,7 +146,7 @@ impl Names {
     }
     pub fn retained_bytes(&self) -> usize {
         self.bytes
-            + self.streets.capacity() * std::mem::size_of::<(Box<str>, Box<[Point]>)>()
+            + self.streets.capacity() * std::mem::size_of::<(Box<str>, std::sync::Arc<[Point]>)>()
             + self.places.capacity() * std::mem::size_of::<(Box<str>, Point)>()
             + self.places.iter().map(|(n, _)| n.len()).sum::<usize>()
     }
@@ -200,6 +201,9 @@ impl Builder {
         )?;
         self.next += 1;
         Ok(())
+    }
+    pub fn font_pages(&self) -> Result<Vec<(usize, usize)>> {
+        paint::labels::needed(&self.candidates)
     }
     pub fn finish(mut self, fonts: &Fonts) -> Result<Sheet> {
         ensure!(self.next == self.plan.tiles.len(), "incomplete poster");
@@ -257,6 +261,8 @@ mod tests {
         let mut b = Builder::new(p);
         let bytes = std::fs::read(std::env::var("SOP_TEST_POSTER_TILE").unwrap()).unwrap();
         b.add(k, &bytes).unwrap();
+        let pages = b.font_pages().unwrap();
+        eprintln!("Source glyph pages {pages:?}");
         let mut fonts = Fonts::default();
         let base = std::env::var("SOP_TEST_POSTER_TILE")
             .unwrap()
@@ -268,6 +274,8 @@ mod tests {
                 fonts.decode(face, page, &bytes).unwrap();
             }
         }
+        assert!(pages.iter().all(|&(f, p)| fonts.loaded(f, p)));
+        eprintln!("Preloaded font charge {}", fonts.retained_bytes());
         let sheet = b.finish(&fonts).unwrap();
         eprintln!("Source labels {}", sheet.labels);
         assert!(sheet.labels > 10);

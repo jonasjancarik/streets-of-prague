@@ -109,6 +109,7 @@ pub(super) struct State {
     map_drag: Option<native_navigation_map::Drag>,
 }
 impl State {
+    pub(super) fn map_position(&self)->Option<[f64;2]>{self.position}
     fn release(&mut self, target: Option<Target>) -> Option<Target> {
         let pressed = self.pressed.take();
         pressed.filter(|_| pressed == target)

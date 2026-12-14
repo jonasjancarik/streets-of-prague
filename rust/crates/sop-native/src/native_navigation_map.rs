@@ -150,6 +150,9 @@ pub struct State {
     latitude: f64,
     pick_radius: f64,
     fit_on_open: bool,
+    // Source reuses MapLibre between openings. Remember only the camera,
+    // never the tile cache, selected destination or prepared sheet.
+    previous_view: Option<([f64;2],f64)>,
     start:bool,
     fit_city:bool,
     zoom_range:[f64;2],
@@ -193,6 +196,7 @@ impl State {
             .is_some_and(|p| Arc::ptr_eq(&p.index, index))
         {
             self.prepared = Some(Prepared::new(index, nav)?);
+            self.previous_view=None;
         }
         for row in &mut self.rows {
             if row.capacity() < 256 {
@@ -221,6 +225,14 @@ impl State {
         self.fit_city=fit_city;
     }
     pub fn action(&mut self, action: Action) -> Result<Outcome> {
+        self.action_at(action,None)
+    }
+    pub(super) fn wheel(&mut self,zoom_in:bool,pixel:Option<[f64;2]>)->Result<()> {
+        ensure!(!self.search_active(),"close place search first");
+        self.action_at(if zoom_in {Action::ZoomIn}else{Action::ZoomOut},pixel)?;
+        Ok(())
+    }
+    fn action_at(&mut self, action:Action,pixel:Option<[f64;2]>)->Result<Outcome>{
         ensure!(self.active, "map is closed");
         let mut out = Outcome {
             goal: None,
@@ -253,8 +265,15 @@ impl State {
             Action::Right => self.centre[0] += self.half_height * 0.2,
             Action::Up => self.centre[1] += self.half_height * 0.2,
             Action::Down => self.centre[1] -= self.half_height * 0.2,
-            Action::ZoomIn => self.half_height = (self.half_height / 1.5).max(self.zoom_range[0]),
-            Action::ZoomOut => self.half_height = (self.half_height * 1.5).min(self.zoom_range[1]),
+            Action::ZoomIn | Action::ZoomOut => {
+                let next=if matches!(action,Action::ZoomIn) {
+                    (self.half_height/1.5).max(self.zoom_range[0])
+                }else{(self.half_height*1.5).min(self.zoom_range[1])};
+                if let (Some(frame),Some(pixel))=(self.frame,pixel){
+                    self.centre=hits::zoom_centre(Frame{centre:self.centre,half_height:self.half_height,..frame},pixel,next)?;
+                }
+                self.half_height=next;
+            }
         }
         let index = &self.prepared.as_ref().unwrap().index;
         for k in 0..2 {
@@ -449,16 +468,26 @@ impl State {
         if self.dirty || self.revision != Some(nav.revision()) || self.frame.is_some_and(|f|(f.width,f.height,f.dpr)!=(width,height,dpr.clamp(0.5,2.))) {
             let scale = dpr.clamp(0.5, 2.);
             let rect = sop_render::navigation_map::rect(width, height, scale)?;
-            if self.fit_on_open && self.fit_city{
+            if self.fit_on_open && self.fit_city && let Some((centre,_))=self.previous_view {
+                self.centre=centre;
+            }else if self.fit_on_open && self.fit_city{
                 (self.centre,self.half_height)=hits::fit(rect,scale,&p.outline[..p.city.rings[0].len()/2]);
             }
             self.latitude = p.projection.to_lon_lat(self.centre[0], self.centre[1])?[1];
             self.zoom_range=hits::range(rect.height,scale,self.latitude);
-            if self.fit_on_open && !self.fit_city{
-                self.half_height = hits::initial_extent(rect.height, scale, self.latitude);
+            let base=hits::initial_extent(rect.height, scale, self.latitude);
+            if self.fit_on_open {
+                if let Some((_,ratio))=self.previous_view{
+                    self.half_height=base*if self.fit_city{ratio}else{ratio.min(1.)};
+                }else if !self.fit_city{self.half_height=base;}
+            }else if let Some(f)=self.frame && (f.width,f.height,f.dpr)!=(width,height,scale)
+                && let Some((_,ratio))=self.previous_view {
+                // Preserve pending wheel input even on a resize before redraw.
+                self.half_height*=ratio*base/f.half_height;
             }
             self.fit_on_open=false;
             self.half_height=self.half_height.clamp(self.zoom_range[0],self.zoom_range[1]);
+            self.previous_view=Some((self.centre,self.half_height/base));
             p.roads.reset_scene();
             let radius = (self.half_height * 1.5).min(5000.);
             p.roads.update(

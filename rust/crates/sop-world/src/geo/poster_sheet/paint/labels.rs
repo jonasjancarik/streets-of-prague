@@ -5,7 +5,21 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeMap;
 pub const STACKS: [&str; 3] = ["Regular", "Bold", "Italic"];
 #[derive(Default)]
-pub struct Fonts([BTreeMap<char, Glyph>; 3]);
+pub struct Fonts([BTreeMap<char, Glyph>; 3], usize);
+pub(in crate::geo::poster_sheet) fn needed(labels: &[Candidate]) -> Result<Vec<(usize, usize)>> {
+    let mut pages = std::collections::BTreeSet::from([(0, 0)]);
+    for l in labels {
+        for c in l.text.chars() {
+            // The provider exposes 256-codepoint BMP ranges. Do not
+            // substitute incorrect glyphs for supplementary characters.
+            if u32::from(c) <= 65535 {
+                pages.insert((l.face, c as usize / 256));
+            }
+        }
+        ensure!(pages.len() <= 16, "poster font request bound");
+    }
+    Ok(pages.into_iter().collect())
+}
 struct Glyph {
     pixels: Vec<u8>,
     width: usize,
@@ -15,9 +29,17 @@ struct Glyph {
     advance: f64,
 }
 impl Fonts {
+    pub fn loaded(&self, face: usize, page: usize) -> bool {
+        self.0
+            .get(face)
+            .is_some_and(|font| font.keys().any(|c| *c as usize / 256 == page))
+    }
+    pub fn retained_bytes(&self) -> usize {
+        self.1
+    }
     pub fn decode(&mut self, face: usize, page: usize, bytes: &[u8]) -> Result<()> {
         ensure!(
-            bytes.len() <= 524288 && page < 2 && face < 3,
+            bytes.len() <= 524288 && page < 256 && face < 3,
             "poster font range"
         );
         let raw;
@@ -87,6 +109,13 @@ impl Fonts {
                 && !rows.is_empty(),
             "foreign poster font"
         );
+        ensure!(!self.loaded(face, page), "duplicate poster range");
+        let charge: usize = rows.values().map(|g| g.pixels.capacity() + 192).sum();
+        ensure!(
+            self.1 + charge <= 4 * 1024 * 1024 - 32768,
+            "poster font cache bound"
+        );
+        self.1 += charge;
         self.0[face].append(&mut rows);
         Ok(())
     }
@@ -108,51 +137,43 @@ pub(in crate::geo::poster_sheet) struct Candidate {
     text: String,
     area: Option<String>,
     centre: Point,
-    angle: f64,
+    path: Option<std::sync::Arc<[Point]>>,
     room: f64,
     size: f64,
     face: usize,
 }
-fn line(path: &[Point]) -> Option<(Point, f64, f64)> {
-    // Reject bends above the Source 30-degree line-symbol limit.
-    let length = |p: &[Point]| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]);
-    let total: f64 = path.windows(2).map(length).sum();
-    let mut at = total * 0.5;
-    for (i, p) in path.windows(2).enumerate() {
-        let d = length(p);
-        if d < 1e-6 {
-            continue;
-        }
-        if at > d {
-            at -= d;
-            continue;
-        }
-        let (x, y) = ((p[1][0] - p[0][0]) / d, (p[1][1] - p[0][1]) / d);
-        let aligned = |e: &&[Point]| {
-            (e[1][0] - e[0][0]) * x + (e[1][1] - e[0][1]) * y >= 0.8660254037844386 * length(e)
-        };
-        let before = path[..=i]
-            .windows(2)
-            .rev()
-            .take_while(aligned)
-            .map(length)
-            .sum::<f64>()
-            + at;
-        let after = path[i + 1..]
-            .windows(2)
-            .take_while(aligned)
-            .map(length)
-            .sum::<f64>()
-            + d
-            - at;
-        let angle = if x < 0. { (-y).atan2(-x) } else { y.atan2(x) };
-        return Some((
-            [p[0][0] + x * at, p[0][1] + y * at],
-            angle,
-            2. * before.min(after),
-        ));
+fn segment(p: &[Point]) -> f64 {
+    (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])
+}
+// Cursor advances monotonically in source vertex order, including for
+// right-to-left roads (lay out the last character first on those).
+struct Cursor<'a> {
+    path: &'a [Point],
+    at: f64,
+}
+impl<'a> Cursor<'a> {
+    fn new(path: &'a [Point]) -> Self {
+        Self { path, at: 0. }
     }
-    None
+    fn sample(&mut self, distance: f64) -> Option<(Point, Point)> {
+        while self.path.len() >= 2 {
+            let d = segment(self.path);
+            if d > 0. && self.at + d >= distance {
+                let [x, y] = self.path[0];
+                let axis = [(self.path[1][0] - x) / d, (self.path[1][1] - y) / d];
+                return Some((
+                    [
+                        x + axis[0] * (distance - self.at),
+                        y + axis[1] * (distance - self.at),
+                    ],
+                    axis,
+                ));
+            }
+            self.at += d;
+            self.path = &self.path[1..];
+        }
+        None
+    }
 }
 pub(in crate::geo::poster_sheet) fn collect(
     labels: &mut Vec<Candidate>,
@@ -202,16 +223,17 @@ pub(in crate::geo::poster_sheet) fn collect(
                         continue;
                     }
                 }
-                let (centre, angle, room) = if face == 1 {
+                let (centre, room) = if face == 1 {
                     let Some(&c) = path.first() else {
                         continue;
                     };
-                    (c, 0., f64::INFINITY)
+                    (c, f64::INFINITY)
                 } else {
-                    let Some(v) = line(&path) else {
+                    let total: f64 = path.windows(2).map(segment).sum();
+                    let Some((v, _)) = Cursor::new(&path).sample(total * 0.5) else {
                         continue;
                     };
-                    v
+                    (v, total)
                 };
                 if centre
                     .iter()
@@ -230,7 +252,18 @@ pub(in crate::geo::poster_sheet) fn collect(
                         name.to_owned()
                     },
                     centre,
-                    angle,
+                    path: match face {
+                        0 => Some(names.streets.last().unwrap().1.clone()),
+                        2 => {
+                            names.water_bytes += std::mem::size_of_val(path.as_slice());
+                            ensure!(
+                                names.water_bytes <= 2 * 1024 * 1024,
+                                "poster water path budget"
+                            );
+                            Some(path.into())
+                        }
+                        _ => None,
+                    },
                     room,
                     size: size * plan.view.dpr,
                     face,
@@ -240,11 +273,15 @@ pub(in crate::geo::poster_sheet) fn collect(
     }
     Ok(())
 }
+struct Placed<'a> {
+    glyph: &'a Glyph,
+    centre: Point,
+    axis: Point,
+}
 struct Layout<'a> {
     label: &'a Candidate,
-    font: &'a BTreeMap<char, Glyph>,
+    glyphs: Vec<Placed<'a>>,
     width: f64,
-    gap: f64,
     scale: f64,
 }
 impl Fonts {
@@ -252,40 +289,134 @@ impl Fonts {
         let font = &self.0[l.face];
         let gap = [0., 0.12, 0.3][l.face] * l.size;
         let scale = l.size / 24.;
-        let mut width = -gap;
-        for ch in l.text.chars() {
-            width += font.get(&ch)?.advance * scale + gap;
+        let measure = |s: &str| {
+            s.chars()
+                .try_fold(-gap, |w, ch| Some(w + font.get(&ch)?.advance * scale + gap))
+        };
+        let full = measure(&l.text)?;
+        if full <= 0. || full > l.room {
+            return None;
         }
-        (width > 0. && width <= l.room).then_some(Layout {
+        let mut glyphs = Vec::with_capacity(l.text.len());
+        let mut width = full;
+        if let Some(path) = l.path.as_deref() {
+            let (_, axis) = Cursor::new(path).sample(l.room * 0.5)?;
+            let reverse = axis[0] < 0. || (axis[0] == 0. && axis[1] > 0.);
+            let mut cursor = Cursor::new(path);
+            let mut pen = (l.room - full) * 0.5;
+            let mut previous: Option<Point> = None;
+            let mut chars = l.text.chars();
+            while let Some(ch) = if reverse {
+                chars.next_back()
+            } else {
+                chars.next()
+            } {
+                let glyph = &font[&ch];
+                let w = glyph.advance * scale;
+                let (centre, mut tangent) = cursor.sample(pen + w * 0.5)?;
+                if reverse {
+                    tangent = [-tangent[0], -tangent[1]];
+                }
+                // Source street-name limits successive character angles to
+                // 30 degrees. Water uses the default 45 degree limit.
+                let min_dot = if l.face == 0 {
+                    0.8660254037844386
+                } else {
+                    std::f64::consts::FRAC_1_SQRT_2
+                };
+                if previous.is_some_and(|p| p[0] * tangent[0] + p[1] * tangent[1] < min_dot) {
+                    return None;
+                }
+                previous = Some(tangent);
+                glyphs.push(Placed {
+                    glyph,
+                    centre,
+                    axis: tangent,
+                });
+                pen += w + gap;
+            }
+        } else {
+            // CSS text-max-width is in em. Wrap only at word boundaries,
+            // keeping an indivisible long name and a single pick target.
+            let mut lines = Vec::new();
+            let limit = if l.face == 1 {
+                if l.area.is_some() { 8. } else { 10. }
+            } else {
+                f64::INFINITY
+            } * l.size;
+            let mut tail = l.text.as_str();
+            while measure(tail)? > limit {
+                let Some((mut cut, _)) = tail.match_indices(' ').next() else {
+                    break;
+                };
+                for (i, _) in tail.match_indices(' ').skip(1) {
+                    if measure(&tail[..i])? > limit {
+                        break;
+                    }
+                    cut = i;
+                }
+                lines.push(&tail[..cut]);
+                tail = tail[cut..].trim_start();
+            }
+            lines.push(tail);
+            width = 0.;
+            for (i, line) in lines.iter().enumerate() {
+                let w = measure(line)?;
+                width = width.max(w);
+                let mut x = l.centre[0] - w * 0.5;
+                let y = l.centre[1] + (i as f64 - (lines.len() - 1) as f64 * 0.5) * 1.2 * l.size;
+                for ch in line.chars() {
+                    let glyph = &font[&ch];
+                    let advance = glyph.advance * scale;
+                    glyphs.push(Placed {
+                        glyph,
+                        centre: [x + advance * 0.5, y],
+                        axis: [1., 0.],
+                    });
+                    x += advance + gap;
+                }
+            }
+        }
+        Some(Layout {
             label: l,
-            font,
+            glyphs,
             width,
-            gap,
             scale,
         })
     }
 }
 impl Layout<'_> {
     fn bounds(&self) -> [f64; 4] {
-        let (s, c) = self.label.angle.sin_cos();
-        let [x, y] = self.label.centre;
-        let dx = (self.width * c.abs() + self.label.size * s.abs()) * 0.5 + 3.;
-        let dy = (self.width * s.abs() + self.label.size * c.abs()) * 0.5 + 3.;
-        [x - dx, y - dy, x + dx, y + dy]
+        let mut bounds = [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ];
+        for p in &self.glyphs {
+            let [x, y] = p.centre;
+            let [c, s] = p.axis.map(f64::abs);
+            let w = p.glyph.advance * self.scale;
+            let dx = (w * c + self.label.size * s) * 0.5 + 3.;
+            let dy = (w * s + self.label.size * c) * 0.5 + 3.;
+            bounds[0] = bounds[0].min(x - dx);
+            bounds[1] = bounds[1].min(y - dy);
+            bounds[2] = bounds[2].max(x + dx);
+            bounds[3] = bounds[3].max(y + dy);
+        }
+        bounds
     }
     fn paint(&self, canvas: &mut Canvas, fg: Colour, bg: Colour, halo: f64) -> Result<()> {
         let l = self.label;
-        let (s, c) = l.angle.sin_cos();
-        let [x, y] = l.centre;
         for outline in [true, false] {
             if outline && halo == 0. {
                 continue;
             }
-            let mut pen = -self.width * 0.5;
-            for ch in l.text.chars() {
-                let g = &self.font[&ch];
-                let offset = pen + g.left * self.scale;
-                pen += g.advance * self.scale + self.gap;
+            for p in &self.glyphs {
+                let g = p.glyph;
+                let [x, y] = p.centre;
+                let [c, s] = p.axis;
+                let offset = (g.left - g.advance * 0.5) * self.scale;
                 if g.pixels.is_empty() {
                     continue;
                 }
@@ -355,7 +486,7 @@ pub(in crate::geo::poster_sheet) fn draw(
             text: text.to_string(),
             area: None,
             centre: [0., top + h * (i as f64 + 0.5)],
-            angle: 0.,
+            path: None,
             room: f64::INFINITY,
             size,
             face: 0,
@@ -402,4 +533,90 @@ pub(in crate::geo::poster_sheet) fn draw(
         }
     }
     Ok(occupied.len() - 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn font_requests_follow_actual_face_and_include_credit_and_typography() {
+        let mut a = street(&[]);
+        a.text = "Nábřeží – Praha".into();
+        let mut b = street(&[]);
+        b.text = "ŘÍČANY".into();
+        b.face = 1;
+        assert_eq!(
+            needed(&[a, b]).unwrap(),
+            [(0, 0), (0, 1), (0, 32), (1, 0), (1, 1)]
+        );
+    }
+    fn fonts() -> Fonts {
+        let mut f = Fonts::default();
+        for face in &mut f.0 {
+            for c in "PRAHA ".chars() {
+                face.insert(
+                    c,
+                    Glyph {
+                        pixels: vec![],
+                        width: 0,
+                        height: 0,
+                        left: 0.,
+                        top: 0.,
+                        advance: 24.,
+                    },
+                );
+            }
+        }
+        f
+    }
+    fn street(path: &[Point]) -> Candidate {
+        Candidate {
+            text: "PRAHA".into(),
+            area: None,
+            centre: [0., 0.],
+            path: Some(path.into()),
+            room: path.windows(2).map(segment).sum(),
+            size: 10.,
+            face: 0,
+        }
+    }
+    #[test]
+    fn curved_road_reads_upright_in_both_vertex_orders_and_rejects_corner() {
+        let f = fonts();
+        let mut path = [[0., 0.], [20., 0.], [20., 0.], [40., 6.], [60., 19.]];
+        for _ in 0..2 {
+            let l = street(&path);
+            let layout = f.layout(&l).unwrap();
+            let at = |c| {
+                layout
+                    .glyphs
+                    .iter()
+                    .find(|g| std::ptr::eq(g.glyph, &f.0[0][&c]))
+                    .unwrap()
+            };
+            assert!(at('P').centre[0] < at('H').centre[0]);
+            assert!(at('P').axis[0] > 0.99 && at('H').axis[1] > 0.25);
+            assert!(at('P').centre[1] < at('H').centre[1]);
+            path.reverse();
+        }
+        assert!(
+            f.layout(&street(&[[0., 0.], [30., 0.], [30., 30.]]))
+                .is_none()
+        );
+    }
+    #[test]
+    fn place_wraps_as_one_centred_feature_and_keeps_both_rows_in_collision_box() {
+        let f = fonts();
+        let mut l = street(&[]);
+        l.path = None;
+        l.room = f64::INFINITY;
+        l.face = 1;
+        l.area = Some("Praha Praha".into());
+        l.text = "PRAHA PRAHA".into();
+        let a = f.layout(&l).unwrap();
+        assert_eq!(a.glyphs.len(), 10);
+        assert!(a.width < 80.);
+        let [_, top, _, bottom] = a.bounds();
+        assert!(top < -12. && bottom > 12. && (bottom + top).abs() < 0.001);
+    }
 }

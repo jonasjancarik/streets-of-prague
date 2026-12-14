@@ -3,6 +3,16 @@
 use anyhow::Result;
 use sop_render::navigation_map::{Frame, rect};
 
+pub(super) fn zoom_centre(frame: Frame, pixel: [f64; 2], next: f64) -> Result<[f64; 2]> {
+    let Some(anchor) = frame.point(pixel)? else {
+        return Ok(frame.centre);
+    };
+    let shift = 1. - next / frame.half_height;
+    Ok(std::array::from_fn(|i| {
+        frame.centre[i] + (anchor[i] - frame.centre[i]) * shift
+    }))
+}
+
 pub(super) fn initial_extent(height: f32, dpr: f32, latitude: f64) -> f64 {
     let metres_at_15 = 40_075_016.685_578_49 * latitude.to_radians().cos() / (512. * 32768.);
     0.5 * f64::from(height) / f64::from(dpr) * metres_at_15
@@ -93,6 +103,31 @@ pub(super) fn distance(points: &[[f64; 2]], at: [f64; 2], r: f64) -> Option<f64>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wheel_keeps_the_street_under_the_cursor_even_for_a_burst_before_paint() {
+        let mut f = Frame {
+            owner: 1,
+            width: 960,
+            height: 640,
+            dpr: 1.,
+            half_height: 235.,
+            centre: [12., 34.],
+            road_centre: [12., 34.],
+            me: [0.; 2],
+            heading: 0.,
+            selected: None,
+        };
+        let p = [690., 240.];
+        let at = f.point(p).unwrap().unwrap();
+        for next in [160., 100., 100., 235.] {
+            f.centre = zoom_centre(f, p, next).unwrap();
+            f.half_height = next;
+            let v = f.point(p).unwrap().unwrap();
+            assert!((v[0] - at[0]).hypot(v[1] - at[1]) < 1e-8);
+        }
+        assert_eq!(zoom_centre(f, [0., 0.], 110.).unwrap(), f.centre);
+        assert!(zoom_centre(f, [f64::NAN, 0.], 110.).is_err());
+    }
     #[test]
     fn hit_area_and_vertex_order_are_separate() {
         let hit = |a, b| distance(&[a, b], [0.; 2], 24.);

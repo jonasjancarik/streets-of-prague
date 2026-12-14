@@ -8437,10 +8437,17 @@ impl App {
     fn overhead_wheel(&mut self, delta_y: f64) -> Result<bool, native_overhead_zoom::Error> {
         if !delta_y.is_finite() { return Err(native_overhead_zoom::Error::Input); }
         // The start screen's map zooms with the wheel, as the satnav map does.
-        if self.start_map_up() {if delta_y!=0.{self.start_map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
-        if self.navigation_map.active(){
-            if self.pointer_panel()!=native_pointer::Panel::None || self.occluded || self.suspended {return Ok(false);}
-            if delta_y!=0.{self.map_action(if delta_y<0.{native_navigation_map::Action::ZoomIn}else{native_navigation_map::Action::ZoomOut}).map_err(|_|native_overhead_zoom::Error::Input)?;}return Ok(true);}
+        if self.start_map_up() || self.navigation_map.active() {
+            if !self.start_map_up() && (self.pointer_panel()!=native_pointer::Panel::None || self.occluded || self.suspended) {return Ok(false);}
+            if delta_y!=0. && self.navigation_map.active() && !self.navigation_map.search_active() {
+                self.navigation_map.wheel(delta_y<0.,self.pointer.map_position()).map_err(|_|native_overhead_zoom::Error::Input)?;
+                self.pointer.invalidate();
+                self.game.paused=true;
+                self.refresh(0.);
+                if let Some(window)=&self.window{window.request_redraw();}
+            }
+            return Ok(true);
+        }
         if !self.overhead_input_available() { return Ok(false); }
         self.pad.keyboard_used();
         if self.photo.active() {
