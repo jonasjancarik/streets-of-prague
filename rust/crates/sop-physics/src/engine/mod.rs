@@ -161,7 +161,7 @@ enum PropSource {
     Sign(std::sync::Weak<sop_world::traffic_signs::post::Post>,Option<rapier3d_f64::prelude::SharedShape>),
     Bin(sop_world::native_bins::RigidSource),
     Board(std::sync::Weak<sop_world::building_close::Board>),
-    Bench(std::sync::Weak<sop_world::native_benches::Bench>),
+    Bench(std::sync::Weak<sop_world::native_benches::Bench>, sop_world::models::furniture_solids::Family),
     Pole(std::sync::Weak<sop_world::native_wire_poles::Pole>,Option<rapier3d_f64::prelude::SharedShape>),
     Lamp(std::sync::Weak<crate::native_lamp_post_source::Lamp>,Option<rapier3d_f64::prelude::SharedShape>),
 }
@@ -178,11 +178,14 @@ struct Prop {
     source: PropSource,
 }
 impl Prop {
-    fn tough(&self)->f64 {match self.source{PropSource::Bin(_)=>bins::TOUGH,PropSource::Board(_)=>boards::TOUGH,PropSource::Bench(_)=>benches::TOUGH,PropSource::Pole(..)=>wire_poles::TOUGH,PropSource::Lamp(..)=>lamp_posts::TOUGH,PropSource::Sign(ref w,_)=>w.upgrade().map_or(f64::MAX,|p|p.tough())}}
-    fn mass(&self)->f64{match self.source{PropSource::Bin(_)=>bins::MASS,PropSource::Board(_)=>boards::MASS,PropSource::Bench(_)=>benches::MASS,PropSource::Pole(..)=>wire_poles::MASS,PropSource::Lamp(..)=>lamp_posts::MASS,PropSource::Sign(ref w,_)=>w.upgrade().map_or(60.,|p|p.mass())}}
-    fn give(&self)->f64{match self.source{PropSource::Bin(_)=>bins::GIVE,PropSource::Board(_)=>boards::GIVE,PropSource::Bench(_)=>benches::GIVE,PropSource::Pole(..)=>wire_poles::GIVE,PropSource::Lamp(..)=>lamp_posts::GIVE,PropSource::Sign(ref w,_)=>w.upgrade().map_or(0.,|p|p.give())}}
-    fn is_bench(&self)->bool{matches!(self.source,PropSource::Bench(_))}
-    fn bin(&self)->Option<&sop_world::native_bins::RigidSource> {match &self.source {PropSource::Bin(b)=>Some(b),PropSource::Board(_)|PropSource::Bench(_)|PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)=>None}}
+    fn tough(&self)->f64 {match self.source{PropSource::Bin(_)=>bins::TOUGH,PropSource::Board(_)=>boards::TOUGH,PropSource::Bench(_,family)=>family.policy().1,PropSource::Pole(..)=>wire_poles::TOUGH,PropSource::Lamp(..)=>lamp_posts::TOUGH,PropSource::Sign(ref w,_)=>w.upgrade().map_or(f64::MAX,|p|p.tough())}}
+    fn mass(&self)->f64{match self.source{PropSource::Bin(_)=>bins::MASS,PropSource::Board(_)=>boards::MASS,PropSource::Bench(_,family)=>family.policy().0,PropSource::Pole(..)=>wire_poles::MASS,PropSource::Lamp(..)=>lamp_posts::MASS,PropSource::Sign(ref w,_)=>w.upgrade().map_or(60.,|p|p.mass())}}
+    fn give(&self)->f64{match self.source{PropSource::Bin(_)=>bins::GIVE,PropSource::Board(_)=>boards::GIVE,PropSource::Bench(_,family)=>family.policy().2,PropSource::Pole(..)=>wire_poles::GIVE,PropSource::Lamp(..)=>lamp_posts::GIVE,PropSource::Sign(ref w,_)=>w.upgrade().map_or(0.,|p|p.give())}}
+    fn furniture_family(&self) -> Option<sop_world::models::furniture_solids::Family> {
+        if let PropSource::Bench(_, family) = self.source {Some(family)} else {None}
+    }
+    fn is_bench(&self)->bool{matches!(self.source,PropSource::Bench(..))}
+    fn bin(&self)->Option<&sop_world::native_bins::RigidSource> {match &self.source {PropSource::Bin(b)=>Some(b),PropSource::Board(_)|PropSource::Bench(..)|PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)=>None}}
 }
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 pub struct Pose {
@@ -970,7 +973,7 @@ impl Scene {
         let props = self.props.iter().map(|p| {
             let (c, _) = self.backend.pose(p.body);
             let v = self.backend.velocity(p.body);
-            let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Bench(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Pole(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{sop_world::tram_wires::POLE_R+1.}),PropSource::Lamp(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{crate::native_lamp_post_source::RADIUS+1.}),PropSource::Sign(w,_)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),_=>radius},|_|radius);
+            let radius=p.bin().map_or_else(||match &p.source {PropSource::Board(w)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Bench(w,_)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),PropSource::Pole(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{sop_world::tram_wires::POLE_R+1.}),PropSource::Lamp(w,_)=>w.upgrade().map_or(radius,|b|if p.detached{DVec3::from_array(b.half()).length()+1.}else{crate::native_lamp_post_source::RADIUS+1.}),PropSource::Sign(w,_)=>w.upgrade().map_or(radius,|b|DVec3::from_array(b.half()).length()+1.),_=>radius},|_|radius);
             let x = c[0];
             let y = -c[2];
             pins::Footprint {

@@ -1,5 +1,9 @@
 # Rust engine port: remaining-stage ledger
 
+## R487 street furniture (14 Dec 2026)
+
+Six more mapped street furniture families now use the Source street and overhead meshes, standing cells, typed mass, fixing strength, damage and impact materials. Parking machines, bike stands, bollards, post boxes, cabinets and poster cases share the existing bench path into Rapier and back. The planter model awaits placement. The Újezd fixture adds ten standing rows alongside both benches. Focused checks cover exact model bounds, physical admission and release, bench collision and landing, visible pose grouping and sound selection. Native and shared strict checks passed. Live density, impacts, both views and full destruction qualification remain open.
+
 ## R486 destination transitions (14 Dec 2026)
 
 Metro, custody and full-city hospital recovery now share destination placement, traffic release and emergency, refuse and fire resets before crowd scatter. Service vehicles publish retirement IDs and real mission references retain their leases. Debris clears independently of smoke and surviving-car blame. Focused refusal/retry, support, recovery, fire, police and Metro tests passed. Live arrivals with crews, hospital recovery and contact continuity still require integrated verification.

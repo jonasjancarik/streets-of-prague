@@ -1,5 +1,5 @@
 //! Actual source bench geometry for street and normal overhead views. CPU only.
-use super::ModelIdentity;
+use super::{ModelIdentity, furniture_solids::{self, Family}};
 use crate::{Vertex, asset_hash::sha256};
 use anyhow::{Result, ensure};
 use flate2::read::GzDecoder;
@@ -13,6 +13,7 @@ const HASH: [u8; 32] = [
 pub use super::furniture_bins::OverviewVertex;
 pub struct PreparedBenches {
     owner: ModelIdentity,
+    bounds: furniture_solids::Bounds,
     street: Vec<Vertex>,
     overview: Vec<OverviewVertex>,
     provenance: serde_json::Value,
@@ -57,12 +58,21 @@ impl PreparedBenches {
             .iter()
             .map(|b| bytemuck::pod_read_unaligned::<OverviewVertex>(b))
             .collect();
-        Ok(Self {
+        let mut model = Self {
             owner: ModelIdentity(Arc::new(())),
+            bounds: Default::default(),
             street,
             overview,
             provenance,
-        })
+        };
+        model.bounds = furniture_solids::measure(&model)?;
+        Ok(model)
+    }
+    pub fn bounds(&self, family: Family, street: bool) -> [[f32; 3]; 2] {
+        self.bounds[usize::from(!street)][family as usize]
+    }
+    pub fn rigid_box(&self, family: Family) -> [[f64; 3]; 2] {
+        self.bounds(family, true).map(|p| p.map(f64::from))
     }
     /// Same actual model AABB used by looseFurniture.boxOf, before placement.
     pub fn physical_box(&self) -> [[f64; 3]; 2] {

@@ -21,6 +21,21 @@ struct FootRecord {
     error: Option<sop_world::sound_surface::Error>,
     result: Option<audio::Submit>,
 }
+#[cfg(feature="rapier-physics")]
+fn furniture_sound(family:Option<sop_world::models::furniture_solids::Family>) -> audio::CrashKind {
+    use sop_world::models::furniture_solids::Family::*;
+    use audio::CrashKind;
+    match family {
+        None => CrashKind::Bin,
+        Some(Bench) => CrashKind::Timber,
+        Some(Planter) => CrashKind::Wall,
+        Some(BikeStand|Bollard) => CrashKind::Post,
+        Some(ParkingMachine) => CrashKind::Rail,
+        Some(PostBox|Cabinet) => CrashKind::Container,
+        Some(PosterCase) => CrashKind::Panel,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct CrashRecord {
     stamp: EventStamp,
@@ -464,9 +479,9 @@ impl Events {
         for r in batch.records().filter(|r|!matches!(r.rule,crate::native_physics::prop_impacts::Rule::BinLanding)&&(r.body.map_or(original_key,|id|id.encoded())==occupied_key)==(phase==0)){
             let Some(n)=r.notice else{continue};
             let body_key=r.body.map_or(original_key,|id|id.encoded());
-            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,!r.rule.is_bench());
+            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,furniture_sound(r.furniture)!=audio::CrashKind::Timber);
             if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill),[r.point[0],-r.point[2]],r.closing_speed,false);}
-            let input=audio::CrashInput{a:if n.by_prop{batch.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:if r.rule.is_bench(){audio::CrashKind::Timber}else{audio::CrashKind::Bin},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
+            let input=audio::CrashInput{a:if n.by_prop{batch.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:furniture_sound(r.furniture),speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
             self.sequence+=1;self.crash_total+=1;
             let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
             let result=sound.as_deref_mut().map(|s|s.crash(input,ears));
@@ -479,9 +494,9 @@ impl Events {
         for event in npcs.intrinsic(){if let Some(r)=event.records[0]{send(emit,ImpactSource::Body(Some(event.body)),&r);}self.crashes(sop_core::play::native_car::Impacts::from_records([event.records[0],None]).map_err(|_|"R2 NPC landing event")?,event.body.encoded(),listener,sound.as_deref_mut())?;}
         for event in npcs.events(){
             let r=&event.contact;let Some(n)=r.notice else{continue};let body_key=r.body.unwrap().encoded();
-            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,!r.rule.is_bench());
+            emit(if n.by_prop{ImpactSource::Prop}else{ImpactSource::Body(r.body)},[r.point[0],-r.point[2]],n.speed,furniture_sound(r.furniture)!=audio::CrashKind::Timber);
             if r.spill>0 {emit(ImpactSource::Spill(r.row,r.spill),[r.point[0],-r.point[2]],r.closing_speed,false);}
-            let input=audio::CrashInput{a:if n.by_prop{npcs.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:if r.rule.standing(){audio::CrashKind::Wall}else if r.rule.is_bench(){audio::CrashKind::Timber}else{audio::CrashKind::Bin},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
+            let input=audio::CrashInput{a:if n.by_prop{npcs.prop_key(r.row)}else{body_key},b:(!r.rule.landing()&&n.by_prop).then_some(body_key),kind:if r.rule.standing(){audio::CrashKind::Wall}else{furniture_sound(r.furniture)},speed:n.speed,x:r.point[0],y:-r.point[2],mass:n.mass};
             self.sequence+=1;self.crash_total+=1;let stamp=EventStamp{epoch:self.epoch(),sequence:self.sequence};
             let result=sound.as_deref_mut().map(|s|s.crash(input,ears));if self.crashes.len()==HISTORY{self.crashes.pop_front();}self.crashes.push_back(CrashRecord{stamp,input,listener:ears,result});
         }
@@ -615,6 +630,14 @@ pub fn foreground(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[cfg(feature="rapier-physics")]
+    fn source_furniture_impact_materials() {
+        use crate::audio::CrashKind::*;
+        let sounds=sop_world::models::furniture_solids::ALL.map(|f|super::furniture_sound(Some(f)));
+        assert_eq!(sounds,[Timber,Wall,Post,Rail,Post,Container,Container,Panel]);
+        assert_eq!(super::furniture_sound(None),Bin);
+    }
     use super::*;
     #[cfg(feature="rapier-physics")]
     #[test]

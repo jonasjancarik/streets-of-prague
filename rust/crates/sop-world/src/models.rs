@@ -17,6 +17,7 @@ pub mod formed_coupe;
 pub mod formed_sedan;
 pub mod furniture_bins;
 pub mod furniture_benches;
+pub mod furniture_solids;
 pub mod fire_service;
 pub mod facade_shop_signs;
 pub mod ground_asphalt;

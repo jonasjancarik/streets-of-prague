@@ -35,6 +35,7 @@ pub struct Notice {
 }
 #[derive(Clone, Copy, serde::Serialize)]
 pub struct Receipt {
+    pub furniture: Option<sop_world::models::furniture_solids::Family>,
     pub body:Option<sop_core::city_identity::CityActorId>,
     pub row: u32,
     pub home: sop_world::streaming::TileId,
@@ -237,7 +238,7 @@ impl Effects {
         prop.heard_step=Some(sequence);
         let mass=prop.mass();
         let heard=hit.closing*(mass/300.).sqrt().clamp(0.3,1.);
-        let receipt=Receipt{body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:if prop.is_bench(){Rule::BenchLanding}else{Rule::BinLanding},spill:bin_spill(prop,hit.closing,true),first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass})};
+        let receipt=Receipt{furniture:prop.furniture_family(),body:None,row:prop.row.ok_or(Error::ForeignSource)?,home:prop.home,source_digest:prop.digest,rule:if prop.is_bench(){Rule::BenchLanding}else{Rule::BinLanding},spill:bin_spill(prop,hit.closing,true),first_fixed_response:false,point:hit.point.to_array(),normal:hit.normal.to_array(),impulse_to_prop:hit.impulse.to_array(),closing_speed:hit.closing,fixing_speed:None,damage:0.,dent_force:0.,heard,notice:(heard>=1.2).then_some(Notice{by_prop:true,speed:heard,mass})};
         // Same64-slot table. A row just heard against a car cannot emit here.
         // At saturation fold only an unheard, no-damage/no-dent diagnostic of
         // THIS row into its actual landing. No observable event is discarded.
@@ -256,8 +257,8 @@ impl Effects {
                 .is_none_or(|d| d.version().checked_add(CAPACITY as u64 + 1).is_none()))
             || !max_speed.is_finite()
             || !car.damage.is_finite()
-            || !(car.damage + max_speed * super::benches::GIVE * 0.5 * super::r2::impact_scale(car) * CAPACITY as f64).is_finite()
-            || !(self.damage + max_speed * super::benches::GIVE * 0.5 * super::r2::impact_scale(car) * CAPACITY as f64).is_finite()
+            || !(car.damage + max_speed * 0.35 * 0.5 * super::r2::impact_scale(car) * CAPACITY as f64).is_finite()
+            || !(self.damage + max_speed * 0.35 * 0.5 * super::r2::impact_scale(car) * CAPACITY as f64).is_finite()
         {
             return Err(Error::Limit);
         }
@@ -405,6 +406,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
             .map_err(|_| Error::Invalid)?;
         }
         let r = Receipt {
+            furniture: prop.furniture_family(),
             body:source,
             row,
             home: prop.home,
@@ -446,6 +448,7 @@ pub(super) fn apply_contact(b:&mut Backend,prop:&mut Prop,source:Option<sop_core
 pub(crate) fn audio_fixture(epoch: u64, sequence: u64, by_prop: bool) -> Batch {
     let mut records = [None; CAPACITY];
     records[0] = Some(Receipt {
+        furniture: None,
         body:None,
         row: 905,
         home: sop_world::streaming::TileId(2, 1),
@@ -488,7 +491,7 @@ pub(crate) fn owned_audio_fixture(epoch:u64,sequence:u64,id:sop_core::city_ident
 #[cfg(test)]
 #[allow(dead_code,reason="Canonical cfg(test) fixture consumed by Native audio carriers; shared CPU crate does not host audio")]
 pub(crate) fn bench_landing_audio_fixture(epoch:u64,sequence:u64)->Batch{
-    let mut batch=audio_fixture(epoch,sequence,true);let r=batch.records[0].as_mut().unwrap();r.row=899;r.rule=Rule::BenchLanding;r.notice.as_mut().unwrap().mass=super::benches::MASS;batch
+    let mut batch=audio_fixture(epoch,sequence,true);let r=batch.records[0].as_mut().unwrap();r.row=899;r.rule=Rule::BenchLanding;r.furniture=Some(sop_world::models::furniture_solids::Family::Bench);r.notice.as_mut().unwrap().mass=super::benches::MASS;batch
 }
 
 /// Genuine Source row/model/rules, explicit primitive contact setup. This

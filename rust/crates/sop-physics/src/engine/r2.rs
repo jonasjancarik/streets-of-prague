@@ -1013,7 +1013,7 @@ impl Scene {
             for p in ridden.iter().flatten(){let body=r.riders.bodies().find(|(id,_)|*id==p.vehicle.id()).ok_or(Error::ForeignSource)?.1;bound=bound.max(super::prop_impacts::Motion::sample(&self.backend,body)?.bound(8.));}
             // Posts/boards have separate receipts; bins/benches consume the
             // original32-base semantic bank, independently of standing posts.
-            let semantic_props=self.props.iter().filter(|p|matches!(p.source,PropSource::Bin(_)|PropSource::Bench(_))).count();
+            let semantic_props=self.props.iter().filter(|p|matches!(p.source,PropSource::Bin(_)|PropSource::Bench(..))).count();
             if let Some((car,_))=original.as_ref(){r.prop_effects.preflight(car,semantic_props*if owned.is_some(){2}else{1},bound*2.)?;}
             if let Some((_, c, _)) = owned.as_ref() {
                 r.prop_effects

@@ -1,5 +1,6 @@
 //! Authentic mapped kind-zero benches. CPU receipt, standing raster and typed
 //! actor provenance; no renderer or body is installed by producing this data.
+use crate::models::furniture_solids::Family;
 use crate::{
     MapIndex,
     bounded::World,
@@ -25,9 +26,18 @@ pub struct LiveSource<'a>{
 }
 #[derive(Clone, Copy, Debug)]
 pub struct Instance {
+    pub family: Family,
     pub row: u32,
     pub matrix: [f32; 16],
     pub spot: [f64; 4],
+}
+impl Instance {
+    pub fn centre(&self, model: &PreparedBenches) -> [f64;3] {
+        let [lo,hi]=model.rigid_box(self.family);
+        let middle=glam::DVec3::from_array(std::array::from_fn(|i|(lo[i]+hi[i])*0.5));
+        let [x,y,z,angle]=self.spot;
+        (glam::DQuat::from_rotation_y(angle)*middle + glam::dvec3(x,z-0.04,-y)).to_array()
+    }
 }
 pub struct Receipt {
     world: Weak<World>,
@@ -140,7 +150,7 @@ pub(crate) fn stamp(
     let count = instances.len() + fixed.clone().count();
     let mut cells = Vec::new();
     cells.try_reserve_exact(count * 49)?;
-    let benches = instances.iter().map(|p| (p.row, p.spot, [0.95, 0.42]));
+    let benches = instances.iter().map(|p| (p.row, p.spot, p.family.kind().size()));
     for (owner, [px, py, _, a], [hx, hy]) in benches.chain(
         fixed.map(|p| (u32::MAX, p.spot, p.kind.size()))
     ) {
@@ -184,6 +194,7 @@ pub(crate) fn stamp(
 /// Immutable actor descriptor, independent of birth-page/render lifetime.
 /// Scene admission authenticates it while its actual World/ticket is current.
 pub struct Bench {
+    family: Family,
     receipt: Weak<Receipt>,
     world: Weak<World>,
     catalogue: Arc<Catalogue>,
@@ -231,7 +242,7 @@ impl Bench {
             .next()
             .context("bench descriptor actual eligible row absent")?;
         ensure!(found.next().is_none(), "duplicate actual bench row");
-        let b = model.physical_box();
+        let b = model.rigid_box(instance.family);
         let half = std::array::from_fn(|i| (b[1][i] - b[0][i]) * 0.5);
         let middle = std::array::from_fn(|i| (b[0][i] + b[1][i]) * 0.5);
         ensure!(
@@ -244,6 +255,7 @@ impl Bench {
             catalogue: receipt.catalogue.clone(),
             ticket,
             row,
+            family: instance.family,
             digest: receipt.digest,
             model: model.identity(),
             spot: instance.spot,
@@ -254,6 +266,7 @@ impl Bench {
     pub fn ticket(&self) -> Ticket {
         self.ticket
     }
+    pub fn family(&self) -> Family { self.family }
     pub fn row(&self) -> u32 {
         self.row
     }
@@ -430,8 +443,8 @@ impl Receipt {
         triangles.try_reserve_exact(count * 12)?;
         let mut rows = Vec::new();
         rows.try_reserve_exact(count)?;
-        let bounds = model.physical_box();
         for i in &self.instances {
+            let bounds = model.rigid_box(i.family);
             if ids.binary_search(&i.row).is_ok() {
                 continue;
             }
@@ -566,7 +579,7 @@ mod tests {
                 )
                 .unwrap(),
             );
-            assert_eq!(receipt.instances().len(), count);
+            assert_eq!(receipt.instances().iter().filter(|i|i.family == Family::Bench).count(), count);
             assert!(receipt.owns(&p.world, &catalogue));
             if tile == TileId(2, 1) {
                 assert_eq!(
@@ -575,10 +588,10 @@ mod tests {
                         .iter()
                         .map(|i| i.row)
                         .collect::<Vec<_>>(),
-                    [899, 907]
+                    [690,708,821,822,848,859,860,861,898,899,907,908]
                 );
             }
-            let i = receipt.instances()[0];
+            let i = *receipt.instances().iter().find(|i|i.family == Family::Bench).unwrap();
             let desc = Bench::from_receipt(
                 &receipt,
                 &p.world,

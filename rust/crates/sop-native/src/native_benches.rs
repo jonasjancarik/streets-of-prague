@@ -289,11 +289,7 @@ impl State {
                     k.source.row() == row.row
                         && k.source.source_digest() == source.receipt.source_digest()
                 });
-                let centre = old.map(|k| k.source.centre()).unwrap_or([
-                    row.spot[0],
-                    row.spot[2] + 0.45,
-                    -row.spot[1],
-                ]);
+                let centre = old.map_or_else(||row.centre(model), |k| k.source.centre());
                 if !interested(centre) {
                     continue;
                 }

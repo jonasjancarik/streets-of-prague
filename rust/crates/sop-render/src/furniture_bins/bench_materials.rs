@@ -73,7 +73,8 @@ impl BenchMaterials {
         pass.set_bind_group(1, &self.pose_bind, &[]);
         pass.set_bind_group(2, &self.material_bind, &[]);
         pass.set_vertex_buffer(0, vertices.slice(..));
-        pass.draw(0..if street { 3180 } else { 324 }, start..start + count);
+        let count_vertices = vertices.size() / if street { 44 } else { 36 };
+        pass.draw(0..count_vertices as u32, start..start + count);
     }
     pub fn draw_sun_shadow<'a>(
         &'a self,
@@ -87,7 +88,8 @@ impl BenchMaterials {
         pass.set_bind_group(1, &self.pose_bind, &[]);
         pass.set_bind_group(2, &self.material_bind, &[]);
         pass.set_vertex_buffer(0, vertices.slice(..));
-        pass.draw(0..if street { 3180 } else { 324 }, start..start + count);
+        let count_vertices = vertices.size() / if street { 44 } else { 36 };
+        pass.draw(0..count_vertices as u32, start..start + count);
     }
 }
 impl Renderer {

@@ -16,14 +16,14 @@ const { furnitureOverview } = await import('../src/furnitureOverview.ts');
 const { KIND, FLAT_FURNITURE, KNOCKABLE } = await import('../src/map/furniture.ts');
 const root = new URL('../', import.meta.url);
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
-function writeBank(name, kinds, flat) {
+function writeBank(name, kinds, flat, knockable = false) {
   const parts = [], meshes = [];
   for (const [view, models] of [['street', furnitureModels()], ['overview', furnitureOverview()]]) {
     const attributes = ['position', 'normal', 'color'];
     if (view === 'street') attributes.push('uv');
     for (const kind of kinds) {
       assert.equal(FLAT_FURNITURE.has(kind), flat);
-      assert(!KNOCKABLE.has(kind));
+      assert.equal(KNOCKABLE.has(kind), knockable);
       const g = models[kind], count = g.attributes.position.count;
       assert.equal(g.index, null);
       assert.deepEqual(Object.keys(g.attributes).sort(), [...attributes].sort());
@@ -47,6 +47,7 @@ function writeBank(name, kinds, flat) {
   }
   const data = Buffer.concat(parts);
   const files = ['src/furnitureModels.ts', 'src/furnitureOverview.ts', 'src/map/furniture.ts', 'scripts/rust-generate-furniture-paving.mjs'];
+  if (knockable) files.push('src/looseFurniture.ts');
   const metadata = { meshes, bytes: data.length, sha256: sha(data),
     source_hashes: Object.fromEntries(files.map(f => [f, sha(readFileSync(new URL(f, root)))])) };
   writeFileSync(new URL(`rust/assets/${name}-v1.bin`, root), data);
@@ -55,3 +56,7 @@ function writeBank(name, kinds, flat) {
 }
 writeBank('furniture-paving', [KIND.stolperstein, KIND.treeGrate], true);
 writeBank('furniture-fixed', [KIND.wallPostBox, KIND.advertisingColumn, KIND.drinkingFountain], false);
+writeBank('furniture-street-props', [
+  KIND.planter, KIND.bikeStand, KIND.parkingMachine, KIND.bollard,
+  KIND.postBox, KIND.cabinet, KIND.posterCase,
+], false, true);

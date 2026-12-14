@@ -1,4 +1,4 @@
-//! Source kind0 standing boxes and the SAME32-prop rigid handoff.
+//! Source non-spilling street furniture and its standing-to-rigid handoff.
 use super::*;
 use rapier3d_f64::{
     math::Vector,
@@ -134,7 +134,7 @@ pub fn same(a: &Bench, b: &Bench) -> bool {
         && Arc::ptr_eq(a.catalogue(), b.catalogue())
 }
 pub(super) fn of(p: &Prop) -> Option<Arc<Bench>> {
-    if let PropSource::Bench(w) = &p.source {
+    if let PropSource::Bench(w,_) = &p.source {
         w.upgrade()
     } else {
         None
@@ -287,12 +287,12 @@ impl Prepared<'_> {
                 .iter_mut()
                 .find(|p| of(p).is_some_and(|o| same(&o, &b)))
             {
-                p.source = PropSource::Bench(Arc::downgrade(&b));
+                p.source = PropSource::Bench(Arc::downgrade(&b), b.family());
                 continue;
             }
             let body = s
                 .backend
-                .insert_prop(b.half(), b.centre(), b.rotation(), MASS);
+                .insert_prop(b.half(), b.centre(), b.rotation(), b.family().policy().0);
             s.props.push(Prop {
                 row: Some(b.row()),
                 home: b.ticket().tile,
@@ -303,7 +303,7 @@ impl Prepared<'_> {
                 spills: 0,
                 pending_fixing: None,
                 pending_fixing_by: None,
-                source: PropSource::Bench(Arc::downgrade(&b)),
+                source: PropSource::Bench(Arc::downgrade(&b), b.family()),
             });
         }
         s.benches = Some(Box::new(self.bank));
@@ -378,8 +378,8 @@ impl Scene {
                 })
     }
     pub fn bench_capacity(&self) -> usize {
-        (self.base_prop_capacity()-self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)|PropSource::Bench(_))).count()).min(self.limits.props
-            - self.props.iter().filter(|p| !matches!(p.source, PropSource::Bench(_))).count())
+        (self.base_prop_capacity()-self.props.iter().filter(|p|!matches!(p.source,PropSource::Pole(..)|PropSource::Lamp(..)|PropSource::Sign(..)|PropSource::Bench(..))).count()).min(self.limits.props
+            - self.props.iter().filter(|p| !matches!(p.source, PropSource::Bench(..))).count())
     }
     pub fn benches_current(&self) -> bool {
         self.chunks.iter().all(|c| {
@@ -431,7 +431,7 @@ impl Scene {
     pub fn bench_count(&self) -> usize {
         self.props
             .iter()
-            .filter(|p| matches!(p.source, PropSource::Bench(_)))
+            .filter(|p| matches!(p.source, PropSource::Bench(..)))
             .count()
     }
     pub fn retains_bench(&self, b: &Bench) -> bool {
@@ -477,7 +477,7 @@ impl Scene {
                 + self
                     .props
                     .iter()
-                    .filter(|p| !matches!(p.source, PropSource::Bench(_)))
+                    .filter(|p| !matches!(p.source, PropSource::Bench(..)))
                     .count()
                 > self.limits.props
 
@@ -752,7 +752,7 @@ mod tests {
                 .iter()
                 .map(|r| r.row)
                 .collect::<Vec<_>>(),
-            [899, 907]
+            [690,708,821,822,848,859,860,861,898,899,907,908]
         );
         let mut cache = Cache::new(Budget {
             cpu_bytes: 768 * 1024 * 1024,
@@ -843,7 +843,7 @@ mod tests {
                 .unwrap()
                 .rows()
                 .len(),
-            2
+            12
         );
         assert!(scene.status().shape_reservation_bytes > base);
         // A purely standing bank has no birth/source pin of its own. Genuine
@@ -859,6 +859,24 @@ mod tests {
             Work::prepare(&cache, &scope, &wrong),
             Err(Error::ForeignSource)
         ));
+        // Two surveyed non-bench families share the same bank, each with
+        // its own physical box, material policy and exact standing exclusion.
+        {
+            let pair = [690,821].map(|row| Bench::from_receipt(&receipt,world,ticket,row,&model).unwrap());
+            let bytes=scene.bench_preparation_bytes(1,&sources,&pair,&model).unwrap();
+            let work=cache.reserve_temporary_cpu(bytes).unwrap();
+            scene.prepare_benches(1,&sources,&pair,&model,Work::prepare(&cache,&scope,&work).unwrap()).unwrap().publish();
+            assert_eq!(scene.bench_count(),2);
+            for (p,rule) in scene.props.iter().zip([(140.,7.,0.35),(25.,7.,0.25)]) {
+                assert_eq!((p.mass(),p.tough(),p.give()),rule);
+                assert!(!p.detached);
+            }
+            let rows=receipt.collision(world,ticket,&model,&pair).unwrap();
+            assert_eq!(rows.excluded(),[690,821]);
+            assert_eq!(rows.rows().len(),10);
+            scene.prepare_benches(1,&sources,&[],&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
+            assert_eq!(scene.bench_count(),0);
+        }
         let props = [bench.clone()];
         scene
             .prepare_benches(
@@ -879,8 +897,7 @@ mod tests {
         let body = scene.props[0].body.body;
         let box_rows = receipt.collision(world, ticket, &model, &props).unwrap();
         assert_eq!(box_rows.excluded(), [899]);
-        assert_eq!(box_rows.rows().len(), 1);
-        assert_eq!(box_rows.rows()[0].0, 907);
+        assert_eq!(box_rows.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,848,859,860,861,898,907,908]);
         scene
             .prepare_benches(
                 1,
@@ -1013,7 +1030,8 @@ mod tests {
             .build_r1(index.clone(), Some(context), Some(catalogue), || false)
             .unwrap();
         let all = dense.benches.as_ref().unwrap().as_ref().unwrap();
-        assert_eq!(all.instances().len(), 42);
+        let complete = all.instances().len();
+        assert_eq!(all.instances().iter().filter(|i|i.family == sop_world::models::furniture_solids::Family::Bench).count(),42);
         let recipe = all
             .collision(
                 &dense.world,
@@ -1025,9 +1043,9 @@ mod tests {
                 &[],
             )
             .unwrap();
-        assert_eq!(recipe.rows().len(), 42);
-        assert_eq!(recipe.positions().len(), 42 * 8);
-        assert_eq!(recipe.triangles().len(), 42 * 12);
+        assert_eq!(recipe.rows().len(), complete);
+        assert_eq!(recipe.positions().len(), complete * 8);
+        assert_eq!(recipe.triangles().len(), complete * 12);
         // Coupled source-ticket lifecycle: the already detached body sleeps on
         // REAL neighboring Source support while its birth World is destroyed.
         // This is an explicit ownership setup, not an ordinary driving claim.
@@ -1053,13 +1071,13 @@ mod tests {
         assert!(!bench.owns_world(&h.world)&&!bench.owns_receipt(hr));
         assert_ne!(returned, ticket, "real reloaded Source has a new full ticket");
         assert!(!scene.benches_current(), "new Source cannot reuse retired bench generation");
-        let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[907]);
+        let returning_recipe=hr.collision(&h.world,returned,&model,&props).unwrap();assert_eq!(returning_recipe.excluded(),[899]);assert_eq!(returning_recipe.rows().iter().map(|r|r.0).collect::<Vec<_>>(),[690,708,821,822,848,859,860,861,898,907,908]);
         scene.prepare_benches(1,&[Source{ticket:next,receipt:nr,world:&n.world},Source{ticket:returned,receipt:hr,world:&h.world}],&props,&model,Work::prepare(&cache,&scope,&scratch).unwrap()).unwrap().publish();
         assert!(scene.benches_current(), "matching real Source bench publication unblocks readiness");
         assert_eq!(scene.bench_count(),1);assert_eq!(scene.props[0].body.body,body);assert!(scene.props[0].detached);assert_eq!(scene.benches.as_ref().unwrap().excluded.iter().filter(|e|e.tile==home&&e.row==899).count(),1);
         let position=scene.backend.pose(scene.props[0].body).0;assert_eq!(position,[80.,ground+0.6,-10.]);let rigid=bench.pose(scene.bench_pose(1,&bench).unwrap().unwrap(),true).unwrap();assert!(rigid.detached());assert_eq!(rigid.source().row(),899);
         let old=hr.instances().iter().find(|r|r.row==899).unwrap();assert_eq!(hr.standing_cell(0,old.spot[0],old.spot[1],0,|row|row==bench.row()&&scene.bench_detached(&bench)==Some(true)),0,"returning birth standing cells must stay withdrawn");
-        eprintln!("bench coupled birth retirement/return: old={ticket:?} new={returned:?} body={body:?} sleeping={} rows907only=true birthWorldDropped=true",scene.backend.world.bodies[body].is_sleeping());
+        eprintln!("bench coupled birth retirement/return: old={ticket:?} new={returned:?} body={body:?} sleeping={} remainingRows=11 birthWorldDropped=true",scene.backend.world.bodies[body].is_sleeping());
         let joint = index.cols as usize * index.rows as usize
             + 64 * 1024
             + 128 * 1024

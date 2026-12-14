@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 use sop_core::Camera;
+use sop_world::models::furniture_solids::{ALL, Family, GPU_BYTES};
 use sop_world::{
     models::{ModelIdentity, furniture_benches::PreparedBenches},
     native_benches::{Receipt, RigidPose},
@@ -15,7 +16,7 @@ use sop_world::{
 };
 use std::{mem::size_of, sync::Arc};
 use wgpu::util::DeviceExt;
-pub const OWNED_GPU_BYTES: u64 = 151584;
+pub const OWNED_GPU_BYTES: u64 = GPU_BYTES;
 const MAX_CANDIDATES: usize = 65536;
 #[derive(Clone, Copy)]
 pub struct TileView<'a> {
@@ -25,6 +26,7 @@ pub struct TileView<'a> {
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct Status {
     pub visible: usize,
+    pub families: [u32; ALL.len()],
     pub candidates: usize,
     pub culled: usize,
     pub tiles: usize,
@@ -42,6 +44,7 @@ struct Frame {
     next_pins: Vec<Pin>,
     ids: Vec<u32>,
     next: Vec<[[f32; 4]; 4]>,
+    groups: Vec<u8>,
     catalogue: Option<Arc<Catalogue>>,
     status: Status,
     camera: Option<CameraUniform>,
@@ -54,6 +57,7 @@ impl Frame {
             next_pins: Vec::with_capacity(MAX_TILES),
             ids: Vec::with_capacity(MAX_CANDIDATES),
             next: Vec::with_capacity(MAX_INSTANCES),
+            groups: Vec::with_capacity(MAX_INSTANCES),
             catalogue: None,
             status: Default::default(),
             camera: None,
@@ -65,6 +69,7 @@ impl Frame {
         self.next_pins.clear();
         self.ids.clear();
         self.next.clear();
+        self.groups.clear();
         self.catalogue = None;
         self.status = Default::default();
         self.camera = None;
@@ -73,11 +78,12 @@ impl Frame {
         size_of::<Self>()
             + (self.pins.capacity() + self.next_pins.capacity()) * size_of::<Pin>()
             + self.ids.capacity() * 4
-            + self.next.capacity() * 64
+            + self.next.capacity() * 64 + self.groups.capacity()
     }
     fn push(
         &mut self,
         row: u32,
+        family: Family,
         model: [[f32; 4]; 4],
         bounds: [[f32; 3]; 2],
         clip: glam::Mat4,
@@ -101,6 +107,8 @@ impl Frame {
         if status.visible < 8 {
             status.rows[status.visible] = row;
         }
+        self.groups.push(family as u8);
+        status.families[family as usize] += 1;
         self.next.push(model);
         status.visible += 1;
         Ok(())
@@ -109,8 +117,7 @@ impl Frame {
 pub struct ReadyBenches {
     source: ModelIdentity,
     shared: BenchMaterials,
-    vertices: [wgpu::Buffer; 2],
-    bounds: [[[f32; 3]; 2]; 2],
+    vertices: [[wgpu::Buffer; 8]; 2],
     frame: Frame,
 }
 impl ReadyBenches {
@@ -118,7 +125,7 @@ impl ReadyBenches {
         model.owns(&self.source)
     }
     pub fn buffer_bytes(&self) -> u64 {
-        self.vertices.iter().map(wgpu::Buffer::size).sum()
+        self.vertices.iter().flatten().map(wgpu::Buffer::size).sum()
     }
     pub fn retained_cpu_bytes(&self) -> usize {
         size_of::<Self>() - size_of::<Frame>() + self.frame.bytes()
@@ -135,38 +142,66 @@ impl ReadyBenches {
         }
     }
     pub(crate) fn draw<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        let s = self.frame.status;
-        if s.visible == 0 {
-            return;
-        }
-        self.shared.draw(
-            pass,
-            s.street,
-            &self.vertices[usize::from(!s.street)],
-            s.first_instance as u32,
-            s.visible as u32,
-        );
-        stats.actor_draws += 1;
-        stats.furniture_bench_draws += 1;
-        stats.furniture_bench_instances += s.visible as u64;
-        stats.triangles += (if s.street { 1060 } else { 108 }) * s.visible as u64;
+        self.draw_groups(pass,stats,false);
     }
     pub(crate) fn draw_sun_shadow<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, stats: &mut DrawStats) {
-        let s = self.frame.status;
-        if s.visible == 0 {
-            return;
+        self.draw_groups(pass,stats,true);
+    }
+    fn draw_groups<'a>(&'a self, pass:&mut wgpu::RenderPass<'a>, stats:&mut DrawStats, shadow:bool) {
+        let s=self.frame.status;
+        let mut start=s.first_instance as u32;
+        for (family,count) in ALL.into_iter().zip(s.families) {
+            if count==0 { continue; }
+            let vertices=&self.vertices[usize::from(!s.street)][family as usize];
+            if shadow {
+                self.shared.draw_sun_shadow(pass, s.street, vertices, start, count);
+            } else {
+                self.shared.draw(pass, s.street, vertices, start, count);
+            }
+            start+=count;
+            stats.actor_draws+=1;
+            stats.furniture_bench_draws+=1;
+            stats.furniture_bench_instances+=u64::from(count);
+            stats.triangles+=u64::from(family.vertices(s.street)/3)*u64::from(count);
         }
-        self.shared.draw_sun_shadow(
-            pass,
-            s.street,
-            &self.vertices[usize::from(!s.street)],
-            s.first_instance as u32,
-            s.visible as u32,
-        );
-        stats.actor_draws += 1;
-        stats.furniture_bench_draws += 1;
-        stats.furniture_bench_instances += s.visible as u64;
-        stats.triangles += (if s.street { 1060 } else { 108 }) * s.visible as u64;
+    }
+}
+
+// One contiguous pose upload shared by both passes. Only visible poses
+// participate, and the per-family counts are private to the candidate.
+fn group_poses<T>(counts:[u32;8], groups:&mut [u8], poses:&mut [T]) {
+    let mut starts=[0usize;8];
+    let mut end=0;
+    for (start,n) in starts.iter_mut().zip(counts) {
+        *start=end;
+        end+=n as usize;
+    }
+    debug_assert_eq!(end,poses.len());
+    let ends=std::array::from_fn::<_,8,_>(|i| starts[i]+counts[i] as usize);
+    for (i,end) in ends.into_iter().enumerate() {
+        while starts[i]<end {
+            let at=starts[i];
+            let slot=groups[at] as usize;
+            groups.swap(at,starts[slot]);
+            poses.swap(at,starts[slot]);
+            starts[slot]+=1;
+        }
+    }
+}
+
+#[test]
+fn grouping_preserves_each_visible_pose_including_sparse_and_full_frames() {
+    for n in [0,1,7,37,MAX_INSTANCES] {
+        let kind=|i:usize| ((i*17+i/5+3)%8) as u8;
+        let mut counts=[0u32;8];
+        let mut groups=(0..n).map(kind).collect::<Vec<_>>();
+        for &g in &groups {counts[g as usize]+=1;}
+        let mut poses=(0..n).collect::<Vec<_>>();
+        group_poses(counts,&mut groups,&mut poses);
+        assert!(groups.is_sorted());
+        assert!(groups.iter().zip(&poses).all(|(&g,&i)|g==kind(i)));
+        poses.sort_unstable();
+        assert!(poses.into_iter().eq(0..n));
     }
 }
 
@@ -212,6 +247,7 @@ impl Drop for PreparedFrame<'_> {
         {
             b.frame.next_pins.clear();
             b.frame.next.clear();
+            b.frame.groups.clear();
         }
     }
 }
@@ -224,46 +260,16 @@ impl Renderer {
             "complete authentic bench model required"
         );
         let shared = self.bench_materials()?;
-        let mut bounds = [[[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]]; 2];
-        for (i, points) in [
-            model
-                .street()
-                .iter()
-                .map(|v| v.position)
-                .collect::<Vec<_>>(),
-            model
-                .overview()
-                .iter()
-                .map(|v| v.position)
-                .collect::<Vec<_>>(),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            for p in points {
-                for k in 0..3 {
-                    bounds[i][0][k] = bounds[i][0][k].min(p[k]);
-                    bounds[i][1][k] = bounds[i][1][k].max(p[k]);
-                }
-            }
-        }
         let frame = Frame::new();
         let oom = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let vertices = [
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Source bench street44"),
-                    contents: bytemuck::cast_slice(model.street()),
-                    usage: wgpu::BufferUsages::VERTEX,
-                }),
-            self.device
-                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Source bench overhead36"),
-                    contents: bytemuck::cast_slice(model.overview()),
-                    usage: wgpu::BufferUsages::VERTEX,
-                }),
-        ];
+        let vertices = [true,false].map(|street| ALL.map(|family| {
+            self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Source solid furniture"),
+                contents: family.bytes(model,street),
+                usage: wgpu::BufferUsages::VERTEX,
+            })
+        }));
         let validation = validation.pop();
         let oom = oom.pop();
         let validation = validation.await;
@@ -278,7 +284,6 @@ impl Renderer {
             source: model.identity(),
             shared,
             vertices,
-            bounds,
             frame,
         };
         ensure!(
@@ -352,6 +357,7 @@ impl Renderer {
         let frame = &mut bank.frame;
         let clip = glam::Mat4::from_cols_array_2d(&camera.view_projection);
         frame.next.clear();
+        frame.groups.clear();
         frame.next_pins.clear();
         frame.ids.clear();
         let mut status = Status {
@@ -405,8 +411,9 @@ impl Renderer {
                 }
                 frame.push(
                     i.row,
+                    i.family,
                     bytemuck::cast(i.matrix),
-                    bank.bounds[usize::from(!street)],
+                    model.bounds(i.family,street),
                     clip,
                     &mut status,
                 )?;
@@ -421,13 +428,15 @@ impl Renderer {
             let m = p.model().map(|c| c.map(|v| v as f32));
             frame.push(
                 p.source().row(),
+                p.source().family(),
                 m,
-                bank.bounds[usize::from(!street)],
+                model.bounds(p.source().family(),street),
                 clip,
                 &mut status,
             )?;
             status.rigid += 1;
         }
+        group_poses(status.families, &mut frame.groups, &mut frame.next);
         frame.ids.sort_unstable();
         ensure!(
             frame.ids.windows(2).all(|p| p[0] != p[1]),

@@ -366,7 +366,7 @@ pub(crate) fn prepare(
     let east=catalogue.rows.partition_point(|r| f64::from(r.x)<x1);
     let candidates=||catalogue.rows[west..east].iter().filter(|r| f64::from(r.y)>=y0 && f64::from(r.y)<y1);
     let count=candidates().count();
-    let reserve=json.len()*16+solid_bytes+count*(size_of::<Row>()+16+size_of::<MappedInstance>())
+    let reserve=json.len()*16+solid_bytes+count*(size_of::<Row>()+16+size_of::<MappedInstance>()+size_of::<crate::native_benches::Instance>())
         +crate::native_benches::standing_reservation(count);
     ensure!(reserve<MAX_PREP,"mapped furniture preparation overlap");
     let mut selected=Vec::new();
@@ -399,14 +399,15 @@ pub(crate) fn prepare(
     out.validate_native_data()?;
     use furniture::Kind;
     let bins=out.matrices()[Kind::Bin as usize].len();
-    let seats=out.matrices()[Kind::Bench as usize].len();
+    use crate::models::furniture_solids::{ALL,Family};
+    let seats:usize=ALL.into_iter().map(|f|out.matrices()[f.kind() as usize].len()).sum();
     ensure!(bins<=MAX_BINS && seats<=crate::native_benches::MAX_INSTANCES,"mapped bin/bench tile count cap");
     let mut instances = Vec::new();
     instances.try_reserve_exact(bins)?;
     let mut benches=Vec::new();
     benches.try_reserve_exact(seats)?;
     let mut mapped=Vec::new();
-    mapped.try_reserve_exact(out.spots().len()-bins-seats)?;
+    mapped.try_reserve_exact(out.spots().len()-bins-out.matrices()[Kind::Bench as usize].len())?;
     let mut cursors=[0;furniture::KINDS];
     for (p,&ordinal) in out.spots().iter().zip(out.source_indices()) {
         let row=selected[ordinal as usize].index;
@@ -414,9 +415,12 @@ pub(crate) fn prepare(
         let matrix=out.matrices()[k][cursors[k]];
         cursors[k]+=1;
         let spot=[p.x,p.y,p.z,p.angle];
+        if let Some(family)=Family::from_kind(p.kind) {
+            benches.push(crate::native_benches::Instance{family,row,matrix,spot});
+        }
         match p.kind {
             Kind::Bin=>instances.push(Instance{row,matrix}),
-            Kind::Bench=>benches.push(crate::native_benches::Instance{row,matrix,spot}),
+            Kind::Bench=>{},
             kind=>mapped.push(MappedInstance{row,kind,matrix,spot}),
         }
     }
@@ -514,7 +518,7 @@ mod tests {
         let first=r.grates()[0];
         assert_eq!([first[12],first[14],first[0]],[80.2,174.9,-1.]);
         assert!(r.grates().iter().any(|m|m[1]!=0.||m[9]!=0.));
-        assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[899,907]);
+        assert_eq!(p.benches.as_ref().unwrap().as_ref().unwrap().instances().iter().map(|s|s.row).collect::<Vec<_>>(),[690,708,821,822,848,859,860,861,898,899,907,908]);
         assert_eq!(r.source_digest(), p.source_digest);
         assert_eq!(
             r.instances().iter().map(|i| i.row).collect::<Vec<_>>(),
