@@ -1,0 +1,274 @@
+//! Precompute parking-ground donors during cold renderer initialization.
+//! Neighbours are hints, never World residents. Only the normal admission
+//! path may ask for one, on its own ticket, after the renderer is ready.
+use super::*;
+use sop_world::{
+    ground_work::Profile,
+    streaming::{Demand, Preparation, TemporaryCpu},
+    tile_job::physics_budget::WORKER_BYTES,
+};
+use std::mem::size_of;
+
+const MAX: usize = 24; // one donor border around at most 5 x 5 initial tiles
+pub(crate) struct Finished {
+    pub job: Preparation,
+    pub result: Result<PreparedTile, String>,
+    pub worker: TemporaryCpu,
+    pub map: Option<Arc<crate::native_physics_main::MapScope>>,
+    pub work: Profile,
+}
+
+#[derive(Default)]
+pub(super) struct Donors {
+    active: bool,
+    wanted: [Option<TileId>; MAX],
+    staged: [Option<Box<Finished>>; MAX],
+}
+
+impl Donors {
+    pub(super) fn plan(
+        &mut self,
+        coverage: &Coverage,
+        index: &MapIndex,
+        ring: &[Demand],
+        point: [f64; 2],
+        limit: usize,
+    ) {
+        // No wider search when the accepted preset only supports the
+        // mandatory ring. Prioritize neighbours shared by multiple homes.
+        if ring.len() <= 9 || ring.len() > 25 {
+            return;
+        }
+        self.active = true;
+        let mut rows = [(TileId(0, 0), 0u8); 49];
+        let mut len = 0;
+        for home in ring {
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    let (Some(i), Some(j)) =
+                        (home.tile.0.checked_add(dx), home.tile.1.checked_add(dy))
+                    else {
+                        continue;
+                    };
+                    let tile = TileId(i, j);
+                    if !coverage.contains_tile(tile) || ring.iter().any(|r| r.tile == tile) {
+                        continue;
+                    }
+                    if let Some((_, count)) = rows[..len].iter_mut().find(|r| r.0 == tile) {
+                        *count += 1;
+                    } else if len < rows.len() {
+                        rows[len] = (tile, 1);
+                        len += 1;
+                    }
+                }
+            }
+        }
+        rows[..len].sort_unstable_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| index.source_tile_order(point, a.0, b.0))
+        });
+        for (slot, row) in self
+            .wanted
+            .iter_mut()
+            .zip(rows[..len].iter().take(limit.saturating_sub(ring.len())))
+        {
+            *slot = Some(row.0);
+        }
+    }
+    pub(super) fn more(&self) -> bool {
+        self.wanted.iter().any(Option::is_some)
+    }
+    pub(super) fn next(&mut self) -> Option<TileId> {
+        self.wanted.iter_mut().find_map(Option::take)
+    }
+    pub(super) fn clear(&mut self) {
+        if self.active {
+            *self = Self::default();
+        }
+    }
+    pub(super) fn take(
+        &mut self,
+        id: TileId,
+        profile: Profile,
+        index: &Arc<MapIndex>,
+        loan: &TemporaryCpu,
+    ) -> Option<PreparedTile> {
+        let row = self
+            .staged
+            .iter_mut()
+            .find(|s| s.as_ref().is_some_and(|s| s.job.ticket().tile == id))?
+            .take()?;
+        let p = row.result.ok()?;
+        if row.work != profile
+            || !loan.same_cache_as(&row.worker)
+            || loan.bytes() < p.cpu_budget_bytes
+            || !Arc::ptr_eq(&p.world.index, index)
+        {
+            return None;
+        }
+        // The freshly reserved live worker now covers the whole output.
+        Some(p)
+    }
+}
+impl Streaming {
+    pub(crate) fn complete_donor(&mut self, mut row: Box<Finished>, pending: bool) {
+        let t = row.job.ticket();
+        if !self.cache.owns_temporary_cpu(&row.worker) || !self.cache.finish_preparation(&row.job) {
+            return;
+        }
+        self.physics_jobs.remove(&t);
+        if pending
+            && self.donors.active
+            && self.memory.collision_lookahead().is_some()
+            && self.cache.resident(t.tile).is_none()
+            && let Some(map) = &row.map
+            && self.map_scope.as_ref().is_some_and(|s| Arc::ptr_eq(s, map))
+            && let Ok(p) = &row.result
+            && Arc::ptr_eq(&self.index, &p.world.index)
+            && p.world
+                .tiles
+                .first()
+                .is_some_and(|m| TileId(m.metadata.i, m.metadata.j) == t.tile)
+            && let Some(bytes) = p.cpu_budget_bytes.checked_add(size_of::<Finished>())
+            && bytes <= row.worker.bytes()
+            && row.worker.shrink_to(bytes).is_ok()
+            && self.cache.cpu_headroom() >= 2 * WORKER_BYTES
+            && self.memory.below_targets(
+                self.cache.counts(),
+                self.gpu_profile.bytes() - self.cache.gpu_capacity(),
+            )
+            && let Some(slot) = self.donors.staged.iter_mut().find(|s| s.is_none())
+        {
+            *slot = Some(row);
+        } else {
+            drop(row);
+        }
+        self.restore_r1_worker();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sop_world::AssetSource;
+    use std::{
+        path::PathBuf,
+        task::{Context, Poll, Waker},
+    };
+    struct Files(PathBuf);
+    impl AssetSource for Files {
+        async fn read(&self, p: &str) -> anyhow::Result<Vec<u8>> {
+            Ok(std::fs::read(self.0.join(p))?)
+        }
+        async fn read_optional(&self, p: &str) -> anyhow::Result<Option<Vec<u8>>> {
+            match std::fs::read(self.0.join(p)) {
+                Ok(v) => Ok(Some(v)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        }
+    }
+    fn ready<F: std::future::Future>(f: F) -> F::Output {
+        let mut f = std::pin::pin!(f);
+        match f.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+            Poll::Ready(v) => v,
+            _ => panic!("local files"),
+        }
+    }
+    fn city() -> (Files, Arc<MapIndex>) {
+        let files =
+            Files(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../public/data/praha_now"));
+        let index = Arc::new(MapIndex::decode(&ready(files.read("index.json")).unwrap()).unwrap());
+        (files, index)
+    }
+    #[test]
+    fn lidicka_initial_homes_stay_separate_from_private_support() {
+        let (_, index) = city();
+        let coverage = Coverage::new(&index);
+        let point = [-4067.087063042185, 1440.1374726324439];
+        let seed = coverage.at(point).unwrap();
+        let ring = cold_player_ring(&coverage, point, seed, &index, 380., 49).unwrap();
+        assert_eq!(ring.len(), 16);
+        let plan = |limit| {
+            let mut d = Donors::default();
+            d.plan(&coverage, &index, &ring, point, limit);
+            std::iter::from_fn(|| d.next()).collect::<Vec<_>>()
+        };
+        let ids = plan(49);
+        assert_eq!(ids.len(), 20);
+        assert_eq!(plan(19), ids[..3]);
+        assert!(plan(16).is_empty());
+        assert!(ids.iter().all(|t| !ring.iter().any(|r| r.tile == *t)));
+        assert_eq!(
+            ids.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            20
+        );
+        for id in [
+            TileId(52, 55),
+            TileId(51, 55),
+            TileId(54, 55),
+            TileId(55, 58),
+            TileId(50, 56),
+            TileId(50, 57),
+            TileId(51, 60),
+            TileId(54, 60),
+        ] {
+            assert!(ids.contains(&id));
+        }
+    }
+    #[test]
+    fn actual_private_tile_is_one_shot_with_matching_map_profile_and_cache_loan() {
+        let (files, index) = city();
+        let id = TileId(52, 55);
+        let sources = Arc::new(ready(sop_world::tile_sources::TileSources::fetch(&files)).unwrap());
+        let build = || {
+            ready(TileBytes::fetch(&files, &index, id))
+                .unwrap()
+                .build_with_sources(index.clone(), Some(sources.clone()))
+                .unwrap()
+        };
+        let mut cache = Cache::<PreparedTile>::new(Budget::default()).unwrap();
+        let other = Cache::<PreparedTile>::new(Budget::default()).unwrap();
+        let mut donors = Donors {
+            active: true,
+            ..Default::default()
+        };
+        for i in 0..5 {
+            let tile = build();
+            let digest = tile.source_digest;
+            let bytes = tile.cpu_budget_bytes;
+            let job = cache.claim_preparation(id, 0).unwrap();
+            assert!(cache.finish_preparation(&job));
+            let worker = cache
+                .reserve_temporary_cpu(bytes + size_of::<Finished>())
+                .unwrap();
+            donors.staged[0] = Some(Box::new(Finished {
+                job,
+                result: Ok(tile),
+                worker,
+                map: None,
+                work: Profile::Shared,
+            }));
+            assert_eq!(cache.counts().collision_ready, 0);
+            let owner = if i == 0 { &other } else { &cache };
+            let loan = owner
+                .reserve_temporary_cpu(if i == 1 { bytes - 1 } else { bytes })
+                .unwrap();
+            let map = if i == 2 { city().1 } else { index.clone() };
+            let work = if i == 3 {
+                Profile::NativeFullCityCache49
+            } else {
+                Profile::Shared
+            };
+            let result = donors.take(id, work, &map, &loan);
+            assert_eq!(
+                result.as_ref().map(|p| p.source_digest),
+                (i == 4).then_some(digest)
+            );
+            assert!(donors.take(id, work, &map, &loan).is_none());
+            drop(result);
+            drop(loan);
+            assert_eq!(cache.counts().cpu_bytes, 0);
+        }
+    }
+}

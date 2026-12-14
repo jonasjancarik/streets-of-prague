@@ -691,6 +691,7 @@ enum Event {
     PhysicsCook(Box<native_physics_main::Finished>),
     #[cfg_attr(not(feature="rapier-physics"),allow(dead_code,reason="No-feature Work is uninhabited; no cook event can be constructed"))]
     PhysicsCookFailed(native_physics_main::Key,String),
+    ColdDonor(Box<streaming::ColdDonor>),
     StreamPhysicsTile(Box<native_physics_io::TileFinished>),
     PhysicsUpgrade(Box<streaming::UpgradeFinished>),
     StreamTile(
@@ -11768,6 +11769,10 @@ impl ApplicationHandler<Event> for App {
                     && let Err(e)=self.physics.complete(&stream.cache,*done){self.fail(event_loop,format!("R1 cook publication: {e:#}"));}
             }
             Event::PhysicsCookFailed(key,error) => {self.physics.worker_failed(key,error);}
+            Event::ColdDonor(done) => {
+                let pending=self.startup_pending()&&!self.exit_requested&&!self.suspended&&!self.menu_loading;
+                if let Some(stream)=&mut self.streaming {stream.complete_donor(done,pending);}
+            }
             Event::StreamPhysicsTile(done) => {
                 if let Some(stream)=&mut self.streaming {
                     let (ticket,accepted)=(*done).publish(&mut stream.cache);
@@ -12881,6 +12886,8 @@ impl ApplicationHandler<Event> for App {
         self.idle_cursor();
         self.latch_scripted_product_error();
         if self.failure.is_some() { event_loop.exit(); return; }
+        if (!self.startup_pending()||self.exit_requested||self.suspended||self.menu_loading)
+            && let Some(stream)=&mut self.streaming {stream.release_donors();}
         // No regular redraw is requested until gpu.is_some(). Adapter and
         // worker events still reach this boundary. Refill the same CPU job
         // window after those events without polling or advancing the game.

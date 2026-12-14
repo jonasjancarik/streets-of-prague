@@ -1,5 +1,11 @@
 # Rust engine port: remaining-stage ledger
 
+## R507 Private startup terrain preparation (15 Dec 2026)
+
+R498 fixed High finished 15 neighbour cooks at 3.60 s, GPU setup at 12.19 s and reached walking at 21.24 s. The next eight CPU requests were all in the border of the initial 16 homes. Full-city startup can now prepare that border during GPU setup. Private jobs share the existing job window, worker loans and graphics memory policy. They create no resident, navigation event, Scene or parking home. Live demand still needs its own ticket, admission, matching map, ground profile and worker credit. Capture and retry retain their ordinary paths. Unused payloads release under pressure or on leaving startup.
+
+The shared cache regression and 28 native checks passed, including real Lidická coverage and actual 52_55 reuse, alternate owners and one-shot credit release. Native and shared wasm strict checks passed. Matched High/Auto startup timing, cache hits, constructor identities and gameplay remain pending. No performance or release gate closed.
+
 ## R506 Ordinary traffic driver handoff (15 Dec 2026)
 
 The driver stays in the drawn cabin until the boarding eviction callback. The actual plate-selected seat, including dents, now feeds the matching civilian rig and the life-size FigureKit fallback through the open door. Exit time follows Crowd ticks, held actors freeze and generation or pose changes invalidate the old picture. Driver-side checks use current walker support and standing fence clearance. Rapier and pedestrian positions are unchanged by animation.
